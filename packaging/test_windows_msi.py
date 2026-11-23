@@ -287,7 +287,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout[-4000:] + proc.stderr[-2000:])
         self.assertIn("fails=0", proc.stdout)
         self.assertNotIn("FAIL ", proc.stdout)
-        self.assertEqual(proc.stdout.count("PASS "), 86 + (1 if real else 0))
+        self.assertEqual(proc.stdout.count("PASS "), 92 + (1 if real else 0))
         self.assertIn("exported from packages built by build_msi.py" if real else "written in this test", proc.stdout)
         if real:
             self.assertIn("extracted from a package built by build_msi.py", proc.stdout)
@@ -311,7 +311,12 @@ class Sources(unittest.TestCase):
         self.assertIn("Get-PolicyFixtureRefusal", code)
         self.assertIn("Invoke-WithClientMsiPolicy", code)
         self.assertIn("New-LocalUser", code)
-        self.assertIn("-Credential $Credential -LoadUserProfile", code)
+        # The child runs as the account with its profile and Windows builds its environment
+        # from that profile: no Start-Process -Credential (it passes this process's environment).
+        self.assertIn("[Diagnostics.Process]::Start($psi)", code)
+        self.assertIn("$psi.LoadUserProfile = $true", code)
+        self.assertNotIn("-Credential $Credential", code)
+        self.assertNotIn("$psi.Environment", code)
         self.assertIn("Remove-LocalUser", code)
         self.assertIn("Win32_UserProfile", code)
         for banned in ("AlwaysInstallElevated", "runas.exe", "trustlevel", "Add-LocalGroupMember -SID 'S-1-5-32-544'",

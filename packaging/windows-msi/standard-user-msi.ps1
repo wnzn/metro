@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'MsiHarness.ps1')
 
 $out = Join-Path $Root 'out'
-$result = [ordered] @{ phase = $Phase; expect = $Expect; user_sid = ''; profile_dir = ''; inherited_userprofile = ''
+$result = [ordered] @{ phase = $Phase; expect = $Expect; user_sid = ''; profile_dir = ''; start_userprofile = ''
                      checks = [Collections.Generic.List[object]]::new(); error = '' }
 function Record([string] $Name, [bool] $Ok, [string] $Detail = '') {
     $result.checks.Add([ordered] @{ name = $Name; ok = $Ok; detail = $Detail })
@@ -43,20 +43,23 @@ try {
     $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     Record 'token is standard' ($tokenProblem -eq '' -and -not $isAdmin) "$tokenProblem$(if ($isAdmin) { ' (in the Administrators role)' })"
 
-    # The parent started this process for this account but with its own environment (USERPROFILE,
-    # LOCALAPPDATA, TEMP...). Before touching any file, switch to the environment
-    # Windows builds for this token and prove the profile is this SID's own.
-    $own = Initialize-OwnUserEnvironment
+    # The parent started this process with no environment block, so Windows built it
+    # from this account's own profile. Before touching any file, prove that: the
+    # profile variables are the ones Windows builds for this token, nothing came from
+    # the test runner, and the profile and known folders are this SID's own.
+    $own = Get-OwnUserContext
     $result.profile_dir = $own.ProfileDir
-    $result.inherited_userprofile = $own.Inherited
+    $result.start_userprofile = [string] $own.Process['USERPROFILE']
+    $envProblems = [Collections.Generic.List[string]]::new([string[]] (Get-OwnEnvironmentProblems $own.Process $own.Own))
     $envNow = @{}
-    foreach ($k in 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP') {
-        $v = [Environment]::GetEnvironmentVariable($k)
+    foreach ($k in $script:OwnProfileVariables) {
+        $v = [string] $own.Process[$k]
         $envNow[$k] = if ($v -and (Test-Path -LiteralPath $v)) { [MetroOwnUser]::LongPath($v) } else { $v }
     }
     $tempDir = [MetroOwnUser]::LongPath([IO.Path]::GetTempPath())
-    Record 'environment from own profile' ($envNow['USERPROFILE'] -eq $own.ProfileDir -and $tempDir.StartsWith($own.ProfileDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) `
-        "USERPROFILE '$($envNow['USERPROFILE'])', temp '$tempDir' (inherited USERPROFILE '$($own.Inherited)')"
+    if ($envNow['USERPROFILE'] -ne $own.ProfileDir) { $envProblems.Add("USERPROFILE '$($envNow['USERPROFILE'])' is not the profile '$($own.ProfileDir)'") }
+    if (-not $tempDir.StartsWith($own.ProfileDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $envProblems.Add("temp folder '$tempDir' is outside the profile") }
+    Record 'environment from own profile' ($envProblems.Count -eq 0) ($envProblems -join '; ')
     $listed = [string] (Get-ItemPropertyValue -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($result.user_sid)" -Name ProfileImagePath)
     $profileProblems = Get-OwnProfileProblems $own.ProfileDir ([Environment]::ExpandEnvironmentVariables($listed)) $own.Folders $envNow
     Record 'profile belongs to own SID' ($profileProblems.Count -eq 0) ($profileProblems -join '; ')

@@ -116,8 +116,13 @@ metadata is ignored. The rules that follow:
   - uninstall keeping data and unrelated files
   - the default folder
   - drive `D:` when present
-  - a Basic-user (non-admin) token via `runas /trustlevel` when Windows allows
-    it; otherwise that step is reported as SKIP
+  - with `-StandardUserFixture` (GitHub-hosted runners only), an ephemeral
+    standard local account, started with its own profile and the environment
+    Windows builds from it. Its install must have the outcome the machine's
+    installer policy documents (Windows Server: refused with 1625, nothing
+    registered or installed). Where it is refused, the same account then
+    installs, inspects and uninstalls its own per-user product with
+    `DisableMsi=0`, which is set only for that step and restored
 
 ## Known limits
 

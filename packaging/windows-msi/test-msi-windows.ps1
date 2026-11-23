@@ -94,13 +94,27 @@ function Assert-Installed([string] $Dir, $Files, [bool] $Marker, [string[]] $Ext
     Pass "$What`: files exact (marker $(if ($Marker) {'on'} else {'off'}))"
 }
 
-# Runs standard-user-msi.ps1 as $Credential (profile loaded) and returns its parsed result.
+# Runs standard-user-msi.ps1 as $Credential and returns its parsed result. The
+# child is started with CreateProcessWithLogonW (Process.Start with a user name),
+# its profile loaded (LOGON_WITH_PROFILE) and *no* environment block: .NET passes
+# one only once ProcessStartInfo.Environment has been read, and with none Windows
+# builds the child's environment from the account's own profile. Start-Process
+# -Credential would pass a copy of this process's environment (see MsiHarness.ps1),
+# so $psi.Environment must never be touched here. The child verifies the result.
 function Invoke-StandardUserPhase([pscredential] $Credential, [string] $Root, [string] $Phase, [string] $Expect) {
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $childScript = Join-Path $Root 'standard-user-msi.ps1'
-    $p = Start-Process -FilePath $pwsh -Credential $Credential -LoadUserProfile -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
-        -ArgumentList "-NoProfile -NonInteractive -File `"$childScript`" -Root `"$Root`" -Phase $Phase -Expect $Expect"
-    $null = $p.Handle
+    $account = $Credential.UserName.Split('\', 2)
+    $psi = [Diagnostics.ProcessStartInfo]::new($pwsh)
+    foreach ($a in '-NoProfile', '-NonInteractive', '-File', $childScript, '-Root', $Root, '-Phase', $Phase, '-Expect', $Expect) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.Domain = $account[0]
+    $psi.UserName = $account[1]
+    $psi.Password = $Credential.Password   # SecureString; .NET copies it to unmanaged memory and zeroes it after the call
+    $psi.LoadUserProfile = $true
+    $psi.WorkingDirectory = $Root
+    $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $p = [Diagnostics.Process]::Start($psi)
     if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "FAIL  standard-user $Phase phase timed out" }
     $file = Join-Path $Root "out\$Phase.json"
     $result = if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } else { $null }
@@ -154,7 +168,7 @@ function Invoke-StandardUserMsiFixture([string] $Package, $Spec, [string] $Expec
         $r = Invoke-StandardUserPhase $cred $root 'host' $Expectation
         # The account's profile as Windows records it (its first logon created it).
         $profilePath = [string] (Get-CimInstance -ClassName Win32_UserProfile -Filter "SID = '$sid'").LocalPath
-        Write-Host "standard-user profile: $profilePath (child started with USERPROFILE $(if ($r) { $r.inherited_userprofile }))"
+        Write-Host "standard-user profile: $profilePath (child started with USERPROFILE $(if ($r) { $r.start_userprofile }))"
         $problems = Get-StandardUserResultProblems $r $sid $Expectation $profilePath $env:USERPROFILE
         Check ($problems.Count -eq 0) "standard user under this machine's policy: $($problems -join '; ')"
         Pass "standard user under this machine's policy: $(if ($Expectation -eq 'refused') { 'refused (1625), nothing registered or installed' } else { 'installed, inspected and uninstalled its own product' })"

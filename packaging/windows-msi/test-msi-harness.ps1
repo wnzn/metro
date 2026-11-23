@@ -308,7 +308,7 @@ $parentProfile = 'C:\Users\runneradmin'
 function New-Result([string] $Expect, [string] $Sid = 'S-1-5-21-1-2-3-1001', [string[]] $Skip = @(), [string] $Fail = '', [string] $Err = '',
                     [string] $Profile = $childProfile) {
     $checks = @($script:StandardUserChecks[$Expect] | Where-Object { $Skip -notcontains $_ } | ForEach-Object { @{ name = $_; ok = ($_ -ne $Fail); detail = '' } })
-    return (@{ phase = 'host'; expect = $Expect; user_sid = $Sid; profile_dir = $Profile; inherited_userprofile = $parentProfile
+    return (@{ phase = 'host'; expect = $Expect; user_sid = $Sid; profile_dir = $Profile; start_userprofile = $Profile
                checks = $checks; error = $Err } | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
 }
 Check ((Get-StandardUserResultProblems (New-Result 'refused') $sid 'refused' $childProfile $parentProfile).Count -eq 0) 'standard-user result: complete refusal phase passes'
@@ -340,18 +340,32 @@ Check ((Get-StandardUserResultProblems (New-Result 'allowed') $sid 'allowed' '' 
 $block = "=C:=C:\x`0USERPROFILE=$childProfile`0Path=C:\Windows;C:\Windows\System32`0TEMP=$childProfile\AppData\Local\Temp`0LOCALAPPDATA=$childProfile\AppData\Local`0`0"
 $target = ConvertFrom-EnvironmentBlock $block
 Check ($target.Count -eq 4 -and $target['path'] -eq 'C:\Windows;C:\Windows\System32' -and -not $target.Contains('=C:')) 'environment block: entries parsed, per-drive entries skipped, names case-insensitive'
-# What Start-Process -Credential hands the child: the parent's block.
-$inheritedEnv = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($kv in @(@('USERPROFILE', $parentProfile), @('LOCALAPPDATA', "$parentProfile\AppData\Local"), @('TEMP', 'C:\Users\RUNNER~1\AppData\Local\Temp'),
-                  @('PATH', 'C:\Windows;C:\Windows\System32'), @('RUNNER_TEMP', 'D:\a\_temp'), @('PSModulePath', 'C:\pwsh\Modules'))) { $inheritedEnv[$kv[0]] = $kv[1] }
-$plan = Get-EnvironmentPlan $inheritedEnv $target @('PSModulePath')
-Check ($plan.Set['USERPROFILE'] -eq $childProfile -and $plan.Set['LOCALAPPDATA'] -eq "$childProfile\AppData\Local" -and $plan.Set['TEMP'] -like "$childProfile\*" -and -not $plan.Set.Contains('Path')) 'environment plan: parent profile values are replaced, equal ones left alone'
-Check (($plan.Remove -join ',') -eq 'RUNNER_TEMP') 'environment plan: parent-only variables are removed, PSModulePath is kept'
-foreach ($n in $plan.Remove) { $inheritedEnv.Remove($n) }
-foreach ($n in $plan.Set.Keys) { $inheritedEnv[$n] = $plan.Set[$n] }
-$same = $true
-foreach ($n in $target.Keys) { if ($inheritedEnv[$n] -cne $target[$n]) { $same = $false } }
-Check ($same -and $inheritedEnv.Count -eq $target.Count + 1) 'environment plan: applied, the process environment is the account''s own (plus PSModulePath)'
+function New-EnvDict([object[]] $Pairs) {
+    $d = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($kv in $Pairs) { $d[$kv[0]] = $kv[1] }
+    return , $d
+}
+# The account's own block (CreateEnvironmentBlock) and what a child started with it has (pwsh adds PSModulePath).
+$ownBlock = New-EnvDict @(@('USERPROFILE', $childProfile), @('LOCALAPPDATA', "$childProfile\AppData\Local"), @('APPDATA', "$childProfile\AppData\Roaming"),
+                          @('TEMP', "$childProfile\AppData\Local\Temp"), @('TMP', "$childProfile\AppData\Local\Temp"), @('Path', 'C:\Windows;C:\Windows\System32'))
+$started = New-EnvDict @(@('userprofile', $childProfile.ToUpperInvariant()), @('LOCALAPPDATA', "$childProfile\AppData\Local"), @('APPDATA', "$childProfile\AppData\Roaming"),
+                         @('TEMP', "$childProfile\AppData\Local\Temp"), @('TMP', "$childProfile\AppData\Local\Temp"), @('PSModulePath', 'C:\pwsh\Modules'))
+Check ((Get-OwnEnvironmentProblems $started $ownBlock).Count -eq 0) 'own environment: a child started from its own profile passes (names and paths case-insensitive)'
+# What Start-Process -Credential hands the child: a copy of the test runner's environment.
+$inherited = New-EnvDict @(@('USERPROFILE', $parentProfile), @('LOCALAPPDATA', "$parentProfile\AppData\Local"), @('APPDATA', "$parentProfile\AppData\Roaming"),
+                           @('TEMP', 'C:\Users\RUNNER~1\AppData\Local\Temp'), @('TMP', 'C:\Users\RUNNER~1\AppData\Local\Temp'),
+                           @('GITHUB_ACTIONS', 'true'), @('RUNNER_TEMP', 'D:\a\_temp'), @('PSModulePath', 'C:\pwsh\Modules'))
+$ip = Get-OwnEnvironmentProblems $inherited $ownBlock
+Check ($ip.Count -eq 7 -and $ip[0] -eq "USERPROFILE is '$parentProfile', the account's own is '$childProfile'" -and $ip -contains "RUNNER_TEMP came from the test runner's environment") "own environment: the test runner's environment is rejected ($($ip.Count) problems)"
+$mixed = New-EnvDict @(@('USERPROFILE', $childProfile), @('LOCALAPPDATA', "$childProfile\AppData\Local"), @('APPDATA', "$childProfile\AppData\Roaming"),
+                       @('TEMP', "$childProfile\AppData\Local\Temp"), @('TMP', "$childProfile\AppData\Local\Temp"), @('GITHUB_WORKSPACE', 'D:\a\metro\metro'))
+Check (((Get-OwnEnvironmentProblems $mixed $ownBlock) -join '|') -ceq "GITHUB_WORKSPACE came from the test runner's environment") 'own environment: one variable left over from the test runner is rejected'
+$runnerWide = New-EnvDict @()
+foreach ($e in $ownBlock.GetEnumerator()) { $runnerWide[$e.Key] = $e.Value }
+$runnerWide['GITHUB_ACTIONS'] = 'true'
+Check ((Get-OwnEnvironmentProblems $runnerWide $runnerWide).Count -eq 0) 'own environment: a variable the account''s own block also has is not counted as inherited'
+$noTemp = New-EnvDict @(@('USERPROFILE', $childProfile), @('LOCALAPPDATA', "$childProfile\AppData\Local"), @('APPDATA', "$childProfile\AppData\Roaming"))
+Check (((Get-OwnEnvironmentProblems $noTemp $noTemp) -join '|') -ceq "TEMP is not in the account's own environment block|TMP is not in the account's own environment block") 'own environment: a profile variable missing from the own block is reported'
 
 $folders = [ordered] @{ Profile = $childProfile; LocalAppData = "$childProfile\AppData\Local"; RoamingAppData = "$childProfile\AppData\Roaming"
                          Programs = "$childProfile\AppData\Roaming\Microsoft\Windows\Start Menu\Programs" }
@@ -377,12 +391,24 @@ $imports = @([MetroOwnUser].GetMethods($nonPublic) | Where-Object { $_.Attribute
 Check (($imports -join ',') -ceq 'CloseHandle,CreateEnvironmentBlock,DestroyEnvironmentBlock,GetCurrentProcess,GetLongPathNameW,GetUserProfileDirectoryW,OpenProcessToken,SHGetKnownFolderPath') "own-user API uses only the documented calls ($($imports -join ', '))"
 Check ($script:OwnUserSource -notmatch 'AdjustTokenPrivileges|ImpersonateLoggedOnUser|DuplicateTokenEx|CreateProcessAsUser|SetTokenInformation|LogonUser') 'own-user API changes no token and starts no process'
 
-# The child switches environment before anything touches a file, and takes paths only from its own token.
+Check ($script:OwnUserSource -match 'SHGetKnownFolderPath\(new Guid\(id\), KF_FLAG_DONT_VERIFY, IntPtr\.Zero, out p\)' -and $script:OwnUserSource -match 'KF_FLAG_DONT_VERIFY = 0x00004000') 'own-user API: known folders of the calling user (NULL token), not verified on disk'
+$ownSetters = [regex]::Matches((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'MsiHarness.ps1') -Raw), 'SetEnvironmentVariable|\$env:[A-Za-z_]+\s*=')
+Check ($ownSetters.Count -eq 0) 'own-user helpers change no environment variable'
+
+# The child checks its own context before anything touches a file, and takes paths only from it.
 $childLines = Get-Content -LiteralPath $child
-$initLine = ($childLines | Select-String -SimpleMatch 'Initialize-OwnUserEnvironment' | Select-Object -First 1).LineNumber
+$initLine = ($childLines | Select-String -SimpleMatch 'Get-OwnUserContext' | Select-Object -First 1).LineNumber
 $firstUse = ($childLines | Select-String -Pattern 'Invoke-Msiexec "|New-Object -ComObject|Get-RelatedProducts' | Select-Object -First 1).LineNumber
-Check ($initLine -gt 0 -and $initLine -lt $firstUse) "child initializes its own environment (line $initLine) before Windows Installer or msiexec (line $firstUse)"
-Check ($childText -notmatch 'GetFolderPath|\$env:(LOCALAPPDATA|USERPROFILE|APPDATA|TEMP)') 'child takes no path from the inherited environment or GetFolderPath'
+Check ($initLine -gt 0 -and $initLine -lt $firstUse) "child checks its own context (line $initLine) before Windows Installer or msiexec (line $firstUse)"
+Check ($childText -notmatch 'GetFolderPath|\$env:(LOCALAPPDATA|USERPROFILE|APPDATA|TEMP)|SetEnvironmentVariable|Initialize-OwnUserEnvironment') 'child takes no path from GetFolderPath or $env: and changes no environment variable'
+
+# The parent starts the child as the account with its profile and no environment block.
+$harnessAst = [Management.Automation.Language.Parser]::ParseFile($Harness, [ref] $null, [ref] $null)
+$launcher = $harnessAst.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-StandardUserPhase' }, $true)
+$launcherCode = ($launcher.Body.Extent.Text -split "`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+Check ($launcherCode -match '\[Diagnostics\.ProcessStartInfo\]::new\(' -and $launcherCode -match '\$psi\.LoadUserProfile = \$true' -and $launcherCode -match '\$psi\.UseShellExecute = \$false' -and
+       $launcherCode -match '\$psi\.Password = \$Credential\.Password' -and $launcherCode -match '\[Diagnostics\.Process\]::Start\(\$psi\)') 'parent: the child runs as the account (CreateProcessWithLogonW) with its profile loaded'
+Check ($launcherCode -notmatch '(?i)\.Environment|EnvironmentVariables|Start-Process|UseNewEnvironment|GetNetworkCredential|\$psi\s*\|') 'parent: no environment block is passed to the child (ProcessStartInfo.Environment never read) and no plain-text password'
 
 "fails=$script:fails"
 exit $script:fails

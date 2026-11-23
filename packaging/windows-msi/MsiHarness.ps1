@@ -320,11 +320,17 @@ function Get-StandardUserResultProblems($Result, [string] $Sid, [string] $Expect
 }
 
 # ---------------------------------------------------------------- own environment
-# Start-Process -Credential gives the child the *parent's* environment block, so
-# USERPROFILE, LOCALAPPDATA, TEMP (and every known folder and msiexec resolved
-# from them) still point at the parent's profile. The child replaces it with the
-# block Windows builds for its own token (CreateEnvironmentBlock, bInherit FALSE)
-# and resolves known folders for that token explicitly.
+# The standard-user child must start in the test account's own environment.
+# Start-Process -Credential does not: it hands CreateProcessWithLogonW a copy of
+# the parent's environment block, so the child starts with the test runner's
+# USERPROFILE, LOCALAPPDATA and TEMP. Known folders expand from those
+# (User Shell Folders hold %USERPROFILE%\...), pwsh resolves several of them while
+# it starts, and the shell checks a folder by reading its attributes, which the test
+# account may not do in the runner's profile (E_ACCESSDENIED). Rewriting the
+# variables inside the running child (run 45247199346) came too late for that.
+# So the parent passes no environment block at all; CreateProcessWithLogonW then
+# builds the child's environment from the account's own profile (lpEnvironment
+# NULL, LOGON_WITH_PROFILE), and the child only checks that this is what it got.
 
 # NAME=VALUE entries of a NUL-separated environment block (the '=C:' style
 # per-drive entries are skipped), as a case-insensitive ordered dictionary.
@@ -339,16 +345,24 @@ function ConvertFrom-EnvironmentBlock([string] $Block) {
     return , $d
 }
 
-# What to set and remove so the process environment equals $Target (names compare
-# case-insensitively), keeping only $Keep from the current one.
-function Get-EnvironmentPlan($Current, $Target, [string[]] $Keep) {
-    $remove = [Collections.Generic.List[string]]::new()
-    foreach ($name in @($Current.Keys)) {
-        if (-not $Target.Contains($name) -and -not (@($Keep) -contains $name)) { $remove.Add([string] $name) }
+# Profile variables the child must have from its own token, and variables only the
+# test runner's environment has (set by the Actions runner for its steps).
+$script:OwnProfileVariables = @('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP')
+$script:RunnerOnlyVariables = @('GITHUB_ACTIONS', 'GITHUB_WORKSPACE', 'RUNNER_TEMP')
+
+# Problems ([string[]]) with the environment this process started with ($Process)
+# compared with the block Windows builds for its own token ($Own: CreateEnvironmentBlock,
+# bInherit FALSE). Names compare case-insensitively, values as Windows paths do.
+function Get-OwnEnvironmentProblems($Process, $Own) {
+    $p = [Collections.Generic.List[string]]::new()
+    foreach ($k in $script:OwnProfileVariables) {
+        if (-not $Own[$k]) { $p.Add("$k is not in the account's own environment block") }
+        elseif ([string] $Process[$k] -ne [string] $Own[$k]) { $p.Add("$k is '$($Process[$k])', the account's own is '$($Own[$k])'") }
     }
-    $set = [ordered] @{}
-    foreach ($name in $Target.Keys) { if ($Current[$name] -cne $Target[$name]) { $set[$name] = $Target[$name] } }
-    return @{ Set = $set; Remove = [string[]] $remove.ToArray() }
+    foreach ($k in $script:RunnerOnlyVariables) {
+        if ($Process.Contains($k) -and -not $Own.Contains($k)) { $p.Add("$k came from the test runner's environment") }
+    }
+    return , [string[]] $p.ToArray()
 }
 
 # Problems ([string[]]) with the account's resolved profile: it must be the
@@ -376,6 +390,7 @@ $script:OwnUserSource = @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices; using System.Text;
 public static class MetroOwnUser {
     const uint TOKEN_DUPLICATE = 0x0002, TOKEN_IMPERSONATE = 0x0004, TOKEN_QUERY = 0x0008;
+    const uint KF_FLAG_DONT_VERIFY = 0x00004000;
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
@@ -390,6 +405,7 @@ public static class MetroOwnUser {
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, out t)) throw new Win32Exception();
         return t;
     }
+    // The environment Windows builds for this token from its profile (nothing inherited).
     public static string EnvironmentBlock() {
         IntPtr t = OwnToken();
         try {
@@ -422,33 +438,33 @@ public static class MetroOwnUser {
         if (n == 0 || n >= sb.Capacity) throw new Win32Exception();
         return sb.ToString();
     }
+    // A known folder of the calling user: NULL token, the documented form for the
+    // current user (this process is not impersonating). Not verified on disk, so a
+    // wrong location comes back as a path for the caller's checks to name instead
+    // of failing inside the shell with an access error.
     public static string KnownFolder(string id) {
-        IntPtr t = OwnToken();
+        IntPtr p = IntPtr.Zero;
         try {
-            IntPtr p; int hr = SHGetKnownFolderPath(new Guid(id), 0, t, out p);
+            int hr = SHGetKnownFolderPath(new Guid(id), KF_FLAG_DONT_VERIFY, IntPtr.Zero, out p);
             if (hr != 0) Marshal.ThrowExceptionForHR(hr);
-            try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
-        } finally { CloseHandle(t); }
+            return Marshal.PtrToStringUni(p);
+        } finally { if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p); }
     }
 }
 '@
 
-# Windows only. Replaces this process's environment with its own token's and
-# returns @{ ProfileDir; Folders; Inherited } (Inherited: USERPROFILE before).
-function Initialize-OwnUserEnvironment {
+# Windows only. Reads this process's own user context and changes nothing:
+# @{ ProfileDir; Folders; Process (the environment it started with); Own (its token's block) }.
+function Get-OwnUserContext {
     Add-Type -TypeDefinition $script:OwnUserSource
-    $inherited = $env:USERPROFILE
-    $target = ConvertFrom-EnvironmentBlock ([MetroOwnUser]::EnvironmentBlock())
-    $current = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($e in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) { $current[[string] $e.Key] = [string] $e.Value }
-    $plan = Get-EnvironmentPlan $current $target @('PSModulePath')
-    foreach ($name in $plan.Remove) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
-    foreach ($name in $plan.Set.Keys) { [Environment]::SetEnvironmentVariable($name, $plan.Set[$name], 'Process') }
+    $process = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($e in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) { $process[[string] $e.Key] = [string] $e.Value }
     $folders = [ordered] @{
-        Profile      = [MetroOwnUser]::KnownFolder('5E6C858F-0E22-4760-9AFE-EA3317B67173')
-        LocalAppData = [MetroOwnUser]::KnownFolder('F1B32785-6FBA-4FCF-9D55-7B8E7F157091')
+        Profile        = [MetroOwnUser]::KnownFolder('5E6C858F-0E22-4760-9AFE-EA3317B67173')
+        LocalAppData   = [MetroOwnUser]::KnownFolder('F1B32785-6FBA-4FCF-9D55-7B8E7F157091')
         RoamingAppData = [MetroOwnUser]::KnownFolder('3EB685DB-65F9-4CF6-A03A-E3EF65729F3D')
-        Programs     = [MetroOwnUser]::KnownFolder('A77F5D77-2E2B-44C3-A6A2-ABA601054A51')
+        Programs       = [MetroOwnUser]::KnownFolder('A77F5D77-2E2B-44C3-A6A2-ABA601054A51')
     }
-    return @{ ProfileDir = [MetroOwnUser]::ProfileDirectory(); Folders = $folders; Inherited = $inherited }
+    $own = ConvertFrom-EnvironmentBlock ([MetroOwnUser]::EnvironmentBlock())
+    return @{ ProfileDir = [MetroOwnUser]::ProfileDirectory(); Folders = $folders; Process = $process; Own = $own }
 }
