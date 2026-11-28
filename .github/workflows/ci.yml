@@ -228,6 +228,26 @@ jobs:
           esac
           test "$RUNNER_OS" = "$WANT_OS"
           test "$RUNNER_ARCH" = "$WANT_ARCH"
+      # The embeddinggemma2 decoder sandbox fails closed without Landlock, and
+      # containers share the host kernel. Say so before building anything.
+      - name: Self-hosted runner kernel has Landlock enabled
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import ctypes, os, sys
+          libc = ctypes.CDLL(None, use_errno=True)
+          # landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION), x86_64
+          abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint(1))
+          if abi < 3:
+              why = os.strerror(ctypes.get_errno()) if abi < 0 else f"ABI {abi}"
+              print(f"::error::Landlock is unavailable on runner {os.environ.get('RUNNER_NAME', '?')} ({why}). "
+                    "Add landlock to the host kernel's lsm= boot parameter (for an LXC guest, the "
+                    "hypervisor's); see ops/ci-hosts/README.md.")
+              sys.exit(1)
+          print(f"Landlock ABI {abi}")
+          PY
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false

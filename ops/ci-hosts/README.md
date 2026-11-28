@@ -15,6 +15,26 @@ Self-hosted GitHub Actions runners for `wnzn/metro`, from 0.6.5 on:
 Never print or log a runner token. Write it to a mode-600 file on the host,
 and let the script delete it after use.
 
+## Linux host requirements
+
+Any job can land on any runner with the label, so every Linux host must
+meet the needs of every job:
+
+- **Landlock enabled in the running kernel.** The embeddinggemma2 decoder
+  sandbox fails closed without it (`services/embeddinggemma2/README.md`), and
+  the `containers` job checks for it first. Check with
+  `cat /sys/kernel/security/lsm`, which must list `landlock`. If it's missing,
+  add it to the kernel's `lsm=` boot parameter and reboot, keeping the
+  modules that are already listed. An LXC guest uses its hypervisor's kernel,
+  so on Proxmox you change the host's command line (`/etc/kernel/cmdline`, or
+  `GRUB_CMDLINE_LINUX` in `/etc/default/grub`), refresh the boot entries, and
+  reboot the hypervisor. In a container, `dmesg` shows
+  `landlock: Disabled but requested by user space` when Landlock is missing.
+- **Browser extensions.** Desktop packages can install Chromium
+  extensions system-wide. On debian, KDE's `webext-plasma-browser-integration`
+  does this. The admin panel's browser test starts Chromium with
+  `--disable-extensions`, so it sees only the page's own console output.
+
 ## Debian
 
 1. As root: `sudo bash ops/ci-hosts/debian-setup.sh`. This script:
