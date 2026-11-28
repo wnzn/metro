@@ -71,7 +71,8 @@ fn marked(path: &Path) -> Option<String> {
 }
 
 fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
+    // Linux renameat2(RENAME_NOREPLACE); macOS renameatx_np(RENAME_EXCL).
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
@@ -88,7 +89,7 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
     {
         let _ = (from, to);
         Err(io::ErrorKind::Unsupported.into())
@@ -161,7 +162,7 @@ impl Drop for LegacyLock {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_vendor = "apple")))]
 mod tests {
     use super::*;
 

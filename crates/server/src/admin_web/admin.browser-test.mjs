@@ -132,7 +132,11 @@ async function startChrome() {
   const executable = findChrome();
   profile = mkdtempSync(join(tmpdir(), "metro-admin-test-"));
   chrome = spawn(executable, [
+    // --disable-extensions: distro packages can preinstall external extensions
+    // (Debian's KDE plasma-browser-integration logs from a content script on
+    // every page), and the console test below must see only the page.
     "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+    "--disable-extensions",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     "--host-resolver-rules=MAP metro.lan 127.0.0.1, MAP metro.tail1234.ts.net 127.0.0.1", "about:blank",
   ], { stdio: "ignore" });
@@ -880,7 +884,8 @@ await test("the page never logs to the console and has no CSP violations", async
   const logs = consoleMsgs.filter((m) => m.method === "Runtime.consoleAPICalled");
   const csp = consoleMsgs.filter((m) => m.method === "Log.entryAdded" && /Content Security Policy|Refused/.test(m.params.entry.text));
   const exc = consoleMsgs.filter((m) => m.method === "Runtime.exceptionThrown");
-  assert(logs.length === 0, logs.length + " console calls");
+  const where = (m) => m.params.stackTrace?.callFrames?.[0]?.url || "unknown source";
+  assert(logs.length === 0, logs.length + " console calls from " + [...new Set(logs.map(where))].join(", "));
   assert(csp.length === 0, "CSP: " + csp.map((m) => m.params.entry.text).join("; "));
   assert(exc.length === 0, "exceptions: " + exc.map((m) => m.params.exceptionDetails.text).join("; "));
 });
