@@ -1,8 +1,9 @@
 # Update checks and installation
 
 > Update checks and managed Linux desktop updates were released in Metro 0.5.0.
-> Windows in-app updates and Windows journal diagnostics described below are
-> were released in Metro 0.6.5. Windows updates in 0.6.4 are manual.
+> Windows in-app updates and Windows journal diagnostics described below
+> were released in Metro 0.6.5. Windows updates in 0.6.4 and earlier are
+> manual.
 > [Unattended native Windows CI](acceptance.md#pre-release-gate-metro-065-2026-11-28-github-ci-and-local)
 > exercised both update paths with fixtures, not a published update or
 > a person at the desktop.

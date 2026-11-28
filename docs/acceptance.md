@@ -29,6 +29,15 @@ The `containers` job reported Landlock ABI 8. The Mac job installed the
 archive and passed its headless check; the runner had no Aqua session,
 so it did not open an app window.
 
+**Final PR CI.** [Run 46172468310](https://github.com/wnzn/metro/actions/runs/46172468310)
+(created `2026-11-28T17:48:49Z`) at `13d4e12`, the head of
+[PR #27](https://github.com/wnzn/metro/pull/27), succeeded. Its Linux
+jobs ran on `metro-ci-linux-docker-services-2`, `package-smoke /
+desktop-macos` on `metro-ci-macos-arm64`, and `windows-update-builds`,
+`package-smoke / desktop-windows` and the three `package-smoke /
+windows-distribution` jobs (including `updates`) on GitHub-hosted
+`windows-2025`. `release-policy`, `release` and `publish` were skipped.
+
 The [0.6.5 guide](released-0.6.5.md) describes the shipped changes.
 
 **Assets** (22):
@@ -89,14 +98,14 @@ remain unverified.
 ## Pre-release gate: Metro 0.6.5 (2026-11-28, GitHub CI and local)
 
 These checks preceded publication and did not use release files. See
-[what changed](released-0.6.5.md). The earlier checks on `release/065`
-at `43023f7` and on PR #26 and its merge preceded the self-hosted CI lane
-and the port fixes (`ac7a975`, `43f3d01`).
+[what changed](released-0.6.5.md). `release/065` at `43023f7` (version
+0.6.5). Neither CI run below contains the self-hosted CI lane
+(`lane/065-ci`: self-hosted runner selection, the macOS arm64 archive,
+bookworm-built Linux binaries) or the port fixes (`ac7a975`, `43f3d01`);
+no CI run of `release/065` was recorded at this point. The later
+[final PR CI and release runs](#published-metro-065-2026-11-28-github-release-v065)
+are recorded with the release.
 
-- **Final PR CI:** [run 46172468310](https://github.com/wnzn/metro/actions/runs/46172468310)
-  at `13d4e12` on [PR #27](https://github.com/wnzn/metro/pull/27) passed
-  every applicable check, including the self-hosted Linux and macOS jobs
-  and the native Windows update checks. Release-only jobs were skipped.
 - **Native Windows CI:** all required checks passed on
   [PR #26](https://github.com/wnzn/metro/pull/26) at `cd78e6d` in
   [run 46134350031](https://github.com/wnzn/metro/actions/runs/46134350031),
@@ -119,8 +128,10 @@ and the port fixes (`ac7a975`, `43f3d01`).
   `api.rs` and `updates.rs`) by holding bound sockets that never listen,
   for the whole test; `43f3d01` does the same for the release-fetcher and
   runner HTTP fixtures.
-- **Earlier CI runs:** The `desktop` job in the PR #26 and merge runs
-  used the older `metro-ci-linux-x64` runner.
+- **Self-hosted CI:** `metro-ci-linux-docker` and `metro-ci-macos-arm64`
+  are registered and online. Neither run above contains the workflows
+  that select them, so no job on either is recorded. (The `desktop` job in
+  both runs used the older `metro-ci-linux-x64` runner.)
 - **Local Linux, at `43023f7`:** `cargo fmt --all --check` and
   `cargo clippy --locked --workspace --all-targets -- -D warnings`
   passed. `cargo test --locked --workspace` with
@@ -138,12 +149,15 @@ and the port fixes (`ac7a975`, `43f3d01`).
 **Not verified:** native Windows by a person, an update from a real
 Sigstore-signed release, the MSI kill scenarios' stay-on-old and
 stop-safely recovery paths in native end-to-end runs (covered by unit
-tests only), or a macOS GUI launch on the Mac runner.
+tests only), any CI run of the macOS arm64 archive or on either
+self-hosted runner, or a macOS app launch on the Mac runner. (The
+release record above covers the later self-hosted and macOS runs.)
 
 ## Source only: self-hosted CI runners and an ad hoc Apple-silicon build (2026-11-28, CI lane, local)
 
 `lane/065-ci` at `9aef369`, merged with `feat/windows-updates` at `af0dac6`
-(later released in 0.6.5; [deploy.md](deploy.md#which-machines-run-ci),
+(in the source, not released at the time; later released in 0.6.5;
+[deploy.md](deploy.md#which-machines-run-ci),
 [install.md](install.md#desktop-on-macos)):
 
 - trusted runs put every Linux job on `metro-ci-linux-docker` and
