@@ -37,7 +37,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules below describe the current source. For the published changes,
-see [New in Metro 0.6.4](docs/released-0.6.4.md); for later changes, see
+see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 - Stay inside the files you were assigned. Don't edit another lane's files;
@@ -550,14 +550,18 @@ see [New in Metro 0.6.4](docs/released-0.6.4.md); for later changes, see
     Documents & media gate (497 Rust tests, the 83 hardened media-service
     tests, `nsh test` 106/106) and the earlier 403-test gate are historical
     milestones.
-  - **Metro 0.6.4 is published**: stable GitHub release `v0.6.4`
-    (2026-11-28T01:51:42Z), tag on `ddbfe42` (PR #24), made by CI run
-    46090688619, with 18 assets, Sigstore-signed `SHA256SUMS`, unsigned
-    Windows files and signed GHCR images (see [release record](docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064)).
+  - **Metro 0.6.5 is published**: stable GitHub release `v0.6.5`
+    (2026-11-28T19:30:27Z), tag on `0100465` (PR #27), made by CI run
+    46176489522, with 22 assets, Sigstore-signed `SHA256SUMS`, unsigned
+    Windows files, an ad hoc signed Apple-silicon archive and signed GHCR
+    images (see [release record](docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
     Native Windows by a person, real vendor accounts and real sign-ins
-    remain unverified. [0.6.4 work](docs/released-0.6.4.md) is
-    released; [0.6.5 work](docs/next-source.md) is not.
-  - The previous release was [Metro 0.6.3](docs/acceptance.md#published-metro-063-2026-11-27-github-release-v063)
+    remain unverified. The Mac install check was headless.
+    [0.6.5 work](docs/released-0.6.5.md) is released;
+    [0.6.6](docs/next-source.md) is not.
+  - The previous release was [Metro 0.6.4](docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064)
+    (`v0.6.4` on `ddbfe42`, CI run 46090688619), and before it
+    [Metro 0.6.3](docs/acceptance.md#published-metro-063-2026-11-27-github-release-v063)
     (`v0.6.3` on `f5c0cf2`, CI run 46065803816), and before it
     [Metro 0.6.2](docs/acceptance.md#published-metro-062-2026-11-27-github-release-v062)
     (`v0.6.2` on `3c0e4d1`, CI run 45980066265), and before it
@@ -585,7 +589,7 @@ see [New in Metro 0.6.4](docs/released-0.6.4.md); for later changes, see
     native audio and video playback, seeking or the native file picker for
     library uploads, until a run is recorded.
 - **User and operator docs use prebuilt files only:** the desktop app
-  (Windows, Linux; in the source, not released, also an ad hoc signed,
+  (Windows, Linux and an ad hoc signed,
   not notarized macOS arm64 archive, updated manually), the server and
   runner images, and the Linux runner
   binary from https://github.com/wnzn/metro. They never ask anyone to
@@ -593,23 +597,24 @@ see [New in Metro 0.6.4](docs/released-0.6.4.md); for later changes, see
   sidecar next to the desktop app. Source builds live only in
   [docs/development.md](docs/development.md). Docs point to the published
   release by the names and URLs recorded in `docs/acceptance.md`: the
-  current one is **Metro 0.6.4**
-  (https://github.com/wnzn/metro/releases/tag/v0.6.4, tag `v0.6.4` on
-  `ddbfe42`), with `Metro-0.6.4-linux-x64.tar.gz`,
-  `Metro-0.6.4-windows-x64.zip`,
-  `Metro-0.6.4-windows-x64.unsigned-preview.msi`,
-  `Metro-runner-0.6.4-linux-x64.tar.gz` (each with `.sha256`), the
+  current one is **Metro 0.6.5**
+  (https://github.com/wnzn/metro/releases/tag/v0.6.5, tag `v0.6.5` on
+  `0100465`), with `Metro-0.6.5-linux-x64.tar.gz`,
+  `Metro-0.6.5-windows-x64.zip`,
+  `Metro-0.6.5-windows-x64.unsigned-preview.msi`,
+  `Metro-0.6.5-macos-arm64.tar.gz`,
+  `Metro-runner-0.6.5-linux-x64.tar.gz` (each with `.sha256`), the
   installer scripts, `SHA256SUMS` with its Sigstore bundle, `IMAGES.txt`,
-  and the images `ghcr.io/wnzn/metro-server:v0.6.4`,
-  `ghcr.io/wnzn/metro-runner:v0.6.4` and
-  `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.4` (pinned by digest). Windows
+  and the images `ghcr.io/wnzn/metro-server:v0.6.5`,
+  `ghcr.io/wnzn/metro-runner:v0.6.5` and
+  `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` (pinned by digest). Windows
   files are **unsigned** (no Authenticode). Docs never present source
   that came after a release's commit as part of that release; label it
   "in the source, not released". A newer release is named in docs only
   once its publication is recorded in `docs/acceptance.md`. The desktop app's **Use locally**
   runs a bundled local server with no token, and its owner-only, per-Space,
   read-only local tools (`workspace.list`/`workspace.read`, still list
-  and read only in 0.6.4) never stand in
+  and read only in 0.6.5) never stand in
   for an operator's separately installed runner or for the app's built-in
   runner. It and the other features
   checked in the 0.2.0 Linux candidate are described as verified in that
@@ -629,8 +634,8 @@ see [New in Metro 0.6.4](docs/released-0.6.4.md); for later changes, see
   This doesn't relax provider URL rules.
 - **Updates** require a verified published release and an explicit
   install action. Source and preview builds don't offer updates. Eligible
-  managed Linux desktop installs update in-app. In the 0.6.5 source, not
-  released, so do managed Windows script installs and per-user MSI
+  managed Linux desktop installs update in-app. Since 0.6.5, so do
+  managed Windows script installs and per-user MSI
   installs. Older Windows script installs need one explicit update with
   the verified installer script before in-app updates are enabled.
   Portable copies stay manual; servers and Docker runners get notices only.

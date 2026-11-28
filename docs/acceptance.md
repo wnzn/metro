@@ -3,14 +3,108 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
-## Source only: Metro 0.6.5 (2026-11-28, GitHub CI and local)
+## Published: Metro 0.6.5 (2026-11-28, GitHub release v0.6.5)
 
-In the source, not released. See [what changed](next-source.md).
-`release/065` at `43023f7` (version 0.6.5). Neither CI run below
-contains the self-hosted CI lane (`lane/065-ci`: self-hosted runner
-selection, the macOS arm64 archive, bookworm-built Linux binaries) or
-the port fixes (`ac7a975`, `43f3d01`); no CI run of `release/065` is
-recorded.
+**What was published.** The stable
+[Metro 0.6.5 release](https://github.com/wnzn/metro/releases/tag/v0.6.5)
+was published at `2026-11-28T19:30:27Z` (not a draft or prerelease,
+marked latest). Tag `v0.6.5` points to
+`01004650ece82f4759a9ed504a12837dc2aea3c1`, the merge of
+[PR #27](https://github.com/wnzn/metro/pull/27).
+The publishing run was the push to `main`,
+[CI 46176489522](https://github.com/wnzn/metro/actions/runs/46176489522)
+(created `2026-11-28T18:33:17Z`), which succeeded. Windows code signing
+was skipped.
+
+**Release runners.** This was the first release built on the new
+self-hosted runners. All the jobs listed here succeeded:
+
+| Runner | Jobs |
+| --- | --- |
+| `metro-ci-linux-docker-services-2` | `desktop`, `packaging`, `containers`, `rust`, `release / meta`, `release / ui`, `release / runner-linux`, `release / desktop-linux` |
+| `metro-ci-macos-arm64` | `release / desktop-macos` |
+| GitHub-hosted | `workflows`, `release-policy`, `release / desktop-windows`, `release / windows-distribution / seed`, `release / windows-distribution / preview`, `publish / authorize`, `publish / tag`, `publish / assets`, `publish / images / guard`, both `publish / images / build` jobs (amd64 and arm64), `publish / images / media`, `publish / images / publish`, `publish / images / sign`, `publish / sign / authorize`, `publish / sign / sign`, `publish / publish` |
+
+The `containers` job reported Landlock ABI 8. The Mac job installed the
+archive and passed its headless check; the runner had no Aqua session,
+so it did not open an app window.
+
+**Final PR CI.** [Run 46172468310](https://github.com/wnzn/metro/actions/runs/46172468310)
+(created `2026-11-28T17:48:49Z`) at `13d4e12`, the head of
+[PR #27](https://github.com/wnzn/metro/pull/27), succeeded. Its Linux
+jobs ran on `metro-ci-linux-docker-services-2`, `package-smoke /
+desktop-macos` on `metro-ci-macos-arm64`, and `windows-update-builds`,
+`package-smoke / desktop-windows` and the three `package-smoke /
+windows-distribution` jobs (including `updates`) on GitHub-hosted
+`windows-2025`. `release-policy`, `release` and `publish` were skipped.
+
+The [0.6.5 guide](released-0.6.5.md) describes the shipped changes.
+
+**Assets** (22):
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.6.5-linux-x64.tar.gz` + `.sha256` | `Metro-0.6.5-linux-x64.tar.gz.sigstore.json` |
+| `Metro-0.6.5-macos-arm64.tar.gz` + `.sha256` | `Metro-0.6.5-macos-arm64.tar.gz.sigstore.json`; app ad hoc signed, not notarized |
+| `Metro-0.6.5-windows-x64.zip` + `.sha256` | No Authenticode; check against the signed manifest |
+| `Metro-0.6.5-windows-x64.unsigned-preview.msi` + `.sha256` | No Authenticode; check against the signed manifest |
+| `Metro-runner-0.6.5-linux-x64.tar.gz` + `.sha256` | `Metro-runner-0.6.5-linux-x64.tar.gz.sigstore.json` |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Listed in `SHA256SUMS`; the PowerShell scripts have no Authenticode |
+| `IMAGES.txt` | Listed in `SHA256SUMS` |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest; there is no `latest` tag. The release's
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.5/IMAGES.txt)
+records these references and the workflow's keyless Sigstore verification
+of each digest against the exact source commit.
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.6.5` | `sha256:23834dac20adf044ee22886077718d8294d7ec0f3aeb47998b11799ea9f948c4` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:2d224fec2cfe610333c95c614cb712575a32cae12759752d9bafc3d5bcbcb1aa` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:2ca270ffbb94282866716e7c38dca8b3cabd94c8506b150e25570f4159cb2cb1` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.6.5` | `sha256:11debf1b2fe67389f827248be7892189d3ad3936acdaa94929f36c4ea730e391` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:77df2a725504c9b1e639784ab2488313f740e891d476588f23151fe86ddfb074` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:fc2621a87e9c614f98f78c52194199fb81a41168af556e190405a17f471404f3` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` | `sha256:754ed1d58ee0b996360ea14ba77f0a54b99a6a80e1013bfe0e10481ed36d004e` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:1b6257195251bcd75c996a805e36735e2e44bfcf329206a1eaf14a1cd39d9593` | `linux/amd64` |
+
+**How it was checked** (2026-11-29, read-only):
+
+```sh
+gh release view v0.6.5 --repo wnzn/metro --json tagName,publishedAt,isPrerelease,isDraft,url,assets
+gh api repos/wnzn/metro/releases/latest --jq .tag_name
+gh api repos/wnzn/metro/git/ref/tags/v0.6.5
+gh pr view 27 --repo wnzn/metro --json mergeCommit,url
+gh api repos/wnzn/metro/actions/runs/46176489522
+gh api repos/wnzn/metro/actions/runs/46176489522/jobs --paginate
+gh api repos/wnzn/metro/actions/jobs/141081015025/logs
+gh run view 46176489522 --repo wnzn/metro --job 141076319559 --log
+gh pr checks 27 --repo wnzn/metro
+gh api repos/wnzn/metro/actions/runs/46172468310
+gh release download v0.6.5 --repo wnzn/metro -p IMAGES.txt -p SHA256SUMS -D <new empty dir>
+```
+
+The release lists all 22 asset names and `IMAGES.txt` matched its
+checksum in `SHA256SUMS`. No release binary or container was run and no
+signature was independently verified in this check. The native Windows
+and macOS CI runs were unattended. Real vendor accounts and sign-ins
+remain unverified.
+
+**Release record check** (2026-11-29, local):
+`python3 -m unittest discover -s packaging`: 298 tests, 275 passed and
+23 skipped.
+
+## Pre-release gate: Metro 0.6.5 (2026-11-28, GitHub CI and local)
+
+These checks preceded publication and did not use release files. See
+[what changed](released-0.6.5.md). `release/065` at `43023f7` (version
+0.6.5). Neither CI run below contains the self-hosted CI lane
+(`lane/065-ci`: self-hosted runner selection, the macOS arm64 archive,
+bookworm-built Linux binaries) or the port fixes (`ac7a975`, `43f3d01`);
+no CI run of `release/065` was recorded at this point. The later
+[final PR CI and release runs](#published-metro-065-2026-11-28-github-release-v065)
+are recorded with the release.
 
 - **Native Windows CI:** all required checks passed on
   [PR #26](https://github.com/wnzn/metro/pull/26) at `cd78e6d` in
@@ -56,12 +150,14 @@ recorded.
 Sigstore-signed release, the MSI kill scenarios' stay-on-old and
 stop-safely recovery paths in native end-to-end runs (covered by unit
 tests only), any CI run of the macOS arm64 archive or on either
-self-hosted runner, or a macOS app launch on the Mac runner.
+self-hosted runner, or a macOS app launch on the Mac runner. (The
+release record above covers the later self-hosted and macOS runs.)
 
 ## Source only: self-hosted CI runners and an ad hoc Apple-silicon build (2026-11-28, CI lane, local)
 
 `lane/065-ci` at `9aef369`, merged with `feat/windows-updates` at `af0dac6`
-(in the source, not released; [deploy.md](deploy.md#which-machines-run-ci),
+(in the source, not released at the time; later released in 0.6.5;
+[deploy.md](deploy.md#which-machines-run-ci),
 [install.md](install.md#desktop-on-macos)):
 
 - trusted runs put every Linux job on `metro-ci-linux-docker` and
@@ -71,9 +167,10 @@ self-hosted runner, or a macOS app launch on the Mac runner.
 - `desktop-macos` is restored for Apple silicon only, ad hoc signed, and its
   archive is part of every preview and release, with a Sigstore bundle.
 
-**Not yet shown:** any GitHub run of these workflows, either self-hosted
-runner taking a job, the macOS build or launch smoke on the Mac runner, the
-rootless-Docker `containers` job, or a release with the macOS archive.
+**Not yet shown at this cut:** any GitHub run of these workflows, either
+self-hosted runner taking a job, the macOS build or launch smoke on the
+Mac runner, the rootless-Docker `containers` job, or a release with the
+macOS archive. See the later [release record](#published-metro-065-2026-11-28-github-release-v065).
 
 Checked locally, with `TMPDIR` off `/tmp`:
 

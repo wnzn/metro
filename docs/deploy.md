@@ -5,27 +5,28 @@ source is for contributors: [development.md](development.md).
 
 ## Release files and images
 
-> **Latest release: [Metro 0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4)**,
-> published 2026-11-28 from commit `ddbfe42` of
+> **Latest release: [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)**,
+> published 2026-11-28 from commit `0100465` of
 > <https://github.com/wnzn/metro>. Releases are published automatically
 > when a version bump is merged into the protected `main` branch
 > ([CI and publishing](#ci-and-publishing)). Each archive and MSI comes
 > with a `.sha256` file beside it. The full release file list
 > is in [install.md](install.md#official-releases); what was checked is in
-> [acceptance](acceptance.md#published-metro-064-2026-11-28-github-release-v064).
+> [acceptance](acceptance.md#published-metro-065-2026-11-28-github-release-v065).
 > The image digests are in the release's
-> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.4/IMAGES.txt).
+> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.5/IMAGES.txt).
 
-| Part | Where | Name in 0.6.4 |
+| Part | Where | Name in 0.6.5 |
 | --- | --- | --- |
-| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.6.4` (`linux/amd64`, `linux/arm64`) |
-| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.6.4` (`linux/amd64`, `linux/arm64`) |
-| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.4` (`linux/amd64`, no weights) |
-| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.6.4) | `Metro-0.6.4-windows-x64.zip` and `Metro-0.6.4-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
-| Desktop, Linux x64 | Releases | `Metro-0.6.4-linux-x64.tar.gz` (+ `.sha256`) |
-| Runner, Linux x64 binary | Releases | `Metro-runner-0.6.4-linux-x64.tar.gz` (+ `.sha256`) |
+| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.6.5` (`linux/amd64`, `linux/arm64`) |
+| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.6.5` (`linux/amd64`, `linux/arm64`) |
+| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` (`linux/amd64`, no weights) |
+| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.6.5) | `Metro-0.6.5-windows-x64.zip` and `Metro-0.6.5-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
+| Desktop, Linux x64 | Releases | `Metro-0.6.5-linux-x64.tar.gz` (+ `.sha256`) |
+| Desktop, Apple silicon | Releases | `Metro-0.6.5-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
+| Runner, Linux x64 binary | Releases | `Metro-runner-0.6.5-linux-x64.tar.gz` (+ `.sha256`) |
 
-`<tag>` is the release tag, `v` plus the version (for example `v0.6.4`).
+`<tag>` is the release tag, `v` plus the version (for example `v0.6.5`).
 The Windows files ship without an Authenticode signature until a
 code-signing certificate is set up
 ([Windows releases](#windows-releases-signed-or-unsigned)); expect
@@ -211,8 +212,8 @@ It runs:
 - the desktop checks and tests (the test builds below package the app);
 - both container targets;
 - the packaging and workflow tests;
-- unsigned test builds for Linux and Windows and, in the source but not
-  released, an ad hoc signed Apple-silicon Mac
+- unsigned test builds for Linux and Windows and an ad hoc signed
+  Apple-silicon Mac build
   ([install.md](install.md#test-builds-from-github-actions)).
 
 Each pull request into `main` and each push to `main` runs only the jobs its
@@ -255,10 +256,12 @@ verified so far is in [acceptance.md](acceptance.md).
 
 ### Which machines run CI
 
-**In the source, not released.** Metro 0.6.4 ran everything on GitHub's
-machines except the `desktop` job. The 0.6.5 source moves the Linux and
-macOS jobs, including release builds, to two self-hosted runners. Setting
-them up is in [ops/ci-hosts](../ops/ci-hosts/README.md).
+Starting with Metro 0.6.5, trusted Linux and macOS jobs, including the
+release builds, use two self-hosted runners. Metro 0.6.4 ran everything on
+GitHub's machines except the `desktop` job. See the
+[0.6.5 release record](acceptance.md#published-metro-065-2026-11-28-github-release-v065)
+for the jobs that ran on each runner, and
+[ops/ci-hosts](../ops/ci-hosts/README.md) for setup.
 
 The first step of the `workflows` job decides, on a GitHub machine, whether
 a run may use them. It allows only these two:
@@ -308,8 +311,8 @@ bots, other branches and any case CI can't decide.
   job would reach the Proxmox host and every other container on it. A
   dedicated VM is recommended
   ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
-  Its kernel also has Landlock disabled, so the `containers` job fails
-  closed there until Landlock is enabled on that host.
+  The `containers` job fails closed if Landlock is unavailable; the
+  0.6.5 release run reported Landlock ABI 8.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
@@ -320,9 +323,9 @@ bots, other branches and any case CI can't decide.
 
 ### Releases from `main` on a version bump
 
-This process published Metro 0.6.4 from `ddbfe42` in CI run
-[46090688619](https://github.com/wnzn/metro/actions/runs/46090688619)
-([acceptance](acceptance.md#published-metro-064-2026-11-28-github-release-v064)).
+This process published Metro 0.6.5 from `0100465` in CI run
+[46176489522](https://github.com/wnzn/metro/actions/runs/46176489522)
+([acceptance](acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
 
 `packaging/release_policy.py` decides. A release runs only for a
 **protected, non-deleted, non-forced push to `refs/heads/main`** of
@@ -385,8 +388,8 @@ Re-run that run; it still releases. The order, in `release.yml` and then
    release as they are.
 4. Create the immutable `v<version>` tag on exactly that commit, with the
    workflow's own token.
-5. The exact release set: Windows and Linux, and in the source (not
-   released) the ad hoc signed Apple-silicon Mac.
+5. The exact release set: Windows, Linux and the ad hoc signed
+   Apple-silicon Mac.
 6. GHCR images, pushed, read back and signed.
 7. The Sigstore-signed `SHA256SUMS`.
 8. Publication: the files are uploaded to a staging draft, every digest
@@ -397,13 +400,13 @@ Image and file signatures are bound to `refs/heads/main` and to the exact
 commit. A rerun after a failure resumes, and a rerun after success changes
 nothing. A prerelease version is never marked latest.
 
-A release needs this setup, which was in place for 0.6.4:
+A release needs this setup, which was in place for 0.6.5:
 
 - **The `main` branch,** the repository's default branch, protected against
   deletion and force pushes. Changes, including version bumps, arrive
   through pull requests.
-- **macOS:** nothing. In the source (not released), releases include an
-  ad hoc signed Apple-silicon Mac that isn't notarized. No workflow reads
+- **macOS:** no signing setup. Releases include an ad hoc signed
+  Apple-silicon Mac build that isn't notarized. No workflow reads
   the Apple signing secrets; if they're set, nothing uses them. There's no
   Intel Mac build.
 - **Windows:** nothing while releases ship Windows unsigned

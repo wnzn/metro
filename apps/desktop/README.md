@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.6.4](../../docs/released-0.6.4.md) for the latest published
+See [New in Metro 0.6.5](../../docs/released-0.6.5.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,8 +11,8 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4)
-([what was checked](../../docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064)).
+[Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)
+([what was checked](../../docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
 checkout or a terminal to use the app; the build commands further down are
@@ -30,6 +30,8 @@ for contributors.
   check; the 0.6.0 Linux archive contains `install-desktop`.
 - **Windows x64:** `Metro-<version>-windows-x64.zip`, a portable ZIP. See
   [Windows portable package](#windows-portable-package).
+- **Apple silicon:** `Metro-<version>-macos-arm64.tar.gz`, ad hoc signed
+  and not notarized. See [macOS installation](../../docs/install.md#desktop-on-macos).
 
 Check each download against the `.sha256` file published beside it, or
 against the release's Sigstore-signed `SHA256SUMS`
@@ -41,10 +43,10 @@ described in [docs/install.md](../../docs/install.md). The Linux installer
 passed in a local test cut on Debian 13 and CachyOS
 ([acceptance](../../docs/acceptance.md#staged-installers-and-setup-at-57409bb-2026-11-23-project-manager-local)). They're published
 with each release since 0.3.2 and listed in its signed `SHA256SUMS`; the scripts themselves
-aren't code-signed, and the Windows one hasn't been run in a recorded test. 0.6.4 has no
-Mac download. In the source, not released, CI builds an ad hoc signed Apple-silicon
-`Metro-<version>-macos-arm64.tar.gz` for `install-metro-macos.sh`
-([install.md](../../docs/install.md#desktop-on-macos)); no person has tried it on a Mac.
+aren't code-signed. Unattended Windows CI exercised the script update path
+with fixtures. Since 0.6.5, `install-metro-macos.sh` ships with the
+Apple-silicon archive; CI installed it and checked it headlessly, but no
+person has tried it on a Mac.
 
 In 0.2.0, the first screen, **Connect to Metro**, offers two choices:
 
@@ -653,7 +655,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.6.4-windows-x64.zip`, a portable build with
+The release file is `Metro-0.6.5-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows
