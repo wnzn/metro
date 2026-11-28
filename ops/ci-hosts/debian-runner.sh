@@ -72,10 +72,10 @@ fi
 umask 077
 cat > .env <<EOF
 LANG=C.UTF-8
+PATH=$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$runner/hooks/job-started.sh
 ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$runner/hooks/job-completed.sh
 EOF
-printf '%s\n' "$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" > .path
 touch .metro-configured   # metro-ci-runner.path starts the service
 echo "configured metro-ci-linux-docker"

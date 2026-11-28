@@ -47,6 +47,14 @@ fi
 # Work dir: started clears the tool cache; completed clears everything.
 if [ "$phase" = started ]; then
   rm -rf -- "$runner/_work/_tool"
+  # Toolchains for every later step (the runner processes the hook's file commands;
+  # each line is prepended, so python ends up first). .env also sets PATH.
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    printf '%s\n' "$home/.cargo/bin" "$home/.local/opt/python/bin" >> "$GITHUB_PATH"
+  fi
+  p="$home/.local/opt/python/bin:$home/.cargo/bin:$PATH"
+  echo "job PATH: rustup=$(PATH="$p" command -v rustup || echo missing)" \
+    "python3=$(PATH="$p" command -v python3 || echo missing)"
 else
   wipe "$runner/_work"
 fi

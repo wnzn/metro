@@ -46,6 +46,13 @@ fi
 
 if [ "$phase" = started ]; then
   rm -rf -- "$runner/_work/_tool"
+  # Toolchains for every later step (the runner processes the hook's file commands).
+  # .env also sets PATH for the runner process; this keeps jobs right if it doesn't.
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    printf '%s\n' "$home/.cargo/bin" >> "$GITHUB_PATH"
+  fi
+  echo "job PATH: rustup=$(PATH="$home/.cargo/bin:$PATH" command -v rustup || echo missing)" \
+    "python3=$(PATH="$home/.cargo/bin:$PATH" command -v python3 || echo missing)"
 else
   wipe "$runner/_work"
 fi

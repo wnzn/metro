@@ -40,7 +40,7 @@ and let the script delete it after use.
    - installs actions/runner 2.338.2, checked by the release asset's sha256
    - installs the hooks
    - runs `config.sh`, passing the token in its environment
-   - writes `.env` and `.path`, then the marker file
+   - writes `.env` (hooks, `DOCKER_HOST`, `PATH`), then the marker file
 3. Optional: `sudo bash ops/ci-hosts/debian-setup.sh finalize` removes the
    SSH key and sets the shell to nologin.
 
@@ -67,13 +67,12 @@ This installs the following:
   `~/.local/opt/python`. The system Python is 3.9, and the build needs 3.11 or
   later.
 - Rust 1.98.1 with the target `aarch64-apple-darwin`.
-- The hooks, set in `.env`.
-- A job PATH, set in `.path`.
+- The hooks and `PATH`, set in `.env`.
 
 Xcode Command Line Tools provide `codesign`, `plutil` and `git`. Jobs
 download NSH themselves, pinned by digest.
 
-Restart the runner to load `.env` and `.path`. Use either:
+Restart the runner to load `.env`. Use either:
 - `sudo launchctl kickstart -k system/dev.metro.ci-runner`
 - or, as metro-ci while the runner is idle, `pkill -TERM -f Runner.Listener`.
   launchd's `KeepAlive` starts it again.
@@ -89,6 +88,15 @@ Restart the runner to load `.env` and `.path`. Use either:
 | `started` | the tool cache (`_work/_tool`) |
 | `completed` | all of `_work` |
 | both | temp dirs, and everything in HOME outside the persist list below |
+
+Job PATH: the runner loads `.env` into its own environment (v2.338.2
+`Runner.Listener/Program.cs`), so `PATH` there reaches every step. It never
+reads `.path`, which `env.sh` only writes. The `started` hook also prepends
+the toolchains through `$GITHUB_PATH`, which the runner processes for hooks
+(`Runner.Worker/JobHookProvider.cs`), and logs `command -v rustup python3`:
+
+- Debian: `~/.cargo/bin`
+- Mac: `~/.local/opt/python/bin`, then `~/.cargo/bin`
 
 On Linux, temp is the unit's private `/tmp` and `/var/tmp`. On the Mac, it's
 the per-user `DARWIN_USER_TEMP_DIR` and metro-ci's own entries in `/private/tmp`.

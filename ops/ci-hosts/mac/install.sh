@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run as metro-ci on the Mac, from a copy of ops/ci-hosts/mac. No sudo.
 # Installs the build toolchain for the macOS desktop job, the job hooks and the
-# runner's job PATH. Restart the runner afterwards (README).
+# runner's PATH (.env). Restart the runner afterwards (README).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 runner="$HOME/actions-runner"
@@ -34,11 +34,10 @@ chmod 700 "$runner/hooks/job-started.sh" "$runner/hooks/job-completed.sh"
 
 env_file="$runner/.env"
 touch "$env_file"; chmod 600 "$env_file"
-grep -v -E '^ACTIONS_RUNNER_HOOK_JOB_(STARTED|COMPLETED)=' "$env_file" > "$env_file.new" || true
+grep -v -E '^(PATH|ACTIONS_RUNNER_HOOK_JOB_(STARTED|COMPLETED))=' "$env_file" > "$env_file.new" || true
+# Runner.Listener loads .env into its environment; the runner never reads .path.
+printf 'PATH=%s\n' "$HOME/.local/opt/python/bin:$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> "$env_file.new"
 printf 'ACTIONS_RUNNER_HOOK_JOB_STARTED=%s\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s\n' \
   "$runner/hooks/job-started.sh" "$runner/hooks/job-completed.sh" >> "$env_file.new"
 mv "$env_file.new" "$env_file"
-
-# Job PATH (the runner reads .path at start).
-printf '%s\n' "$HOME/.local/opt/python/bin:$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" > "$runner/.path"
-echo "installed; restart the runner to load .env and .path"
+echo "installed; restart the runner to load .env"
