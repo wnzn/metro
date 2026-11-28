@@ -4,12 +4,11 @@
 `release.yml` workflow). The scripts below install those prebuilt archives
 for one person, without compiling anything. Each one is a standalone file
 that's also published as a release asset next to the archives, and each is
-listed in `SHA256SUMS` (except `install-metro-macos.sh` while there are no
-Mac builds). The latest published release is
-[Metro 0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4); its
-scripts are the 0.6.4 copies, so a change here after `ddbfe42` isn't in
+listed in `SHA256SUMS`. The latest published release is
+[Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5); its
+scripts are the 0.6.5 copies, so a change here after `0100465` isn't in
 it until the next release
-([acceptance](../docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064)).
+([acceptance](../docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
 
 Every installer checks the archive's SHA-256 before it extracts anything.
 It takes `--sha256 HEX`, `--checksum-file` (a `.sha256` sidecar or
@@ -23,7 +22,7 @@ it never attaches anything to a Space.
 | --- | --- | --- | --- |
 | `install-metro-linux.sh` | Linux x64 desktop | `~/.local/share/metro-desktop-app/versions/<v>` + `current` link, applications menu entry | `~/.config/metro-desktop` (your data) |
 | `install-metro-windows.ps1` | Windows x64 desktop | `%LOCALAPPDATA%\Programs\Metro\versions\<v>`, Start menu shortcut, per-user Installed apps entry | `%LOCALAPPDATA%\Metro\Desktop` |
-| `install-metro-macos.sh` | macOS desktop, Apple silicon (**not yet verified**; in the source, not released: see [macOS status](#macos-status)) | `~/Applications/Metro Desktop/Metro.app`; records in `~/Library/Application Support/Metro/Installer` | `~/Library/Application Support/Metro/Desktop` |
+| `install-metro-macos.sh` | macOS desktop, Apple silicon (headless CI check only; see [macOS status](#macos-status)) | `~/Applications/Metro Desktop/Metro.app`; records in `~/Library/Application Support/Metro/Installer` | `~/Library/Application Support/Metro/Desktop` |
 | `install-metro-runner-linux.sh` | Operator-managed runner, Linux x64 native | `~/.local/share/metro-runner`, settings in `~/.config/metro-runner/runner.env` (mode 600, no token) | the workspace and the token file |
 | `metro-runner-container.sh` / `.ps1` | Operator-managed runner on macOS or Windows (or Linux) with Docker or Podman | container `metro-runner` from `ghcr.io/wnzn/metro-runner:v<v>`, named volume at `/workspace` | the volume and the token file |
 
@@ -119,7 +118,7 @@ will be set up. They never say the runner is on.
 
 ## macOS status
 
-**In the source, not released.** `release.yml`'s `desktop-macos` job builds
+**Released in Metro 0.6.5.** `release.yml`'s `desktop-macos` job builds
 Apple silicon only (`macos-arm64`), on `metro-ci-macos-arm64` for trusted
 runs and GitHub's `macos-15` otherwise. It packages with `package.py`, ad hoc
 signs, installs with `install-metro-macos.sh` and runs
@@ -129,6 +128,7 @@ a LaunchDaemon; a GitHub-hosted Mac without Aqua fails). Its `dist-desktop-macos
 every preview and release: `release_assets.MACOS` and
 `release_signatures.MACOS_TARGETS` list it, the archive gets its own
 Sigstore bundle, and `install-metro-macos.sh` ships beside it.
+The 0.6.5 release build passed the headless check, not a GUI launch.
 
 There's no Developer ID signing or notarization, and no Intel Mac.
 `macos_release.py` (Developer ID, notarize, staple) and its tests stay but
@@ -158,10 +158,10 @@ How that code works:
 ## Release signing (protected `main` only)
 
 The pipeline below is implemented and covered by local contract tests. It
-published Metro 0.6.4 from `ddbfe42` in CI run 46090688619 with Windows
+published Metro 0.6.5 from `0100465` in CI run 46176489522 with Windows
 unsigned, as in previous releases. The signatures are the Sigstore bundles for
-`SHA256SUMS` and the two Linux archives (in the source, not released, also
-the macOS archive), and the GHCR image signatures.
+`SHA256SUMS`, the two Linux archives and the macOS archive, and the GHCR
+image signatures.
 Windows Authenticode signing has never run.
 Who may release, which version, and when: `release_policy.py` and
 [docs/deploy.md](../docs/deploy.md#releases-from-main-on-a-version-bump).
@@ -188,14 +188,14 @@ Release order, on an eligible protected `main` push (a version bump):
 3. `release_policy.py tag` creates the immutable `v<version>` tag on exactly
    the pushed commit, or accepts it there on a rerun. It's never moved.
 4. `release_assets.py` assembles the release. It requires the Linux,
-   Windows and (in the source, not released) ad hoc macOS arm64 desktop
+   Windows and ad hoc macOS arm64 desktop
    archives, the MSI, the runner, the sidecars, the scripts and `metro-tui`
    in every desktop archive, and refuses any other macOS archive. The Windows files must match the switch: signed ones carry
    Authenticode signatures; unsigned ones are labelled `unsigned-preview`
    with their commit, the MSI is `….unsigned-preview.msi` without a
    signature, and the scripts are this checkout's.
 5. GHCR images are pushed, read back and signed (`release-images.yml`).
-6. `SHA256SUMS` and the `.tar.gz` archives (Linux, and macOS in the source) get Sigstore signatures
+6. `SHA256SUMS` and the `.tar.gz` archives (Linux and macOS) get Sigstore signatures
    (`sign-release-assets.yml`), bound to `refs/heads/main` and the commit.
 7. `release_policy.py publish` uploads exactly that set to a staging draft,
    compares every digest GitHub reports, then makes the release public. It

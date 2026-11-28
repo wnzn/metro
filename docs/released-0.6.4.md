@@ -22,4 +22,4 @@ for earlier features.
   gating are unchanged, so shell commands still ask by default. See
   [Agents](spaces.md#agents) and [Tools](runner.md#tools).
 
-Later changes are [in the source, not released](next-source.md).
+The [0.6.5 changes](released-0.6.5.md) came in the next release.

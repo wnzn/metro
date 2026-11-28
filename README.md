@@ -26,8 +26,9 @@ server yourself, or let the desktop app run one just for you. Each person
 brings their own model, and each Space can give the agent tools over its
 own files.
 
-The guide below is for [Metro 0.6.4](docs/released-0.6.4.md), which builds
-on [Metro 0.6.3](docs/released-0.6.3.md), [Metro 0.6.2](docs/released-0.6.2.md),
+The guide below is for [Metro 0.6.5](docs/released-0.6.5.md), which builds
+on [Metro 0.6.4](docs/released-0.6.4.md), [Metro 0.6.3](docs/released-0.6.3.md),
+[Metro 0.6.2](docs/released-0.6.2.md),
 [Metro 0.6.1](docs/released-0.6.1.md),
 [Metro 0.6.0](docs/released-0.6.0.md),
 [Metro 0.5.1](docs/released-0.5.1.md)
@@ -84,21 +85,22 @@ Prefer HTTPS or an SSH port forward for remote servers. The desktop asks
 before sending a token over ordinary plain HTTP; see
 [transport and proxy rules](docs/released-0.5.0.md#http-tailscale-and-proxies).
 
-> **Latest release: [Metro 0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4)**
-> (2026-11-28). Downloads: `Metro-0.6.4-linux-x64.tar.gz`,
-> `Metro-0.6.4-windows-x64.zip`, `Metro-0.6.4-windows-x64.unsigned-preview.msi`
-> and `Metro-runner-0.6.4-linux-x64.tar.gz` (each with a `.sha256`), the
-> installer scripts, and `SHA256SUMS` with its Sigstore bundle. Images,
-> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.4/IMAGES.txt):
-> `ghcr.io/wnzn/metro-server:v0.6.4` and `ghcr.io/wnzn/metro-runner:v0.6.4`
-> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.4`
-> (`linux/amd64`, no weights). 0.6.4 has no macOS build; the source, not
-> released, adds an ad hoc signed Apple-silicon one ([macOS](docs/install.md#desktop-on-macos)). Windows
+> **Latest release: [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)**
+> (2026-11-28). Downloads: `Metro-0.6.5-linux-x64.tar.gz`,
+> `Metro-0.6.5-windows-x64.zip`, `Metro-0.6.5-windows-x64.unsigned-preview.msi`,
+> `Metro-0.6.5-macos-arm64.tar.gz` and `Metro-runner-0.6.5-linux-x64.tar.gz`
+> (each with a `.sha256`), the installer scripts, and `SHA256SUMS` with its
+> Sigstore bundle. Images,
+> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.5/IMAGES.txt):
+> `ghcr.io/wnzn/metro-server:v0.6.5` and `ghcr.io/wnzn/metro-runner:v0.6.5`
+> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5`
+> (`linux/amd64`, no weights). The [Apple-silicon build](docs/install.md#desktop-on-macos)
+> is ad hoc signed, not notarized. Windows
 > files are **unsigned** (no Authenticode signature), so expect SmartScreen
 > warnings and check them against the Sigstore-signed `SHA256SUMS`
 > ([docs/install.md](docs/install.md#check-a-download)). The desktop app
 > hasn't been tried by a person on native Windows. Real vendor accounts and
-> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064).
+> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065).
 
 ## Repository layout
 

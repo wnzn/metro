@@ -6,7 +6,7 @@ personal or Space runners (`metro-runner`), and it never signs anything:
 the Windows signer and every release job stay on their own workflows.
 GitHub-hosted Windows jobs aren't affected.
 
-> **Retired in the 0.6.5 source (not released):** no workflow sends jobs to
+> **Retired in Metro 0.6.5:** no workflow sends jobs to
 > this runner any more; they use `metro-ci-linux-docker`
 > ([ops/ci-hosts](../ci-hosts/README.md)). The rest of this page describes
 > the stack as it was.
@@ -28,7 +28,7 @@ GitHub-hosted Windows jobs aren't affected.
   single label `metro-ci-linux-x64` and none of GitHub's default labels
   (`self-hosted`, `Linux`, `X64`). A workflow reaches it only with
   `runs-on: metro-ci-linux-x64`.
-- **What runs on it: nothing, since the 0.6.5 source (not released).**
+- **What runs on it: nothing since Metro 0.6.5.**
   `ci.yml`'s `desktop` job and the manual `self-hosted-ci.yml` workflow now
   use `metro-ci-linux-docker` from [ops/ci-hosts](../ci-hosts/README.md),
   and no workflow names `metro-ci-linux-x64`. Up to 0.6.4, `ci.yml`'s
@@ -171,7 +171,7 @@ ops/github-runner/runner.sh status
 
 ## Run the workflow
 
-Up to 0.6.4 this workflow ran here; in the 0.6.5 source it runs on
+Up to 0.6.4 this workflow ran here; since 0.6.5 it runs on
 `metro-ci-linux-docker` and downloads the pinned NSH itself. Only a manual
 dispatch on `main` starts it. That needs write access to
 `wnzn/metro`. A hosted job

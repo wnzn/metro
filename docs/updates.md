@@ -2,9 +2,10 @@
 
 > Update checks and managed Linux desktop updates were released in Metro 0.5.0.
 > Windows in-app updates and Windows journal diagnostics described below are
-> **in the source, not released** (Metro 0.6.5). Windows updates in the
-> published 0.6.4 release are manual. No native Windows run of these
-> Windows update paths is recorded yet, by CI or by a person.
+> were released in Metro 0.6.5. Windows updates in 0.6.4 are manual.
+> [Unattended native Windows CI](acceptance.md#pre-release-gate-metro-065-2026-11-28-github-ci-and-local)
+> exercised both update paths with fixtures, not a published update or
+> a person at the desktop.
 > Do not use repository installer scripts to update an installed release.
 > Use the verified prebuilt files and installers from the corresponding
 > published release; see [Install](install.md#check-a-download).
@@ -26,8 +27,9 @@ release, not just a newer version string.
 | Install type | What Metro does |
 | --- | --- |
 | Managed Linux desktop | **Update to … → Download and verify** downloads and verifies the signed checksums and archive against the pinned Sigstore workflow identity. **Restart now** starts the trial. Metro can roll back when safe; uncertain recovery blocks startup instead of overwriting live data. The bundled runner updates with the app. |
-| Windows ZIP installed by the Windows script (0.6.5 source) | **Update to … → Download and verify → Restart now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
-| Windows MSI (0.6.5 source) | **Update to … → Download and verify → Restart now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
+| Windows ZIP installed by the Windows script (since 0.6.5) | **Update to … → Download and verify → Restart now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
+| Windows MSI (since 0.6.5) | **Update to … → Download and verify → Restart now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
+| macOS | Update manually with the verified archive and installer. See [macOS installation](install.md#desktop-on-macos). |
 | Portable copy (including an extracted Windows ZIP) | Shows an official download link. Metro doesn't overwrite a portable folder. |
 | Older, unmigrated Linux install | Shows an official download link. Metro doesn't silently migrate old install locks. |
 
@@ -39,10 +41,10 @@ migrate if recovery is uncertain.
 - **Linux:** Use the matching verified prebuilt archive and installer from
   0.5.0 or later. Run `update --archive FILE --migrate-update-lock`. Retire
   old installer copies that may not honor the update lock.
-- **Windows script (0.6.5 source):** An app installed by an older script
-  doesn't migrate itself. Once 0.6.5 or later is published, manually update
-  with the verified Windows installer script from that release and its
-  matching ZIP: `.\install-metro-windows.ps1 -Action Update -Archive .\Metro-<version>-windows-x64.zip`.
+- **Windows script:** An app installed by an older script doesn't migrate
+  itself. Manually update with the verified Windows installer script from
+  0.6.5 or later and its matching ZIP:
+  `.\install-metro-windows.ps1 -Action Update -Archive .\Metro-<version>-windows-x64.zip`.
   This turns on in-app updates. Retire script copies from 0.4.0 and older;
   they don't check the update journal. Use the stable entry point, not an
   older launcher under `versions\`: launchers from 0.6.4 and earlier
@@ -50,7 +52,7 @@ migrate if recovery is uncertain.
 
 ## MSI updates
 
-This behaviour is **in the source, not released**. The app checks the MSI
+Since 0.6.5, the app checks the MSI
 against the Sigstore-signed `SHA256SUMS`. The helper rechecks the exact
 file before handing it to Windows Installer. This is not Authenticode
 signing. The update is per user, with no administrator prompt. Windows
@@ -82,9 +84,9 @@ workspace, or run install, update or uninstall to clear the condition.
 For a read-only check, use the **verified official installer** and the
 same install and data locations as the affected app:
 
-- **Linux:** `sh install-metro-linux.sh status` (published in 0.6.4).
+- **Linux:** `sh install-metro-linux.sh status`.
 - **Windows script install:** `.\install-metro-windows.ps1 -Action Status`
-  (in the 0.6.5 source, not released).
+  (since 0.6.5).
 - **Windows MSI:** Keep the staged MSI. The script's `Status` action doesn't
   diagnose the MSI journal. Share Metro's recovery message instead.
 

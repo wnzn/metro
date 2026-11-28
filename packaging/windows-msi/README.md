@@ -122,7 +122,7 @@ metadata is ignored. The rules that follow:
   - a Basic-user (non-admin) token via `runas /trustlevel` when Windows allows
     it; otherwise that step is reported as SKIP
 
-## In-app updates (in the source, not released)
+## In-app updates (since Metro 0.6.5)
 
 The desktop app updates an MSI install itself (see
 `crates/connector/src/desktop/update/msi.rs` and `crates/desktop/src/msi.rs`):

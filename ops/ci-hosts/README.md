@@ -18,7 +18,7 @@ and let the script delete it after use.
 ## Linux
 
 The Linux runner moved from the `debian` workstation to `services-2` in the
-0.6.5 source. The old Docker Compose runner (`ops/github-runner`, label
+0.6.5 release. The old Docker Compose runner (`ops/github-runner`, label
 `metro-ci-linux-x64`) is stopped and deregistered there; its files are kept.
 
 ### Isolation on services-2: read this first
@@ -40,12 +40,12 @@ away. Sysbox would need FUSE and Proxmox config changes.
 with `nesting=1,keyctl=1`. Until then, only same-repo pull requests and
 pushes by verified writers run here (see `docs/deploy.md`).
 
-**Landlock:** the `services-2` kernel (`7.0.2-7-pve`) has Landlock built in
-but not enabled. Metro's sandboxed embeddinggemma2 service fails closed
-without it, so the `containers` job fails on this host until Landlock is
-added to the Proxmox kernel's `lsm=` list. `host-setup.sh` now refuses a
-kernel without Landlock. `METRO_CI_TEST_SKIP_LANDLOCK=1` skips that check,
-and is only for testing the script.
+**Landlock:** the 0.6.5 release's `containers` job verified ABI 8 on
+`services-2`. Metro's sandboxed embeddinggemma2 service fails closed
+without it, so the job fails if Landlock is not enabled in the Proxmox
+kernel's `lsm=` list. `host-setup.sh` refuses a kernel without Landlock.
+`METRO_CI_TEST_SKIP_LANDLOCK=1` skips that check and is only for testing
+the script.
 
 ### Setup
 
