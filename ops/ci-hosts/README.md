@@ -89,6 +89,10 @@ Restart the runner to load `.env`. Use either:
 | `completed` | all of `_work` |
 | both | temp dirs, and everything in HOME outside the persist list below |
 
+The `started` hook then fails the job with an `::error::` and `df -h` when the
+filesystem holding `_work` has less than 40 GB free (Debian) or 20 GB (Mac).
+Cargo `target/` dirs are inside `_work`, so `completed` removes them.
+
 Job PATH: the runner loads `.env` into its own environment (v2.338.2
 `Runner.Listener/Program.cs`), so `PATH` there reaches every step. It never
 reads `.path`, which `env.sh` only writes. The `started` hook also prepends
@@ -111,8 +115,8 @@ What persists between jobs:
   - rootless Docker config and data (`~/.config/docker`,
     `~/.config/systemd`, `~/.local/share/docker`), and the runner's own
     `~/.config/GitHub` cache
-  - pulled images, deleted when unused for 7 days
-  - build cache, capped at 20 GB
+  - pulled images; unused ones older than 7 days are deleted
+  - build cache, capped at 15 GB
 - Mac only:
   - `~/.local/opt` (Python)
   - `~/Library`, without `Caches`

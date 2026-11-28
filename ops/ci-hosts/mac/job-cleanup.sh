@@ -58,4 +58,15 @@ if [ "$phase" = started ]; then
 else
   wipe "$runner/_work"
 fi
+
+# Fail the job early when the work dir's filesystem is low on space.
+if [ "$phase" = started ]; then
+  need_gb="${METRO_CI_TEST_MIN_FREE_GB:-20}"   # override for tests only
+  free_kb="$(df -Pk "$runner/_work" 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [ -n "$free_kb" ] && [ "$free_kb" -lt $((need_gb * 1024 * 1024)) ]; then
+    echo "::error::Runner host is low on disk: $((free_kb / 1024 / 1024)) GB free where $runner/_work lives, $need_gb GB needed. Free space on the host, then rerun."
+    df -h "$runner/_work"
+    exit 1
+  fi
+fi
 exit 0
