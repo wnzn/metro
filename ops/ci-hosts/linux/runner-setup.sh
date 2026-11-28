@@ -1,14 +1,23 @@
 #!/bin/bash
-# metro-ci part of the Debian CI host, after debian-setup.sh. No sudo.
-# Usage (as metro-ci, from a copy of ops/ci-hosts): debian-runner.sh TOKEN_FILE
+# metro-ci part of a Linux CI host, after host-setup.sh. No sudo.
+# Usage (as metro-ci, from a copy of ops/ci-hosts/linux):
+#   runner-setup.sh TOKEN_FILE NAME [MIN_FREE_GB]
 # TOKEN_FILE holds a repo runner registration token (mode 600); it is deleted after use.
+# NAME is the runner's name (its only label is always metro-ci-linux-docker).
+# MIN_FREE_GB (default 40): the job-started hook fails a job when _work's filesystem has
+# less free. Rerun with another value to change it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-token_file="${1:?usage: debian-runner.sh TOKEN_FILE}"
+usage="usage: runner-setup.sh TOKEN_FILE NAME [MIN_FREE_GB]"
+token_file="${1:?$usage}"
+name="${2:?$usage}"
+min_free_gb="${3:-40}"
+[[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "bad runner name" >&2; exit 1; }
+[[ "$min_free_gb" =~ ^[0-9]{1,4}$ ]] || { echo "bad MIN_FREE_GB" >&2; exit 1; }
 [ "$(id -un)" = metro-ci ] || { echo "run as metro-ci" >&2; exit 1; }
 trap 'rm -f "$token_file"' EXIT
 runner="$HOME/actions-runner"
-export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+XDG_RUNTIME_DIR="/run/user/$(id -u)"; export XDG_RUNTIME_DIR
 
 RUNNER_VERSION=2.338.2
 RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40   # release asset digest
@@ -55,8 +64,8 @@ if [ ! -x "$runner/config.sh" ]; then
 fi
 
 install -d -m 700 "$runner/hooks"
-install -m 700 "$here/linux/job-cleanup.sh" "$runner/hooks/job-cleanup.sh"
-printf '#!/bin/bash\nexec "%s" started\n' "$runner/hooks/job-cleanup.sh" > "$runner/hooks/job-started.sh"
+install -m 700 "$here/job-cleanup.sh" "$runner/hooks/job-cleanup.sh"
+printf '#!/bin/bash\nMETRO_CI_MIN_FREE_GB=%s exec "%s" started\n' "$min_free_gb" "$runner/hooks/job-cleanup.sh" > "$runner/hooks/job-started.sh"
 printf '#!/bin/bash\nexec "%s" completed\n' "$runner/hooks/job-cleanup.sh" > "$runner/hooks/job-completed.sh"
 chmod 700 "$runner/hooks/job-started.sh" "$runner/hooks/job-completed.sh"
 
@@ -64,7 +73,7 @@ cd "$runner"
 if [ ! -s .runner ]; then
   token="$(tr -d '\r\n' < "$token_file")"
   ACTIONS_RUNNER_INPUT_TOKEN="$token" ./config.sh --unattended --replace \
-    --url https://github.com/wnzn/metro --name metro-ci-linux-docker \
+    --url https://github.com/wnzn/metro --name "$name" \
     --labels metro-ci-linux-docker --no-default-labels --work _work >/dev/null
   token=""
 fi
@@ -78,4 +87,4 @@ ACTIONS_RUNNER_HOOK_JOB_STARTED=$runner/hooks/job-started.sh
 ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$runner/hooks/job-completed.sh
 EOF
 touch .metro-configured   # metro-ci-runner.path starts the service
-echo "configured metro-ci-linux-docker"
+echo "configured $name (label metro-ci-linux-docker, min free ${min_free_gb} GB)"

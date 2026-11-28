@@ -272,7 +272,7 @@ bots, other branches and any case CI can't decide.
 
 | Jobs | Allowed run | Any other run |
 | --- | --- | --- |
-| `rust`, `desktop`, `containers`, `packaging`; the Linux builds and checks in `release.yml` | `metro-ci-linux-docker` (Debian 13, rootless Docker) | `ubuntu-24.04` |
+| `rust`, `desktop`, `containers`, `packaging`; the Linux builds and checks in `release.yml` | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
 | The macOS build (`desktop-macos`) | `metro-ci-macos-arm64` | `macos-15` |
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
@@ -303,6 +303,13 @@ bots, other branches and any case CI can't decide.
   `Info.plist` files, architecture and the bundled server's `/healthz`.
   The run log says so, and a failed check fails the job. GitHub's
   `macos-15` still opens the window.
+- The Linux runner's host is a **privileged** LXC container. Jobs run as an
+  unprivileged user with rootless Docker, but one local root exploit in a
+  job would reach the Proxmox host and every other container on it. A
+  dedicated VM is recommended
+  ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
+  Its kernel also has Landlock disabled, so the `containers` job fails
+  closed there until Landlock is enabled on that host.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The

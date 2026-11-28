@@ -9,69 +9,112 @@ Self-hosted GitHub Actions runners for `wnzn/metro`, from 0.6.5 on:
 
 | Host | Label (only label) | User | Service |
 | --- | --- | --- | --- |
-| Debian 13 (`debian`) | `metro-ci-linux-docker` | `metro-ci`: system user, no sudo, not in `docker`, password locked | `metro-ci-runner.service` (system unit, `User=metro-ci`) |
+| Linux: `services-2`, Debian 13 in a Proxmox LXC | `metro-ci-linux-docker` (runner `metro-ci-linux-docker-services-2`) | `metro-ci`: system user, no sudo, not in `docker`, password locked | `metro-ci-runner.service` (system unit, `User=metro-ci`) |
 | Mac (arm64) | `metro-ci-macos-arm64` | `metro-ci` | LaunchDaemon `dev.metro.ci-runner` |
 
 Never print or log a runner token. Write it to a mode-600 file on the host,
 and let the script delete it after use.
 
-## Linux host requirements
+## Linux
 
-Any job can land on any runner with the label, so every Linux host must
-meet the needs of every job:
+The Linux runner moved from the `debian` workstation to `services-2` in the
+0.6.5 source. The old Docker Compose runner (`ops/github-runner`, label
+`metro-ci-linux-x64`) is stopped and deregistered there; its files are kept.
 
-- **Landlock enabled in the running kernel.** The embeddinggemma2 decoder
-  sandbox fails closed without it (`services/embeddinggemma2/README.md`), and
-  the `containers` job checks for it first. Check with
-  `cat /sys/kernel/security/lsm`, which must list `landlock`. If it's missing,
-  add it to the kernel's `lsm=` boot parameter and reboot, keeping the
-  modules that are already listed. An LXC guest uses its hypervisor's kernel,
-  so on Proxmox you change the host's command line (`/etc/kernel/cmdline`, or
-  `GRUB_CMDLINE_LINUX` in `/etc/default/grub`), refresh the boot entries, and
-  reboot the hypervisor. In a container, `dmesg` shows
-  `landlock: Disabled but requested by user space` when Landlock is missing.
-- **Browser extensions.** Desktop packages can install Chromium
-  extensions system-wide. On debian, KDE's `webext-plasma-browser-integration`
-  does this. The admin panel's browser test starts Chromium with
-  `--disable-extensions`, so it sees only the page's own console output.
+### Isolation on services-2: read this first
 
-## Debian
+`services-2` is a **privileged** LXC container (identity uid map, AppArmor
+unconfined). Its root is root on the Proxmox host, which also runs every
+other container on that node. Jobs run as the unprivileged `metro-ci` with
+rootless Docker, so they can't use root's Docker or read `/root`. But **one
+local root exploit (kernel or setuid) in a job reaches Proxmox root**, and
+with it pihole, pocketid and every other service on the node. Jobs can also
+reach the LAN, the tailnet and the services `services-2` publishes.
 
-1. As root: `sudo bash ops/ci-hosts/debian-setup.sh`. This script:
+Running the runner itself in Docker doesn't help here. A privileged dind
+sidecar gives a job host root with no exploit at all. `docker:dind-rootless`
+still needs a `--privileged` outer container, so it's the same one exploit
+away. Sysbox would need FUSE and Proxmox config changes.
+
+**Recommended:** a dedicated VM for CI, or at least an unprivileged LXC
+with `nesting=1,keyctl=1`. Until then, only same-repo pull requests and
+pushes by verified writers run here (see `docs/deploy.md`).
+
+**Landlock:** the `services-2` kernel (`7.0.2-7-pve`) has Landlock built in
+but not enabled. Metro's sandboxed embeddinggemma2 service fails closed
+without it, so the `containers` job fails on this host until Landlock is
+added to the Proxmox kernel's `lsm=` list. `host-setup.sh` now refuses a
+kernel without Landlock. `METRO_CI_TEST_SKIP_LANDLOCK=1` skips that check,
+and is only for testing the script.
+
+### Setup
+
+1. As root on the host (Debian 13, Docker's `docker-ce-rootless-extras`
+   installed), with that host's limits:
+
+   ```sh
+   METRO_CI_MEMORY_HIGH=10G METRO_CI_MEMORY_MAX=12G METRO_CI_SWAP_MAX=1G \
+     METRO_CI_CPU_QUOTA=1200% bash linux/host-setup.sh /path/to/admin-key.pub
+   ```
+
+   This script:
+   - checks Landlock
    - installs `uidmap`, `slirp4netns`, `dbus-user-session` and the packages
      that jobs would otherwise `sudo apt-get install`
-   - creates `metro-ci` with subuid/subgid `231072:65536` and linger
-   - installs the invoking user's `~/.ssh/id_rsa.pub` as metro-ci's only SSH key
+   - creates `metro-ci` with subuid/subgid `231072:65536` (it refuses an
+     overlapping range) and linger
+   - installs the given public key (default: the sudo user's
+     `~/.ssh/id_rsa.pub`) as metro-ci's only SSH key
+   - if `/dev/net/tun` isn't mode 0666 (an LXC's node can be 0660, which
+     breaks rootless networking), adds `metro-ci-tun.service` to fix it at
+     boot. It's a unit, not `tmpfiles.d`, because tmpfiles refuses paths on
+     services-2, whose rootfs is owned by uid 100000.
    - writes the units: the runner service, plus `metro-ci-runner.path`, which
      starts the service once `~/actions-runner/.metro-configured` exists
 2. As metro-ci, with no sudo:
 
    ```sh
-   scp -r ops/ci-hosts metro-ci@localhost:ci-hosts-src
+   scp ops/ci-hosts/linux/*.sh metro-ci@services-2:ci-hosts-src/
    gh api -X POST repos/wnzn/metro/actions/runners/registration-token --jq .token \
-     | ssh metro-ci@localhost 'umask 077; cat > .reg-token'
-   ssh metro-ci@localhost 'bash ci-hosts-src/debian-runner.sh ~/.reg-token'
+     | ssh metro-ci@services-2 'umask 077; cat > .reg-token'
+   ssh metro-ci@services-2 \
+     'bash ci-hosts-src/runner-setup.sh ~/.reg-token metro-ci-linux-docker-services-2 40'
    ```
 
-   `debian-runner.sh` does the following:
+   `runner-setup.sh TOKEN_FILE NAME [MIN_FREE_GB]` does the following:
    - sets up rootless Docker as a systemd `--user` unit, and masks the
      pipewire and wireplumber user services
    - installs rustup 1.29.3 and Rust 1.98.1, checked by sha256
    - installs actions/runner 2.338.2, checked by the release asset's sha256
-   - installs the hooks
-   - runs `config.sh`, passing the token in its environment
+   - installs the hooks, with `MIN_FREE_GB` (default 40) in
+     `hooks/job-started.sh`
+   - registers runner `NAME` with the single label `metro-ci-linux-docker`
+     and `--no-default-labels`, passing the token in its environment
    - writes `.env` (hooks, `DOCKER_HOST`, `PATH`), then the marker file
-3. Optional: `sudo bash ops/ci-hosts/debian-setup.sh finalize` removes the
-   SSH key and sets the shell to nologin.
+3. Optional: `bash linux/host-setup.sh finalize` as root removes the SSH key
+   and sets the shell to nologin.
 
 Limits apply to `user-<uid>.slice`, which holds the runner, the rootless
-dockerd and its containers: `MemoryHigh=14G`, `MemoryMax=16G`,
-`MemorySwapMax=2G`, `CPUQuota=1200%`, `TasksMax=8192`.
+dockerd and its containers. On services-2 (20 cores, 20 GB RAM):
+`MemoryHigh=10G`, `MemoryMax=12G`, `MemorySwapMax=1G`, `CPUQuota=1200%`,
+`TasksMax=8192`.
+
+Free space: the `started` hook fails a job when `_work`'s filesystem has
+less than 40 GB free. services-2 has a 250 GB disk. To change the threshold
+on a host, set `METRO_CI_MIN_FREE_GB=` in `~/actions-runner/hooks/job-started.sh`
+as metro-ci, or pass `MIN_FREE_GB` when rerunning `runner-setup.sh`. A rerun
+without it resets the threshold to 40.
 
 The unit uses `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, and
 `ProtectHome=tmpfs` with only `/home/metro-ci` and `/run/user/<uid>` bound.
 The rootless dockerd runs outside that unit, so a job's `docker run -v` can
-reach anything metro-ci can read. Keep other homes at mode 700.
+reach anything metro-ci can read. Keep other homes and `/root` at mode 700.
+
+To retire a Linux runner: as metro-ci, pipe a token from
+`gh api -X POST repos/wnzn/metro/actions/runners/remove-token --jq .token`
+into a mode-600 file, run `./config.sh remove` with it in
+`ACTIONS_RUNNER_INPUT_TOKEN`, then as root
+`systemctl disable --now metro-ci-runner.service metro-ci-runner.path`.
 
 ## Mac
 
@@ -110,7 +153,7 @@ Restart the runner to load `.env`. Use either:
 | both | temp dirs, and everything in HOME outside the persist list below |
 
 The `started` hook then fails the job with an `::error::` and `df -h` when the
-filesystem holding `_work` has less than 40 GB free (Debian) or 20 GB (Mac).
+filesystem holding `_work` has less than 40 GB free (Linux; set per host, above) or 20 GB (Mac).
 Cargo `target/` dirs are inside `_work`, so `completed` removes them.
 
 Job PATH: the runner loads `.env` into its own environment (v2.338.2
@@ -119,7 +162,7 @@ reads `.path`, which `env.sh` only writes. The `started` hook also prepends
 the toolchains through `$GITHUB_PATH`, which the runner processes for hooks
 (`Runner.Worker/JobHookProvider.cs`), and logs `command -v rustup python3`:
 
-- Debian: `~/.cargo/bin`
+- Linux: `~/.cargo/bin`
 - Mac: `~/.local/opt/python/bin`, then `~/.cargo/bin`
 
 On Linux, temp is the unit's private `/tmp` and `/var/tmp`. On the Mac, it's

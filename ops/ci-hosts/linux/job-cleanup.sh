@@ -1,12 +1,13 @@
 #!/bin/bash
-# Job hook for the Debian runner (user metro-ci). Usage: job-cleanup.sh started|completed
+# Job hook for the Linux runners (user metro-ci). Usage: job-cleanup.sh started|completed
 # Persists only: actions-runner, ~/.rustup (toolchains), ~/.cargo registry/git download
 # caches and rustup proxies, ~/.ssh, the runner's ~/.config/GitHub cache, and the
 # rootless Docker daemon's config and data (~/.config/{docker,systemd},
 # ~/.local/share/docker): images (unused ones older than 7 days go), build cache up to 15 GB.
 # Containers, volumes, networks and CLI config (~/.docker, registry logins) go.
 # Cargo target dirs are inside _work and go with it. /tmp and /var/tmp are the unit's
-# private ones. started also fails the job when _work has under 40 GB free.
+# private ones. started also fails the job when _work has less than METRO_CI_MIN_FREE_GB
+# (set by runner-setup.sh in hooks/job-started.sh; default 40) free.
 # Hygiene only: jobs run as the same user and could edit this file.
 set -u
 phase="${1:-completed}"
@@ -61,7 +62,7 @@ fi
 
 # Fail the job early when the work dir's filesystem is low on space.
 if [ "$phase" = started ]; then
-  need_gb="${METRO_CI_TEST_MIN_FREE_GB:-40}"   # override for tests only
+  need_gb="${METRO_CI_MIN_FREE_GB:-40}"
   free_kb="$(df -Pk "$runner/_work" 2>/dev/null | awk 'NR==2 {print $4}')"
   if [ -n "$free_kb" ] && [ "$free_kb" -lt $((need_gb * 1024 * 1024)) ]; then
     echo "::error::Runner host is low on disk: $((free_kb / 1024 / 1024)) GB free where $runner/_work lives, $need_gb GB needed. Free space on the host, then rerun."
