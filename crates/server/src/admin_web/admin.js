@@ -704,8 +704,17 @@
     f.show.textContent = open ? "Hide default" : "Show default";
   }
 
-  function startFromDefault(f) {
+  async function startFromDefault(f) {
     if (f.text.readOnly || !state.prompts) return;
+    const fallback = state.prompts.prompt_defaults[f.kind];
+    // Typed or saved custom text is replaced only after asking.
+    if (f.text.value.trim() !== "" && f.text.value !== fallback) {
+      const label = f.text.labels[0].textContent;
+      if (!(await confirmAction("Replace the " + label + " text with Metro's default?",
+        "The text in the field is replaced with Metro's default to edit. Nothing is saved until you press Save.",
+        "Replace text", false))) return;
+      if (f.text.readOnly || !state.prompts) return;
+    }
     f.text.value = state.prompts.prompt_defaults[f.kind];
     updateCount(f);
     el.promptsStatus.textContent = "";
