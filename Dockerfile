@@ -44,6 +44,15 @@ WORKDIR /src/apps/desktop
 RUN /opt/nsh/bin/nsh package App.tsx --target web --icon assets/metro-256.png --out /web \
     && test -f /web/Metro/index.html
 
+# The web build's third-party notices (licenses/, served with the site), the
+# same list and checks as the desktop packages (packaging/package.py).
+FROM web-tools AS web-notices
+COPY --from=web /web/Metro /web/Metro
+COPY packaging/package.py /src/packaging/package.py
+COPY apps/desktop/src/ui/icons/ /src/apps/desktop/src/ui/icons/
+COPY apps/desktop/src/ui/fonts/OFL.txt /src/apps/desktop/src/ui/fonts/OFL.txt
+RUN python3 -B /src/packaging/package.py web-notices --nsh-root /opt/nsh-dist/nsh /web/Metro
+
 FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
 COPY --from=rust-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Pin the signed Debian archives as well as the base image. Refresh together.
@@ -61,7 +70,8 @@ RUN groupadd --gid 10001 metro \
     && useradd --uid 10001 --gid 10001 --no-create-home --no-log-init --shell /usr/sbin/nologin metro \
     && install -d -o metro -g metro /data
 COPY --from=build /build/target/release/metro-server /usr/local/bin/metro-server
-COPY --from=web /web/Metro /usr/share/metro/web
+COPY --from=web-notices /web/Metro /usr/share/metro/web
+COPY --from=web-notices /web/Metro/licenses /usr/share/metro/licenses
 USER 10001:10001
 WORKDIR /data
 ENV METRO_BIND=0.0.0.0:8787 \

@@ -934,5 +934,22 @@ class ReleaseChannelBuildArgTests(unittest.TestCase):
                      "--revision", "a" * 40, "--source", "x", "--out", "/nonexistent", "--release-channel", "preview"])
 
 
+class WebNoticeTests(unittest.TestCase):
+    """The server image serves the web app; it ships the UI's third-party
+    notices with it, staged by package.py like the desktop packages."""
+
+    def test_server_image_stages_the_web_build_notices(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(dockerfile, r"(?m)^FROM web-tools AS web-notices$")
+        self.assertIn("COPY packaging/package.py /src/packaging/package.py", dockerfile)
+        self.assertIn("package.py web-notices --nsh-root /opt/nsh-dist/nsh /web/Metro", dockerfile)
+        server = dockerfile.split("FROM runtime AS server", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("COPY --from=web-notices /web/Metro /usr/share/metro/web\n", server)
+        self.assertIn("COPY --from=web-notices /web/Metro/licenses /usr/share/metro/licenses\n", server)
+        self.assertNotIn("--from=web ", server)
+        ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("!packaging/package.py", ignore)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -226,6 +226,17 @@ try {
     assert(r.headers.get("cache-control") === "no-store", "index.html is cached");
   });
 
+  await test("the server serves the web app's third-party notices", async () => {
+    const r = await fetch(base + "/licenses/NOTICES.txt");
+    assert(r.status === 200, "status " + r.status);
+    assert((r.headers.get("content-type") ?? "").startsWith("text/plain"), r.headers.get("content-type"));
+    const body = await r.text();
+    for (const name of ["NSH-LICENSE-APACHE.txt", "BRAND-MARKS.txt", "LUCIDE.txt", "VSCODE-ICONS.txt", "INTER-OFL.txt"]) {
+      assert(body.includes(name), "missing " + name);
+    }
+    assert(body.includes("Copyright (c) 2023 LobeHub") && body.includes("ISC"), "notice text");
+  });
+
   await test("the sign-in screen asks only for the token", async () => {
     await open(base + "/");
     await waitFor(bodyHas("Access token"), "the sign-in screen");
