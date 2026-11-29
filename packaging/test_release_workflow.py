@@ -33,7 +33,7 @@ MAIN_IF = """github.event_name == 'push' && github.repository == 'wnzn/metro' &&
 && github.workflow_ref == 'wnzn/metro/.github/workflows/ci.yml@refs/heads/main'"""
 
 
-GATES = ("rust", "desktop", "containers", "workflows", "packaging")
+GATES = ("rust", "desktop", "containers", "containers-arm64", "workflows", "packaging")
 # The read-only release builds start beside the gates; publication needs them all.
 RELEASE_IF = "needs.release-policy.outputs.release == 'true' && needs.workflows.result == 'success'"
 PUBLISH_GATES = "needs.release-policy.outputs.release == 'true' && " + " && ".join(
@@ -254,12 +254,31 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertFalse(matches_conjunction(release["if"], {"needs.release-policy.outputs.release": "true",
                                                                  "needs.workflows.result": "success"} | update))
         # And on a release run every gated job runs whatever its segment says.
-        for gate in ("rust", "desktop", "containers", "packaging"):
+        for gate, segment in (("rust", "rust"), ("desktop", "desktop"), ("containers", "containers"),
+                              ("containers-arm64", "containers"), ("packaging", "packaging")):
             job = self.ci["jobs"][gate]
             self.assertIn("release-policy", job["needs"], gate)
-            self.assertIn(f"(needs.workflows.outputs.{gate} != 'false' || needs.release-policy.outputs.release == 'true')",
+            self.assertIn(f"(needs.workflows.outputs.{segment} != 'false' || needs.release-policy.outputs.release == 'true')",
                           " ".join(job["if"].split()), gate)
         self.assertNotIn("if", self.ci["jobs"]["workflows"])
+
+    def test_arm64_images_are_built_and_smoked_before_any_release_tags(self):
+        """release-publish.yml builds arm64 only after `tag`; this gate proves the same
+        Dockerfile on GitHub's hosted arm64 runner first, with no secrets."""
+        job = self.ci["jobs"]["containers-arm64"]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04-arm")
+        self.assertNotIn("secrets", job)
+        self.assertNotIn("permissions", job)  # the workflow's contents: read
+        text = json.dumps(job)
+        self.assertNotIn("secrets.", text)
+        runs = [step.get("run", "") for step in job["steps"]]
+        self.assertIn("docker build --target server -t metro-server:ci-arm64 .", runs)
+        self.assertIn("docker build --target runner -t metro-runner:ci-arm64 .", runs)
+        self.assertTrue(any('test "$(uname -m)" = aarch64' in run for run in runs))
+        self.assertTrue(any("web/index.html" in run and "licenses/NOTICES.txt" in run for run in runs))
+        smoke, = [run for run in runs if "image_smoke.py" in run]
+        self.assertIn("--platform linux/arm64", smoke)
+        self.assertIn("containers-arm64", self.ci["jobs"]["publish"]["needs"])
 
     def test_main_is_the_only_release_branch(self):
         for path in sorted(WF.glob("*.yml")):

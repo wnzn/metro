@@ -91,7 +91,9 @@ app. See [The web app](deploy.md#the-web-app-in-the-source-not-released).
 
 Only `rust`, `containers`, the Linux release builds and the Mac build use
 the self-hosted runners. Release builds start beside the CI jobs, and
-nothing is tagged, signed or published until both pass. See
+nothing is tagged, signed or published until both pass. The `linux/arm64`
+server and runner images are built and smoke-tested on GitHub's arm64
+runner before the release, too. See
 [Which machines run CI](deploy.md#which-machines-run-ci).
 
 ## New and changed APIs

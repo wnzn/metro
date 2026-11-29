@@ -44,7 +44,8 @@ concurrency:
 # failed `workflows`, gets GitHub-hosted runners. A chosen self-hosted label
 # is a queue, never a fallback: if the runner is offline the job waits.
 # Everything else is always GitHub-hosted, so it never waits in that queue:
-# `desktop`, `packaging`, `workflows`, `release-policy`, release.yml's `meta`,
+# `desktop`, `containers-arm64` (GitHub's arm64 runner), `packaging`,
+# `workflows`, `release-policy`, release.yml's `meta`,
 # `ui` and `assets`, the native Windows jobs, and everything that signs or
 # publishes (release-publish.yml).
 jobs:
@@ -436,6 +437,48 @@ jobs:
           _sandbox_self_test(logging.getLogger("metro_eg2"))
           PY
 
+  # The linux/arm64 server and runner images, built natively on GitHub's hosted
+  # arm64 runner (never self-hosted, no secrets) from the same Dockerfile as
+  # release-images.yml, so the arm64 web stage (the arm64 NSH CLI) and both
+  # images are proven before a release tags anything. Same segment as
+  # `containers`; a release run always runs it and `publish` needs it.
+  containers-arm64:
+    needs: [workflows, release-policy]
+    if: >-
+      ${{ !cancelled() && (needs.workflows.outputs.containers != 'false'
+      || needs.release-policy.outputs.release == 'true') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Native arm64 runner
+        run: |
+          set -eu
+          test "$(uname -m)" = aarch64
+          docker version --format '{{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
+      - run: docker build --target server -t metro-server:ci-arm64 .
+      - run: docker build --target runner -t metro-runner:ci-arm64 .
+      - name: The server image carries the web app and its notices
+        run: |
+          set -eu
+          dir="$(mktemp -d "$RUNNER_TEMP/arm64-web.XXXXXX")"
+          id="$(docker create --network none metro-server:ci-arm64)"
+          trap 'docker rm "$id" >/dev/null' EXIT
+          docker cp "$id:/usr/share/metro" "$dir/metro"
+          test -s "$dir/metro/web/index.html"
+          test -s "$dir/metro/web/licenses/NOTICES.txt"
+          cmp "$dir/metro/web/licenses/NOTICES.txt" "$dir/metro/licenses/NOTICES.txt"
+      # The release's own image smoke (packaging/image_smoke.py): /healthz, the
+      # web app at / and its notices, 401s, runner claims; synthetic tokens on
+      # stdin and in mode-600 files only, never printed.
+      - name: Integrated arm64 image smoke
+        timeout-minutes: 10
+        run: |
+          python3 -I packaging/image_smoke.py --platform linux/arm64 \
+            --server-image metro-server:ci-arm64 --runner-image metro-runner:ci-arm64
+
   workflows:
     runs-on: ubuntu-24.04
     outputs:
@@ -671,11 +714,12 @@ jobs:
   # No tag event is used. Every gate and the release builds must have run and
   # passed: a skipped gate stops the release, never waives it.
   publish:
-    needs: [release-policy, release, rust, desktop, containers, workflows, packaging]
+    needs: [release-policy, release, rust, desktop, containers, containers-arm64, workflows, packaging]
     if: >-
       needs.release-policy.outputs.release == 'true' && needs.release.result == 'success'
       && needs.rust.result == 'success' && needs.desktop.result == 'success'
-      && needs.containers.result == 'success' && needs.workflows.result == 'success'
+      && needs.containers.result == 'success' && needs.containers-arm64.result == 'success'
+      && needs.workflows.result == 'success'
       && needs.packaging.result == 'success'
       && github.event_name == 'push' && github.repository == 'wnzn/metro' && github.ref == 'refs/heads/main'
       && github.repository_id == '1467654868' && github.ref_protected

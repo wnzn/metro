@@ -6,7 +6,7 @@ to the server container by name. It reads the synthetic user tokens from
 /secrets/users.json, writes issued runner tokens to mode-600 files and prints
 only non-secret JSON (Space ids) on stdout.
 
-  setup  health, 401s, Spaces, a dedicated token for Bob's Space and a
+  setup  health, the web app and its notices, 401s, Spaces, a dedicated token for Bob's Space and a
          personal registered runner attached to two of Alice's Spaces
   demo   one deterministic Demo per Space; each must be claimed by its runner
          and list exactly that Space's marker file
@@ -81,6 +81,25 @@ def wait_healthy():
         time.sleep(0.25)
 
 
+def static(path, content_type, marker):
+    """An anonymous GET of a packaged web app file: 200, that type, and `marker` in the body."""
+    label = f"GET {path}"
+    conn = http.client.HTTPConnection(SERVER, PORT, timeout=min(10, remaining()))
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        raw = resp.read(4 * MAX_BODY + 1)
+        require(resp.status == 200, f"{label}: unexpected HTTP {resp.status}")
+        require(len(raw) <= 4 * MAX_BODY, f"{label}: oversized response")
+        kind = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
+        require(kind == content_type, f"{label}: Content-Type {kind or 'missing'}, expected {content_type}")
+        require(marker in raw, f"{label}: not the packaged web app file")
+    except (OSError, http.client.HTTPException) as exc:
+        raise Fail(f"{label}: {type(exc).__name__}") from None
+    finally:
+        conn.close()
+
+
 def write_secret(path, value):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -108,6 +127,9 @@ def create_space(user, name):
 def setup(users):
     alice, bob = users["alice"], users["bob"]
     wait_healthy()
+    # The image's web app (METRO_WEB_DIR) and its third-party notices.
+    static("/", "text/html", b"<html")
+    static("/licenses/NOTICES.txt", "text/plain", b"Metro web app: third-party notices")
     call(None, "GET", "/v1/spaces", expect=(401,), label="anonymous GET /v1/spaces")
     call("metro-image-smoke-not-a-token", "GET", "/v1/spaces", expect=(401,),
          label="unknown bearer GET /v1/spaces")

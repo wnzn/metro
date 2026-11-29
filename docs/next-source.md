@@ -40,7 +40,9 @@ release files and images named in these docs are 0.6.5's.
   release jobs run on GitHub's machines. The native Windows tests run beside
   the Windows build, and the in-app update tests run only when their inputs
   change. A release builds while CI runs, and nothing is tagged, signed or
-  published until both have passed. Changes made only of Markdown under
+  published until both have passed. A `containers-arm64` job builds and
+  smoke-tests the `linux/arm64` server and runner images on GitHub's arm64
+  runner, and a release needs it to pass. Changes made only of Markdown under
   `packaging/` or `.github/` run no jobs. See
   [deploy.md](deploy.md#ci-and-publishing).
 - Desktop: an inspector floats over the Chat and Space conversations

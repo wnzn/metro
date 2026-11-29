@@ -253,7 +253,8 @@ class RunnerMapTests(unittest.TestCase):
         # cache-insensitive jobs are always GitHub-hosted, so they never wait in that queue.
         # (An official-build change only touches the RELEASE_* expressions of
         # runner-linux, desktop-linux and desktop-macos.)
-        want_ci = {"rust": LINUX, "desktop": "ubuntu-24.04", "containers": LINUX, "packaging": "ubuntu-24.04",
+        want_ci = {"rust": LINUX, "desktop": "ubuntu-24.04", "containers": LINUX,
+                   "containers-arm64": "ubuntu-24.04-arm", "packaging": "ubuntu-24.04",
                    "workflows": "ubuntu-24.04", "release-policy": "ubuntu-24.04",
                    "package-smoke": "./.github/workflows/release.yml",
                    "release": "./.github/workflows/release.yml", "publish": "./.github/workflows/release-publish.yml"}
