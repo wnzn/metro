@@ -51,7 +51,7 @@ export function PagesHome(props: { route: Home }) {
       untracked(() => void refreshPageDrafts(valid));
     }
   });
-  return <PageLayout testID="pages-home" inset={6} gap={4}>
+  return <PageLayout testID="pages-home" width="list" inset={compactWidth() ? 4 : 6} gap={4}>
     <Column gap={2}>
       <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All pages" onPress={() => goPages()} /></Row></If>
       <PageHeader title={inSpace() ? `${scopeName(scopeId())} pages` : "Pages"}
@@ -59,6 +59,14 @@ export function PagesHome(props: { route: Home }) {
         subtitle={inSpace() ? scopeAudience(scopeId()) : "Private and shared dashboards or briefs."}>
         <Action testID="new-page" label="New page" variant="primary" onPress={() => creating.set("prompt")} />
       </PageHeader>
+      <Row gap={2} align="center" wrap>
+        <SegmentedControl accessibilityLabel="Pages view" value={deleted() ? "deleted" : "pages"}
+          options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently deleted", testID: "pages-deleted" }]}
+          onChange={(view) => deleted.set(view === "deleted")} />
+        <Action compact testID="pages-reload" label="Refresh pages" variant="ghost" onPress={() => {
+          void refreshPages(); void refreshPageDrafts(valid);
+        }} />
+      </Row>
     </Column>
     <If when={props.route.afterDelete}>
       <Banner tone="success" variant="inline" message="Page deleted. You can restore it for 30 days."
@@ -92,12 +100,6 @@ export function PagesHome(props: { route: Home }) {
       {space => <PageGroup title={`Members of ${space().name}`} entries={pages().filter(p => p.space_id === space().id)} />}
     </Each>
     <DraftGroup route={props.route} />
-    <Row gap={2} wrap>
-      <Action compact testID="pages-reload" label="Refresh list" variant="ghost" onPress={() => {
-        void refreshPages(); void refreshPageDrafts(valid);
-      }} />
-      <Action compact testID="pages-deleted" label="Recently deleted" variant="ghost" onPress={() => deleted.set(true)} />
-    </Row>
     <If when={creating()}>{mode => <NewPageSheet route={props.route} initialMode={mode()} close={() => creating.set(null)}
       templates={templates()} templatesError={templateError()} loadingTemplates={loadingTemplates()} loadTemplates={() => { requestedTemplates = true; void templatesLoad(); }} />}</If>
     <If when={deleted()}><DeletedPages route={props.route} close={() => deleted.set(false)} /></If>

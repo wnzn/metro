@@ -4,14 +4,37 @@
 // compact row, ⋯ menu, problem note, details heading and model rows. Like ./primitives, feature code
 // passes only semantic props; every class lives here.
 
-import { Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Button, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { colorBrandLogo } from "./brandColor";
 import { BrandMark, Icon } from "./chrome";
 import type { Mark } from "./chrome";
 import { Badge, StatusDot } from "./primitives";
 import { cx, disabledClass, focusRingClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
+
+/**
+ * A provider's mark: its own colour mark, drawn untinted, where the provider
+ * has one (./brandColor), else the one-colour mark or lettermark of BrandMark.
+ */
+export function ProviderMark(props: { mark: Mark; size?: "sm" | "md" }) {
+  const color = () => (props.mark.logo ? colorBrandLogo(props.mark.logo) : undefined);
+  const md = () => props.size === "md";
+  return (
+    <If when={color()} else={<BrandMark mark={props.mark} size={props.size} />}>
+      {(src) => (
+        <View
+          class={cx("items-center justify-center rounded-(--radius-sm) border border-border bg-background", md() ? "size-[30px]" : "size-[22px]")}
+          accessibilityElementsHidden
+          testID={`mark-logo:${props.mark.logo}`}
+        >
+          <Image src={src()} fadeDuration={0} style={{ width: md() ? 18 : 14, height: md() ? 18 : 14 }} accessibilityElementsHidden />
+        </View>
+      )}
+    </If>
+  );
+}
 
 /** The add-connection picker: a quiet card holding its search, filter and rows. */
 export function PickerPanel(props: { testID?: string; accessibilityLabel: string; children?: JSX.Element }) {
@@ -44,7 +67,7 @@ export function VendorHeading(props: { mark: Mark; name: string; selected: boole
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? props.name}
     >
-      <BrandMark mark={props.mark} />
+      <ProviderMark mark={props.mark} />
       <Text class={cx(textClass.sm, "font-semibold text-foreground")}>{props.name}</Text>
     </Button>
   );
@@ -145,7 +168,7 @@ export function ConnectionItem(props: {
   };
   const identity = (
     <>
-      <If when={props.leading} else={<If when={props.mark}>{(mark) => <BrandMark mark={mark()} size="md" />}</If>}>
+      <If when={props.leading} else={<If when={props.mark}>{(mark) => <ProviderMark mark={mark()} size="md" />}</If>}>
         <View class="shrink-0" accessibilityElementsHidden>{props.leading}</View>
       </If>
       <View class="flex-1 min-w-0 flex-col gap-px">
@@ -296,7 +319,7 @@ export function BackLink(props: { label: string; onPress: () => void; testID?: s
 export function ConnectionHeading(props: { mark: Mark; name: string; isDefault: boolean; status: { tone: Tone; text: string }; children?: JSX.Element; testID?: string }) {
   return (
     <View class="flex-row items-center gap-(--space-3)" testID={props.testID}>
-      <BrandMark mark={props.mark} size="md" />
+      <ProviderMark mark={props.mark} size="md" />
       <View class="flex-1 min-w-0 flex-col gap-px">
         <View class="flex-row items-center gap-(--space-2)">
           <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header" style={{ numberOfLines: 1 }}>

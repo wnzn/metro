@@ -49,7 +49,7 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
   const model = createWebSearchSettings(props.server, props.account);
   const local = () => model.phase() === "ready" ? model.local() : null;
   const unavailable = () => ({
-    unavailable: "Open the Metro desktop app to manage web search on this computer.",
+    unavailable: "Web search needs Metro's installer build; this copy runs without it.",
     secondary: "Another Metro window serves web search on this computer. Open Web search in that window.",
     unbound: "Metro's helper isn't serving this account on this server. Reopen Metro or sign out and sign in again to reconnect it.",
     offline: model.canRefresh() ? "Metro's helper on this computer isn't answering. Refresh or reopen the desktop app."

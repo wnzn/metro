@@ -76,6 +76,8 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   const app = await signIn(w);
   await openSettingsFor(app);
   await app.press("id:space-settings-tab:agents");
+  await app.waitFor(`id:agent:${a.id}`);
+  await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
   await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
@@ -92,6 +94,8 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.waitFor("id:agent-editor", { state: "gone" });
   const route = `/v1/spaces/acme/agents/${a.id}`;
   expect(calls(w, "PATCH", route).map((p) => p.body)).toEqual([{ tools: ["threads", "web_fetch", "pages_list"] }]);
+  await app.waitFor(`id:agent:${a.id}`);
+  await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
   await app.waitFor(`id:agent:${a.id} >> text:List Pages`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.press("id:agent-tool:web_fetch");
@@ -195,7 +199,7 @@ test("a member reads General and the agents, can't edit them, and can leave", as
   await app.waitFor("id:member:alice >> text:Owner");
   await app.waitFor("id:member:bob >> text:Member");
   expect(app.shows("id:add-member")).toBe(false);
-  expect(app.shows("id:remove-member:bob")).toBe(false);
+  expect(app.shows("id:member-menu:bob")).toBe(false);
   await app.press("id:space-settings-tab:runner");
   await app.waitFor("id:space-runner-status >> text:Dedicated token");
   expect(app.shows("id:space-runner-advanced:toggle")).toBe(false);
@@ -228,14 +232,24 @@ test("legacy room shortcut opens Members and preserves the room draft; owner add
   await app.press("id:manage-space");
   await app.waitFor("id:space-members");
   await app.waitFor("id:member:alice >> text:Owner");
-  expect(app.shows("id:remove-member:alice")).toBe(false);
+  expect(app.shows("id:member-menu:alice")).toBe(false);
   await app.type("id:add-member-id", "carol");
   await app.press("id:add-member");
   await app.waitFor("id:member:carol");
   expect(w.f.posts().filter((p) => p.path === "/v1/spaces/acme/members").map((p) => p.body)).toEqual([{ user_id: "carol" }]);
+  await app.press("id:member-menu:carol");
+  await app.press("id:remove-member:carol");
+  await app.waitFor("id:remove-member:carol:confirm");
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space-settings-dialog", { state: "gone" });
+  await app.press("id:manage-space");
+  await app.waitFor("id:member-menu:carol");
+  expect(app.shows("id:remove-member:carol:confirm")).toBe(false);
+  await app.press("id:member-menu:carol");
   await app.press("id:remove-member:carol");
   await app.press("id:remove-member:carol:cancel");
   expect(w.f.state.spaces.get("acme")!.members.has("carol")).toBe(true);
+  await app.press("id:member-menu:carol");
   await app.press("id:remove-member:carol");
   await app.press("id:remove-member:carol:confirm");
   await app.waitFor("id:member:carol", { state: "gone" });
@@ -692,11 +706,13 @@ test("the owner adds an agent with live handle checks, makes it the default and 
   expect(calls(w, "PATCH", `/v1/spaces/acme/agents/${added.id}`)[0]!.body).toEqual({ is_default: true });
   expect(app.shows(`id:agent-default:${def.id}`)).toBe(false);
 
+  await app.press(`id:agent-menu:${def.id}`);
   await app.press(`id:delete-agent:${def.id}`);
   await app.press(`id:delete-agent-confirm:${def.id}`);
   await app.waitUntil(() => !app.shows(`id:agent:${def.id}`));
   expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}`).length).toBe(1);
   // The last agent can't be deleted.
+  await app.press(`id:agent-menu:${added.id}`);
   expect(app.enabled(`id:delete-agent:${added.id}`)).toBe(false);
 });
 

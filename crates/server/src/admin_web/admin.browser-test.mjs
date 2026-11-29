@@ -263,11 +263,14 @@ async function type(id, value) {
   await evaluate(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', {bubbles:true})); })()`);
 }
 const submit = (formId) => evaluate(`document.getElementById(${JSON.stringify(formId)}).requestSubmit()`);
-async function shot(name, width, height) {
+async function shot(name, width, height, section) {
   if (!shotDir) return;
   await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+  if (section) {
+    await evaluate(`document.querySelector(${JSON.stringify(section)}).scrollIntoView()`);
+  }
   await sleep(100);
-  const { data } = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+  const { data } = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: !section });
   writeFileSync(join(shotDir, name), Buffer.from(data, "base64"));
 }
 
@@ -465,6 +468,7 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   assert(await evaluate(value("prompt-chat")) === "Be brief.", "saved Chat prompt missing");
   assert((await text("prompt-room-count")) === "Using Metro's default", "no default count");
   assert((await text("prompt-chat-count")) === "9 / 40 characters", "wrong count: " + await text("prompt-chat-count"));
+  assert(!(await evaluate(vis("prompt-room-state"))) && await evaluate(vis("prompt-chat-state")), "wrong prompt status badges");
   // The default is shown as text, never as markup.
   assert(!(await evaluate(vis("prompt-room-default"))), "default open before asked");
   await click("#prompt-room-show");
@@ -504,8 +508,10 @@ await test("agent prompts load, count, show defaults, save only changes and rese
 await test("brand, text, control edges and focus meet contrast targets in light and dark", async () => {
   try {
     for (const scheme of ["light", "dark"]) {
-      await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-      // Check actual CSS, including resolved color-mix() badge backgrounds.
+      await page("Emulation.setEmulatedMedia", { features: [
+        { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
+      ] });
+      // Check the actual text, control edges and badge colors.
       const checks = await evaluate(`(() => {
         const style = s => getComputedStyle(document.querySelector(s));
         const canvas = document.createElement("canvas");
@@ -533,8 +539,8 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".brand-lockup", ".topbar");
         ink(".brand-descriptor", ".topbar");
         ink("body");
-        ink("#add-title", "#panel > section");
-        ink("#add-hint", "#panel > section");
+        ink("#add-title", "#users");
+        ink("#add-hint", "#users");
         ink("#add-name");
         ink("#add-submit");
         ink("#refresh");
@@ -545,8 +551,10 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".notice-warning");
         ink(".alert-danger");
         ink(".alert-warning");
-        check("primary button edge", bg("#add-submit"), bg("#panel > section"), 3);
-        edge("#add-name", "#panel > section");
+        ink(".btn-link", "#signin");
+        ink(".panel-nav a[href='#agent-prompts']", "body");
+        check("primary button edge", bg("#add-submit"), bg("#users"), 3);
+        edge("#add-name", "#users");
         edge("#refresh", "#users-card");
         edge(".btn-ghost-danger:not(:disabled)", "#users-card");
         edge(".secret", "body");
@@ -555,7 +563,7 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         if (input.outlineStyle !== "solid" || parseFloat(input.outlineWidth) < 2) {
           throw new Error("missing focus-visible outline on text field");
         }
-        check("focus outline", input.outlineColor, bg("#panel > section"), 3);
+        check("focus outline", input.outlineColor, bg("#users"), 3);
         return results;
       })()`);
       for (const [name, ratio, min] of checks) {
@@ -662,6 +670,7 @@ await test("rotate asks first, encodes the id, and shows a new token", async () 
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");
   await waitFor(vis("secret") + " && document.getElementById('secret-for').textContent === 'Alice'");
+  assert(await evaluate("document.getElementById('secret-value').type") === "password", "token not masked");
   await shot("admin-secret-desktop.png", 1100, 900);
   await shot("admin-secret-mobile.png", 390, 1100);
   await page("Emulation.clearDeviceMetricsOverride");
@@ -687,8 +696,36 @@ await test("a failed refresh keeps the list and marks it stale", async () => {
   mock.failUsers = false;
   await click("#refresh");
   await waitFor("!" + vis("users-error"));
-  await shot("admin-users-desktop.png", 1100, 800);
-  await page("Emulation.clearDeviceMetricsOverride");
+  try {
+    for (const width of [1440, 390]) {
+      await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+      assert(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), `admin overflows at ${width}px`);
+      const sticky = await evaluate("getComputedStyle(document.querySelector('.panel-nav')).position === 'sticky'");
+      assert(sticky === (width >= 1100), `wrong section navigation at ${width}px`);
+      for (const scheme of ["dark", "light"]) {
+        await page("Emulation.setEmulatedMedia", { features: [
+          { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
+        ] });
+        for (const [name, section, action] of [["users", "#users", "#add-submit"],
+          ["limits", "#page-limits", "#page-limits-save"], ["prompts", "#agent-prompts", "#prompts-save"]]) {
+          await click(`.panel-nav a[href="${section}"]`);
+          assert(await evaluate(`location.hash === ${JSON.stringify(section)}`), "section link did not navigate");
+          const filled = await evaluate(`(() => {
+            const primary = getComputedStyle(document.querySelector("#signin-submit")).backgroundColor;
+            return [...document.querySelectorAll("#add-submit, #page-limits-save, #prompts-save")]
+              .filter(button => getComputedStyle(button).backgroundColor === primary)
+              .map(button => "#" + button.id);
+          })()`);
+          assert(filled.length === 1 && filled[0] === action, "wrong primary action: " + filled);
+          await shot(`admin-${scheme}-${width}-${name}.png`, width, 900, name === "users" ? "body" : section);
+        }
+      }
+    }
+  } finally {
+    await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+    await page("Emulation.clearDeviceMetricsOverride");
+    await page("Emulation.setEmulatedMedia", { features: [] });
+  }
 });
 
 await test("sign-out clears data and ignores late responses", async () => {
