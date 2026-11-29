@@ -80,15 +80,18 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
               <Action label="Edit" accessibilityLabel={`Edit ${s().name}`} testID={`runner-mcp-edit:${s().name}`} variant="ghost"
                 disabled={locked() || !!editing() || skills() || !!removing()} onPress={() => { error.set(""); editing.set({ server: s() }); }} />
             </SettingRow>
-            <If when={s().reason}>{reason => <Label variant="caption" color="muted">{reason()}</Label>}</If>
-            <If when={s().envKeys.length > 0}>
-              <Label variant="caption" color="muted">{`Environment keys: ${s().envKeys.join(", ")}`}</Label>
-            </If>
-            <ConfirmInline testID={`runner-mcp-remove:${s().name}`} triggerLabel="Remove…" confirmLabel="Remove server"
-              message={`Remove ${s().name} from this computer’s runner? Its tools will no longer be available through this runner.`}
-              disabled={locked() || !!editing() || skills() || (removing() !== null && removing() !== s().name)}
-              open={removing() === s().name} onOpenChange={open => removing.set(open ? s().name : null)}
-              onConfirm={() => void removeServer(s().name)} />
+            {/* Lined up with the row's name above. */}
+            <Column padX={4} gap={1}>
+              <If when={s().reason}>{reason => <Label variant="caption" color="muted">{reason()}</Label>}</If>
+              <If when={s().envKeys.length > 0}>
+                <Label variant="caption" color="muted">{`Environment keys: ${s().envKeys.join(", ")}`}</Label>
+              </If>
+              <ConfirmInline testID={`runner-mcp-remove:${s().name}`} triggerLabel="Remove…" confirmLabel="Remove server"
+                message={`Remove ${s().name} from this computer’s runner? Its tools will no longer be available through this runner.`}
+                disabled={locked() || !!editing() || skills() || (removing() !== null && removing() !== s().name)}
+                open={removing() === s().name} onOpenChange={open => removing.set(open ? s().name : null)}
+                onConfirm={() => void removeServer(s().name)} />
+            </Column>
           </Column>
         }</Each>
         <If when={editing()}>{edit => <McpEditor server={edit().server} config={c()} disabled={locked()} error={error()}
@@ -117,7 +120,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
               </Row>
             </If>
             <If when={c().skillsDir && !c().skills.length}><Label color="muted">No skills found.</Label></If>
-            <Each of={c().skills} key={s => s.name}>{s => <Label>{`${s().name} · ${s().description}`}</Label>}</Each>
+            <Each of={c().skills} key={s => s.name}>{s => <Label variant="caption">{`${s().name} · ${s().description}`}</Label>}</Each>
             <Each of={c().issues}>{issue => <ProblemNote text={issue()} />}</Each>
           </Column>
         </SettingRow>

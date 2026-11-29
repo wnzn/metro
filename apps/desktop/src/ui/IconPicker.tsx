@@ -100,7 +100,8 @@ function Choices(props: { id: string; current: string | null; close: () => void;
       {value ? <IconMark value={value} size={20} /> : <Text class={cx(textClass.sm, "text-popover-foreground")}>{label}</Text>}
     </View>
   );
-  return <View class="w-[244px] max-w-full min-h-0 gap-[4px]">
+  // Shrinks to the popover's bounded height, so the icons scroll inside it.
+  return <View class="w-[244px] max-w-full min-h-0 shrink flex-col gap-[4px]">
     <Input ref={node => { input = node; }} autoFocus submitBehavior="submit" value={query()}
       onChange={({ value }) => query.set(value)}
       onFocus={() => searching.set(true)} onBlur={() => searching.set(false)}

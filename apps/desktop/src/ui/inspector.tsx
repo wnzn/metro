@@ -111,11 +111,12 @@ export function InspectorFloat(props: Testable & { width: number; handle?: JSX.E
 /** The minimized inspector: one small pill at the host's top right; pressing it opens the inspector. */
 export function InspectorStrip(props: Testable & { onPress: () => void; tooltip?: string; children?: JSX.Element }) {
   return (
-    <View class="absolute top-(--space-2) right-(--space-3) z-20">
+    // As wide as its facts, never wider than the host: on a narrow window the last facts shorten.
+    <View class="absolute top-(--space-2) left-(--space-3) right-(--space-3) z-20 flex-row justify-end" style={{ pointerEvents: "box-none" }}>
       <View
         role="button"
         focusable
-        class={cx("flex-row items-center gap-(--space-2) min-h-[28px] rounded-full border border-border bg-popover px-(--space-3) shadow-lg hover:bg-muted", transitionClass, focusRingClass)}
+        class={cx("flex-row items-center gap-(--space-2) min-w-0 max-w-full overflow-hidden min-h-[28px] rounded-full border border-border bg-popover px-(--space-3) shadow-lg hover:bg-muted", transitionClass, focusRingClass)}
         onPress={props.onPress}
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
@@ -130,12 +131,12 @@ export function InspectorStrip(props: Testable & { onPress: () => void; tooltip?
 /** One fact on the strip: short text, an optional status dot and attention mark; `separated` puts a quiet · before it. */
 export function StripFact(props: { text: string; dot?: Tone; attention?: boolean; separated?: boolean; testID?: string }) {
   return (
-    <View class="flex-row items-center gap-(--space-1)" testID={props.testID}>
+    <View class="flex-row items-center gap-(--space-1) min-w-0 shrink" testID={props.testID}>
       <If when={props.separated}>
         <Text class={cx(textClass.xs, "pr-(--space-1) text-muted-foreground")} accessibilityElementsHidden>·</Text>
       </If>
       <If when={props.dot}>{tone => <View class={cx("size-2 rounded-full", toneSolidClass[tone()])} accessibilityElementsHidden />}</If>
-      <Text class={cx(textClass.xs, "tabular-nums text-foreground")} style={{ numberOfLines: 1 }}>{props.text}</Text>
+      <Text class={cx(textClass.xs, "min-w-0 shrink tabular-nums text-foreground")} style={{ numberOfLines: 1 }}>{props.text}</Text>
       <If when={props.attention}>
         <View class="size-[7px] rounded-full bg-primary" accessibilityElementsHidden testID={props.testID ? `${props.testID}-attention` : undefined} />
       </If>

@@ -285,6 +285,17 @@ test("it starts minimized: the strip shows context, runs, tokens today and the r
   expect(log.slice(entered).some(r => r.path === "/v1/runs")).toBe(false);
 });
 
+test("on a phone-width window the strip uses shorter words and keeps the whole label for screen readers", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f, { width: 420 });
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:runs >> text:No runs");
+  await app.waitFor("id:inspector-fact:tokens >> text:12.3k tokens");
+  expect(app.shows("text:12.3k tokens today")).toBe(false);
+  expect(app.shows("label:/no active runs, 12.3k tokens today/")).toBe(true);
+});
+
 test("the checklist hides tabs and strip facts, keeps the last tab, and is saved on this device", async () => {
   const f = world();
   standard(f);
