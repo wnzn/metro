@@ -78,6 +78,13 @@ The live dev service's profile read endpoints were also checked.
   also stops their running agent runs in that Space.
 - Only the owner renames the Space and edits its **description** (optional,
   at most 500 characters). Every member sees both.
+- **Icons** (in the source, not released). Only the owner sets the icon of
+  the Space and of its rooms and threads. The desktop app has a searchable
+  pick list, shared with [Pages](pages.md#icons-in-the-source-not-released).
+  Through the API an icon is at most 16 printable characters (no control,
+  invisible or text-direction characters); `null` or blank text clears it.
+  Icons from the pick list's own symbols are stored as `metro:<name>`, and
+  older apps show that text instead.
 - **Leaving.** Any member except the owner can leave. Leaving works exactly
   like being removed: their runs in the Space stop, and their own
   [library index rows](library.md) and [per-Space
@@ -105,7 +112,8 @@ The live dev service's profile read endpoints were also checked.
 | `GET /v1/spaces` | anyone | `{"spaces": [{"id", "name", "description", "role", "runner_paired"}]}`, only your Spaces. `description` is `""` when none was set. |
 | `POST /v1/spaces` `{"name"}` | anyone | `201` with the Space, `role: "owner"` |
 | `GET /v1/spaces/{sid}` | members | The Space, in the same shape |
-| `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` | owner | The changed Space |
+| `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` (in the source: also `"icon"?`) | owner | The changed Space |
+| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"icon"}` (in the source, not released) | members read, owner changes | The room or thread |
 | `DELETE /v1/spaces/{sid}` `{"confirm_name"}` | owner | `204`. A name that doesn't match exactly gets `400`, and nothing is deleted. |
 | `POST /v1/spaces/{sid}/leave` `{}` | members except the owner | `{"left": true, "stopped_runs": n}`. The owner gets `409`. |
 | `GET /v1/spaces/{sid}/members` | members | `{"members": [{"user_id", "role"}]}` |
@@ -148,6 +156,15 @@ A Space has one or more **agents**, at most 16. Each has:
   five was narrowed on purpose and is left untouched; the owner adds the
   tools to it. Shell commands also follow the runner's
   [shell policy](runner.md#shell-commands).
+
+  *In the source, not released:* `web_search`, `web_fetch` and `skill.read`
+  are in the list and in `default_tools`. On the first startup, one
+  migration adds both web tools to every saved list, and a second adds
+  `skill.read` to every saved list that has `workspace.read`. Existing
+  entries stay, lists are stored in catalogue order, and an owner can turn
+  any of them off again; the migrations never run twice. See
+  [Web search](web-search.md) and
+  [MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released).
 
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
@@ -389,6 +406,8 @@ completion note.
   send once to the generic agent in a verified room or thread. To send
   later or repeatedly, use **Scheduled tasks › New task**
   ([schedules.md](schedules.md)). All of these check your membership.
+  *In the source, not released:* these controls move to the **Runs** tab
+  of the desktop app's [inspector](../apps/desktop/README.md#the-inspector-in-the-source-not-released).
 
 ## Runs
 
@@ -415,6 +434,64 @@ completion note.
   personal Chat has a separate turn stop endpoint and remains out of
   the runs list.
 - At most 4 agent runs are active per Space, and 8 per server.
+- *In the source, not released:* `GET /v1/runs?space_id=` lists one
+  Space's runs, and `&room_id=` one room's (`room_id` needs `space_id`).
+  Membership is checked as before.
+
+## Files (in the source, not released)
+
+Members can browse the Space's runner workspace read-only. In the desktop
+app it's the inspector's **Files** tab.
+
+- `GET /v1/spaces/{sid}/files?path=` lists a directory (default the root),
+  at most 2,000 entries. `GET /v1/spaces/{sid}/files/content?path=`
+  previews a text file, at most 256 KiB. Both say `truncated` when the
+  runner or Metro cut the result.
+- They use the same jailed `workspace.list` and `workspace.read` jobs as
+  agents, on the runner assigned to the Space, after checking your
+  membership and the assignment again. No model is called, nothing is
+  posted in a room or indexed, and there's no fallback to another runner
+  or to the server's own files. A Space without a runner gets `409`, and
+  a request the runner doesn't pick up within about 12 seconds (for
+  example while it's offline) gets `504`.
+
+## Usage (in the source, not released)
+
+Metro records token counts for each model call of an agent run, including
+manual `/compact`: input, output, cached input and reasoning tokens where
+the provider reports them (otherwise `null`), never prompts, replies or
+credentials. A run with no person behind it isn't recorded. In the desktop
+app it's the inspector's **Usage** tab.
+
+- `GET /v1/usage?time_zone=&scope=&space_id=&room_id=&thread_id=`: your
+  totals for today and this month in that IANA time zone, and, with a
+  conversation filter, that conversation's totals and runs. Only runs in
+  places you can still read count.
+- `GET /v1/spaces/{sid}/usage` (Space owner; members get `403`): the
+  Space's totals and its breakdown by member.
+- Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the
+  Space owner and the run's initiator while they're members. Manual
+  `/compact` usage is listed as `compact:<id>`.
+- Deleting a Space or a Chat thread deletes its usage.
+
+## Context (in the source, not released)
+
+Anyone who can read a room, thread or their own Chat can see how full its
+model context would be for a run they started now, by part: Metro's core
+rules, the base prompt, the agent's instructions, Space context, tools
+(guidance and schemas), the summary, history and the turn. No model is
+called; sizes are estimates (UTF-8 bytes / 4, as compaction counts).
+
+- `GET /v1/spaces/{sid}/rooms/{rid}/context?agent_id=` (default: the
+  Space's default agent) and `GET /v1/chat/context?thread=`.
+- The answer names your resolved model (or `null` when use-case routing
+  decides per message), its context size and budget when known, your
+  automatic compaction setting, the parts and the total.
+- The desktop app's inspector shows it on the **Context** tab, with
+  **Compact now** (`/compact` without a focus).
+- [Automatic compaction](released-0.6.0.md#conversation-summaries) counts the same
+  parts: the whole prompt, the tool schemas and the history, against the
+  run's resolved model's budget.
 
 ## Monitoring events
 

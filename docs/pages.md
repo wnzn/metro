@@ -19,6 +19,16 @@ the page arbitrary network, filesystem or token access. Editors can
 edit the source and check it before saving. **Page history** lets you
 review retained versions; restoring one creates a new version.
 
+## Icons (in the source, not released)
+
+A Page's icon is chosen from a searchable pick list in the Page's
+settings instead of typed. Setting it needs edit rights on the Page. The
+same list sets the icons of Spaces, rooms and threads, which only the
+Space owner changes ([Spaces](spaces.md#spaces-and-members)). Icons from
+the list's own symbols are stored as `metro:<name>`; a 0.6.5 desktop shows
+that text instead of the icon. Icons are still at most 16 printable
+characters through the API, and `null` clears one.
+
 ## Deleting Pages and Spaces
 
 People who can manage an individual Page can restore it from

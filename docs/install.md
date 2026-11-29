@@ -201,7 +201,17 @@ the app's own local workspace and only when the installer asked for it.
   folder on this computer. Since 0.6.3, it can also write files
   (`workspace.write`) and run shell commands (`workspace.shell`) there,
   under the shell policy below. It
-  never runs checks, MCP or Docker, and opens no port.
+  never runs checks or Docker, and opens no port. In 0.6.5 it runs no MCP
+  either.
+- *In the source, not released:* **MCP servers and skills** under this
+  computer's runner add named MCP servers (a program and its arguments,
+  never a shell command line, with optional non-secret environment
+  values) and a skills folder. Skills are read only, never run, and work
+  in every attached Space. MCP servers run as you, without a sandbox, and
+  only while the runner is attached to exactly one Space; before each MCP
+  job the app confirms that with the server. Each Space's owner turns each
+  server and skill on or off for that Space, in the inspector's **Tools**
+  tab. See [MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released).
 - **Installer choice.** The desktop installers still turn on **local runner
   support** for a new install, by placing an empty `enable-local-runner`
   file next to the launcher (on macOS, beside `Metro.app` in its private

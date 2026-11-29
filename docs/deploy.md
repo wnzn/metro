@@ -87,11 +87,13 @@ same environment file, port, volume and hardening. The repository's own
 
 ### 3. Open the admin panel
 
-See also the [Page limits API](pages.md#live-limits-in-the-organization-admin-panel)
-and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
+See also the [Page limits API](pages.md#live-limits-in-the-organization-admin-panel),
+the [agent prompts](settings.md#agent-prompts-org-admins) (in the source,
+not released) and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
 
 The panel is served by the server itself at `/admin`, on the same origin as
-the API, and `/` redirects there. It's a static page that holds no data, and
+the API, and `/` redirects there (in the source, `/` can serve the
+[web app](#the-web-app-in-the-source-not-released) instead). It's a static page that holds no data, and
 does nothing until an admin signs in with their token. The token stays in
 that browser tab's memory and is forgotten on sign-out, reload or close.
 
@@ -111,6 +113,33 @@ The panel requires confirmation before sign-in over ordinary plain HTTP.
 Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
+
+### The web app (in the source, not released)
+
+The 0.6.5 server image doesn't have it: `/` redirects to `/admin`. In the
+source, the server image also contains the desktop app's web build and
+sets `METRO_WEB_DIR` to it, so a server started from such an image (with
+`docker run` or an `image:` service in Compose) serves the app at `/` with
+no extra setting. The admin panel stays at `/admin`, and `/v1` and
+`/healthz` are unchanged. A server without `METRO_WEB_DIR` keeps
+redirecting `/` to `/admin`.
+
+- **Same origin only.** The page talks only to the server that served
+  it, with no CORS, under a strict Content-Security-Policy that allows no
+  inline scripts. People sign in with the same access token they use in
+  the desktop app. It's kept in that browser tab until they sign out or
+  close it, or, with **Remember on this browser**, in that browser until
+  they sign out. A refused token is forgotten.
+- **Serve it over HTTPS**, through the same reverse proxy or SSH forward
+  as the API ([below](#reaching-the-server-from-other-machines)). The
+  browser picked the address, so the page doesn't ask the plain-HTTP
+  question; on plain HTTP to a host that isn't loopback or Tailscale it
+  says the connection is not secure.
+- **Desktop-only features.** Anything that needs the person's computer is
+  hidden or says it's available in the desktop app: device connections,
+  web search devices, the built-in runner, local tools, **Use locally**,
+  updates and saving files to Downloads. People who want those use the
+  desktop app against the same server.
 
 ### 4. Create people's accounts
 
@@ -283,12 +312,15 @@ bots, other branches and any case CI can't decide.
 | The macOS build (`desktop-macos`) | `metro-ci-macos-arm64` | `macos-15` |
 | `desktop`, `packaging`, and `meta`, `ui` and `assets` in `release.yml` | `ubuntu-24.04` | `ubuntu-24.04` |
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
+| `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
 That table is the source after 0.6.5 (not released). In Metro 0.6.5,
 `desktop`, `packaging`, `meta`, `ui` and `assets` also ran on
 `metro-ci-linux-docker`. That runner takes one job at a time, so they
-waited behind each other.
-| `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
+waited behind each other. Also in the source: the native Windows tests
+(`windows-tests`) run beside the Windows build instead of inside it, and
+the Windows in-app update tests run only when their inputs change (the
+table above).
 
 - Every job on a self-hosted runner checks the repository, the event, the
   branch and the pull request's source repository again before it checks
