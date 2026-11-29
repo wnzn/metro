@@ -271,7 +271,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   you see it. Its agent can't see your Spaces. It can acknowledge with a
   reaction, and web tools require a separate [opt-in](../../docs/web-search.md).
   Next to it, the Chat shows active and recent
-  **agent runs** in your Spaces (in a side panel at 1100 points and wider,
+  **agent runs** in your Spaces (in 0.6.5; in the source the
+  [inspector](#the-inspector-in-the-source-not-released) replaces this panel)
+  (in a side panel at 1100 points and wider,
   or in a dialog when narrower; the icon-only panel button at the end of the
   Chat's header, or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>,
   shows and hides it, and a dot on it means a run is active), with three actions:
@@ -549,6 +551,59 @@ by automated tests. Windows and macOS weren't checked.
   - **Appearance:** Dark (the default), Light or System.
   - Every token or key shown once is wiped from memory when you press Done,
     change page, Space or room, or disconnect. None of them is stored.
+
+### The inspector (in the source, not released)
+
+In the source after 0.6.5, an **inspector** floats over the Chat and Space
+conversations, docked on the right, without narrowing the conversation. It
+replaces the Chat's **Agent runs** panel described above. It describes
+the conversation the message box writes to, and reads nothing for it until
+that conversation has loaded.
+
+- **Minimized** (the default), it's a strip of facts: context used, active
+  runs, tokens today, and whether the Space's runner or your web computer
+  is online. The header's toggle or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>
+  opens and minimizes it. The keyboard reaches the strip after the
+  conversation and its message box.
+- **Tabs:**
+  - **Context:** what fills the model's context (Metro's rules, the base
+    prompt, the agent, Space context, tools, summary, history), against
+    the compaction budget, with **Compact now** (`/compact` without a
+    focus; your draft is untouched). See [Context](../../docs/spaces.md#context-in-the-source-not-released).
+  - **Tools:** the Space runner's MCP servers and skills, with their
+    status. The Space owner turns each on or off for the Space; members
+    read. A runner config file that can't be used is explained here, with
+    its detail for the owner. See
+    [MCP servers and skills](../../docs/runner.md#mcp-servers-and-skills-in-the-source-not-released).
+  - **Web:** searches and pages agents read and https links in the
+    conversation's messages. Nothing loads until you press one. Pages open
+    in a private web view that stays on https: any other navigation is
+    stopped as soon as it's reported and goes back (its first request may
+    already have gone out). A page's downloads are staged in Metro's data
+    folder and deleted when they finish, never saved to Downloads. In the
+    web app, and where no web view is available, links open in a browser
+    tab. Don't open private or credential-bearing links there.
+  - **Files** (Spaces only): the Space runner's workspace, read only. See
+    [Files](../../docs/spaces.md#files-in-the-source-not-released).
+  - **Usage:** your tokens for this conversation, today and this month,
+    and for the Space owner the Space's totals by member. See
+    [Usage](../../docs/spaces.md#usage-in-the-source-not-released).
+  - **Runs:** this conversation's runs and others in the Space; in the
+    Chat, your runs across Spaces with Open, Follow up, Stop and Retry,
+    and **New task**, which works as described above.
+- **Checklist.** A checklist chooses which tabs and strip facts this device
+  shows. The last tab a place shows can't be hidden.
+- **Escape** closes one thing at a time: the checklist, then an open thread
+  pane, then the inspector.
+- **Reads.** An open tab refreshes on a timer. The strip reads once per
+  conversation, then context after new messages (at most every 10 s) and
+  after a run ends, usage after a run ends, and the runner or web computer
+  when you come back to the app. A room reads its active-run count when it
+  opens, after new events (at most every 5 s) and when you come back; the
+  full runs list is polled only while **Runs** is open. Nothing refreshes
+  while Metro isn't the focused app.
+- If the Chat's Agent runs panel was open in 0.6, the inspector opens once
+  on **Runs** in the Chat.
 
 ## Runtime requirements
 

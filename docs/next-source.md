@@ -1,12 +1,17 @@
 # Metro 0.7.0 (in the source, not released)
 
+These changes are in the source after the published
+[Metro 0.6.5](released-0.6.5.md). No release contains them yet, and the
+release files and images named in these docs are 0.6.5's.
+
 - Space agents get `web_search` and `web_fetch` by default, and a one-time
   upgrade adds both to every existing agent's tool list. Owners can turn
   them off. A run whose initiator's web computer is offline at the start
-  gets no web tools and says so.
+  gets no web tools and says so. See [Web search](web-search.md).
 - Org admins can edit the behaviour prompt for Space rooms, personal Chat
   and Page conversations in `/admin`, with Reset to default. Metro's
-  safety rules stay first and locked.
+  safety rules stay first and locked. See
+  [Agent prompts](settings.md#agent-prompts-org-admins).
 - Agent prompts are rebuilt: one identity per kind of run, each rule stated
   once, only offered tools mentioned, shorter tool descriptions. The whole
   prompt and the tool schemas count towards automatic compaction.
@@ -15,7 +20,9 @@
 - Runners: a config file with several named MCP servers and a skills folder
   (Agent Skills format), reported to the server by name; the Space owner
   turns each one on or off per Space; agents name the MCP server and read
-  skills with `skill_read`. See [runner.md](runner.md#mcp-servers-and-skills-in-the-source-not-released).
+  skills with `skill_read` (`skill.read` in the allowlist). `skill.read` is
+  a default tool, and a one-time upgrade adds it to every saved agent list
+  that has `workspace.read`. See [runner.md](runner.md#mcp-servers-and-skills-in-the-source-not-released).
 - **Web app.** The server image serves the desktop app's web build at `/`
   (the admin panel stays at `/admin`), from the same origin, under a strict
   Content-Security-Policy. Sign in with the same access token as the
@@ -26,7 +33,8 @@
   connections, web search devices, the built-in runner, local tools, Use
   locally, updates, saving to Downloads) are hidden there or say
   "Available in the desktop app". Servers built without `METRO_WEB_DIR`
-  keep redirecting `/` to `/admin`.
+  keep redirecting `/` to `/admin`. See
+  [deploy.md](deploy.md#the-web-app-in-the-source-not-released).
 - **CI.** Only `rust`, `containers`, the Linux release builds and the Mac
   build use the self-hosted runners. `desktop`, `packaging` and the short
   release jobs run on GitHub's machines. The native Windows tests run beside
@@ -65,8 +73,19 @@
     finishes. Don't open private or credential-bearing links there.
   - If you had the Chat's Agent runs panel open in 0.6, the inspector opens
     once on Runs in the Chat; otherwise it starts minimized.
-  - Page icons chosen from the new pick list are stored as `metro:<name>`;
-    a 0.6.5 desktop shows that text instead of the icon.
+  - Icons come from a searchable pick list: a Page's icon (with edit
+    rights), and, set by the Space owner only, the icons of the Space and
+    its rooms and threads. Icons from the list's own symbols are stored as
+    `metro:<name>`; a 0.6.5 desktop shows that text instead of the icon.
+    See [Spaces](spaces.md#spaces-and-members) and
+    [Pages](pages.md#icons-in-the-source-not-released).
+  - The built-in runner gets **MCP servers and skills** in **Settings →
+    Runners**: MCP runs only while it's attached to exactly one Space. See
+    [install.md](install.md#the-desktops-own-runner).
+  - Details: [the inspector](../apps/desktop/README.md#the-inspector-in-the-source-not-released),
+    [Files](spaces.md#files-in-the-source-not-released),
+    [Usage](spaces.md#usage-in-the-source-not-released) and
+    [Context](spaces.md#context-in-the-source-not-released).
 
 ## New and changed APIs
 

@@ -152,6 +152,14 @@ Linux runner binary on the host, not the runner image. See
 Dedicated runners keep their existing behaviour: with `METRO_SANDBOX=none`,
 check and MCP run with the runner's privileges over its one workspace.
 
+*In the source, not released:* a runner's config file can name several MCP
+servers and a skills folder. The same sandbox rule applies to every named
+server, and skills (read-only files, never run) work on every runner. The
+runner reports names, statuses and descriptions to the server, never argv,
+env values or paths, because every attached Space reads the report. Each
+Space's owner turns each server and skill on or off for that Space. See
+[MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released).
+
 ### Shell on a registered runner
 
 `workspace.shell` is not limited like check and MCP. It runs on a
