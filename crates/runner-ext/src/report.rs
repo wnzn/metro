@@ -85,6 +85,10 @@ impl Report {
         if body.len() > MAX_REPORT_BYTES {
             return Err(format!("report is larger than {MAX_REPORT_BYTES} bytes"));
         }
+        // serde would also take a struct from a JSON array.
+        if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return Err("invalid report: must be a JSON object".into());
+        }
         let r: Report = serde_json::from_slice(body)
             .map_err(|e| format!("invalid report: {}", line(&e.to_string(), 200)))?;
         r.validate()?;

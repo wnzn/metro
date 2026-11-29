@@ -234,6 +234,53 @@ pub(crate) fn migrate_runner_tools(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Once per database (0.7.0): agents that may read the workspace get
+/// `skill.read` too (it reads only skills the Space owner left on), in
+/// catalogue order like every saved list. Lists without `workspace.read`,
+/// and unreadable ones, stay as saved.
+pub(crate) fn migrate_skill_tool(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_skill_tool_v070', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let agents: Vec<(i64, Option<String>)> = {
+            let mut stmt = tx.prepare("SELECT rowid, tools FROM space_agents")?;
+            stmt.query_map([], |row| {
+                Ok((row.get(0)?, row.get::<_, Option<String>>(1).ok().flatten()))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let added = RunnerTool::SkillRead.runner_name();
+        let catalogue = all_tools();
+        let mut update = tx.prepare("UPDATE space_agents SET tools = ?1 WHERE rowid = ?2")?;
+        for (rowid, raw) in agents {
+            let Some(tools) = raw.and_then(|r| serde_json::from_str::<Vec<String>>(&r).ok()) else {
+                continue;
+            };
+            let has = |tool: &str| tools.iter().any(|t| t == tool);
+            if !has(RunnerTool::Read.runner_name()) || has(added) {
+                continue;
+            }
+            let mut next: Vec<String> = catalogue
+                .iter()
+                .filter(|t| has(t) || t.as_str() == added)
+                .cloned()
+                .collect();
+            for t in &tools {
+                if !next.contains(t) {
+                    next.push(t.clone());
+                }
+            }
+            update.execute(params![serde_json::to_string(&next)?, rowid])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// The default agent of a new Space, in its creating transaction.
 pub fn seed_default(tx: &Transaction<'_>, space_id: &str) -> rusqlite::Result<()> {
     insert_default(

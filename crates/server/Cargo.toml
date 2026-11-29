@@ -20,6 +20,8 @@ path = "src/lib.rs"
 e2e-test-release = ["metro-release/e2e"]
 
 [dependencies]
+# Runner MCP servers and skills: the report a runner sends (validated here too).
+metro-runner-ext = { path = "../runner-ext" }
 metro-auth = { path = "../auth" }
 metro-model-protocol = { path = "../model-protocol" }
 # Release verification for the daily operator notice and runner updates.

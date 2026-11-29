@@ -1823,6 +1823,7 @@ dependencies = [
  "metro-connector",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "reqwest",
  "rig-agent",
  "rig-core",

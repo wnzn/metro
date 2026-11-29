@@ -323,6 +323,7 @@ impl Db {
         }
         let bumped = bump_attached(&tx, id, true)?;
         crate::shell::runner_deleted(&tx, id)?;
+        crate::runner_caps::runner_deleted(&tx, id)?;
         tx.execute("DELETE FROM space_runners WHERE runner_id = ?1", [id])?;
         tx.execute("DELETE FROM runners WHERE id = ?1", [id])?;
         tx.commit()?;

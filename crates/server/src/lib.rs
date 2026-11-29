@@ -36,6 +36,7 @@ pub mod providers;
 pub mod quick_search;
 pub mod replies;
 pub mod run_retry;
+pub mod runner_caps;
 pub mod runner_pairing;
 pub mod runners;
 pub mod schedules;
@@ -341,6 +342,7 @@ pub fn router(state: AppState) -> Router {
         // Provider routes carry their full paths and authenticate people
         // themselves; they share the human body limit.
         .merge(crate::providers::router())
+        .merge(crate::runner_caps::router())
         // Personal device connector routes (`/v1/device/*` and
         // `POST /v1/providers/{id}/device-token`), with full paths.
         .merge(crate::device_relay::router())

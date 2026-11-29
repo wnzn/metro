@@ -691,6 +691,7 @@ impl Db {
         crate::runners::init(&conn)?;
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
+        crate::runner_caps::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -744,6 +745,7 @@ impl Db {
             ),
         }
         crate::space_agents::migrate_runner_tools(&conn)?;
+        crate::space_agents::migrate_skill_tool(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2642,6 +2644,7 @@ mod tests {
                 "workspace.check",
                 "workspace.mcp_list",
                 "workspace.mcp",
+                "skill.read",
                 "threads",
             ]
         );
@@ -2649,6 +2652,7 @@ mod tests {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
             assert_eq!(read_tools(&conn, "agent"), migrated);
+            // 0.7.0 adds skill.read to every list that may read files.
             assert_eq!(
                 read_tools(&conn, "narrowed"),
                 [
@@ -2656,6 +2660,7 @@ mod tests {
                     "workspace.read",
                     "workspace.check",
                     "workspace.mcp_list",
+                    "skill.read",
                     "threads",
                 ]
             );
@@ -2670,6 +2675,7 @@ mod tests {
                     "workspace.check",
                     "workspace.mcp_list",
                     "workspace.mcp",
+                    "skill.read",
                     "threads",
                     "pages_list",
                     "page_read",
@@ -2700,6 +2706,87 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(read_tools(&db.lock(), "agent"), old_default);
+    }
+
+    #[test]
+    fn v065_databases_gain_skill_read_and_capability_tables_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v065.sqlite3");
+        let full = [
+            "workspace.list",
+            "workspace.read",
+            "workspace.write",
+            "workspace.shell",
+            "workspace.check",
+            "workspace.mcp_list",
+            "workspace.mcp",
+            "threads",
+            "web_search",
+        ];
+        let set = |conn: &Connection, handle: &str, tools: &[&str]| {
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = ?2",
+                rusqlite::params![serde_json::to_string(tools).unwrap(), handle],
+            )
+            .unwrap();
+        };
+        let tools = |conn: &Connection, handle: &str| -> Vec<String> {
+            let raw: String = conn
+                .query_row(
+                    "SELECT tools FROM space_agents WHERE handle = ?1",
+                    [handle],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            let s = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            for (n, handle) in ["full", "listonly", "unknown"].iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                               color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', '[]', '#4f46e5', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000000b{n}"), s.id, handle],
+                )
+                .unwrap();
+            }
+            set(&conn, "agent", &full);
+            set(&conn, "full", &full);
+            set(&conn, "listonly", &["workspace.list", "threads"]);
+            set(&conn, "unknown", &["workspace.read", "future.tool"]);
+            // As 0.6.5 left it: no 0.7.0 tables, the migration not done.
+            conn.execute_batch(
+                "DROP TABLE runner_capabilities; DROP TABLE space_capability_toggles;
+                 DELETE FROM metro_meta WHERE key = 'agent_skill_tool_v070';",
+            )
+            .unwrap();
+        }
+        let mut with_skill: Vec<String> = full.iter().map(|t| t.to_string()).collect();
+        with_skill.insert(7, "skill.read".into());
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(tools(&conn, "agent"), with_skill);
+            assert_eq!(tools(&conn, "full"), with_skill);
+            assert_eq!(tools(&conn, "listonly"), ["workspace.list", "threads"]);
+            assert_eq!(
+                tools(&conn, "unknown"),
+                ["workspace.read", "skill.read", "future.tool"]
+            );
+            for table in ["runner_capabilities", "space_capability_toggles"] {
+                let n: i64 = conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(n, 0);
+            }
+            // The owner turns it off; the next start doesn't undo that.
+            set(&conn, "agent", &full);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(tools(&db.lock(), "agent"), full);
     }
 
     #[test]
