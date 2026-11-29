@@ -27,3 +27,11 @@
   locally, updates, saving to Downloads) are hidden there or say
   "Available in the desktop app". Servers built without `METRO_WEB_DIR`
   keep redirecting `/` to `/admin`.
+- **CI.** Only `rust`, `containers`, the Linux release builds and the Mac
+  build use the self-hosted runners. `desktop`, `packaging` and the short
+  release jobs run on GitHub's machines. The native Windows tests run beside
+  the Windows build, and the in-app update tests run only when their inputs
+  change. A release builds while CI runs, and nothing is tagged, signed or
+  published until both have passed. Changes made only of Markdown under
+  `packaging/` or `.github/` run no jobs. See
+  [deploy.md](deploy.md#ci-and-publishing).

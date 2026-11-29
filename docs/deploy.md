@@ -229,11 +229,12 @@ Each job then runs only if a changed path needs it:
 | `containers` | `crates`, `Cargo.lock`, `rust-toolchain`, the Dockerfile and `.dockerignore`, the Compose files, `services`, `tests/e2e`, the container runner scripts |
 | `packaging` | `packaging`, `.github`, the Compose files, `apps/desktop/assets` and `apps/desktop/src/ui` |
 | Test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, the Dockerfile and `.dockerignore`, `services`, `packaging`, `.github`, `apps/desktop` (except `dev` and Markdown) |
+| Windows in-app update tests, within the test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, `packaging/windows-msi`, `packaging/windows_update_e2e.py`, `packaging/install-metro-windows.ps1`, `release.yml`, `windows-distribution.yml` |
 | All of them | `ci.yml`, `.gitattributes`, the version files (`Cargo.toml`, `apps/desktop/nsh.json`), and any path not listed here |
 
 A change made only of documentation runs none of them: Markdown and images
 under `docs/`, top-level Markdown such as `README.md`, and Markdown under
-`ops/` and `apps/desktop/`. Nor does a change only to `apps/desktop/dev`
+`ops/`, `apps/desktop/`, `packaging/` and `.github/`. Nor does a change only to `apps/desktop/dev`
 (screenshot scripts), `ops/` (the runner stack there has its own workflow,
 `check-runner-stack.yml`), `.gitignore` or `.env.example`.
 
@@ -242,7 +243,10 @@ under `docs/`, top-level Markdown such as `README.md`, and Markdown under
   diff, a symlink or submodule, a new branch, a forced push, a push whose
   previous commit is missing, or a classifier that didn't answer.
 - A release run always runs every job a release needs, whatever changed,
-  and the release goes ahead only if each of them ran and passed.
+  and the release goes ahead only if each of them ran and passed. In the
+  source after 0.6.5 (not released), the read-only release builds start at
+  the same time as those jobs; nothing is tagged, signed or published until
+  all of them and the builds have passed.
 - Pull requests into any other branch run everything.
 - A new push to a pull request cancels that pull request's older run.
   Pushes are never cancelled.
@@ -275,9 +279,15 @@ bots, other branches and any case CI can't decide.
 
 | Jobs | Allowed run | Any other run |
 | --- | --- | --- |
-| `rust`, `desktop`, `containers`, `packaging`; the Linux builds and checks in `release.yml` | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
+| `rust`, `containers`, and the Linux builds in `release.yml` (`runner-linux`, `desktop-linux`) | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
 | The macOS build (`desktop-macos`) | `metro-ci-macos-arm64` | `macos-15` |
+| `desktop`, `packaging`, and `meta`, `ui` and `assets` in `release.yml` | `ubuntu-24.04` | `ubuntu-24.04` |
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
+
+That table is the source after 0.6.5 (not released). In Metro 0.6.5,
+`desktop`, `packaging`, `meta`, `ui` and `assets` also ran on
+`metro-ci-linux-docker`. That runner takes one job at a time, so they
+waited behind each other.
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
 - Every job on a self-hosted runner checks the repository, the event, the
@@ -317,9 +327,10 @@ bots, other branches and any case CI can't decide.
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
   container images are still built on GitHub's machines.
-- The manual `self-hosted-ci.yml` workflow also uses
-  `metro-ci-linux-docker`. No workflow uses the older `metro-ci-linux-x64`
-  runner from `ops/github-runner` any more.
+- No workflow uses the older `metro-ci-linux-x64` runner from
+  `ops/github-runner` any more. The manual `self-hosted-ci.yml` workflow,
+  which repeated the `desktop` job, is removed in the source after 0.6.5
+  (not released).
 
 ### Releases from `main` on a version bump
 
@@ -379,7 +390,8 @@ it while the second still waits, the second's `publish` is cancelled.
 Re-run that run; it still releases. The order, in `release.yml` and then
 `release-publish.yml`:
 
-1. Build and test every platform.
+1. Build and test every platform. In the source after 0.6.5 (not released)
+   this runs at the same time as the CI jobs, and step 2 waits for both.
 2. Recheck the version bump and eligibility.
 3. The Windows gate. With Windows signed: Authenticode signing and
    verification (`windows-sign.yml`). With Windows unsigned (now): no

@@ -11,7 +11,7 @@ import ci_changes as policy
 from test_release_workflow import load, yaml
 
 
-SEGMENTS = ("rust", "updates", "desktop", "containers", "packaging", "previews")
+SEGMENTS = ("rust", "updates", "desktop", "containers", "packaging", "previews", "windows_updates")
 EVERYTHING = dict.fromkeys(SEGMENTS, True)
 NOTHING = dict.fromkeys(SEGMENTS, False)
 
@@ -75,7 +75,10 @@ class SegmentTests(GitFixture):
         for paths in (["README.md"], ["docs/acceptance.md"], ["README.md", "AGENTS.md"], ["docs/screenshots/new.png"],
                       ["docs/deploy.md", "docs/diagrams/flow.svg", "docs/a.jpg", "docs/b.jpeg", "docs/c.gif",
                        "docs/d.webp"], ["ops/github-runner/README.md", "ops/github-runner/egress/README.md"],
-                      ["CONTRIBUTING.md"], ["apps/desktop/README.md"]):
+                      ["CONTRIBUTING.md"], ["apps/desktop/README.md"],
+                      # Prose beside the packaging scripts and workflows: nothing reads it.
+                      ["packaging/windows-msi/README.md"], ["packaging/windows-signing/README.md"],
+                      ["packaging/release-signatures/NOTES.md", ".github/PULL_REQUEST_TEMPLATE.md"]):
             for push in (False, True):
                 with self.subTest(paths=paths, push=push):
                     self.assertEqual(self.classify(*paths, push=push), NOTHING)
@@ -91,14 +94,14 @@ class SegmentTests(GitFixture):
 
     def test_each_location_runs_its_segments(self):
         cases = {
-            "crates/server/src/main.rs": only("rust", "updates", "containers", "previews"),
-            "crates/auth/README.md": only("rust", "updates", "containers", "previews"),
-            "crates/server/src/admin_web/admin.browser-test.mjs": only("rust", "updates", "containers", "previews"),
-            "crates/tui/tests/pty_qa.py": only("rust", "containers", "previews"),
-            "Cargo.lock": only("rust", "updates", "containers", "previews"),
-            "rust-toolchain.toml": only("rust", "updates", "containers", "previews"),
-            "rust-toolchain": only("rust", "updates", "containers", "previews"),
-            ".cargo/config.toml": only("rust", "updates", "previews"),
+            "crates/server/src/main.rs": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/auth/README.md": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/server/src/admin_web/admin.browser-test.mjs": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/tui/tests/pty_qa.py": only("rust", "containers", "previews", "windows_updates"),
+            "Cargo.lock": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "rust-toolchain.toml": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "rust-toolchain": only("rust", "updates", "containers", "previews", "windows_updates"),
+            ".cargo/config.toml": only("rust", "updates", "previews", "windows_updates"),
             "tests/e2e/smoke.py": only("rust", "updates", "containers"),
             "tests/e2e/library_reference.py": only("rust", "containers"),
             "tests/README.md": only("rust"),
@@ -124,12 +127,19 @@ class SegmentTests(GitFixture):
             "packaging/package.py": only("packaging", "previews"),
             "packaging/nsh_ci_tests.py": only("desktop", "packaging", "previews"),
             "packaging/README.md": NOTHING,
-            "packaging/windows-msi/README.md": only("packaging", "previews"),
-            "packaging/windows-msi/build_msi.py": only("packaging", "previews"),
+            "packaging/windows-msi/README.md": NOTHING,
+            "packaging/windows-msi/build_msi.py": only("packaging", "previews", "windows_updates"),
+            "packaging/windows-msi/test-msi-update.ps1": only("packaging", "previews", "windows_updates"),
+            "packaging/windows_update_e2e.py": only("packaging", "previews", "windows_updates"),
+            "packaging/install-metro-windows.ps1": only("packaging", "previews", "windows_updates"),
+            "packaging/windows-signing/winsign.py": only("packaging", "previews"),
+            "packaging/README.md.orig": only("packaging", "previews"),
             "packaging/release-signatures/release_signatures.py": only("packaging", "previews"),
             "packaging/metro-runner-container.sh": only("containers", "packaging", "previews"),
             "packaging/metro-runner-container.ps1": only("containers", "packaging", "previews"),
-            ".github/workflows/release.yml": only("packaging", "previews"),
+            ".github/workflows/release.yml": only("packaging", "previews", "windows_updates"),
+            ".github/workflows/windows-distribution.yml": only("packaging", "previews", "windows_updates"),
+            ".github/workflows/release-images.yml": only("packaging", "previews"),
             ".github/workflows/check-runner-stack.yml": only("packaging", "previews"),
             ".github/actionlint.yaml": only("packaging", "previews"),
         }
@@ -142,14 +152,14 @@ class SegmentTests(GitFixture):
 
     def test_updater_inputs_enable_the_fixture_within_rust(self):
         cases = {
-            "crates/server/src/updates.rs": only("rust", "updates", "containers", "previews"),
-            "crates/runner/src/config.rs": only("rust", "updates", "containers", "previews"),
-            "crates/release/trust/sigstore-trusted-root.json": only("rust", "updates", "containers", "previews"),
-            "crates/model-protocol/src/lib.rs": only("rust", "updates", "containers", "previews"),
-            "crates/url-policy/src/lib.rs": only("rust", "updates", "containers", "previews"),
+            "crates/server/src/updates.rs": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/runner/src/config.rs": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/release/trust/sigstore-trusted-root.json": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/model-protocol/src/lib.rs": only("rust", "updates", "containers", "previews", "windows_updates"),
+            "crates/url-policy/src/lib.rs": only("rust", "updates", "containers", "previews", "windows_updates"),
             "tests/e2e/updates.py": only("rust", "updates", "containers"),
             "packaging/install-metro-runner-linux.sh": only("rust", "updates", "packaging", "previews"),
-            "crates/connector/src/lib.rs": only("rust", "containers", "previews"),
+            "crates/connector/src/lib.rs": only("rust", "containers", "previews", "windows_updates"),
             "tests/e2e/pages.py": only("rust", "containers"),
             "tests/e2e/agent_pages.py": only("rust", "containers"),
             "tests/e2e/messaging.py": only("rust", "containers"),
@@ -179,6 +189,8 @@ class SegmentTests(GitFixture):
     def test_segments_are_the_union_over_paths(self):
         self.assertEqual(self.classify("apps/desktop/App.tsx", "tests/e2e/smoke.py"),
                          only("rust", "updates", "desktop", "containers", "previews"))
+        self.assertEqual(self.classify("apps/desktop/App.tsx", "packaging/windows_update_e2e.py"),
+                         only("desktop", "containers", "packaging", "previews", "windows_updates"))
         self.assertEqual(self.classify("packaging/package.py", "examples/workspace/check.sh"),
                          only("rust", "packaging", "previews"))
 
@@ -186,11 +198,11 @@ class SegmentTests(GitFixture):
         self.git("checkout", "-q", "--detach", self.base)
         (self.repo / "crates/server/src/main.rs").unlink()
         self.assertEqual(policy.classify(self.base, self.commit(), root=self.repo),
-                         only("rust", "updates", "containers", "previews"))
+                         only("rust", "updates", "containers", "previews", "windows_updates"))
         self.git("checkout", "-q", "--detach", self.base)
         self.git("mv", "crates/server/src/main.rs", "docs/renamed.md")
         self.assertEqual(policy.classify(self.base, self.commit(), root=self.repo),
-                         only("rust", "updates", "containers", "previews"))
+                         only("rust", "updates", "containers", "previews", "windows_updates"))
         self.git("checkout", "-q", "--detach", self.base)
         (self.repo / "tests/e2e/smoke.py").unlink()
         self.assertEqual(policy.classify(self.base, self.commit(), push=True, root=self.repo),
@@ -304,7 +316,8 @@ class EnvironmentTests(GitFixture):
         for paths, expected in ((["apps/desktop/dev/screenshots/capture.sh"], NOTHING),
                                 (["docs/acceptance.md", "packaging/README.md"], NOTHING),
                                 (["Cargo.toml", "packaging/README.md"], EVERYTHING),
-                                (["crates/server/src/main.rs"], only("rust", "updates", "containers", "previews")),
+                                (["crates/server/src/main.rs"],
+                                 only("rust", "updates", "containers", "previews", "windows_updates")),
                                 (["apps/desktop/src/features/Shell.tsx"], only("desktop", "containers", "previews")),
                                 (["packaging/package.py"], only("packaging", "previews")),
                                 ([".github/workflows/ci.yml"], EVERYTHING),
@@ -400,11 +413,11 @@ class WorkflowWiringTests(unittest.TestCase):
                    for name, job in self.jobs.items()}
         self.assertEqual({name: found for name, found in readers.items() if found},
                          {"rust": {"rust", "updates"}, "desktop": {"desktop"}, "containers": {"containers"},
-                          "packaging": {"packaging"}, "package-smoke": {"previews"},
-                          "windows-update-builds": {"previews"}})
-        # The e2e update builds run exactly when package-smoke (their consumer) does.
-        self.assertEqual(self.jobs["windows-update-builds"]["if"], self.jobs["package-smoke"]["if"])
-        self.assertEqual(self.jobs["windows-update-builds"]["needs"], ["workflows", "release-policy"])
+                          "packaging": {"packaging"}, "package-smoke": {"previews", "windows_updates"}})
+        # The native Windows update tests run within package-smoke, and only an explicit
+        # 'false' skips them (an empty answer runs them).
+        self.assertEqual(self.jobs["package-smoke"]["with"]["update_tests"],
+                         "${{ needs.workflows.outputs.windows_updates != 'false' }}")
         for name in self.GATED:
             self.assertEqual(self.jobs[name]["needs"], ["workflows", "release-policy"], name)
         self.assertIn("needs.workflows.outputs.previews != 'false'", self.jobs["package-smoke"]["if"])

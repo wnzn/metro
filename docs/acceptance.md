@@ -3,6 +3,44 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: faster CI and release (2026-11-29, CI lane, local)
+
+`lane/070-ci` at `cadbcd9` (in the source, not released;
+[deploy.md](deploy.md#ci-and-publishing)):
+
+- Only `rust`, `containers`, `runner-linux`, `desktop-linux` and the Mac
+  build use the self-hosted runners. `desktop` (3 NSH workers), `packaging`
+  and `release.yml`'s `meta`, `ui` and `assets` run on GitHub's machines.
+- `windows-tests` runs the native Windows tests beside the package build,
+  which now only builds, packages and smokes.
+- `windows-update-builds` moved into `release.yml` and runs only with the
+  new `windows_updates` segment. Markdown under `packaging/` and `.github/`
+  runs no jobs.
+- `release` needs only `workflows` and `release-policy`. `publish` needs
+  `release` and every gate to succeed.
+- `release-images.yml`'s media image builds beside the core images, and a
+  separate `media-reference` job checks it with the release server binary.
+- `self-hosted-ci.yml` is removed.
+
+**Not yet shown:** any GitHub run of these workflows. That includes the
+new job graph and its timings, the hosted `desktop` with 3 workers, the
+first `windows-tests` cache (cold until a `main` push saves it), a PR that
+skips the update tests, the overlapped release, and `media-reference`
+(release runs only). The main-branch protection requires only `rust`,
+`containers` and `workflows` (read with `gh api`), and those names are
+unchanged.
+
+Checked locally, with `TMPDIR` off `/tmp`:
+
+```sh
+~/.cache/actionlint-1.7.12/actionlint -color                    # clean
+shellcheck -s sh packaging/*.sh                                 # clean
+python3 -B -m unittest discover -s packaging                    # 295 tests, OK (23 skipped: no pwsh or MSI tools)
+python3 -B -m unittest discover -s packaging/release-signatures # 18 tests, OK (1 skipped)
+python3 -B -m unittest discover -s packaging/windows-signing    # 41 tests, OK (6 skipped)
+python3 -B -m unittest discover -s ops/github-runner            # 34 tests, OK
+```
+
 ## Published: Metro 0.6.5 (2026-11-28, GitHub release v0.6.5)
 
 **What was published.** The stable

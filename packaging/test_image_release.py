@@ -738,7 +738,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertRegex(head, r"version:\n\s+description: .*\n\s+type: string\n\s+required: true")
 
     def test_least_privilege_per_job(self):
-        self.assertEqual(set(self.jobs), {"guard", "build", "media", "publish", "sign"})
+        self.assertEqual(set(self.jobs), {"guard", "build", "media", "media-reference", "publish", "sign"})
         for name, body in self.jobs.items():
             perms = re.search(r"(?m)^    permissions:\n((?:      .*\n)+)", body).group(1)
             granted = dict(re.findall(r"(\S+): (\S+)", perms))
@@ -773,7 +773,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(gate, " ".join(self.jobs[job].split()), job)
         # Outputs come only from the sign job, which runs only when publishing.
         self.assertEqual(re.findall(r"value: \$\{\{ jobs\.(\w+)\.", self.text), ["sign"] * 3)
-        for job in ("guard", "build", "media"):
+        for job in ("guard", "build", "media", "media-reference"):
             self.assertNotIn("packages:", self.jobs[job])
             self.assertNotRegex(self.jobs[job], r"image_release\.py push|cosign|docker push|docker login")
 
@@ -813,7 +813,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--source-ref "$GITHUB_REF" --builder', self.jobs["build"])
 
     def test_promotion_order_and_signature_binding(self):
-        self.assertIn("needs: [guard, build, media]", self.jobs["publish"])
+        self.assertIn("needs: [guard, build, media, media-reference]", self.jobs["publish"])
+        # The media image builds beside the core images; only its reference check
+        # waits for the release server binary, and promotion waits for both.
+        self.assertIn("needs: guard\n", self.jobs["media"])
+        self.assertNotIn("release-images-amd64", self.jobs["media"])
+        reference = self.jobs["media-reference"]
+        self.assertIn("    if: inputs.media\n    needs: [guard, build]\n", reference)
+        self.assertIn("name: release-images-amd64", reference)
+        self.assertIn("library_reference.py --bin-dir /metro-bin", reference)
+        self.assertNotIn("upload-artifact", reference)
+        self.assertIn("((inputs.media && needs.media.result == 'success' && needs.media-reference.result == 'success') "
+                      "|| (!inputs.media && needs.media.result == 'skipped' && needs.media-reference.result == 'skipped'))",
+                      " ".join(self.jobs["publish"].split()))
         self.assertIn("needs: [guard, publish]", self.jobs["sign"])
         self.assertIn("ubuntu-24.04-arm", self.jobs["guard"])
         self.assertIn("image_smoke.py", self.jobs["build"])
