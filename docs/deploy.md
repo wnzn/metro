@@ -336,6 +336,10 @@ since 0.7.0: the native Windows tests
 the Windows in-app update tests run only when their inputs change (the
 table above).
 
+After 0.7.0 (in the source, not released), `windows-tests` uses Cargo's debug
+profile on PRs and other non-release runs, while official releases still
+test in release mode without a cache.
+
 - Every job on a self-hosted runner checks the repository, the event, the
   branch and the pull request's source repository again before it checks
   out any code.
