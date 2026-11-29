@@ -126,10 +126,11 @@ export function AuthorGlyph(props: Testable & { kind: "agent" | "runner" | "syst
  * name.
  */
 export function RecipientTag(props: Testable & { label: string; tone: Tone; self?: boolean; slim?: boolean }) {
+  // You: the mention colour's fill. Anyone else: a quiet outline in the tone's ink.
   // `slim`: plain words in the tone's ink (a follow-up message's quiet header).
   return (
     <View
-      class={cx(props.slim ? "" : "rounded-(--radius-sm) px-[6px] py-px", props.slim ? "" : props.self ? "bg-mention-self" : toneSurfaceClass[props.tone])}
+      class={cx(props.slim ? "" : "rounded-(--radius-sm) px-[6px] py-px", props.slim ? "" : props.self ? "bg-mention-self" : "border border-border")}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
     >
@@ -163,11 +164,13 @@ export function MessageToolbar(props: Testable & { open?: boolean; children?: JS
   const touchOpen = signal(false);
   const shown = () => props.open || touchOpen();
   return (
-    <View class="absolute top-[2px] right-(--space-2) flex-row items-center gap-[2px]">
+    // On a touch screen the ⋯ takes its own column at the message's end (it never covers the text); the actions open over the message beside it.
+    <View class={cx("flex-row items-center gap-[2px]", touch ? "relative self-start shrink-0" : "absolute top-[2px] right-(--space-2)")}>
       <View
         class={cx(
           "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 motion-safe:transition-opacity",
           shown() ? "opacity-100" : touch && "hidden",
+          touch && "absolute top-0 right-[46px] z-10",
         )}
       >
         <Toolbar
@@ -183,7 +186,7 @@ export function MessageToolbar(props: Testable & { open?: boolean; children?: JS
           class={cx("items-center justify-center size-[44px] rounded-(--radius-md) active:bg-muted", focusRing, touchOpen() && "bg-muted")}
           selected={touchOpen()}
           onPress={() => touchOpen.set(!touchOpen())}
-          accessibilityLabel={touchOpen() ? "Hide message actions" : "Message actions"}
+          accessibilityLabel={touchOpen() ? "Hide message actions" : "Show message actions"}
           testID={props.testID ? `${props.testID}-more` : undefined}
         >
           <ChatGlyph name="more" color="muted" />

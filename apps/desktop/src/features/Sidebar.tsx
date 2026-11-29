@@ -12,20 +12,20 @@ import {
   isActiveRun,
   mainPlace,
   me,
-  openChat,
-  openPlace,
-  openSettings,
+  openChat as openChatNow,
+  openPlace as openPlaceNow,
+  openSettings as openSettingsNow,
   rooms,
   runs,
-  selectRoom,
-  selectSpace,
+  selectRoom as selectRoomNow,
+  selectSpace as selectSpaceNow,
   settingsOpen,
   spaces,
   status,
   view,
 } from "../store";
 import type { Room } from "../store";
-import { goPages, pages, pagesRoute } from "../pagesState";
+import { goPages as goPagesNow, pages, pagesRoute } from "../pagesState";
 import { dismissRunnerOffer, runnerOfferCount, watchInstalledRunner } from "../runnersState";
 import { AccountMenu, Action, Banner, Column, Drawer, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, spaceInitial, Surface } from "../ui";
 import { closeNavigationDrawer, expandNavigation, navigationDrawerOpen } from "./navigation";
@@ -163,6 +163,18 @@ function SidebarRail() {
 }
 
 export { spaceInitial };
+
+/** Every place chosen here closes the drawer (a narrow browser), the one already open too. */
+const closing = <A extends unknown[], R>(go: (...args: A) => R) => (...args: A): R => {
+  closeNavigationDrawer();
+  return go(...args);
+};
+const openChat = closing(openChatNow);
+const openPlace = closing(openPlaceNow);
+const openSettings = closing(openSettingsNow);
+const selectRoom = closing(selectRoomNow);
+const selectSpace = closing(selectSpaceNow);
+const goPages = closing(goPagesNow);
 
 /** The new-Space form is open (the rail's New Space opens the panel on it). */
 const addingSpace = signal(false);

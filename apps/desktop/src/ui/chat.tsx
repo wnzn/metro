@@ -210,7 +210,8 @@ export function MessageFrame(
       </If>
       {/* The picture's top on the author line's; the time of a follow-up on its first line. */}
       <View class="w-[52px] shrink-0 self-start items-center">{props.gutter}</View>
-      <View class="flex-1 min-w-0 flex-col gap-[2px]" selectable={props.selectable}>
+      {/* Lines stop at a comfortable reading measure (760) on a wide window. */}
+      <View class="flex-1 min-w-0 max-w-[760px] flex-col gap-[2px]" selectable={props.selectable}>
         {props.children}
       </View>
       <If when={props.trailing}>

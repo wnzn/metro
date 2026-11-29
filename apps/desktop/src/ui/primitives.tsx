@@ -8,7 +8,7 @@ import { isWebApp } from "../platform";
 import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
 import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
-import { Icon, IconMark, SpaceTile } from "./chrome";
+import { Icon, IconMark, scrimClass, SpaceTile } from "./chrome";
 import type { IconColor, IconName } from "./chrome";
 import {
   actionDisabledClass,
@@ -1761,7 +1761,7 @@ export function Drawer(props: Testable & { open: boolean; title: string; onClose
       testID={props.testID}
       backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
       onOpenChange={(e) => { if (!e.open) props.onClose(); }}
-      backdropClass="bg-black/55"
+      backdropClass={scrimClass()}
       class="mr-auto flex-col overflow-hidden bg-sidebar border-r border-sidebar-border shadow-2xl"
       style={size()}
     >

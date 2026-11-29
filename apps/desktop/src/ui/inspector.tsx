@@ -155,7 +155,7 @@ export function InspectorTabs<T extends string>(props: {
   tabs: readonly InspectorTabItem<T>[]; value: T | null; onChange: (value: T) => void; accessibilityLabel: string; testID?: string;
 }) {
   return (
-    <Scroll horizontal class="flex-1 min-w-0">
+    <Scroll horizontal scrollbar={false} class="flex-1 min-w-0">
       <View class="flex-row items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px]" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
         <Each of={props.tabs} key={t => t.value}>
           {tab => {
