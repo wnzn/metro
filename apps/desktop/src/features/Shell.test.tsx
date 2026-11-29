@@ -363,3 +363,21 @@ test("in a narrow header a thread's link back to its parent stays reachable", as
   await app.press("id:open-parent");
   await app.waitFor("text:hello from bob in acme");
 });
+
+test("closing the collapsed header search returns focus to its icon", async () => {
+  const f = world();
+  const app = await openApp(f, { width: 640, height: 800 });
+  await signIn(app, "alice");
+  await app.waitFor("id:top-search-open");
+  await app.press("id:top-search-open");
+  await app.waitFor("id:top-search");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:top-search-open");
+  // The icon has the focus: Return opens the search again.
+  await app.keyboard.press("enter");
+  await app.waitFor("id:top-search");
+  await app.press("id:top-search-close");
+  await app.waitFor("id:top-search-open");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:top-search");
+});

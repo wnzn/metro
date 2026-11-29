@@ -181,9 +181,10 @@ export function IconMark(props: { value?: string | null; fallback?: IconName; in
 const focusRing = focusRingClass;
 
 /** A square button with only an icon. `accessibilityLabel` is required: it is all a screen reader hears. */
-export function IconButton(props: { icon: IconName; accessibilityLabel: string; onPress: () => void; testID?: string; disabled?: boolean; tooltip?: string }) {
+export function IconButton(props: { icon: IconName; accessibilityLabel: string; onPress: () => void; testID?: string; disabled?: boolean; tooltip?: string; viewRef?: (node: ViewRef) => void }) {
   return (
     <Button
+      ref={props.viewRef}
       class={cx("items-center justify-center size-[32px] rounded-(--radius-md) hover:bg-muted active:bg-muted", transitionClass, disabledClass, focusRing)}
       onPress={props.onPress}
       disabled={props.disabled}
@@ -1036,6 +1037,8 @@ export function SearchBox(
   let field: InputRef | undefined;
   /** Focus the field as soon as it mounts (it was just opened from the icon). */
   let focusOnMount = false;
+  /** Focus the icon as soon as it mounts again (the opened box was just closed). */
+  let focusIconOnMount = false;
   const box = signal<ViewRef | null>(null);
   const width = signal(0);
   const room = signal(360);
@@ -1048,6 +1051,8 @@ export function SearchBox(
   };
   const closeCollapsed = () => {
     props.popup?.onClose();
+    // Keyboard and screen-reader users stay where they were: on the search icon.
+    focusIconOnMount = true;
     searchOpen.set(false);
   };
   let hint = "";
@@ -1082,7 +1087,12 @@ export function SearchBox(
     <If when={!iconOnly()} else={
       <IconButton icon="search" testID={props.testID ? `${props.testID}-open` : undefined}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        tooltip={hint ? `${props.placeholder} (${hint})` : props.placeholder} onPress={openCollapsed} />
+        tooltip={hint ? `${props.placeholder} (${hint})` : props.placeholder} onPress={openCollapsed}
+        viewRef={node => {
+          if (!focusIconOnMount) return;
+          focusIconOnMount = false;
+          queueMicrotask(() => node.focus());
+        }} />
     }>
     <View class="flex-1 min-w-0 flex-row items-center gap-(--space-1)">
     <View
