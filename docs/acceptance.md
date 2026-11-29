@@ -3,6 +3,14 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Windows test profiles (2026-11-30, local)
+
+`actionlint` 1.7.12 passed, and `python3 -B -m unittest discover -s packaging`
+ran 299 tests with 23 skips. This checks the workflow contract locally:
+`windows-tests` uses debug on non-release runs and keeps uncached release-mode
+tests for official releases. A GitHub PR run is still needed to verify the
+native Windows tests and measure the timing.
+
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 
 **What was published.** The stable

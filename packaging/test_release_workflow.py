@@ -723,7 +723,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual({name: next(s["with"]["key"] for s in jobs[name]["steps"] if "rust-cache" in str(s.get("uses", "")))
                           for name in found["release.yml"] - {"windows-update-builds"}},
                          {"desktop-linux": "x86_64-unknown-linux-gnu", "desktop-windows": "x86_64-pc-windows-msvc",
-                          "desktop-macos": "aarch64-apple-darwin", "windows-tests": "x86_64-pc-windows-msvc-tests"})
+                           "desktop-macos": "aarch64-apple-darwin",
+                           "windows-tests": "x86_64-pc-windows-msvc-tests-debug"})
         # Every other use in release.yml is in a guarded step of an official build job.
         self.assertEqual((WF / "release.yml").read_text().count("rust-cache@"), 5)
         self.assertEqual((WF / "release.yml").read_text().count("if: ${{ !inputs.release }}\n        with:\n"
@@ -739,18 +740,36 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("cargo test", linux)
         self.assertIn("cargo fetch --locked --target x86_64-unknown-linux-gnu", linux)
         self.assertIn("sys.version_info >= (3, 11)", linux)
-        for name in ("windows-tests", "desktop-macos"):
-            self.assertRegex(steps_text(self.release["jobs"][name]),
-                             r"cargo test --locked --release --target \S+ -p metro-desktop", name)
+        self.assertRegex(steps_text(self.release["jobs"]["desktop-macos"]),
+                         r"cargo test --locked --release --target \S+ -p metro-desktop")
         # The Windows package build compiles only what it ships; its tests are windows-tests.
         self.assertNotIn("cargo test", steps_text(self.release["jobs"]["desktop-windows"]))
-        tests = steps_text(self.release["jobs"]["windows-tests"])
-        self.assertNotIn("cargo build", tests)
-        for needle in ("-p metro-connector --lib -- desktop::store::handoff_tests desktop::update::msi "
-                       "desktop::update::install::state_share_tests", "-p metro-release --lib -- win_rename",
-                       "--test desktop_sign_in --test openai_oauth", "--lib openai_oauth::store::tests",
-                       "--test desktop_local_runner --test desktop_tools --test desktop_runner"):
-            self.assertIn(needle, tests)
+        self.assertNotIn("cargo build", steps_text(self.release["jobs"]["windows-tests"]))
+
+    def test_native_windows_tests_use_release_profile_only_for_official_releases(self):
+        job = self.release["jobs"]["windows-tests"]
+        self.assertEqual(job["env"]["PROFILE_FLAG"], "${{ inputs.release && '--release' || '' }}")
+        self.assertEqual(job["defaults"]["run"]["shell"], "pwsh")
+        # An empty flag must splat as zero arguments, not as an empty argument.
+        profile_args = "$profileArgs = @(if ($env:PROFILE_FLAG) { $env:PROFILE_FLAG })"
+        prefix = "cargo test --locked @profileArgs --target x86_64-pc-windows-msvc "
+        commands = []
+        for step in job["steps"]:
+            lines = step.get("run", "").splitlines()
+            tests = [line for line in lines if line.startswith("cargo test ")]
+            if tests:
+                self.assertLess(lines.index(profile_args), lines.index(tests[0]), step["name"])
+                self.assertNotIn("env", step, step["name"])  # don't override the job's flag
+                commands.extend(tests)
+        self.assertEqual(commands, [prefix + args for args in (
+            "-p metro-desktop",
+            "-p metro-connector --lib -- desktop::store::handoff_tests desktop::update::msi "
+            "desktop::update::install::state_share_tests",
+            "-p metro-release --lib -- win_rename",
+            "-p metro-connector --test desktop_sign_in --test openai_oauth",
+            "-p metro-connector --lib openai_oauth::store::tests",
+            "-p metro-server --test desktop_local_runner --test desktop_tools --test desktop_runner",
+        )])
 
     def test_ci_runs_the_terminal_client_in_a_real_pty(self):
         rust = self.ci["jobs"]["rust"]

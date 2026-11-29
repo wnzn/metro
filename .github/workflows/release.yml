@@ -294,13 +294,15 @@ jobs:
           retention-days: 14
 
   # Native Windows tests, beside the package build: they start at once and ship
-  # nothing (no upload, no release stamp). Previews and PRs restore the cache
-  # that only main pushes write; official release runs build clean, as every
-  # release build does. `publish` and the preview `assets` need them through
-  # this workflow's result.
+  # nothing (no upload, no release stamp). Previews and PRs test in debug and
+  # restore a debug cache that only main pushes write; official release runs
+  # test in release mode without a cache. `publish` and the preview `assets`
+  # need them through this workflow's result.
   windows-tests:
     runs-on: windows-2025
     timeout-minutes: 40
+    env:
+      PROFILE_FLAG: ${{ inputs.release && '--release' || '' }}
     defaults:
       run:
         shell: pwsh
@@ -313,7 +315,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: ${{ !inputs.release }}
         with:
-          key: x86_64-pc-windows-msvc-tests
+          key: x86_64-pc-windows-msvc-tests-debug
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Locked fetch and native tests of the launcher
         run: |
@@ -322,19 +324,21 @@ jobs:
           python --version
           python -I -c "import sys; assert sys.version_info >= (3, 11), sys.version"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-desktop
+          $profileArgs = @(if ($env:PROFILE_FLAG) { $env:PROFILE_FLAG })
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-desktop
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # In-app updates: the script install's instance-lock handoff, the MSI update's Windows facts,
           # and update state replaced or deleted while another start holds it.
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-connector --lib -- desktop::store::handoff_tests desktop::update::msi desktop::update::install::state_share_tests
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-connector --lib -- desktop::store::handoff_tests desktop::update::msi desktop::update::install::state_share_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-release --lib -- win_rename
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-release --lib -- win_rename
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test OpenAI sign-in and credential storage on native Windows (deterministic fixtures)
         run: |
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-connector --test desktop_sign_in --test openai_oauth
+          $profileArgs = @(if ($env:PROFILE_FLAG) { $env:PROFILE_FLAG })
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-connector --test desktop_sign_in --test openai_oauth
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-connector --lib openai_oauth::store::tests
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-connector --lib openai_oauth::store::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # "Use locally" on Windows: the launcher's LocalServer starts the real
       # metro-server (socket handed over on stdin), the bridge binds the
@@ -342,7 +346,8 @@ jobs:
       # before and after a restart.
       - name: Test runner through the desktop's local tools and installed runner on native Windows
         run: |
-          cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-server --test desktop_local_runner --test desktop_tools --test desktop_runner
+          $profileArgs = @(if ($env:PROFILE_FLAG) { $env:PROFILE_FLAG })
+          cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-server --test desktop_local_runner --test desktop_tools --test desktop_runner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # Native Windows x64: metro-desktop (with the connector linked in) and metro-server
