@@ -53,7 +53,7 @@ the script.
    installed), with that host's limits:
 
    ```sh
-   METRO_CI_MEMORY_HIGH=10G METRO_CI_MEMORY_MAX=12G METRO_CI_SWAP_MAX=1G \
+   METRO_CI_MEMORY_HIGH=15G METRO_CI_MEMORY_MAX=16G METRO_CI_SWAP_MAX=1G \
      METRO_CI_CPU_QUOTA=1200% bash linux/host-setup.sh /path/to/admin-key.pub
    ```
 
@@ -96,7 +96,7 @@ the script.
 
 Limits apply to `user-<uid>.slice`, which holds the runner, the rootless
 dockerd and its containers. On services-2 (20 cores, 20 GB RAM):
-`MemoryHigh=10G`, `MemoryMax=12G`, `MemorySwapMax=1G`, `CPUQuota=1200%`,
+`MemoryHigh=15G`, `MemoryMax=16G`, `MemorySwapMax=1G`, `CPUQuota=1200%`,
 `TasksMax=8192`.
 
 Free space: the `started` hook fails a job when `_work`'s filesystem has

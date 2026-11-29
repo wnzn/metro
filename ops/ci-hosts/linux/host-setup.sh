@@ -7,7 +7,7 @@
 #   finalize      removes metro-ci's SSH key and sets its shell to nologin.
 # Limits (one budget for the runner, the rootless dockerd and its containers), from the
 # environment; size them per host (README):
-#   METRO_CI_MEMORY_HIGH (10G)  METRO_CI_MEMORY_MAX (12G)  METRO_CI_SWAP_MAX (1G)
+#   METRO_CI_MEMORY_HIGH (15G)  METRO_CI_MEMORY_MAX (16G)  METRO_CI_SWAP_MAX (1G)
 #   METRO_CI_CPU_QUOTA (1200%)  METRO_CI_TASKS_MAX (8192)
 # Refuses a kernel without Landlock. METRO_CI_TEST_SKIP_LANDLOCK=1 skips that check; it
 # exists only for testing this script, never for a real CI host.
@@ -117,8 +117,8 @@ loginctl enable-linger "$U"
 install -d "/etc/systemd/system/user-$UID_N.slice.d"
 cat > "/etc/systemd/system/user-$UID_N.slice.d/50-metro-ci.conf" <<EOF
 [Slice]
-MemoryHigh=${METRO_CI_MEMORY_HIGH:-10G}
-MemoryMax=${METRO_CI_MEMORY_MAX:-12G}
+MemoryHigh=${METRO_CI_MEMORY_HIGH:-15G}
+MemoryMax=${METRO_CI_MEMORY_MAX:-16G}
 MemorySwapMax=${METRO_CI_SWAP_MAX:-1G}
 CPUQuota=${METRO_CI_CPU_QUOTA:-1200%}
 TasksMax=${METRO_CI_TASKS_MAX:-8192}
