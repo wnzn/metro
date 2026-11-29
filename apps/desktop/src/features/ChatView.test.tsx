@@ -27,7 +27,7 @@ test("an empty Chat suggests drafts that only fill an empty message box and neve
   const f = world();
   const app = await inChat(f, 1200, "alice", false, false);
   await app.waitFor("id:chat-empty");
-  expect(app.shows("text:Start a conversation")).toBe(true);
+  expect(app.shows("text:Ask Metro anything")).toBe(true);
 
   await app.press("id:chat-suggestion:0");
   await app.waitUntil(() => app.value("id:composer") !== "");

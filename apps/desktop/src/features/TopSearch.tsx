@@ -13,6 +13,8 @@
 //   searcher's embedding or media connection. An empty query only opens the page.
 // - Focus alone changes nothing (no change of context on focus), so Tab can
 //   pass through it.
+// - In a narrow header row it is one icon button; pressing it (or mod+k)
+//   opens the box across the row until Escape or Close (ui AppTopBar).
 
 import { computed } from "nsh";
 import { mainPlace } from "../store";
@@ -89,6 +91,7 @@ export function TopSearch() {
   return (
     <SearchBox
       testID="top-search"
+      collapsible
       accessibilityLabel={
         mode() === "all"
           ? "Search files and messages in your Chat, library and Spaces; Return searches"

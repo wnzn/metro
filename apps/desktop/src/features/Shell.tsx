@@ -1,8 +1,8 @@
 import { cleanup, effect, keymap, untracked } from "nsh";
-import { mainPlace, me, openSettings, spaces } from "../store";
+import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSettings, settingsOpen, spaces } from "../store";
 import { refreshPages } from "../pagesState";
-import { CenteredToolbar, Column, compactWidth, modalOpen, navigationPanel, PanelToggle, Surface } from "../ui";
-import { ChatView } from "./ChatView";
+import { AppTopBar, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
+import { ChatHeaderActions, ChatHeaderTitle, ChatView } from "./ChatView";
 import { LibraryHome } from "./library/LibraryView";
 import { PagesView } from "./pages/PagesView";
 import { ScheduledTasksView } from "./ScheduledTasksView";
@@ -14,26 +14,27 @@ import { RoomHeaderActions, RoomHeaderTitle, SpaceView } from "./SpaceView";
 import { TopSearch } from "./TopSearch";
 import { ForwardEntry } from "./forward/ForwardEntry";
 import { DmHeader, DmView } from "./dms/DmView";
-import { dmDraftPending, watchDmFocus } from "./dms/state";
+import { activeDm, dmDraftPending, watchDmFocus } from "./dms/state";
 import { registerUnsentCheck } from "../savedWorkspaces";
+import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
 
 registerUnsentCheck(dmDraftPending);
 
 /**
- * The signed-in app: the sidebar (or its icon rail while collapsed; nothing
- * on a narrow window), then the main panel: one header row (the sidebar's
- * toggle, a room's breadcrumb and actions, the search box, which mod+k
- * focuses), under it the Chat, Library, Search, Scheduled
- * tasks, or a Space's room. Settings opens as a modal over
- * all of it and leaves the main panel mounted, so closing it returns to the
- * same place, draft and scroll.
+ * The signed-in app: the sidebar (its icon rail while collapsed; nothing on
+ * a narrow window; a drawer in a narrow browser), then the main panel: one
+ * header row (the sidebar's toggle, the place's title and actions, the
+ * search box, which mod+k focuses), under it the Chat, Library, Search,
+ * Scheduled tasks, or a Space's room. Settings opens as a modal over all of
+ * it and leaves the main panel mounted, so closing it returns to the same
+ * place, draft and scroll.
  */
 export function Shell() {
   watchDmFocus();
   try {
     // Removed with the Shell: signing out and in again never stacks it.
     cleanup(keymap.bind("mod+,", () => openSettings()));
-    cleanup(keymap.bind("mod+b", () => { if (!modalOpen()) navigationPanel.toggle(); }, { when: "always" }));
+    cleanup(keymap.bind("mod+b", () => { if (!modalOpen()) toggleNavigation(); }, { when: "always" }));
   } catch {
     /* a platform that keeps this keystroke: the sidebar's Settings still opens it */
   }
@@ -45,25 +46,35 @@ export function Shell() {
       if (me()) untracked(() => void refreshPages());
     }
   });
-  // A Space's room puts its breadcrumb and actions in the same header row.
+  // The drawer (a narrow browser) closes once a place is chosen, or Settings opens over it.
+  effect(() => {
+    void [mainPlace(), activeSpaceId(), activeRoomId(), activeChatThreadId(), activeDm()?.id, settingsOpen()];
+    untracked(closeNavigationDrawer);
+  });
+  // A Space's room and the Chat put their title and actions in the same header row.
   const inRoom = () => mainPlace() === "space";
+  const inChat = () => mainPlace() === "chat";
+  const title = () => inRoom() ? <RoomHeaderTitle /> : inChat() ? <ChatHeaderTitle />
+    : mainPlace() === "dm" && !compactWidth() ? <DmHeader /> : undefined;
+  // The search box turns into an icon first, before the title and the actions give way.
+  const searchRoom = () => inRoom() ? 680 : inChat() || mainPlace() === "dm" ? 520 : 360;
   // Construct one Pages route owner. The owner mounts just the active slot.
   const pagesPane = <PagesView />;
   return (
     <Surface variant="app" testID="workspace">
-      <Sidebar mode={navigationPanel.open() ? "full" : compactWidth() ? "hidden" : "rail"} />
+      <Sidebar mode={navigationMode()} />
       <Column grow testID="main-panel">
-        <CenteredToolbar
+        <AppTopBar
           testID="top-bar"
           leading={
-            <PanelToggle side="left" name="workspace navigation" expanded={navigationPanel.open()}
-              shortcut="B" testID="toggle-navigation" onPress={navigationPanel.toggle} />
+            <PanelToggle side="left" name="workspace navigation" expanded={navigationShown()}
+              shortcut="B" testID="toggle-navigation" onPress={toggleNavigation} />
           }
-          title={inRoom() ? <RoomHeaderTitle /> : mainPlace() === "dm" && !compactWidth() ? <DmHeader /> : undefined}
-          trailing={inRoom() ? <RoomHeaderActions /> : undefined}
-        >
-          <TopSearch />
-        </CenteredToolbar>
+          title={title()}
+          trailing={inRoom() ? <RoomHeaderActions /> : inChat() ? <ChatHeaderActions /> : undefined}
+          search={<TopSearch />}
+          collapseSearchBelow={searchRoom()}
+        />
         <If when={mainPlace() === "chat"}>
           <ChatView />
         </If>

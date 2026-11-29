@@ -12,7 +12,7 @@
 // with app keymaps that win over the field, and Return (the composer's
 // submit) inserts instead of sending; Escape closes the list.
 
-import { Image, Overlay, Scroll, Text, View, signal, token } from "nsh";
+import { Image, Overlay, Scroll, Text, View, platform, signal, token } from "nsh";
 import type { Bounds, CaretEvent, InputRef, JSX, ViewRef } from "nsh";
 import { Button, Input, Menu, MenuItem, MenuSeparator, Toolbar } from "nsh/base";
 import { Icon } from "./chrome";
@@ -31,14 +31,18 @@ import sendIcon from "./icons/send.svg";
 import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
 import threadIcon from "./icons/thread.svg";
+import moreIcon from "./icons/more.svg";
 import { MediaGlyphIcon } from "./library";
 import type { FileKind } from "./library";
-import { cx, popoverClass, popoverItemClass, popoverMotion, toneSurfaceClass, toneTextClass } from "./tokens";
+import { cx, focusRingClass, popoverClass, popoverItemClass, popoverMotion, pressClass, toneSurfaceClass, toneTextClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
-const focusRing = "focus-visible:ring-2 focus-visible:ring-ring";
+const focusRing = focusRingClass;
+
+/** A touch screen (NSH's mobile idiom, a phone's browser too): controls get 44-point targets. Fixed for the app's run. */
+const touch = !platform.desktop;
 
 // ---------------------------------------------------------------- glyphs
 
@@ -50,6 +54,7 @@ const GLYPHS = {
   check: checkIcon,
   copy: copyIcon,
   hash: hashIcon,
+  more: moreIcon,
   forward: forwardIcon,
   reaction: reactionIcon,
   reply: replyIcon,
@@ -90,15 +95,16 @@ export function ChatGlyph(props: { name: ChatGlyphName; color?: GlyphColor; size
 }
 
 /**
- * The round mark of a non-person author in the transcript gutter: the agent's
+ * The mark of a non-person author in the transcript gutter: the agent's
  * glyph (never initials, which could pass for a person's), a runner's or the
- * server's. As large as a person's avatar so the names line up.
+ * server's, on a rounded square (people are round). As large as a person's
+ * avatar so the names line up.
  */
 export function AuthorGlyph(props: Testable & { kind: "agent" | "runner" | "system"; tone: Tone; size?: "sm" | "md" }) {
   const small = () => props.size === "sm";
   return (
     <View
-      class={cx("shrink-0 items-center justify-center rounded-full", small() ? "size-[20px]" : "size-[32px]", toneSurfaceClass[props.tone])}
+      class={cx("shrink-0 items-center justify-center", small() ? "size-[20px] rounded-(--radius-sm)" : "size-[32px] rounded-(--radius-md)", toneSurfaceClass[props.tone])}
       testID={props.testID}
       accessibilityElementsHidden
     >
@@ -120,14 +126,15 @@ export function AuthorGlyph(props: Testable & { kind: "agent" | "runner" | "syst
  * name.
  */
 export function RecipientTag(props: Testable & { label: string; tone: Tone; self?: boolean; slim?: boolean }) {
+  // You: the mention colour's fill. Anyone else: a quiet outline in the tone's ink.
   // `slim`: plain words in the tone's ink (a follow-up message's quiet header).
   return (
     <View
-      class={cx(props.slim ? "" : "rounded-(--radius-sm) px-[6px] py-px", props.slim ? "" : props.self ? "bg-tone-warning" : toneSurfaceClass[props.tone])}
+      class={cx(props.slim ? "" : "rounded-(--radius-sm) px-[6px] py-px", props.slim ? "" : props.self ? "bg-mention-self" : "border border-border")}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
     >
-      <Text class={cx("text-(length:--text-xs) font-medium", props.self ? "text-tone-warning-foreground" : toneTextClass[props.tone])}>{props.label}</Text>
+      <Text class={cx("text-(length:--text-xs) font-medium", props.self ? "text-mention-self-foreground" : toneTextClass[props.tone])}>{props.label}</Text>
     </View>
   );
 }
@@ -144,27 +151,47 @@ export function HeaderNote(props: Testable & { text: string }) {
 // ---------------------------------------------------------------- message toolbar
 
 /**
- * The actions of one message, floating at its top right. Hidden until the
- * pointer is over the message or the keyboard focus is inside it, and always
- * shown on touch screens (`pointer-coarse`), where there is no hover; `open`
- * keeps it while one of its popovers is up. One Tab stop: arrows move
- * between its buttons.
+ * The actions of one message, floating at its top right. With a mouse:
+ * hidden until the pointer is over the message or the keyboard focus is
+ * inside it. On a touch screen (`pointer-coarse`), where nothing hovers,
+ * each message shows only a quiet ⋯ that opens its actions (never every
+ * message's actions at once). `open` keeps them while one of their popovers
+ * is up. One Tab stop: arrows move between its buttons.
  */
 export function MessageToolbar(props: Testable & { open?: boolean; children?: JSX.Element }) {
+  // A touch screen (NSH's mobile idiom, a phone's browser too); fixed for the app's run.
+  const touch = !platform.desktop;
+  const touchOpen = signal(false);
+  const shown = () => props.open || touchOpen();
   return (
-    <View
-      class={cx(
-        "absolute top-[2px] right-(--space-2) opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 pointer-coarse:opacity-100 motion-safe:transition-opacity",
-        props.open && "opacity-100",
-      )}
-    >
-      <Toolbar
-        class="flex-row items-center gap-px rounded-(--radius-sm) border border-border bg-popover p-[2px] shadow-sm"
-        accessibilityLabel={props.accessibilityLabel ?? "Message actions"}
-        testID={props.testID}
+    // On a touch screen the ⋯ takes its own column at the message's end (it never covers the text); the actions open over the message beside it.
+    <View class={cx("flex-row items-center gap-[2px]", touch ? "relative self-start shrink-0" : "absolute top-[2px] right-(--space-2)")}>
+      <View
+        class={cx(
+          "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 motion-safe:transition-opacity",
+          shown() ? "opacity-100" : touch && "hidden",
+          touch && "absolute top-0 right-[46px] z-10",
+        )}
       >
-        {props.children}
-      </Toolbar>
+        <Toolbar
+          class="flex-row items-center gap-px rounded-(--radius-md) border border-border bg-popover p-[2px] shadow-sm"
+          accessibilityLabel={props.accessibilityLabel ?? "Message actions"}
+          testID={props.testID}
+        >
+          {props.children}
+        </Toolbar>
+      </View>
+      <If when={touch}>
+        <Button
+          class={cx("items-center justify-center size-[44px] rounded-(--radius-md) active:bg-muted", focusRing, touchOpen() && "bg-muted")}
+          selected={touchOpen()}
+          onPress={() => touchOpen.set(!touchOpen())}
+          accessibilityLabel={touchOpen() ? "Hide message actions" : "Show message actions"}
+          testID={props.testID ? `${props.testID}-more` : undefined}
+        >
+          <ChatGlyph name="more" color="muted" />
+        </Button>
+      </If>
     </View>
   );
 }
@@ -184,7 +211,8 @@ export function ToolbarIconButton(
 ) {
   return (
     <Button
-      class={cx("items-center justify-center size-[28px] rounded-[5px] hover:bg-muted active:bg-muted disabled:opacity-50", focusRing, props.active && "bg-muted")}
+      class={cx("items-center justify-center rounded-(--radius-sm) hover:bg-muted active:bg-muted disabled:opacity-50", touch ? "size-[44px]" : "size-[28px]",
+        transitionClass, focusRing, props.active && "bg-muted")}
       ref={props.ref}
       selected={props.active}
       disabled={props.disabled}
@@ -351,14 +379,14 @@ export function PopoverNote(props: Testable & { text: string; tone?: "muted" | "
 // ---------------------------------------------------------------- composer
 
 /**
- * The composer's raised box: what it is addressed to on top, the field, and
- * a bar of tools with the send controls at the bottom right. It lifts and
- * takes the focus ring while the field inside has the focus.
+ * The composer's box (a flat card on the canvas): what it is addressed to on
+ * top, the field, and a bar of tools with the send controls at the bottom
+ * right. It takes the focus ring while the field inside has the focus.
  */
 export function ComposerBox(props: Testable & { children?: JSX.Element }) {
   return (
     <View
-      class="flex-col rounded-(--radius-lg) border border-input bg-card shadow-md focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
+      class={cx("flex-col rounded-(--radius-lg) border border-input bg-card focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", transitionClass)}
       testID={props.testID}
     >
       {props.children}
@@ -439,6 +467,15 @@ export function ComposerHint(props: Testable & { text: string }) {
   );
 }
 
+/** One quiet centred line under the composer (who can read the conversation). */
+export function ComposerFootnote(props: Testable & { text: string }) {
+  return (
+    <Text class="self-center px-(--space-2) text-(length:--text-xs) text-muted-foreground text-center" style={{ numberOfLines: 2 }} testID={props.testID}>
+      {props.text}
+    </Text>
+  );
+}
+
 /** Context above the field, inset like the recipients: the message a reply quotes. */
 export function ComposerContext(props: Testable & { children?: JSX.Element }) {
   return (
@@ -463,16 +500,16 @@ export function RecipientChip(props: Testable & { label: string; agent?: boolean
   return (
     <Button
       class={cx(
-        "flex-row items-center gap-[4px] rounded-full px-(--space-2) py-px hover:opacity-80",
+        "flex-row items-center gap-[4px] rounded-(--radius-sm) px-(--space-2) py-px hover:opacity-80",
         focusRing,
-        props.agent ? "bg-tone-agent" : "bg-accent",
+        props.agent ? "bg-tone-agent" : "bg-mention-person",
       )}
       onPress={props.onRemove}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? `Remove ${props.label}`}
     >
-      <Text class={cx("text-(length:--text-xs) font-medium", props.agent ? "text-tone-agent-foreground" : "text-accent-foreground")}>{props.label}</Text>
-      <Text class={cx("text-(length:--text-xs)", props.agent ? "text-tone-agent-foreground" : "text-accent-foreground")}>×</Text>
+      <Text class={cx("text-(length:--text-xs) font-medium", props.agent ? "text-tone-agent-foreground" : "text-mention-person-foreground")}>{props.label}</Text>
+      <Text class={cx("text-(length:--text-xs)", props.agent ? "text-tone-agent-foreground" : "text-mention-person-foreground")}>×</Text>
     </Button>
   );
 }
@@ -480,14 +517,16 @@ export function RecipientChip(props: Testable & { label: string; agent?: boolean
 /**
  * The send controls share one look while they can't act (disabled or busy):
  * a muted surface with muted glyph and text, never a dimmed brand fill, in
- * both themes. 36px tall, with the shared focus ring (ring on background is
- * checked for 3:1 in theme.test).
+ * both themes. 32 tall (44 on a touch screen), with the shared focus ring
+ * (ring on background is checked for 3:1 in theme.test).
  */
-const sendInactive = "bg-muted border border-border";
+const sendInactive = "bg-muted";
+const sendHeight = touch ? "h-[44px]" : "h-[32px]";
 
 /**
- * "Ask agent": a rounded chip in the agent's tone with its glyph. Pressing it
- * sends and explicitly asks the agent; it never reads as the plain send.
+ * "Ask agent": a secondary button with the agent's glyph (in the agent's
+ * teal). Pressing it sends and explicitly asks the agent; it never reads as
+ * the plain send, which is the one blue button.
  */
 export function AskAgentButton(
   props: Testable & {
@@ -508,10 +547,10 @@ export function AskAgentButton(
   const button = (
     <Button
       class={cx(
-        "flex-row items-center gap-(--space-1) h-[36px] px-(--space-3)",
-        props.chooser ? "rounded-l-full pr-(--space-2)" : "rounded-full",
-        focusRing,
-        inactive() ? sendInactive : props.primary ? "bg-primary hover:bg-primary/90" : "bg-tone-agent border border-tone-agent-foreground/40 hover:border-tone-agent-foreground active:opacity-90",
+        "flex-row items-center gap-(--space-1) px-(--space-3)", sendHeight,
+        props.chooser ? "rounded-l-(--radius-md) pr-(--space-2)" : "rounded-(--radius-md)",
+        pressClass, focusRing,
+        inactive() ? sendInactive : props.primary ? "bg-primary hover:bg-primary-hover" : "bg-secondary hover:bg-secondary-hover",
       )}
       disabled={inactive()}
       onPress={props.onPress}
@@ -522,7 +561,7 @@ export function AskAgentButton(
       <If when={props.picture} else={<ChatGlyph name="agent" color={inactive() ? "muted" : props.primary ? "on-primary" : "agent"} />}>
         {props.picture}
       </If>
-      <Text class={cx("text-(length:--text-sm) font-medium", inactive() ? "text-muted-foreground" : props.primary ? "text-primary-foreground" : "text-tone-agent-foreground")} style={{ numberOfLines: 1 }}>
+      <Text class={cx("text-(length:--text-sm) font-medium", inactive() ? "text-muted-foreground" : props.primary ? "text-primary-foreground" : "text-secondary-foreground")} style={{ numberOfLines: 1 }}>
         {props.busy ? props.busyLabel : props.label}
       </Text>
     </Button>
@@ -559,13 +598,13 @@ export function AskAgentChooser(props: Testable & { choices: readonly AskAgentCh
       trigger={
         <Button
           class={cx(
-            "items-center justify-center h-[36px] w-[30px] rounded-r-full border-l",
-            focusRing,
+            "items-center justify-center w-[30px] rounded-r-(--radius-md) border-l", sendHeight,
+            transitionClass, focusRing,
             props.disabled
-              ? "bg-muted border border-border"
+              ? "bg-muted border-border"
               : props.primary
-                ? "bg-primary border-primary-foreground/30 hover:bg-primary/90"
-                : "bg-tone-agent border border-tone-agent-foreground/40 hover:border-tone-agent-foreground aria-expanded:border-tone-agent-foreground",
+                ? "bg-primary border-primary-foreground/30 hover:bg-primary-hover"
+                : "bg-secondary border-border hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
           )}
           disabled={props.disabled}
           testID={props.testID}
@@ -621,9 +660,9 @@ export function SendButton(props: Testable & { note?: boolean; busy: boolean; di
   return (
     <Button
       class={cx(
-        "items-center justify-center rounded-full", props.note ? "h-[36px] px-(--space-2)" : "size-[36px]",
-        focusRing,
-        inactive() ? sendInactive : props.note ? "bg-muted hover:bg-accent" : "bg-primary hover:bg-primary/90 active:bg-primary/85",
+        "items-center justify-center rounded-(--radius-md)", sendHeight, props.note ? "px-(--space-3)" : touch ? "w-[44px]" : "w-[32px]",
+        pressClass, focusRing,
+        inactive() ? sendInactive : props.note ? "bg-secondary hover:bg-secondary-hover" : "bg-primary hover:bg-primary-hover",
       )}
       disabled={inactive()}
       onPress={props.onPress}
@@ -632,7 +671,7 @@ export function SendButton(props: Testable & { note?: boolean; busy: boolean; di
       tooltip={props.tooltip ? <TooltipText text={props.tooltip} /> : undefined}
     >
       <If when={props.note} else={<ChatGlyph name="send" color={inactive() ? "muted" : "on-primary"} />}>
-        <Text class="text-(length:--text-sm) text-muted-foreground">Save note</Text>
+        <Text class={cx("text-(length:--text-sm) font-medium", inactive() ? "text-muted-foreground" : "text-secondary-foreground")}>Save note</Text>
       </If>
     </Button>
   );

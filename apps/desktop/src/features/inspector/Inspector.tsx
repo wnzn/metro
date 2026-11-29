@@ -1,5 +1,6 @@
 // The inspector: a panel that floats over the Chat or a Space conversation,
-// docked right, without narrowing it. Tabs: Context, Tools, Web, Files
+// docked right; while it's open the conversation keeps its width free (no
+// line runs under it) when at least 360 points stay for reading. Tabs: Context, Tools, Web, Files
 // (Spaces), Usage and Runs; a checklist in its header chooses which this
 // device shows, and which facts the minimized strip shows (context used,
 // active runs, tokens today, runner or web device online). It starts
@@ -68,6 +69,9 @@ export function minimizeInspector() {
   if (untracked(sidePanelFits)) inspectorPanel.collapse();
   sheetOpen.set(false);
 }
+
+/** Points the conversation keeps free at its right for the open, floating panel (its width and margin); 0 otherwise. */
+export const inspectorReserve = () => sidePanelFits() && inspectorPanel.open() ? inspectorPanel.width() + 16 : 0;
 
 /** The header's button for the inspector: it says how many runs are active, with a dot. */
 export function InspectorToggle(props: { place: InspectorPlace }) {
@@ -213,21 +217,21 @@ export function Inspector(props: { place: InspectorPlace }) {
     }
     if (f.runs) {
       const n = activeRuns();
-      out.push({ key: "runs", text: n ? `${n} running` : "No runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
+      out.push({ key: "runs", text: n ? `${n} running` : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
     }
     if (f.tokens) {
       const today = usage.value()?.data?.today;
-      out.push({ key: "tokens", text: today ? `${tokensText(today)} today` : "– today", label: today ? `${tokensText(today)} tokens today` : "tokens today not known" });
+      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens today` : "Tokens today –", label: today ? `${tokensText(today)} tokens today` : "tokens today not known" });
     }
     if (f.presence) {
       if (room()) {
         const k = caps.value()?.data;
         if (k) out.push(k.runner
-          ? { key: "presence", text: "Runner", dot: k.runner.online ? "success" : "neutral", label: `runner ${k.runner.online ? "online" : "offline"}` }
+          ? { key: "presence", text: k.runner.online ? "Runner online" : "Runner offline", dot: k.runner.online ? "success" : "neutral", label: `runner ${k.runner.online ? "online" : "offline"}` }
           : { key: "presence", text: "No runner", dot: "neutral", label: "no runner" });
       } else {
         const d = devices.value()?.data;
-        if (d?.paired) out.push({ key: "presence", text: "Web", dot: d.online ? "success" : "neutral", label: `web search computer ${d.online ? "online" : "offline"}` });
+        if (d?.paired) out.push({ key: "presence", text: d.online ? "Web online" : "Web offline", dot: d.online ? "success" : "neutral", label: `web search computer ${d.online ? "online" : "offline"}` });
       }
     }
     return out;
@@ -246,17 +250,17 @@ export function Inspector(props: { place: InspectorPlace }) {
           accessibilityLabel={`Show the inspector${stripFacts().length ? `: ${stripFacts().map(f => f.label).join(", ")}` : ""}`}>
           <If when={stripFacts().length > 0} else={<Label variant="caption">Inspector</Label>}>
             <Each of={stripFacts()} key={f => f.key}>
-              {f => <StripFact testID={`inspector-fact:${f().key}`} text={f().text} dot={f().dot} attention={f().attention} />}
+              {(f, i) => <StripFact testID={`inspector-fact:${f().key}`} text={f().text} dot={f().dot} attention={f().attention} separated={i() > 0} />}
             </Each>
           </If>
         </InspectorStrip>
       }>
-        <InspectorFloat testID="inspector" accessibilityLabel="Inspector" width={inspectorPanel.width()}
+        <InspectorFloat testID="inspector" accessibilityLabel={subjectLabel(target())} width={inspectorPanel.width()}
           handle={<ResizeHandle panel={inspectorPanel} edge="start" name="inspector" testID="resize-inspector" />}>
           {content(() => inspectorPanel.collapse(), "minimize")}
         </InspectorFloat>
       </If>
-      <Modal testID="inspector-sheet" title="Inspector" size="form" open={sheet()} onClose={() => sheetOpen.set(false)}>
+      <Modal testID="inspector-sheet" title={subjectLabel(target())} size="form" open={sheet()} onClose={() => sheetOpen.set(false)}>
         <If when={sheet()}>{content(() => sheetOpen.set(false), "close")}</If>
       </Modal>
     </>
@@ -269,6 +273,12 @@ function usageConversation(t: InspectorTarget) {
 }
 
 type Res<T> = ReturnType<typeof resource<T>>;
+
+/** The panel's accessible name: "Inspector", then what it describes (the header row already shows it). */
+function subjectLabel(t: InspectorTarget | null): string {
+  const name = targetName(t);
+  return name ? `Inspector, ${name}` : "Inspector";
+}
 
 /** What the inspector describes, in words: "Your Chat", "# lobby", "Thread in # lobby". */
 function targetName(t: InspectorTarget | null): string | null {
@@ -316,9 +326,6 @@ function InspectorContent(props: {
           accessibilityLabel={props.closeGlyph === "close" ? "Close the inspector" : "Minimize the inspector"}
           tooltip={props.closeGlyph === "close" ? "Close" : "Minimize (Escape)"} onPress={props.onClose} />
       </InspectorHeader>
-      <If when={targetName(props.target)}>
-        {name => <Row padX={3} padY={1}><Label variant="caption" color="muted" lines={1} testID="inspector-subject">{name()}</Label></Row>}
-      </If>
       <If when={settingsOpen()}>
         <AnchoredPopover anchor={settingsButton} placement="bottom" align="end" testID="inspector-settings"
           accessibilityLabel="What the inspector shows" onClose={() => settingsOpen.set(false)}>

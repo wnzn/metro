@@ -1,6 +1,6 @@
 // The inspector's primitives: a panel that floats over a conversation,
-// docked to its right edge (it never narrows the transcript), the compact
-// strip it minimizes to, its tabs, bars of token counts and rows for links,
+// docked to its right edge (the transcript keeps its width free while it is
+// open, when there is room), the compact strip it minimizes to, its tabs, bars of token counts and rows for links,
 // searches and workspace files. Feature code passes semantic props only;
 // every class and color decision is here or in theme/theme.json.
 
@@ -43,23 +43,42 @@ function Glyph(props: { name: InspectorGlyph; muted?: boolean; size?: 14 | 16 })
 
 // ---------------------------------------------------------------- layers
 
+/** Narrower than this, the conversation stops making room for the panel and the panel floats over it. */
+const MIN_READING_WIDTH = 360;
+
 /**
  * The conversation area the inspector floats over: its children fill it,
- * and `footer` (the composer) goes below it. The `layer` (the inspector or
- * its strip) comes last, so the keyboard reaches it after the conversation
- * and the composer, yet it is drawn over the conversation only, never over
- * the footer.
+ * and `footer` (the composer) goes below it; `aside` (a thread pane) sits
+ * beside both. The `layer` (the inspector or its strip) comes last, so the
+ * keyboard reaches it after the conversation, the composer and the aside's
+ * own composer, yet it is drawn over the conversation only, never over the
+ * footer or the aside. `reserve` (points, the open panel's width and its
+ * margin) is kept free at the conversation's right so no line runs under
+ * the panel, as long as at least 360 stay for reading; narrower, the panel
+ * covers the conversation's right edge.
  */
-export function InspectorHost(props: { children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; testID?: string }) {
+export function InspectorHost(props: {
+  children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; aside?: JSX.Element; reserve?: number; testID?: string;
+}) {
   const area = signal<number | null>(null);
+  const width = signal<number | null>(null);
+  const reserve = () => {
+    const r = props.reserve ?? 0;
+    const w = width();
+    return r > 0 && w !== null && w - r >= MIN_READING_WIDTH ? r : 0;
+  };
   return (
-    <View class="relative flex-1 min-h-0 min-w-0 flex-col">
-      <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID} onLayout={e => area.set(e.bounds.size.height)}>
-        {props.children}
+    <View class="relative flex-1 min-h-0 min-w-0 flex-row">
+      <View class="flex-1 min-h-0 min-w-0 flex-col" onLayout={e => width.set(e.bounds.size.width)}>
+        <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID} style={{ paddingRight: reserve() }}
+          onLayout={e => area.set(e.bounds.size.height)}>
+          {props.children}
+        </View>
+        {props.footer}
       </View>
-      {props.footer}
-      <View class="absolute top-0 left-0 right-0 z-20"
-        style={area() === null ? { bottom: 0, pointerEvents: "box-none" } : { height: area()!, pointerEvents: "box-none" }}>
+      {props.aside}
+      <View class="absolute top-0 left-0 z-20"
+        style={{ pointerEvents: "box-none", ...(area() === null ? { bottom: 0 } : { height: area()! }), ...(width() === null ? { right: 0 } : { width: width()! }) }}>
         {props.layer}
       </View>
     </View>
@@ -107,10 +126,13 @@ export function InspectorStrip(props: Testable & { onPress: () => void; tooltip?
   );
 }
 
-/** One fact on the strip: short text, an optional status dot and attention mark. */
-export function StripFact(props: { text: string; dot?: Tone; attention?: boolean; testID?: string }) {
+/** One fact on the strip: short text, an optional status dot and attention mark; `separated` puts a quiet · before it. */
+export function StripFact(props: { text: string; dot?: Tone; attention?: boolean; separated?: boolean; testID?: string }) {
   return (
     <View class="flex-row items-center gap-(--space-1)" testID={props.testID}>
+      <If when={props.separated}>
+        <Text class={cx(textClass.xs, "pr-(--space-1) text-muted-foreground")} accessibilityElementsHidden>·</Text>
+      </If>
       <If when={props.dot}>{tone => <View class={cx("size-2 rounded-full", toneSolidClass[tone()])} accessibilityElementsHidden />}</If>
       <Text class={cx(textClass.xs, "tabular-nums text-foreground")} style={{ numberOfLines: 1 }}>{props.text}</Text>
       <If when={props.attention}>
@@ -128,13 +150,13 @@ export function InspectorHeader(props: { children?: JSX.Element }) {
 
 export type InspectorTabItem<T extends string> = { value: T; label: string; testID?: string; attention?: boolean };
 
-/** The inspector's tabs: one row that scrolls sideways when the panel is narrow. */
+/** The inspector's tabs: a segmented row (the chosen one a raised thumb) that scrolls sideways when the panel is narrow. */
 export function InspectorTabs<T extends string>(props: {
   tabs: readonly InspectorTabItem<T>[]; value: T | null; onChange: (value: T) => void; accessibilityLabel: string; testID?: string;
 }) {
   return (
-    <Scroll horizontal class="flex-1 min-w-0">
-      <View class="flex-row items-center gap-[2px]" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
+    <Scroll horizontal scrollbar={false} class="flex-1 min-w-0">
+      <View class="flex-row items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px]" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
         <Each of={props.tabs} key={t => t.value}>
           {tab => {
             const selected = () => props.value === tab().value;
@@ -146,10 +168,10 @@ export function InspectorTabs<T extends string>(props: {
                 accessibilityLabel={tab().attention ? `${tab().label}, needs attention` : tab().label}
                 testID={tab().testID}
                 onPress={() => props.onChange(tab().value)}
-                class={cx("relative flex-row items-center min-h-[28px] rounded-(--radius-sm) px-[7px]",
-                  selected() ? "bg-muted" : "hover:bg-muted/60", transitionClass, focusRingClass)}
+                class={cx("relative flex-row items-center min-h-[26px] rounded-(--radius-sm) px-(--space-2)",
+                  selected() ? "bg-card shadow-sm" : "hover:bg-card/60", transitionClass, focusRingClass)}
               >
-                <Text class={cx(textClass.xs, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")}>{tab().label}</Text>
+                <Text class={cx(textClass.sm, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")}>{tab().label}</Text>
                 <If when={tab().attention}>
                   <View class="absolute right-[2px] top-[4px] size-[6px] rounded-full bg-primary" accessibilityElementsHidden />
                 </If>
@@ -216,7 +238,7 @@ export function InspectorNote(props: Testable & { title: string; text?: string; 
     <View class="flex-col items-center gap-(--space-2) px-(--space-3) py-(--space-6)" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <Text class={cx(textClass.sm, "font-semibold text-center", props.tone === "danger" ? "text-destructive" : "text-foreground")} role="header">{props.title}</Text>
       <If when={props.text}>
-        <Text class={cx(textClass.xs, "text-center text-muted-foreground")}>{props.text}</Text>
+        <Text class={cx(textClass.sm, "text-center text-muted-foreground")}>{props.text}</Text>
       </If>
       {props.children}
     </View>
@@ -263,15 +285,15 @@ export function MetricRow(props: Testable & { label: string; value: string; seri
   return (
     <View class="flex-row items-start gap-(--space-2)" testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? `${props.label}: ${props.value}`}>
       <If when={props.series !== undefined}>
-        <View class={cx("mt-[4px] size-[8px] shrink-0 rounded-[2px]", series(props.series ?? 0))} accessibilityElementsHidden />
+        <View class={cx("mt-[6px] size-[8px] shrink-0 rounded-[2px]", series(props.series ?? 0))} accessibilityElementsHidden />
       </If>
       <View class="flex-1 min-w-0 flex-col">
-        <Text class={cx(textClass.xs, props.strong ? "font-semibold text-foreground" : "text-foreground")} style={{ numberOfLines: 1 }}>{props.label}</Text>
+        <Text class={cx(textClass.sm, props.strong ? "font-semibold text-foreground" : "text-foreground")} style={{ numberOfLines: 1 }}>{props.label}</Text>
         <If when={props.hint}>
-          <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.hint}</Text>
+          <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.hint}</Text>
         </If>
       </View>
-      <Text class={cx(textClass.xs, "shrink-0 tabular-nums", props.strong ? "font-semibold text-foreground" : "text-muted-foreground")}>{props.value}</Text>
+      <Text class={cx(textClass.sm, "shrink-0 tabular-nums", props.strong ? "font-semibold text-foreground" : "text-muted-foreground")}>{props.value}</Text>
     </View>
   );
 }
@@ -287,11 +309,11 @@ export function EntryRow(props: Testable & {
 }) {
   const body = (
     <>
-      <View class="pt-[1px]"><Glyph name={props.glyph} size={14} /></View>
+      <View class="pt-[3px]"><Glyph name={props.glyph} size={14} /></View>
       <View class="flex-1 min-w-0 flex-col">
-        <Text class={cx(props.mono ? "font-mono" : "", textClass.xs, "text-foreground")} style={{ numberOfLines: props.lines ?? 1 }}>{props.title}</Text>
+        <Text class={cx(props.mono ? "font-mono" : "", textClass.sm, "text-foreground")} style={{ numberOfLines: props.lines ?? 1 }}>{props.title}</Text>
         <If when={props.detail}>
-          <Text class={cx(textClass.xs, "text-muted-foreground")} style={{ numberOfLines: 2 }}>{props.detail}</Text>
+          <Text class={cx(textClass.sm, "text-muted-foreground")} style={{ numberOfLines: 2 }}>{props.detail}</Text>
         </If>
       </View>
     </>
@@ -302,7 +324,7 @@ export function EntryRow(props: Testable & {
         <View class="flex-1 min-w-0 flex-row items-start gap-(--space-2) px-(--space-2) py-(--space-1)" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>{body}</View>
       }>
         <Button
-          class={cx("flex-1 min-w-0 flex-row items-start gap-(--space-2) rounded-(--radius-sm) px-(--space-2) py-(--space-1) hover:bg-muted active:bg-muted", transitionClass, focusRingClass)}
+          class={cx("flex-1 min-w-0 flex-row items-start gap-(--space-2) rounded-(--radius-md) px-(--space-2) py-(--space-1) hover:bg-muted active:bg-muted", transitionClass, focusRingClass)}
           onPress={() => props.onPress?.()}
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? props.title}
@@ -322,11 +344,11 @@ export function Breadcrumb(props: Testable & { parts: readonly { label: string; 
       <Each of={props.parts.map((p, i) => ({ ...p, i }))} key={p => `${p.i}:${p.label}`}>
         {p => (
           <>
-            <If when={p().i > 0}><Text class={cx(textClass.xs, "text-muted-foreground")} accessibilityElementsHidden>/</Text></If>
-            <If when={p().onPress} else={<Text class={cx(textClass.xs, "font-semibold text-foreground")}>{p().label}</Text>}>
+            <If when={p().i > 0}><Text class={cx(textClass.sm, "text-muted-foreground")} accessibilityElementsHidden>/</Text></If>
+            <If when={p().onPress} else={<Text class={cx(textClass.sm, "font-semibold text-foreground")}>{p().label}</Text>}>
               <Button class={cx("rounded-(--radius-sm) px-[2px] hover:bg-muted", focusRingClass)} onPress={() => p().onPress?.()} testID={p().testID}
                 accessibilityLabel={`Open ${p().label}`}>
-                <Text class={cx(textClass.xs, "text-accent-foreground")}>{p().label}</Text>
+                <Text class={cx(textClass.sm, "text-link")}>{p().label}</Text>
               </Button>
             </If>
           </>
