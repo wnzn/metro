@@ -587,6 +587,28 @@ impl Hosted {
         }
     }
 
+    /// `POST /v1/runner/capabilities`: this runner's MCP servers and
+    /// skills. `Ok(false)`: the server doesn't take reports (before 0.7.0).
+    pub async fn post_capabilities(&self, token: &Secret, report: &str) -> Result<bool, CallError> {
+        let body: Value =
+            serde_json::from_str(report).map_err(|e| CallError::Other(e.to_string()))?;
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::POST,
+                "/v1/runner/capabilities",
+                token,
+                &[(PROTOCOL_HEADER, "2")],
+                Some(&body),
+                MAX_BODY,
+            )
+            .await?;
+        match s {
+            200..=299 => Ok(true),
+            404 | 405 => Ok(false),
+            _ => Err(Self::classify(s, &v)),
+        }
+    }
+
     /// `POST /v1/runner/jobs/{id}/result`.
     pub async fn post_result(
         &self,

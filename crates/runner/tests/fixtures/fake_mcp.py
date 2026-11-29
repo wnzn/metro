@@ -69,6 +69,8 @@ def main():
                 send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "echo:" + args.get("text", "")}]}})
             elif name == "fail":
                 send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "it broke"}], "isError": True}})
+            elif name == "getenv":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": MODE + ":" + os.environ.get(args.get("key", ""), "<unset>")}]}})
             elif name == "env":
                 keys = sorted(k for k in os.environ if k.startswith("METRO") or "TOKEN" in k)
                 send({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": "cwd=" + os.getcwd() + " keys=" + ",".join(keys)}]}})

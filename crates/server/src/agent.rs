@@ -1411,11 +1411,13 @@ async fn execute_room_run(
                     .or(route.note.connection_id.as_deref()),
                 route.note.model_id.as_deref(),
             );
+            // The runner's MCP servers and skills this Space allows.
+            let caps = crate::runner_caps::for_run(state, space_id).await;
             // The agent's own tools only: its allowlist filters the run's.
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
                 .copied()
-                .filter(|t| agent.allows(t.runner_name()))
+                .filter(|t| agent.allows(t.runner_name()) && caps.offers(*t))
                 .collect();
             let page_tools = crate::pages::agent_tools::tools(
                 state,
@@ -1466,6 +1468,7 @@ async fn execute_room_run(
                 } else {
                     crate::prompt::Runner::Unpaired
                 },
+                caps: &caps,
                 threads,
                 web,
                 pages: if offers_pages {
@@ -1497,10 +1500,7 @@ async fn execute_room_run(
             )
             .await;
             prompt.finish(window.summarized, now, &key.0);
-            let mut builder = model
-                .builder()
-                .add_hook(usage)
-                .preamble(prompt.text());
+            let mut builder = model.builder().add_hook(usage).preamble(prompt.text());
             if offers_pages {
                 builder = builder.dynamic_tools(page_tools);
             }
@@ -1517,7 +1517,7 @@ async fn execute_room_run(
                 builder = builder.dynamic_tools(
                     allowed
                         .iter()
-                        .map(|t| runner_tool(bound.clone(), *t))
+                        .map(|t| runner_tool(bound.clone(), *t, caps.spec(*t)))
                         .collect(),
                 );
             }
@@ -1744,10 +1744,18 @@ struct RunnerBinding {
 }
 
 /// One of the runner's tools, bound to a Space, a room and the run's initiator.
-fn runner_tool(b: RunnerBinding, tool: RunnerTool) -> DynamicTool {
+/// `spec`: the description and parameters for this run's MCP servers and
+/// skills ([`crate::runner_caps::RunCaps::spec`]), if they depend on them.
+fn runner_tool(
+    b: RunnerBinding,
+    tool: RunnerTool,
+    spec: Option<(String, serde_json::Value)>,
+) -> DynamicTool {
     let name =
         rig_core::message::ToolName::new(tool.model_name()).expect("tool names are non-empty");
-    DynamicTool::new(name, tool.description(), tool.parameters(), move |args| {
+    let (description, parameters) =
+        spec.unwrap_or_else(|| (tool.description().to_owned(), tool.parameters()));
+    DynamicTool::new(name, description, parameters, move |args| {
         let b = b.clone();
         Box::pin(async move {
             let arguments = tool
@@ -1756,6 +1764,11 @@ fn runner_tool(b: RunnerBinding, tool: RunnerTool) -> DynamicTool {
             ensure_member(&b.state, &b.space_id, &b.initiator)
                 .await
                 .map_err(ToolExecutionError::permission_denied)?;
+            // Still enabled for the Space now, with its MCP server named.
+            let arguments =
+                crate::runner_caps::prepare_call(&b.state, &b.space_id, tool, arguments)
+                    .await
+                    .map_err(ToolExecutionError::permission_denied)?;
             let max = b.state.config.limits.max_tool_output_to_model;
             let caller = Author::server(actor::AGENT);
             let result = if tool == RunnerTool::Shell {

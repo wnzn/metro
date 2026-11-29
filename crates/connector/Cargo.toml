@@ -33,6 +33,8 @@ metro-model-protocol = { path = "../model-protocol" }
 metro-release = { path = "../release", features = ["async"] }
 # netpolicy.rs: how a plain-HTTP Metro server URL is treated.
 metro-url-policy = { path = "../url-policy" }
+# The built-in runner's MCP servers and skills: config file, skills, report, MCP protocol.
+metro-runner-ext = { path = "../runner-ext" }
 # openai_oauth: PKCE and state encoding.
 base64 = "0.22"
 # openai_oauth: ID-token parsing. Same single crypto backend as metro-auth;

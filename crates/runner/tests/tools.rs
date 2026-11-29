@@ -42,6 +42,7 @@ fn registry_names() {
     assert_eq!(
         r.names(),
         vec![
+            "skill.read",
             "workspace.check",
             "workspace.list",
             "workspace.mcp",
@@ -282,4 +283,200 @@ fn real_mcp_server_interop() {
         eprintln!("real MCP call ok={} output={}", out.ok, out.output);
         assert!(out.ok, "{}", out.output);
     }
+}
+
+/// A runner config file outside the workspace, with `json` in it.
+fn runner_config(json: &str) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("metro-runner.json"), json).unwrap();
+    d
+}
+
+fn server(mode: &str, env: &str) -> String {
+    format!(r#"{{"argv": {}, "env": {env}}}"#, mcp_argv(mode))
+}
+
+#[test]
+fn named_mcp_servers_from_the_runner_config() {
+    if !have_python() {
+        eprintln!("skipping: python3 not available");
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let conf = runner_config(&format!(
+        r#"{{"mcp_servers": {{"alpha": {}, "beta": {}}}}}"#,
+        server("normal", r#"{"MCP_LEVEL": "one"}"#),
+        server("second", "{}")
+    ));
+    let path = conf.path().join("metro-runner.json");
+    let cfg = config(
+        ws.path(),
+        &[("METRO_RUNNER_CONFIG", path.to_str().unwrap())],
+    );
+    assert_eq!(cfg.caps.server_names(), ["alpha", "beta"]);
+    let caps = cfg.caps.clone();
+    let w = Workspace::open(&cfg.workspace).unwrap();
+    let r = Registry::standard(Arc::new(cfg), Arc::new(w));
+
+    let get = |server: &str| {
+        r.dispatch(
+            "workspace.mcp",
+            &json!({"server": server, "name": "getenv", "arguments": {"key": "MCP_LEVEL"}}),
+        )
+    };
+    assert_eq!(get("alpha").output, "normal:one");
+    assert_eq!(get("beta").output, "second:<unset>");
+    let out = get("gamma");
+    assert!(
+        !out.ok && out.output.contains("alpha, beta"),
+        "{}",
+        out.output
+    );
+    // Two servers and none named: refused, never a guess.
+    let out = r.dispatch("workspace.mcp_list", &json!({}));
+    assert!(!out.ok && out.output.contains("`server`"), "{}", out.output);
+
+    let out = r.dispatch("workspace.mcp_list", &json!({"server": "beta"}));
+    assert!(out.ok, "{}", out.output);
+    let report = caps.report(None);
+    assert_eq!(report.mcp_servers[1].tool_count, Some(4));
+    assert_eq!(report.mcp_servers[1].tools[0], "echo");
+    assert!(!report.to_json().contains("MCP_LEVEL"));
+}
+
+#[test]
+fn legacy_argv_is_the_default_server_beside_the_file() {
+    if !have_python() {
+        eprintln!("skipping: python3 not available");
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let conf = runner_config(&format!(
+        r#"{{"mcp_servers": {{"beta": {}}}}}"#,
+        server("second", "{}")
+    ));
+    let path = conf.path().join("metro-runner.json");
+    let r = registry(
+        ws.path(),
+        &[
+            ("METRO_RUNNER_CONFIG", path.to_str().unwrap()),
+            ("METRO_MCP_ARGV", &mcp_argv("normal")),
+        ],
+    );
+    // An older server sends no `server`: the legacy one answers, as before.
+    let out = r.dispatch("workspace.mcp", &json!({"name": "getenv", "arguments": {}}));
+    assert_eq!(out.output, "normal:<unset>");
+    let out = r.dispatch(
+        "workspace.mcp",
+        &json!({"server": "beta", "name": "getenv", "arguments": {}}),
+    );
+    assert_eq!(out.output, "second:<unset>");
+}
+
+#[test]
+fn runner_config_is_refused_inside_the_workspace_or_when_invalid() {
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::write(ws.path().join("metro-runner.json"), "{}").unwrap();
+    let inside = ws.path().join("metro-runner.json");
+    let lookup = |extra: &[(&str, &str)]| {
+        let w = ws.path().to_str().unwrap().to_owned();
+        let m: std::collections::HashMap<String, String> = extra
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain([
+                ("METRO_RUNNER_TOKEN".to_string(), "tok".to_string()),
+                ("METRO_WORKSPACE".to_string(), w),
+            ])
+            .collect();
+        metro_runner::config::Config::from_lookup(|k| m.get(k).cloned())
+    };
+    let e = lookup(&[("METRO_RUNNER_CONFIG", inside.to_str().unwrap())]).unwrap_err();
+    assert!(e.0.contains("agents can write"), "{e}");
+    // A dedicated runner never reads a default file from its workspace.
+    assert!(lookup(&[]).unwrap().runner_config.is_none());
+    let conf = runner_config(
+        r#"{"mcp_servers": {"a": {"argv": ["x"], "env": {"K": "sekrit", "K": "2"}}}}"#,
+    );
+    let p = conf.path().join("metro-runner.json");
+    let e = lookup(&[("METRO_RUNNER_CONFIG", p.to_str().unwrap())]).unwrap_err();
+    assert!(e.0.contains("duplicate") && !e.0.contains("sekrit"), "{e}");
+    let conf = runner_config(&format!(
+        r#"{{"skills_dir": {:?}}}"#,
+        ws.path().to_str().unwrap()
+    ));
+    let p = conf.path().join("metro-runner.json");
+    assert!(lookup(&[("METRO_RUNNER_CONFIG", p.to_str().unwrap())]).is_err());
+    assert!(lookup(&[("METRO_RUNNER_CONFIG", "/definitely/missing.json")]).is_err());
+    // Legacy and file `default` together are ambiguous.
+    let conf = runner_config(r#"{"mcp_servers": {"default": {"argv": ["x"]}}}"#);
+    let p = conf.path().join("metro-runner.json");
+    assert!(
+        lookup(&[
+            ("METRO_RUNNER_CONFIG", p.to_str().unwrap()),
+            ("METRO_MCP_ARGV", r#"["y"]"#)
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn skills_are_listed_and_read_without_following_links() {
+    let ws = tempfile::tempdir().unwrap();
+    let skills = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+    let s = skills.path().join("pdf-forms");
+    std::fs::create_dir_all(s.join("scripts")).unwrap();
+    std::fs::write(
+        s.join("SKILL.md"),
+        "---\nname: pdf-forms\ndescription: Fill PDF forms.\n---\n# How\nSee scripts/fill.py\n",
+    )
+    .unwrap();
+    std::fs::write(s.join("scripts/fill.py"), "print(1)\n").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret.txt"), s.join("leak.txt")).unwrap();
+    std::os::unix::fs::symlink("scripts/fill.py", s.join("inner.py")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), skills.path().join("linked")).unwrap();
+    let conf = runner_config(&format!(
+        r#"{{"skills_dir": {:?}}}"#,
+        skills.path().to_str().unwrap()
+    ));
+    let path = conf.path().join("metro-runner.json");
+    let cfg = config(
+        ws.path(),
+        &[("METRO_RUNNER_CONFIG", path.to_str().unwrap())],
+    );
+    let report = cfg.caps.report(None);
+    assert_eq!(report.skills.len(), 1);
+    assert_eq!(report.skills[0].description, "Fill PDF forms.");
+    let w = Workspace::open(&cfg.workspace).unwrap();
+    let r = Registry::standard(Arc::new(cfg), Arc::new(w));
+
+    let read = |args: Value| r.dispatch("skill.read", &args);
+    let out = read(json!({"name": "pdf-forms"}));
+    assert!(out.ok && out.output.contains("# How"), "{}", out.output);
+    let out = read(json!({"name": "pdf-forms", "path": "scripts/fill.py"}));
+    assert_eq!((out.ok, out.output.as_str()), (true, "print(1)\n"));
+    let out = read(json!({"name": "pdf-forms", "path": "scripts"}));
+    assert!(out.ok && out.output.contains("fill.py"), "{}", out.output);
+    for bad in [
+        json!({"name": "pdf-forms", "path": "leak.txt"}),
+        json!({"name": "pdf-forms", "path": "inner.py"}),
+        json!({"name": "pdf-forms", "path": "../pdf-forms/SKILL.md"}),
+        json!({"name": "pdf-forms", "path": "/etc/passwd"}),
+        json!({"name": "linked", "path": "secret.txt"}),
+        json!({"name": "../x"}),
+        json!({"name": "pdf-forms", "extra": 1}),
+        json!({}),
+    ] {
+        let out = read(bad.clone());
+        assert!(!out.ok, "{bad}: {}", out.output);
+        assert!(
+            !out.output.contains("secret\n") && out.output != "secret",
+            "{bad}"
+        );
+    }
+    // No skills folder: a clear refusal.
+    let r = registry(ws.path(), &[]);
+    let out = r.dispatch("skill.read", &json!({"name": "pdf-forms"}));
+    assert!(!out.ok && out.output.contains("no skills folder"));
 }

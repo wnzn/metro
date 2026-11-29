@@ -6,6 +6,7 @@ members = [
     "crates/model-protocol",
     "crates/release",
     "crates/runner",
+    "crates/runner-ext",
     "crates/server",
     "crates/tui",
     "crates/url-policy",

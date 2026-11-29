@@ -12,3 +12,7 @@
   prompt and the tool schemas count towards automatic compaction.
 - `GET /v1/spaces/{sid}/rooms/{rid}/context` and `GET /v1/chat/context`
   estimate how full a conversation's model context is, by part.
+- Runners: a config file with several named MCP servers and a skills folder
+  (Agent Skills format), reported to the server by name; the Space owner
+  turns each one on or off per Space; agents name the MCP server and read
+  skills with `skill_read`. See [runner.md](runner.md#mcp-servers-and-skills-in-the-source-not-released).

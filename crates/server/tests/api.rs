@@ -464,7 +464,10 @@ async fn spaces_are_private_to_their_members() {
     let (_, spaces) = s.get(ALICE, "/v1/spaces").await;
     assert_eq!(spaces["spaces"][0]["id"], a);
     let (_, rooms) = s.get(ALICE, &format!("/v1/spaces/{a}/rooms")).await;
-    assert_eq!(rooms, json!({"rooms": [{"id": "lobby", "name": "lobby"}]}));
+    assert_eq!(
+        rooms,
+        json!({"rooms": [{"id": "lobby", "name": "lobby", "icon": null}]})
+    );
 
     // Bob sees nothing, and outsiders can't tell the Space exists.
     let (_, spaces) = s.get(BOB, "/v1/spaces").await;
@@ -532,7 +535,7 @@ async fn members_share_a_space_and_only_the_owner_manages_it() {
     let (_, spaces) = s.get(BOB, "/v1/spaces").await;
     assert_eq!(
         spaces["spaces"][0],
-        json!({"id": a, "name": "team", "description": "", "role": "member", "runner_paired": false})
+        json!({"id": a, "name": "team", "description": "", "icon": null, "role": "member", "runner_paired": false})
     );
     // Members can read the roster (for @mention autocomplete) ...
     let (status, list) = s.get(BOB, &members).await;

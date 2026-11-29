@@ -162,6 +162,7 @@ enum PromptInput {
         context: String,
         place: prompt::Place,
         paired: bool,
+        space_id: String,
     },
     Chat {
         base: String,
@@ -192,6 +193,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             context,
             place,
             paired,
+            space_id,
         } => {
             let (search, fetch) = (
                 agent.allows(crate::web_tools::WEB_SEARCH),
@@ -206,10 +208,13 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             } else {
                 Web::Off
             };
+            // As a run would see them: the skill list and MCP servers
+            // count in the tools segment.
+            let caps = crate::runner_caps::for_run(state, &space_id).await;
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
                 .copied()
-                .filter(|t| agent.allows(t.runner_name()))
+                .filter(|t| agent.allows(t.runner_name()) && caps.offers(*t))
                 .collect();
             prompt::room(prompt::RoomInput {
                 base: &base,
@@ -221,6 +226,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 } else {
                     prompt::Runner::Unpaired
                 },
+                caps: &caps,
                 threads: agent.allows(crate::space_agents::THREADS_TOOL),
                 web,
                 pages: crate::pages::agent_tools::allowed(&agent),
@@ -379,6 +385,7 @@ pub async fn room_context(
                 context,
                 place,
                 paired: Db::runner_paired_in(&conn, sid)?,
+                space_id: sid.to_owned(),
             },
             model,
             context_tokens,

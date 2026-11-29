@@ -59,6 +59,11 @@ pub mod env {
     pub const CHECK_TIMEOUT_SECS: &str = "METRO_CHECK_TIMEOUT_SECS";
     pub const MCP_ARGV: &str = "METRO_MCP_ARGV";
     pub const MCP_TIMEOUT_SECS: &str = "METRO_MCP_TIMEOUT_SECS";
+    /// The runner config file (named MCP servers, skills folder). Unset: a
+    /// registered runner reads `<METRO_WORKSPACE>/metro-runner.json` if it
+    /// exists; a dedicated runner reads none (its workspace is the tool
+    /// root, which agents can write).
+    pub const RUNNER_CONFIG: &str = "METRO_RUNNER_CONFIG";
     pub const SANDBOX: &str = "METRO_SANDBOX";
     pub const SANDBOX_IMAGE: &str = "METRO_SANDBOX_IMAGE";
     pub const SANDBOX_MEMORY: &str = "METRO_SANDBOX_MEMORY";
@@ -137,8 +142,13 @@ pub struct Config {
     pub http_timeout: Duration,
     pub check_argv: Option<Vec<String>>,
     pub check_timeout: Duration,
+    /// `METRO_MCP_ARGV`: also listed in `caps` as the server `default`.
     pub mcp_argv: Option<Vec<String>>,
     pub mcp_timeout: Duration,
+    /// The config file that was read, if any.
+    pub runner_config: Option<PathBuf>,
+    /// MCP servers (file and legacy) and skills, with their live status.
+    pub caps: std::sync::Arc<crate::caps::Capabilities>,
     pub sandbox: Sandbox,
     /// `METRO_RUNNER_SELF_UPDATE`: the host's opt-in to self-update. Only
     /// effective for a managed install of a release build (see `update`).
@@ -296,6 +306,39 @@ impl Config {
             ));
         }
 
+        let max_mcp = SERVER_JOB_LEASE_SECS - http_timeout.as_secs();
+        let (runner_config, file) =
+            load_runner_file(get(env::RUNNER_CONFIG), credential, &workspace, max_mcp)?;
+        let file =
+            metro_runner_ext::file::with_legacy(file, mcp_argv.clone()).map_err(ConfigError)?;
+        if matches!(sandbox, Sandbox::Docker(_)) {
+            for s in &file.mcp_servers {
+                if let Some(k) = s.env.keys().find(|k| {
+                    let k = k.to_ascii_uppercase();
+                    k.starts_with("DOCKER_")
+                        || crate::exec::DOCKER_CLI_ENV_ALLOWLIST.contains(&k.as_str())
+                }) {
+                    return err(format!(
+                        "{}: MCP server {:?}: env {k} can't be set with {}=docker (it would change \
+                         the docker CLI or the sandbox)",
+                        env::RUNNER_CONFIG,
+                        s.name,
+                        env::SANDBOX
+                    ));
+                }
+            }
+        }
+        let skills_dir = file
+            .skills_dir
+            .as_deref()
+            .map(|d| skills_folder(d, credential, &workspace))
+            .transpose()?;
+        let caps = std::sync::Arc::new(crate::caps::Capabilities::new(
+            file.mcp_servers,
+            skills_dir,
+            mcp_timeout,
+        ));
+
         Ok(Config {
             credential,
             token: Secret(token),
@@ -307,10 +350,95 @@ impl Config {
             check_timeout,
             mcp_argv,
             mcp_timeout,
+            runner_config,
+            caps,
             sandbox,
             self_update: parse_bool(get(env::SELF_UPDATE).as_deref(), env::SELF_UPDATE)?,
         })
     }
+}
+
+/// Default config file name in a registered runner's base.
+pub const RUNNER_CONFIG_FILE: &str = "metro-runner.json";
+
+/// Where tools may write: the dedicated workspace, or the per-Space roots
+/// under a registered runner's base. Runner configuration must live outside.
+fn tool_area(credential: Credential, workspace: &Path) -> PathBuf {
+    match credential {
+        Credential::Dedicated => workspace.to_path_buf(),
+        Credential::Reusable => workspace.join(crate::spaces::SPACES_DIR),
+    }
+}
+
+fn load_runner_file(
+    explicit: Option<String>,
+    credential: Credential,
+    workspace: &Path,
+    max_timeout: u64,
+) -> Result<(Option<PathBuf>, metro_runner_ext::file::RunnerFile), ConfigError> {
+    let key = env::RUNNER_CONFIG;
+    let path = match explicit {
+        Some(p) => std::fs::canonicalize(&p)
+            .map_err(|e| ConfigError(format!("{key}: cannot resolve {p:?}: {}", e.kind())))?,
+        None => match credential {
+            Credential::Dedicated => return Ok((None, Default::default())),
+            Credential::Reusable => {
+                let p = workspace.join(RUNNER_CONFIG_FILE);
+                match std::fs::symlink_metadata(&p) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok((None, Default::default()));
+                    }
+                    _ => p,
+                }
+            }
+        },
+    };
+    let md = std::fs::symlink_metadata(&path)
+        .map_err(|e| ConfigError(format!("{key}: cannot read {path:?}: {}", e.kind())))?;
+    if !md.file_type().is_file() {
+        return err(format!(
+            "{key}: {path:?} is not a regular file (links are not followed)"
+        ));
+    }
+    if path.starts_with(tool_area(credential, workspace)) {
+        return err(format!(
+            "{key}: {path:?} is inside a folder agents can write; keep the runner config outside \
+             the Space workspace"
+        ));
+    }
+    if md.len() > metro_runner_ext::file::MAX_FILE_BYTES {
+        return err(format!("{key}: {path:?} is too large"));
+    }
+    let bytes = std::fs::read(&path)
+        .map_err(|e| ConfigError(format!("{key}: cannot read {path:?}: {}", e.kind())))?;
+    let file = metro_runner_ext::file::parse(&bytes, max_timeout)
+        .map_err(|e| ConfigError(format!("{key}: {path:?}: {e}")))?;
+    Ok((Some(path), file))
+}
+
+/// The skills folder, canonical, outside the tool area.
+fn skills_folder(
+    d: &Path,
+    credential: Credential,
+    workspace: &Path,
+) -> Result<PathBuf, ConfigError> {
+    let key = env::RUNNER_CONFIG;
+    let p = std::fs::canonicalize(d).map_err(|e| {
+        ConfigError(format!(
+            "{key}: skills_dir {d:?} cannot be resolved: {}",
+            e.kind()
+        ))
+    })?;
+    if !p.is_dir() {
+        return err(format!("{key}: skills_dir {p:?} is not a directory"));
+    }
+    let area = tool_area(credential, workspace);
+    if p.starts_with(&area) || area.starts_with(&p) {
+        return err(format!(
+            "{key}: skills_dir {p:?} must not be inside or contain a folder agents can write"
+        ));
+    }
+    Ok(p)
 }
 
 fn parse_bool(v: Option<&str>, key: &str) -> Result<bool, ConfigError> {

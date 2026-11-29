@@ -25,6 +25,7 @@ fn everything(agent: &SpaceAgent) -> Prompt {
         context: "Space context:\n{}",
         place: Place::Room,
         runner: Runner::Paired(RunnerTool::DEFAULT.to_vec()),
+        caps: &RunCaps::legacy(),
         threads: true,
         web: Web::Offered {
             search: true,
@@ -44,6 +45,7 @@ fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
         context: "",
         place,
         runner: Runner::Unpaired,
+        caps: &RunCaps::legacy(),
         threads: true,
         web,
         pages: Vec::new(),
@@ -177,6 +179,7 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
         context: "",
         place: Place::Room,
         runner: Runner::Unpaired,
+        caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
         pages: Vec::new(),
@@ -208,4 +211,41 @@ fn the_budget_counts_every_segment_and_tool_schema() {
     assert!(p.tool_bytes() > schemas, "{} {schemas}", p.tool_bytes());
     let none = page("");
     assert_eq!(none.tool_bytes(), 0);
+}
+
+#[test]
+fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
+    let a = agent("");
+    let caps = RunCaps {
+        reported: true,
+        servers: vec!["git".into(), "docs".into()],
+        mcp_refused: false,
+        skills: vec![metro_runner_ext::skills::Skill {
+            name: "pdf".into(),
+            description: "Fill PDF forms.".into(),
+        }],
+    };
+    let with = |tools: Vec<RunnerTool>| {
+        let p = room(RoomInput {
+            base: "",
+            agent: &a,
+            context: "",
+            place: Place::Room,
+            runner: Runner::Paired(tools),
+            caps: &caps,
+            threads: false,
+            web: Web::Off,
+            pages: Vec::new(),
+            reaction: false,
+        });
+        (p.text(), p.tool_bytes())
+    };
+    let (all, all_bytes) = with(RunnerTool::DEFAULT.to_vec());
+    assert_eq!(all.matches("- pdf: Fill PDF forms.").count(), 1);
+    assert_eq!(all.matches("git, docs").count(), 1);
+    assert!(all_bytes > 0);
+    // In the tools segment, so compaction and the breakdown count them.
+    let (none, none_bytes) = with(vec![RunnerTool::Read]);
+    assert!(!none.contains("pdf") && !none.contains("git, docs"));
+    assert!(all.len() > none.len() && all_bytes > none_bytes);
 }

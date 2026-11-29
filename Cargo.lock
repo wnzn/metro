@@ -1712,6 +1712,7 @@ dependencies = [
  "libc",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "rand 0.9.5",
  "reqwest",
@@ -1786,12 +1787,23 @@ version = "0.6.5"
 dependencies = [
  "libc",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "serde",
  "serde_json",
  "socket2",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "metro-runner-ext"
+version = "0.6.5"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1812,6 +1824,7 @@ dependencies = [
  "metro-connector",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "reqwest",
  "rig-agent",
  "rig-core",

@@ -248,32 +248,57 @@ fn main() -> ExitCode {
         } else {
             "off"
         },
-        if cfg.mcp_argv.is_some() {
-            "configured"
-        } else {
-            "off"
+        match cfg.caps.servers().len() {
+            0 => "off".to_string(),
+            n => format!("{n} server(s): {}", cfg.caps.server_names().join(",")),
         },
     );
+    match (&cfg.runner_config, &cfg.caps.skills_dir) {
+        (Some(p), skills) => eprintln!(
+            "metro-runner: runner config {} skills={}",
+            p.display(),
+            skills
+                .as_deref()
+                .map_or("off".into(), |d| d.display().to_string())
+        ),
+        (None, _) => eprintln!(
+            "metro-runner: no runner config file ({} unset{})",
+            metro_runner::config::env::RUNNER_CONFIG,
+            if cfg.credential == Credential::Reusable {
+                " and no metro-runner.json in the workspace base"
+            } else {
+                ""
+            }
+        ),
+    }
 
     if let Some(w) = cfg.plain_http_warning() {
         eprintln!("metro-runner: warning: {w}");
     }
 
-    if let SubprocessPolicy::Disabled(why) = SubprocessPolicy::for_config(&cfg)
-        && (cfg.check_argv.is_some() || cfg.mcp_argv.is_some())
-    {
-        eprintln!("metro-runner: warning: workspace.check/workspace.mcp {why}");
-    }
+    let mcp_disabled = match SubprocessPolicy::for_config(&cfg) {
+        SubprocessPolicy::Disabled(why) => {
+            if cfg.check_argv.is_some() || !cfg.caps.servers().is_empty() {
+                eprintln!("metro-runner: warning: workspace.check/workspace.mcp {why}");
+            }
+            Some(format!("MCP {why}"))
+        }
+        SubprocessPolicy::Allowed => None,
+    };
 
     let updates = self_update(install, &cfg);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;
+    let cfg_caps = cfg.caps.clone();
     let cfg = Arc::new(cfg);
     let mut runner = match opened {
         Opened::Dedicated(ws) => Runner::new(client, Registry::standard(cfg, Arc::new(ws)), poll),
         Opened::Reusable(roots) => Runner::per_space(client, cfg, Arc::new(roots), poll),
     };
-    runner = runner.with_updates(updates);
+    let caps = cfg_caps;
+    runner = runner
+        .with_updates(updates)
+        .with_capabilities(caps, mcp_disabled);
     runner.run();
     ExitCode::SUCCESS
 }

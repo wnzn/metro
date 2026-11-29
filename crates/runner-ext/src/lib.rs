@@ -1,0 +1,37 @@
+//! Runner extensions shared by `metro-runner`, the desktop app's built-in
+//! runner (`metro-connector`) and `metro-server`.
+//!
+//! - [`file`]: the runner config file: named MCP servers (JSON argv, never a
+//!   shell) and a skills folder, strictly validated.
+//! - [`skills`]: Agent Skills (`<skills>/<name>/SKILL.md` with YAML front
+//!   matter `name` and `description`).
+//! - [`report`]: what a runner tells the server about its MCP servers and
+//!   skills (bounded, validated again by the server). Never argv or env.
+//! - [`mcp`]: a sans-IO MCP (JSON-RPC 2.0 over newline-delimited stdio)
+//!   protocol core; each runner brings its own process I/O.
+
+pub mod file;
+pub mod mcp;
+pub mod report;
+pub mod skills;
+
+/// A name of an MCP server or a skill: `[a-z0-9_-]`, 1 to `max` bytes.
+pub fn valid_name(name: &str, max: usize) -> bool {
+    !name.is_empty()
+        && name.len() <= max
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// `s` cut to at most `max` bytes on a character boundary.
+pub fn clip(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}

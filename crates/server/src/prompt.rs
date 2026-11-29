@@ -23,6 +23,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::runner_caps::RunCaps;
 use crate::space_agents::SpaceAgent;
 use crate::tools::RunnerTool;
 
@@ -265,6 +266,9 @@ pub struct RoomInput<'a> {
     pub context: &'a str,
     pub place: Place,
     pub runner: Runner,
+    /// The runner's MCP servers and skills this Space allows; the caller
+    /// already filtered `runner`'s tools with [`RunCaps::offers`].
+    pub(crate) caps: &'a RunCaps,
     /// The thread tools (top-level rooms whose agent allows them).
     pub threads: bool,
     pub web: Web,
@@ -401,9 +405,26 @@ pub fn room(input: RoomInput<'_>) -> Prompt {
             p.push(Label::Tools, RUNNER);
             let defs: Vec<_> = tools
                 .iter()
-                .map(|t| (t.model_name(), t.description().to_owned(), t.parameters()))
+                .map(|t| {
+                    let (description, parameters) = input
+                        .caps
+                        .spec(*t)
+                        .unwrap_or_else(|| (t.description().to_owned(), t.parameters()));
+                    (t.model_name(), description, parameters)
+                })
                 .collect();
             p.offer(&defs);
+            let offers = |tool| tools.contains(&tool);
+            if (offers(RunnerTool::McpList) || offers(RunnerTool::Mcp))
+                && let Some(note) = input.caps.mcp_note()
+            {
+                p.push(Label::Tools, note);
+            }
+            if offers(RunnerTool::SkillRead)
+                && let Some(list) = input.caps.preamble()
+            {
+                p.push(Label::Tools, list);
+            }
         }
     }
     if input.threads && input.place == Place::Room {

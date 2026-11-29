@@ -53,6 +53,7 @@ pub mod chosen;
 pub mod folder;
 pub mod hosted;
 pub mod runner;
+pub mod runner_ext;
 pub mod shell;
 pub mod store;
 pub mod worker;
@@ -263,6 +264,10 @@ enum RunnerOp<'p> {
     SetFolder(&'p str, String),
     ClearFolder(&'p str),
     Folders,
+    /// `GET /config`: MCP servers and the skills folder.
+    Config,
+    /// `PUT|DELETE /config/mcp/{name}`, `PUT|DELETE /config/skills`.
+    ConfigEdit(runner::ConfigEdit<'p>),
 }
 
 struct Inner {
@@ -572,6 +577,8 @@ impl DesktopTools {
             RunnerOp::SetFolder(sid, path) => return runner::set_folder(&cx, sid, &path).await,
             RunnerOp::ClearFolder(sid) => return runner::clear_folder(&cx, sid),
             RunnerOp::Folders => return runner::list_folders(&cx),
+            RunnerOp::Config => return runner::config_view(&inner.runner, &cx),
+            RunnerOp::ConfigEdit(e) => return runner::config_edit(&inner.runner, &cx, e),
             RunnerOp::Setup => runner::setup(&mut inner.runner, &cx).await?,
             RunnerOp::Forget(id) => runner::forget(&mut inner.runner, &cx, &id).await?,
             RunnerOp::Reconnect(choice) => {
@@ -585,7 +592,14 @@ impl DesktopTools {
     /// part after `/runner`, not empty). Unknown paths and wrong methods are
     /// refused before the body is looked at. Bodies are JSON objects without
     /// unknown fields; an empty body is `{}`.
-    fn runner_op<'p>(method: &str, rest: &'p str, body: &[u8]) -> Result<RunnerOp<'p>, ToolsError> {
+    fn runner_op<'p>(
+        method: &str,
+        rest: &'p str,
+        body: &'p [u8],
+    ) -> Result<RunnerOp<'p>, ToolsError> {
+        if let Some(op) = Self::config_op(method, rest, body)? {
+            return Ok(op);
+        }
         let folder = rest
             .strip_prefix("/spaces/")
             .and_then(|r| r.strip_suffix("/folder"))
@@ -639,6 +653,70 @@ impl DesktopTools {
             "forget" => RunnerOp::Forget(choice.ok_or_else(|| invalid("runner_id is required"))?),
             _ => RunnerOp::Reconnect(choice),
         })
+    }
+
+    /// `/config…` under `/v1/local-tools/runner`: `None` for other paths.
+    fn config_op<'p>(
+        method: &str,
+        rest: &'p str,
+        body: &'p [u8],
+    ) -> Result<Option<RunnerOp<'p>>, ToolsError> {
+        let Some(sub) = rest.strip_prefix("/config") else {
+            return Ok(None);
+        };
+        let only = |allowed: &[&str]| {
+            if allowed.contains(&method) {
+                Ok(())
+            } else {
+                Err(ToolsError::new(
+                    405,
+                    "method_not_allowed",
+                    format!("use {}", allowed.join(", ")),
+                ))
+            }
+        };
+        let empty = body.iter().all(u8::is_ascii_whitespace);
+        let no_body = || {
+            if empty {
+                Ok(())
+            } else {
+                Err(ToolsError::new(422, "invalid", "no body expected"))
+            }
+        };
+        if sub.is_empty() {
+            only(&["GET"])?;
+            return Ok(Some(RunnerOp::Config));
+        }
+        if let Some(name) = sub.strip_prefix("/mcp/") {
+            only(&["PUT", "DELETE"])?;
+            let name = runner_ext::server_name(name)
+                .ok_or_else(|| ToolsError::new(404, "not_found", "unknown path"))?;
+            return Ok(Some(RunnerOp::ConfigEdit(if method == "PUT" {
+                runner::ConfigEdit::PutServer(name, body)
+            } else {
+                no_body()?;
+                runner::ConfigEdit::DeleteServer(name)
+            })));
+        }
+        if sub == "/skills" {
+            only(&["PUT", "DELETE"])?;
+            if method == "DELETE" {
+                no_body()?;
+                return Ok(Some(RunnerOp::ConfigEdit(runner::ConfigEdit::Skills(None))));
+            }
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct PathBody {
+                path: String,
+            }
+            let b: PathBody = serde_json::from_slice(body).map_err(|_| {
+                ToolsError::new(422, "invalid", "the body must be {\"path\": \"…\"}")
+            })?;
+            return Ok(Some(RunnerOp::ConfigEdit(runner::ConfigEdit::Skills(
+                Some(b.path),
+            ))));
+        }
+        Err(ToolsError::new(404, "not_found", "unknown path"))
     }
 
     async fn status(&self, session: Option<&BoundSession>) -> Result<Value, ToolsError> {
@@ -1019,6 +1097,46 @@ impl DesktopTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runner_config_routes() {
+        let op = |m: &str, rest: &'static str, body: &'static [u8]| {
+            DesktopTools::runner_op(m, rest, body).map_err(|e| e.status)
+        };
+        assert!(matches!(op("GET", "/config", b""), Ok(RunnerOp::Config)));
+        assert!(matches!(
+            op("PUT", "/config/mcp/git", br#"{"argv": ["x"]}"#),
+            Ok(RunnerOp::ConfigEdit(runner::ConfigEdit::PutServer(
+                "git",
+                _
+            )))
+        ));
+        assert!(matches!(
+            op("DELETE", "/config/mcp/git", b""),
+            Ok(RunnerOp::ConfigEdit(runner::ConfigEdit::DeleteServer(
+                "git"
+            )))
+        ));
+        assert!(matches!(
+            op("PUT", "/config/skills", br#"{"path": "/x"}"#),
+            Ok(RunnerOp::ConfigEdit(runner::ConfigEdit::Skills(Some(_))))
+        ));
+        assert!(matches!(
+            op("DELETE", "/config/skills", b""),
+            Ok(RunnerOp::ConfigEdit(runner::ConfigEdit::Skills(None)))
+        ));
+        for (m, rest, body, status) in [
+            ("POST", "/config", &b""[..], 405),
+            ("GET", "/config/mcp/git", b"", 405),
+            ("PUT", "/config/mcp/Bad", b"{}", 404),
+            ("PUT", "/config/mcp/a/b", b"{}", 404),
+            ("DELETE", "/config/mcp/git", b"{}", 422),
+            ("PUT", "/config/skills", br#"{"path": "/x", "x": 1}"#, 422),
+            ("PUT", "/config/other", b"{}", 404),
+        ] {
+            assert_eq!(op(m, rest, body).err(), Some(status), "{m} {rest}");
+        }
+    }
 
     #[test]
     fn hosted_session_requires_the_local_server_exactly() {

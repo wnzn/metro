@@ -279,8 +279,11 @@ struct PersonalQuery {
     thread_id: Option<String>,
 }
 
+/// A conversation filter: its scope, Space id and room or Chat thread id.
+type Conversation<'a> = (Scope, Option<&'a str>, Option<&'a str>);
+
 impl PersonalQuery {
-    fn conversation(&self) -> ApiResult<Option<(Scope, Option<&str>, Option<&str>)>> {
+    fn conversation(&self) -> ApiResult<Option<Conversation<'_>>> {
         let (space, room, thread) = (
             self.space_id.as_deref(),
             self.room_id.as_deref(),

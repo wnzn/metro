@@ -112,7 +112,8 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   for the signed-in server and account (or, on the app's own local
   workspace only, the installer's marker), keeps its credential in one
   mode-600 file, starts and stops with the app, updates with it, and
-  serves list, read, write and shell (never check or MCP). Reconnect is
+  serves list, read, write, shell and skill reads, plus MCP from its own
+  config file (never check; MCP see below). Reconnect is
   explicit; deleting it turns it off locally and keeps its folders. Set up
   and Reconnect mark it `built_in` on the server.
 - Its owner may choose each attached Space's folder (Change / Use
@@ -155,6 +156,26 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   container with the root mounted read-write and no network, without it
   as the runner's user in the Space root. Dedicated runners keep their
   existing check and MCP behaviour.
+- **Runner MCP servers and skills.** Each runner has its own config file
+  (`METRO_RUNNER_CONFIG`; the built-in runner's lives in its data folder)
+  with named MCP servers (JSON argv, never a shell; timeouts within the
+  job lease; optional literal non-secret `env`) and a skills folder
+  (`<dir>/<name>/SKILL.md` with front matter `name` and `description`).
+  Strict validation; the file and skills folder sit outside every folder
+  agents can write. `METRO_MCP_ARGV` is the server `default`. Runners
+  report names, statuses, tool names and skill descriptions only, never
+  argv, env values or server output; env values stay in the file. The
+  Space owner turns each server and skill on or off per Space (default
+  on, kept by name, never granting what the runner doesn't offer);
+  members read. Runs offer only enabled ones, name the server on every
+  MCP call, and recheck at call time; the skill list and server names
+  appear once, in the prompt's tools segment, only when those tools are
+  offered. Skills are read-only (no link
+  followed, `..` refused, size-capped), never executed, on every runner.
+  The built-in runner gets MCP only while attached to exactly one Space
+  (like shell `allow`), unsandboxed as its user; registered runners keep
+  the docker rule. A runner that never reported keeps the old
+  single-server MCP tools and no skills.
 - `workspace.write` (one UTF-8 file, at most 1 MiB, parents created,
   atomic replace) is jailed like read: Space-root relative, no absolute
   path, `..`, symlink anywhere in the path or hard link. It never needs
@@ -166,9 +187,11 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   `.check`, `.mcp_list`, `.mcp`), keeping every existing entry and
   storing the list in catalogue order as the API does. A list missing
   any of the five, or unreadable, is left untouched. Since 0.7.0 (source)
-  `web_search` and `web_fetch` are in `default_tools` too, and a one-time
-  migration adds both to every readable saved list the same way. Shell
-  stays gated by the policy below.
+  `web_search`, `web_fetch` and `skill.read` are in `default_tools` too.
+  Two one-time migrations then run in order, the same way: the first adds
+  both web tools to every readable saved list, the second adds
+  `skill.read` to every readable saved list holding `workspace.read`.
+  Shell stays gated by the policy below.
 - **Shell policy**: `shell_mode` `off` / `approve` (default) / `classify`
   / `allow`, `approver` `owner` (default) / `members`. A registered
   runner has one default plus per-Space overrides (null inherits), read

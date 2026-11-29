@@ -230,6 +230,27 @@ pub(crate) fn migrate_web_tools(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Once per database (0.7.0, after [`migrate_web_tools`]): agents that may
+/// read the workspace get `skill.read` too (it reads only skills the Space
+/// owner left on), the same way. Lists without `workspace.read`, and
+/// unreadable ones, stay as saved.
+pub(crate) fn migrate_skill_tool(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_skill_tool_v070', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let read = RunnerTool::Read.runner_name();
+        add_to_saved_lists(&tx, &[RunnerTool::SkillRead.runner_name()], |tools| {
+            tools.iter().any(|t| t == read)
+        })?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Adds `added` to every readable saved allowlist that `wants`, keeping
 /// known entries in catalogue order (as the API saves them), then anything
 /// unrecognised as it was; duplicates collapse. A non-text or invalid cell

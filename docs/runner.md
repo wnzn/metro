@@ -89,6 +89,7 @@ invalid or contradictory value. Empty values count as unset.
 | `METRO_CHECK_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
 | `METRO_MCP_ARGV` | unset (no MCP) | JSON argv |
 | `METRO_MCP_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
+| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills-in-the-source-not-released) | In the source, not released |
 | `METRO_SANDBOX` | `none` | `none` or `docker` |
 | `METRO_SANDBOX_IMAGE` | — | Required for `docker`; must be pinned by digest |
 | `METRO_SANDBOX_MEMORY` | `1g` | Memory and swap limit |
@@ -113,6 +114,70 @@ passed. The agent can trigger these commands but can't change them.
 export METRO_CHECK_ARGV='["./check.sh"]'
 export METRO_MCP_ARGV='["/usr/local/bin/my-mcp-server","--stdio"]'
 ```
+
+## MCP servers and skills (in the source, not released)
+
+This section describes source after Metro 0.6.5; no release has it yet.
+
+**Runner config file.** A runner can have several named MCP servers and a
+skills folder, in a JSON file:
+
+```json
+{
+  "mcp_servers": {
+    "github": {"argv": ["github-mcp-server", "stdio"], "timeout_secs": 60,
+               "env": {"LOG_LEVEL": "info"}},
+    "notes":  {"argv": ["/usr/local/bin/notes-mcp"]}
+  },
+  "skills_dir": "/srv/metro/skills"
+}
+```
+
+- Where it is: `METRO_RUNNER_CONFIG` (an absolute path). Unset, a registered
+  runner reads `METRO_WORKSPACE/metro-runner.json` if it exists, and a
+  dedicated runner reads none, because its workspace is the folder agents can
+  write. The file, and the skills folder, must be outside the Space
+  workspace(s) (for a registered runner, outside `METRO_WORKSPACE/spaces/`).
+  It's read at startup: restart the runner after editing it. The skills
+  folder is scanned again every minute.
+- Names are 1 to 40 characters of `a-z`, `0-9`, `-` and `_`; at most 16
+  servers. `argv` follows the [argv rules](#operator-defined-argv) (never a
+  shell). `timeout_secs` defaults to `METRO_MCP_TIMEOUT_SECS` and must fit the
+  job lease like it. `env` holds at most 32 literal, **non-secret** variables
+  added to that server's cleared environment (names can't start with
+  `METRO_`; with `METRO_SANDBOX=docker` they can't be `DOCKER_*`, `PATH`,
+  `HOME` or `XDG_RUNTIME_DIR`). With docker their values reach the container
+  through the docker CLI's environment, never its command line. Unknown
+  fields, duplicate keys and invalid entries stop the runner at startup.
+- `METRO_MCP_ARGV` keeps working as the server named `default`. Defining
+  `default` in the file as well is a startup error.
+- MCP servers follow the existing rules: a registered runner runs them only
+  with `METRO_SANDBOX=docker`, and a dedicated runner as before. The desktop
+  app's built-in runner keeps its file, `runner-config.json`, in its own data
+  folder and edits it from the app; Metro sends it MCP work only while it's
+  attached to exactly one Space, and runs those servers as you, unsandboxed,
+  in the Space's folder. Skills work on every runner.
+
+**Skills** use the Agent Skills layout: `<skills_dir>/<name>/SKILL.md`,
+starting with YAML front matter that has `name` (equal to the folder name:
+`a-z`, `0-9` and single hyphens, at most 64) and `description` (at most 1024
+characters). Folders without a valid `SKILL.md`, and links, are skipped and
+listed as issues. Skills are files to read: nothing in them runs.
+`skill.read` reads a skill's `SKILL.md`, or another file or folder inside
+the skill, with no link followed and `..` refused, at most 256 KiB.
+
+**What the server learns.** The runner reports each server's name, status
+(`configured`, `ok`, `error` or `disabled`, with a one-line reason) and the
+tool names from its last listing, plus each skill's name and description.
+It never sends an argv, an env value or a server's output.
+
+**Per Space.** The Space owner turns each MCP server and skill on or off for
+that Space (everything starts on); members can read the list. Agents see only
+enabled ones: MCP calls name their server (`server`, omitted when only one is
+enabled), and enabled skills appear as a short list with `skill_read`. A
+runner older than 0.7.0 reports nothing and keeps its single-server MCP tools.
+`skill.read` is in the default tool list, and a one-time startup migration
+adds it to every saved agent list that has `workspace.read`.
 
 ## Shell commands
 

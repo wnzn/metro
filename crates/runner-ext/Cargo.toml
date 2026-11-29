@@ -1,0 +1,22 @@
+[package]
+name = "metro-runner-ext"
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+description = "Shared by metro-runner, the desktop's built-in runner and metro-server: the runner config file (named MCP servers, skills folder), Agent Skills front matter, the capability report and a sans-IO MCP protocol core."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "metro_runner_ext"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.180"
+
+[dev-dependencies]
+tempfile = "3.27.0"
