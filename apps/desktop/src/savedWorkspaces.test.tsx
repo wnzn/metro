@@ -64,6 +64,11 @@ function servers() {
   return { a, b, local };
 }
 
+/** The Chat's inspector starts minimized: open it (its Runs tab holds New task). */
+async function openRunsTab(app: App) {
+  if (!app.shows("id:dispatch-new")) await app.press("id:inspector-toggle");
+}
+
 async function launch(s: ReturnType<typeof servers>, opts: { storage?: Record<string, string>; bridge?: ReturnType<typeof launcher>; manualClock?: boolean; probe?: boolean } = {}): Promise<App> {
   const network = { ...(s.a.network as any), ...at(REMOTE, s.b), ...at(LOCAL, s.local), ...(opts.bridge ? opts.bridge.network : {}) };
   return open(opts.probe ? "../StartupAccessProbe.fixture.tsx" : "../App.tsx", { network, platform: "linux", width: 1200, height: 820,
@@ -502,6 +507,7 @@ for (const dispatchFirst of [true, false]) {
       await submitSavedStartup(app);
       await app.waitFor("id:rooms-loading", { timeout: 100 });
       await app.press("id:nav-chat"); // deliberate Chat; only Dispatch reads Beta again
+      await openRunsTab(app);
       await app.press("id:dispatch-new");
       beta.rejoin();
       await app.press("id:dispatch-space:beta");
@@ -561,6 +567,7 @@ test("a held membership omission can't erase a newer pending Dispatch read after
   await app.waitUntil(() => omitted.arrived() === 1, { timeout: 11_500 });
   members.add("bob");
   const rooms = s.b.answerLate(betaRooms, TOKENS.bob!, 800);
+  await openRunsTab(app);
   await app.press("id:dispatch-new");
   await app.press("id:dispatch-space:beta");
   await app.waitUntil(() => rooms.arrived() === 1, { timeout: 100 });
@@ -582,6 +589,7 @@ test("a newer Dispatch refusal wins over an older successful room snapshot", asy
   s.b.state.spaces.get("beta")!.members.delete("bob");
   s.b.answerLate(betaRooms, TOKENS.bob!, 30);
   await app.press("id:nav-chat");
+  await openRunsTab(app);
   await app.press("id:dispatch-new");
   await app.press("id:dispatch-space:beta");
   await app.waitFor("id:space:beta", { state: "gone", timeout: 150 });
@@ -1138,6 +1146,7 @@ test("a held Dispatch read can't replace a newer room choice in the same Space",
   const app = await launch(s, { storage: { ...rememberedRemote, "metro.lastSpace": "" }, manualClock: true });
   await submitSavedStartup(app);
   await app.waitFor("id:chat-empty", { timeout: 120 });
+  await openRunsTab(app);
   await app.press("id:dispatch-new");
   const old = s.b.answerLate(betaRooms, TOKENS.bob!, 650);
   await app.press("id:dispatch-space:beta");

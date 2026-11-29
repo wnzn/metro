@@ -35,3 +35,15 @@
   published until both have passed. Changes made only of Markdown under
   `packaging/` or `.github/` run no jobs. See
   [deploy.md](deploy.md#ci-and-publishing).
+- Desktop: an inspector floats over the Chat and Space conversations
+  (docked right, it doesn't narrow the conversation), replacing the Chat's
+  Agent runs panel. Tabs: Context (what fills the model's context, against
+  the compaction budget, with Compact now), Tools (the runner's MCP servers
+  and skills; the Space owner turns them on or off), Web (searches, pages
+  agents read and links in messages, opened on request in a private web
+  view or your browser), Files (the Space runner's workspace, read only),
+  Usage (tokens for this conversation, today and this month; Space totals
+  for the owner) and Runs. It starts minimized to a strip showing context
+  used, active runs, tokens today and whether the runner or web computer is
+  online; a checklist chooses the tabs and strip facts on each device.
+  `mod+shift+b` opens and minimizes it, Escape minimizes it.

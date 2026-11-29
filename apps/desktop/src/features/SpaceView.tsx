@@ -105,6 +105,8 @@ import type { MentionDirectory, MentionRecipient } from "./mentions/draft";
 import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, verifiedMembers } from "./mentions/roster";
 import { mentionSuggestion } from "./mentions/suggestions";
 import { ThreadPane } from "./replies/ThreadPane";
+import { Inspector, InspectorToggle } from "./inspector/Inspector";
+import { InspectorHost } from "../ui/inspector";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
 const ROOM_IDEAS: DraftIdea[] = [
@@ -181,8 +183,11 @@ export function SpaceView() {
       }>
         <Row grow>
           <Column grow>
-            <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
-              emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
+            {/* The inspector floats over the room's messages (it describes the conversation the composer writes to). */}
+            <InspectorHost testID="room-conversation" layer={<Inspector place="space" />}>
+              <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
+                emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
+            </InspectorHost>
             <If when={!replyPane()}><RoomComposer /></If>
           </Column>
           <If when={replyPane() && sidePanelFits()}>
@@ -264,6 +269,9 @@ export function RoomHeaderActions() {
           if (sid) openSpaceSettings(sid);
         }}
       />
+      <If when={activeRoom()}>
+        <InspectorToggle place="space" />
+      </If>
     </>
   );
 }

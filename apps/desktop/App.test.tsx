@@ -365,6 +365,7 @@ test("Chat: personal messages, runs, follow-up to an explicit Space and room, st
   await app.waitFor("text:(agent) re: what's running?");
   expect(f.posts().find((p) => p.path === "/v1/chat/messages")?.body).toMatchObject({ text: "what's running?", invoke_agent: true });
 
+  await app.press("id:inspector-toggle"); // the runs are in the inspector, which starts minimized
   await app.waitFor("id:run:run1");
   expect(app.shows("text:Acme › #lobby")).toBe(true);
   expect(app.shows("id:run:run1 >> text:Started by you")).toBe(true); // alice started it
@@ -391,6 +392,7 @@ test("Chat: New task asks for an explicit Space and room; closing the form keeps
   await signIn(app, "alice");
   await app.waitFor("id:chat-view");
   expect(app.shows("id:dispatch")).toBe(false); // folded until asked for
+  await app.press("id:inspector-toggle"); // the inspector (its Runs tab) starts minimized
   await app.press("id:dispatch-new");
   await app.waitFor("id:dispatch");
   await app.type("id:dispatch-text", "tidy the changelog");

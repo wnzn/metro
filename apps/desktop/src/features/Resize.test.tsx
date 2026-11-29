@@ -1,4 +1,4 @@
-// Resizable side panels: the navigation, the Chat's runs and the settings
+// Resizable side panels: the navigation, the Chat's inspector and the settings
 // sections. A drag on the inner edge's handle resizes within the panel's
 // range and is saved; a drag far below the navigation's narrowest width
 // snaps it to the icon rail, keeping its width for when it opens again; the
@@ -57,26 +57,26 @@ test("the navigation resizes by its edge within 200–400, is saved, and snaps t
 });
 
 test("a saved width comes back, clamped to the panel's range", async () => {
-  const app = await inChat(world(), { "metro.layout.navigation.width": "333", "metro.layout.runs.width": "9999" });
-  await app.waitFor("id:runs-aside");
-  // One step from each restored width shows where it was: 333, and 9999 clamped to 520.
+  const app = await inChat(world(), { "metro.layout.navigation.width": "333", "metro.layout.inspector": "expanded", "metro.layout.inspector.width": "9999" });
+  await app.waitFor("id:inspector");
+  // One step from each restored width shows where it was: 333, and 9999 clamped to 600.
   await app.press("id:resize-navigation");
   await app.keyboard.press("right");
   await savedIs(app, "navigation", 349);
-  await app.press("id:resize-runs");
-  await app.keyboard.press("right"); // the runs' edge is on their left: Right narrows them
-  await savedIs(app, "runs", 504);
+  await app.press("id:resize-inspector");
+  await app.keyboard.press("right"); // the inspector's edge is on its left: Right narrows it
+  await savedIs(app, "inspector", 584);
 });
 
-test("the runs panel resizes from its left edge: dragging left widens it", async () => {
-  const app = await inChat(world());
-  await app.waitFor("id:runs-aside");
-  await app.drag("id:resize-runs", { x: -80 });
-  await savedIs(app, "runs", 420);
-  // Its minimum holds; the runs panel never collapses by dragging.
-  await app.drag("id:resize-runs", { x: 400 });
-  await savedIs(app, "runs", 260);
-  expect(app.shows("id:runs-aside")).toBe(true);
+test("the inspector resizes from its left edge: dragging left widens it", async () => {
+  const app = await inChat(world(), { "metro.layout.inspector": "expanded" });
+  await app.waitFor("id:inspector");
+  await app.drag("id:resize-inspector", { x: -80 });
+  await savedIs(app, "inspector", 472);
+  // Its minimum holds; the inspector never collapses by dragging.
+  await app.drag("id:resize-inspector", { x: 400 });
+  await savedIs(app, "inspector", 320);
+  expect(app.shows("id:inspector")).toBe(true);
 });
 
 test("the handle is a keyboard stop: Left and Right move the edge by 16, Return restores the default", async () => {
