@@ -569,8 +569,8 @@ checked in native Linux GTK, in dark and light themes, at `95a3d2b`
 Only the full search sends your query to your embeddings connection (and
 a shortlist to System One), as described above. Quick results don't.
 
-The [screenshot](screenshots/semantic-search.png), retaken on 2026-11-24
-from `eea7221`, shows the current page: the query typed in the search box at
+The [screenshot](screenshots/semantic-search.png), retaken on 2026-11-30
+from the source (not released), shows the current page: the query typed in the search box at
 the top, the **Conversations** mode with its scope chips, and seven results
 from Personal Chat and Acme's rooms, with the query's words highlighted.
 Results carry no score label. The *Reranked by System One* badge is there

@@ -10,6 +10,7 @@ import { launched } from "../../../test/launched";
 import { parseCapabilities, parseContext, parsePersonalUsage } from "../../api/inspector";
 import { formatTokens, groupDigits } from "./format";
 import { DEFAULT_CONFIG, readConfig } from "./state";
+import { fitTabs } from "../../ui/inspector";
 import { linksIn, stagedDownload, sweepStagedDownloads, webItems, webViewMayShow } from "./web";
 import { reasonLabel } from "../../api/runnerReasons";
 
@@ -96,10 +97,59 @@ async function inAcme(app: App) {
 async function openTab(app: App, tab: string) {
   if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
   await app.waitFor("id:inspector");
-  await app.press(`id:inspector-tab:${tab}`);
+  // A tab the panel has no room for is in its ⋯ menu.
+  if (app.shows(`id:inspector-tab:${tab}`)) return app.press(`id:inspector-tab:${tab}`);
+  await app.press("id:inspector-tabs-more");
+  await app.press(`id:inspector-tabs-more:${tab}`);
+  await app.waitFor(`id:inspector-tab:${tab}`);
 }
 
 // ---------------------------------------------------------------- pure parts
+
+test("tabs that don't fit go to the ⋯ menu in order, and the chosen one always stays in the row", () => {
+  const order = ["context", "tools", "web", "files", "usage", "runs"] as const;
+  const w = { context: 66, tools: 50, web: 42, files: 44, usage: 52, runs: 46 };
+  // Room for all (300 + 10 gaps + 4 padding): nothing hidden.
+  expect(fitTabs(order, w, 314, "context")).toEqual({ shown: [...order], hidden: [] });
+  // Narrower: the first that fit beside the ⋯, the rest in order.
+  expect(fitTabs(order, w, 280, "context")).toEqual({ shown: ["context", "tools", "web", "files"], hidden: ["usage", "runs"] });
+  // The chosen tab takes the place of the last that fit, keeping its order.
+  expect(fitTabs(order, w, 280, "runs")).toEqual({ shown: ["context", "tools", "web", "runs"], hidden: ["files", "usage"] });
+  // Very narrow: the chosen tab alone.
+  expect(fitTabs(order, w, 60, "usage")).toEqual({ shown: ["usage"], hidden: ["context", "tools", "web", "files", "runs"] });
+  // Widths not measured yet: every tab shows.
+  expect(fitTabs(order, { context: 66 }, 120, "context").hidden).toEqual([]);
+  expect(fitTabs(order, w, null, "context").hidden).toEqual([]);
+});
+
+test("a narrow inspector keeps the tabs that fit, the chosen one always, and the rest in a keyboard menu", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f);
+  await inAcme(app);
+  if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
+  await app.waitFor("id:inspector-tab:context");
+  // The default panel has no room for all six: one row, the last in ⋯.
+  expect(app.shows("id:inspector-tabs-more")).toBe(true);
+  expect(app.shows("id:inspector-tab:runs")).toBe(false);
+  await app.press("id:inspector-tabs-more");
+  await app.waitFor("id:inspector-tabs-more:runs");
+  expect(app.shows("id:inspector-tabs-more:context")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:inspector-tabs-more:runs", { state: "gone" });
+  expect(app.shows("id:inspector")).toBe(true);
+  // From the keyboard: open the menu, move to Runs and choose it.
+  await app.press("id:inspector-tabs-more");
+  await app.waitFor("id:inspector-tabs-more:runs");
+  await app.keyboard.press("end");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:runs-list");
+  // Runs is now in the row, and what it replaced is in the menu.
+  expect(app.shows("id:inspector-tab:runs")).toBe(true);
+  expect(JSON.parse(app.storage()["metro.inspector"]!).spaceTab).toBe("runs");
+  await app.press("id:inspector-tab:context");
+  await app.waitFor("id:inspector-tab:runs", { state: "gone" });
+});
 
 test("a saved configuration keeps what it can read and defaults the rest", () => {
   expect(readConfig(null)).toEqual(DEFAULT_CONFIG);
@@ -233,6 +283,17 @@ test("it starts minimized: the strip shows context, runs, tokens today and the r
   await app.waitFor("id:inspector-strip");
   // The strip in a room never starts the runs list's polling.
   expect(log.slice(entered).some(r => r.path === "/v1/runs")).toBe(false);
+});
+
+test("on a phone-width window the strip uses shorter words and keeps the whole label for screen readers", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f, { width: 420 });
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:runs >> text:No runs");
+  await app.waitFor("id:inspector-fact:tokens >> text:12.3k tokens");
+  expect(app.shows("text:12.3k tokens today")).toBe(false);
+  expect(app.shows("label:/no active runs, 12.3k tokens today/")).toBe(true);
 });
 
 test("the checklist hides tabs and strip facts, keeps the last tab, and is saved on this device", async () => {

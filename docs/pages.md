@@ -29,6 +29,8 @@ the list's own symbols are stored as `metro:<name>`; a 0.6.5 desktop shows
 that text instead of the icon. Icons are still at most 16 printable
 characters through the API, and `null` clears one.
 
+![The Change room icon dialog with the pick list open: a search field, No icon, and the Work and Documents groups](screenshots/icon-picker.png)
+
 ## Deleting Pages and Spaces
 
 People who can manage an individual Page can restore it from

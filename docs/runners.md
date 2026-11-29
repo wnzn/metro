@@ -310,7 +310,10 @@ source, so it's contributor tooling
 
 [Settings → Runners](screenshots/settings-runners.png) lists the runners you
 can see. A Space's [Manage view](screenshots/settings-space-runner.png) shows
-which runner that Space uses, and its folder on the runner.
+which runner that Space uses, and its folder on the runner. (Both
+screenshots show the source, not released: there the Manage view is
+**Space settings → Runner**, and the screenshot shows a Space with a
+dedicated runner.)
 
 As the Space's owner, open the Space's **Manage** view and click **Attach**
 next to the registered runner, or call `PUT /v1/spaces/{sid}/runner` with
@@ -346,8 +349,9 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - `docker rm -f metro-registered-runner` stops the runner. The volume and its
   checkouts stay.
-- **Rotate token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`)
-  issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
+- **Rotate token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
+  in the source, not released, it's in the runner's ⋯ menu, beside
+  **Delete runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every
   Space. Detaching it from one Space affects only that Space. Either way,

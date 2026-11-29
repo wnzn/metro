@@ -19,7 +19,9 @@
   <a href="https://github.com/wnzn/metro/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/wnzn/metro/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 </p>
 
-![A Space room with Metro's activity expanded: the configured model answered, the workspace.list call and its JSON result, then Metro's reply naming the files](docs/screenshots/agent-activity-expanded.png)
+![A Space room in the dark theme with Metro's activity expanded: the asker's default chat model answered, the List workspace call and its JSON result, then Metro's reply naming the files](docs/screenshots/agent-activity-expanded.png)
+
+<sub>Screenshots show the source after 0.6.5 (in the source, not released).</sub>
 
 Metro is a chat app for you or your team, with an agent built in. You run the
 server yourself, or let the desktop app run one just for you. Each person
@@ -69,15 +71,20 @@ In the source, not released ([details](docs/next-source.md)):
 
 | | |
 | --- | --- |
-| ![Acme #lobby with Runner attached: Bob @-mentions Alice (👍), Alice's @agent message gets 👀, and the Demo workspace.list with Runner activity collapsed](docs/screenshots/room-runner.png) | ![Personal Chat with the Runs · 1 active toggle and the Agent runs panel: one running run in Acme › #workspace-audit with Stop, and three completed runs, each with Open and Follow up](docs/screenshots/chat-runs.png) |
+| ![Acme #lobby in the dark theme: Bob Tan mentions Alice Moreno, Alice asks @agent what is in the workspace, Metro's answer, and the minimized inspector strip with context used, active runs, tokens today and Runner online](docs/screenshots/room-runner.png) | ![Personal Chat with the inspector open on Runs: two completed runs in Acme › #lobby, each with Open and Follow up, and New task](docs/screenshots/chat-runs.png) |
 | People and the agent in a room | Personal Chat and agent runs |
-| ![Settings, Model providers: defaults for Chat, System One and Embeddings, and a keyless self-hosted connection opened under Manage, with sharing and its model list](docs/screenshots/settings-providers.png) | ![Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time task that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
-| Model providers | Scheduled prompts |
+| ![The inspector's Context tab over #lobby: 9% of the input budget, a bar of what fills it (Metro's rules, base prompt, agent, Space and room, tools, messages, this turn) and 2 skills · 1 MCP server in use](docs/screenshots/inspector-context.png) | ![The inspector's Tools tab: the dedicated Space runner online, the MCP server notes and the skills release-notes and rust-review, each with an on/off switch](docs/screenshots/inspector-tools.png) |
+| Inspector: context | Inspector: the runner's MCP servers and skills |
+| ![The web app at 390 points wide, three phone screens: #lobby with the strip, the navigation drawer, and the inspector as a sheet](docs/screenshots/web-app-phone.png) | ![/admin in the dark theme: the Agent prompts card, with Space rooms and threads using Metro's default and its default text shown](docs/screenshots/admin-prompts.png) |
+| The web app on a phone | Agent prompts in /admin |
+| ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time task that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
+| Model connections | Scheduled prompts |
 | ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by System One, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & media search in similarity order, with no System One connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
 | Semantic search | Documents & media search |
 
 Agent replies and model lists in these screenshots come from a local
-scripted model; System One and embeddings use local fixtures.
+scripted model; System One and embeddings use local fixtures. The scripts
+that take them are in [apps/desktop/dev/screenshots](apps/desktop/dev/screenshots).
 
 ## Get started
 

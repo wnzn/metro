@@ -3,6 +3,41 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: screenshots of the 0.7.0 source (2026-11-30, finish lane, local)
+
+`lane/070-finish` (in the source, not released; version 0.7.0 in the
+manifests, not published). Every file in `docs/screenshots/` (39) was
+retaken from this source with the scripts in `apps/desktop/dev/screenshots/`,
+which are in git; `local-workspace-relaunch.png`, the 0.2.0 candidate's QA
+shot, was removed and `local-workspace.png` added. Desktop shots ran
+natively on NSH 0.6.1's Linux (GTK 4) host under Xvfb in
+`metro-desktop-shots:trixie` (`:trixie-media` for the library), against
+debug `metro-server` and `metro-runner` 0.7.0 on loopback. Every model was
+a local double (`scripted_model.py`, and the loopback fixtures for System
+One, embeddings and media embeddings); no real vendor was called.
+
+| Script | Files | Result |
+| --- | --- | --- |
+| `capture.sh` (dark and light) | `connection`, `connection-error`, `room-runner`, `inspector-context`, `inspector-more-tabs`, `inspector-strip`, `inspector-tools`, `inspector-files`, `inspector-usage`, `inspector-runs`, `thread`, `agent-thinking`, `agent-activity-expanded`, `chat-runs`, `space-members`, `settings-space-runner`, `icon-picker`, `settings-runners`, `settings-providers`, `settings-profile`, `settings-appearance`, `settings-device-onboarding` | pass; the Space runner loaded its MCP server and two skills |
+| `capture-fixtures.sh` | `runner-mcp-skills`, `local-workspace` | pass; against the test fake server and a fake launcher bridge, not a live runner or local server |
+| `capture-web.sh` | `web-app`, `web-app-phone`, `admin-prompts` | pass; no console error in the browser |
+| `capture-routing.sh` | `model-routing`, `model-routing-dataflow`, `model-sharing`, `route-attribution` | pass; the routed turn went through the System One fixture to Bob's shared endpoint |
+| `capture-library.sh` | the six `library-*` files | pass; Bob's removal closed his viewer |
+| `capture-discovery.sh` | `semantic-search`, `scheduled-tasks` | pass; System One was called, and the one-time task dispatched |
+
+Each script's own check found none of its tokens or keys in the output or
+the staged app, and every shot was reviewed by eye: no token on screen
+(the device token is masked; sign-in shots aren't used). They were written
+with ImageMagick at PNG compression level 9, lossless.
+
+Script changes: the scripts pass the launcher's proxy route to the app
+(without it, the redesigned connect flow asks the plain-HTTP question for
+loopback); the library script keeps the manifest's own capabilities; the
+routing and main captures run one short scenario each (NSH ends a steps
+run at 30 s); the main capture replaces the 0.6 scenarios; and
+`capture-profile.sh` with its templates was removed, superseded by
+`capture.sh`.
+
 ## Source only: faster CI and release (2026-11-29, CI lane, local)
 
 `lane/070-ci` at `cadbcd9` (in the source, not released;
@@ -2816,8 +2851,9 @@ with Docker `--network none`.
 5. After quitting, every listener and child process had ended.
 6. On reopening, the same local room, the message, and the saved profile
    and avatar were all still there
-   ([screenshot](screenshots/local-workspace-relaunch.png),
-   [profile](screenshots/settings-profile.png)). Both screenshots were
+   (screenshots `local-workspace-relaunch.png` and `settings-profile.png`
+   in `docs/screenshots/` at `89eedf7`; the first was removed and the
+   second retaken in the 0.7.0 screenshot refresh). Both screenshots were
    checked for sanitization.
 
 | Item | Result |

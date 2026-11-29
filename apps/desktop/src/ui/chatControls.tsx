@@ -164,13 +164,13 @@ export function MessageToolbar(props: Testable & { open?: boolean; children?: JS
   const touchOpen = signal(false);
   const shown = () => props.open || touchOpen();
   return (
-    // On a touch screen the ⋯ takes its own column at the message's end (it never covers the text); the actions open over the message beside it.
+    // On a touch screen the ⋯ takes its own column at the message's end (it never covers the text); the actions drop down from it, below the author line.
     <View class={cx("flex-row items-center gap-[2px]", touch ? "relative self-start shrink-0" : "absolute top-[2px] right-(--space-2)")}>
       <View
         class={cx(
           "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 motion-safe:transition-opacity",
           shown() ? "opacity-100" : touch && "hidden",
-          touch && "absolute top-0 right-[46px] z-10",
+          touch && "absolute top-[46px] right-0 z-10",
         )}
       >
         <Toolbar

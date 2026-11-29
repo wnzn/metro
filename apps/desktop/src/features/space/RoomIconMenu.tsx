@@ -1,6 +1,6 @@
 import { cleanup, signal } from "nsh";
 import { describe, saveRoomIcon, sessionGuard } from "../../store";
-import { Action, ActionBar, Column, IconPicker, Modal, MoreMenu, ProblemNote } from "../../ui";
+import { Action, ActionBar, Column, IconPicker, Label, Modal, MoreMenu, ProblemNote } from "../../ui";
 
 export function RoomIconMenu(props: { spaceId: string; roomId: string; icon?: string | null; thread?: boolean }) {
   const edit = signal<{ sid: string; rid: string; before: string | null } | null>(null);
@@ -41,6 +41,7 @@ export function RoomIconMenu(props: { spaceId: string; roomId: string; icon?: st
       items={[{ id: `edit-${kind()}-icon`, label: "Change icon…", onPress: begin }]} />
     <Modal testID={`${kind()}-icon-dialog`} title={`Change ${kind()} icon`} size="compact" open={current()} onClose={close}>
       <Column pad={4} gap={3}>
+        <Label heading variant="title">{`Change ${kind()} icon`}</Label>
         <IconPicker testID={`${kind()}-icon`} accessibilityLabel={`${kind()} icon`} value={draft()} onChange={draft.set} disabled={busy()} />
         <If when={error()}><ProblemNote text={error()} /></If>
         <ActionBar>

@@ -225,7 +225,8 @@ the app's own local workspace and only when the installer asked for it.
 - **Turn it off** by deleting it: the **Delete…** control under this
   computer's runner removes the registration from the server and turns it
   off here. The Space folders on this computer stay. **Set up** creates a
-  new one.
+  new one. (In the source, not released: **Delete runner…** is in the ⋯
+  menu on its row under **Your runners**.)
 
 **Settings → Runners → This computer's runner** (`57409bb`) shows its name,
 its state and its tools. It's hidden without the launcher (for

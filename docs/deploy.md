@@ -147,6 +147,11 @@ redirecting `/` to `/admin`.
   font) are served at `/licenses/NOTICES.txt`, linked from Settings →
   About, and are also in the image at `/usr/share/metro/licenses`.
 
+| | |
+| --- | --- |
+| ![The web app at 1440 points in the light theme: #lobby with the inspector open on Context](screenshots/web-app.png) | ![The web app at 390 points, three phone screens: #lobby with the strip, the navigation drawer, and the inspector as a sheet](screenshots/web-app-phone.png) |
+| In a desktop browser | On a phone (390 points) |
+
 ### 4. Create people's accounts
 
 In the panel, **Add a user** creates a local account. Metro gives it a

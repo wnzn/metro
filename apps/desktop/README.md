@@ -85,12 +85,14 @@ from a read-only install, with Docker `--network none`
   which showed its time. After quitting, the app's listeners and child
   processes had all ended. On reopening, the same room, the message and the
   saved profile and avatar were all still there
-  ([screenshot](../../docs/screenshots/local-workspace-relaunch.png)).
+  (that QA screenshot isn't kept; [this one](../../docs/screenshots/local-workspace.png)
+  shows the local workspace in the current source, against the app's test
+  fixtures, with **On this device** in the account row).
 - **Settings** opens as a window over the app, with **Profile**,
   **Runners**, **Model providers**, **Model routing** and **Appearance**.
 - **Profile:** the display name and a picture chosen through the native
   Linux file picker were saved, and the avatar showed next to the message
-  ([screenshot](../../docs/screenshots/settings-profile.png)). Your
+  ([screenshot of the current source](../../docs/screenshots/settings-profile.png)). Your
   **User ID** is shown here, not in the sidebar.
 - **Sidebar footer:** shows where you're connected and your id. It says
   *On this device* only when the session is positively identified as this
@@ -182,7 +184,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   It's one personal runner per server and account, listed in **Settings →
   Runners**. Its credential is kept in one private file on this computer.
 - Deleting it with **Delete…** under this computer's runner also turns it
-  off here; its Space folders stay, and **Set up** creates a new one.
+  off here; its Space folders stay, and **Set up** creates a new one. (In
+  the source, not released: **Delete runner…** is in the ⋯ menu on its row
+  under **Your runners**.)
 - Metro **never attaches it** to a Space. Attach it yourself under
   **Manage**, as with any runner.
 - It's identified by its runner ID only, never by its display name.
@@ -591,6 +595,10 @@ that conversation has loaded.
   - **Runs:** this conversation's runs and others in the Space; in the
     Chat, your runs across Spaces with Open, Follow up, Stop and Retry,
     and **New task**, which works as described above.
+- **More tabs.** When the panel is too narrow for every tab, the ones that
+  fit stay in the row, in the checklist's order, and the rest are under
+  **⋯ More tabs** at the row's end. The open tab always stays in the row.
+  The menu works with the keyboard like any other.
 - **Checklist.** A checklist chooses which tabs and strip facts this device
   shows. The last tab a place shows can't be hidden.
 - **Escape** closes one thing at a time: the checklist, then an open thread
@@ -604,6 +612,22 @@ that conversation has loaded.
   while Metro isn't the focused app.
 - If the Chat's Agent runs panel was open in 0.6, the inspector opens once
   on **Runs** in the Chat.
+- On a phone-width window the strip uses shorter words ("No runs",
+  "12k tokens"); its spoken label keeps the whole wording.
+
+| | |
+| --- | --- |
+| ![The minimized inspector over #lobby in the light theme: one strip with context used, active runs, tokens today and Runner online](../../docs/screenshots/inspector-strip.png) | ![The Context tab: the share of the input budget used, a bar of its parts with the auto-compact marker, the parts listed with their token counts, 2 skills · 1 MCP server in use, and Compaction](../../docs/screenshots/inspector-context.png) |
+| Minimized: the strip | Context |
+| ![The Tools tab: the dedicated Space runner online, the MCP server notes (not started yet) and the skills release-notes and rust-review, each with an on/off switch](../../docs/screenshots/inspector-tools.png) | ![The Files tab: the Space runner's workspace with docs/, src/, Cargo.toml and README.md, read only](../../docs/screenshots/inspector-files.png) |
+| Tools | Files |
+| ![The Usage tab in the light theme: one table of tokens, input, output and model calls for this conversation, today, this month and the Space, then the latest runs here and the Space's totals by member](../../docs/screenshots/inspector-usage.png) | ![The Runs tab in the light theme: two completed runs in this conversation, each with Open; Runs sits in the tab row and Usage moved under ⋯](../../docs/screenshots/inspector-runs.png) |
+| Usage | Runs |
+| ![The ⋯ More tabs menu open under the tab row, holding Runs](../../docs/screenshots/inspector-more-tabs.png) | ![Personal Chat with the inspector open on Runs: two completed runs in Acme › #lobby, each with Open and Follow up, and New task](../../docs/screenshots/chat-runs.png) |
+| More tabs | Runs in the Chat |
+
+These were taken from the source with a local scripted model, the real
+server and a real dedicated runner on loopback.
 
 ## Runtime requirements
 

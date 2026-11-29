@@ -16,7 +16,7 @@
 // device again only as the app comes back into use. Nothing refreshes while
 // the app isn't in use.
 
-import { cleanup, effect, keymap, signal, untracked } from "nsh";
+import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
 import { activeChatThread, activeEvents, isActiveRun, replyPane, rooms, watchRuns } from "../../store";
@@ -219,6 +219,8 @@ export function Inspector(props: { place: InspectorPlace }) {
 
   const stripFacts = () => {
     const f = facts();
+    // A phone-width window keeps the strip on one line with shorter words; the spoken label stays whole.
+    const narrow = windowSize().width < 600;
     const out: { key: string; text: string; dot?: Tone; attention?: boolean; label: string }[] = [];
     if (f.context) {
       const c = context.value()?.data;
@@ -227,11 +229,11 @@ export function Inspector(props: { place: InspectorPlace }) {
     }
     if (f.runs) {
       const n = activeRuns();
-      out.push({ key: "runs", text: n ? `${n} running` : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
+      out.push({ key: "runs", text: n ? `${n} running` : narrow ? "No runs" : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
     }
     if (f.tokens) {
       const today = usage.value()?.data?.today;
-      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens today` : "Tokens today –", label: today ? `${tokensText(today)} tokens today` : "tokens today not known" });
+      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens${narrow ? "" : " today"}` : narrow ? "Tokens –" : "Tokens today –", label: today ? `${tokensText(today)} tokens today` : "tokens today not known" });
     }
     if (f.presence) {
       if (room()) {

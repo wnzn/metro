@@ -400,8 +400,9 @@ completion note.
   can read and post as you after its notice gate, and you can
   [forward](messages.md#forward) a message yourself.
 - The manual cross-Space controls in Chat are separate. **Agent runs**
-  lists only Space runs, including threads; you can open, follow up on or
-  stop runs where permitted (see [Runs](#runs)).
+  (in the source, not released: the inspector's **Runs** tab) lists only
+  Space runs, including threads; you can open, follow up on or stop runs
+  where permitted (see [Runs](#runs)).
   [New task and Follow up](released-0.5.0.md#recipient-safe-dispatch-and-exact-destination-follow-up)
   send once to the generic agent in a verified room or thread. To send
   later or repeatedly, use **Scheduled tasks › New task**
