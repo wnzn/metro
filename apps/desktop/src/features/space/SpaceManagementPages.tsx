@@ -64,14 +64,17 @@ export function MembersPage() {
                           items={[{ id: `remove-member:${uid()}`, label: "Remove…", destructive: true,
                             onPress: () => removing.set(target()) }]} />
                       </If>}
-                      panel={<If when={removable()}>
-                        <ConfirmInline testID={`remove-member:${uid()}`} confirmLabel={`Remove ${display()}`}
-                          message={`${display()} loses access to this Space and runs they started here stop.`}
-                          open={removing() === target()} onOpenChange={(open) => removing.set(open ? target() : null)}
-                          returnFocus={() => menuNode} scopeKey={target()} disabled={!!memberBusy()}
-                          onConfirm={() => { removing.set(null); void changeMember("remove", uid()); }} />
-                      </If>}
-                    />
+                    >
+                      <If when={removable()}>
+                        <Column padX={4}>
+                          <ConfirmInline testID={`remove-member:${uid()}`} confirmLabel={`Remove ${display()}`}
+                            message={`${display()} loses access to this Space and runs they started here stop.`}
+                            open={removing() === target()} onOpenChange={(open) => removing.set(open ? target() : null)}
+                            returnFocus={() => menuNode} scopeKey={target()} disabled={!!memberBusy()}
+                            onConfirm={() => { removing.set(null); void changeMember("remove", uid()); }} />
+                        </Column>
+                      </If>
+                    </ConnectionItem>
                   );
                 }}
               </Each>
