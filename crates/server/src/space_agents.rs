@@ -74,12 +74,17 @@ pub fn all_tools() -> Vec<String> {
         .collect()
 }
 
-/// Pages and web tools are opt-in, even for the Space's built-in agent.
+/// What a new agent gets. Pages tools are opt-in, even for the Space's
+/// built-in agent; web tools are on (0.7.0) and owners can turn them off.
 pub(crate) fn default_tools() -> Vec<String> {
     RunnerTool::DEFAULT
         .iter()
         .map(|t| t.runner_name().to_owned())
         .chain([THREADS_TOOL.to_owned()])
+        .chain([
+            crate::web_tools::WEB_SEARCH.to_owned(),
+            crate::web_tools::WEB_FETCH.to_owned(),
+        ])
         .collect()
 }
 
@@ -195,42 +200,75 @@ pub(crate) fn migrate_runner_tools(conn: &Connection) -> anyhow::Result<()> {
         [],
     )? == 1
     {
-        // A non-text cell reads as None instead of failing startup.
-        let agents: Vec<(i64, Option<String>)> = {
-            let mut stmt = tx.prepare("SELECT rowid, tools FROM space_agents")?;
-            stmt.query_map([], |row| {
-                Ok((row.get(0)?, row.get::<_, Option<String>>(1).ok().flatten()))
-            })?
-            .collect::<rusqlite::Result<_>>()?
-        };
         let added = [RunnerTool::Write, RunnerTool::Shell].map(RunnerTool::runner_name);
-        let catalogue = all_tools();
-        let mut update = tx.prepare("UPDATE space_agents SET tools = ?1 WHERE rowid = ?2")?;
-        for (rowid, raw) in agents {
-            // Like normal reads, never grant tools from an invalid allowlist.
-            let Some(tools) = raw.and_then(|r| serde_json::from_str::<Vec<String>>(&r).ok()) else {
-                continue;
-            };
-            let has = |tool: &str| tools.iter().any(|t| t == tool);
-            if !OLD_DEFAULTS.iter().all(|tool| has(tool)) || added.iter().all(|tool| has(tool)) {
-                continue;
-            }
-            // Known entries in catalogue order (as the API saves them), then
-            // anything unrecognised as it was; duplicates collapse.
-            let mut next: Vec<String> = catalogue
+        add_to_saved_lists(&tx, &added, |tools| {
+            OLD_DEFAULTS
                 .iter()
-                .filter(|t| has(t) || added.contains(&t.as_str()))
-                .cloned()
-                .collect();
-            for t in &tools {
-                if !next.contains(t) {
-                    next.push(t.clone());
-                }
-            }
-            update.execute(params![serde_json::to_string(&next)?, rowid])?;
-        }
+                .all(|tool| tools.iter().any(|t| t == tool))
+        })?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.0): web tools are on by default, so every saved
+/// allowlist gains `web_search` and `web_fetch`, in catalogue order like
+/// every saved list, keeping its other entries. Unreadable allowlists stay
+/// as saved. Owners can turn them off again; this never runs twice.
+pub(crate) fn migrate_web_tools(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_web_tools_v070', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let added = [crate::web_tools::WEB_SEARCH, crate::web_tools::WEB_FETCH];
+        add_to_saved_lists(&tx, &added, |_| true)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Adds `added` to every readable saved allowlist that `wants`, keeping
+/// known entries in catalogue order (as the API saves them), then anything
+/// unrecognised as it was; duplicates collapse. A non-text or invalid cell
+/// is left untouched: like normal reads, never grant tools from it.
+fn add_to_saved_lists(
+    tx: &Transaction<'_>,
+    added: &[&str],
+    wants: impl Fn(&[String]) -> bool,
+) -> anyhow::Result<()> {
+    // A non-text cell reads as None instead of failing startup.
+    let agents: Vec<(i64, Option<String>)> = {
+        let mut stmt = tx.prepare("SELECT rowid, tools FROM space_agents")?;
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get::<_, Option<String>>(1).ok().flatten()))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    let catalogue = all_tools();
+    let mut update = tx.prepare("UPDATE space_agents SET tools = ?1 WHERE rowid = ?2")?;
+    for (rowid, raw) in agents {
+        let Some(tools) = raw.and_then(|r| serde_json::from_str::<Vec<String>>(&r).ok()) else {
+            continue;
+        };
+        let has = |tool: &str| tools.iter().any(|t| t == tool);
+        if !wants(&tools) || added.iter().all(|tool| has(tool)) {
+            continue;
+        }
+        let mut next: Vec<String> = catalogue
+            .iter()
+            .filter(|t| has(t) || added.contains(&t.as_str()))
+            .cloned()
+            .collect();
+        for t in &tools {
+            if !next.contains(t) {
+                next.push(t.clone());
+            }
+        }
+        update.execute(params![serde_json::to_string(&next)?, rowid])?;
+    }
     Ok(())
 }
 

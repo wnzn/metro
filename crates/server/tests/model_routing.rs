@@ -1722,7 +1722,11 @@ async fn space_agents_are_owner_managed_and_member_readable() {
     assert_eq!(agents[0]["name"], "Metro");
     assert_eq!(agents[0]["handle"], "agent");
     assert_eq!(agents[0]["is_default"], true);
-    assert_eq!(agents[0]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        agents[0]["tools"].as_array().unwrap().len(),
+        10,
+        "runner, threads and web tools"
+    );
     // Outsiders: 404; members: 403.
     let (s, _) = h.req(reqwest::Method::GET, "carol", &path, None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -1933,7 +1937,7 @@ async fn agent_mentions_start_one_run_each_with_their_identity_and_tools() {
         .find(|b| b.to_string().contains("Always answer in haiku"))
         .unwrap();
     let text = coder_call["messages"].to_string();
-    let base = text.find("You are the Metro agent").unwrap();
+    let base = text.find("You are a Metro agent").unwrap();
     let extra = text.find("Always answer in haiku").unwrap();
     assert!(base < extra);
     assert!(text.contains(r#"agent \"Coder\" (@coder)"#), "{text}");

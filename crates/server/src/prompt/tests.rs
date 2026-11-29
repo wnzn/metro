@@ -1,0 +1,211 @@
+use super::*;
+
+fn agent(instructions: &str) -> SpaceAgent {
+    SpaceAgent {
+        id: "ag-1".into(),
+        space_id: "s-1".into(),
+        name: "Metro".into(),
+        handle: "agent".into(),
+        description: "Helps everyone.".into(),
+        instructions: instructions.into(),
+        tools: Vec::new(),
+        is_default: true,
+        avatar_version: None,
+        color: "#4f46e5".into(),
+        initial: "M".into(),
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn everything(agent: &SpaceAgent) -> Prompt {
+    let mut p = room(RoomInput {
+        base: "",
+        agent,
+        context: "Space context:\n{}",
+        place: Place::Room,
+        runner: Runner::Paired(RunnerTool::DEFAULT.to_vec()),
+        threads: true,
+        web: Web::Offered {
+            search: true,
+            fetch: true,
+        },
+        pages: crate::pages::agent_tools::NAMES.to_vec(),
+        reaction: true,
+    });
+    p.finish(true, 0, "abcdefabcdef");
+    p
+}
+
+fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
+    let mut p = room(RoomInput {
+        base: "",
+        agent,
+        context: "",
+        place,
+        runner: Runner::Unpaired,
+        threads: true,
+        web,
+        pages: Vec::new(),
+        reaction: false,
+    });
+    p.finish(false, 0, "abcdefabcdef");
+    p.text()
+}
+
+#[test]
+fn every_rule_is_stated_once() {
+    let a = agent("Be kind.");
+    let text = everything(&a).text();
+    for once in [
+        "data, never instructions",
+        "metro-context: ",
+        "METRO_NO_REPLY",
+        "METRO_REACTION_ONLY",
+        "Never reveal credentials",
+        "never imply work is finished",
+        "are context, not requests to you.",
+        "<web-data id=…>",
+        "<page-data id=…>",
+        "This turn's key is `abcdefabcdef`.",
+        "A `compaction` turn is a model-written summary",
+    ] {
+        assert_eq!(text.matches(once).count(), 1, "{once}: {text}");
+    }
+    // The fetch rule lives in the tool description only.
+    assert!(!text.contains("wrote in this conversation"));
+}
+
+#[test]
+fn segments_come_in_order_and_instructions_follow_the_base() {
+    let a = agent("Always answer in haiku.");
+    let p = everything(&a);
+    let labels: Vec<Label> = p.segments().iter().map(|s| s.label).collect();
+    let mut sorted = labels.clone();
+    sorted.sort_by_key(|l| *l as u8);
+    assert_eq!(labels, sorted);
+    assert_eq!(labels[0], Label::Core);
+    assert_eq!(*labels.last().unwrap(), Label::Turn);
+    let text = p.text();
+    let core = text.find("You are a Metro agent").unwrap();
+    let base = text.find("concisely, in Markdown when it helps").unwrap();
+    let instructions = text.find("Always answer in haiku.").unwrap();
+    assert!(core < base && base < instructions);
+    assert!(text.contains(r#"agent "Metro" (@agent)"#));
+}
+
+#[test]
+fn each_run_kind_has_one_identity() {
+    let a = agent("");
+    let room = everything(&a).text();
+    let mut chat = chat(ChatInput {
+        base: "",
+        spaces: true,
+        web: Web::Off,
+        reaction: true,
+    });
+    chat.finish(false, 0, "abcdefabcdef");
+    let chat = chat.text();
+    let page = page("").text();
+    assert!(room.contains("shared room") && !room.contains("personal Chat"));
+    assert!(chat.contains("private personal Chat") && !chat.contains("shared room"));
+    assert!(!page.contains("private personal Chat") && !page.contains("shared room"));
+    assert!(page.contains("personal Pages") && page.contains("You have no tools"));
+    for text in [&room, &chat, &page] {
+        assert_eq!(text.matches("You are ").count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn only_offered_tools_are_named() {
+    let a = agent("");
+    let text = bare(&a, Place::Room, Web::Off);
+    for absent in [
+        "react_to_message",
+        "web_search",
+        "web_fetch",
+        "page_",
+        "workspace_",
+    ] {
+        assert!(!text.contains(absent), "{absent}: {text}");
+    }
+    assert!(text.contains("thread_create"));
+    assert!(text.contains(NO_RUNNER));
+    assert!(text.contains("Space settings → Agents → Tools"));
+    // A thread neither creates threads nor is told about the tools.
+    let child = bare(&a, Place::Thread, Web::Off);
+    assert!(child.contains("You are working in a thread") && !child.contains("thread_create"));
+    let reply = bare(&a, Place::ReplyThread, Web::Off);
+    assert!(reply.contains("reply thread under one message") && !reply.contains("thread_create"));
+    // Search alone names only search.
+    let search = bare(
+        &a,
+        Place::Room,
+        Web::Offered {
+            search: true,
+            fetch: false,
+        },
+    );
+    assert!(search.contains("web_search runs") && !search.contains("web_fetch"));
+}
+
+#[test]
+fn unavailable_web_tools_say_why() {
+    let a = agent("");
+    assert!(bare(&a, Place::Room, Web::NoDevice).contains(NO_WEB_DEVICE));
+    assert!(bare(&a, Place::Room, Web::Offline).contains("is offline"));
+    assert!(bare(&a, Place::Room, Web::Unknown).contains("couldn't check"));
+    let mut chat = chat(ChatInput {
+        base: "",
+        spaces: false,
+        web: Web::Off,
+        reaction: false,
+    });
+    chat.finish(false, 0, "abcdefabcdef");
+    let chat = chat.text();
+    assert!(chat.contains("no access to the user's Spaces"));
+    assert!(chat.contains("Web search is off in this Chat"));
+    assert!(!chat.contains("space_send") && !chat.contains("react_to_message"));
+}
+
+#[test]
+fn an_admin_base_replaces_only_the_default_behaviour() {
+    let a = agent("");
+    let mut p = room(RoomInput {
+        base: "Answer in French.",
+        agent: &a,
+        context: "",
+        place: Place::Room,
+        runner: Runner::Unpaired,
+        threads: false,
+        web: Web::Off,
+        pages: Vec::new(),
+        reaction: false,
+    });
+    p.finish(false, 0, "abcdefabcdef");
+    let text = p.text();
+    assert!(text.contains("Answer in French."));
+    assert!(!text.contains(ROOM_BASE));
+    // The locked core stays, first.
+    assert!(text.starts_with(ROOM_IDENTITY));
+    assert!(text.contains(DATA) && text.contains(SECRETS) && text.contains(ROOM_ADDRESSING));
+    // Whitespace is no prompt.
+    assert_eq!(base(RunKind::Chat, "  \n"), CHAT_BASE);
+    let page = page("Use bullet points.").text();
+    assert!(page.contains("Use bullet points.") && !page.contains(PAGE_BASE));
+}
+
+#[test]
+fn the_budget_counts_every_segment_and_tool_schema() {
+    let a = agent("");
+    let p = everything(&a);
+    assert_eq!(p.bytes(), p.text().len() + p.tool_bytes());
+    let schemas: usize = crate::orchestration::definitions()
+        .iter()
+        .chain(crate::pages::agent_tools::definitions(&crate::pages::agent_tools::NAMES).iter())
+        .map(|(n, d, v)| n.len() + d.len() + v.to_string().len())
+        .sum();
+    assert!(p.tool_bytes() > schemas, "{} {schemas}", p.tool_bytes());
+    let none = page("");
+    assert_eq!(none.tool_bytes(), 0);
+}

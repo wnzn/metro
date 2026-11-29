@@ -668,6 +668,22 @@ name. Duplicates are ignored. Org admins create and manage organization
 runners ([runners.md](runners.md)). Being an admin gives no access to
 anyone's Spaces or connections. `GET /v1/me` returns `is_org_admin`.
 
+## Agent prompts (org admins)
+
+*In the source, not released.* An org admin can replace Metro's behaviour
+text for each kind of run in the **Agent prompts** card at `/admin`: Space
+rooms and threads, personal Chat, and Page conversations. **Show default**
+shows Metro's own text; **Reset to default** removes the custom text. Each
+prompt is at most 16,384 characters, and runs that start after a save use
+it. Metro's safety rules (who spoke, untrusted data, credentials) always
+come first and can't be edited, and each Space agent's instructions still
+follow the prompt.
+
+The panel uses `GET` and `PATCH /v1/admin/settings`: `prompts` holds the
+custom texts (`room`, `chat`, `page`; empty means the default),
+`prompt_defaults` Metro's texts. `PATCH {"prompts": {"room": "..."}}`
+sets one; `null` or empty text resets it.
+
 ## Appearance
 
 **Settings → Appearance → Color scheme** offers **Dark** (the default),

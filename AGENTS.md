@@ -62,8 +62,8 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   picture and a tool allowlist. Exactly one is the **default**. The handle
   `agent` is reserved: only each Space's original agent may keep it, and
   `@agent` always means the generic agent, that is, the default agent or
-  the classifier's pick. Instructions are appended after Metro's
-  built-in preamble and can never replace it. The allowlist is a subset of
+  the classifier's pick. Instructions are appended after Metro's locked
+  core and base prompt and can never replace them. The allowlist is a subset of
   the tools the run would get anyway; it never adds one. Only the owner
   manages agents, and every member can read everything about them,
   instructions included. Each run records its agent; threads keep the agent
@@ -71,6 +71,15 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   default agent.
 - A server has one organization. Org admins are the stable user ids in
   `METRO_ORG_ADMINS`, a JSON array. There's no other admin role.
+- **System prompt.** Every run's prompt is one builder's labelled
+  segments: a locked core (identity for the run kind, who spoke, the
+  untrusted-data rule, no credentials, honesty), the base prompt, agent
+  identity and instructions, Space context, guidance for offered tools
+  only, then the turn's clock and key. Each rule is stated once. Org
+  admins may replace the base prompt per run kind (room, chat, page; at
+  most 16,384 characters, empty means Metro's default) through
+  `/v1/admin/settings` and `/admin`; runs read it at start. The core is
+  never editable.
 - The **directory** lets signed-in people find others who have signed in
   to this server, by display name or exact stable id. It exposes id, display
   name and avatar; bios are for the person and their Space or DM peers.
@@ -148,8 +157,10 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   holds all five pre-0.6.3 defaults (`workspace.list`, `.read`,
   `.check`, `.mcp_list`, `.mcp`), keeping every existing entry and
   storing the list in catalogue order as the API does. A list missing
-  any of the five, or unreadable, is left untouched. Shell stays gated
-  by the policy below.
+  any of the five, or unreadable, is left untouched. Since 0.7.0 (source)
+  `web_search` and `web_fetch` are in `default_tools` too, and a one-time
+  migration adds both to every readable saved list the same way. Shell
+  stays gated by the policy below.
 - **Shell policy**: `shell_mode` `off` / `approve` (default) / `classify`
   / `allow`, `approver` `owner` (default) / `members`. A registered
   runner has one default plus per-Space overrides (null inherits), read
@@ -433,9 +444,10 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
 - **Web search and fetch** run on the initiator's most recently seen
   online web device on that server, never on the server itself, a runner
   or a borrowed connection's device. The computer's
-  switch is on by default with a notice. A Space owner enables each tool
-  in its agent allowlist; personal Chat has a separate per-account opt-in
-  for both, off by default. Provider choices and keys stay on the
+  switch is on by default with a notice. In a Space each tool is in the
+  agent allowlist by default and the owner can turn it off (the run is
+  then told so); personal Chat has a separate per-account opt-in for
+  both, off by default. Provider choices and keys stay on the
   computer; keys go only to their provider, never to Metro. The server
   relays job arguments and bounded results. A contacted provider sees
   applicable network and auth data and may receive the query or URLs;
@@ -445,8 +457,9 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   and focus, plus bounded summaries and attempt outcomes. Snippets and
   page text are relayed as current-run tool output, not stored or
   replayed as tool history; replies may quote them. Metro doesn't
-  control vendor or model retention. If no paired device is online at
-  call time, report the tool failure. A scheduled prompt may answer
+  control vendor or model retention. If the initiator's devices are all
+  offline at run start, offer no web tools and say so; if none is online
+  at call time, report the tool failure. A scheduled prompt may answer
   without web data if its model is usable.
 - **Fetch checks provenance, not DNS.** Require an HTTP(S) URL from a
   person's message available to the run or a structured search result
@@ -494,7 +507,10 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
 - **Compaction** keeps the saved transcript intact. Chat, Space rooms
   and threads can use a model-written summary as untrusted history
   (never DMs or Page conversations). Auto is per initiator, on by default
-  at 70% of estimated input budget, and uses the run's resolved model.
+  at 70% of estimated input budget (the whole prompt, tool schemas and
+  history), and uses the run's resolved model. Any reader of a room,
+  thread or their own Chat may read its context breakdown
+  (`.../context`), which never calls a model.
   Manual `/compact` uses the caller's default Chat route or route for
   the Space's default agent. No fallback after model failure. Summary
   and focus are visible to readers of that conversation, not indexed.

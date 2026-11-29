@@ -470,6 +470,25 @@ fn done_text(emoji: &str, changed: bool) -> String {
     )
 }
 
+/// The reaction tool as the model sees it: name, description, schema.
+pub(crate) fn definition() -> (&'static str, String, Value) {
+    (
+        ReactToMessageTool::NAME,
+        format!(
+            "React with one emoji to the message you are answering: {}. At most one reaction per \
+             reply. A reaction is not proof of work: never use ✅ or 🎉 unless the work is evidently \
+             done.",
+            PALETTE.join(" ")
+        ),
+        json!({
+            "type": "object",
+            "properties": {"emoji": {"type": "string", "enum": PALETTE}},
+            "required": ["emoji"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 impl Tool for ReactToMessageTool {
     const NAME: &'static str = "react_to_message";
     type Args = ReactArgs;
@@ -477,29 +496,11 @@ impl Tool for ReactToMessageTool {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        format!(
-            "React with one emoji to the message you are answering. Allowed: {}. Use it sparingly, \
-             only when a reaction is a natural, helpful answer, such as acknowledging thanks, \
-             confirming a simple request or marking something done. It is not proof that you did \
-             any work and does not replace an answer when one is needed. At most one reaction per \
-             reply.",
-            PALETTE.join(" ")
-        )
+        definition().1
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "emoji": {
-                    "type": "string",
-                    "enum": PALETTE,
-                    "description": "The emoji to react with."
-                }
-            },
-            "required": ["emoji"],
-            "additionalProperties": false
-        })
+        definition().2
     }
 
     fn annotations(&self) -> ToolAnnotations {

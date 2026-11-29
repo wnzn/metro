@@ -625,10 +625,95 @@ async fn run_action(
     }
 }
 
+const CREATE_DESCRIPTION: &str = "Start a child thread for one self-contained task; returns its id at once, \
+not the result. One thread per task. Give the goal, the needed context and what to report back.";
+
+const SEND_DESCRIPTION: &str = "Send a follow-up (a correction or an answer) to one of your child threads; \
+returns once delivered. Use thread_status for progress.";
+
+const STATUS_DESCRIPTION: &str = "A child thread's status and latest output, without waiting. Don't poll a \
+running thread in a loop: continue, or finish and say it's still working.";
+
+const STOP_DESCRIPTION: &str =
+    "Stop a child thread you no longer need; its unfinished work is discarded.";
+
+fn create_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "Short label shown to people (for example \"Check failing tests\").",
+                "minLength": 1,
+                "maxLength": MAX_THREAD_NAME_CHARS
+            },
+            "task": {
+                "type": "string",
+                "description": "Complete instructions: goal, context and expected answer.",
+                "minLength": 1,
+                "maxLength": MAX_THREAD_TEXT_BYTES
+            }
+        },
+        "required": ["name", "task"],
+        "additionalProperties": false
+    })
+}
+
+fn send_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "thread_id": thread_id_schema(),
+            "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_THREAD_TEXT_BYTES
+            }
+        },
+        "required": ["thread_id", "message"],
+        "additionalProperties": false
+    })
+}
+
+fn thread_id_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "thread_id": thread_id_schema() },
+        "required": ["thread_id"],
+        "additionalProperties": false
+    })
+}
+
+/// The thread tools as the model sees them: name, description, schema.
+pub(crate) fn definitions() -> Vec<(&'static str, String, Value)> {
+    vec![
+        (
+            ThreadCreateTool::NAME,
+            CREATE_DESCRIPTION.to_owned(),
+            create_parameters(),
+        ),
+        (
+            ThreadSendTool::NAME,
+            SEND_DESCRIPTION.to_owned(),
+            send_parameters(),
+        ),
+        (
+            ThreadStatusTool::NAME,
+            STATUS_DESCRIPTION.to_owned(),
+            thread_id_parameters(),
+        ),
+        (
+            ThreadStopTool::NAME,
+            STOP_DESCRIPTION.to_owned(),
+            thread_id_parameters(),
+        ),
+    ]
+}
+
 fn thread_id_schema() -> Value {
     json!({
         "type": "string",
-        "description": "Id of one of your child threads, exactly as returned by thread_create.",
+        "description": "Id as returned by thread_create.",
         "minLength": 1,
         "maxLength": MAX_THREAD_ID_BYTES
     })
@@ -712,35 +797,11 @@ impl Tool for ThreadCreateTool {
     type Error = ThreadToolError;
 
     fn description(&self) -> String {
-        "Start a child thread: a separate agent that works on one self-contained task in the \
-         background while you continue. Returns the new thread's id right away; it does not wait \
-         for the result. Use it only for work that can be done independently, create one thread \
-         per task, and do not create a second thread for the same task. Write the task so it can \
-         be done without this conversation: include the goal, the needed context and what to \
-         report back."
-            .to_owned()
+        CREATE_DESCRIPTION.to_owned()
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "Short label for the thread, shown to people (for example \"Check failing tests\").",
-                    "minLength": 1,
-                    "maxLength": MAX_THREAD_NAME_CHARS
-                },
-                "task": {
-                    "type": "string",
-                    "description": "Complete instructions for the child: goal, context and expected answer.",
-                    "minLength": 1,
-                    "maxLength": MAX_THREAD_TEXT_BYTES
-                }
-            },
-            "required": ["name", "task"],
-            "additionalProperties": false
-        })
+        create_parameters()
     }
 
     fn annotations(&self) -> ToolAnnotations {
@@ -773,27 +834,11 @@ impl Tool for ThreadSendTool {
     type Error = ThreadToolError;
 
     fn description(&self) -> String {
-        "Send a follow-up message to one of your child threads, such as a correction or an \
-         answer to its question. Returns once the message is delivered, not when the child has \
-         acted on it. Do not use it to ask for progress; use thread_status for that."
-            .to_owned()
+        SEND_DESCRIPTION.to_owned()
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "thread_id": thread_id_schema(),
-                "message": {
-                    "type": "string",
-                    "description": "The message for the child thread.",
-                    "minLength": 1,
-                    "maxLength": MAX_THREAD_TEXT_BYTES
-                }
-            },
-            "required": ["thread_id", "message"],
-            "additionalProperties": false
-        })
+        send_parameters()
     }
 
     fn annotations(&self) -> ToolAnnotations {
@@ -826,20 +871,11 @@ impl Tool for ThreadStatusTool {
     type Error = ThreadToolError;
 
     fn description(&self) -> String {
-        "Read one child thread's status (running, completed, failed or cancelled) and its latest \
-         output. It does not wait. Check when you need the result; if the thread is still \
-         running, do not call this again in a loop: continue with other work or finish your \
-         reply and say the thread is still working."
-            .to_owned()
+        STATUS_DESCRIPTION.to_owned()
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": { "thread_id": thread_id_schema() },
-            "required": ["thread_id"],
-            "additionalProperties": false
-        })
+        thread_id_parameters()
     }
 
     fn annotations(&self) -> ToolAnnotations {
@@ -871,18 +907,11 @@ impl Tool for ThreadStopTool {
     type Error = ThreadToolError;
 
     fn description(&self) -> String {
-        "Stop one of your child threads that is no longer needed. Its unfinished work is \
-         discarded. Stopping a thread that has already ended changes nothing."
-            .to_owned()
+        STOP_DESCRIPTION.to_owned()
     }
 
     fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": { "thread_id": thread_id_schema() },
-            "required": ["thread_id"],
-            "additionalProperties": false
-        })
+        thread_id_parameters()
     }
 
     fn annotations(&self) -> ToolAnnotations {

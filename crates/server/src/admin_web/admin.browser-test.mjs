@@ -47,7 +47,10 @@ const mock = {
   ],
   failUsers: false,
   slowUsers: 0,
-  settings: { pages_per_space: 50, versions_per_page: 200 },
+  settings: { pages_per_space: 50, versions_per_page: 200,
+    prompts: { room: "", chat: "Be brief.", page: "" },
+    prompt_defaults: { room: "Room default <b>text</b>", chat: "Chat default", page: "Page default" },
+    prompt_max_chars: 40 },
   failSettingsGet: 0,
   failSettingsPatch: 0,
   slowSettingsGet: 0,
@@ -95,7 +98,9 @@ const server = createServer(async (req, res) => {
     const patch = JSON.parse(body);
     mock.settingsPatches.push(patch);
     if (mock.failSettingsPatch) return send(res, mock.failSettingsPatch, { error: "could not persist settings" });
-    Object.assign(mock.settings, patch);
+    const { prompts, ...limits } = patch;
+    Object.assign(mock.settings, limits);
+    for (const [k, v] of Object.entries(prompts || {})) mock.settings.prompts[k] = v === null ? "" : v;
     return send(res, 200, mock.settings);
   }
   if (p === "/v1/admin/users" && req.method === "GET") {
@@ -449,6 +454,49 @@ await test("Page limits offer recovery from load and save errors without losing 
   await submit("page-limits-form");
   await waitFor("document.getElementById('page-limits-status').textContent === 'Page limits saved.'");
   assert(mock.settings.versions_per_page === 9, "retry did not save");
+});
+
+await test("agent prompts load, count, show defaults, save only changes and reset after confirming", async () => {
+  // The previous test's failed load left a retry; a failed load shows no form.
+  assert(!(await evaluate(vis("prompts-form"))) && await evaluate(vis("prompts-retry")), "no prompts retry after a failed load");
+  await click("#prompts-retry");
+  await waitFor(vis("prompts-form"));
+  assert(await evaluate(value("prompt-room")) === "", "room prompt not empty");
+  assert(await evaluate(value("prompt-chat")) === "Be brief.", "saved Chat prompt missing");
+  assert((await text("prompt-room-count")) === "Using Metro's default", "no default count");
+  assert((await text("prompt-chat-count")) === "9 / 40 characters", "wrong count: " + await text("prompt-chat-count"));
+  // The default is shown as text, never as markup.
+  assert(!(await evaluate(vis("prompt-room-default"))), "default open before asked");
+  await click("#prompt-room-show");
+  assert(await evaluate(vis("prompt-room-default")), "default not shown");
+  assert(await evaluate("document.getElementById('prompt-room-show').getAttribute('aria-expanded')") === "true", "not expanded");
+  assert((await text("prompt-room-default-text")) === "Room default <b>text</b>", "default rendered as HTML");
+  await click("#prompt-room-copy");
+  assert(await evaluate(value("prompt-room")) === "Room default <b>text</b>", "default not copied");
+  const before = mock.settingsPatches.length;
+  await type("prompt-room", "x".repeat(41));
+  await submit("prompts-form");
+  assert(await evaluate(vis("prompts-error")), "too-long error missing");
+  assert(await evaluate("document.activeElement.id") === "prompt-room", "too-long field not focused");
+  assert(mock.settingsPatches.length === before, "sent a too-long prompt");
+  await type("prompt-room", "Answer in French.");
+  await type("prompt-page", "   ");
+  await submit("prompts-form");
+  await waitFor("document.getElementById('prompts-status').textContent === 'Agent prompts saved.'");
+  assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { room: "Answer in French." } }),
+    "sent more than the edited prompt: " + JSON.stringify(mock.settingsPatches.at(-1)));
+  // Reset asks first; cancelling keeps the prompt.
+  await click("#prompt-chat-reset");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-cancel");
+  assert(mock.settings.prompts.chat === "Be brief.", "reset without confirmation");
+  await click("#prompt-chat-reset");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-ok");
+  await waitFor("document.getElementById('prompts-status').textContent.includes(\"now uses Metro's default\")");
+  assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { chat: null } }), "reset sent the wrong patch");
+  assert(await evaluate(value("prompt-chat")) === "", "reset field not empty");
+  assert(await evaluate(value("prompt-room")) === "Answer in French.", "reset touched another prompt");
 });
 
 await test("brand, text, control edges and focus meet contrast targets in light and dark", async () => {

@@ -17,7 +17,10 @@ device is chosen.
 
 - **In a Space:** The Space owner enables `web_search` and `web_fetch`
   separately for each agent in its tool allowlist. Both are off by default
-  there.
+  there in Metro 0.6.5. *In the source, not released:* both are on by
+  default for new agents, and a one-time upgrade turns them on for every
+  existing agent; the owner can still turn them off. While they're off,
+  the agent is told so and where the owner can turn them on.
 - **In Personal Chat:** **Allow web search in personal Chat** is a
   separate account preference on that server, **off by default**. It
   permits both search and fetch. Turning it on doesn't change the switch
@@ -35,8 +38,10 @@ device is chosen.
   can display.
 
 If no device is paired, the agent is told web tools aren't available.
-If there is a paired device but none is online when a tool is called,
-the tool fails visibly in activity. Metro never sends the job to a
+*In the source, not released:* if devices are paired but none is online
+when the run starts, the run gets no web tools and the agent is told the
+computer is offline. If there is a paired device but none is online when
+a tool is called, the tool fails visibly in activity. Metro never sends the job to a
 different account, a runner, or a server-side web provider. A run,
 including a scheduled prompt, can still answer without fresh web data
 if its model connection is usable. This does not make an offline model

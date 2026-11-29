@@ -108,6 +108,9 @@ invalid authentication gets `401`; an authenticated non-admin gets `403`.
 | `pages_per_space` | 50 (1–500) | Live pages per Space, and separately per personal owner. Checked when creating or undeleting a page, including applying a new-page draft. |
 | `versions_per_page` | 200 (2–1,000) | Keep version 1 plus the newest N versions; applied when a new version is written. |
 
+*In the source, not released:* the same settings also hold the editable
+**Agent prompts**, see [Settings](settings.md#agent-prompts-org-admins).
+
 GET and successful PATCH return both effective values. For example, a
 PATCH body `{"versions_per_page":100}` changes just history retention.
 Omit fields to leave them unchanged; nulls, unknown fields and values

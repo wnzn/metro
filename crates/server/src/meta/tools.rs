@@ -264,6 +264,17 @@ impl Tool {
     }
 }
 
+/// The Metro-in-Chat tools as the model sees them: name, description, schema.
+pub(crate) fn definitions() -> Vec<(&'static str, String, Value)> {
+    Tool::ALL
+        .into_iter()
+        .map(|tool| {
+            let (description, parameters) = tool.definition();
+            (tool.name(), description.to_owned(), parameters)
+        })
+        .collect()
+}
+
 /// The Metro-in-Chat tools of one Chat turn.
 pub fn tools(ctx: &Ctx) -> Vec<DynamicTool> {
     Tool::ALL

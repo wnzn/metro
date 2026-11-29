@@ -161,6 +161,68 @@
         <button type="submit" id="page-limits-save" class="btn btn-primary">Save Page limits</button>
       </form>
     </section>
+
+    <section class="card" aria-labelledby="prompts-title">
+      <h2 id="prompts-title">Agent prompts</h2>
+      <p class="muted">The behaviour text agents get in each place. Metro's safety rules always come first and can't be changed here, and each Space agent's own instructions still follow. Leave a prompt empty to use Metro's default. Runs that start after you save use the new text.</p>
+      <div id="prompts-error" class="alert alert-danger" role="alert" hidden></div>
+      <p id="prompts-status" class="hint" role="status"></p>
+      <button type="button" id="prompts-retry" class="btn btn-secondary" hidden>Retry loading prompts</button>
+      <form id="prompts-form" method="post" novalidate hidden>
+        <div class="field prompt-field">
+          <div class="prompt-head">
+            <label for="prompt-room" class="label">Space rooms and threads</label>
+            <span id="prompt-room-count" class="hint prompt-count" aria-live="polite"></span>
+          </div>
+          <textarea id="prompt-room" class="input prompt-text" rows="7" placeholder="Using Metro's default"
+                    aria-describedby="prompt-room-hint prompt-room-count" aria-errormessage="prompts-error"></textarea>
+          <p id="prompt-room-hint" class="hint">How Space agents decide whether and how to answer in rooms, threads and reply threads.</p>
+          <div class="prompt-actions">
+            <button type="button" id="prompt-room-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-room-default">Show default</button>
+            <button type="button" id="prompt-room-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+          </div>
+          <div id="prompt-room-default" class="prompt-default" hidden>
+            <pre id="prompt-room-default-text" class="prompt-default-text"></pre>
+            <button type="button" id="prompt-room-copy" class="btn-link">Start from the default</button>
+          </div>
+        </div>
+        <div class="field prompt-field">
+          <div class="prompt-head">
+            <label for="prompt-chat" class="label">Personal Chat</label>
+            <span id="prompt-chat-count" class="hint prompt-count" aria-live="polite"></span>
+          </div>
+          <textarea id="prompt-chat" class="input prompt-text" rows="7" placeholder="Using Metro's default"
+                    aria-describedby="prompt-chat-hint prompt-chat-count" aria-errormessage="prompts-error"></textarea>
+          <p id="prompt-chat-hint" class="hint">How Metro answers in each person's private Chat.</p>
+          <div class="prompt-actions">
+            <button type="button" id="prompt-chat-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-chat-default">Show default</button>
+            <button type="button" id="prompt-chat-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+          </div>
+          <div id="prompt-chat-default" class="prompt-default" hidden>
+            <pre id="prompt-chat-default-text" class="prompt-default-text"></pre>
+            <button type="button" id="prompt-chat-copy" class="btn-link">Start from the default</button>
+          </div>
+        </div>
+        <div class="field prompt-field">
+          <div class="prompt-head">
+            <label for="prompt-page" class="label">Page conversations</label>
+            <span id="prompt-page-count" class="hint prompt-count" aria-live="polite"></span>
+          </div>
+          <textarea id="prompt-page" class="input prompt-text" rows="7" placeholder="Using Metro's default"
+                    aria-describedby="prompt-page-hint prompt-page-count" aria-errormessage="prompts-error"></textarea>
+          <p id="prompt-page-hint" class="hint">How Metro answers inside a person's personal Pages.</p>
+          <div class="prompt-actions">
+            <button type="button" id="prompt-page-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-page-default">Show default</button>
+            <button type="button" id="prompt-page-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+          </div>
+          <div id="prompt-page-default" class="prompt-default" hidden>
+            <pre id="prompt-page-default-text" class="prompt-default-text"></pre>
+            <button type="button" id="prompt-page-copy" class="btn-link">Start from the default</button>
+          </div>
+        </div>
+        <button type="submit" id="prompts-save" class="btn btn-primary">Save prompts</button>
+      </form>
+    </section>
   </div>
 
   <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>

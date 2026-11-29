@@ -14,6 +14,7 @@ pub mod auth;
 pub mod chat_threads;
 pub mod compaction;
 pub mod config;
+pub mod context_breakdown;
 pub mod db;
 pub mod decisions;
 pub mod deletion;
@@ -32,6 +33,7 @@ pub mod monitoring;
 pub mod orchestration;
 pub mod pages;
 pub mod profiles;
+pub mod prompt;
 pub mod providers;
 pub mod quick_search;
 pub mod replies;
@@ -279,6 +281,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/spaces/{sid}/rooms/{rid}/events", get(api::list_events))
         .route(
+            "/v1/spaces/{sid}/rooms/{rid}/context",
+            get(context_breakdown::room_context),
+        )
+        .route(
             "/v1/spaces/{sid}/rooms/{rid}/messages",
             post(api::post_message),
         )
@@ -296,6 +302,7 @@ pub fn router(state: AppState) -> Router {
             put(api::put_space_reaction).delete(api::delete_space_reaction),
         )
         .route("/v1/chat/events", get(api::chat_events))
+        .route("/v1/chat/context", get(context_breakdown::chat_context))
         .route("/v1/chat/messages", post(api::chat_message))
         .route("/v1/forward", post(forward::post))
         .route(
