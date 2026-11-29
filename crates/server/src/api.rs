@@ -59,10 +59,10 @@ impl ApiError {
     pub(crate) fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, message)
     }
-    fn forbidden(message: impl Into<String>) -> Self {
+    pub(crate) fn forbidden(message: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, message)
     }
-    fn conflict(message: impl Into<String>) -> Self {
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, message)
     }
     pub fn message(&self) -> &str {
@@ -1435,12 +1435,15 @@ pub async fn list_runs(
     let listed = state.runs.list_with_failures();
     // Previews of deleted messages are dropped as the runs are read.
     let listed = db(&state, move |db| {
-        let spaces = db.list_spaces(&user)?;
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        let spaces = crate::db::Db::spaces_in(&tx, &user)?;
         let (mut runs, failures): (Vec<_>, Vec<_>) = listed
             .into_iter()
             .filter(|(r, _)| spaces.iter().any(|s| s.id == r.space_id))
             .unzip();
-        crate::orchestration::live_tasks(&db.lock(), &mut runs)?;
+        crate::orchestration::live_tasks(&tx, &mut runs)?;
+        crate::usage::fill_run_usage(&tx, &user, &mut runs)?;
         Ok(runs.into_iter().zip(failures).collect::<Vec<_>>())
     })
     .await?;
@@ -1470,16 +1473,21 @@ pub async fn get_run(
 ) -> ApiResult<Json<serde_json::Value>> {
     let not_found = || ApiError::not_found("no such run");
     let (run, failure) = state.runs.get_with_failure(&id).ok_or_else(not_found)?;
-    member_of(&state, &run.space_id, &who)
-        .await
-        .map_err(|e| run_not_found(e, not_found))?;
+    let user = who.id.clone();
     let run = db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        if crate::db::Db::membership_in(&tx, &run.space_id, &user)?.is_none() {
+            return Ok(None);
+        }
         let mut runs = [run];
-        crate::orchestration::live_tasks(&db.lock(), &mut runs)?;
+        crate::orchestration::live_tasks(&tx, &mut runs)?;
+        crate::usage::fill_run_usage(&tx, &user, &mut runs)?;
         let [run] = runs;
-        Ok(run)
+        Ok(Some(run))
     })
-    .await?;
+    .await?
+    .ok_or_else(not_found)?;
     Ok(Json(run_view(&state.compaction, &who, run, failure)?))
 }
 

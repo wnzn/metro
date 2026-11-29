@@ -127,19 +127,29 @@ impl RunModel {
 
     /// The same model, for a compaction summary before the run's own turns.
     fn summarizer(&self) -> Summarizer {
-        Summarizer(RunModel {
-            model: self.model.clone(),
-            max_tokens: self.max_tokens,
-            params: self.params.clone(),
-            built_from: None,
-            effective_device: None,
-        })
+        Summarizer(
+            RunModel {
+                model: self.model.clone(),
+                max_tokens: self.max_tokens,
+                params: self.params.clone(),
+                built_from: None,
+                effective_device: None,
+            },
+            None,
+        )
     }
 }
 
 /// One tool-less completion on a person's own model, for
 /// [`crate::compaction`]: never another model.
-pub struct Summarizer(RunModel);
+pub struct Summarizer(RunModel, Option<crate::usage::Recorder>);
+
+impl Summarizer {
+    fn with_usage(mut self, usage: crate::usage::Recorder) -> Self {
+        self.1 = Some(usage);
+        self
+    }
+}
 
 impl Summarizer {
     pub fn max_tokens(&self) -> Option<u64> {
@@ -161,7 +171,11 @@ impl Summarizer {
             built_from: None,
             effective_device: None,
         };
-        let agent = model.builder().preamble(preamble).build();
+        let mut builder = model.builder().preamble(preamble);
+        if let Some(usage) = &self.1 {
+            builder = builder.add_hook(usage.clone());
+        }
+        let agent = builder.build();
         let call = agent.prompt(Message::user(input)).max_turns(1);
         match tokio::time::timeout(timeout, call).await {
             Ok(Ok(response)) => Ok(response.output()),
@@ -735,6 +749,7 @@ async fn drive(
 pub(crate) struct RoomBuilderModel {
     pub(crate) route: Route,
     effective_device: Option<crate::providers::EffectiveDevice>,
+    usage: Option<crate::usage::Recorder>,
 }
 
 impl RoomBuilderModel {
@@ -749,7 +764,13 @@ impl RoomBuilderModel {
         Self {
             route,
             effective_device,
+            usage: None,
         }
+    }
+
+    fn with_usage(mut self, usage: crate::usage::Recorder) -> Self {
+        self.usage = Some(usage);
+        self
     }
 
     fn matches(&self, route: &Route, model: &RunModel) -> bool {
@@ -811,7 +832,11 @@ where
             "The model connection used by the room run changed; start a new run.".to_owned(),
         ));
     }
-    let agent = model.builder().preamble(preamble).build();
+    let mut builder = model.builder().preamble(preamble);
+    if let Some(usage) = pin.and_then(|pin| pin.usage.as_ref()) {
+        builder = builder.add_hook(usage.clone());
+    }
+    let agent = builder.build();
     let history = history
         .into_iter()
         .map(|(user, text)| {
@@ -1369,6 +1394,23 @@ async fn execute_room_run(
         }
         Ok((earlier, paired, parent_events, anchor, context, late, base)) => {
             let is_thread = room.parent_room_id.is_some();
+            let usage = crate::usage::Recorder::new(
+                &state.db,
+                run_id,
+                initiator.id.as_deref().unwrap_or_default(),
+                Some(space_id),
+                if is_thread {
+                    crate::usage::Scope::Thread
+                } else {
+                    crate::usage::Scope::Room
+                },
+                Some(&room.id),
+                built_from
+                    .as_ref()
+                    .map(|(id, _)| id.as_str())
+                    .or(route.note.connection_id.as_deref()),
+                route.note.model_id.as_deref(),
+            );
             // The agent's own tools only: its allowlist filters the run's.
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
@@ -1381,7 +1423,8 @@ async fn execute_room_run(
                 room,
                 initiator,
                 turn,
-                &RoomBuilderModel::pinned(route, model.effective_device.clone()),
+                &RoomBuilderModel::pinned(route, model.effective_device.clone())
+                    .with_usage(usage.clone()),
                 agent,
             );
             let offers_pages = !page_tools.is_empty();
@@ -1450,11 +1493,14 @@ async fn execute_room_run(
                     preamble_bytes: prompt.bytes() + crate::prompt::turn(now, &key.0).len() + 2,
                 },
                 earlier.clone(),
-                &model.summarizer(),
+                &model.summarizer().with_usage(usage.clone()),
             )
             .await;
             prompt.finish(window.summarized, now, &key.0);
-            let mut builder = model.builder().preamble(prompt.text());
+            let mut builder = model
+                .builder()
+                .add_hook(usage)
+                .preamble(prompt.text());
             if offers_pages {
                 builder = builder.dynamic_tools(page_tools);
             }
@@ -2535,6 +2581,26 @@ async fn execute_personal_run(
     }
     let key = TurnKey::new();
     let now = crate::db::now_ms();
+    let (scope, scope_id) = match &lane {
+        PersonalLane::Chat { thread: None } => (crate::usage::Scope::Chat, None),
+        PersonalLane::Chat { thread: Some(id) } => {
+            (crate::usage::Scope::ChatThread, Some(id.as_str()))
+        }
+        PersonalLane::Page { page_id } => (crate::usage::Scope::Page, Some(page_id.as_str())),
+    };
+    let usage = crate::usage::Recorder::new(
+        &state.db,
+        &turn.id,
+        &user_id,
+        None,
+        scope,
+        scope_id,
+        built_from
+            .as_ref()
+            .map(|(id, _)| id.as_str())
+            .or(route.note.connection_id.as_deref()),
+        route.note.model_id.as_deref(),
+    );
     // Page conversations are never compacted.
     let window = match &lane {
         PersonalLane::Chat { thread } => {
@@ -2555,7 +2621,13 @@ async fn execute_personal_run(
                 route: &route,
                 preamble_bytes: prompt.bytes() + crate::prompt::turn(now, &key.0).len() + 2,
             };
-            crate::compaction::window(&state, run, earlier.clone(), &model.summarizer()).await
+            crate::compaction::window(
+                &state,
+                run,
+                earlier.clone(),
+                &model.summarizer().with_usage(usage.clone()),
+            )
+            .await
         }
         PersonalLane::Page { .. } => crate::compaction::Window::today(earlier.clone()),
     };
@@ -2579,7 +2651,7 @@ async fn execute_personal_run(
         }
     }
     prompt.finish(window.summarized, now, &key.0);
-    let mut builder = model.builder().preamble(prompt.text());
+    let mut builder = model.builder().add_hook(usage).preamble(prompt.text());
     if spaces {
         let chat_thread = thread.clone().flatten();
         let ctx = crate::meta::Ctx::new(

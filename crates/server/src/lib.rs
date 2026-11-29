@@ -21,7 +21,9 @@ pub mod deletion;
 pub mod device_relay;
 mod directory;
 mod dms;
+mod files;
 mod forward;
+mod icons;
 pub mod jobs;
 pub mod library;
 pub mod library_search;
@@ -50,6 +52,7 @@ pub mod spaces;
 pub mod steering;
 pub mod tools;
 pub mod updates;
+pub mod usage;
 pub mod web_devices;
 pub mod web_tools;
 
@@ -373,6 +376,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::monitoring::router())
         // Space edit/delete/leave, Space agents and per-Space preferences.
         .merge(crate::spaces::router())
+        .merge(crate::files::router())
+        .merge(crate::icons::router())
+        .merge(crate::usage::router())
         .merge(crate::space_agents::router())
         .merge(crate::space_prefs::router())
         // Release check notice and runner update requests.

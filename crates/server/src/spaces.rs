@@ -1,6 +1,6 @@
 //! Editing, deleting and leaving a Space.
 //!
-//! - `PATCH /v1/spaces/{sid}` (owner): `name`, `description`.
+//! - `PATCH /v1/spaces/{sid}` (owner): `name`, `description`, `icon`.
 //! - `DELETE /v1/spaces/{sid}` (owner, permanent): the body must repeat the
 //!   Space's name as `confirm_name`. Everything of the Space goes in one
 //!   transaction: rooms, threads, events, reactions, attachments links,
@@ -57,6 +57,8 @@ async fn get_space(
 pub struct PatchBody {
     name: Option<String>,
     description: Option<String>,
+    #[serde(default, deserialize_with = "crate::icons::present")]
+    icon: Option<Option<String>>,
 }
 
 fn check_description(text: &str) -> ApiResult<String> {
@@ -92,14 +94,18 @@ async fn patch_space(
         .as_deref()
         .map(check_description)
         .transpose()?;
+    crate::icons::validate(body.icon.as_ref().and_then(|icon| icon.as_deref()))?;
+    let set_icon = body.icon.is_some();
+    let icon = body.icon.flatten();
     let (sid, uid) = (space.id.clone(), who.id.clone());
     db(&state, move |db| {
         {
             let conn = db.lock();
             conn.execute(
-                "UPDATE spaces SET name = COALESCE(?2, name), description = COALESCE(?3, description)
+                "UPDATE spaces SET name = COALESCE(?2, name), description = COALESCE(?3, description),
+                                   icon = CASE WHEN ?4 THEN ?5 ELSE icon END
                  WHERE id = ?1",
-                params![sid, name, description],
+                params![sid, name, description, set_icon, icon],
             )?;
         }
         db.membership(&sid, &uid)
