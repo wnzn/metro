@@ -10,7 +10,8 @@ import { launched } from "../../../test/launched";
 import { parseCapabilities, parseContext, parsePersonalUsage } from "../../api/inspector";
 import { formatTokens, groupDigits } from "./format";
 import { DEFAULT_CONFIG, readConfig } from "./state";
-import { linksIn, webItems } from "./web";
+import { linksIn, stagedDownload, webItems, webViewMayShow } from "./web";
+import { reasonLabel } from "../../api/runnerReasons";
 
 type F = ReturnType<typeof world>;
 type Reply = { status: number; body?: unknown; delay?: number };
@@ -75,9 +76,10 @@ function standard(f: F, over: Record<string, Route> = {}) {
   });
 }
 
-async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string> } = {}): Promise<App> {
+async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string>; clock?: boolean } = {}): Promise<App> {
   const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux",
-    width: opts.width ?? 1300, height: 860, storage: opts.storage, localeSettings: { timeZone: "UTC", hourCycle: "h23" } });
+    width: opts.width ?? 1300, height: 860, storage: opts.storage, localeSettings: { timeZone: "UTC", hourCycle: "h23" },
+    ...(opts.clock ? { clock: {} } : {}) });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS[opts.user ?? "alice"]!);
@@ -122,6 +124,25 @@ test("the wire shapes decode, and unknown labels or statuses never leak through"
   expect(formatTokens(950)).toBe("950");
   expect(formatTokens(1_200_000)).toBe("1.2M");
   expect(groupDigits(1234567)).toBe("1,234,567");
+  // Reason codes read as sentences; anything else as the generic failure. A config error is one bounded line.
+  const r = parseCapabilities(caps({ mcp_servers: [{ name: "a", status: "error", reason: "call_failed" }, { name: "b", status: "error", reason: "rm -rf" }], config_error: "bad toml\nline 2" }))!;
+  expect(r.mcpServers.map(s => s.reason)).toEqual(["A tool call failed.", "The last session failed."]);
+  expect(r.configError).toBe("bad toml");
+  expect(reasonLabel("sandbox_required")).toBe("Needs METRO_SANDBOX=docker on this runner.");
+});
+
+test("the web view stays on https pages, and only a download's own staged file is removed", () => {
+  for (const ok of ["https://example.com/a", "about:blank", ""]) expect(webViewMayShow(ok)).toBe(true);
+  for (const bad of ["http://example.com/", "file:///etc/passwd", "data:text/html,hi", "javascript:alert(1)", "https://u:p@example.com/", "metro://x"]) {
+    expect(webViewMayShow(bad)).toBe(false);
+  }
+  expect(stagedDownload("/d", "abc", "/d/downloads/abc/report.pdf")).toEqual({ file: "/d/downloads/abc/report.pdf", dir: "/d/downloads/abc" });
+  expect(stagedDownload("C:\\d", "abc", "C:\\d\\downloads\\abc\\r.pdf")).toEqual({ file: "C:\\d\\downloads\\abc\\r.pdf", dir: "C:\\d\\downloads\\abc" });
+  expect(stagedDownload("/d", "abc", "/d/downloads/abc/sub/r.pdf")).toBe(null);
+  expect(stagedDownload("/d", "abc", "/d/downloads/other/r.pdf")).toBe(null);
+  expect(stagedDownload("/d", "../x", "/d/downloads/../x/r.pdf")).toBe(null);
+  expect(stagedDownload("/d", "abc", "/home/me/Downloads/r.pdf")).toBe(null);
+  expect(stagedDownload(null, "abc", "/d/downloads/abc/r.pdf")).toBe(null);
 });
 
 test("web items: searches with their results, pages agents read and https links in messages, newest first", () => {
@@ -236,7 +257,7 @@ test("Context: parts against the budget, the auto-compact line, the model and Co
   await inAcme(app);
   await app.waitFor("id:context-percent");
   expect(app.texts()).toContain("40%");
-  expect(app.shows("text:8k of 20k tokens")).toBe(true);
+  expect(app.shows("text:of the input budget · 8k of 20k tokens")).toBe(true);
   expect(app.shows("id:context-bar:marker")).toBe(true);
   expect(app.shows("text:gpt-fixture-1 · 32k context")).toBe(true);
   expect(app.shows("id:context-segment:history >> text:5,000")).toBe(true);
@@ -483,4 +504,169 @@ test("Runs in a Space: this conversation's first, the rest of the Space after; n
   expect(app.shows("id:run-stop:r-here")).toBe(true);
   expect(app.shows("id:inspector-tab:runs")).toBe(true);
   expect(app.shows("label:Runs, needs attention")).toBe(true);
+});
+
+// ---------------------------------------------------------------- reads
+
+const isInspectorRead = (r: { path: string; search: string }, space = "acme") =>
+  r.path.startsWith(`/v1/spaces/${space}/`) && /\/(context|capabilities|usage)$/.test(r.path)
+  || r.path === "/v1/usage" && r.search.includes(`space_id=${space}`)
+  || r.path === "/v1/runs" && r.search.includes(`space_id=${space}`);
+
+test("minimized, the strip reads context at most every 10 s after messages, usage after a run ends, and nothing while the app isn't in use", async () => {
+  const f = world();
+  const log = standard(f);
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:context >> text:Context 40%");
+  await app.waitFor("id:inspector-fact:presence >> text:Runner");
+  await app.wait(1_000);
+  const count = (p: RegExp) => log.filter(r => p.test(r.path)).length;
+  const ctx = () => count(/^\/v1\/spaces\/acme\/rooms\/lobby\/context$/);
+  const caps = () => count(/^\/v1\/spaces\/acme\/capabilities$/);
+  const usage = () => count(/^\/v1\/usage$/);
+  const start = { ctx: ctx(), caps: caps(), usage: usage() };
+  expect(start.ctx).toBe(1);
+  for (let i = 0; i < 10; i++) {
+    f.post("acme/lobby", { kind: "message", actor: "bob", actor_id: "bob", text: `burst ${i}` } as any);
+    await app.wait(1_000);
+  }
+  await app.waitFor("text:burst 9");
+  await app.wait(12_000);
+  const afterBurst = ctx() - start.ctx;
+  expect(afterBurst >= 1 && afterBurst <= 2).toBe(true);
+  expect(caps()).toBe(start.caps); // the presence dot has no timer
+  expect(usage()).toBe(start.usage); // no run ended
+  // A run that ends reads usage (and context) again.
+  f.post("acme/lobby", { kind: "activity", actor: "agent", text: "", activity: { id: "run_x", name: "Metro", source: "agent", phase: "started" } } as any);
+  await app.waitFor("id:inspector-fact:runs >> text:1 running");
+  f.post("acme/lobby", { kind: "activity", actor: "agent", text: "", activity: { id: "run_x", name: "Metro", source: "agent", phase: "completed" } } as any);
+  await app.waitFor("id:inspector-fact:runs >> text:No runs");
+  await app.wait(3_000);
+  expect(usage()).toBe(start.usage + 1);
+  // While another app has the focus: no reads at all, then one catch-up on return.
+  await app.wait(12_000);
+  await app.setLifecycle("inactive");
+  const away = log.length;
+  f.post("acme/lobby", { kind: "message", actor: "bob", actor_id: "bob", text: "while away" } as any);
+  await app.wait(90_000);
+  expect(log.slice(away).filter(r => isInspectorRead(r))).toEqual([]);
+  const ctxAway = ctx(), capsAway = caps();
+  await app.setLifecycle("active");
+  await app.wait(15_000);
+  expect(ctx() - ctxAway >= 1 && ctx() - ctxAway <= 2).toBe(true);
+  expect(caps()).toBe(capsAway + 1); // older than 30 s: read once on return
+});
+
+test("the room's active runs also come from its runs list, which counts a run older than the loaded events", async () => {
+  const f = world();
+  const log = standard(f, {
+    "GET /v1/runs": () => ok({ runs: [
+      { id: "run_old", space_id: "acme", room_id: "lobby", status: "running", actor: "bob", task: "long job" },
+      { id: "run_far", space_id: "acme", room_id: "elsewhere", status: "running", actor: "bob", task: "other room" },
+    ] }),
+  });
+  const app = await signIn(f);
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:runs >> text:1 running");
+  expect(log.filter(r => r.path === "/v1/runs").map(r => r.search)).toContain("?space_id=acme&room_id=lobby");
+});
+
+test("reads nothing for a remembered room before its access is verified, nor after it's refused", async () => {
+  const first = world();
+  standard(first);
+  const before = await signIn(first);
+  await inAcme(before);
+  const remembered = before.storage()["metro.lastSpace"];
+  expect(remembered).toBeDefined();
+
+  const f = world();
+  const get = f.network[`GET ${BASE}/v1/*`]!;
+  f.network[`GET ${BASE}/v1/*`] = (req: any) => {
+    const path = new URL(req.url).pathname;
+    if (path.startsWith("/v1/spaces/acme/rooms")) {
+      f.state.spaces.get("acme")!.members.delete("alice");
+      return { status: 404, body: { error: "no such space" }, delay: 300 };
+    }
+    return get(req);
+  };
+  const log = standard(f);
+  const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width: 1300, height: 860,
+    storage: { "metro.lastSpace": remembered!, "metro.layout.inspector": "expanded" }, localeSettings: { timeZone: "UTC", hourCycle: "h23" } });
+  await app.clear("id:server-url");
+  await app.type("id:server-url", BASE);
+  await app.type("id:access-token", TOKENS.alice!);
+  await app.press("id:connect");
+  await app.waitUntil(() => log.some(r => r.path.startsWith("/v1/spaces/acme/rooms")));
+  expect(log.filter(r => isInspectorRead(r))).toEqual([]);
+  await app.waitFor("id:space:acme", { state: "gone" });
+  await app.wait(1_500);
+  expect(log.filter(r => isInspectorRead(r))).toEqual([]);
+});
+
+test("someone who had the Chat's Agent runs panel open finds the inspector open on Runs once; others start minimized", async () => {
+  const kept = await signIn(world(), { storage: { "metro.layout.runs": "expanded" } });
+  await kept.waitFor("id:inspector");
+  await kept.waitFor("id:dispatch-new");
+  expect(kept.storage()["metro.layout.runs"]).toBeUndefined();
+  expect(kept.storage()["metro.layout.inspector"]).toBe("expanded");
+  const closed = await signIn(world(), { storage: { "metro.layout.runs": "collapsed" } });
+  await closed.waitFor("id:inspector-strip");
+  expect(closed.shows("id:inspector")).toBe(false);
+  expect(closed.storage()["metro.layout.runs"]).toBeUndefined();
+  const fresh = await signIn(world());
+  await fresh.waitFor("id:inspector-strip");
+  expect(fresh.shows("id:inspector")).toBe(false);
+});
+
+test("Tools: a runner config file that can't be used is explained (its detail for the owner only), with reasons in words", async () => {
+  const broken = caps({ mcp_servers: [{ name: "github", enabled: true, status: "error", tool_count: 0, reason: "timed_out" }], skills: [], config_error: "line 3: unknown key `argz`" });
+  const f = world();
+  standard(f, { "GET /v1/spaces/acme/capabilities": () => ok(broken) });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "tools");
+  await app.waitFor("id:tools-config-error");
+  expect(app.shows("text:/unknown key `argz`/")).toBe(true);
+  expect(app.shows("id:tools-mcp:github >> text:/The server timed out./")).toBe(true);
+  expect(app.shows("text:timed_out")).toBe(false);
+  expect(app.shows("text:This runner has no skills.")).toBe(false);
+  const g = world();
+  standard(g, { "GET /v1/spaces/acme/capabilities": () => ok({ ...broken, can_manage: false }) });
+  const member = await signIn(g, { user: "bob" });
+  await inAcme(member);
+  await openTab(member, "tools");
+  await member.waitFor("id:tools-config-error");
+  expect(member.shows("text:/unknown key/")).toBe(false);
+});
+
+test("Usage: a manual /compact shows as Compaction", async () => {
+  const f = world();
+  standard(f, { "GET /v1/usage": () => ok({ ...USAGE, conversation: { total: totals(300, 1), runs: [{ run_id: "compact:0b1c", usage: totals(300, 1) }] } }) });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "usage");
+  await app.waitFor("id:usage-run:compact:0b1c >> text:Compaction");
+});
+
+// ---------------------------------------------------------------- the web app
+
+test("on the web app, Web opens pages in a new browser tab, never in a frame", async () => {
+  const f = world();
+  standard(f);
+  f.post("acme/lobby", { kind: "message", actor: "bob", actor_id: "bob", text: "Spec: https://example.com/spec" } as any);
+  const modules = { process: { "default.env": { METRO_TEST_WEB_ORIGIN: BASE } } } as any;
+  const app = await open("../../../App.tsx", { network: f.network as any, platform: "web", modules, width: 1300, height: 860 });
+  await app.waitFor("id:access-token");
+  await app.type("id:access-token", TOKENS.alice!);
+  await app.press("id:connect");
+  await app.waitFor("id:space:acme");
+  await inAcme(app);
+  await openTab(app, "web");
+  await app.waitFor("id:web-browser-only");
+  await app.press("id:web-page:https://example.com/spec");
+  await app.waitUntil(() => app.openedUrls().length > 0);
+  expect(app.openedUrls()).toEqual(["https://example.com/spec"]);
+  expect(app.shows("id:web-browser-view")).toBe(false);
+  expect(app.shows("id:web-browser")).toBe(false);
 });

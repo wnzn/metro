@@ -1,4 +1,5 @@
 import { BridgeError, scrub } from "../../device/bridge";
+import { isReasonCode, reasonLabel } from "../../api/runnerReasons";
 import { localRunnerCall } from "../localtools/localTools";
 
 export const configPath = "/v1/local-tools/runner/config";
@@ -24,25 +25,10 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => 
 const safe = (v: unknown) => typeof v === "string" ? scrub(v) : null;
 const count = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 
-// The runner reports only these fixed categories, never the server's own text.
-const REASONS: Record<string, string> = {
-  start_failed: "The server couldn’t be started.",
-  initialize_failed: "The server failed to initialize.",
-  protocol_version: "The server negotiated an unsupported MCP protocol version.",
-  timed_out: "The server timed out.",
-  exited: "The server exited before answering.",
-  list_failed: "Listing its tools failed.",
-  call_failed: "A tool call failed.",
-  invalid_output: "The server sent output that isn’t valid MCP.",
-  stopped: "Stopped when the runner stopped.",
-  failed: "The last session failed.",
-  sandbox_required: "Needs METRO_SANDBOX=docker on this runner.",
-  disabled: "This runner won’t start it.",
-};
-
+// The runner reports only fixed categories (`runnerReasons`), never the server's own text.
 function statusReason(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  if (Object.hasOwn(REASONS, value)) return REASONS[value];
+  if (isReasonCode(value)) return reasonLabel(value);
   const line = value.split(/\r?\n/, 1)[0];
   // Protocol errors can contain free text supplied by the MCP process.
   // Keep the method and code; the process's message is not configuration.

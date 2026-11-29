@@ -4,7 +4,8 @@
 // Opening reads (including each chosen folder's state); Set up, Reconnect,
 // Show folder, Change and Use default act only when pressed.
 
-import { Clipboard, effect, platform, signal, untracked } from "nsh";
+import { Clipboard, effect, signal, untracked } from "nsh";
+import { isWebApp } from "../../platform";
 import type { JSX } from "nsh";
 import { runnerBusy, runners } from "../../settings";
 import { attachMany, eligibleSpaces, installedFolderRefreshExhausted, installedRunnerChoice, retryInstalledFolderRefresh, runnerAttachBusy, runnerSessionKey } from "../../runnersState";
@@ -143,7 +144,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
   const r = () => props.r;
   const badge = () => installedRunnerBadge(r());
   const version = () => runners()?.find((item) => item.id === ownedInstalledRunner()?.id)?.presence?.version;
-  const configCall = platform.name === "web" ? null : runnerConfigCall();
+  const configCall = isWebApp() ? null : runnerConfigCall();
   const configScope = () => {
     const id = ownedInstalledRunner()?.id;
     return configCall && id && id === r().runner?.id ? [JSON.stringify([runnerSessionKey(), id])] : [];

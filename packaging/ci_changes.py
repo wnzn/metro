@@ -84,8 +84,10 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # The packaging tests read every workflow; release.yml and its calls build the previews.
     (r"packaging/(?!.+\.md\Z).+|\.github/(?!.+\.md\Z).+", {"packaging", "previews"}),
     # The native Windows update tests: launchers from crates/ (above), the MSI
-    # tooling and fixtures, the e2e driver and the workflows that run them.
-    (r"packaging/(?:windows_update_e2e\.py|install-metro-windows\.ps1|windows-msi/(?!.+\.md\Z).+)"
+    # tooling and fixtures, the e2e driver, the published installer it updates
+    # from (test-fixtures/) and the workflows that run them.
+    (r"packaging/(?:windows_update_e2e\.py|install-metro-windows\.ps1|windows-msi/(?!.+\.md\Z).+"
+     r"|test-fixtures/install-metro-windows-[^/]+\.ps1)"
      r"|\.github/workflows/(?:release|windows-distribution)\.yml", {"windows_updates"}),
     (r"packaging/metro-runner-container\.(?:sh|ps1)", {"containers"}),
 ))

@@ -12,7 +12,8 @@ hasn't been demonstrated.
   build use the self-hosted runners. `desktop` (3 NSH workers), `packaging`
   and `release.yml`'s `meta`, `ui` and `assets` run on GitHub's machines.
 - `windows-tests` runs the native Windows tests beside the package build,
-  which now only builds, packages and smokes.
+  which now only builds, packages and smokes. Official release runs restore
+  no cache there either (`lane/070-m2fix`).
 - `windows-update-builds` moved into `release.yml` and runs only with the
   new `windows_updates` segment. Markdown under `packaging/` and `.github/`
   runs no jobs.

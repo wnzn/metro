@@ -1107,6 +1107,21 @@ async fn lane_data_usage_counts_each_model_call_and_follows_live_membership() {
     let run = &s.runs(BOB).await[0];
     let run_path = format!("/v1/runs/{}", run["id"].as_str().unwrap());
     assert_eq!(run["usage"], totals);
+    // The runs list narrows to a Space or one of its rooms; membership still decides.
+    let (status, here) = s
+        .get(BOB, &format!("/v1/runs?space_id={sid}&room_id=lobby"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{here}");
+    assert_eq!(here["runs"].as_array().unwrap().len(), 1);
+    let (_, elsewhere) = s
+        .get(BOB, &format!("/v1/runs?space_id={sid}&room_id=other"))
+        .await;
+    assert!(elsewhere["runs"].as_array().unwrap().is_empty());
+    let (_, other_space) = s.get(BOB, "/v1/runs?space_id=nope").await;
+    assert!(other_space["runs"].as_array().unwrap().is_empty());
+    for bad in ["/v1/runs?room_id=lobby", "/v1/runs?nope=1"] {
+        assert_eq!(s.get(BOB, bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
     assert_eq!(s.get(ALICE, &run_path).await.1["usage"], totals);
     assert!(s.get(CAROL, &run_path).await.1.get("usage").is_none());
     let (status, personal) = s.get(BOB, &scoped).await;

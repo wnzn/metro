@@ -70,6 +70,14 @@ export function SpaceToolsTab(props: {
               <Label variant="caption" color="muted" testID="tools-read-only">Only the Space owner can turn these on or off.</Label>
             </If>
             <If when={error()}>{m => <Label variant="caption" color="danger" testID="tools-error">{m()}</Label>}</If>
+            <If when={k().runner && k().configError}>
+              {m => (
+                <Label variant="caption" color="danger" testID="tools-config-error">
+                  {k().canManage ? `The runner's config file can't be used, so its MCP servers and skills are off: ${m()}`
+                    : "The runner's config file can't be used, so its MCP servers and skills are off. The runner's manager can fix it."}
+                </Label>
+              )}
+            </If>
             <If when={k().runner && k().reportedAt}>
               <InspectorSection title="MCP servers" testID="tools-mcp">
                 <If when={!k().mcp.available && k().mcp.reason}>
@@ -93,7 +101,7 @@ export function SpaceToolsTab(props: {
                     </Row>
                   )}
                 </Each>
-                <If when={k().mcpServers.length === 0}>
+                <If when={k().mcpServers.length === 0 && !k().configError}>
                   <Label variant="caption" color="muted">This runner has no MCP servers set up.</Label>
                 </If>
               </InspectorSection>
@@ -111,7 +119,7 @@ export function SpaceToolsTab(props: {
                     </Row>
                   )}
                 </Each>
-                <If when={k().skills.length === 0}>
+                <If when={k().skills.length === 0 && !k().configError}>
                   <Label variant="caption" color="muted">This runner has no skills.</Label>
                 </If>
                 <If when={k().skillIssues > 0}>

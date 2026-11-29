@@ -115,11 +115,11 @@ function Breakdown(props: { context: ContextBreakdown; target: InspectorTarget; 
         <Row align="end" gap={2}>
           <Label variant="heading" tabular testID="context-percent">{`${used()}%`}</Label>
           <Label variant="caption" color="muted" testID="context-totals">
-            {`${formatTokens(c().totalTokens)} of ${formatTokens(c().compaction.budgetTokens)} tokens`}
+            {`of the input budget · ${formatTokens(c().totalTokens)} of ${formatTokens(c().compaction.budgetTokens)} tokens`}
           </Label>
         </Row>
         <SegmentBar testID="context-bar" max={c().compaction.budgetTokens}
-          accessibilityLabel={`${used()}% of the context budget used`}
+          accessibilityLabel={`${used()}% of the input budget used`}
           marker={c().compaction.auto ? c().compaction.atPercent : null}
           parts={shown().map(s => ({ value: s.tokens, series: SEGMENT_LABELS[s.label].series }))} />
         <Label variant="caption" color="muted" testID="context-model">

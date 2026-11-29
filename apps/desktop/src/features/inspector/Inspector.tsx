@@ -3,14 +3,22 @@
 // (Spaces), Usage and Runs; a checklist in its header chooses which this
 // device shows, and which facts the minimized strip shows (context used,
 // active runs, tokens today, runner or web device online). It starts
-// minimized. The header's toggle and mod+shift+b open and minimize it;
-// Escape minimizes it. Windows too narrow to float it beside the
-// conversation open it as a sheet instead.
+// minimized. The header's toggle and mod+shift+b open and minimize it.
+// Escape closes one thing at a time, innermost first: the inspector's
+// checklist, then an open thread pane, then the inspector itself (outside a
+// text field). Windows too narrow to float it beside the conversation open
+// it as a sheet instead.
+//
+// Reads: an open tab refreshes on a timer; the minimized strip reads once
+// as the conversation opens, then context after new messages (at most every
+// 10 s) and after a run ends, usage after a run ends, and the runner or web
+// device again only as the app comes back into use. Nothing refreshes while
+// the app isn't in use.
 
 import { cleanup, effect, keymap, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
-import { activeChatThread, activeEvents, isActiveRun, rooms, runs, watchRuns } from "../../store";
+import { activeChatThread, activeEvents, isActiveRun, replyPane, rooms, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
 import { sidePanelFits } from "../../ui/activity";
 import { InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
@@ -19,7 +27,7 @@ import { loadSpaceAccess } from "../meta/state";
 import { ensureSpaceAgents } from "../space/agents";
 import { contextPercent, ContextTab } from "./ContextTab";
 import { FilesTab } from "./FilesTab";
-import { activeRunCount, RunsTab } from "./RunsTab";
+import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
 import {
   chooseTab,
   currentTab,
@@ -39,8 +47,14 @@ import { ChatToolsTab, SpaceToolsTab } from "./ToolsTab";
 import { tokensText, UsageTab } from "./UsageTab";
 import { WebTab } from "./WebTab";
 
+/** A thread pane shows beside the room (it takes Escape before the inspector). */
+const threadPaneShown = () => !!replyPane() && sidePanelFits();
+
 /** The sheet is open (narrow windows only; it never opens by itself). */
 const sheetOpen = signal(false);
+
+/** The inspector's checklist popover is open: Escape closes it before anything else. */
+export const inspectorSettingsOpen = signal(false);
 
 /** The inspector shows its tabs: floating on a wide window, as a sheet on a narrow one. */
 export const inspectorOpen = () => sidePanelFits() ? inspectorPanel.open() : sheetOpen();
@@ -57,7 +71,7 @@ export function minimizeInspector() {
 
 /** The header's button for the inspector: it says how many runs are active, with a dot. */
 export function InspectorToggle(props: { place: InspectorPlace }) {
-  const active = () => activeRunCount(inspectorTarget());
+  const active = activeRuns;
   return (
     <PanelToggle side="right" name="inspector" testID="inspector-toggle"
       status={active() ? `${active()} active ${active() === 1 ? "run" : "runs"}` : undefined}
@@ -74,8 +88,10 @@ export function Inspector(props: { place: InspectorPlace }) {
   } catch { /* The header button works on hosts that reserve this shortcut. */ }
   const floating = () => sidePanelFits() && inspectorPanel.open();
   const sheet = () => !sidePanelFits() && sheetOpen();
+  // Escape: the checklist closes itself, a thread pane beside the room goes
+  // next (SpaceView binds that), and only then does the inspector minimize.
   effect(() => {
-    if (!floating() || modalOpen()) return;
+    if (!floating() || modalOpen() || inspectorSettingsOpen() || threadPaneShown()) return;
     return keymap.bind("escape", () => inspectorPanel.collapse(), { when: "notEditing" });
   });
   const target = inspectorTarget;
@@ -95,36 +111,83 @@ export function Inspector(props: { place: InspectorPlace }) {
     if (sid !== agentSpace) { agentSpace = sid; agentId.set(null); }
   });
 
+  // What the strip waits for: new messages here, and the end of a run.
+  const messages = () => activeEvents().filter(e => e.kind !== "activity").length;
+  const runsEnded = signal(0);
+  let runningBefore = 0;
+  effect(() => {
+    const n = activeRuns();
+    if (n < runningBefore) untracked(() => runsEnded.set(runsEnded() + 1));
+    runningBefore = n;
+  });
+  /** Counts the times tab `t` opened (a read reason; closing it isn't one). */
+  const opened = (t: InspectorTab) => {
+    const n = signal(0);
+    let was = false;
+    effect(() => {
+      const now = wants(t);
+      if (now && !was) untracked(() => n.set(n() + 1));
+      was = now;
+    });
+    return n;
+  };
+  const toolsOpened = opened("tools"), filesOpened = opened("files"), contextOpened = opened("context"), usageOpened = opened("usage");
+
   const context = resource<ContextBreakdown>({
     key: () => key() && (wants("context") || strip() && facts().context) ? `ctx:${key()}:${agentId() ?? ""}` : null,
     load: (c, s) => {
       const t = untracked(target)!;
       return t.kind === "chat" ? c.chatContext(t.thread, s) : c.roomContext(t.spaceId, t.roomId, untracked(agentId), s);
     },
-    refreshMs: 30_000,
-    changes: () => activeEvents().length,
+    refreshMs: () => wants("context") ? 30_000 : null,
+    triggers: [
+      { on: messages, delayMs: () => untracked(() => wants("context")) ? 1_200 : 10_000 },
+      { on: runsEnded, delayMs: () => 1_200 },
+    ],
   });
   const caps = resource<SpaceCapabilities>({
     key: () => { const r = room(); return r && (wants("tools") || wants("files") || wants("context") || strip() && facts().presence) ? `caps:${r.spaceId}` : null; },
     load: (c, s) => c.spaceCapabilities(untracked(room)!.spaceId, s),
-    refreshMs: 30_000,
+    refreshMs: () => wants("tools") || wants("files") || wants("context") ? 30_000 : null,
+    returnMs: 30_000,
+    // Opening one of its tabs reads it again (the strip's answer may be old).
+    triggers: [{ on: () => toolsOpened() + filesOpened() + contextOpened(), delayMs: () => 0 }],
   });
   const usage = resource<PersonalUsage>({
     key: () => key() && (wants("usage") || strip() && facts().tokens) ? `usage:${key()}:${deviceTimeZone()}` : null,
     load: (c, s) => c.personalUsage(untracked(deviceTimeZone), usageConversation(untracked(target)!), s),
-    refreshMs: 60_000,
-    changes: () => runs().filter(isActiveRun).length,
+    refreshMs: () => wants("usage") ? 60_000 : null,
+    triggers: [{ on: runsEnded, delayMs: () => 1_200 }, { on: usageOpened, delayMs: () => 0 }],
   });
   const spaceUsage = resource<SpaceUsage>({
     key: () => { const r = room(); return r?.owner && wants("usage") ? `space-usage:${r.spaceId}` : null; },
     load: (c, s) => c.spaceUsage(untracked(room)!.spaceId, s),
-    refreshMs: 60_000,
+    refreshMs: () => 60_000,
   });
   const devices = resource<WebDevices>({
     key: () => chat() && (wants("tools") || strip() && facts().presence) ? "web-devices" : null,
     load: (c, s) => c.webDevices(s),
-    refreshMs: 30_000,
+    refreshMs: () => wants("tools") ? 30_000 : null,
+    returnMs: 30_000,
+    triggers: [{ on: toolsOpened, delayMs: () => 0 }],
   });
+  // A room's active runs, which its loaded events may not all show: read as
+  // the room opens, after its events change (at most every 5 s) and as the
+  // app comes back into use; never on a timer.
+  const roomRuns = resource<number>({
+    key: () => { const r = room(); return r ? `${r.spaceId}:${r.roomId}` : null; },
+    load: async (c, s) => {
+      const r = untracked(room)!;
+      return (await c.listRuns({ spaceId: r.spaceId, roomId: r.roomId }, s)).filter(isActiveRun).length;
+    },
+    returnMs: 30_000,
+    triggers: [{ on: () => activeEvents().length, delayMs: () => 5_000 }],
+  });
+  effect(() => {
+    const v = roomRuns.value();
+    roomRunCount.set(v?.data !== undefined ? { key: v.key, count: v.data } : null);
+  });
+  cleanup(() => roomRunCount.set(null));
   const webChat = resource<boolean | null>({
     key: () => chat() && wants("tools") ? "web-chat" : null,
     load: c => c.webSearchChatPref(),
@@ -149,7 +212,7 @@ export function Inspector(props: { place: InspectorPlace }) {
       out.push({ key: "context", text: p === null ? "Context –" : `Context ${p}%`, label: p === null ? "context not known" : `context ${p}% used` });
     }
     if (f.runs) {
-      const n = activeRunCount(target());
+      const n = activeRuns();
       out.push({ key: "runs", text: n ? `${n} running` : "No runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
     }
     if (f.tokens) {
@@ -234,11 +297,12 @@ function InspectorContent(props: {
   agentId: string | null;
   onAgent: (id: string | null) => void;
 }) {
-  const settingsOpen = signal(false);
+  const settingsOpen = inspectorSettingsOpen;
+  cleanup(() => settingsOpen.set(false));
   let settingsButton: ViewRef | undefined;
   const tabs = () => visibleTabs(props.place).map(t => ({
     value: t.value, label: t.label, testID: `inspector-tab:${t.value}`,
-    attention: t.value === "runs" && activeRunCount(props.target) > 0,
+    attention: t.value === "runs" && activeRuns() > 0,
   }));
   const choose = (t: InspectorTab) => chooseTab(props.place, t);
   const room = () => props.target?.kind === "room" ? props.target : null;

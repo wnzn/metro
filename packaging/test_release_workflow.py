@@ -667,9 +667,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("Metro conversations", text, name)
 
     def test_rust_caches_are_written_by_main_only_and_never_reach_official_builds(self):
-        """Official *build* jobs never restore a cache. Two jobs that only test may: they
-        upload no dist or seed artifact, stamp nothing, and the update builds never run
-        on a release."""
+        """Official release runs never restore a cache, the Windows tests included (a
+        release builds clean). The two jobs that only test upload no dist or seed
+        artifact and stamp nothing, and the update builds never run on a release."""
         pin = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
         test_only = {"windows-tests", "windows-update-builds"}
         main_only = "${{ github.ref == 'refs/heads/main' }}"
@@ -686,7 +686,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     before = " ".join(str(s.get("run", "")) for s in job["steps"][:index])
                     self.assertIn("rustup toolchain install", before, name)
                     self.assertNotRegex(before, r"cargo (build|test|clippy)", name)
-                    if file != "ci.yml" and name not in test_only:
+                    if file != "ci.yml" and name != "windows-update-builds":  # that whole job is skipped on releases
                         self.assertEqual(step["if"], "${{ !inputs.release }}", name)
         self.assertEqual(found, {"ci.yml": {"rust"},
                                  "release.yml": {"desktop-linux", "desktop-windows", "desktop-macos"} | test_only})
@@ -708,7 +708,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # Every other use in release.yml is in a guarded step of an official build job.
         self.assertEqual((WF / "release.yml").read_text().count("rust-cache@"), 5)
         self.assertEqual((WF / "release.yml").read_text().count("if: ${{ !inputs.release }}\n        with:\n"
-                                                                "          key: "), 3)
+                                                                "          key: "), 4)
 
     def test_ci_compiles_each_profile_once(self):
         rust = [s.get("run", "") for s in self.ci["jobs"]["rust"]["steps"]]

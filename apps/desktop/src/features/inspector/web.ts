@@ -86,3 +86,30 @@ export function webItems(events: readonly RoomEvent[]): WebItems {
   }
   return { searches: searches.reverse().slice(0, MAX_ITEMS), pages: pages.reverse().slice(0, MAX_ITEMS) };
 }
+
+/**
+ * Whether the inspector's web view may stay on `url`: an https page, or the
+ * blank page a web view starts on. Anything else (http, file, data, a
+ * custom scheme) is stopped as soon as the web view reports it.
+ */
+export function webViewMayShow(url: string): boolean {
+  return url === "" || url === "about:blank" || httpsLink(url) !== null;
+}
+
+/**
+ * The folder a web view's download was staged in (`<dataDir>/downloads/<id>`),
+ * when `path` is exactly one file directly inside it; otherwise null, and
+ * nothing is removed.
+ */
+export function stagedDownload(dataDir: string | null, id: string, path: string): { file: string; dir: string } | null {
+  if (!dataDir || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const dir = `${norm(dataDir)}/downloads/${id}`;
+  const file = norm(path);
+  if (!file.startsWith(`${dir}/`)) return null;
+  const name = file.slice(dir.length + 1);
+  if (!name || name.includes("/") || name === "." || name === "..") return null;
+  // Remove the paths as the platform wrote them.
+  const sep = path.includes("\\") ? "\\" : "/";
+  return { file: path, dir: path.slice(0, path.length - name.length - 1) || dir.replace(/\//g, sep) };
+}

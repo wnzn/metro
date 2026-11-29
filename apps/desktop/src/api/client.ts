@@ -1078,11 +1078,14 @@ export function createClient(options: ClientOptions) {
       return Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
     },
 
-    async listRuns(): Promise<Run[]> {
-      const data = await request("GET", "/v1/runs");
+    /** Every run the caller may see, or (`only`) one room's; older servers ignore the filter, so it is applied here too. */
+    async listRuns(only?: { spaceId: string; roomId: string }, signal?: AbortSignal): Promise<Run[]> {
+      const path = only ? `/v1/runs?space_id=${encodeURIComponent(only.spaceId)}&room_id=${encodeURIComponent(only.roomId)}` : "/v1/runs";
+      const data = await request("GET", path, undefined, signal);
       const runs = isObject(data) ? data.runs : undefined;
       if (!Array.isArray(runs)) throw new ApiError("protocol", "GET /v1/runs did not return { runs: [...] }.");
-      return runs.filter(isRun).map(toRun);
+      const list = runs.filter(isRun).map(toRun);
+      return only ? list.filter(r => r.spaceId === only.spaceId && r.roomId === only.roomId) : list;
     },
 
     async retryRun(runId: string): Promise<Run> {

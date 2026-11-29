@@ -40,6 +40,8 @@ export function UsageTab(props: {
   const data = () => props.usage?.data;
   const problem = () => props.usage?.state === "error" ? props.usage.problem : null;
   const runTask = (id: string) => runs().find(r => r.id === id);
+  // Manual /compact records under `compact:<id>`: a summary, not a run.
+  const runLabel = (id: string) => id.startsWith("compact:") ? "Compaction" : runTask(id) ? runTitle(runTask(id)!.task) : "Earlier run";
   return (
     <InspectorBody testID="inspector-usage">
       <If when={data()} else={
@@ -63,7 +65,7 @@ export function UsageTab(props: {
                     <Column gap={1} testID="usage-runs">
                       <Label variant="caption" color="muted">Latest runs</Label>
                       <Each of={c().runs.slice(0, 5)} key={r => r.runId}>
-                        {r => <MetricRow testID={`usage-run:${r().runId}`} label={runTask(r().runId) ? runTitle(runTask(r().runId)!.task) : "Earlier run"}
+                        {r => <MetricRow testID={`usage-run:${r().runId}`} label={runLabel(r().runId)}
                           value={tokensText(r().usage)} />}
                       </Each>
                     </Column>
@@ -80,7 +82,7 @@ export function UsageTab(props: {
       <If when={props.target.kind === "room" && props.target.owner}>
         <SpaceTotals value={props.spaceUsage} />
       </If>
-      <Label variant="caption" color="muted">Counts what providers reported for agent runs. "Not reported" means a provider didn't send that number.</Label>
+      <Label variant="caption" color="muted">Counts what providers reported for agent runs and summaries. "Not reported" means a provider didn't send that number.</Label>
     </InspectorBody>
   );
 }

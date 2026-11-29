@@ -5,13 +5,15 @@
 // can't show web pages (the web app, a platform without a web view).
 
 import { announce, effect, openUrl, signal } from "nsh";
-import type { WebViewNavigation, WebViewRef } from "nsh";
+import type { WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
+import { rmdir, unlink } from "fs/promises";
+import proc from "process";
 import type { RoomEvent } from "../../api/client";
 import { Column, Label, Row } from "../../ui";
 import { BrowserFrame, EntryRow, InspectorBody, InspectorButton, InspectorHeader, InspectorNote, InspectorSection } from "../../ui/inspector";
 import { httpsLink } from "../../ui/pageMarkdown";
 import { askWebView, webViewAvailable } from "./state";
-import { webItems } from "./web";
+import { stagedDownload, webItems, webViewMayShow } from "./web";
 import type { WebPageItem } from "./web";
 
 /** The page open in the Web tab, if any: kept while the user switches tabs, dropped with the conversation. */
@@ -80,23 +82,47 @@ export function WebTab(props: { conversation: string; events: readonly RoomEvent
   );
 }
 
-/** One page, in a private web view. Only http(s) pages; downloads aren't offered. */
+/**
+ * One page, in a private web view. It stays on https pages: any other
+ * navigation (a link, a redirect, a script) is stopped as soon as the web
+ * view reports it, and the view goes back (or closes when there's nothing to
+ * go back to). That happens after the navigation starts, so its first
+ * request may already have gone out. Downloads have a listener, so the
+ * platform's own download handling (which may save to Downloads) never
+ * runs: NSH stages the file in Metro's data folder, and it's deleted as soon
+ * as it finishes.
+ */
 function Browser(props: { url: string; onClose: () => void }) {
   let view: WebViewRef | undefined;
   const nav = signal<WebViewNavigation | null>(null);
   const failure = signal<string | null>(null);
+  const notice = signal<string | null>(null);
+  const halted = signal(false);
   const current = () => nav()?.url || props.url;
   const onNavigation = (e: WebViewNavigation) => {
+    if (!webViewMayShow(e.url)) {
+      view?.stopLoading();
+      notice.set("Only https pages open here, so that page was stopped. Open the link in your browser if you trust it.");
+      if (e.canGoBack) view?.goBack();
+      else halted.set(true);
+      return;
+    }
     nav.set(e);
     if (!e.loading) failure.set(null);
+  };
+  const onDownload = (e: WebViewDownload) => {
+    if (e.state === "started") notice.set("Downloads aren't available here. Open the page in your browser to download files.");
+    if (e.state !== "finished") return;
+    const staged = stagedDownload(proc.dataDir, e.id, e.path);
+    if (staged) void unlink(staged.file).then(() => rmdir(staged.dir)).catch(() => {});
   };
   return (
     <Column grow testID="web-browser">
       <InspectorHeader>
         <InspectorButton glyph="close" testID="web-browser-close" accessibilityLabel="Back to the list" onPress={props.onClose} />
-        <InspectorButton glyph="back" testID="web-browser-back" accessibilityLabel="Back" disabled={!nav()?.canGoBack} onPress={() => view?.goBack()} />
-        <InspectorButton glyph="forward" testID="web-browser-forward" accessibilityLabel="Forward" disabled={!nav()?.canGoForward} onPress={() => view?.goForward()} />
-        <InspectorButton glyph="refresh" testID="web-browser-reload" accessibilityLabel="Reload" onPress={() => { failure.set(null); view?.reload(); }} />
+        <InspectorButton glyph="back" testID="web-browser-back" accessibilityLabel="Back" disabled={halted() || !nav()?.canGoBack} onPress={() => view?.goBack()} />
+        <InspectorButton glyph="forward" testID="web-browser-forward" accessibilityLabel="Forward" disabled={halted() || !nav()?.canGoForward} onPress={() => view?.goForward()} />
+        <InspectorButton glyph="refresh" testID="web-browser-reload" accessibilityLabel="Reload" disabled={halted()} onPress={() => { failure.set(null); view?.reload(); }} />
         <Column grow>
           <Label variant="caption" color="muted" lines={1} testID="web-browser-url">{nav()?.title || current()}</Label>
         </Column>
@@ -105,9 +131,14 @@ function Browser(props: { url: string; onClose: () => void }) {
       <If when={failure()}>
         {m => <Row padX={3} padY={2}><Label variant="caption" color="danger" testID="web-browser-error">{m()}</Label></Row>}
       </If>
-      <BrowserFrame src={props.url} testID="web-browser-view" accessibilityLabel={`Web page ${current()}`}
-        viewRef={node => { view = node; }} onNavigation={onNavigation}
-        onError={() => failure.set("This page couldn't load here. Try Reload, or open it in your browser.")} />
+      <If when={notice()}>
+        {m => <Row padX={3} padY={2}><Label variant="caption" color="muted" testID="web-browser-notice">{m()}</Label></Row>}
+      </If>
+      <If when={!halted()}>
+        <BrowserFrame src={props.url} testID="web-browser-view" accessibilityLabel={`Web page ${current()}`}
+          viewRef={node => { view = node; }} onNavigation={onNavigation} onDownload={onDownload}
+          onError={() => failure.set("This page couldn't load here. Try Reload, or open it in your browser.")} />
+      </If>
     </Column>
   );
 }

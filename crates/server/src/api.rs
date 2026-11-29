@@ -1427,12 +1427,36 @@ fn explicit_chat_note_never_resolves_legacy_mentions() {
 
 // ---- Runs ----
 
+/// `GET /v1/runs?space_id=…&room_id=…`: only that Space's runs, or only that
+/// room's (or thread's). Membership is checked the same way either way.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunsQuery {
+    #[serde(default)]
+    space_id: Option<String>,
+    #[serde(default)]
+    room_id: Option<String>,
+}
+
 pub async fn list_runs(
     State(state): State<AppState>,
     who: Human,
+    query: Result<Query<RunsQuery>, QueryRejection>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let Query(query) = query?;
+    if query.room_id.is_some() && query.space_id.is_none() {
+        return Err(ApiError::bad_request("room_id needs space_id"));
+    }
     let user = who.id.clone();
-    let listed = state.runs.list_with_failures();
+    let listed: Vec<_> = state
+        .runs
+        .list_with_failures()
+        .into_iter()
+        .filter(|(r, _)| {
+            query.space_id.as_ref().is_none_or(|s| *s == r.space_id)
+                && query.room_id.as_ref().is_none_or(|room| *room == r.room_id)
+        })
+        .collect();
     // Previews of deleted messages are dropped as the runs are read.
     let listed = db(&state, move |db| {
         let mut conn = db.lock();

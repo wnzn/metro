@@ -132,6 +132,9 @@ class SegmentTests(GitFixture):
             "packaging/windows-msi/test-msi-update.ps1": only("packaging", "previews", "windows_updates"),
             "packaging/windows_update_e2e.py": only("packaging", "previews", "windows_updates"),
             "packaging/install-metro-windows.ps1": only("packaging", "previews", "windows_updates"),
+            # windows_update_e2e.py updates from the published 0.4.0 installer it keeps here.
+            "packaging/test-fixtures/install-metro-windows-0.4.0.ps1": only("packaging", "previews", "windows_updates"),
+            "packaging/test-fixtures/install-metro-linux-0.4.0.sh": only("packaging", "previews"),
             "packaging/windows-signing/winsign.py": only("packaging", "previews"),
             "packaging/README.md.orig": only("packaging", "previews"),
             "packaging/release-signatures/release_signatures.py": only("packaging", "previews"),
