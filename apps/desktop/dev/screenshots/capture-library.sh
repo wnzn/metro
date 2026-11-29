@@ -16,7 +16,8 @@
 # (mode-600 files: two dev users' tokens, the provider master key, the
 # fixture's key) and a disposable copy of the app, so the step file
 # `nsh test App.tsx` writes (it holds the typed token) never lands in the
-# checkout. Tokens and keys are read from files only.
+# checkout. Tokens and keys are read from files only, and NSH's output is
+# redacted (redact.py) before it is shown.
 #
 #   docker build -t metro-desktop-shots:trixie apps/desktop/dev/screenshots
 #   docker build -t metro-desktop-shots:trixie-media -f apps/desktop/dev/screenshots/Dockerfile.media apps/desktop/dev/screenshots
@@ -161,7 +162,8 @@ run_app() { # run_app <user> <steps> <ids json>
     -e METRO_PROXY_ROUTE=direct -e METRO_PROXY_DIRECT_FOR=localhost,127.0.0.1,::1,[::1] -e SCREEN=1600x1000x24 \
       -e DISPLAY_NUM=$((200 + RANDOM % 600)) \
       -v "$NSH_DIST":/opt/nsh:ro -v "$copy":/app -v "$out":/shots -w /app "$image" \
-      sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux
+      sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux 2>&1 |
+      python3 -I "$here/redact.py" "$sec" # NSH's output can hold the typed token; pipefail keeps a failed run failing
 }
 
 # --- Alice: choose the model, index, search, open a page and an image ---------

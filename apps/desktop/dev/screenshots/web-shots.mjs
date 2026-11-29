@@ -3,14 +3,14 @@
 // by headless Chromium over the DevTools protocol. No npm dependencies. Run
 // it through capture-web.sh (the Playwright image's Chromium).
 //
-//   CHROME=… node web-shots.mjs --server-bin …/metro-server --web-dir …/Metro --shots DIR [--review DIR]
+//   CHROME=… node web-shots.mjs --server-bin …/metro-server --web-dir …/Metro --shots DIR [--review DIR] [--token-file F]
 //
 // Writes web-app.png (1440 wide, light, the inspector open), web-app-phone.png
 // (390 wide, dark: the room, the drawer and the inspector side by side) and
 // admin-prompts.png (/admin's Agent prompts card, dark) into --shots; with
 // --review, every screen at 1440, 768 and 390 in both schemes too. The dev
-// token is random per run, kept in a mode-600 users file, typed only into
-// password fields and never shown in a shot.
+// token is random per run (or read from --token-file), kept in a mode-600
+// users file, typed only into password fields and never shown in a shot.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -36,7 +36,10 @@ for (const [what, path] of [["--server-bin", serverBin], ["--web-dir", join(webD
 if (shotDir) mkdirSync(shotDir, { recursive: true });
 
 const work = mkdtempSync(join(process.env.METRO_TEST_TMP || tmpdir(), "metro-webapp-test-"));
-const TOKEN = "web-" + randomBytes(16).toString("hex");
+// capture-web.sh passes its own token file, so it can scan the output for the token afterwards.
+const TOKEN = opt("--token-file") ? readFileSync(resolve(opt("--token-file")), "utf8").trim()
+  : "web-" + randomBytes(16).toString("hex");
+if (!/^[A-Za-z0-9_-]{16,128}$/.test(TOKEN)) throw new Error("--token-file: not a 16-128 character token");
 const redact = (s) => String(s).replaceAll(TOKEN, "<token>");
 let server, chrome, ws;
 

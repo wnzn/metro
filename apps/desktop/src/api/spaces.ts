@@ -104,7 +104,7 @@ export function parseAgent(v: unknown): SpaceAgent | null {
     tools: Array.isArray(v.tools) ? v.tools.filter((t): t is string => typeof t === "string") : [],
     isDefault: v.is_default === true,
     avatarVersion: version,
-    color: typeof v.color === "string" && v.color ? v.color : AGENT_COLORS[0],
+    color: typeof v.color === "string" && v.color ? v.color : AGENT_COLORS[1], // Cyan, as new agents start
     initial: typeof v.initial === "string" && v.initial ? v.initial : initialOf(name),
   };
 }

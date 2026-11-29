@@ -125,6 +125,9 @@ class SegmentTests(GitFixture):
             "compose.prebuilt.yaml": only("containers", "packaging"),
             "compose.provider-key-file.yaml": only("containers", "packaging"),
             "packaging/package.py": only("containers", "packaging", "previews"),
+            # containers-arm64 runs the release image smoke.
+            "packaging/image_smoke.py": only("containers", "packaging", "previews"),
+            "packaging/image_smoke_driver.py": only("containers", "packaging", "previews"),
             "packaging/nsh_ci_tests.py": only("desktop", "packaging", "previews"),
             "packaging/README.md": NOTHING,
             "packaging/windows-msi/README.md": NOTHING,
@@ -387,7 +390,8 @@ def evaluate(expression, segment, outputs, release="", cancelled=False, workflow
 
 @unittest.skipIf(yaml is None and not os.environ.get("CI"), "PyYAML is not installed")
 class WorkflowWiringTests(unittest.TestCase):
-    GATED = {"rust": "rust", "containers": "containers", "packaging": "packaging", "desktop": "desktop"}
+    GATED = {"rust": "rust", "containers": "containers", "containers-arm64": "containers", "packaging": "packaging",
+             "desktop": "desktop"}
 
     @classmethod
     def setUpClass(cls):
@@ -416,6 +420,7 @@ class WorkflowWiringTests(unittest.TestCase):
                    for name, job in self.jobs.items()}
         self.assertEqual({name: found for name, found in readers.items() if found},
                          {"rust": {"rust", "updates"}, "desktop": {"desktop"}, "containers": {"containers"},
+                          "containers-arm64": {"containers"},
                           "packaging": {"packaging"}, "package-smoke": {"previews", "windows_updates"}})
         # The native Windows update tests run within package-smoke, and only an explicit
         # 'false' skips them (an empty answer runs them).
@@ -436,9 +441,9 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertFalse(evaluate(condition, segment, {segment: "true"}, cancelled=True))
 
     def test_a_failed_workflows_job_still_runs_rust_containers_and_packaging(self):
-        for name in ("rust", "containers", "packaging"):
+        for name in ("rust", "containers", "containers-arm64", "packaging"):
             with self.subTest(job=name):
-                self.assertTrue(evaluate(self.jobs[name]["if"], name, {}, workflows="failure"))
+                self.assertTrue(evaluate(self.jobs[name]["if"], self.GATED[name], {}, workflows="failure"))
         self.assertFalse(evaluate(self.jobs["desktop"]["if"], "desktop", {}, workflows="failure"))
 
     def test_release_runs_every_gate_whatever_the_classifier_said(self):

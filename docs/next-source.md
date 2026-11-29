@@ -40,7 +40,9 @@ release files and images named in these docs are 0.6.5's.
   release jobs run on GitHub's machines. The native Windows tests run beside
   the Windows build, and the in-app update tests run only when their inputs
   change. A release builds while CI runs, and nothing is tagged, signed or
-  published until both have passed. Changes made only of Markdown under
+  published until both have passed. A `containers-arm64` job builds and
+  smoke-tests the `linux/arm64` server and runner images on GitHub's arm64
+  runner, and a release needs it to pass. Changes made only of Markdown under
   `packaging/` or `.github/` run no jobs. See
   [deploy.md](deploy.md#ci-and-publishing).
 - Desktop: an inspector floats over the Chat and Space conversations
@@ -101,6 +103,8 @@ release files and images named in these docs are 0.6.5's.
     panel go under **⋯ More tabs**; the open tab stays in the row.
   - The room header's runner status says **Runner online** or **Runner
     offline**, as the inspector's strip does.
+  - A new Space's first agent is Cyan instead of Indigo, and the colours of
+    agents added later continue from there. Existing agents keep theirs.
   - The plain-HTTP question's **Connect anyway** is drawn as the risky
     choice, beside Cancel.
   - The web app follows the browser's light or dark preference until you

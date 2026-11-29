@@ -251,6 +251,10 @@ It runs:
 - the terminal client's pseudo-terminal test;
 - the desktop checks and tests (the test builds below package the app);
 - both container targets;
+- in the source, not released: the `linux/arm64` server and runner images,
+  built natively on GitHub's `ubuntu-24.04-arm` runner (`containers-arm64`),
+  with the web app, its notices and the release's image smoke checked, so a
+  release never builds them for the first time after tagging;
 - the packaging and workflow tests;
 - unsigned test builds for Linux and Windows and an ad hoc signed
   Apple-silicon Mac build
@@ -266,7 +270,7 @@ Each job then runs only if a changed path needs it:
 | --- | --- |
 | `rust` | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, `tests`, `examples`, `apps/desktop/assets` |
 | `desktop` | `apps/desktop`, except `apps/desktop/dev` and Markdown |
-| `containers` | `crates`, `Cargo.lock`, `rust-toolchain`, the Dockerfile and `.dockerignore`, the Compose files, `services`, `tests/e2e`, the container runner scripts |
+| `containers`, `containers-arm64` | `crates`, `Cargo.lock`, `rust-toolchain`, the Dockerfile and `.dockerignore`, the Compose files, `services`, `tests/e2e`, `apps/desktop` (except `dev` and Markdown), `packaging/package.py`, the image smoke scripts, the container runner scripts |
 | `packaging` | `packaging`, `.github`, the Compose files, `apps/desktop/assets` and `apps/desktop/src/ui` |
 | Test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, the Dockerfile and `.dockerignore`, `services`, `packaging`, `.github`, `apps/desktop` (except `dev` and Markdown) |
 | Windows in-app update tests, within the test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, `packaging/windows-msi`, `packaging/windows_update_e2e.py`, `packaging/install-metro-windows.ps1`, `release.yml`, `windows-distribution.yml` |
@@ -322,6 +326,7 @@ bots, other branches and any case CI can't decide.
 | `rust`, `containers`, and the Linux builds in `release.yml` (`runner-linux`, `desktop-linux`) | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
 | The macOS build (`desktop-macos`) | `metro-ci-macos-arm64` | `macos-15` |
 | `desktop`, `packaging`, and `meta`, `ui` and `assets` in `release.yml` | `ubuntu-24.04` | `ubuntu-24.04` |
+| `containers-arm64` | `ubuntu-24.04-arm` | `ubuntu-24.04-arm` |
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 

@@ -1657,7 +1657,7 @@ export function toEventAgent(v: unknown): EventAgent | undefined {
     id: v.id.trim(),
     handle: typeof v.handle === "string" ? v.handle.trim() : "",
     name: v.name.trim().slice(0, 64),
-    color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#4f46e5",
+    color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#0891b2", // Cyan, as new agents start
   };
   if (typeof v.avatar_version === "string" && v.avatar_version.trim()) agent.avatar_version = v.avatar_version.trim();
   return agent;

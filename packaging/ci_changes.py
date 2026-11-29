@@ -8,7 +8,8 @@ github.event.before..github.sha). It prints one answer per segment, and
 - rust:       the `rust` job (Cargo build, clippy, tests, end-to-end scripts).
 - updates:    the isolated updater fixture build and test within `rust`.
 - desktop:    the `desktop` job (nsh check and nsh test in apps/desktop).
-- containers: the `containers` job (images, Compose files, media service).
+- containers: the `containers` and `containers-arm64` jobs (images, Compose
+              files, media service; the arm64 images and their smoke).
 - packaging:  the `packaging` job (packaging, release and signing unit tests).
 - previews:   `package-smoke`, the read-only release.yml build.
 - windows_updates: within `package-smoke`, the native Windows in-app update
@@ -92,6 +93,8 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     (r"packaging/metro-runner-container\.(?:sh|ps1)", {"containers"}),
     # The server image's `web-notices` stage runs it.
     (r"packaging/package\.py", {"containers"}),
+    # containers-arm64 runs the release image smoke on the arm64 images.
+    (r"packaging/image_smoke(?:_driver)?\.py", {"containers"}),
 ))
 
 
