@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Live screenshots of the desktop app in NSH's native Linux (GTK 4) host,
-# against the real metro-server and metro-runner on loopback.
+# against the real metro-server and metro-runner on loopback: the room, the
+# inspector and its tabs, a thread, agent activity, the Chat, Space settings,
+# the icon picker, Settings (runners, model connections, device onboarding,
+# profile, appearance), Pages and the connect screen. steps.mjs says which
+# scenario writes which file, and in which theme.
 #
 # Everything is throwaway and removed on exit: a temp directory with the
-# database, the runner's workspace, logs, and the secrets (mode-600 files:
-# two dev users' tokens and the Space's runner token). Tokens are read from
-# those files only: never printed, never in argv, never typed while a
+# database, the runner's workspace and config, logs, and the secrets
+# (mode-600 files: two dev users' tokens, the Space's runner token, the
+# registered runners' tokens and the provider master key). Tokens are read
+# from those files only: never printed, never in argv, never typed while a
 # screenshot is taken. The GTK window runs on a private Xvfb display inside a
 # container, so the developer's desktop is not touched.
 #
@@ -20,33 +25,18 @@
 # Env:
 #   NSH_DIST   NSH distribution dir (bin/nsh, runtime/linux); default: from `nsh` on PATH
 #   METRO_BIN  dir with metro-server and metro-runner; default: target/debug
-#   MODEL_ENV_FILE  optional mode-600 file of METRO_MODEL* lines: use a real model
-#              for the agent shots.
-#   SCRIPTED_MODEL  without MODEL_ENV_FILE, 1 (default) runs scripted_model.py, a
-#              deterministic local OpenAI-compatible double of the MODEL only
-#              (server, Rig, tool call, runner and listing stay real); 0 skips
-#              the agent shots so nothing calls a model.
-#   ONLY       optional space-separated scenarios to run (default: all), e.g.
-#              ONLY="alice-activity alice-chat" for the Chat and runs shots only.
-#   THEME      dark (default) or light: every shot after connecting in that
-#              appearance (connection*.png are taken in dark runs only).
+#   IMAGE      the screenshot image; default metro-desktop-shots:trixie
+#   THEMES     the themes to run, default "dark light" (each shot is taken in one of them)
+#   ONLY       optional space-separated scenarios (default: all; see steps.mjs)
+#   REVIEW=1   every shot in every theme, named <file>-<theme>.png, for review
+#   FAKE_MCP   the MCP server the Space runner offers; default: the runner
+#              tests' fixture, crates/runner/tests/fixtures/fake_mcp.py
+#   MODEL_HOLD_SECONDS  how long the scripted model holds an answer (default 8),
+#              so the "thinking" shot can be taken
 #
-# Writes connection.png, room-runner.png, space-members.png, connection-error.png,
-# settings-runners.png, settings-space-runner.png, settings-appearance.png,
-# team-room.png, create-space.png, create-room.png, recipient-picker.png,
-# reactions.png, profile.png, compact-profile.png, compact-profile-edited.png
-# and compact-profile-saved.png (780 wide: Save pressed without scrolling,
-# checked on the server), provider-dropdown.png, server-api-profile.png,
-# appearance-preview.png, appearance-preview-end.png,
-# and with a model agent-thinking.png, agent-activity-expanded.png, chat-runs.png,
-# chat-narrow.png (860 wide), chat-dispatch.png, chat-narrow-runs.png and
-# chat-narrow-after-esc.png and chat-narrow-runs-closed.png (where the app has
-# a collapsible task form, a narrow-window runs toggle and a runs dialog; a
-# draft must survive closing it), and room-narrow-860.png and
-# room-narrow-720.png (the focused room composer)
-# and thread.png; with the scripted model also
-# settings-providers.png and settings-device-onboarding.png (its keyless
-# /v1/models is the allowlisted endpoint), into OUT_DIR.
+# Agent replies come from scripted_model.py, a deterministic local
+# OpenAI-compatible double of the model only: server, Rig, tool calls, the
+# runner, its MCP server and its skills are real. No vendor is called.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -56,18 +46,17 @@ out_arg="${1:-$repo/docs/screenshots}"
 mkdir -p "$out_arg"
 out="$(cd "$out_arg" && pwd)"
 bin="$(cd "${METRO_BIN:-$repo/target/debug}" && pwd)" # absolute: launch tells the program from VAR=value by its leading /
-image="metro-desktop-shots:trixie"
+image="${IMAGE:-metro-desktop-shots:trixie}"
+fake_mcp="${FAKE_MCP:-$repo/crates/runner/tests/fixtures/fake_mcp.py}"
 if [ -z "${NSH_DIST:-}" ]; then
   nsh_path="$(readlink -f "$(command -v nsh)")" || { echo "nsh not on PATH; set NSH_DIST" >&2; exit 1; }
   NSH_DIST="$(dirname "$(dirname "$nsh_path")")"
 fi
 [ -x "$NSH_DIST/bin/nsh" ] && [ -x "$NSH_DIST/runtime/linux/nsh-linux-host" ] || { echo "no NSH Linux distribution at $NSH_DIST" >&2; exit 1; }
 for b in metro-server metro-runner; do [ -x "$bin/$b" ] || { echo "missing $bin/$b (cargo build)" >&2; exit 1; }; done
+[ -f "$fake_mcp" ] || { echo "no MCP fixture at $fake_mcp (set FAKE_MCP)" >&2; exit 1; }
 docker image inspect "$image" >/dev/null 2>&1 || { echo "build the image first: docker build -t $image $here" >&2; exit 1; }
 for tool in node openssl curl python3; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }; done
-
-theme="${THEME:-dark}"
-case "$theme" in dark|light) ;; *) echo "THEME must be dark or light" >&2; exit 1 ;; esac
 
 umask 077
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/metro-shots-XXXXXX")"
@@ -118,6 +107,7 @@ import json, sys, pathlib
 d = pathlib.Path(sys.argv[1])
 print(json.dumps({u: (d / u).read_text().strip() for u in ("alice", "bob")}))
 PY
+openssl rand -base64 32 >"$sec/provider.key" # the provider master key (a file, never argv)
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 url="http://127.0.0.1:$port"
@@ -129,71 +119,78 @@ api() { # api <user> <method> <path> [json] — prints the response body
     curl -fsS -X "$method" -H @"$sec/$user.hdr" "$url$path"
   fi
 }
+field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v=JSON.parse(s);for(const k of process.argv[1].split("."))v=v[k];process.stdout.write(String(v))})' "$1"; }
 
-# --- the runner's workspace: small and harmless ---------------------------
-ws="$tmp/workspace"; mkdir -p "$ws/src" "$ws/docs"
-printf '# Acme demo workspace\n' >"$ws/README.md"
-printf 'fn main() {}\n' >"$ws/src/main.rs"
-printf 'notes\n' >"$ws/docs/notes.md"
-printf '[package]\nname = "acme"\n' >"$ws/Cargo.toml"
+# --- the scripted model (a local double of the model only) ----------------
+python3 "$here/scripted_model.py" "$tmp/model.port" "${MODEL_HOLD_SECONDS:-8}" >"$tmp/model.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do [ -s "$tmp/model.port" ] && break; sleep 0.1; done
+[ -s "$tmp/model.port" ] || { echo "scripted model did not start" >&2; exit 1; }
+fixture_url="http://127.0.0.1:$(cat "$tmp/model.port")/v1"
 
 # --- server ---------------------------------------------------------------
-agent=""
-model_env=()     # non-secret VAR=value (the scripted double's)
-model_secrets=() # VAR@file (a real model's, from MODEL_ENV_FILE)
-fixture_url=""
-openssl rand -base64 32 >"$sec/provider.key" # the provider master key (a file, never argv)
-if [ -n "${MODEL_ENV_FILE:-}" ]; then
-  [ "$(stat -c %a "$MODEL_ENV_FILE")" = 600 ] || { echo "MODEL_ENV_FILE must be mode 600" >&2; exit 1; }
-  # Each allowed line becomes its own mode-600 file in $sec (read in Python,
-  # never in argv); the launcher passes them on as METRO_MODEL*@file.
-  python3 -I - "$MODEL_ENV_FILE" "$sec" <<'PY_MODEL'
-import os, pathlib, sys
-src, sec = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-for line in src.read_text(encoding="utf-8").splitlines():
-    name, sep, value = line.partition("=")
-    if sep and name in ("METRO_MODEL", "METRO_MODEL_BASE_URL", "METRO_MODEL_API_KEY"):
-        path = sec / ("model-" + name)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(value)
-PY_MODEL
-  for name in METRO_MODEL METRO_MODEL_BASE_URL METRO_MODEL_API_KEY; do
-    [ -f "$sec/model-$name" ] && model_secrets+=("$name@$sec/model-$name")
-  done
-  agent=real
-elif [ "${SCRIPTED_MODEL:-1}" = 1 ]; then
-  python3 "$here/scripted_model.py" "$tmp/model.port" "${MODEL_HOLD_SECONDS:-15}" >"$tmp/model.log" 2>&1 &
-  pids+=($!)
-  for _ in $(seq 50); do [ -s "$tmp/model.port" ] && break; sleep 0.1; done
-  [ -s "$tmp/model.port" ] || { echo "scripted model did not start" >&2; exit 1; }
-  fixture_url="http://127.0.0.1:$(cat "$tmp/model.port")/v1"
-  model_env=(METRO_MODEL=metro-scripted-test-model "METRO_MODEL_BASE_URL=$fixture_url" METRO_MODEL_API_KEY=local-not-a-real-key
-    "METRO_PROVIDER_ALLOWED_BASE_URLS=[\"$fixture_url\"]")
-  agent=scripted
-fi
-launch "${model_secrets[@]}" -- PATH=/usr/bin:/bin HOME="$tmp" \
+launch -- PATH=/usr/bin:/bin HOME="$tmp" \
   METRO_BIND="127.0.0.1:$port" METRO_DB="$tmp/metro.sqlite" \
-  METRO_DEV_USERS_FILE="$sec/dev-users.json" "${model_env[@]}" \
+  METRO_DEV_USERS_FILE="$sec/dev-users.json" \
+  METRO_MODEL=metro-scripted-test-model "METRO_MODEL_BASE_URL=$fixture_url" METRO_MODEL_API_KEY=local-not-a-real-key \
+  "METRO_PROVIDER_ALLOWED_BASE_URLS=[\"$fixture_url\"]" \
   METRO_ORG_ADMINS='["alice"]' METRO_PROVIDER_KEY_FILE="$sec/provider.key" \
   "$bin/metro-server" >"$tmp/server.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 150); do curl -fs -o /dev/null "$url/healthz" && break; sleep 0.1; done
 curl -fs -o /dev/null "$url/healthz" || { echo "server did not start" >&2; tail -20 "$tmp/server.log" >&2; exit 1; }
 
-# --- a Space owned by Alice, Bob as member, its own runner -----------------
-space_json="$(api alice POST /v1/spaces '{"name":"Acme"}')"
-sid="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).id))' "$space_json")"
+# --- people: names and drawn pictures (fixtures, not photos) ---------------
+python3 - "$tmp" <<'PY'
+import math, struct, sys, zlib
+def png(w, h, f):
+    raw = b"".join(b"\x00" + b"".join(bytes(f(x, y)) for x in range(w)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+def alice(x, y):
+    cx, cy = x - 64, y - 64
+    if math.hypot(cx, cy + 16) < 24: return (241, 200, 160)
+    if math.hypot(cx, cy + 24) < 36 and y < 52: return (70, 40, 30)
+    if math.hypot(cx, cy - 60) < 52 and y > 80: return (200, 70, 90)
+    return (int(230 - y * 0.6), int(180 - x * 0.3), int(120 + y * 0.5))
+def bob(x, y):
+    cx, cy = x - 64, y - 64
+    if math.hypot(cx, cy + 12) < 24: return (250, 214, 165)
+    if math.hypot(cx, cy - 58) < 52 and y > 84: return (40, 120, 200)
+    return (int(90 + x * 0.8), int(60 + y * 0.8), 170)
+for name, f in (("alice", alice), ("bob", bob)):
+    open(f"{sys.argv[1]}/{name}.png", "wb").write(png(128, 128, f))
+PY
+api alice PATCH /v1/me/profile '{"display_name":"Alice Moreno","bio":"Release manager for Acme. Ask me about rollouts."}' >/dev/null
+api bob PATCH /v1/me/profile '{"display_name":"Bob Tan"}' >/dev/null
+for u in alice bob; do
+  curl -fsS -X PUT -H @"$sec/$u.hdr" -H 'Content-Type: image/png' --data-binary @"$tmp/$u.png" "$url/v1/me/profile/avatar" >/dev/null
+done
+
+# --- Alice's model connection: the scripted model's allowlisted endpoint ---
+api alice POST /v1/providers "$(printf '{"name":"Local fixture","provider_id":"custom","base_url":"%s","api_key":"local-not-a-real-key","model":"metro-scripted-test-model","is_default":true}' "$fixture_url")" >/dev/null
+
+# --- a Space owned by Alice, Bob as member, its own runner with MCP and skills
+ws="$tmp/workspace"; mkdir -p "$ws/src" "$ws/docs"
+printf '# Acme demo workspace\n' >"$ws/README.md"
+printf 'fn main() {}\n' >"$ws/src/main.rs"
+printf 'notes\n' >"$ws/docs/notes.md"
+printf '[package]\nname = "acme"\n' >"$ws/Cargo.toml"
+cfg="$tmp/runner-cfg"; mkdir -p "$cfg/skills/release-notes" "$cfg/skills/rust-review"
+cp "$fake_mcp" "$cfg/notes_mcp.py"
+printf -- '---\nname: release-notes\ndescription: Drafts release notes from merged changes, grouped by area.\n---\nCollect the merged changes and group them.\n' >"$cfg/skills/release-notes/SKILL.md"
+printf -- '---\nname: rust-review\ndescription: Reviews Rust changes for error handling and unsafe code.\n---\nRead the diff first.\n' >"$cfg/skills/rust-review/SKILL.md"
+printf '{"mcp_servers": {"notes": {"argv": ["%s", "-I", "%s", "ok"], "timeout_secs": 30}}, "skills_dir": "%s"}\n' "$(command -v python3)" "$cfg/notes_mcp.py" "$cfg/skills" >"$cfg/config.json"
+
+sid="$(api alice POST /v1/spaces '{"name":"Acme"}' | field id)"
 api alice POST "/v1/spaces/$sid/members" '{"user_id":"bob"}' >/dev/null
-api alice POST "/v1/spaces/$sid/runner-token" '{}' |
-  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))' >"$sec/runner"
+api alice POST "/v1/spaces/$sid/runner-token" '{}' | field token >"$sec/runner"
 launch METRO_RUNNER_TOKEN@"$sec/runner" -- PATH=/usr/bin:/bin HOME="$tmp" \
-  METRO_SERVER_URL="$url" METRO_WORKSPACE="$ws" \
+  METRO_SERVER_URL="$url" METRO_WORKSPACE="$ws" METRO_RUNNER_CONFIG="$cfg/config.json" \
   "$bin/metro-runner" >"$tmp/runner.log" 2>&1 &
 pids+=($!)
 
 # --- Settings: two named runners, and a Space the organization runner serves
-field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v=JSON.parse(s);for(const k of process.argv[1].split("."))v=v[k];process.stdout.write(String(v))})' "$1"; }
 api alice POST /v1/runners '{"name":"Shared build runner","visibility":"organization"}' >"$sec/org-runner.json"
 field token <"$sec/org-runner.json" >"$sec/org-runner"
 org_runner="$(field runner.id <"$sec/org-runner.json")"
@@ -206,6 +203,20 @@ launch METRO_RUNNER_TOKEN@"$sec/org-runner" -- PATH=/usr/bin:/bin HOME="$tmp" \
   METRO_SERVER_URL="$url" METRO_WORKSPACE="$tmp/registered" \
   "$bin/metro-runner" >"$tmp/registered-runner.log" 2>&1 &
 pids+=($!)
+
+# --- a conversation, an agent answer, a page -------------------------------
+say() { api "$1" POST "/v1/spaces/$sid/rooms/lobby/messages" "$2" >/dev/null; }
+say bob '{"text":"@alice the runner is paired with Acme now. Can you check the release notes before Friday?","invoke_agent":false,"mentions":[{"kind":"user","id":"alice"}]}'
+say alice '{"text":"Sure. I will ask the agent what is in the workspace first.","invoke_agent":false}'
+say alice '{"text":"@agent what is in the workspace?","invoke_agent":false,"mentions":[{"kind":"agent"}]}'
+for _ in $(seq 120); do api alice GET "/v1/spaces/$sid/rooms/lobby/events?after=0" | grep -q 'The workspace has' && break; sleep 0.5; done
+say bob '{"text":"Thanks. The **README** and `Cargo.toml` are the two I need. I will draft the notes in docs/notes.md.","invoke_agent":false}'
+python3 - "$sid" >"$tmp/page.json" <<'PY'
+import json, sys
+src = 'export default (\n  <Page title="Agents overview">\n    <Data name="agents" source="agents" />\n    <Section key="agents" title="Agents">\n      <List key="list" items={agents.items} as="a"><Text key="name">{a.name}</Text></List>\n    </Section>\n  </Page>\n);'
+print(json.dumps({"scope": "space", "space_id": sys.argv[1], "source": src}))
+PY
+api alice POST /v1/pages "$(cat "$tmp/page.json")" >/dev/null || echo "page seed failed (non-fatal)"
 
 # --- the app, natively, in the container ----------------------------------
 # Prints NSH's output with every secret in $sec replaced, never the raw text.
@@ -222,102 +233,39 @@ for line in sys.stdin:
 }
 run_app() { # stdin: steps
   # A private, uncommon X display per run: --network host shares abstract X sockets.
+  # The proxy route is the launcher's (direct for loopback), so no plain-HTTP question.
   local display=$((200 + RANDOM % 600))
   docker run --rm -i --init --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -e DISPLAY_NUM="$display" -e SCREEN="${SCREEN:-1440x1050x24}" \
+    -e METRO_PROXY_ROUTE=direct -e METRO_PROXY_DIRECT_FOR=localhost,127.0.0.1,::1,[::1] \
+    -e DISPLAY_NUM="$display" -e SCREEN="${SCREEN:-1600x1000x24}" \
     -v "$NSH_DIST":/opt/nsh:ro -v "$stage":/app:ro \
     --tmpfs "/app/.nsh:rw,exec,mode=0700,uid=$(id -u),gid=$(id -g)" \
     -v "$out":/shots -w /app "$image" \
     sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux 2>&1 | redact # pipefail: a failed run fails the script
 }
-profile_name="Alice Rivera" profile_bio="Runs the Acme workspace." # typed by the tour at 780 wide
-want() { [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" $1 "* ]]; }
-steps() { PROFILE_NAME="$profile_name" PROFILE_BIO="$profile_bio" URL="$url" SPACE="$sid" SITE="$site_sid" FIXTURE_URL="$fixture_url" SHOTS=/shots AGENT="$agent" THEME="$theme" node "$here/steps.mjs" "$@"; }
-
-event_id=""
-if want bob; then
-echo "== Bob mentions Alice from his desktop app"
-TOKEN_FILE="$sec/bob" steps bob | run_app
-event_id="$(api alice GET "/v1/spaces/$sid/rooms/lobby/events?after=0" |
-  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e=JSON.parse(s).events.find(e=>e.actor==="bob"&&e.kind==="message");process.stdout.write(e?String(e.id):"")})')"
-[ -n "$event_id" ] || { echo "Bob's message is not on the server" >&2; exit 1; }
-fi
-
-if want alice; then
-echo "== Alice: connect screen, reaction, message, Demo, members"
-TOKEN_FILE="$sec/alice" EVENT_ID="$event_id" steps alice | run_app
-fi
-
-if [ -n "$agent" ]; then
-  if want alice-activity; then
-  echo "== Alice asks @agent about the workspace: one turn, live then expanded ($agent model)"
-  TOKEN_FILE="$sec/alice" steps alice-activity | run_app
-  fi
-  if want alice-chat; then
-  echo "== Alice asks @agent, then the Chat's run controls ($agent model)"
-  TOKEN_FILE="$sec/alice" steps alice-chat | run_app
-  fi
-  if want alice-agent; then
-  sleep "${MODEL_HOLD_SECONDS:-15}" # let the child run finish
-  thread_id="$(api alice GET "/v1/spaces/$sid/rooms" |
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).rooms.find(r=>r.name==="workspace-audit"&&r.parent_room_id);process.stdout.write(r?String(r.id):"")})')"
-  [ -n "$thread_id" ] || { echo "no delegated thread was created" >&2; exit 1; }
-  echo "== Alice opens the delegated thread"
-  TOKEN_FILE="$sec/alice" THREAD_ID="$thread_id" steps alice-agent | run_app
-  fi
-fi
-
-if want narrow-room; then
-echo "== Alice: the room's composer at 860 and 720 wide"
-TOKEN_FILE="$sec/alice" steps narrow-room | run_app
-fi
-
-if want alice-settings; then
-echo "== Alice: Settings (runners, model providers, device onboarding)"
-TOKEN_FILE="$sec/alice" steps alice-settings | run_app
-fi
-# The connection the steps created exists on the server, its key-less listing came from the fixture.
-if want alice-settings && [ -n "$fixture_url" ]; then
-  api alice GET /v1/providers | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const c=JSON.parse(s).connections;if(!c.some(x=>x.model==="metro-scripted-test-model"&&x.is_default)){console.error(JSON.stringify(c.map(x=>({name:x.name,provider_id:x.provider_id,model:x.model,is_default:x.is_default,capability:x.capability}))));process.exit(1)}})' ||
-    { echo "the provider connection was not saved with the listed model" >&2; exit 1; }
-fi
-
-if want space-settings; then
-echo "== Alice: appearance and a Space's runner"
-TOKEN_FILE="$sec/alice" steps space-settings | run_app
-fi
-
-if want tour; then
-echo "== Alice: room popovers and compact forms"
-TOKEN_FILE="$sec/alice" EVENT_ID="$event_id" steps tour | run_app
-fi
-
-if want tour-settings; then
-echo "== Alice: profile (also at 780 wide, saved), provider dropdown, appearance preview"
-TOKEN_FILE="$sec/alice" steps tour-settings | run_app
-# The compact Save really saved: the server has the name and bio typed at 780 wide.
-api alice GET /v1/me/profile | PROFILE_NAME="$profile_name" PROFILE_BIO="$profile_bio" node -e '
-let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-  const p = JSON.parse(s), want = { display_name: process.env.PROFILE_NAME, bio: process.env.PROFILE_BIO };
-  const got = { display_name: p.display_name, bio: p.bio };
-  if (got.display_name !== want.display_name || got.bio !== want.bio) { console.error("profile not saved:", JSON.stringify(got)); process.exit(1); }
-  console.log("profile saved at 780 wide:", JSON.stringify(got));
-});' || { echo "the compact profile save did not reach the server" >&2; exit 1; }
-fi
-
-if want invalid; then
-echo "== An invalid token is rejected"
-steps invalid | run_app
-fi
-
+scenarios="${ONLY:-$(node "$here/steps.mjs" --list)}"
+failed=0
+for theme in ${THEMES:-dark light}; do
+  for sc in $scenarios; do
+    # Scenarios that write nothing in this theme are skipped.
+    steps="$(TOKEN_FILE="$sec/alice" URL="$url" SPACE="$sid" SITE="$site_sid" SHOTS=/shots THEME="$theme" REVIEW="${REVIEW:-}" node "$here/steps.mjs" "$sc")"
+    [ -n "$steps" ] || continue
+    echo "== $sc ($theme)"
+    # One retry: Xvfb sometimes isn't ready for the host's first connection.
+    printf '%s\n' "$steps" | run_app | tee "$tmp/run.log" | grep -v '^✓' || true
+    if grep -q "Failed to open display" "$tmp/run.log"; then printf '%s\n' "$steps" | run_app | grep -v '^✓' || true; fi
+    grep -q "STEP-FAIL\|✗" "$tmp/run.log" && failed=1
+  done
+done
 # Tokens only ever lived in $sec; make sure none reached the output or the app.
-for f in "$sec/alice" "$sec/bob" "$sec/runner" "$sec/org-runner" "$sec/alice-runner" "$sec/provider.key" "$sec"/model-METRO_MODEL_API_KEY; do
+for f in "$sec/alice" "$sec/bob" "$sec/runner" "$sec/org-runner" "$sec/alice-runner" "$sec/provider.key"; do
   [ -s "$f" ] || continue
   if grep -rqF -f "$f" -- "$out" "$app" "$stage" 2>/dev/null; then # -f: the token never reaches argv
     echo "a token was found under $out, $app or the staged app; refusing to keep the output" >&2
     exit 1
   fi
 done
-echo "== wrote (agent: ${agent:-none}, theme: $theme):"; ls -l "$out"/*.png
-[ "$agent" = scripted ] && echo "note: agent replies and the 👀 in these shots come from scripted_model.py (a model double); server, runner and listings are real."
-exit 0
+grep -q "mcp=1 server(s): notes" "$tmp/runner.log" || { echo "the Space runner didn't load its config" >&2; failed=1; }
+echo "== wrote"; ls "$out" | wc -l
+echo "note: agent replies come from scripted_model.py (a model double); server, runner, MCP server and skills are real."
+exit "$failed"

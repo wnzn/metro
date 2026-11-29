@@ -161,6 +161,7 @@ for line in sys.stdin:
 # A private, uncommon X display per run: --network host shares abstract X sockets.
 TOKEN_FILE="$sec/alice" URL="$url" SHOTS=/shots node "$here/discovery-steps.mjs" alice |
   docker run --rm -i --init --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e METRO_PROXY_ROUTE=direct -e METRO_PROXY_DIRECT_FOR=localhost,127.0.0.1,::1,[::1] \
     -e DISPLAY_NUM=$((200 + RANDOM % 600)) -e SCREEN=1440x1050x24 \
     -v "$NSH_DIST":/opt/nsh:ro -v "$stage":/app:ro \
     --tmpfs "/app/.nsh:rw,exec,mode=0700,uid=$(id -u),gid=$(id -g)" \

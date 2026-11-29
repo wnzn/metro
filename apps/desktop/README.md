@@ -85,12 +85,14 @@ from a read-only install, with Docker `--network none`
   which showed its time. After quitting, the app's listeners and child
   processes had all ended. On reopening, the same room, the message and the
   saved profile and avatar were all still there
-  ([screenshot](../../docs/screenshots/local-workspace-relaunch.png)).
+  (that QA screenshot isn't kept; [this one](../../docs/screenshots/local-workspace.png)
+  shows the local workspace in the current source, against the app's test
+  fixtures, with **On this device** in the account row).
 - **Settings** opens as a window over the app, with **Profile**,
   **Runners**, **Model providers**, **Model routing** and **Appearance**.
 - **Profile:** the display name and a picture chosen through the native
   Linux file picker were saved, and the avatar showed next to the message
-  ([screenshot](../../docs/screenshots/settings-profile.png)). Your
+  ([screenshot of the current source](../../docs/screenshots/settings-profile.png)). Your
   **User ID** is shown here, not in the sidebar.
 - **Sidebar footer:** shows where you're connected and your id. It says
   *On this device* only when the session is positively identified as this
@@ -615,13 +617,13 @@ that conversation has loaded.
 
 | | |
 | --- | --- |
-| ![The minimized inspector over #lobby in the light theme: one strip reading Context 9%, No active runs, 4 tokens today, Runner online](../../docs/screenshots/inspector-strip.png) | ![The Context tab: 9% of the input budget, a bar of its parts with the auto-compact marker, the parts listed with their token counts, 2 skills · 1 MCP server in use, and Compaction](../../docs/screenshots/inspector-context.png) |
+| ![The minimized inspector over #lobby in the light theme: one strip with context used, active runs, tokens today and Runner online](../../docs/screenshots/inspector-strip.png) | ![The Context tab: the share of the input budget used, a bar of its parts with the auto-compact marker, the parts listed with their token counts, 2 skills · 1 MCP server in use, and Compaction](../../docs/screenshots/inspector-context.png) |
 | Minimized: the strip | Context |
 | ![The Tools tab: the dedicated Space runner online, the MCP server notes (not started yet) and the skills release-notes and rust-review, each with an on/off switch](../../docs/screenshots/inspector-tools.png) | ![The Files tab: the Space runner's workspace with docs/, src/, Cargo.toml and README.md, read only](../../docs/screenshots/inspector-files.png) |
 | Tools | Files |
-| ![The Usage tab in the light theme: one table of tokens, input, output and model calls for this conversation, today, this month and the Space, then the latest runs here and the Space's totals by member](../../docs/screenshots/inspector-usage.png) | ![The Runs tab in the light theme: a completed run in this conversation with Open; Runs sits in the tab row and Usage moved under ⋯](../../docs/screenshots/inspector-runs.png) |
+| ![The Usage tab in the light theme: one table of tokens, input, output and model calls for this conversation, today, this month and the Space, then the latest runs here and the Space's totals by member](../../docs/screenshots/inspector-usage.png) | ![The Runs tab in the light theme: two completed runs in this conversation, each with Open; Runs sits in the tab row and Usage moved under ⋯](../../docs/screenshots/inspector-runs.png) |
 | Usage | Runs |
-| ![The ⋯ More tabs menu open under the tab row, holding Runs](../../docs/screenshots/inspector-more-tabs.png) | ![Personal Chat with the inspector open on Runs: a completed run in Acme › #lobby with Open and Follow up, and New task](../../docs/screenshots/chat-runs.png) |
+| ![The ⋯ More tabs menu open under the tab row, holding Runs](../../docs/screenshots/inspector-more-tabs.png) | ![Personal Chat with the inspector open on Runs: two completed runs in Acme › #lobby, each with Open and Follow up, and New task](../../docs/screenshots/chat-runs.png) |
 | More tabs | Runs in the Chat |
 
 These were taken from the source with a local scripted model, the real

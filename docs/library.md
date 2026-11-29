@@ -512,9 +512,10 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > including finding an unindexed Markdown file by its name, were checked
 > natively later, at `95a3d2b` ([acceptance](acceptance.md#staged-quick-search-as-you-type-2026-11-23-project-manager-local)).
 
-The screenshots below were retaken on 2026-11-24 from `eea7221` and show
-the Library page in the sidebar, the media model in Settings (then under
-**Model providers**), and file search in Search › Documents & media.
+The screenshots below were retaken on 2026-11-30 from the source (in the
+source, not released) and show the Library page in the sidebar and file
+search in Search › Documents & media. The media model was chosen in
+**Settings → Model choices** before them.
 They're native Linux captures, taken against the real `metro-server`
 binary, with a **scripted** media endpoint, so the scores show only that
 the wiring works and say nothing about ranking quality. The files in them

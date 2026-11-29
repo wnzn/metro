@@ -17,7 +17,7 @@ const wait = (sel, t = T) => `await app.waitFor(${q(sel)}, ${q(t)})`;
 
 // The Library page, from the sidebar.
 const signIn = [
-  `await app.setViewport(1200, 1040)`,
+  `await app.setViewport(1440, 900)`,
   `await app.clear("id:server-url")`,
   `await app.type("id:server-url", ${q(URL)})`,
   `await app.type("id:access-token", ${q(token)})`,
@@ -37,12 +37,12 @@ const search = (query) => [
   wait("id:library-results"),
 ];
 
-/** Settings › Model providers: choose and save the media model (its own session: stdin steps get 30 s each). */
+/** Settings › Model choices: choose and save the media model (its own session: stdin steps get 30 s each). */
 function aliceModel() {
   return [
     ...signIn,
     `await app.press("id:nav-settings")`,
-    `await app.press("id:nav-settings:providers")`,
+    `await app.press("id:nav-settings:routing")`,
     wait("id:library-model"),
     `await app.press("id:library-model-picker")`,
     `await app.press("text:/Capture EG2 fixture/")`,

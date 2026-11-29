@@ -57,10 +57,9 @@ As seen in the 0.2.0 Linux candidate:
 The ways map to the provider ids below: the `device-*` kinds run on your
 device, and the others are [server-stored API profiles](#server-stored-api-profiles).
 The [screenshot](screenshots/settings-providers.png), retaken on
-2026-11-24 from a development build, shows the current page in the
-Settings window: **Add connection**, the **Defaults** row, and a keyless
-local test endpoint under **Custom & self-hosted**, opened with **Manage**
-to its model list. The vendor dropdown isn't open in it.
+2026-11-30 from the source (not released), shows **Settings → Model
+connections** with **Add connection** and one Chat connection to a local
+test endpoint, the default.
 
 ## Which model a run uses
 
@@ -312,7 +311,7 @@ connection's pending jobs.
 Once paired, the button becomes **Manage connection**. Earlier development
 builds showed a **Set up metro-connector** guide instead. The
 [screenshot](screenshots/settings-device-onboarding.png), retaken on
-2026-11-24, shows a development build without the launcher right after it
+2026-11-30 from the source, shows a development build without the launcher right after it
 created an on-device connection, *Home GPU*: the device token shown once
 and masked, and the steps for `metro-connector` on a headless computer. It
 isn't the packaged app's in-app pairing, which never shows the token. The app never
@@ -713,9 +712,10 @@ isn't secret and never leaves the device.
     Metro shows no chain of
     thought of its own. A step counts as thinking only when the server or
     provider labels it that way.
-  - A routed turn's group can show its route, for example *detected by
-    System One* and the use case. It never shows connection ids, prompts or
-    credentials ([screenshot](screenshots/route-attribution.png)).
+  - A routed turn's group can show its route, for example *Routed:
+    Incident review*, and which use case's model answered. It never shows
+    connection ids, prompts or credentials
+    ([screenshot](screenshots/route-attribution.png)).
   - Since 0.4.0, the group is named
     after the Space agent working the turn, can show how that agent was
     chosen (for example *Picked by classifier: Coder*; since 0.6.1,

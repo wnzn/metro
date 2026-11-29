@@ -1,0 +1,77 @@
+// Native captures of screens that need the desktop launcher, which the live
+// capture (capture.sh) doesn't run: the real app views on NSH's Linux host
+// against the test fake server and a fake launcher bridge. Fake tokens only;
+// no server, network or model. capture-fixtures.sh copies this into a
+// disposable copy of the app and runs it with `nsh test --target linux`, with
+// the bridge's address and token as real environment variables (the native
+// target takes no `modules`). Never part of the regular `nsh test` run.
+//
+//   runner-mcp-skills.png  Settings › Runners › This computer's runner › MCP servers and skills
+//   local-workspace.png    the workspace the app hosts itself ("On this device")
+
+import { open, test } from "nsh/test";
+import { BASE, header, TOKENS, world } from "./test/fakeServer";
+import { BRIDGE, BRIDGE_TOKEN } from "./src/device/test/fakeBridge";
+import { bridgeWithRunner } from "./src/features/installedRunner/test/runnerBridge";
+
+const SHOTS = "/shots";
+type Req = { method: string; url: string; headers: Record<string, string>; body?: string | null };
+
+test("runner-mcp-skills", async () => {
+  const f = world();
+  const mine = f.addRunner("This computer", "personal", "alice");
+  f.addSpace("acme", "Acme", "alice");
+  f.state.attached.set("acme", mine.id);
+  const t = bridgeWithRunner(f, mine.id, mine.name, { config: {
+    mcp: { notes: { argv: ["/home/alice/bin/notes-mcp", "--stdio"], timeout_secs: 30 }, tickets: { argv: ["/usr/local/bin/tickets-mcp"], env: { LOG_LEVEL: "info" } } },
+    skillsDir: "/home/alice/agent-skills",
+    skills: [{ name: "release-notes", description: "Drafts release notes from merged changes, grouped by area." }, { name: "rust-review", description: "Reviews Rust changes for error handling and unsafe code." }],
+  } });
+  const app = await open("./App.tsx", { network: { ...(f.network as any), ...t.network }, platform: "linux", width: 1440, height: 900 });
+  await app.setViewport(1440, 900);
+  await app.clear("id:server-url");
+  await app.type("id:server-url", BASE);
+  await app.type("id:access-token", TOKENS.alice!);
+  await app.press("id:connect");
+  await app.waitFor("id:nav-chat");
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:runners");
+  await app.waitFor("id:runners-settings");
+  await app.waitFor("id:runner-config-toggle:toggle");
+  await app.press("id:runner-config-toggle:toggle");
+  await app.waitFor("text:release-notes · Drafts release notes from merged changes, grouped by area.", { timeout: 10000 });
+  await app.scroll("id:runners-settings", 400).catch(() => {});
+  await app.wait(500);
+  await app.screenshot(`${SHOTS}/runner-mcp-skills.png`);
+}, 120000);
+
+test("local-workspace", async () => {
+  // A launcher that hosts carol's workspace on this computer: the app opens it at start.
+  const local = world();
+  local.addSpace("notes", "Home notes", "carol");
+  local.post("notes/lobby", { kind: "message", actor: "carol", actor_id: "carol", text: "Groceries for the weekend: rice, eggs, mangoes.", created_at: "2026-11-29T09:12:00.000Z" } as any);
+  local.post("notes/lobby", { kind: "message", actor: "carol", actor_id: "carol", text: "Call the plumber on Monday about the kitchen sink.", created_at: "2026-11-29T09:14:00.000Z" } as any);
+  const LOCAL = "http://127.0.0.1:41234";
+  const status = { bridge: 1, version: "test", instance: "primary", kinds: [], session: null, connections: [], local: "stopped" };
+  const ok = (body: unknown) => ({ status: 200, headers: { "cache-control": "no-store" }, body });
+  const bridge = (req: Req) => {
+    const path = new URL(req.url).pathname;
+    if (header(req as any, "authorization") !== `Bearer ${BRIDGE_TOKEN}`) return { status: 401, body: { error: { code: "unauthorized", message: "Unauthorized." } } };
+    if (path === "/v1/status" || path === "/v1/session") return ok(status);
+    if (path === "/v1/local-workspace/open") return ok({ server_url: LOCAL, token: TOKENS.carol });
+    return { status: 404, body: { error: { code: "not_found", message: "Unknown path." } } };
+  };
+  const network: Record<string, (req: Req) => unknown> = {};
+  for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+    const inner = (local.network as any)[`${m} ${BASE}/v1/*`];
+    network[`${m} ${LOCAL}/v1/*`] = (req: Req) => inner({ ...req, url: req.url.replace(LOCAL, BASE) });
+    network[`${m} ${BRIDGE}/v1/*`] = bridge;
+  }
+  const app = await open("./App.tsx", { network, platform: "linux", width: 1440, height: 900 });
+  await app.setViewport(1440, 900);
+  await app.waitFor("id:space:notes", { timeout: 15000 });
+  await app.press("id:space:notes");
+  await app.waitFor("text:Call the plumber on Monday about the kitchen sink.");
+  await app.wait(800);
+  await app.screenshot(`${SHOTS}/local-workspace.png`);
+}, 120000);
