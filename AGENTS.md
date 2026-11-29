@@ -148,6 +148,17 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   rechecks access and assignment before returning bounded results. It
   never uses a model, posts in a room, indexes content or falls back to
   another runner or the server filesystem.
+- The desktop **inspector** (in the source, not released) floats over the
+  Chat or a Space conversation, docked right, minimized by default to a
+  strip of facts; its tabs (Context, Tools, Web, Files, Usage, Runs) and
+  strip facts are a per-device checklist. It describes the conversation the
+  composer writes to, and reads nothing for it until the store has loaded
+  (verified) that conversation. In a room it doesn't poll the runs list
+  unless its Runs tab is open. Compact now is the `/compact` command
+  without a focus and never touches the draft. The Web tab lists searches,
+  fetched pages and https links from loaded events, loads nothing until
+  pressed, and opens pages in an incognito web view with no download
+  handler (nsh.json `webview`), or in the browser where none is available.
 - A registered runner never runs check or MCP commands as unsandboxed host
   processes, because they could read sibling Spaces' roots. Check and MCP
   need `METRO_SANDBOX=docker`, which mounts only the claiming Space's root

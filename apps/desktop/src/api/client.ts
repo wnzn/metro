@@ -3,6 +3,8 @@
 // decide between retrying, stopping, and what to tell the user.
 
 import { discoveryApi } from "./discovery";
+import { inspectorApi, parseTotals } from "./inspector";
+import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
 import { libraryApi } from "./library";
@@ -144,6 +146,8 @@ export type Run = {
   id: string; spaceId: string; roomId: string; status: string; actor: string; task: string;
   kind?: "room"; agentId?: string; triggerEventId?: number; startedAt?: string;
   compactionFailure?: string;
+  /** Token counters of the run's model calls, for its starter and the Space owner; absent when none were recorded. */
+  usage?: UsageTotals;
 };
 
 export type CompactionPrefs = { auto: boolean; at_percent: number };
@@ -605,6 +609,8 @@ export function createClient(options: ClientOptions) {
     // Monitoring events (src/api/monitoring.ts): one Space, My Chat or the instance; never an aggregate.
     ...monitoringApi(request),
     ...webSearchPrefsApi(request),
+    // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
+    ...inspectorApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),
@@ -1425,7 +1431,7 @@ function toRoom(v: WireRoom): Room {
 }
 
 type WireRun = { id: string | number; space_id: string | number; room_id: string | number; status: string; actor: string; task: string;
-  kind?: unknown; agent_id?: unknown; trigger_event_id?: unknown; started_at?: unknown; compaction_failure?: unknown };
+  kind?: unknown; agent_id?: unknown; trigger_event_id?: unknown; started_at?: unknown; compaction_failure?: unknown; usage?: unknown };
 function isRun(v: unknown): v is WireRun {
   return (
     isObject(v) &&
@@ -1442,6 +1448,7 @@ function toRun(r: WireRun): Run {
   const startedAt = toCreatedAt(r.started_at);
   const reason = isObject(r.compaction_failure) && typeof r.compaction_failure.message === "string"
     ? r.compaction_failure.message.trim().slice(0, 1200) : "";
+  const usage = r.usage === undefined ? null : parseTotals(r.usage);
   return {
     id: String(r.id), spaceId: String(r.space_id), roomId: String(r.room_id),
     status: r.status, actor: r.actor, task: r.task,
@@ -1450,6 +1457,7 @@ function toRun(r: WireRun): Run {
     ...(isEventId(r.trigger_event_id) ? { triggerEventId: r.trigger_event_id } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(reason ? { compactionFailure: reason } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 

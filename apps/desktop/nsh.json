@@ -18,6 +18,7 @@
     },
     "process": { "env": ["METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN", "METRO_PROXY_ROUTE", "METRO_PROXY_DIRECT_FOR"] },
     "openUrl": { "schemes": ["https", "http"] },
+    "webview": { "hosts": ["*"] },
     "picker": true,
     "clipboard": true,
     "statusBar": true,

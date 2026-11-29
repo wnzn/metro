@@ -220,6 +220,7 @@ test("Retry is for your retriable runs only, is busy once, and displays the new 
   f.state.runs.push(oldRun, { ...oldRun, id: "run_other", actor: "bob" },
     { id: "run_legacy", space_id: "acme", room_id: "lobby", status: "cancelled", actor: "alice", task: "Earlier task" });
   const app = await launch(f, 1200, true);
+  await app.press("id:inspector-toggle"); // the runs are in the inspector, which starts minimized
   await app.waitFor("id:run-retry:run_failed");
   expect(app.shows("id:run-retry:run_other")).toBe(false);
   expect(app.shows("id:run-retry:run_legacy")).toBe(false);

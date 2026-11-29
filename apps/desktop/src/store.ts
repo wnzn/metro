@@ -340,6 +340,18 @@ let failures = 0;
 let lastListsRefresh = 0;
 let lastRunsRefresh = 0;
 let compactionRunRefresh = false;
+/** A Space's inspector shows its runs: read them in Spaces too (the Chat always does). */
+let runsWatchers = 0;
+/** The inspector shows runs (or their count) in a Space; returns the undo. */
+export function watchRuns(): () => void {
+  runsWatchers++;
+  lastRunsRefresh = 0; // at the next poll, never an extra one
+  let done = false;
+  return () => {
+    if (!done) runsWatchers--;
+    done = true;
+  };
+}
 const cursors = new Map<string, number>();
 const inflight = new Map<string, Promise<void>>();
 const pollAgain = new Set<string>();
@@ -1567,6 +1579,55 @@ export async function runComposerCommand(): Promise<void> {
     }
     if (here() && unchanged()) commandHint.set(commandError(error));
     if (isAccessDenial(error)) origin.deny();
+  } finally {
+    if (sameSession()) {
+      const running = new Set(commandsRunning());
+      running.delete(scope);
+      commandsRunning.set(running);
+    }
+  }
+}
+
+/**
+ * Compact now (the inspector's Context tab): the composer's /compact command
+ * for the conversation the composer writes to, without a focus and without
+ * touching the draft. Resolves with an error to show where the button is,
+ * or null (done, or nothing to do here any more).
+ */
+export async function compactConversation(): Promise<string | null> {
+  const c = client;
+  const scope = activeScope();
+  const sid = activeSpaceId(), rid = composerRoomId();
+  const where = composerCommandPlace();
+  const chat = where === "chat";
+  const pane = replyPane();
+  if (!c || sending() || compacting() || !scope || settingsOpen() ||
+    (chat ? !!chatUnavailable() : !sid || !rid || !inSpaceComposer() ||
+      !!pane && (!replyAnchor() || !activeLoaded()))) return null;
+  const command = parseCommand("/compact", where)?.command;
+  if (!command) return null;
+  const to: SendDestination = chat ? chatDestination() : { kind: "room", spaceId: sid!, roomId: rid! };
+  const origin = captureSendOrigin(c, to);
+  const sameSession = guard();
+  const navigation = navigationGeneration;
+  const here = () => origin.current() && navigation === navigationGeneration && activeScope() === scope && replyPane() === pane &&
+    !settingsOpen() && (chat ? !chatUnavailable() : inSpaceComposer());
+  commandsRunning.set(new Set(commandsRunning()).add(scope));
+  try {
+    await command.run(c, to, "");
+    if (here()) {
+      notice.set("Conversation summarized");
+      announce("Conversation summarized");
+    }
+    kick();
+    return null;
+  } catch (error) {
+    if (sameSession() && error instanceof ApiError && error.kind === "auth") {
+      disconnect(error.message);
+      return null;
+    }
+    if (isAccessDenial(error)) origin.deny();
+    return here() ? commandError(error) : null;
   } finally {
     if (sameSession()) {
       const running = new Set(commandsRunning());
@@ -3018,7 +3079,7 @@ async function tick(sess: number) {
       if (sid && rid && view() === "room") {
         const pane = replyPane();
         await Promise.all([pollRoom(sid, rid), pane ? pollRoom(sid, pane.roomId) : undefined]);
-        if (sess === session && compactionRunRefresh) await refreshRuns();
+        if (sess === session && (compactionRunRefresh || runsWatchers > 0 && Date.now() - lastRunsRefresh >= RUNS_REFRESH_MS)) await refreshRuns();
         if (sid === activeSpaceId() && rid === activeRoomId() && basePlace() === "space") {
           const current = replyPane();
           const recent = current ? undefined : rooms().filter(r => r.parentRoomId === rid && r.anchorEventId !== undefined);

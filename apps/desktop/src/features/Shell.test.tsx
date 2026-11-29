@@ -49,7 +49,7 @@ test("navigation collapses and restores with its draft, and stays collapsed acro
   await app.type("id:new-space-name", "Unfinished space");
   await app.press("label:Hide workspace navigation");
   await app.waitFor("label:Show workspace navigation");
-  expect(app.shows("id:runs-aside")).toBe(true);
+  expect(app.shows("id:inspector-strip")).toBe(true); // the inspector starts minimized
   expect(app.shows("id:nav-chat")).toBe(false);
   const storage = app.storage();
   expect(storage["metro.layout.navigation"]).toBe("collapsed");

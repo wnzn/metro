@@ -1,0 +1,258 @@
+// The inspector's state: which tabs and strip facts this device shows (saved
+// with Storage, never sent anywhere), the conversation it describes, and a
+// small loader for the reads each tab makes. Reads run only while their tab
+// (or strip fact) is shown, and each answer is kept only for the
+// conversation it was asked for.
+
+import { cleanup, computed, effect, localeSettings, signal, Storage, untracked, WebView } from "nsh";
+import { ApiError } from "../../api/client";
+import type { Client } from "../../api/client";
+import {
+  activeChatThreadId,
+  activeLoaded,
+  activeRoomId,
+  activeSpace,
+  activeSpaceId,
+  apiClient,
+  isAborted,
+  mainPlace,
+  replyPane,
+  rooms,
+  sessionGuard,
+} from "../../store";
+import { pickDeviceZone } from "../discovery/time";
+
+export type InspectorTab = "context" | "tools" | "web" | "files" | "usage" | "runs";
+export type StripFactKey = "context" | "runs" | "tokens" | "presence";
+export type InspectorPlace = "chat" | "space";
+
+export const TABS: readonly { value: InspectorTab; label: string; places: readonly InspectorPlace[] }[] = [
+  { value: "context", label: "Context", places: ["chat", "space"] },
+  { value: "tools", label: "Tools", places: ["chat", "space"] },
+  { value: "web", label: "Web", places: ["chat", "space"] },
+  { value: "files", label: "Files", places: ["space"] },
+  { value: "usage", label: "Usage", places: ["chat", "space"] },
+  { value: "runs", label: "Runs", places: ["chat", "space"] },
+];
+
+export const STRIP_FACTS: readonly { value: StripFactKey; label: string }[] = [
+  { value: "context", label: "Context used" },
+  { value: "runs", label: "Active runs" },
+  { value: "tokens", label: "Tokens today" },
+  { value: "presence", label: "Runner or web device online" },
+];
+
+export type InspectorConfig = {
+  tabs: Record<InspectorTab, boolean>;
+  facts: Record<StripFactKey, boolean>;
+  /** The tab each place opens on. */
+  chatTab: InspectorTab;
+  spaceTab: InspectorTab;
+};
+
+export const DEFAULT_CONFIG: InspectorConfig = {
+  tabs: { context: true, tools: true, web: true, files: true, usage: true, runs: true },
+  facts: { context: true, runs: true, tokens: true, presence: true },
+  // The Chat opens where its old Agent runs panel was; a room on its context.
+  chatTab: "runs",
+  spaceTab: "context",
+};
+
+export const CONFIG_KEY = "metro.inspector";
+
+const isTab = (v: unknown): v is InspectorTab => TABS.some(t => t.value === v);
+
+/** A saved configuration, with anything missing or unreadable at its default. */
+export function readConfig(raw: string | null): InspectorConfig {
+  let v: unknown = null;
+  try { v = raw ? JSON.parse(raw) : null; } catch { v = null; }
+  const o = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  const flags = <K extends string>(saved: unknown, defaults: Record<K, boolean>): Record<K, boolean> => {
+    const s = saved && typeof saved === "object" ? saved as Record<string, unknown> : {};
+    const out = { ...defaults };
+    for (const k of Object.keys(defaults) as K[]) if (typeof s[k] === "boolean") out[k] = s[k] as boolean;
+    return out;
+  };
+  return {
+    tabs: flags(o.tabs, DEFAULT_CONFIG.tabs),
+    facts: flags(o.facts, DEFAULT_CONFIG.facts),
+    chatTab: isTab(o.chatTab) ? o.chatTab : DEFAULT_CONFIG.chatTab,
+    spaceTab: isTab(o.spaceTab) ? o.spaceTab : DEFAULT_CONFIG.spaceTab,
+  };
+}
+
+export const inspectorConfig = signal<InspectorConfig>(DEFAULT_CONFIG);
+let configEdited = false;
+let configWrites = Promise.resolve();
+void Storage.getItem(CONFIG_KEY).then(raw => {
+  if (!configEdited && raw) inspectorConfig.set(readConfig(raw));
+}).catch(() => {});
+
+function saveConfig(next: InspectorConfig) {
+  configEdited = true;
+  inspectorConfig.set(next);
+  const text = JSON.stringify(next);
+  configWrites = configWrites.then(() => Storage.setItem(CONFIG_KEY, text)).catch(() => {});
+}
+
+/** The tabs a place offers, in order, as this device shows them. */
+export function visibleTabs(where: InspectorPlace, config = inspectorConfig()) {
+  return TABS.filter(t => t.places.includes(where) && config.tabs[t.value]);
+}
+
+/** Shows or hides a tab. The last tab a place shows stays (there'd be nothing to open). */
+export function setTabShown(tab: InspectorTab, shown: boolean, where: InspectorPlace) {
+  const config = untracked(inspectorConfig);
+  if (!shown && visibleTabs(where, config).every(t => t.value === tab)) return;
+  saveConfig({ ...config, tabs: { ...config.tabs, [tab]: shown } });
+}
+
+export function setFactShown(fact: StripFactKey, shown: boolean) {
+  const config = untracked(inspectorConfig);
+  saveConfig({ ...config, facts: { ...config.facts, [fact]: shown } });
+}
+
+/** The tab open in a place: the one last chosen there, or the first it shows. */
+export function currentTab(where: InspectorPlace, config = inspectorConfig()): InspectorTab | null {
+  const tabs = visibleTabs(where, config);
+  const chosen = where === "chat" ? config.chatTab : config.spaceTab;
+  return tabs.find(t => t.value === chosen)?.value ?? tabs[0]?.value ?? null;
+}
+
+export function chooseTab(where: InspectorPlace, tab: InspectorTab) {
+  const config = untracked(inspectorConfig);
+  saveConfig(where === "chat" ? { ...config, chatTab: tab } : { ...config, spaceTab: tab });
+}
+
+// ---------------------------------------------------------------- what it describes
+
+/** The conversation the inspector describes: the one the composer writes to. */
+export type InspectorTarget =
+  | { kind: "chat"; thread: string | null }
+  | { kind: "room"; spaceId: string; roomId: string; thread: boolean; owner: boolean };
+
+export const inspectorTarget = computed<InspectorTarget | null>(() => {
+  const where = mainPlace();
+  // Only a conversation the store has read (so verified) here: startup and
+  // access checks decide first, and the inspector never reads ahead of them.
+  if (!activeLoaded()) return null;
+  if (where === "chat") return { kind: "chat", thread: activeChatThreadId() };
+  if (where !== "space") return null;
+  const space = activeSpace(), sid = activeSpaceId();
+  const pane = replyPane();
+  const rid = pane?.roomId ?? activeRoomId();
+  if (!space || !sid || !rid) return null;
+  const room = rooms().find(r => r.id === rid);
+  return { kind: "room", spaceId: sid, roomId: rid, thread: pane ? true : !!room?.parentRoomId, owner: space.role === "owner" };
+});
+
+export const targetKey = (t: InspectorTarget | null) =>
+  !t ? null : t.kind === "chat" ? `chat:${t.thread ?? ""}` : `room:${t.spaceId}:${t.roomId}`;
+
+/** The device's IANA time zone ("UTC" when this runtime can't use it). */
+export const deviceTimeZone = () => pickDeviceZone(localeSettings().timeZone);
+
+// ---------------------------------------------------------------- loading
+
+/** Why a read failed, as the tabs explain it: its HTTP status, if any. */
+export type Problem = { status: number | null; message: string; offline: boolean };
+
+export function problemOf(error: unknown): Problem {
+  if (error instanceof ApiError) {
+    return { status: error.status, message: error.message, offline: error.kind === "network" || error.kind === "timeout" };
+  }
+  return { status: null, message: error instanceof Error ? error.message : "Something went wrong.", offline: false };
+}
+
+export type Loaded<T> =
+  | { key: string; state: "loading"; data?: T }
+  | { key: string; state: "ready"; data: T }
+  | { key: string; state: "error"; problem: Problem; data?: T };
+
+/**
+ * Reads `load` for `key()` (no read while it's null), again every
+ * `refreshMs` and shortly after `changes()` changes, quietly: what was shown
+ * stays until the new answer comes. A late answer for another key, or from
+ * another session, is dropped. Call it while a component renders.
+ */
+export function resource<T>(opts: {
+  key: () => string | null;
+  load: (client: Client, signal: AbortSignal) => Promise<T>;
+  refreshMs?: number;
+  changes?: () => unknown;
+}) {
+  const value = signal<Loaded<T> | null>(null);
+  // Effects below rerun only when the key's text changes, not whenever what it's made of does.
+  const key = computed(opts.key);
+  let controller: AbortController | null = null;
+  let sequence = 0;
+  const run = (key: string, quiet: boolean) => {
+    const client = apiClient();
+    if (!client) return;
+    controller?.abort();
+    const mine = new AbortController();
+    controller = mine;
+    const n = ++sequence;
+    const same = sessionGuard();
+    const before = untracked(value);
+    const kept = before?.key === key ? before.data : undefined;
+    if (!quiet || !before || before.key !== key) value.set({ key, state: "loading", data: kept });
+    opts.load(client, mine.signal).then(
+      data => { if (n === sequence && same()) value.set({ key, state: "ready", data }); },
+      error => {
+        if (n !== sequence || !same() || isAborted(error)) return;
+        value.set({ key, state: "error", problem: problemOf(error), data: kept });
+      },
+    );
+  };
+  effect(() => {
+    const current = key();
+    if (!current) {
+      controller?.abort();
+      sequence++;
+      value.set(null);
+      return;
+    }
+    untracked(() => run(current, false));
+    if (!opts.refreshMs) return;
+    const timer = setInterval(() => run(current, true), opts.refreshMs);
+    return () => clearInterval(timer);
+  });
+  if (opts.changes) {
+    let first = true;
+    effect(() => {
+      opts.changes!();
+      if (first) { first = false; return; }
+      const current = untracked(key);
+      if (!current) return;
+      const timer = setTimeout(() => run(current, true), 1200);
+      return () => clearTimeout(timer);
+    });
+  }
+  cleanup(() => { controller?.abort(); sequence++; });
+  return {
+    /** The answer for the current key; null while there is none to ask for. */
+    value: () => {
+      const v = value();
+      return v && v.key === key() ? v : null;
+    },
+    refresh: () => {
+      const current = untracked(key);
+      if (current) run(current, true);
+    },
+    /** Replaces the answer (a write's response), for the current key. */
+    set: (data: T) => {
+      const current = untracked(key);
+      if (current) { sequence++; value.set({ key: current, state: "ready", data }); }
+    },
+  };
+}
+
+/** Whether a web view shows pages here (the platform has one and the app may use it); null until known. */
+export const webViewAvailable = signal<boolean | null>(null);
+let webViewAsked = false;
+export function askWebView() {
+  if (webViewAsked) return;
+  webViewAsked = true;
+  void WebView.available().then(ok => webViewAvailable.set(ok), () => webViewAvailable.set(false));
+}

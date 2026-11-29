@@ -10,10 +10,10 @@ export type LayoutPanel = ReturnType<typeof panel>;
  * never changes another. An early click (or resize) wins over an
  * outstanding read. The width is stored apart from the collapsed state, so
  * collapsing and reopening a panel keeps the width the user chose. */
-function panel(name: string, size: PanelSize = { initial: 0, min: 0, max: 0 }) {
+function panel(name: string, size: PanelSize = { initial: 0, min: 0, max: 0 }, startOpen = true) {
   const key = `metro.layout.${name}`;
   const widthKey = `${key}.width`;
-  const open = signal(true);
+  const open = signal(startOpen);
   const width = signal(size.initial);
   let edited = false;
   let resized = false;
@@ -23,7 +23,7 @@ function panel(name: string, size: PanelSize = { initial: 0, min: 0, max: 0 }) {
   };
   const clamp = (w: number) => Math.round(Math.min(size.max, Math.max(size.min, w)));
   void Storage.getItem(key).then(value => {
-    if (!edited && value === "collapsed") open.set(false);
+    if (!edited && (value === "collapsed" || value === "expanded")) open.set(value === "expanded");
   }).catch(() => {});
   if (size.initial > 0) {
     void Storage.getItem(widthKey).then(value => {
@@ -64,6 +64,7 @@ function panel(name: string, size: PanelSize = { initial: 0, min: 0, max: 0 }) {
 }
 
 export const navigationPanel = panel("navigation", { initial: 256, min: 200, max: 400 });
-export const runsPanel = panel("runs", { initial: 340, min: 260, max: 520 });
+/** The floating inspector (Chat and Space rooms): open, or minimized to its strip (the default). */
+export const inspectorPanel = panel("inspector", { initial: 392, min: 320, max: 600 }, false);
 export const threadPanel = panel("thread", { initial: 380, min: 320, max: 520 });
 export const settingsPanel = panel("settings-sections", { initial: 228, min: 180, max: 320 });

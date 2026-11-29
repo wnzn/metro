@@ -16,3 +16,15 @@
   (Agent Skills format), reported to the server by name; the Space owner
   turns each one on or off per Space; agents name the MCP server and read
   skills with `skill_read`. See [runner.md](runner.md#mcp-servers-and-skills-in-the-source-not-released).
+- Desktop: an inspector floats over the Chat and Space conversations
+  (docked right, it doesn't narrow the conversation), replacing the Chat's
+  Agent runs panel. Tabs: Context (what fills the model's context, against
+  the compaction budget, with Compact now), Tools (the runner's MCP servers
+  and skills; the Space owner turns them on or off), Web (searches, pages
+  agents read and links in messages, opened on request in a private web
+  view or your browser), Files (the Space runner's workspace, read only),
+  Usage (tokens for this conversation, today and this month; Space totals
+  for the owner) and Runs. It starts minimized to a strip showing context
+  used, active runs, tokens today and whether the runner or web computer is
+  online; a checklist chooses the tabs and strip facts on each device.
+  `mod+shift+b` opens and minimizes it, Escape minimizes it.
