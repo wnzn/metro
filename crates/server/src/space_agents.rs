@@ -53,11 +53,15 @@ pub const DEFAULT_HANDLE: &str = "agent";
 /// The thread tools (`thread_create`, `thread_send`, ...), as one entry of
 /// the allowlist.
 pub const THREADS_TOOL: &str = "threads";
-/// The colours an agent without an image may be shown on.
+/// The colours an agent without an image may be shown on. New agents start
+/// at [`FIRST_COLOR`] (Cyan, the app's agent tone); Indigo stays for agents
+/// that already have it or choose it.
 pub const COLORS: [&str; 8] = [
     "#4f46e5", "#0891b2", "#059669", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#7c3aed",
 ];
 const NO_AGENT: &str = "no such agent";
+/// Where new agents' colours start in [`COLORS`].
+const FIRST_COLOR: usize = 1;
 
 /// Every entry an agent's tool allowlist may hold. The web tools run on the
 /// computer of whoever asks (`crate::web_tools`).
@@ -324,7 +328,7 @@ fn insert_default(
             description,
             instructions,
             serde_json::to_string(&default_tools()).unwrap_or_else(|_| "[]".to_owned()),
-            COLORS[0],
+            COLORS[FIRST_COLOR],
             now,
         ],
     )?;
@@ -572,7 +576,7 @@ fn create(conn: &mut Connection, space_id: &str, f: Fields) -> anyhow::Result<Wr
             serde_json::to_string(&f.tools.unwrap_or_default())?,
             f.make_default,
             f.color
-                .unwrap_or_else(|| COLORS[(count as usize) % COLORS.len()].to_owned()),
+                .unwrap_or_else(|| COLORS[(count as usize + FIRST_COLOR) % COLORS.len()].to_owned()),
             now,
         ],
     )?;
@@ -1027,5 +1031,14 @@ mod tests {
         assert!(valid_agent_id(&new_id()));
         assert!(!valid_agent_id("ag-xyz"));
         assert_eq!(initial("  coder"), "C");
+    }
+
+    #[test]
+    fn new_spaces_default_agent_is_cyan_not_indigo() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let space = db.create_space("alice", "a", 10).unwrap();
+        let agent = db.default_space_agent(&space.id).unwrap().unwrap();
+        assert_eq!(agent.color, "#0891b2");
+        assert_eq!(COLORS[FIRST_COLOR], "#0891b2");
     }
 }

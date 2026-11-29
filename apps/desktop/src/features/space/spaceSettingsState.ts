@@ -829,7 +829,9 @@ export function startNewAgent() {
   const sid = spaceSettingsFor();
   if (!sid || !isSettingsOwner()) return;
   const used = new Set(spaceAgents(sid).map((a) => a.color));
-  const color = AGENT_COLORS.find((c) => !used.has(c)) ?? AGENT_COLORS[0];
+  // From Cyan on, as the server picks (Indigo comes last).
+  const order = [...AGENT_COLORS.slice(1), AGENT_COLORS[0]!];
+  const color = order.find((c) => !used.has(c)) ?? order[0]!;
   batch(() => {
     editing.set({ mode: "new" });
     agentDraft.set({ name: "", handle: "", handleTouched: false, description: "", instructions: "", tools: (agentList(sid)?.defaultTools ?? []).filter((tool) => !isOptInTool(tool)), color });
