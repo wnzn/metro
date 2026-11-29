@@ -1,6 +1,8 @@
 import { cleanup, mount } from "nsh";
 import { AboutSettings } from "./src/features/AboutSettings";
 import { ConnectScreen } from "./src/features/ConnectScreen";
+import { WebSignIn } from "./src/features/WebSignIn";
+import { isWebApp } from "./src/platform";
 import { registerSettingsPage } from "./src/features/SettingsView";
 import { Shell } from "./src/features/Shell";
 import { WebSearchSettings } from "./src/features/WebSearchSettings";
@@ -26,14 +28,17 @@ function SignedInWorkspace() {
 }
 
 function App() {
-  void startWorkspace();
+  // The web app signs in to the server that served it; there is no local
+  // workspace or saved server to open.
+  const web = isWebApp();
+  if (!web) void startWorkspace();
   const signedIn = () => {
     const phase = status().phase;
     return phase === "online" || phase === "retrying";
   };
   return (
     <Surface variant="panel" onLaidOut={desktopUpdates.start}>
-      <If when={signedIn()} else={<ConnectScreen />}>
+      <If when={signedIn()} else={web ? <WebSignIn /> : <ConnectScreen />}>
         <SignedInWorkspace />
       </If>
     </Surface>

@@ -3,6 +3,7 @@ import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Disclosure, Field, Label, PageHeader, PageLayout, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
+import { desktopOnly } from "../../platform";
 import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools/localTools";
 import { PersonAvatar } from "../profile/PersonAvatar";
 import { profileName } from "../profile/profileState";
@@ -132,7 +133,7 @@ export function RunnerPage() {
           <SpaceShellSection />
           <ChooseRunner />
           <If when={isSettingsOwner()}>
-            <Disclosure title="Advanced: dedicated token and local tools" testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
+            <Disclosure title={desktopOnly.builtInRunner() ? "Advanced: dedicated token and local tools" : "Advanced: dedicated token"} testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
               <If when={runnerAdvanced()}>
                 <DedicatedAndLocalTools />
               </If>
@@ -290,8 +291,11 @@ function DedicatedAndLocalTools() {
           <SettingRow label="Waiting for runner status" />
         </If>
       </SettingsGroup>
-      <LocalToolsCard spaceId={spaceSettingsFor()} runner={runner()} disabled={!!runnerBusy()}
-        refreshRunner={reconcileLocalToolsRunner} />
+      {/* Local tools run in the desktop app on this computer. */}
+      <If when={desktopOnly.builtInRunner()}>
+        <LocalToolsCard spaceId={spaceSettingsFor()} runner={runner()} disabled={!!runnerBusy()}
+          refreshRunner={reconcileLocalToolsRunner} />
+      </If>
     </Column>
   );
 }

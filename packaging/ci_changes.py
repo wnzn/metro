@@ -59,7 +59,7 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # crates/ is also the Docker build context and a release build input.
     (r"crates/.+|Cargo\.lock|rust-toolchain(?:\.toml)?", {"rust", "containers", "previews"}),
     (r"\.cargo/.+", {"rust", "previews"}),
-    (r"tests/e2e/.+", {"rust", "containers"}),  # containers runs library_reference.py
+    (r"tests/e2e/.+", {"rust", "containers"}),  # containers runs library_reference.py and webapp.browser-test.mjs
     (r"tests/.+|examples/.+", {"rust"}),
     # The updater fixture builds server and runner with their local runtime
     # dependencies, imports smoke.py and exercises the actual Linux installer.
@@ -70,7 +70,8 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     (r"apps/desktop/assets/.+", {"rust", "desktop", "packaging", "previews"}),
     # package.py and the packaging tests read the icon modules, icons and font.
     (r"apps/desktop/src/ui/.+", {"packaging"}),
-    (DESKTOP_SOURCE, {"desktop", "previews"}),
+    # The server image packages it as the web app (Dockerfile `web` stage).
+    (DESKTOP_SOURCE, {"desktop", "containers", "previews"}),
     (r"packaging/nsh_ci_tests\.py", {"desktop"}),
     # The container images, the media service and the Compose files.
     (r"Dockerfile|\.dockerignore|services/.+", {"containers", "previews"}),

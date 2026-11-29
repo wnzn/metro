@@ -47,7 +47,13 @@ async fn main() -> anyhow::Result<()> {
     if config.model.is_none() {
         tracing::warn!("METRO_MODEL is not set: Ask agent is unavailable, Demo still works");
     }
+    // Read before anything starts: a bad METRO_WEB_DIR stops the server.
+    let web_app = metro_server::web_app::from_env()?;
     let mut state = AppState::new(config, db, Arc::new(auth)).await?;
+    if let Some(app) = web_app {
+        tracing::info!(files = app.len(), "serving the web app at /");
+        state = state.with_web_app(app);
+    }
     if let Some(names) = dev_users_from_file {
         // Managed accounts must not take an env user's name; with the file
         // there is no METRO_DEV_USERS for AppState to read them from.

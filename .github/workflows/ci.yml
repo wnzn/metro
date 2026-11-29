@@ -253,6 +253,22 @@ jobs:
           persist-credentials: false
       - run: docker build --target server -t metro-server:ci .
       - run: docker build --target runner -t metro-runner:ci .
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The image's own metro-server and packaged web app (METRO_WEB_DIR).
+      - name: Web app browser test (server image, headless Chrome)
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/webapp"
+          mkdir -p "$dir"
+          id="$(docker create metro-server:ci)"
+          docker cp "$id:/usr/local/bin/metro-server" "$dir/metro-server"
+          docker cp "$id:/usr/share/metro/web" "$dir/web"
+          docker rm "$id"
+          CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          export CHROME
+          node tests/e2e/webapp.browser-test.mjs --server-bin "$dir/metro-server" --web-dir "$dir/web"
       - name: Compose files validate; the default stack is server-only
         run: |
           set -eu

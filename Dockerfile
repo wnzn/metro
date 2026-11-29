@@ -9,6 +9,39 @@ COPY crates/ ./crates/
 ARG METRO_RELEASE_CHANNEL=
 RUN METRO_RELEASE_CHANNEL="$METRO_RELEASE_CHANNEL" cargo build --locked --release --bin metro-server --bin metro-runner
 
+# The web app: the desktop app's NSH web build (static files), which
+# metro-server serves at / (METRO_WEB_DIR). Built on the build machine's own
+# platform with the pinned Longbridge Native Shell CLI and its web runtime;
+# both archives are checked against these SHA-256 sums before use.
+FROM --platform=$BUILDPLATFORM rust-base AS web-tools
+ARG BUILDARCH
+ARG NSH_VERSION=v0.6.1
+ARG NSH_LINUX_X86_64_SHA256=9a7ac692f1c229df476be8ff83a3c5912d271453b644e313f02cb19d18696070
+ARG NSH_LINUX_ARM64_SHA256=d7d54b8a62aa8bd4a9fb73fcc0abce8cc565185926f226aa90f48622f3e410a3
+ARG NSH_WEB_SHA256=e509e35fbad261a4a5e27a9225c364ff0d9ddd202a638b02bbfd13fb5cd1b9f1
+RUN set -eu; \
+    case "$BUILDARCH" in \
+      amd64) arch=x86_64; sum="$NSH_LINUX_X86_64_SHA256" ;; \
+      arm64) arch=arm64; sum="$NSH_LINUX_ARM64_SHA256" ;; \
+      *) echo "no pinned NSH CLI for build architecture $BUILDARCH" >&2; exit 1 ;; \
+    esac; \
+    base="https://github.com/longbridge/nsh/releases/download/$NSH_VERSION"; \
+    curl --fail --silent --show-error --location --retry 3 -o /tmp/nsh.tar.gz "$base/nsh-linux-$arch.tar.gz"; \
+    curl --fail --silent --show-error --location --retry 3 -o /tmp/nsh-web.tar.gz "$base/nsh-web.tar.gz"; \
+    printf '%s  %s\n' "$sum" /tmp/nsh.tar.gz "$NSH_WEB_SHA256" /tmp/nsh-web.tar.gz | sha256sum --check -; \
+    mkdir /opt/nsh-dist; \
+    tar -xzf /tmp/nsh.tar.gz -C /opt/nsh-dist; \
+    tar -xzf /tmp/nsh-web.tar.gz -C /opt/nsh-dist; \
+    rm /tmp/nsh.tar.gz /tmp/nsh-web.tar.gz
+
+# The NSH CLI needs glibc 2.39 (trixie); its output runs in any browser.
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS web
+COPY --from=web-tools /opt/nsh-dist/nsh /opt/nsh
+COPY apps/desktop/ /src/apps/desktop/
+WORKDIR /src/apps/desktop
+RUN /opt/nsh/bin/nsh package App.tsx --target web --icon assets/metro-256.png --out /web \
+    && test -f /web/Metro/index.html
+
 FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
 COPY --from=rust-base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # Pin the signed Debian archives as well as the base image. Refresh together.
@@ -26,10 +59,12 @@ RUN groupadd --gid 10001 metro \
     && useradd --uid 10001 --gid 10001 --no-create-home --no-log-init --shell /usr/sbin/nologin metro \
     && install -d -o metro -g metro /data
 COPY --from=build /build/target/release/metro-server /usr/local/bin/metro-server
+COPY --from=web /web/Metro /usr/share/metro/web
 USER 10001:10001
 WORKDIR /data
 ENV METRO_BIND=0.0.0.0:8787 \
-    METRO_DB=/data/metro.sqlite3
+    METRO_DB=/data/metro.sqlite3 \
+    METRO_WEB_DIR=/usr/share/metro/web
 EXPOSE 8787
 ENTRYPOINT ["/usr/local/bin/metro-server"]
 

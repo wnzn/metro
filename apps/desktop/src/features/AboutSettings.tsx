@@ -1,4 +1,5 @@
 import { appInfo, cleanup, Clipboard, effect, openUrl, platform, signal } from "nsh";
+import { isWebApp } from "../platform";
 import type { ViewRef } from "nsh";
 import type { ServerUpdate } from "../api/serverUpdate";
 import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../store";
@@ -417,11 +418,11 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
   const ui = appInfo();
   const info = () => updates.state()?.current;
   const version = () => info()?.version ?? ui.version ?? "Unknown";
-  const build = () => [ui.build !== null ? `Build ${ui.build}` : null, info() ? installName[info()!.install] : "Launcher details unavailable"]
+  const build = () => [ui.build !== null ? `Build ${ui.build}` : null, info() ? installName[info()!.install] : isWebApp() ? null : "Launcher details unavailable"]
     .filter(Boolean).join(" · ");
   const currentRelease = () => info()?.channel === "release" ? `${METRO_RELEASES}/tag/v${info()!.version}` : METRO_RELEASES;
   return <PageLayout testID="about-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-    <PageHeader title="About & updates" scope={{ kind: "computer" }} />
+    <PageHeader title={isWebApp() ? "About" : "About & updates"} scope={isWebApp() ? undefined : { kind: "computer" }} />
     <SettingsGroup title="Metro">
       <SettingRow label="Version" description={version()} testID="about-version">
         <If when={info()}>{current => <Badge label={buildName[current().channel]} tone="neutral" />}</If>
@@ -439,7 +440,11 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
         <Label variant="caption" color="muted">Packaged copies include their license notices in the licenses folder.</Label>
       </SettingRow>
     </SettingsGroup>
-    <UpdatePanel updates={updates} />
+    <If when={!isWebApp()} else={<SettingsGroup title="Updates">
+      <SettingRow label="Web app" description="Served by your Metro server, so it updates when the server does." testID="update-web" />
+    </SettingsGroup>}>
+      <UpdatePanel updates={updates} />
+    </If>
     <If when={server()}>{data => <ServerNotice data={data()} />}</If>
     <Privacy focusTitle={props.focusPrivacy} />
   </PageLayout>;

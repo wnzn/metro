@@ -1,4 +1,5 @@
 import { announce, cleanup, Clipboard, signal } from "nsh";
+import { webNotSecure } from "../platform";
 import { onLocalWorkspace } from "../localWorkspace";
 import {
   activeChatThreadId,
@@ -419,7 +420,7 @@ function AccountFooter(props: { compact?: boolean }) {
         accessibilityLabel={`${name()}, ${connection().label}, ${where()}. Account menu`}
         avatar={<PersonAvatar userId={me()} name={name()} size={props.compact ? "md" : "sm"} />}
         name={name()}
-        detail={server().title}
+        detail={webNotSecure() ? `${server().title} · Not secure` : server().title}
         detailIcon={server().local ? "device" : "server"}
         status={{ ...connection(), testID: props.compact ? "rail-connection-state" : "connection-state" }}
         note={me() ?? undefined}

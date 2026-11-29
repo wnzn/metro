@@ -125,6 +125,40 @@ so never use it as evidence:
 node dev/mock-server.mjs       # Node >= 22.18; users alice, bob, carol (fake tokens in test/fakeServer.ts)
 ```
 
+### The web app
+
+The server image serves the same app in browsers at `/` (the admin panel
+stays at `/admin`). Its `web` stage runs `nsh package App.tsx --target web`
+with the pinned NSH CLI and web runtime (checked by SHA-256 in the
+`Dockerfile`), and the image sets `METRO_WEB_DIR` to the result. A
+`cargo build` never needs NSH: without `METRO_WEB_DIR`, `/` redirects to
+`/admin` as before. To serve your own build from source:
+
+```sh
+nsh component add web                       # once: NSH's web runtime
+nsh package App.tsx --target web --icon assets/metro-256.png --out .nsh/web
+METRO_WEB_DIR="$PWD/.nsh/web/Metro" cargo run --bin metro-server   # with your usual METRO_* settings
+```
+
+The server reads the directory once at startup and refuses to start when it
+isn't a packaged site (no `index.html`, a link or special file, unexpected
+names). It answers only those files, by exact name, same-origin, under
+`script-src 'self' 'wasm-unsafe-eval'` (the CSP `nsh package` reports for
+this app), with `no-store` for `index.html` and `immutable` for the
+content-named files, and sends the precompressed `.br`/`.gz` copies to
+browsers that accept them. Links into the app get `index.html`; `/v1`,
+`/admin` and `/healthz` never do. Keep `import()` of native modules out of
+the app: it makes NSH load them whole, which needs `'unsafe-inline'`.
+
+`tests/e2e/webapp.browser-test.mjs` signs in with a dev token in headless
+Chromium and checks where the token is kept, sign-out and the console (CI
+runs it on the server image):
+
+```sh
+CHROME=/path/to/chrome node tests/e2e/webapp.browser-test.mjs \
+  --server-bin target/debug/metro-server --web-dir apps/desktop/.nsh/web/Metro [--shots DIR [--tour]]
+```
+
 ### Screenshots (native Linux, isolated)
 
 Run these from `apps/desktop`.

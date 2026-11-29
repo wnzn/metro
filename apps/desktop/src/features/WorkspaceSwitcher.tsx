@@ -4,6 +4,7 @@
 // message the user hasn't sent is never dropped without asking. See
 // src/savedWorkspaces.ts for what is kept and where.
 
+import { desktopOnly } from "../platform";
 import { batch, signal } from "nsh";
 import { localAvailability, onLocalWorkspace } from "../localWorkspace";
 import {
@@ -67,6 +68,8 @@ function request(target: WorkspaceTarget, draftChecked = false) {
 
 /** The Workspaces group of the account menu. Item ids are testIDs. */
 export function workspaceItems(): AccountMenuItem[] {
+  // The web app has one server: the one that served the page.
+  if (!desktopOnly.serverChoice()) return [];
   const group = "Workspaces";
   const items: AccountMenuItem[] = [];
   const url = connectedTo();

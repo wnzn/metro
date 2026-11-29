@@ -13,6 +13,7 @@
 // Message search (Search's Conversations mode) is a separate corpus.
 
 import { signal, untracked } from "nsh";
+import { desktopOnly } from "../../platform";
 import { me, onSessionEnd, openPlace, openSettings, spaces } from "../../store";
 import { ACCEPTED } from "../../api/library";
 import type { AvailableModel } from "../../api/client";
@@ -821,7 +822,10 @@ function Viewer(props: { target: ViewTarget; backLabel: string }) {
       </Label>
       <ViewerBody target={t()} />
       <Row gap={2} align="center" wrap>
-        <Action testID="library-save-copy" label="Save a copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
+        {/* Writing to this computer's Downloads folder needs the desktop app. */}
+        <If when={desktopOnly.localFiles()}>
+          <Action testID="library-save-copy" label="Save a copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
+        </If>
         <If when={saveNotice()}>
           {(n) => (
             <Label variant="caption" color={n().ok ? "success" : "danger"} testID="library-save-notice">

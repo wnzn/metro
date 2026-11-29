@@ -15,7 +15,7 @@
 //   Space is thrown away.
 
 import { batch, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
-import { mkdir, readdir, unlink, writeFile } from "fs/promises";
+import { mkdir, readdir, stat, unlink, writeFile } from "fs/promises";
 import proc from "process";
 import { homedir } from "os";
 import { ApiError } from "../../api/client";
@@ -994,7 +994,6 @@ export async function saveCopy(): Promise<void> {
     let path = `${dir}/${name}`;
     for (let n = 1; n < 100; n++) {
       try {
-        const { stat } = await import("fs/promises");
         await stat(path);
         path = `${dir}/${stem} (${n})${ext}`;
       } catch {

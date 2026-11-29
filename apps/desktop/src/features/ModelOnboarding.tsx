@@ -17,6 +17,7 @@ import { apiClient, me, onSessionEnd, openSettings, sessionGuard, settingsOpen }
 import { Column, Label, SettingsGroup } from "../ui";
 import { MethodRow } from "../ui/providers";
 import { packaged } from "../device/state";
+import { desktopOnly } from "../platform";
 import { CAPABILITY_TONE, methodDetail, vendorOf, wayLabel } from "./providerGroups";
 import { startAdding } from "./ProvidersSettings";
 
@@ -59,9 +60,11 @@ type Choice = { id: string; title: string; detail: string };
 
 /** The main ways in this server offers: Sign in with ChatGPT, your own endpoint, an API key. */
 function choices(providers: readonly CatalogProvider[]): Choice[] {
-  const chat = providers.filter((p) => p.capability === "chat");
+  let chat = providers.filter((p) => p.capability === "chat");
   const out: Choice[] = [];
   const opts = { packaged: packaged() };
+  // The web app sets up only server-side ways; device ways are in the desktop app.
+  if (!desktopOnly.bridge()) chat = chat.filter((p) => p.execution !== "device");
   const oauth = chat.find((p) => p.id === "device-openai-oauth");
   if (oauth) out.push({ id: oauth.id, title: "Sign in with ChatGPT", detail: methodDetail(oauth, opts) });
   const endpoint = chat.find((p) => p.id === "device-openai-compatible") ?? chat.find((p) => p.allowCustomUrl);
