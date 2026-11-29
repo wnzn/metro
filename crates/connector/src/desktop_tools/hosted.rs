@@ -334,6 +334,42 @@ impl Hosted {
             .map(str::to_owned))
     }
 
+    /// The Spaces registered runner `runner_id` is attached to, as the
+    /// person who manages it sees them (its shell-policy view lists every
+    /// attachment).
+    pub async fn runner_space_ids(
+        &self,
+        session: &Secret,
+        runner_id: &str,
+    ) -> Result<Vec<String>, CallError> {
+        if !valid_job_id(runner_id) {
+            return Err(CallError::Other("invalid runner id".into()));
+        }
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::GET,
+                &format!("/v1/runners/{runner_id}/shell-policy"),
+                session,
+                &[],
+                None,
+                4 * MAX_BODY,
+            )
+            .await?;
+        if s != 200 {
+            return Err(Self::classify(s, &v));
+        }
+        let Some(list) = v.get("spaces").and_then(Value::as_array) else {
+            return Err(CallError::Other(
+                "the Metro server sent no attachment list".into(),
+            ));
+        };
+        Ok(list
+            .iter()
+            .filter_map(|x| x.get("space_id").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Use a separate route so an older server cannot ignore the guard.
     pub async fn issue_guarded(
         &self,

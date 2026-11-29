@@ -504,7 +504,7 @@ struct PatchBody {
     title: Option<String>,
     #[serde(default)]
     base_version: Option<i64>,
-    #[serde(default, deserialize_with = "crate::icons::present")]
+    #[serde(default, deserialize_with = "crate::icons::present_icon")]
     icon: Option<Option<String>>,
     #[serde(default)]
     members_edit: Option<bool>,

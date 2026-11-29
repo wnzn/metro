@@ -85,7 +85,9 @@ fn skills_folder(
         return Err("this computer's runner has no skills folder".into());
     };
     chosen::recheck(d, SKILLS_KEY, limits, others)
-        .map_err(|r| format!("the skills folder can't be used: {}", r.message))?;
+        // The refusal's code, not its message: the message can name another
+        // Space, and the report is read in every attached Space.
+        .map_err(|r| format!("the skills folder can't be used ({})", r.code))?;
     Ok(d.clone())
 }
 
@@ -357,7 +359,8 @@ pub async fn mcp_run(
         Err(e) => {
             live.set(&s.name, |r| {
                 r.status = Status::Error;
-                r.reason = Some(report::line(&e, report::MAX_REASON));
+                // Only the category: `e` can hold the server's own text.
+                r.reason = Some(report::reason::of(&e).into());
             });
             (false, e)
         }

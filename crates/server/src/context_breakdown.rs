@@ -171,20 +171,6 @@ enum PromptInput {
     },
 }
 
-fn web_state(
-    devices: Result<crate::web_devices::DeviceState, crate::device_relay::DeviceError>,
-    search: bool,
-    fetch: bool,
-) -> Web {
-    use crate::web_devices::DeviceState;
-    match devices {
-        Ok(DeviceState::Online) => Web::Offered { search, fetch },
-        Ok(DeviceState::Offline) => Web::Offline,
-        Ok(DeviceState::None) => Web::NoDevice,
-        Err(_) => Web::Unknown,
-    }
-}
-
 async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
     let mut p: Prompt = match loaded.prompt_input {
         PromptInput::Room {
@@ -200,7 +186,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 agent.allows(crate::web_tools::WEB_FETCH),
             );
             let web = if search || fetch {
-                web_state(
+                crate::prompt::web_state(
                     crate::web_devices::device_state(state, user).await,
                     search,
                     fetch,
@@ -235,7 +221,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
         }
         PromptInput::Chat { base, spaces, web } => {
             let web = if web {
-                web_state(
+                crate::prompt::web_state(
                     crate::web_devices::device_state(state, user).await,
                     true,
                     true,

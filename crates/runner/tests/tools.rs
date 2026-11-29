@@ -187,6 +187,31 @@ fn mcp_call_paths() {
     assert!(!r.dispatch("workspace.mcp", &json!({"arguments": {}})).ok);
 }
 
+/// The calling Space gets the MCP server's error; the capability report,
+/// which every Space of the runner reads, gets only Metro's category.
+#[test]
+fn mcp_server_errors_reach_the_job_but_never_the_report() {
+    if !have_python() {
+        eprintln!("skipping: python3 not available");
+        return;
+    }
+    let ws = tempfile::tempdir().unwrap();
+    let cfg = Arc::new(config(
+        ws.path(),
+        &[("METRO_MCP_ARGV", &mcp_argv("normal"))],
+    ));
+    let w = Workspace::open(&cfg.workspace).unwrap();
+    let r = Registry::standard(cfg.clone(), Arc::new(w));
+    let marker = "secret-plan-MARKER.md";
+    let out = r.dispatch("workspace.mcp", &json!({"name": marker, "arguments": {}}));
+    assert!(!out.ok && out.output.contains(marker), "{}", out.output);
+    let report = cfg.caps.report(None);
+    let json = report.to_json();
+    assert!(!json.contains("MARKER"), "{json}");
+    assert_eq!(report.mcp_servers[0].reason.as_deref(), Some("call_failed"));
+    assert!(report.validate().is_ok());
+}
+
 #[test]
 fn mcp_failures_fail_cleanly() {
     if !have_python() {

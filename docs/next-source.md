@@ -1,4 +1,4 @@
-# Metro 0.6.6 (in the source, not released)
+# Metro 0.7.0 (in the source, not released)
 
 - Space agents get `web_search` and `web_fetch` by default, and a one-time
   upgrade adds both to every existing agent's tool list. Owners can turn
@@ -47,3 +47,25 @@
   used, active runs, tokens today and whether the runner or web computer is
   online; a checklist chooses the tabs and strip facts on each device.
   `mod+shift+b` opens and minimizes it, Escape minimizes it.
+
+## New and changed APIs
+
+- `GET /v1/usage?time_zone=&scope=&space_id=&room_id=&thread_id=`: your
+  token totals for today, this month and, with a filter, one conversation
+  (only destinations you can still read). Manual `/compact` counts too.
+- `GET /v1/spaces/{sid}/usage` (Space owner): the Space's totals and its
+  breakdown by member. Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the owner
+  and the run's initiator.
+- `GET /v1/spaces/{sid}/files?path=` and `GET /v1/spaces/{sid}/files/content?path=`
+  (members): read-only listing and text preview from the Space's runner,
+  with `truncated` when the runner or Metro cut the result.
+- `GET /v1/spaces/{sid}/capabilities` (members) and `PATCH` (owner): the
+  runner's MCP servers (with a fixed `reason` code when one fails) and
+  skills, `config_error`, and each one's on/off state for the Space.
+  `POST /v1/runner/capabilities` is the runner's report.
+- `PATCH /v1/spaces/{sid}` and `PATCH /v1/spaces/{sid}/rooms/{rid}` (owner)
+  and Page updates take `icon`; `null` or blank text clears it.
+- `GET /v1/spaces/{sid}/rooms/{rid}/context` and `GET /v1/chat/context`:
+  see above.
+- `GET`/`PATCH /v1/admin/settings` (org admins) add `prompts`,
+  `prompt_defaults` and `prompt_max_chars`.

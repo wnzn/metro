@@ -719,7 +719,7 @@ async fn attachment_only_chat_send_starts_the_agent_without_exposing_the_files()
     {
         let bodies = h.model_bodies.lock().unwrap();
         assert_eq!(bodies.len(), 1);
-        assert!(bodies[0].contains("You cannot access those files"));
+        assert!(bodies[0].contains("contains only attachments, which you can't open"));
         for private in [&a, &b, "notes.txt", "plan.txt", "hello"] {
             assert!(!bodies[0].contains(private), "leaked {private}");
         }

@@ -490,6 +490,8 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-cancel");
   assert(mock.settings.prompts.chat === "Be brief.", "reset without confirmation");
+  // Reopened at once on purpose: the first dialog's close event may still be
+  // queued, and it must not answer the second confirmation.
   await click("#prompt-chat-reset");
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");

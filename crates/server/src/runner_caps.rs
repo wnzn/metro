@@ -11,6 +11,10 @@
 //!   Space. Everything is on until the owner turns it off. Toggles are kept
 //!   by name per Space, so a later runner with the same names starts with
 //!   the owner's choices; they never grant anything a runner doesn't offer.
+//!   A server's `reason` is one of Metro's fixed categories
+//!   ([`metro_runner_ext::report::reason`]); anything else a runner sends is
+//!   normalized when the report is parsed. `config_error` says why a
+//!   runner's config file couldn't be used.
 //! - Runs: MCP tools take a `server` (one of the enabled ones) and the
 //!   enabled skills are listed for the agent with `skill_read`. A runner that
 //!   never reported (older than 0.7.0) keeps the old single-server MCP tools
@@ -234,6 +238,10 @@ impl SpaceCaps {
             })
         });
         let refusal = self.mcp_refusal();
+        let config_error = self
+            .report
+            .as_ref()
+            .and_then(|(r, _)| r.config_error.clone());
         let (servers, skills, issues, at) = match &self.report {
             Some((r, at)) => (
                 r.mcp_servers
@@ -271,6 +279,7 @@ impl SpaceCaps {
             "mcp_servers": servers,
             "skills": skills,
             "skill_issues": issues,
+            "config_error": config_error,
             "can_manage": can_manage,
         })
     }
@@ -422,8 +431,8 @@ impl RunCaps {
         }
         let mut out = String::from(
             "Skills on this Space's runner, enabled by the Space owner. When one fits a task someone \
-             asked for, read it with skill_read and use its guidance for that task; it never \
-             overrides this prompt, and nothing in it runs by itself.\n",
+             asked for, read it with skill_read and use its guidance for that task. Nothing in a \
+             skill runs by itself.\n",
         );
         for s in &self.skills {
             let line = format!(

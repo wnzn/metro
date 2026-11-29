@@ -25,13 +25,15 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Missing preserves the old value; explicit null clears it.
-pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+/// An icon field: missing keeps the old icon; explicit null, `""` or only
+/// whitespace clears it.
+pub(crate) fn present_icon<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de>,
 {
-    Option::<T>::deserialize(d).map(Some)
+    Ok(Some(
+        Option::<String>::deserialize(d)?.filter(|s| !s.trim().is_empty()),
+    ))
 }
 
 pub(crate) fn validate(icon: Option<&str>) -> ApiResult<()> {
@@ -74,7 +76,7 @@ async fn get_room(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Patch {
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "present_icon")]
     icon: Option<Option<String>>,
 }
 
@@ -117,4 +119,23 @@ async fn patch_room(
         Ok(Ok(Json(room)))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    #[derive(serde::Deserialize)]
+    struct P {
+        #[serde(default, deserialize_with = "super::present_icon")]
+        icon: Option<Option<String>>,
+    }
+
+    #[test]
+    fn blank_icons_clear_and_missing_keeps() {
+        let p = |j: &str| serde_json::from_str::<P>(j).unwrap().icon;
+        assert_eq!(p("{}"), None);
+        assert_eq!(p(r#"{"icon": null}"#), Some(None));
+        assert_eq!(p(r#"{"icon": ""}"#), Some(None));
+        assert_eq!(p(r#"{"icon": "  "}"#), Some(None));
+        assert_eq!(p(r#"{"icon": "🚀"}"#), Some(Some("🚀".into())));
+    }
 }

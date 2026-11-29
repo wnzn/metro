@@ -13,7 +13,9 @@ RUN METRO_RELEASE_CHANNEL="$METRO_RELEASE_CHANNEL" cargo build --locked --releas
 # metro-server serves at / (METRO_WEB_DIR). Built on the build machine's own
 # platform with the pinned Longbridge Native Shell CLI and its web runtime;
 # both archives are checked against these SHA-256 sums before use.
-FROM --platform=$BUILDPLATFORM rust-base AS web-tools
+# The same pinned image as rust-base (it has curl), named directly: a
+# platform flag on a stage reference isn't reliable across builders.
+FROM --platform=$BUILDPLATFORM rust:1.98.1-bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e AS web-tools
 ARG BUILDARCH
 ARG NSH_VERSION=v0.6.1
 ARG NSH_LINUX_X86_64_SHA256=9a7ac692f1c229df476be8ff83a3c5912d271453b644e313f02cb19d18696070

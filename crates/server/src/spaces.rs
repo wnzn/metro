@@ -57,7 +57,7 @@ async fn get_space(
 pub struct PatchBody {
     name: Option<String>,
     description: Option<String>,
-    #[serde(default, deserialize_with = "crate::icons::present")]
+    #[serde(default, deserialize_with = "crate::icons::present_icon")]
     icon: Option<Option<String>>,
 }
 
@@ -179,6 +179,8 @@ impl Db {
         tx.execute("DELETE FROM space_agents WHERE space_id = ?1", [sid])?;
         crate::shell::space_deleted(&tx, sid)?;
         crate::runner_caps::space_deleted(&tx, sid)?;
+        // Explicit, not only by the foreign-key cascade.
+        tx.execute("DELETE FROM run_usage WHERE space_id = ?1", [sid])?;
         tx.execute("DELETE FROM space_runners WHERE space_id = ?1", [sid])?;
         tx.execute(
             "DELETE FROM monitoring_log WHERE scope_kind = 'space' AND scope_id = ?1",

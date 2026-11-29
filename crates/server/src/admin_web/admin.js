@@ -994,9 +994,14 @@
     el.confirm.returnValue = "cancel";
     return new Promise((resolve) => {
       const s = session;
-      el.confirm.addEventListener("close", () => {
+      const onClose = () => {
+        // A close queued by the previous confirmation can arrive after
+        // this one opened; only a close of this dialog answers it.
+        if (el.confirm.open) return;
+        el.confirm.removeEventListener("close", onClose);
         resolve(el.confirm.returnValue === "ok" && session === s && s !== null);
-      }, { once: true });
+      };
+      el.confirm.addEventListener("close", onClose);
       el.confirm.showModal();
       el.confirmCancel.focus();
     });

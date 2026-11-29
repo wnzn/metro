@@ -1066,9 +1066,41 @@ async fn compact(
     }
     let failed =
         |reason: String| ApiError::new(StatusCode::BAD_GATEWAY, reason).with_code("summary_failed");
-    let summarizer = crate::agent::summarizer_for(state, &who.id, space, route)
-        .await
-        .map_err(failed)?;
+    // Counted in usage like any model call, under its own run id.
+    let (scope, scope_id) = match &place {
+        Place::Chat { thread: None, .. } => (crate::usage::Scope::Chat, None),
+        Place::Chat {
+            thread: Some(t), ..
+        } => (crate::usage::Scope::ChatThread, Some(t.clone())),
+        Place::Room { space_id, room_id } => {
+            let (sid, rid) = (space_id.clone(), room_id.clone());
+            let thread: bool = crate::api::db(state, move |db| {
+                Ok(db.lock().query_row(
+                    "SELECT parent_room_id IS NOT NULL FROM space_rooms
+                     WHERE space_id = ?1 AND id = ?2",
+                    rusqlite::params![sid, rid],
+                    |r| r.get(0),
+                )?)
+            })
+            .await?;
+            let scope = if thread {
+                crate::usage::Scope::Thread
+            } else {
+                crate::usage::Scope::Room
+            };
+            (scope, Some(room_id.clone()))
+        }
+    };
+    let run_id = format!("compact:{}", uuid::Uuid::new_v4().simple());
+    let summarizer = crate::agent::summarizer_for(
+        state,
+        &who.id,
+        space,
+        route,
+        (&run_id, scope, scope_id.as_deref()),
+    )
+    .await
+    .map_err(failed)?;
     let event = summarize(
         state,
         &summarizer,
