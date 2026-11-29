@@ -1712,6 +1712,7 @@ dependencies = [
  "libc",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "rand 0.9.5",
  "reqwest",
