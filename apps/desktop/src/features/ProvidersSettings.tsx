@@ -88,7 +88,6 @@ import {
   ActionBar,
   Badge,
   Banner,
-  BrandMark,
   Chip,
   Column,
   compactWidth,
@@ -106,7 +105,7 @@ import {
   Toggle,
 } from "../ui";
 import type { Tone } from "../ui";
-import { BackLink, ConnectionHeading, ConnectionItem, EditableName, MethodRow, ModelItem, MoreMenu, PickerPanel, ProblemNote, VendorHeading } from "../ui/providers";
+import { BackLink, ConnectionHeading, ConnectionItem, EditableName, MethodRow, ModelItem, MoreMenu, PickerPanel, ProblemNote, ProviderMark, VendorHeading } from "../ui/providers";
 import type { MoreMenuItem } from "../ui/providers";
 import { ModelOnboarding, needsChatModel } from "./ModelOnboarding";
 import { CAPABILITY_TONE, describePath, methodDetail, pickerGroups, vendorOf, wayLabel } from "./providerGroups";
@@ -1544,7 +1543,7 @@ function ChoiceSummary(props: { provider: CatalogProvider }) {
   const v = () => vendorOf(props.provider);
   return (
     <Row align="center" gap={2} wrap padX={4} padY={3} testID="provider-choice">
-      <BrandMark mark={v().mark} />
+      <ProviderMark mark={v().mark} />
       <Label variant="strong" heading>
         {v().name}
       </Label>

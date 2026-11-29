@@ -51,7 +51,8 @@ SCRIPTS = ("install-metro-windows.ps1", "metro-runner-container.ps1")
 STOCK_RENDERER_SHA256 = package.NSH_APPS["windows"][1]
 ICON_FRAMES = 7
 NSH_DIR_ENTRIES = {"app.json", "bundle.nshc", "capabilities.json", "assets", "icon.ico"}
-SEED_LICENSES = {"NSH-LICENSE-APACHE.txt", "INTER-OFL.txt", "BRAND-MARKS.txt", "THIRD-PARTY-NOTICES.txt"}
+SEED_LICENSES = {"NSH-LICENSE-APACHE.txt", "INTER-OFL.txt", "BRAND-MARKS.txt", "LUCIDE.txt", "VSCODE-ICONS.txt",
+                 "THIRD-PARTY-NOTICES.txt"}
 OPTIONAL_SEED_LICENSE = "METRO-LICENSE.txt"
 MANIFEST_KEYS = {"connector", "dependencies", "files", "kind", "local_runner", "nsh", "target", "version"}
 # Anything that Windows could execute or load, judged by name. Every member is
@@ -670,10 +671,15 @@ def check_sources(root, manifest, exes):
     require(sha256_file(root / "licenses/NSH-LICENSE-APACHE.txt") == package.NSH_LICENSE_SHA, "unexpected NSH license")
     require(sha256_file(root / "licenses/INTER-OFL.txt") == package.INTER_OFL_SHA, "unexpected Inter license")
     brand = package.brand_notice(package.RENDERER_SOURCE, assets)
-    # The seed's notice is copied from a native Windows checkout, which can use CRLF.
-    source_brand = brand.read_bytes().replace(b"\r\n", b"\n")
-    actual_brand = (root / "licenses/BRAND-MARKS.txt").read_bytes()
-    require(actual_brand in (source_brand, source_brand.replace(b"\n", b"\r\n")), "brand notice differs from source")
+    # The seed's notices are copied from a native Windows checkout, which can use CRLF.
+    for label, filename, source in (
+        ("brand", "BRAND-MARKS.txt", brand),
+        ("Lucide", "LUCIDE.txt", package.RENDERER_SOURCE / package.LUCIDE_NOTICE),
+        ("VSCode Icons", "VSCODE-ICONS.txt", package.RENDERER_SOURCE / package.VSCODE_ICONS_NOTICE),
+    ):
+        source_bytes = regular(source).read_bytes().replace(b"\r\n", b"\n")
+        actual = (root / "licenses" / filename).read_bytes()
+        require(actual in (source_bytes, source_bytes.replace(b"\n", b"\r\n")), f"{label} notice differs from source")
 
 
 def extract(archive, members, root, dest):

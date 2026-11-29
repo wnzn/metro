@@ -308,6 +308,7 @@ test("owners manage members and see a runner token once; members can't manage", 
   await app.type("id:add-member-id", "carol");
   await app.press("id:add-member");
   await app.waitFor("id:member:carol");
+  await app.press("id:member-menu:carol");
   await app.press("id:remove-member:carol");
   await app.press("id:remove-member:carol:confirm");
   await app.waitFor("id:member:carol", { state: "gone" });
@@ -576,7 +577,8 @@ test("org admins add organization runners; others see them but can't manage them
   expect(org.visibility).toBe("organization");
   f.state.attached.set("side", org.id); // Bob attached it to his Space
 
-  await app.waitFor(`id:rotate-runner:${org.id}`);
+  await app.waitFor(`id:runner-menu:${org.id}`);
+  await app.press(`id:runner-menu:${org.id}`);
   await app.press(`id:rotate-runner:${org.id}`);
   await app.waitFor("text:/Spaces you belong to that use it: Side project/");
   await app.press(`id:rotate-runner:${org.id}:confirm`);
@@ -585,6 +587,7 @@ test("org admins add organization runners; others see them but can't manage them
   expect(text(app)).not.toContain(org.token);
   await app.press("id:hide-runner-token");
 
+  await app.press(`id:runner-menu:${org.id}`);
   await app.press(`id:delete-runner:${org.id}`);
   await app.waitFor("text:/Deleting .* revokes its token/");
   await app.waitUntil(() => app.enabled(`id:delete-runner:${org.id}:confirm`));
@@ -599,8 +602,7 @@ test("org admins add organization runners; others see them but can't manage them
   await signIn(bob, "bob");
   await openSettings(bob, "runners");
   await bob.waitFor("text:Org builder");
-  expect(bob.shows(`id:rotate-runner:${other.id}`)).toBe(false);
-  expect(bob.shows(`id:delete-runner:${other.id}`)).toBe(false);
+  expect(bob.shows(`id:runner-menu:${other.id}`)).toBe(false);
   expect(bob.shows("text:Any Space owner can attach these. Organization admins manage them.")).toBe(true);
 });
 

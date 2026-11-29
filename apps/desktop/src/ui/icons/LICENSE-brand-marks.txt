@@ -65,3 +65,24 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+Colour variants (brand-<key>-color.svg)
+
+The colour marks come from the same package and version (icons/<file>, the
+same MIT license above).
+  brand-azure-openai-color.svg    <- azure-color.svg
+  brand-cohere-color.svg          <- cohere-color.svg
+  brand-deepseek-color.svg        <- deepseek-color.svg
+  brand-embeddinggemma-color.svg  <- gemma-color.svg
+  brand-gemini-color.svg          <- gemini-color.svg
+  brand-huggingface-color.svg     <- huggingface-color.svg
+  brand-minimax-color.svg         <- minimax-color.svg
+  brand-mistral-color.svg         <- mistral-color.svg
+  brand-together-color.svg        <- together-color.svg
+  brand-venice-color.svg          <- venice-color.svg
+
+The app draws these in their own colours, never tinted; providers without
+a colour file use the one-colour mark in the theme's foreground. The only
+edits are the same mechanical ones: explicit width/height 24 in place of
+1em and the inline style attribute removed.
