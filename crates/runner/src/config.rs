@@ -378,11 +378,8 @@ fn load_runner_file(
 ) -> Result<(Option<PathBuf>, metro_runner_ext::file::RunnerFile), ConfigError> {
     let key = env::RUNNER_CONFIG;
     let path = match explicit {
-        Some(p) => {
-            let p = std::fs::canonicalize(&p)
-                .map_err(|e| ConfigError(format!("{key}: cannot resolve {p:?}: {}", e.kind())))?;
-            p
-        }
+        Some(p) => std::fs::canonicalize(&p)
+            .map_err(|e| ConfigError(format!("{key}: cannot resolve {p:?}: {}", e.kind())))?,
         None => match credential {
             Credential::Dedicated => return Ok((None, Default::default())),
             Credential::Reusable => {

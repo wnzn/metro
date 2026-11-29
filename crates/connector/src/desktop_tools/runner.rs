@@ -1642,13 +1642,13 @@ fn write_tool(ws: &Folder, a: &WriteArgs) -> (bool, String) {
 
 /// The runner's config file, the home folder and the chosen Space folders
 /// (what a skills folder is checked against), read now.
-fn ext_inputs(
-    spec: &Spec,
-) -> (
+type ExtInputs = (
     Result<metro_runner_ext::file::RunnerFile, String>,
     Option<PathBuf>,
     Vec<(String, PathBuf)>,
-) {
+);
+
+fn ext_inputs(spec: &Spec) -> ExtInputs {
     let _g = spec.store_lock.lock();
     let file = identity_handle(&spec.root, &spec.session, true)
         .map_err(|_| "this computer's runner folder can't be opened".to_string())
