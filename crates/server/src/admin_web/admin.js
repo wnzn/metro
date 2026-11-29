@@ -39,6 +39,8 @@
     pageLimitsForm: $("page-limits-form"), pageLimitsSave: $("page-limits-save"),
     pageLimitsRetry: $("page-limits-retry"), pageLimitsError: $("page-limits-error"),
     pageLimitsStatus: $("page-limits-status"),
+    promptsForm: $("prompts-form"), promptsSave: $("prompts-save"), promptsRetry: $("prompts-retry"),
+    promptsError: $("prompts-error"), promptsStatus: $("prompts-status"),
     updateNotice: $("update-notice"), updateCurrent: $("update-current"), updateLatest: $("update-latest"),
     updateImage: $("update-image"), updateLink: $("update-link"),
     announce: $("announce"),
@@ -232,7 +234,7 @@
 
   function freshState() {
     return { users: [], loadedAt: null, loading: false, busy: new Set(),
-      pageLimits: null, pageLimitsBusy: false };
+      pageLimits: null, pageLimitsBusy: false, prompts: null, promptsBusy: false };
   }
 
   async function api(method, path, body) {
@@ -348,6 +350,7 @@
       el.addName.focus();
       loadUpdateNotice(s);
       loadPageLimits();
+      loadPrompts();
       await loadUsers();
     } catch (e) {
       if (e instanceof SessionGone) return;
@@ -377,6 +380,7 @@
     hideAlert(el.addError);
     el.addName.value = "";
     resetPageLimits();
+    resetPrompts();
     el.token.value = "";
     el.whoName.textContent = "";
     el.whoId.textContent = "";
@@ -528,6 +532,179 @@
         for (const { input } of limitFields) input.readOnly = false;
       }
     }
+  }
+
+  // ---------------------------------------------------------------- agent prompts
+
+  // One editable base prompt per run kind. Empty text means Metro's default;
+  // the server never accepts the locked core rules here.
+  const PROMPT_KINDS = ["room", "chat", "page"];
+  const promptFields = PROMPT_KINDS.map((kind) => ({
+    kind,
+    text: $("prompt-" + kind), count: $("prompt-" + kind + "-count"),
+    show: $("prompt-" + kind + "-show"), reset: $("prompt-" + kind + "-reset"),
+    defaultBox: $("prompt-" + kind + "-default"), defaultText: $("prompt-" + kind + "-default-text"),
+    copy: $("prompt-" + kind + "-copy"),
+  }));
+  const chars = (t) => [...t].length;
+
+  function promptsMax() {
+    return Number.isInteger(state.prompts?.prompt_max_chars) ? state.prompts.prompt_max_chars : 16384;
+  }
+
+  function updateCount(f) {
+    const n = chars(f.text.value);
+    const max = promptsMax();
+    f.count.textContent = f.text.value.trim() === "" ? "Using Metro's default"
+      : n.toLocaleString("en-US") + " / " + max.toLocaleString("en-US") + " characters";
+    if (n > max) f.text.setAttribute("aria-invalid", "true"); else f.text.removeAttribute("aria-invalid");
+  }
+
+  function validPrompts(data) {
+    const ok = (o) => o && PROMPT_KINDS.every((k) => typeof o[k] === "string");
+    return data && ok(data.prompts) && ok(data.prompt_defaults);
+  }
+
+  // Shows the server's values. `only` limits which fields are replaced, so
+  // unsaved edits in the others stay.
+  function showPrompts(data, only) {
+    if (!validPrompts(data)) throw new ApiError(0, "This Metro server doesn't offer editable agent prompts.");
+    state.prompts = data;
+    for (const f of promptFields) {
+      f.defaultText.textContent = data.prompt_defaults[f.kind];
+      if (!only || only.includes(f.kind)) f.text.value = data.prompts[f.kind];
+      updateCount(f);
+    }
+    el.promptsForm.hidden = false;
+  }
+
+  function resetPrompts() {
+    el.promptsForm.hidden = true;
+    el.promptsRetry.hidden = true;
+    el.promptsRetry.removeAttribute("aria-disabled");
+    el.promptsSave.removeAttribute("aria-disabled");
+    el.promptsStatus.textContent = "";
+    hideAlert(el.promptsError);
+    for (const f of promptFields) {
+      f.text.value = "";
+      f.text.readOnly = false;
+      f.text.removeAttribute("aria-invalid");
+      f.count.textContent = "";
+      f.defaultText.textContent = "";
+      f.defaultBox.hidden = true;
+      f.show.setAttribute("aria-expanded", "false");
+      f.show.textContent = "Show default";
+    }
+  }
+
+  async function loadPrompts() {
+    if (!session?.me?.is_org_admin || state.promptsBusy || state.prompts) return;
+    const s = session;
+    state.promptsBusy = true;
+    el.promptsRetry.setAttribute("aria-disabled", "true");
+    hideAlert(el.promptsError);
+    el.promptsStatus.textContent = "Loading agent prompts…";
+    try {
+      const data = await api("GET", PAGE_LIMITS);
+      if (session !== s) return;
+      showPrompts(data);
+      const moveFocus = document.activeElement === el.promptsRetry;
+      el.promptsRetry.hidden = true;
+      if (moveFocus) promptFields[0].text.focus();
+    } catch (e) {
+      if (e instanceof SessionGone || session !== s || handleForbidden(e)) return;
+      showAlert(el.promptsError, "Couldn't load agent prompts: " + errorText(e));
+      el.promptsRetry.hidden = false;
+    } finally {
+      if (session === s) {
+        state.promptsBusy = false;
+        el.promptsRetry.removeAttribute("aria-disabled");
+        el.promptsStatus.textContent = "";
+      }
+    }
+  }
+
+  // PATCH `changes` ({kind: text or null}) and show the saved result for
+  // those fields only.
+  async function sendPrompts(changes, doneText) {
+    const s = session;
+    state.promptsBusy = true;
+    el.promptsSave.setAttribute("aria-disabled", "true");
+    el.promptsStatus.textContent = "Saving agent prompts…";
+    for (const f of promptFields) f.text.readOnly = true;
+    try {
+      const data = await api("PATCH", PAGE_LIMITS, { prompts: changes });
+      if (session !== s) return;
+      showPrompts(data, Object.keys(changes));
+      el.promptsStatus.textContent = doneText;
+    } catch (e) {
+      if (e instanceof SessionGone || session !== s || handleForbidden(e)) return;
+      el.promptsStatus.textContent = "";
+      showAlert(el.promptsError, "Couldn't save agent prompts: " + errorText(e) + " Your text is still here; try again.");
+    } finally {
+      if (session === s) {
+        state.promptsBusy = false;
+        el.promptsSave.removeAttribute("aria-disabled");
+        for (const f of promptFields) f.text.readOnly = false;
+      }
+    }
+  }
+
+  async function savePrompts(ev) {
+    ev.preventDefault();
+    if (!session?.me?.is_org_admin || !state.prompts || state.promptsBusy) return;
+    hideAlert(el.promptsError);
+    el.promptsStatus.textContent = "";
+    const max = promptsMax();
+    const tooLong = promptFields.filter((f) => chars(f.text.value) > max);
+    if (tooLong.length) {
+      showAlert(el.promptsError, tooLong.map((f) =>
+        f.text.labels[0].textContent + ": shorten it to " + max.toLocaleString("en-US") + " characters or fewer."
+      ).join(" "));
+      tooLong[0].text.focus();
+      return;
+    }
+    const changes = {};
+    for (const f of promptFields) {
+      const value = f.text.value.trim() === "" ? "" : f.text.value;
+      if (value !== state.prompts.prompts[f.kind]) changes[f.kind] = value === "" ? null : value;
+    }
+    if (Object.keys(changes).length === 0) {
+      el.promptsStatus.textContent = "No changes to save.";
+      return;
+    }
+    await sendPrompts(changes, "Agent prompts saved.");
+  }
+
+  async function resetPrompt(f) {
+    if (!session?.me?.is_org_admin || !state.prompts || state.promptsBusy) return;
+    hideAlert(el.promptsError);
+    if (state.prompts.prompts[f.kind] === "") {
+      f.text.value = "";
+      updateCount(f);
+      el.promptsStatus.textContent = "Already using Metro's default.";
+      return;
+    }
+    const label = f.text.labels[0].textContent;
+    if (!(await confirmAction("Reset " + label + " to Metro's default?",
+      "The saved custom prompt is removed. Runs that start afterwards use Metro's default text.",
+      "Reset to default", true))) return;
+    await sendPrompts({ [f.kind]: null }, label + " now uses Metro's default.");
+  }
+
+  function toggleDefault(f) {
+    const open = f.defaultBox.hidden;
+    f.defaultBox.hidden = !open;
+    f.show.setAttribute("aria-expanded", String(open));
+    f.show.textContent = open ? "Hide default" : "Show default";
+  }
+
+  function startFromDefault(f) {
+    if (f.text.readOnly || !state.prompts) return;
+    f.text.value = state.prompts.prompt_defaults[f.kind];
+    updateCount(f);
+    el.promptsStatus.textContent = "";
+    f.text.focus();
   }
 
   // ---------------------------------------------------------------- users
@@ -833,6 +1010,14 @@
     el.addForm.addEventListener("submit", addUser);
     el.pageLimitsForm.addEventListener("submit", savePageLimits);
     el.pageLimitsRetry.addEventListener("click", loadPageLimits);
+    el.promptsForm.addEventListener("submit", savePrompts);
+    el.promptsRetry.addEventListener("click", loadPrompts);
+    for (const f of promptFields) {
+      f.text.addEventListener("input", () => { updateCount(f); el.promptsStatus.textContent = ""; });
+      f.show.addEventListener("click", () => toggleDefault(f));
+      f.reset.addEventListener("click", () => resetPrompt(f));
+      f.copy.addEventListener("click", () => startFromDefault(f));
+    }
     for (const { input } of limitFields) {
       input.addEventListener("input", () => {
         input.removeAttribute("aria-invalid");

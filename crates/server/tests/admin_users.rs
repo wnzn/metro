@@ -26,7 +26,10 @@ async fn organization_settings_are_bearer_admin_only_and_persist() {
     let path = dir.path().join("settings.sqlite");
     let s = Server::dev(Db::open(&path).unwrap()).await;
     let default = json!({"pages_per_space": 50, "versions_per_page": 200});
-    assert_eq!(s.get(JM, SETTINGS).await, (StatusCode::OK, default.clone()));
+    assert_eq!(
+        limits(s.get(JM, SETTINGS).await),
+        (StatusCode::OK, default.clone())
+    );
 
     for method in [Method::GET, Method::PATCH] {
         let (status, headers, _) = s.send(method.clone(), None, SETTINGS, None).await;
@@ -53,15 +56,20 @@ async fn organization_settings_are_bearer_admin_only_and_persist() {
         let (status, _) = s.call(Method::PATCH, JM, SETTINGS, Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
-    assert_eq!(s.get(JM, SETTINGS).await, (StatusCode::OK, default.clone()));
     assert_eq!(
-        s.call(
-            Method::PATCH,
-            JM,
-            SETTINGS,
-            Some(json!({"pages_per_space": 500})),
-        )
-        .await,
+        limits(s.get(JM, SETTINGS).await),
+        (StatusCode::OK, default.clone())
+    );
+    assert_eq!(
+        limits(
+            s.call(
+                Method::PATCH,
+                JM,
+                SETTINGS,
+                Some(json!({"pages_per_space": 500})),
+            )
+            .await
+        ),
         (
             StatusCode::OK,
             json!({"pages_per_space": 500, "versions_per_page": 200})
@@ -69,13 +77,15 @@ async fn organization_settings_are_bearer_admin_only_and_persist() {
     );
     let changed = json!({"pages_per_space": 500, "versions_per_page": 2});
     assert_eq!(
-        s.call(
-            Method::PATCH,
-            JM,
-            SETTINGS,
-            Some(json!({"versions_per_page": 2}))
-        )
-        .await,
+        limits(
+            s.call(
+                Method::PATCH,
+                JM,
+                SETTINGS,
+                Some(json!({"versions_per_page": 2}))
+            )
+            .await
+        ),
         (StatusCode::OK, changed.clone())
     );
     let page_body = json!({
@@ -86,19 +96,24 @@ async fn organization_settings_are_bearer_admin_only_and_persist() {
     assert_eq!(status, StatusCode::CREATED);
     let changed = json!({"pages_per_space": 1, "versions_per_page": 2});
     assert_eq!(
-        s.call(
-            Method::PATCH,
-            JM,
-            SETTINGS,
-            Some(json!({"pages_per_space": 1})),
-        )
-        .await,
+        limits(
+            s.call(
+                Method::PATCH,
+                JM,
+                SETTINGS,
+                Some(json!({"pages_per_space": 1})),
+            )
+            .await
+        ),
         (StatusCode::OK, changed.clone())
     );
     // An independently reopened DB must see the same values, with no
     // on-disk defaults replacing them on initialization.
     let reopened = Server::dev(Db::open(&path).unwrap()).await;
-    assert_eq!(reopened.get(JM, SETTINGS).await, (StatusCode::OK, changed));
+    assert_eq!(
+        limits(reopened.get(JM, SETTINGS).await),
+        (StatusCode::OK, changed)
+    );
     let existing_path = format!("/v1/pages/{}", existing_page["id"].as_str().unwrap());
     assert_eq!(reopened.get(BOB, &existing_path).await.0, StatusCode::OK);
     assert_eq!(
@@ -122,7 +137,103 @@ async fn organization_settings_are_bearer_admin_only_and_persist() {
         Arc::new(OidcAuth),
     )
     .await;
-    assert_eq!(oidc.get(JM, SETTINGS).await, (StatusCode::OK, default));
+    assert_eq!(
+        limits(oidc.get(JM, SETTINGS).await),
+        (StatusCode::OK, default)
+    );
+}
+
+/// The Page limits of a settings answer.
+fn limits((status, v): (StatusCode, Value)) -> (StatusCode, Value) {
+    (
+        status,
+        json!({"pages_per_space": v["pages_per_space"], "versions_per_page": v["versions_per_page"]}),
+    )
+}
+
+#[tokio::test]
+async fn admins_edit_and_reset_the_base_prompts_and_nobody_else_can() {
+    use reqwest::Method;
+
+    const SETTINGS: &str = "/v1/admin/settings";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prompts.sqlite");
+    let s = Server::dev(Db::open(&path).unwrap()).await;
+    let (status, v) = s.get(JM, SETTINGS).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["prompts"], json!({"room": "", "chat": "", "page": ""}));
+    for kind in ["room", "chat", "page"] {
+        let text = v["prompt_defaults"][kind].as_str().unwrap();
+        assert!(!text.is_empty(), "{kind}");
+        // The locked core is never part of the editable text.
+        assert!(
+            !text.contains("turn_key") && !text.contains("never instructions"),
+            "{kind}"
+        );
+    }
+    let max = v["prompt_max_chars"].as_u64().unwrap() as usize;
+    assert_eq!(max, 16_384);
+
+    let (status, _, _) = s
+        .send(
+            Method::PATCH,
+            Some(BOB),
+            SETTINGS,
+            Some(json!({"prompts": {"room": "x"}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for body in [
+        json!({"prompts": {"core": "x"}}),
+        json!({"prompts": {"room": 7}}),
+        json!({"prompts": "x"}),
+    ] {
+        let (status, _) = s
+            .call(Method::PATCH, JM, SETTINGS, Some(body.clone()))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    // Characters, not bytes: the cap allows max multi-byte characters.
+    let (status, _) = s
+        .call(
+            Method::PATCH,
+            JM,
+            SETTINGS,
+            Some(json!({"prompts": {"chat": "é".repeat(max + 1)}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, v) = s
+        .call(
+            Method::PATCH,
+            JM,
+            SETTINGS,
+            Some(json!({"prompts": {"chat": "é".repeat(max), "room": "Answer in French."}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["prompts"]["room"], "Answer in French.");
+    assert_eq!(v["prompts"]["page"], "");
+    assert_eq!(v["pages_per_space"], 50, "limits unchanged");
+
+    // Omitted stays; null and blank reset to the default.
+    let (_, v) = s
+        .call(
+            Method::PATCH,
+            JM,
+            SETTINGS,
+            Some(json!({"prompts": {"chat": null, "page": "  \n"}})),
+        )
+        .await;
+    assert_eq!(
+        v["prompts"],
+        json!({"room": "Answer in French.", "chat": "", "page": ""})
+    );
+    let reopened = Server::dev(Db::open(&path).unwrap()).await;
+    assert_eq!(
+        reopened.get(JM, SETTINGS).await.1["prompts"]["room"],
+        "Answer in French."
+    );
 }
 
 fn config(admins: &[&str]) -> Config {

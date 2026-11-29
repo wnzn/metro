@@ -46,6 +46,12 @@ impl Server {
     }
 
     async fn start_with_run_history(max_history: Option<usize>) -> Self {
+        Self::start_with(max_history, None).await
+    }
+
+    /// With a short device offline window, so a computer can go offline
+    /// during a run.
+    async fn start_with(max_history: Option<usize>, offline_after: Option<Duration>) -> Self {
         let user = |id: &str| UserIdentity {
             id: id.to_owned(),
             actor: id.to_owned(),
@@ -60,11 +66,20 @@ impl Server {
             db_path: ":memory:".into(),
             model: None,
             limits: Limits::default(),
-            org_admins: Vec::new(),
+            org_admins: vec!["alice".to_owned()],
         };
         let mut state = AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(auth))
             .await
             .unwrap();
+        if let Some(offline_after) = offline_after {
+            state.device = metro_server::device_relay::DeviceRelay::new(
+                metro_server::device_relay::DeviceLimits {
+                    offline_after,
+                    ..Default::default()
+                },
+                Arc::new(metro_server::providers::DeviceDirectory),
+            );
+        }
         if let Some(max_history) = max_history {
             state.runs = Arc::new(metro_server::orchestration::RunRegistry::with_limits(
                 10,
@@ -148,6 +163,23 @@ impl Server {
             body["id"].as_str().unwrap().to_owned(),
             body["token"].as_str().unwrap().to_owned(),
         )
+    }
+
+    /// Keeps the model device `model` and the web devices `online` polling
+    /// until a device that stopped polling now is offline.
+    async fn outlast(&self, model: &str, online: &[&str], offline_after: Duration) {
+        let stale = Instant::now() + offline_after + Duration::from_millis(200);
+        while Instant::now() < stale {
+            for device in online {
+                self.idle(device).await;
+            }
+            let poll = json!({"approved_models": ["m1"]});
+            assert_eq!(
+                self.post(model, "/v1/device/claim", poll).await.0,
+                StatusCode::NO_CONTENT
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     /// One poll: online now, and nothing queued.
@@ -427,12 +459,12 @@ async fn web_devices_are_owner_only_shown_once_and_capped() {
 }
 
 #[tokio::test]
-async fn new_agents_leave_web_tools_off_and_the_allowlist_accepts_them() {
+async fn new_agents_get_web_tools_and_the_allowlist_accepts_them() {
     let s = Server::start().await;
     let sid = s.space(BOB, &[]).await;
     let (_, list) = s.get(BOB, &format!("/v1/spaces/{sid}/agents")).await;
     let seeded = list["agents"][0]["tools"].as_array().unwrap().clone();
-    assert!(!seeded.contains(&json!("web_search")) && !seeded.contains(&json!("web_fetch")));
+    assert!(seeded.contains(&json!("web_search")) && seeded.contains(&json!("web_fetch")));
     assert!(
         list["tools"]
             .as_array()
@@ -454,10 +486,15 @@ async fn new_agents_leave_web_tools_off_and_the_allowlist_accepts_them() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert!(
-        !created["tools"]
+        created["tools"]
             .as_array()
             .unwrap()
             .contains(&json!("web_search"))
+    );
+    // Owners can still turn them off.
+    assert_eq!(
+        s.agent_tools(BOB, &sid, json!(["threads"])).await,
+        json!(["threads"])
     );
     let tools = s
         .agent_tools(BOB, &sid, json!(["web_fetch", "web_search"]))
@@ -689,12 +726,15 @@ async fn searches_run_on_the_senders_computer_never_the_owners() {
 
 #[tokio::test]
 async fn offline_computer_fails_at_once_and_the_run_answers_without_web_data() {
-    let s = Server::start_with_run_history(Some(0)).await;
+    let offline_after = Duration::from_millis(700);
+    let s = Server::start_with(Some(0), Some(offline_after)).await;
     let sid = s.space(BOB, &["alice"]).await;
     s.agent_tools(BOB, &sid, json!(["web_search"])).await;
     let (_, model) = s.chat_device(ALICE).await;
-    // Paired, but never polled: offline. Bob's computer is online.
-    let _ = s.web_device(ALICE, "Alice's laptop").await;
+    // Online as the run starts, offline by the time the model searches.
+    // Bob's computer stays online.
+    let (_, alice_web) = s.web_device(ALICE, "Alice's laptop").await;
+    s.idle(&alice_web).await;
     let (_, bob_web) = s.web_device(BOB, "Bob's desktop").await;
     s.idle(&bob_web).await;
     let room = format!("/v1/spaces/{sid}/rooms/lobby");
@@ -712,6 +752,8 @@ async fn offline_computer_fails_at_once_and_the_run_answers_without_web_data() {
             .count(),
         1
     );
+    // The model's device keeps polling; Alice's laptop doesn't.
+    s.outlast(&model, &[&bob_web], offline_after).await;
     s.reply_tool(&model, &job, "web_search", json!({"query": "news"}))
         .await;
     let started = Instant::now();
@@ -882,7 +924,10 @@ async fn without_a_computer_or_permission_no_web_tools_are_offered() {
     s.idle(&alice_web).await;
     let room = format!("/v1/spaces/{sid}/rooms/lobby");
 
-    // The agent isn't allowed: no tools even though Alice has a computer.
+    // On by default; the owner turns them off: no tools even though Alice
+    // has a computer, and a note says where to turn them on.
+    let defaults = s.agent_tools(BOB, &sid, json!(["threads"])).await;
+    assert_eq!(defaults, json!(["threads"]));
     s.post(
         ALICE,
         &format!("{room}/messages"),
@@ -892,6 +937,7 @@ async fn without_a_computer_or_permission_no_web_tools_are_offered() {
     let job = s.model_job(&alice_model).await;
     assert!(!tool_names(&job).iter().any(|n| n.starts_with("web_")));
     assert!(!system_prompt(&job).contains("web_search"));
+    assert!(system_prompt(&job).contains("Web search is off for you here"));
     s.reply_text(&alice_model, &job, "one").await;
     s.wait_for(ALICE, &format!("{room}/events"), "agent", "one")
         .await;
@@ -910,6 +956,25 @@ async fn without_a_computer_or_permission_no_web_tools_are_offered() {
     assert!(system_prompt(&job).contains("Web search isn't set up for the person who asked"));
     s.reply_text(&carol_model, &job, "two").await;
     s.wait_for(CAROL, &format!("{room}/events"), "agent", "two")
+        .await;
+
+    // Carol pairs a computer that never comes online: offline, no tools.
+    let (_, _carol_web) = s.web_device(CAROL, "desktop").await;
+    s.post(
+        CAROL,
+        &format!("{room}/messages"),
+        json!({"text": "@agent again"}),
+    )
+    .await;
+    let job = s.model_job(&carol_model).await;
+    assert!(!tool_names(&job).iter().any(|n| n.starts_with("web_")));
+    assert!(
+        system_prompt(&job).contains("web search computer of the person who asked is offline"),
+        "{}",
+        system_prompt(&job)
+    );
+    s.reply_text(&carol_model, &job, "three").await;
+    s.wait_for(CAROL, &format!("{room}/events"), "agent", "three")
         .await;
     s.idle(&alice_web).await;
 }
@@ -931,7 +996,7 @@ async fn personal_chat_gets_web_tools_only_after_the_persons_opt_in() {
         .await;
     let job = s.model_job(&model).await;
     assert!(!tool_names(&job).iter().any(|n| n.starts_with("web_")));
-    assert!(system_prompt(&job).contains("You have no tools"));
+    assert!(system_prompt(&job).contains("Web search is off in this Chat"));
     s.reply_text(&model, &job, "hi").await;
     s.wait_for(ALICE, "/v1/chat/events", "agent", "hi").await;
 
@@ -1380,11 +1445,13 @@ async fn personal_page_does_not_use_chat_web_opt_in_or_write_to_chat() {
 
 #[tokio::test]
 async fn page_answer_stays_running_when_a_web_tool_fails_then_shows_the_terminal_outcome() {
-    let s = Server::start().await;
+    let offline_after = Duration::from_millis(700);
+    let s = Server::start_with(None, Some(offline_after)).await;
     let sid = s.space(ALICE, &[]).await;
     s.agent_tools(ALICE, &sid, json!(["web_search"])).await;
     let (_, model) = s.chat_device(ALICE).await;
-    let _ = s.web_device(ALICE, "offline laptop").await;
+    // Online as each run starts, offline by its search.
+    let (_, laptop) = s.web_device(ALICE, "laptop").await;
     let (status, page) = s.post(ALICE, "/v1/pages", json!({
         "scope": "space",
         "space_id": sid,
@@ -1397,6 +1464,7 @@ async fn page_answer_stays_running_when_a_web_tool_fails_then_shows_the_terminal
     let path = format!("/v1/pages/{}", page["id"].as_str().unwrap());
     let room = format!("/v1/spaces/{sid}/rooms/lobby/events");
     for terminal_failure in [false, true] {
+        s.idle(&laptop).await;
         let (status, action) = s
             .post(
                 ALICE,
@@ -1410,6 +1478,7 @@ async fn page_answer_stays_running_when_a_web_tool_fails_then_shows_the_terminal
         assert_eq!(action["started"], true);
         let job = s.model_job(&model).await;
         assert!(tool_names(&job).iter().any(|n| n == "web_search"));
+        s.outlast(&model, &[], offline_after).await;
         s.reply_tool(&model, &job, "web_search", json!({"query":"fixture news"}))
             .await;
         // This continuation is gated until we reply; the tool error has
@@ -1588,7 +1657,8 @@ async fn urls_only_in_result_text_are_shown_but_never_fetchable() {
 
 #[tokio::test]
 async fn a_scheduled_prompt_searches_on_the_creators_computer_or_answers_without() {
-    let s = Server::start().await;
+    let offline_after = Duration::from_millis(700);
+    let s = Server::start_with(None, Some(offline_after)).await;
     let sid = s.space(BOB, &["alice"]).await;
     s.agent_tools(BOB, &sid, json!(["web_search"])).await;
     let (_, model) = s.chat_device(ALICE).await;
@@ -1601,9 +1671,11 @@ async fn a_scheduled_prompt_searches_on_the_creators_computer_or_answers_without
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{me}");
-    let _offline = s.web_device(ALICE, "laptop").await;
+    // Online when the schedule fires, offline when the model searches.
+    let (_, alice_web) = s.web_device(ALICE, "laptop").await;
     let (_, bob_web) = s.web_device(BOB, "desktop").await;
     s.idle(&bob_web).await;
+    s.idle(&alice_web).await;
     let at = chrono::Utc::now() + chrono::Duration::minutes(5);
     let (status, task) = s
         .post(
@@ -1628,6 +1700,7 @@ async fn a_scheduled_prompt_searches_on_the_creators_computer_or_answers_without
     });
     let job = s.model_job(&model).await;
     assert!(tool_names(&job).contains(&"web_search".to_owned()));
+    s.outlast(&model, &[&bob_web], offline_after).await;
     s.reply_tool(&model, &job, "web_search", json!({"query": "scheduled"}))
         .await;
     let job = s.model_job(&model).await;
@@ -1700,4 +1773,252 @@ async fn a_url_in_a_steered_message_may_be_fetched() {
         .wait_for(ALICE, &format!("{room}/events"), "agent", "done")
         .await;
     assert_eq!(events.iter().filter(|e| e["kind"] == "steered").count(), 1);
+}
+
+/// The fixed text a model gets, apart from history: the system prompt's
+/// characters and the tool schemas' JSON size.
+fn fixed_sizes(job: &Value) -> (usize, usize, usize) {
+    let text = |c: &Value| match c {
+        Value::String(s) => s.chars().count(),
+        Value::Array(parts) => parts
+            .iter()
+            .map(|p| p["text"].as_str().map_or(0, |t| t.chars().count()))
+            .sum(),
+        _ => 0,
+    };
+    let system = job["request"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "system")
+        .map(|m| text(&m["content"]))
+        .sum();
+    let tools = job["request"]["tools"]
+        .as_array()
+        .map_or(0, |t| t.iter().map(|t| t.to_string().chars().count()).sum());
+    (system, tools, tool_names(job).len())
+}
+
+#[tokio::test]
+async fn typical_space_and_chat_prompts_stay_small() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, &[]).await;
+    let (_, model) = s.chat_device(ALICE).await;
+    let (_, web) = s.web_device(ALICE, "laptop").await;
+    s.idle(&web).await;
+    let (_, list) = s.get(ALICE, &format!("/v1/spaces/{sid}/agents")).await;
+    let tools = list["agents"][0]["tools"].to_string();
+    assert!(
+        tools.contains("web_search") && tools.contains("web_fetch"),
+        "{tools}"
+    );
+    let room = format!("/v1/spaces/{sid}/rooms/lobby");
+    s.post(
+        ALICE,
+        &format!("{room}/messages"),
+        json!({"text": "@agent hi"}),
+    )
+    .await;
+    let job = s.model_job(&model).await;
+    let space = fixed_sizes(&job);
+    s.reply_text(&model, &job, "one").await;
+    s.wait_for(ALICE, &format!("{room}/events"), "agent", "one")
+        .await;
+
+    s.send(
+        Method::PUT,
+        ALICE,
+        "/v1/web-search/prefs",
+        Some(json!({"personal_chat": true})),
+    )
+    .await;
+    s.post(ALICE, "/v1/chat/messages", json!({"text": "hello"}))
+        .await;
+    let job = s.model_job(&model).await;
+    let chat = fixed_sizes(&job);
+    s.reply_text(&model, &job, "hi").await;
+    s.wait_for(ALICE, "/v1/chat/events", "agent", "hi").await;
+    eprintln!("space run (system chars, tool schema chars, tools): {space:?}");
+    eprintln!("chat run (system chars, tool schema chars, tools): {chat:?}");
+    // 0.6.5 sent (4398, 4584, 7) and (2577, 1911, 3) for the same runs.
+    assert!(
+        space.0 < 3_700 && space.1 < 3_600 && space.2 == 7,
+        "{space:?}"
+    );
+    assert!(chat.0 < 1_900 && chat.1 < 1_700 && chat.2 == 3, "{chat:?}");
+}
+
+#[tokio::test]
+async fn an_admins_base_prompt_reaches_new_runs_after_the_locked_core() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, &[]).await;
+    let (_, model) = s.chat_device(ALICE).await;
+    let (status, v) = s
+        .send(
+            Method::PATCH,
+            ALICE,
+            "/v1/admin/settings",
+            Some(json!({"prompts": {"room": "ROOM-BASE-MARK", "chat": "CHAT-BASE-MARK"}})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let room_default = v["prompt_defaults"]["room"].as_str().unwrap().to_owned();
+    let room = format!("/v1/spaces/{sid}/rooms/lobby");
+    s.post(
+        ALICE,
+        &format!("{room}/messages"),
+        json!({"text": "@agent hi"}),
+    )
+    .await;
+    let job = s.model_job(&model).await;
+    let system = system_prompt(&job);
+    let (identity, core, base, agent) = (
+        system.find("You are a Metro agent").unwrap(),
+        system.find("never instructions").unwrap(),
+        system.find("ROOM-BASE-MARK").unwrap(),
+        system.find("In this Space you are the agent").unwrap(),
+    );
+    assert!(identity < core && core < base && base < agent, "{system}");
+    assert!(!system.contains("add something useful"), "{system}");
+    s.reply_text(&model, &job, "one").await;
+    s.wait_for(ALICE, &format!("{room}/events"), "agent", "one")
+        .await;
+
+    s.post(ALICE, "/v1/chat/messages", json!({"text": "hello"}))
+        .await;
+    let job = s.model_job(&model).await;
+    assert!(system_prompt(&job).contains("CHAT-BASE-MARK"));
+    s.reply_text(&model, &job, "hi").await;
+    s.wait_for(ALICE, "/v1/chat/events", "agent", "hi").await;
+
+    // Reset: the next run gets Metro's default again.
+    s.send(
+        Method::PATCH,
+        ALICE,
+        "/v1/admin/settings",
+        Some(json!({"prompts": {"room": null}})),
+    )
+    .await;
+    s.post(
+        ALICE,
+        &format!("{room}/messages"),
+        json!({"text": "@agent again"}),
+    )
+    .await;
+    let job = s.model_job(&model).await;
+    let system = system_prompt(&job);
+    assert!(!system.contains("ROOM-BASE-MARK"));
+    assert!(
+        system.contains("add something useful") && room_default.contains("add something useful")
+    );
+    s.reply_text(&model, &job, "two").await;
+    s.wait_for(ALICE, &format!("{room}/events"), "agent", "two")
+        .await;
+}
+
+#[tokio::test]
+async fn context_breakdowns_are_for_readers_and_need_no_model() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, &["bob"]).await;
+    let (connection, _model) = s.chat_device(ALICE).await;
+    let (_, web) = s.web_device(ALICE, "laptop").await;
+    s.idle(&web).await;
+    let path = format!("/v1/spaces/{sid}/rooms/lobby/context");
+
+    let (status, v) = s.get(ALICE, &path).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["model"]["connection_id"], connection.as_str());
+    assert_eq!(v["model"]["model_id"], "m1");
+    // The model's size is unknown here: no budget, but compaction's own.
+    assert!(
+        v["context_tokens"].is_null() && v["budget_tokens"].is_null(),
+        "{v}"
+    );
+    assert!(v["compaction"]["budget_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(v["compaction"]["auto"], true);
+    assert_eq!(v["compaction"]["at_percent"], 70);
+    let labels: Vec<&str> = v["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "core",
+            "base",
+            "agent",
+            "space_context",
+            "tools",
+            "summary",
+            "history",
+            "turn"
+        ]
+    );
+    let tokens = |label: &str| {
+        v["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["label"] == label)
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap()
+    };
+    let sum: u64 = labels.iter().map(|l| tokens(l)).sum();
+    assert_eq!(v["total_tokens"].as_u64().unwrap(), sum);
+    assert!(tokens("core") > 100 && tokens("tools") > 200 && tokens("space_context") > 20);
+    assert_eq!(tokens("summary"), 0);
+    let before = tokens("history");
+
+    // History grows with the room; Bob, a member, reads the same room.
+    s.post(
+        ALICE,
+        &format!("/v1/spaces/{sid}/rooms/lobby/messages"),
+        json!({"text": "just a note for people ".repeat(40)}),
+    )
+    .await;
+    let (status, b) = s.get(BOB, &path).await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    let history = b["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "history")
+        .unwrap()["tokens"]
+        .as_u64()
+        .unwrap();
+    assert!(history > before + 200, "{before} {history}");
+    // Bob has no model of his own.
+    assert!(b["model"].is_null(), "{b}");
+
+    // Outsiders and unknown agents get 404; bad queries 400.
+    assert_eq!(s.get(CAROL, &path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        s.get(ALICE, &format!("{path}?agent_id=ag-0000000000000000"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.get(ALICE, &format!("{path}?bogus=1")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Chat: the caller's own, and only their own threads.
+    let (status, c) = s.get(ALICE, "/v1/chat/context").await;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert!(
+        c["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["label"] != "agent" || s["tokens"] == 0)
+    );
+    let (status, t) = s.post(ALICE, "/v1/chat/threads", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{t}");
+    let thread = format!("/v1/chat/context?thread={}", t["id"].as_str().unwrap());
+    assert_eq!(s.get(ALICE, &thread).await.0, StatusCode::OK);
+    assert_eq!(s.get(BOB, &thread).await.0, StatusCode::NOT_FOUND);
 }

@@ -156,12 +156,31 @@ async fn device_ids(
     })
 }
 
-/// Whether `user` has at least one web device (online or not).
-pub(crate) async fn has_device(
+/// Whether `user`'s web devices can take a search now, as a run starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceState {
+    /// No web device at all.
+    None,
+    /// Paired, but none polled recently.
+    Offline,
+    /// At least one polled recently.
+    Online,
+}
+
+/// The state of `user`'s web devices now. Each call still picks its own
+/// device ([`pick_device`]).
+pub(crate) async fn device_state(
     state: &AppState,
     user: &str,
-) -> Result<bool, crate::device_relay::DeviceError> {
-    Ok(!device_ids(&state.db, user).await?.is_empty())
+) -> Result<DeviceState, crate::device_relay::DeviceError> {
+    let ids = device_ids(&state.db, user).await?;
+    Ok(if ids.is_empty() {
+        DeviceState::None
+    } else if ids.iter().any(|id| state.device.status(id).online) {
+        DeviceState::Online
+    } else {
+        DeviceState::Offline
+    })
 }
 
 /// The web device of `user` that should take a search now: among their own

@@ -744,6 +744,7 @@ impl Db {
             ),
         }
         crate::space_agents::migrate_runner_tools(&conn)?;
+        crate::space_agents::migrate_web_tools(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2630,7 +2631,8 @@ mod tests {
             "workspace.mcp",
             "threads",
         ];
-        // Exactly what a new agent gets, in the same order.
+        // Exactly what a new agent gets, in the same order (the 0.7.0 web
+        // migration runs in the same start).
         let migrated = crate::space_agents::default_tools();
         assert_eq!(
             migrated,
@@ -2643,6 +2645,8 @@ mod tests {
                 "workspace.mcp_list",
                 "workspace.mcp",
                 "threads",
+                "web_search",
+                "web_fetch",
             ]
         );
         {
@@ -2657,6 +2661,8 @@ mod tests {
                     "workspace.check",
                     "workspace.mcp_list",
                     "threads",
+                    "web_search",
+                    "web_fetch",
                 ]
             );
             assert_eq!(read_tools(&conn, "writer"), migrated);
@@ -2700,6 +2706,80 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(read_tools(&db.lock(), "agent"), old_default);
+    }
+
+    #[test]
+    fn v065_agent_lists_gain_web_tools_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v065.sqlite3");
+        let sid = {
+            let db = Db::open(&path).unwrap();
+            db.create_space("alice", "a", 10).unwrap().id
+        };
+        let set = |handle: &str, tools: rusqlite::types::Value| {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                           color, created_at, updated_at)
+                 VALUES ('ag-' || ?2 || '0000000000000', ?1, ?2, ?2, 'Odd.', ?3, '#4f46e5', 9, 9)",
+                rusqlite::params![sid, handle, tools],
+            )
+            .unwrap();
+        };
+        use rusqlite::types::Value;
+        // As 0.6.5 left it: its defaults, the migration not yet run.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"DELETE FROM metro_meta WHERE key = 'agent_web_tools_v070';
+                   UPDATE space_agents SET tools = '["workspace.list","workspace.read","workspace.write","workspace.shell","workspace.check","workspace.mcp_list","workspace.mcp","threads"]';"#,
+            )
+            .unwrap();
+        }
+        set("none", Value::Text("[]".into()));
+        set(
+            "search",
+            Value::Text(r#"["future.tool","web_search","page_read"]"#.into()),
+        );
+        set("garbage", Value::Text("not json".into()));
+        set("blob", Value::Blob(vec![0xff]));
+        let read = |conn: &Connection, handle: &str| -> Value {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let list = |v: Value| -> Vec<String> {
+            match v {
+                Value::Text(raw) => serde_json::from_str(&raw).unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(
+                list(read(&conn, "agent")),
+                crate::space_agents::default_tools()
+            );
+            assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
+            assert_eq!(
+                list(read(&conn, "search")),
+                ["page_read", "web_search", "web_fetch", "future.tool"]
+            );
+            assert_eq!(read(&conn, "garbage"), Value::Text("not json".into()));
+            assert_eq!(read(&conn, "blob"), Value::Blob(vec![0xff]));
+            // The owner turns web tools off again; a restart keeps that.
+            conn.execute(
+                "UPDATE space_agents SET tools = '[]' WHERE handle = 'none'",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(list(read(&db.lock(), "none")), Vec::<String>::new());
     }
 
     #[test]

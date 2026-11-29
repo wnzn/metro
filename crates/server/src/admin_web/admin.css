@@ -211,6 +211,20 @@ code.block { display: block; margin: var(--space-2) 0; padding: var(--space-2) v
 .input[aria-invalid="true"] { border-color: var(--destructive); }
 .input[readonly] { background: var(--muted); }
 
+/* ------------------------------------------------------------------ agent prompts */
+
+.prompt-field { margin-bottom: var(--space-6); }
+.prompt-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.prompt-head .label { margin-bottom: var(--space-2); }
+.prompt-count { margin: 0; font-variant-numeric: tabular-nums; }
+.prompt-text { min-height: 9rem; resize: vertical; line-height: var(--leading-sm); font-size: var(--text-md); }
+.prompt-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.prompt-default { margin-top: var(--space-3); padding: var(--space-3); background: var(--muted); border-radius: var(--radius-sm); }
+.prompt-default-text {
+  margin: 0 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-sans); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--foreground);
+}
+
 /* ------------------------------------------------------------------ buttons */
 
 .btn {

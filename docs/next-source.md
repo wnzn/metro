@@ -1,3 +1,14 @@
 # Metro 0.6.6 (in the source, not released)
 
-- Nothing yet.
+- Space agents get `web_search` and `web_fetch` by default, and a one-time
+  upgrade adds both to every existing agent's tool list. Owners can turn
+  them off. A run whose initiator's web computer is offline at the start
+  gets no web tools and says so.
+- Org admins can edit the behaviour prompt for Space rooms, personal Chat
+  and Page conversations in `/admin`, with Reset to default. Metro's
+  safety rules stay first and locked.
+- Agent prompts are rebuilt: one identity per kind of run, each rule stated
+  once, only offered tools mentioned, shorter tool descriptions. The whole
+  prompt and the tool schemas count towards automatic compaction.
+- `GET /v1/spaces/{sid}/rooms/{rid}/context` and `GET /v1/chat/context`
+  estimate how full a conversation's model context is, by part.
