@@ -843,6 +843,36 @@ test("Live data stops polling in the background, under Settings, and on another 
   expect(reads()).toBe(before);
 });
 
+test("A page opened while the window is unfocused loads; only the background cancels its read", async () => {
+  const f = pagesFixture();
+  f.state.delayPage = TEAM;
+  f.state.delay = 3000;
+  const app = await start(f, "alice", true);
+  await app.press("id:nav-pages");
+  await app.setLifecycle("inactive");
+  await app.press(`id:open-page:${TEAM}`);
+  await waitCount(app, () => readStart(app, "GET", `/${TEAM}`), 1, "page head reads");
+  await app.setLifecycle("active");
+  await app.setLifecycle("inactive");
+  await app.clock!.fastForward(3_100);
+  await app.waitFor("text:Everything looks good.");
+  expect(readAbort(app, "GET", `/${TEAM}`)).toBe(0);
+  expect(f.calls(`/${TEAM}/data`, "POST")).toHaveLength(1);
+  // Timers still wait for focus.
+  const reads = () => f.calls(`/${TEAM}/data`, "POST").length;
+  const before = reads();
+  await app.clock!.fastForward(35_000);
+  expect(reads()).toBe(before);
+  // Coming back from the background reads again; the background cancels it.
+  f.state.delay = 0;
+  f.state.dataDelay = 8000;
+  await app.setLifecycle("background");
+  await app.setLifecycle("inactive");
+  await waitCount(app, () => readStart(app, "POST", `/${TEAM}/data`), 2, "page data reads");
+  await app.setLifecycle("background");
+  await waitCount(app, () => readAbort(app, "POST", `/${TEAM}/data`), 1, "page data aborts");
+});
+
 const readAbort = (app: App, method: string, path: string) => Number(app.storage()[`pages-abort:${method}:/v1/pages${path}`] ?? 0);
 const readStart = (app: App, method: string, path: string) => Number(app.storage()[`pages-read:${method}:/v1/pages${path}`] ?? 0);
 async function waitCount(app: App, count: () => number, expected: number, label: string) {
