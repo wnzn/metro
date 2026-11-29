@@ -62,7 +62,7 @@ const tabHook = (page: Page) => page.hook ?? page.section; // keep existing auto
 /** The Settings modal. Mounted once by the Shell; shown while Settings is open. */
 export function SettingsModal() {
   return (
-    <Modal open={settingsOpen()} title="Settings" onClose={closeSettings} testID="settings-dialog">
+    <Modal open={settingsOpen()} size="form" title="Settings" onClose={closeSettings} testID="settings-dialog">
       {/* Unmounted while closed: a typed key or a half-filled form never outlives the modal. */}
       <If when={settingsOpen()}>
         <SettingsContent />

@@ -73,7 +73,12 @@ WINDOWS_ICON = "ui/nsh/icon.ico"
 WINDOWS_EXECUTABLES = {"Metro.exe", "ui/Metro.exe", "metro-server.exe", TUI_NAMES["windows"]}
 # Production modules in apps/desktop/src/ui that import bundled SVG icons. Only
 # these approve renderer assets: a test or fixture module never does.
-ICON_MODULES = ("chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx", "messageDelete.tsx")
+ICON_MODULES = (
+    "chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx", "messageDelete.tsx",
+    "inspector.tsx", "brandColor.ts", "fileTypes.ts",
+)
+LUCIDE_NOTICE = Path("src/ui/icons/LICENSE-lucide.txt")
+VSCODE_ICONS_NOTICE = Path("src/ui/icons/LICENSE-vscode-icons.txt")
 BRIDGE_ENV = {"METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN"}
 
 
@@ -274,7 +279,7 @@ def nsh_assets(actual, source):
     names = set()
     for module in ICON_MODULES:
         text = regular(source / "src/ui" / module).read_text(encoding="utf-8")
-        imports = re.findall(r"""^import [^;\n]+ from ["']\./icons/([a-z0-9-]+\.svg)["'];""", text, re.M)
+        imports = re.findall(r"""^import [^;\n]+ from ["']\./icons/((?:[a-z0-9-]+/)?[a-z0-9-]+\.svg)["'];""", text, re.M)
         require(bool(imports) and len(imports) == len(set(imports)),
                 f"production src/ui/{module} must import distinct SVG icons from src/ui/icons")
         names.update(imports)
@@ -451,6 +456,8 @@ def desktop(args, stage):
         copy(resource, stage / "ui/nsh" / relative)
     copy(license_path, stage / "licenses/NSH-LICENSE-APACHE.txt")
     copy(brand_notice(RENDERER_SOURCE, resources), stage / "licenses/BRAND-MARKS.txt")
+    copy(RENDERER_SOURCE / LUCIDE_NOTICE, stage / "licenses/LUCIDE.txt")
+    copy(RENDERER_SOURCE / VSCODE_ICONS_NOTICE, stage / "licenses/VSCODE-ICONS.txt")
     write_inter_notice(stage)
     server_name = "metro-server.exe" if windows else "metro-server"
     deps[server_name] = pe(args.server) if windows else elf(args.server, (2, 39))
@@ -593,6 +600,8 @@ def macos(args, stage):
     inner_unchanged("when the outer app was signed")
     copy(license_path, stage / "licenses/NSH-LICENSE-APACHE.txt")
     copy(brand_notice(RENDERER_SOURCE, resources), stage / "licenses/BRAND-MARKS.txt")
+    copy(RENDERER_SOURCE / LUCIDE_NOTICE, stage / "licenses/LUCIDE.txt")
+    copy(RENDERER_SOURCE / VSCODE_ICONS_NOTICE, stage / "licenses/VSCODE-ICONS.txt")
     write_inter_notice(stage)
     write(stage / "START.txt",
           "Metro for macOS.\n"

@@ -4,7 +4,7 @@
 // Space owner's Manage view, from the same list.
 
 import { batch, cleanup, Clipboard, effect, openUrl, signal } from "nsh";
-import type { ViewRef } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { orgAdmin, sessionGuard } from "../store";
 import {
   cancelRunnerAction,
@@ -22,7 +22,7 @@ import {
   runnersError,
 } from "../settings";
 import type { RegisteredRunner, RunnerVisibility } from "../settings";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, PageHeader, PageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, PageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
 import { pinnedRunnerImage, requestRunnerUpdate, runnerAttachBusy, runnerAttachFeedback, runnerSessionKey, runnerUpdateBusy, runnerUpdateErrors, runnerUpdateTarget, selfUpdateTarget, watchInstalledRunner } from "../runnersState";
 import { TokenReveal } from "./TokenReveal";
 import { createAttachSelection, InstalledRunnerSection } from "./installedRunner/InstalledRunnerSection";
@@ -66,10 +66,13 @@ export function RunnersSettings() {
             <If when={adding()}><AddRunner onAdded={() => adding.set(false)} /></If>
             <InstalledRunnerSection picks={picks} management={
               <If when={installedRegistration()}>
-                {(runner) => <Column padX={4} gap={2}>
-                  <RunnerShellSection runner={runner()} builtIn />
-                  <RunnerManagement runner={runner()} installed />
-                </Column>}
+                {(runner) => <RunnerManagement runner={runner()} installed>
+                  {(management) => <Column padX={4} gap={2}>
+                    <Row justify="end">{management.menu}</Row>
+                    <RunnerShellSection runner={runner()} builtIn />
+                    {management.panels}
+                  </Column>}
+                </RunnerManagement>}
               </If>
             } />
             <RunnerList visibility="personal" />
@@ -180,27 +183,40 @@ function RunnerRow(props: { runner: RegisteredRunner }) {
   const target = () => runnerUpdateTarget(r());
   return (
     <Column testID={`runner:${r().id}`}>
-      <SettingRow label={r().name} description={runnerStatus(r())}>
-        <Row align="center" gap={2} wrap justify="end">
-          <If when={r().visibility === "organization"}>
-            <Badge tone="agent" label="Organization" />
-            <If when={r().canManage}><Badge tone="neutral" label="Org admin" /></If>
-          </If>
-          <If when={target()}>{(v) => <Badge tone="info" label={`Update ${v()}`} />}</If>
-        </Row>
-      </SettingRow>
-      <Column padX={4} gap={2}>
-        <RunnerUpdateControls runner={r()} scope={registrationScope(r())} />
-        <If when={r().canManage}>
-          <RunnerShellSection runner={r()} builtIn={r().builtIn} />
-          <RunnerManagement runner={r()} />
-        </If>
-      </Column>
+      <RunnerManagement runner={r()}>
+        {(management) => (
+          <>
+            <SettingRow label={r().name} description={runnerStatus(r())}>
+              <Row align="center" gap={2} wrap justify="end">
+                <If when={r().visibility === "organization"}>
+                  <Badge tone="agent" label="Organization" />
+                  <If when={r().canManage}><Badge tone="neutral" label="Org admin" /></If>
+                </If>
+                <If when={target()}>{(v) => <Badge tone="info" label={`Update ${v()}`} />}</If>
+                <If when={r().canManage}>{management.menu}</If>
+              </Row>
+            </SettingRow>
+            <Column padX={4} gap={2}>
+              <RunnerUpdateControls runner={r()} scope={registrationScope(r())} />
+              <If when={r().canManage}>
+                <RunnerShellSection runner={r()} builtIn={r().builtIn} />
+                {management.panels}
+              </If>
+            </Column>
+          </>
+        )}
+      </RunnerManagement>
     </Column>
   );
 }
 
-function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean }) {
+/**
+ * A runner's rare actions (Rotate token…, Delete runner…) live in its ⋯ menu;
+ * the menu and the confirmation panels are handed to `children`, so each
+ * caller places them: the menu beside the runner's name, the panels under it.
+ */
+function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean; children: (parts: { menu: JSX.Element; panels: JSX.Element }) => JSX.Element }) {
+  let menuNode: ViewRef | undefined;
   // The last runner shown: a deletion can drop it from the list before this
   // panel is disposed, and its pending reads mustn't fail the deletion.
   let last = props.runner;
@@ -235,18 +251,26 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
       refreshAfterInstalledRunnerDeletion(id);
     }
   };
-  return (
+  const menu = (
+    <MoreMenu testID={`runner-menu:${r().id}`} accessibilityLabel={`More for ${r().name}`} triggerRef={(node) => { menuNode = node; }}
+      disabled={busy()}
+      items={[
+        ...(canRotate() ? [{ id: `rotate-runner:${r().id}`, label: "Rotate token…", onPress: () => changeConfirmation("rotate", true) }] : []),
+        { id: `delete-runner:${r().id}`, label: "Delete runner…", destructive: true, onPress: () => changeConfirmation("delete", true) },
+      ]} />
+  );
+  const panels = (
     <Column gap={2}>
       <If when={canRotate()}>
-        <ConfirmInline testID={`rotate-runner:${r().id}`} triggerLabel="Rotate token…" confirmLabel="Rotate token"
+        <ConfirmInline testID={`rotate-runner:${r().id}`} confirmLabel="Rotate token"
           message={impactText("rotate", r(), scope(), props.installed)} scopeKey={scope()}
-          open={confirming() === "rotate"} onOpenChange={(open) => changeConfirmation("rotate", open)}
+          open={confirming() === "rotate"} onOpenChange={(open) => changeConfirmation("rotate", open)} returnFocus={() => menuNode}
           busyLabel="Rotating…" busy={runnerBusy() === `rotate:${r().id}`} disabled={busy()}
           onConfirm={() => void rotateRunner(r().id)} />
       </If>
-      <ConfirmInline testID={`delete-runner:${r().id}`} triggerLabel="Delete…" confirmLabel="Delete runner"
+      <ConfirmInline testID={`delete-runner:${r().id}`} confirmLabel="Delete runner"
         message={impactText("delete", r(), scope())} scopeKey={scope()}
-        open={confirming() === "delete"} onOpenChange={(open) => changeConfirmation("delete", open)}
+        open={confirming() === "delete"} onOpenChange={(open) => changeConfirmation("delete", open)} returnFocus={() => menuNode}
         busyLabel="Deleting…" busy={runnerBusy() === `delete:${r().id}`}
         disabled={busy() || (confirming() === "delete" && !deleteReady())}
         onConfirm={() => void remove()} />
@@ -256,6 +280,7 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
       </If>
     </Column>
   );
+  return <>{props.children({ menu, panels })}</>;
 }
 
 function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }) {

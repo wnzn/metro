@@ -1,7 +1,8 @@
 import { signal } from "nsh";
+import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Disclosure, Field, Label, PageHeader, PageLayout, SettingRow, SettingsGroup } from "../../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
 import { desktopOnly } from "../../platform";
 import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools/localTools";
@@ -22,6 +23,7 @@ const pad = () => compactWidth() ? 4 : 6;
 
 export function MembersPage() {
   const newId = signal("");
+  const removing = signal<string | null>(null);
   const submit = async () => {
     if (await changeMember("add", newId())) newId.set("");
   };
@@ -46,6 +48,9 @@ export function MembersPage() {
                   const uid = () => m().userId;
                   const display = () => profileName(uid()) ?? uid();
                   const you = () => uid() === me();
+                  const removable = () => isSettingsOwner() && m().role !== "owner" && !you();
+                  const target = () => `${spaceSettingsFor()}:${uid()}`;
+                  let menuNode: ViewRef | undefined;
                   return (
                     <ConnectionItem
                       testID={`member:${uid()}`}
@@ -53,14 +58,19 @@ export function MembersPage() {
                       leading={<PersonAvatar userId={uid()} name={display()} size="sm" />}
                       tags={[{ label: m().role === "owner" ? "Owner" : "Member", tone: m().role === "owner" ? "agent" : "neutral" }]}
                       status={{ tone: "neutral", text: `@${uid()}${you() ? " · You" : ""}` }}
-                      trailing={
-                        <If when={isSettingsOwner() && m().role !== "owner" && !you()}>
-                          <ConfirmInline testID={`remove-member:${uid()}`} triggerLabel="Remove…" confirmLabel={`Remove ${display()}`}
-                            message={`${display()} loses access to this Space and runs they started here stop.`}
-                            scopeKey={`${spaceSettingsFor()}:${uid()}`} disabled={!!memberBusy()}
-                            onConfirm={() => void changeMember("remove", uid())} />
-                        </If>
-                      }
+                      trailing={<If when={removable()}>
+                        <MoreMenu testID={`member-menu:${uid()}`} accessibilityLabel={`More for ${display()}`}
+                          disabled={!!memberBusy()} triggerRef={(node) => { menuNode = node; }}
+                          items={[{ id: `remove-member:${uid()}`, label: "Remove…", destructive: true,
+                            onPress: () => removing.set(target()) }]} />
+                      </If>}
+                      panel={<If when={removable()}>
+                        <ConfirmInline testID={`remove-member:${uid()}`} confirmLabel={`Remove ${display()}`}
+                          message={`${display()} loses access to this Space and runs they started here stop.`}
+                          open={removing() === target()} onOpenChange={(open) => removing.set(open ? target() : null)}
+                          returnFocus={() => menuNode} scopeKey={target()} disabled={!!memberBusy()}
+                          onConfirm={() => { removing.set(null); void changeMember("remove", uid()); }} />
+                      </If>}
                     />
                   );
                 }}
@@ -70,10 +80,14 @@ export function MembersPage() {
         </If>
         <If when={isSettingsOwner()}>
           <SettingRow label="Add member by user ID" description="Ask the person to use Copy ID in their account menu." stacked>
-            <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
-              placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
-            <Action testID="add-member" label="Add member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
-              disabled={!!memberBusy()} variant="primary" onPress={() => void submit()} />
+            <Row gap={2} align="center">
+              <Column grow>
+                <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
+                  placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
+              </Column>
+              <Action testID="add-member" label="Add member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
+                disabled={!!memberBusy()} variant="secondary" onPress={() => void submit()} />
+            </Row>
           </SettingRow>
         </If>
       </SettingsGroup>

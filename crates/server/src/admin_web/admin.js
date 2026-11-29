@@ -1,4 +1,4 @@
-// Metro Workspace admin panel.
+// Metro Organization admin panel.
 //
 // Security notes:
 // - The admin token comes only from the sign-in form. It lives in one
@@ -541,7 +541,7 @@
   const PROMPT_KINDS = ["room", "chat", "page"];
   const promptFields = PROMPT_KINDS.map((kind) => ({
     kind,
-    text: $("prompt-" + kind), count: $("prompt-" + kind + "-count"),
+    text: $("prompt-" + kind), count: $("prompt-" + kind + "-count"), status: $("prompt-" + kind + "-state"),
     show: $("prompt-" + kind + "-show"), reset: $("prompt-" + kind + "-reset"),
     defaultBox: $("prompt-" + kind + "-default"), defaultText: $("prompt-" + kind + "-default-text"),
     copy: $("prompt-" + kind + "-copy"),
@@ -555,7 +555,11 @@
   function updateCount(f) {
     const n = chars(f.text.value);
     const max = promptsMax();
-    f.count.textContent = f.text.value.trim() === "" ? "Using Metro's default"
+    const isDefault = f.text.value.trim() === "";
+    f.status.hidden = isDefault;
+    f.count.classList.toggle("badge", isDefault);
+    f.count.classList.toggle("badge-none", isDefault);
+    f.count.textContent = isDefault ? "Using Metro's default"
       : n.toLocaleString("en-US") + " / " + max.toLocaleString("en-US") + " characters";
     if (n > max) f.text.setAttribute("aria-invalid", "true"); else f.text.removeAttribute("aria-invalid");
   }
@@ -590,6 +594,7 @@
       f.text.readOnly = false;
       f.text.removeAttribute("aria-invalid");
       f.count.textContent = "";
+      f.status.hidden = true;
       f.defaultText.textContent = "";
       f.defaultBox.hidden = true;
       f.show.setAttribute("aria-expanded", "false");

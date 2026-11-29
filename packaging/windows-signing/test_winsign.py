@@ -478,7 +478,7 @@ class SeedSources(unittest.TestCase):
             package.copy(package.app_icon("metro.ico"), root / package.WINDOWS_ICON)
             for module in package.ICON_MODULES:
                 text = (source / "src/ui" / module).read_text(encoding="utf-8")
-                for name in re.findall(r'\./icons/([a-z0-9-]+\.svg)', text):
+                for name in re.findall(r'\./icons/((?:[a-z0-9-]+/)?[a-z0-9-]+\.svg)', text):
                     rel = Path("src/ui/icons") / name
                     package.copy(source / rel, nsh / "assets" / rel)
             font = nsh / "assets" / package.INTER_FONT
@@ -498,6 +498,10 @@ class SeedSources(unittest.TestCase):
             (licenses / "METRO-LICENSE.txt").write_bytes(b"fixture optional license")
             brand = (source / "src/ui/icons/LICENSE-brand-marks.txt").read_text(encoding="utf-8")
             (licenses / "BRAND-MARKS.txt").write_bytes(brand.replace("\n", "\r\n").encode())
+            lucide = (source / package.LUCIDE_NOTICE).read_text(encoding="utf-8")
+            (licenses / "LUCIDE.txt").write_bytes(lucide.replace("\n", "\r\n").encode())
+            vscode_icons = (source / package.VSCODE_ICONS_NOTICE).read_text(encoding="utf-8")
+            (licenses / "VSCODE-ICONS.txt").write_bytes(vscode_icons.replace("\n", "\r\n").encode())
             package.write_inter_notice(root)
             ofl = licenses / "INTER-OFL.txt"
 
@@ -529,6 +533,17 @@ class SeedSources(unittest.TestCase):
                 with self.assertRaisesRegex(winsign.Failure, "brand notice differs"):
                     verify()
                 (licenses / "BRAND-MARKS.txt").write_bytes(brand.encode())
+                (licenses / "LUCIDE.txt").write_bytes(b"wrong Lucide notice")
+                with self.assertRaisesRegex(winsign.Failure, "Lucide notice differs"):
+                    verify()
+                (licenses / "LUCIDE.txt").unlink()
+                with self.assertRaisesRegex(winsign.Failure, r"missing \['licenses/LUCIDE.txt'\]"):
+                    verify()
+                (licenses / "LUCIDE.txt").write_bytes(lucide.encode())
+                (licenses / "VSCODE-ICONS.txt").write_bytes(b"wrong VSCode Icons notice")
+                with self.assertRaisesRegex(winsign.Failure, "VSCode Icons notice differs"):
+                    verify()
+                (licenses / "VSCODE-ICONS.txt").write_bytes(vscode_icons.encode())
                 font.write_bytes(b"wrong font")
                 with self.assertRaisesRegex(ValueError, "unexpected Inter font digest"):
                     verify()
@@ -706,7 +721,9 @@ class CrossPlatformBytes(unittest.TestCase):
         tracked = self.git("ls-files", "-z", "--", "apps/desktop/src/ui/icons", "apps/desktop/src/ui/fonts",
                            "apps/desktop/assets", *(f"packaging/{s}" for s in winsign.SCRIPTS)).split("\0")
         tracked = [t for t in tracked if t]
-        for needed in ("apps/desktop/src/ui/icons/LICENSE-brand-marks.txt", "apps/desktop/src/ui/fonts/OFL.txt",
+        for needed in ("apps/desktop/src/ui/icons/LICENSE-brand-marks.txt", "apps/desktop/src/ui/icons/LICENSE-lucide.txt",
+                       "apps/desktop/src/ui/icons/LICENSE-vscode-icons.txt",
+                       "apps/desktop/src/ui/fonts/OFL.txt",
                        "apps/desktop/assets/metro.ico", *(f"packaging/{s}" for s in winsign.SCRIPTS)):
             self.assertIn(needed, tracked)
         self.assertTrue(any(t.endswith(".svg") for t in tracked))

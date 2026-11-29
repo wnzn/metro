@@ -571,7 +571,7 @@ for (const mode of ["current", "replacement", "bridge"] as const) {
     await app.waitUntil(() => bridgeReads() > before);
     // Let the general Runners roster load while bridge status is still held;
     // only its subsequent installed-runner scope check should receive 401.
-    await app.waitFor(`id:delete-runner:${mine.id}`);
+    await app.waitFor(`id:runner-menu:${mine.id}`);
     if (mode !== "bridge") {
       armed = true;
       await app.clock!.runFor(1_100);
@@ -711,7 +711,10 @@ test("reconnect is offered only when allowed, explains itself, and posts only af
   const app = await openWith(f, t);
   await signInToRunners(app, "alice");
   await app.waitFor("id:installed-runner-reconnect");
+  await app.press(`id:runner-menu:${mine.id}`);
+  await app.waitFor(`id:delete-runner:${mine.id}`);
   expect(app.shows(`id:rotate-runner:${mine.id}`)).toBe(false); // Reconnect already rotates the token.
+  await app.keyboard.press("Escape");
   expect(text(app)).toContain("Token no longer accepted");
   await app.press("id:installed-runner-reconnect");
   await app.waitFor("id:installed-runner-reconnect:warning");
@@ -741,11 +744,13 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.waitFor("id:installed-runner-folder:solo");
   const rotate = `id:rotate-runner:${mine.id}`;
   const remove = `id:delete-runner:${mine.id}`;
+  const menu = `id:runner-menu:${mine.id}`;
   expect(app.shows("id:installed-runner-reconnect")).toBe(false);
-  expect(app.shows(`id:installed-runner >> ${rotate}`)).toBe(true);
-  expect(app.shows(`id:installed-runner >> ${remove}`)).toBe(true);
-  expect(app.shows(`id:runner-list >> ${rotate}`)).toBe(false);
-  expect(app.shows(`id:runner-list >> ${remove}`)).toBe(false);
+  expect(app.shows(`id:installed-runner >> ${menu}`)).toBe(true);
+  expect(app.shows(`id:runner-list >> ${menu}`)).toBe(false);
+  await app.press(menu);
+  expect(app.shows(rotate)).toBe(true);
+  expect(app.shows(remove)).toBe(true);
   await app.press(rotate);
   await app.waitFor(`text:/This computer's runner will disconnect/`);
   await app.waitFor("text:/Spaces you belong to that use it: Solo/");
@@ -754,6 +759,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.waitFor("id:token-reveal");
   await app.press("id:hide-runner-token");
   await app.waitFor("id:installed-runner-folder:solo");
+  await app.press(menu);
   await app.press(remove);
   await app.waitFor(`${remove}:warning`);
   await app.press(`${remove}:confirm`);
@@ -1727,8 +1733,8 @@ test("a held keyboard update keeps its scoped busy panel and restores focus to r
   expect(app.shows(`${id}:panel`)).toBe(false);
   expect(app.shows(id)).toBe(false);
   await app.keyboard.press("tab"); // Result summary → Shell commands.
-  await app.keyboard.press("tab"); // Shell commands → Rotate token.
-  await app.keyboard.press("enter");
+  await app.press(`id:runner-menu:${mine.id}`); // Rotate token… lives in the row's menu.
+  await app.press(`id:rotate-runner:${mine.id}`);
   await app.waitFor(`id:rotate-runner:${mine.id}:panel`);
   expect(updates()).toHaveLength(2);
 });
@@ -1756,8 +1762,8 @@ test("an idle confirmation closes without a POST and hands keyboard focus to sta
   expect(app.shows(id)).toBe(false);
   await app.keyboard.press("enter"); // The focused status cannot submit.
   await app.keyboard.press("tab"); // Status → this runner's Shell commands.
-  await app.keyboard.press("tab"); // Shell commands → Rotate token.
-  await app.keyboard.press("enter");
+  await app.press(`id:runner-menu:${mine.id}`); // Rotate token… lives in the row's menu.
+  await app.press(`id:rotate-runner:${mine.id}`);
   await app.waitFor(`id:rotate-runner:${mine.id}:panel`);
   expect(f.posts().filter((p) => p.path.endsWith("/update"))).toEqual([]);
 });

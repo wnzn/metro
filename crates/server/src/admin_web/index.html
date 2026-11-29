@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>Metro Workspace admin</title>
+<title>Metro Organization admin</title>
 <link rel="stylesheet" href="/admin/assets/admin.css">
 <script src="/admin/assets/admin.js" defer></script>
 </head>
@@ -21,7 +21,7 @@
       </svg>
       <span>metro</span>
     </span>
-    <span class="brand-descriptor muted">Workspace admin</span>
+    <span class="brand-descriptor muted">Organization admin</span>
   </div>
   <div id="session-bar" class="session-bar" hidden>
     <span class="who">Signed in as <strong id="who-name"></strong> <span class="muted" id="who-id"></span></span>
@@ -83,6 +83,16 @@
   </section>
 
   <div id="panel" hidden>
+    <header class="panel-heading">
+      <h1>Organization admin</h1>
+      <p class="muted">Manage users, Page limits and agent prompts for this organization.</p>
+    </header>
+    <nav class="panel-nav" aria-label="Admin sections">
+      <a href="#users">Users</a>
+      <a href="#page-limits">Page limits</a>
+      <a href="#agent-prompts">Agent prompts</a>
+    </nav>
+    <div class="panel-content">
     <section id="update-notice" class="card notice notice-warning" hidden role="status" aria-labelledby="update-title">
       <h2 id="update-title">A newer Metro release is available</h2>
       <p>This server runs <strong id="update-current"></strong>. Metro <strong id="update-latest"></strong> is published and its signature was verified. Update the server yourself; Metro never updates it.</p>
@@ -102,7 +112,7 @@
       <button type="button" id="secret-done" class="btn btn-secondary">I've saved it, hide token</button>
     </div>
 
-    <section class="card" aria-labelledby="add-title">
+    <section class="card" id="users" aria-labelledby="add-title" tabindex="-1">
       <h2 id="add-title">Add a user</h2>
       <form id="add-form" class="add-form" method="post" novalidate>
         <div class="field">
@@ -137,9 +147,9 @@
       </div>
     </section>
 
-    <section class="card" aria-labelledby="page-limits-title">
+    <section class="card" id="page-limits" aria-labelledby="page-limits-title" tabindex="-1">
       <h2 id="page-limits-title">Page limits</h2>
-      <p class="muted">These limits apply across this workspace. Lowering them won't delete anything when you save.</p>
+      <p class="muted">These limits apply across this organization. Lowering them won't delete anything when you save.</p>
       <div id="page-limits-error" class="alert alert-danger" role="alert" hidden></div>
       <p id="page-limits-status" class="hint" role="status"></p>
       <button type="button" id="page-limits-retry" class="btn btn-secondary" hidden>Retry loading Page limits</button>
@@ -158,11 +168,11 @@
             <p id="versions-per-page-hint" class="hint">2–1,000. When a new version is saved, Metro keeps this many recent versions plus the first version.</p>
           </div>
         </div>
-        <button type="submit" id="page-limits-save" class="btn btn-primary">Save Page limits</button>
+        <button type="submit" id="page-limits-save" class="btn btn-secondary">Save Page limits</button>
       </form>
     </section>
 
-    <section class="card" aria-labelledby="prompts-title">
+    <section class="card" id="agent-prompts" aria-labelledby="prompts-title" tabindex="-1">
       <h2 id="prompts-title">Agent prompts</h2>
       <p class="muted">The behaviour text agents get in each place. Metro's safety rules always come first and can't be changed here, and each Space agent's own instructions still follow. Leave a prompt empty to use Metro's default. Runs that start after you save use the new text.</p>
       <div id="prompts-error" class="alert alert-danger" role="alert" hidden></div>
@@ -172,57 +182,61 @@
         <div class="field prompt-field">
           <div class="prompt-head">
             <label for="prompt-room" class="label">Space rooms and threads</label>
+            <span id="prompt-room-state" class="badge badge-none" hidden>Custom</span>
             <span id="prompt-room-count" class="hint prompt-count" aria-live="polite"></span>
           </div>
           <textarea id="prompt-room" class="input prompt-text" rows="7" placeholder="Using Metro's default"
                     aria-describedby="prompt-room-hint prompt-room-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-room-hint" class="hint">How Space agents decide whether and how to answer in rooms, threads and reply threads.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-room-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-room-default">Show default</button>
-            <button type="button" id="prompt-room-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+            <button type="button" id="prompt-room-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-room-default">Show default</button>
+            <button type="button" id="prompt-room-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
+            <button type="button" id="prompt-room-reset" class="btn btn-ghost btn-sm">Reset to default</button>
           </div>
           <div id="prompt-room-default" class="prompt-default" hidden>
             <pre id="prompt-room-default-text" class="prompt-default-text"></pre>
-            <button type="button" id="prompt-room-copy" class="btn-link">Start from the default</button>
           </div>
         </div>
         <div class="field prompt-field">
           <div class="prompt-head">
             <label for="prompt-chat" class="label">Personal Chat</label>
+            <span id="prompt-chat-state" class="badge badge-none" hidden>Custom</span>
             <span id="prompt-chat-count" class="hint prompt-count" aria-live="polite"></span>
           </div>
           <textarea id="prompt-chat" class="input prompt-text" rows="7" placeholder="Using Metro's default"
                     aria-describedby="prompt-chat-hint prompt-chat-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-chat-hint" class="hint">How Metro answers in each person's private Chat.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-chat-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-chat-default">Show default</button>
-            <button type="button" id="prompt-chat-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+            <button type="button" id="prompt-chat-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-chat-default">Show default</button>
+            <button type="button" id="prompt-chat-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
+            <button type="button" id="prompt-chat-reset" class="btn btn-ghost btn-sm">Reset to default</button>
           </div>
           <div id="prompt-chat-default" class="prompt-default" hidden>
             <pre id="prompt-chat-default-text" class="prompt-default-text"></pre>
-            <button type="button" id="prompt-chat-copy" class="btn-link">Start from the default</button>
           </div>
         </div>
         <div class="field prompt-field">
           <div class="prompt-head">
             <label for="prompt-page" class="label">Page conversations</label>
+            <span id="prompt-page-state" class="badge badge-none" hidden>Custom</span>
             <span id="prompt-page-count" class="hint prompt-count" aria-live="polite"></span>
           </div>
           <textarea id="prompt-page" class="input prompt-text" rows="7" placeholder="Using Metro's default"
                     aria-describedby="prompt-page-hint prompt-page-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-page-hint" class="hint">How Metro answers inside a person's personal Pages.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-page-show" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="prompt-page-default">Show default</button>
-            <button type="button" id="prompt-page-reset" class="btn btn-secondary btn-sm">Reset to default</button>
+            <button type="button" id="prompt-page-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-page-default">Show default</button>
+            <button type="button" id="prompt-page-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
+            <button type="button" id="prompt-page-reset" class="btn btn-ghost btn-sm">Reset to default</button>
           </div>
           <div id="prompt-page-default" class="prompt-default" hidden>
             <pre id="prompt-page-default-text" class="prompt-default-text"></pre>
-            <button type="button" id="prompt-page-copy" class="btn-link">Start from the default</button>
           </div>
         </div>
-        <button type="submit" id="prompts-save" class="btn btn-primary">Save prompts</button>
+        <button type="submit" id="prompts-save" class="btn btn-secondary">Save prompts</button>
       </form>
     </section>
+    </div>
   </div>
 
   <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>

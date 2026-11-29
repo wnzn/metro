@@ -6,7 +6,7 @@ import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../s
 import { desktopUpdates, JOURNAL_UNCERTAIN, METRO_LICENSES, METRO_RELEASES, METRO_SOURCE, needsManualRecovery, newerVersion, officialReleaseUrl, outcomeKey, stableVersion } from "../updates";
 import type { DesktopUpdates, UpdateOffer, UpdateState } from "../updates";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, Label, PageHeader,
-  PageLayout, ProgressLine, SettingRow, SettingsGroup, Toggle } from "../ui";
+  PageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 
 const buildName = { release: "Published release", preview: "Preview build", source: "Source build" } as const;
@@ -432,11 +432,11 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
       <SettingRow label="Connected server" testID="about-server-version"
         description={connectedTo() ? `${serverHost(connectedTo())} · ${server() ? `server ${server()!.current}` : "version unknown"}` : "Not connected"} />
       <SettingRow label="Links" stacked>
-        <ActionBar>
+        <Row gap={2} wrap>
           <OfficialLink label="Release notes" url={currentRelease()} testID="about-releases" />
           <OfficialLink label="Source (GitHub)" url={METRO_SOURCE} testID="about-source" />
           <OfficialLink label="Third-party license sources" url={METRO_LICENSES} testID="about-licenses" />
-        </ActionBar>
+        </Row>
         <Label variant="caption" color="muted">Packaged copies include their license notices in the licenses folder.</Label>
       </SettingRow>
     </SettingsGroup>
