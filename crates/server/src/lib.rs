@@ -54,6 +54,7 @@ pub mod steering;
 pub mod tools;
 pub mod updates;
 pub mod usage;
+pub mod web_app;
 pub mod web_devices;
 pub mod web_tools;
 
@@ -116,6 +117,8 @@ pub struct AppState {
     pub steering: Arc<crate::steering::Steering>,
     /// `workspace.shell` approvals waiting for a decision (memory only).
     pub shell: crate::shell::SharedApprovals,
+    /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
+    pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
 
 impl AppState {
@@ -164,6 +167,7 @@ impl AppState {
             decisions: Arc::default(),
             steering: Arc::default(),
             shell: Arc::default(),
+            web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
             library,
@@ -206,6 +210,12 @@ impl AppState {
     /// (read from `METRO_DEV_USERS` by [`AppState::new`]). For tests.
     pub fn with_env_user_ids(mut self, ids: Vec<String>) -> Self {
         self.managed = crate::admin_users::Managed::new(self.auth.namespace(), ids);
+        self
+    }
+
+    /// Serve the web app at `/` (see [`crate::web_app`]).
+    pub fn with_web_app(mut self, app: Arc<crate::web_app::WebApp>) -> Self {
+        self.web_app = Some(app);
         self
     }
 
@@ -407,11 +417,18 @@ pub fn router(state: AppState) -> Router {
             post(api::runner_heartbeat),
         )
         .layer(DefaultBodyLimit::max(runner_limit));
+    // `/` is the web app when it is bundled (`METRO_WEB_DIR`), else it
+    // redirects to the admin shell as before.
+    let root = match state.web_app.clone() {
+        Some(app) => crate::web_app::router(app),
+        None => Router::new().route("/", get(crate::admin_users::to_admin)),
+    };
     Router::new()
         .route("/healthz", get(api::healthz))
-        // Static admin shell at `/admin`; `/` redirects there.
+        // Static admin shell at `/admin`.
         .merge(crate::admin_users::web_router())
         .merge(human)
         .merge(runner)
+        .merge(root)
         .with_state(state)
 }

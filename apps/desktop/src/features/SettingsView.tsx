@@ -9,6 +9,7 @@
 // (src/settings.ts, src/routing.ts).
 
 import type { JSX } from "nsh";
+import { isWebApp } from "../platform";
 import { closeSettings, enableSettingsExtension, openSettings, settingsExtensionAvailable, settingsOpen, settingsSection } from "../store";
 import type { SettingsExtension, SettingsSection } from "../store";
 import { Column, compactWidth, Divider, IconButton, Label, Modal, ModalNav, ModalNavSection, ModalTab, ModalTabRow, PanelToggle, RailButton, Row, settingsPanel, Spacer, Surface } from "../ui";
@@ -48,6 +49,11 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "about", label: "About & updates", icon: "metro" },
   ] },
 ];
+/** The web app keeps its preferences in this browser and its About has no desktop updates. */
+const groups = () => isWebApp()
+  ? GROUPS.map((g) => g.id === "computer" ? { ...g, label: "This browser" }
+    : { ...g, pages: g.pages.map((p) => p.section === "about" ? { ...p, label: "About" } : p) })
+  : GROUPS;
 const isExtension = (section: SettingsSection): section is SettingsExtension => section === "websearch" || section === "about";
 const visible = (pages: readonly Page[]) => pages.filter((p) => !isExtension(p.section) || settingsExtensionAvailable(p.section));
 export const settingsPageDot = (section: SettingsSection) => isExtension(section) ? extensions[section]?.dot?.() : undefined;
@@ -96,7 +102,7 @@ function WideSections() {
       when={settingsPanel.open()}
       else={
         <Surface variant="rail" testID="settings-rail" accessibilityLabel="Settings sections">
-          <Each of={GROUPS} key={(g) => g.id}>
+          <Each of={groups()} key={(g) => g.id}>
             {(g, i) => (
               <>
                 <If when={i() > 0}><Divider /></If>
@@ -136,7 +142,7 @@ function SectionsToggle() {
 
 function Tabs(props: { compact: boolean }) {
   return (
-    <Each of={GROUPS} key={(g) => g.id}>
+    <Each of={groups()} key={(g) => g.id}>
       {(g, i) => (
         <>
           <ModalNavSection testID={`settings-group:${g().id}`} label={g().label} compact={props.compact} divided={i() > 0} />

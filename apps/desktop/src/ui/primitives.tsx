@@ -4,6 +4,7 @@
 // keeping its exports' props.
 
 import { cleanup, effect, keymap, List, Scroll, signal, Text, untracked, View } from "nsh";
+import { isWebApp } from "../platform";
 import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
 import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
@@ -1516,7 +1517,7 @@ export function ScopeLine(props: Testable & { scope: PageScope }) {
   const text = () => {
     switch (props.scope.kind) {
       case "account": return `Your account on ${props.scope.host}`;
-      case "computer": return "This computer only";
+      case "computer": return isWebApp() ? "This browser only" : "This computer only";
       case "space": return props.scope.personal ? "This Space · only you see these" : "This Space · only the owner changes it";
       case "organization": return "Organization · org admins manage it";
     }

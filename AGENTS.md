@@ -27,7 +27,8 @@ don't affect which model Metro calls at runtime.
 - `crates/`: Rust server (Axum, SQLite, Rig agent), auth, and outbound runner
 - `tests/e2e/`: `smoke.py` and `threads.py`, run against the real binaries
   with a local scripted model
-- `apps/desktop`: TSX desktop app on [Native Shell (NSH)](https://nsh.dev).
+- `apps/desktop`: TSX desktop app on [Native Shell (NSH)](https://nsh.dev),
+  also served by the server as the web app (`src/platform.ts` gates it).
   Feature components use only semantic props. Styling lives in
   `theme/theme.json` and `src/ui/`, which must stay replaceable.
 - `docs/`: user and operator docs
@@ -685,6 +686,20 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   user's desktop proxy. Runner and connector server clients reach loopback
   and Tailscale directly; the admin panel can't detect browser proxies.
   This doesn't relax provider URL rules.
+- **Web app** (in the source, not released): `metro-server` serves the
+  desktop app's NSH web build at `/` from `METRO_WEB_DIR` (the server
+  image sets it; without it `/` still redirects to `/admin`). Same origin
+  only, no CORS. Files are read once and served by exact name under a
+  strict CSP (`script-src 'self' 'wasm-unsafe-eval'`, never
+  `'unsafe-inline'`), never shadowing `/v1`, `/admin` or `/healthz`. It
+  signs in only to the page's origin, with the same bearer token, kept in
+  `sessionStorage` (`localStorage` only with "Remember on this browser",
+  never both), cleared on sign-out or refusal, never logged. The browser
+  chose the origin, so there's no plain-HTTP question; plain HTTP to a
+  host that isn't loopback or Tailscale shows "Not secure". It never uses
+  the launcher bridge, local files or another server: those features
+  are hidden or say "Available in the desktop app" (`src/platform.ts`),
+  never a control that fails.
 - **Updates** require a verified published release and an explicit
   install action. Source and preview builds don't offer updates. Eligible
   managed Linux desktop installs update in-app. Since 0.6.5, so do

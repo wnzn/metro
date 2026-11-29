@@ -3,6 +3,12 @@
 !Cargo.lock
 !crates/
 !crates/**
+# The web app's sources (the `web` stage packages them; not dev/ or tests' output).
+!apps/
+!apps/desktop/
+!apps/desktop/**
+apps/desktop/dev/
+apps/desktop/**/.nsh/
 **/target/
 **/node_modules/
 **/.git/

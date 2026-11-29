@@ -39,6 +39,7 @@ import type { ChatDelivery, ChatThread, Client, Deletion, Me, Member, Mention, R
 export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
 import { plainHttpAccepted } from "./plainHttp";
+import { webOrigin } from "./platform";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
 import type { CommandPlace } from "./features/commands/registry";
 import { isRoomCompactionMiss } from "./features/activity/group";
@@ -107,6 +108,8 @@ const EMPTY_ROOMS: readonly Room[] = [];
 export const status = signal<Status>({ phase: "signedOut" });
 /** Why the last connect attempt or session ended; shown on the connect screen. */
 export const connectError = signal<string | null>(null);
+/** The last failed `connect` was the server refusing the token (HTTP 401), not an outage. */
+export let connectRefused = false;
 export const serverUrlInput = signal(DEFAULT_SERVER_URL);
 export const connectedTo = signal<string | null>(null);
 /** The signed-in user's id, which others use to add them to a Space. */
@@ -604,8 +607,9 @@ function credentials(urlInput: string, tokenInput: string) {
   const parsed = parseServerUrl(urlInput);
   if (!parsed.ok) throw new Error(parsed.error);
   // Plain HTTP to a host that is neither loopback nor Tailscale: only once the
-  // person confirmed it for this exact address (the screens ask first).
-  if (parsed.needsConsent && !untracked(() => plainHttpAccepted(parsed.baseUrl))) {
+  // person confirmed it for this exact address (the screens ask first). The
+  // web app's own origin needs no question: the browser already chose it.
+  if (parsed.needsConsent && !untracked(() => plainHttpAccepted(parsed.baseUrl)) && parsed.baseUrl !== webOrigin()) {
     throw new Error(`Confirm the unencrypted connection to ${serverHost(parsed.baseUrl)} first.`);
   }
   const token = tokenInput.trim();
@@ -696,6 +700,7 @@ export async function connect(urlInput: string, tokenInput: string, opts: { reme
     return false;
   }
   const { baseUrl, token } = target;
+  connectRefused = false;
   const { sess, c } = beginSession(baseUrl, token);
   batch(() => {
     connectError.set(null);
@@ -712,6 +717,7 @@ export async function connect(urlInput: string, tokenInput: string, opts: { reme
   } catch (error) {
     if (sess === session) {
       endSession();
+      connectRefused = error instanceof ApiError && error.kind === "auth";
       connectError.set(describe(error, "Could not connect"));
     }
     return false;

@@ -1,4 +1,5 @@
 import { announce, cleanup, computed, keymap, openUrl, signal } from "nsh";
+import { DESKTOP_ONLY, isWebApp } from "../platform";
 import type { ViewRef } from "nsh";
 import { WEB_OUTCOMES, WEB_PROVIDERS } from "../api/webSearch";
 import type { WebProvider } from "../api/webSearch";
@@ -30,8 +31,10 @@ export function WebSearchSettings(props: Props) {
   });
   return (
     <PageLayout testID="websearch-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-      <PageHeader title="Web search" scope={{ kind: "computer" }}
-        subtitle="This switch and these provider settings apply only to this computer." />
+      <PageHeader title="Web search" scope={isWebApp() ? undefined : { kind: "computer" }}
+        subtitle={isWebApp()
+          ? `Searches run on your computers with the Metro desktop app. ${DESKTOP_ONLY}.`
+          : "This switch and these provider settings apply only to this computer."} />
       <If when={targets().length} else={<Unavailable text="Sign in to Metro to set up web search." />}>
         <Each of={targets()} key={(t) => JSON.stringify([t.server, t.account])}>
           {(t) => <WebSearchAccount server={t().server} account={t().account}
@@ -57,13 +60,15 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
   return (
     <>
       <SettingsGroup title="How it works">
-        <SettingRow label="This computer's status">
-          <If when={local()} else={
-            <Badge label={model.phase() === "loading" ? "Checking" : "Unavailable"} tone={model.phase() === "loading" ? "neutral" : "warning"} />
-          }>
-            {(state) => <WorkerBadge state={state()} />}
-          </If>
-        </SettingRow>
+        <If when={!isWebApp()}>
+          <SettingRow label="This computer's status">
+            <If when={local()} else={
+              <Badge label={model.phase() === "loading" ? "Checking" : "Unavailable"} tone={model.phase() === "loading" ? "neutral" : "warning"} />
+            }>
+              {(state) => <WorkerBadge state={state()} />}
+            </If>
+          </SettingRow>
+        </If>
         <SettingRow label="Which device is used" description={webDeviceSelection} />
         <SettingRow label="If none of your web devices is online"
           description="The tool can't run. Open Metro with web search enabled on one of your devices. Scheduled prompts can still answer without web data if their model is available." />
@@ -72,7 +77,8 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
         </LearnMore>
       </SettingsGroup>
       <If when={model.phase() === "loading"}><Label testID="websearch-loading" variant="caption">Loading web search…</Label></If>
-      <If when={unavailable()}>{(text) => <Unavailable text={text()} />}</If>
+      {/* The web app has no helper on this computer: the subtitle already says where to set it up. */}
+      <If when={isWebApp() ? "" : unavailable()}>{(text) => <Unavailable text={text()} />}</If>
       <If when={model.phase() === "unsupported"}>
         <ProblemNote text="Update Metro to use web search." testID="websearch-unsupported"
           action={props.onOpenAbout ? <Action label="Open About & updates" onPress={props.onOpenAbout} /> : undefined} />

@@ -104,15 +104,15 @@ class SegmentTests(GitFixture):
             "tests/README.md": only("rust"),
             "examples/workspace/check.sh": only("rust"),
             "examples/workspace/README.md": only("rust"),
-            "apps/desktop/App.tsx": only("desktop", "previews"),
-            "apps/desktop/src/features/Shell.tsx": only("desktop", "previews"),
-            "apps/desktop/test/fakeServer.ts": only("desktop", "previews"),
-            "apps/desktop/theme/theme.json": only("desktop", "previews"),
-            "apps/desktop/tsconfig.json": only("desktop", "previews"),
-            "apps/desktop/src/ui/chatControls.tsx": only("desktop", "packaging", "previews"),
-            "apps/desktop/src/ui/icons/new.svg": only("desktop", "packaging", "previews"),
+            "apps/desktop/App.tsx": only("desktop", "containers", "previews"),
+            "apps/desktop/src/features/Shell.tsx": only("desktop", "containers", "previews"),
+            "apps/desktop/test/fakeServer.ts": only("desktop", "containers", "previews"),
+            "apps/desktop/theme/theme.json": only("desktop", "containers", "previews"),
+            "apps/desktop/tsconfig.json": only("desktop", "containers", "previews"),
+            "apps/desktop/src/ui/chatControls.tsx": only("desktop", "containers", "packaging", "previews"),
+            "apps/desktop/src/ui/icons/new.svg": only("desktop", "containers", "packaging", "previews"),
             "apps/desktop/src/ui/icons/NOTES.md": only("packaging"),
-            "apps/desktop/assets/metro.ico": only("rust", "desktop", "packaging", "previews"),
+            "apps/desktop/assets/metro.ico": only("rust", "desktop", "containers", "packaging", "previews"),
             "Dockerfile": only("containers", "previews"),
             ".dockerignore": only("containers", "previews"),
             "services/embeddinggemma2/metro_eg2/main.py": only("containers", "previews"),
@@ -248,7 +248,7 @@ class SegmentTests(GitFixture):
         self.commit()
         self.write("docs/x.md", "three")
         head = self.commit()
-        self.assertEqual(policy.classify(self.base, head, push=True, root=self.repo), only("desktop", "previews"))
+        self.assertEqual(policy.classify(self.base, head, push=True, root=self.repo), only("desktop", "containers", "previews"))
 
     def test_merge_commit_push_diffs_from_first_parent(self):
         """A merged pull request pushed to main: before is main's old tip."""
@@ -305,7 +305,7 @@ class EnvironmentTests(GitFixture):
                                 (["docs/acceptance.md", "packaging/README.md"], NOTHING),
                                 (["Cargo.toml", "packaging/README.md"], EVERYTHING),
                                 (["crates/server/src/main.rs"], only("rust", "updates", "containers", "previews")),
-                                (["apps/desktop/src/features/Shell.tsx"], only("desktop", "previews")),
+                                (["apps/desktop/src/features/Shell.tsx"], only("desktop", "containers", "previews")),
                                 (["packaging/package.py"], only("packaging", "previews")),
                                 ([".github/workflows/ci.yml"], EVERYTHING),
                                 (["LICENSE"], EVERYTHING)):

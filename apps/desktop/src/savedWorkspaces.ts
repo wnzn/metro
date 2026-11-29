@@ -34,6 +34,7 @@ import { acceptPlainHttp, forgetPlainHttp, plainHttpAccepted } from "./plainHttp
 import { hasPendingAttachments } from "./features/attachments/attachmentDraft";
 import { commitLocalWorkspace, onLocalWorkspace, prepareLocalWorkspace } from "./localWorkspace";
 import { clearForgottenDefault } from "./startupWorkspace";
+import { clearWebToken } from "./webSession";
 import { adoptConnection, connectedTo, describe, disconnect, dispatchDraft, dispatching, draft, onSessionEnd, stashedDraftPending, onSessionStart, prepareConnection, sending, serverUrlInput, sessionGuard, status } from "./store";
 
 export const SAVED_SERVERS_KEY = "metro.savedServers";
@@ -361,6 +362,7 @@ export async function switchTo(target: WorkspaceTarget, tokenInput?: string, opt
  * coming back asks for it. (Switching keeps it; Forget drops the server too.)
  */
 export function signOut(): void {
+  clearWebToken(); // the web app's kept token (webSession.ts); nothing on the desktop app
   const url = connectedTo();
   if (url && !untracked(onLocalWorkspace)) dropToken(url);
   batch(() => {
