@@ -706,7 +706,10 @@ The rules describe the current source. For the published changes, see
   isn't loopback or Tailscale shows "Not secure". It never uses the
   launcher bridge, local files or another server: those features are
   hidden or say "Available in the desktop app" (`src/platform.ts`), never a
-  control that fails.
+  control that fails. The web build carries the UI's third-party notices
+  in `licenses/` (`NOTICES.txt` combines them), staged by `package.py` from
+  the same list as the desktop packages; the server image also keeps them in
+  `/usr/share/metro/licenses`.
 - **Transport.** Prefer HTTPS or SSH forwarding. The desktop and `/admin`
   require informed consent before sending a token over ordinary plain HTTP;
   runner and CLI clients warn rather than prompt. Direct loopback and

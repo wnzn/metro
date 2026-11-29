@@ -142,6 +142,10 @@ redirecting `/` to `/admin`.
   web search devices, the built-in runner, local tools, **Use locally**,
   updates and saving files to Downloads. People who want those use the
   desktop app against the same server.
+- **Third-party notices.** The web build's notices (the NSH runtime, the
+  Lucide and vscode-icons glyphs, the LobeHub provider marks and the Inter
+  font) are served at `/licenses/NOTICES.txt`, linked from Settings →
+  About, and are also in the image at `/usr/share/metro/licenses`.
 
 ### 4. Create people's accounts
 
