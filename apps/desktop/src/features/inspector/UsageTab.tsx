@@ -35,7 +35,7 @@ const cell = (t: UsageTotals | undefined, field: Field | "modelCalls"): string |
  */
 function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
   const periods = () => [
-    ...(props.usage.conversation ? [{ key: "conversation", label: "This conversation", totals: props.usage.conversation.total }] : []),
+    ...(props.usage.conversation ? [{ key: "conversation", label: "Here", totals: props.usage.conversation.total }] : []),
     { key: "today", label: "Today", totals: props.usage.today },
     { key: "month", label: "This month", totals: props.usage.month },
     ...(props.space ? [{ key: "space", label: "This Space", totals: props.space }] : []),
@@ -92,7 +92,7 @@ export function UsageTab(props: {
             <InspectorSection title="Tokens" testID="usage-totals">
               <UsageTable usage={u()} space={space()?.total} />
               <Label variant="caption" color="muted" testID="usage-zone">
-                {`You in this conversation, today and this month${space() ? "; everyone in this Space" : ""}. Days start at midnight, ${u().timeZone}.`}
+                {`Your runs here (this conversation), today and this month${space() ? "; This Space counts everyone's" : ""}. Days start at midnight, ${u().timeZone}.`}
               </Label>
             </InspectorSection>
             <If when={u().conversation?.runs.length ? u().conversation!.runs : null}>

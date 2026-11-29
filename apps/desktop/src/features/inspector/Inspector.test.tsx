@@ -463,7 +463,7 @@ test("Usage: this conversation, today and this month; the owner also sees the Sp
   await inAcme(app);
   await openTab(app, "usage");
   // One table: the counters as rows, the periods as columns (each row is read as one line).
-  await app.waitFor("id:usage-table >> label:/^Tokens, This conversation 4,200, Today 12,345, This month 98,765/");
+  await app.waitFor("id:usage-table >> label:/^Tokens, Here 4,200, Today 12,345, This month 98,765/");
   expect(app.shows("id:usage-run:r-here >> text:Audit the build")).toBe(true);
   await app.waitFor("id:usage-table >> label:/^Tokens, .*This Space 50,000$/");
   expect(app.shows("id:usage-member:bob >> text:not reported")).toBe(true);
