@@ -21,15 +21,16 @@
 
 ![A Space room in the dark theme with Metro's activity expanded: the asker's default chat model answered, the List workspace call and its JSON result, then Metro's reply naming the files](docs/screenshots/agent-activity-expanded.png)
 
-<sub>Screenshots show the source after 0.6.5 (in the source, not released).</sub>
+<sub>Screenshots were taken from the Metro 0.7.0 source.</sub>
 
 Metro is a chat app for you or your team, with an agent built in. You run the
 server yourself, or let the desktop app run one just for you. Each person
 brings their own model, and each Space can give the agent tools over its
 own files.
 
-The guide below is for [Metro 0.6.5](docs/released-0.6.5.md), which builds
-on [Metro 0.6.4](docs/released-0.6.4.md), [Metro 0.6.3](docs/released-0.6.3.md),
+The guide below is for [Metro 0.7.0](docs/released-0.7.0.md), which builds
+on [Metro 0.6.5](docs/released-0.6.5.md),
+[Metro 0.6.4](docs/released-0.6.4.md), [Metro 0.6.3](docs/released-0.6.3.md),
 [Metro 0.6.2](docs/released-0.6.2.md),
 [Metro 0.6.1](docs/released-0.6.1.md),
 [Metro 0.6.0](docs/released-0.6.0.md),
@@ -58,12 +59,12 @@ Opt-in extras:
 - **Documents & media:** files you upload yourself, indexed on request and searchable by content.
 - **[Web search and fetch](docs/web-search.md):** agent tools that run on your paired computer, with separate opt-ins.
 
-In the source, not released ([details](docs/next-source.md)):
+New in 0.7.0 ([details](docs/released-0.7.0.md)):
 
 - **Web tools on by default in Spaces**, and owners can still turn them off per agent.
-- **Inspector:** a panel over the conversation with Context, Tools, Web, Files, Usage and Runs, minimized to a strip of facts ([details](apps/desktop/README.md#the-inspector-in-the-source-not-released)).
-- **Runner MCP servers and skills:** several named MCP servers and an Agent Skills folder per runner, turned on or off per Space ([details](docs/runner.md#mcp-servers-and-skills-in-the-source-not-released)).
-- **Web app:** the server image serves the same app in a browser at `/` ([details](docs/deploy.md#the-web-app-in-the-source-not-released)).
+- **Inspector:** a panel over the conversation with Context, Tools, Web, Files, Usage and Runs, minimized to a strip of facts ([details](apps/desktop/README.md#the-inspector)).
+- **Runner MCP servers and skills:** several named MCP servers and an Agent Skills folder per runner, turned on or off per Space ([details](docs/runner.md#mcp-servers-and-skills)).
+- **Web app:** the server image serves the same app in a browser at `/` ([details](docs/deploy.md#the-web-app)).
 - **Editable agent prompts** for org admins in `/admin`, after Metro's locked safety rules ([details](docs/settings.md#agent-prompts-org-admins)).
 - **Usage, Files and icons:** token counts per run, a read-only browser for the Space runner's files, and icons from a pick list for Spaces, rooms, threads and Pages.
 
@@ -101,22 +102,23 @@ Prefer HTTPS or an SSH port forward for remote servers. The desktop asks
 before sending a token over ordinary plain HTTP; see
 [transport and proxy rules](docs/released-0.5.0.md#http-tailscale-and-proxies).
 
-> **Latest release: [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)**
-> (2026-11-28). Downloads: `Metro-0.6.5-linux-x64.tar.gz`,
-> `Metro-0.6.5-windows-x64.zip`, `Metro-0.6.5-windows-x64.unsigned-preview.msi`,
-> `Metro-0.6.5-macos-arm64.tar.gz` and `Metro-runner-0.6.5-linux-x64.tar.gz`
+> **Latest release: [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)**
+> (2026-11-29). Downloads: `Metro-0.7.0-linux-x64.tar.gz`,
+> `Metro-0.7.0-windows-x64.zip`, `Metro-0.7.0-windows-x64.unsigned-preview.msi`,
+> `Metro-0.7.0-macos-arm64.tar.gz` and `Metro-runner-0.7.0-linux-x64.tar.gz`
 > (each with a `.sha256`), the installer scripts, and `SHA256SUMS` with its
 > Sigstore bundle. Images,
-> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.5/IMAGES.txt):
-> `ghcr.io/wnzn/metro-server:v0.6.5` and `ghcr.io/wnzn/metro-runner:v0.6.5`
-> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5`
-> (`linux/amd64`, no weights). The [Apple-silicon build](docs/install.md#desktop-on-macos)
+> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.0/IMAGES.txt):
+> `ghcr.io/wnzn/metro-server:v0.7.0` and `ghcr.io/wnzn/metro-runner:v0.7.0`
+> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0`
+> (`linux/amd64`, no weights). The server image also serves the
+> [web app](docs/deploy.md#the-web-app) at `/`. The [Apple-silicon build](docs/install.md#desktop-on-macos)
 > is ad hoc signed, not notarized. Windows
 > files are **unsigned** (no Authenticode signature), so expect SmartScreen
 > warnings and check them against the Sigstore-signed `SHA256SUMS`
 > ([docs/install.md](docs/install.md#check-a-download)). The desktop app
 > hasn't been tried by a person on native Windows. Real vendor accounts and
-> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065).
+> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070).
 
 ## Repository layout
 

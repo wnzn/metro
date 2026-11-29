@@ -17,7 +17,7 @@ device is chosen.
 
 - **In a Space:** The Space owner enables `web_search` and `web_fetch`
   separately for each agent in its tool allowlist. Both are off by default
-  there in Metro 0.6.5. *In the source, not released:* both are on by
+  there in Metro 0.6.5. *Since 0.7.0,* both are on by
   default for new agents, and a one-time upgrade turns them on for every
   existing agent; the owner can still turn them off. While they're off,
   the agent is told so and where the owner can turn them on.
@@ -38,7 +38,7 @@ device is chosen.
   can display.
 
 If no device is paired, the agent is told web tools aren't available.
-*In the source, not released:* if devices are paired but none is online
+*Since 0.7.0,* if devices are paired but none is online
 when the run starts, the run gets no web tools and the agent is told the
 computer is offline. The server learns that a device is online only when
 it connects, so right after the server restarts, every device counts as

@@ -1,21 +1,10 @@
 # New in Metro 0.7.0
 
-> **Draft, not released.** This page is prepared for the 0.7.0
-> publication record and describes source that no release contains yet.
-> Nothing links to it. Until the release is recorded in
-> [acceptance.md](acceptance.md), the current list is
-> [In the source, not released](next-source.md), and the latest release is
-> [Metro 0.6.5](released-0.6.5.md).
->
-> At publication: replace this note with the release line below, fill in
-> the acceptance anchor, drop "(in the source, not released)" from the
-> linked docs, link this page from README.md and released-0.6.5.md, and
-> empty next-source.md.
->
-> <!-- These changes are included in the published
-> [Metro 0.7.0 release](https://github.com/wnzn/metro/releases/tag/v0.7.0).
-> See Acceptance (link the release record's anchor) for the release files and image
-> digests, and [New in Metro 0.6.5](released-0.6.5.md) for earlier features. -->
+These changes are included in the published
+[Metro 0.7.0 release](https://github.com/wnzn/metro/releases/tag/v0.7.0).
+See [Acceptance](acceptance.md#published-metro-070-2026-11-29-github-release-v070)
+for the release files and image digests, and [New in Metro 0.6.5](released-0.6.5.md)
+for earlier features.
 
 ## Agents and prompts
 
@@ -36,7 +25,7 @@
   tools are mentioned, and tool descriptions are shorter. Automatic
   compaction counts the whole prompt and the tool schemas, not only the
   history. A new context breakdown shows what fills it
-  ([Context](spaces.md#context-in-the-source-not-released)).
+  ([Context](spaces.md#context)).
 
 ## Runners: MCP servers and skills
 
@@ -53,7 +42,7 @@
   desktop app's built-in runner edits its own config in **Settings →
   Runners** and runs MCP only while attached to exactly one Space.
 
-See [MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released)
+See [MCP servers and skills](runner.md#mcp-servers-and-skills)
 and [the desktop's own runner](install.md#the-desktops-own-runner).
 
 ## Desktop
@@ -63,29 +52,33 @@ and [the desktop's own runner](install.md#the-desktops-own-runner).
   Its tabs are Context, Tools, Web, Files, Usage and Runs (those that don't
   fit are under **⋯ More tabs**), and a checklist chooses tabs and facts on
   each device. See
-  [the inspector](../apps/desktop/README.md#the-inspector-in-the-source-not-released).
+  [the inspector](../apps/desktop/README.md#the-inspector).
 - **Files:** members browse the Space runner's workspace, read only
-  ([Files](spaces.md#files-in-the-source-not-released)).
+  ([Files](spaces.md#files)).
 - **Usage:** token counts for your runs, by conversation, day and month,
   and Space totals by member for the owner
-  ([Usage](spaces.md#usage-in-the-source-not-released)).
+  ([Usage](spaces.md#usage)).
 - **Icons** come from a pick list for Pages, and the Space owner sets icons
   for the Space, its rooms and threads
-  ([Pages](pages.md#icons-in-the-source-not-released)).
+  ([Pages](pages.md#icons)).
 - **Desktop redesign:** one look across the desktop and web app. A runner's
   Rotate token… and Delete runner…, a member's Remove… and an agent's
   Delete… moved into ⋯ menus on their rows. Recently deleted is a choice on
-  the Pages list. The room header says whether the runner is online. The
-  web app follows the browser's colour scheme by default and links its
+  the Pages list. The room header says whether the runner is online. A
+  new Space's first agent is Cyan instead of Indigo; existing agents keep
+  their colours. The web app follows the browser's colour scheme by default and links its
   third-party notices from Settings → About.
 
 ## Web app
 
 The server image serves the desktop app's web build at `/`, on the same
 origin and under a strict Content-Security-Policy; the admin panel stays at
-`/admin`. Sign in with the same access token as the desktop app. Features
+`/admin`. Sign in with the same access token as the desktop app; it's kept
+in that browser tab, or in that browser if you turn on "Remember on this
+browser", until you sign out. A page on plain HTTP to a host that isn't
+loopback or Tailscale says "Not secure". Features
 that need your computer are hidden or say they're available in the desktop
-app. See [The web app](deploy.md#the-web-app-in-the-source-not-released).
+app. See [The web app](deploy.md#the-web-app).
 
 ## CI
 
@@ -93,7 +86,8 @@ Only `rust`, `containers`, the Linux release builds and the Mac build use
 the self-hosted runners. Release builds start beside the CI jobs, and
 nothing is tagged, signed or published until both pass. The `linux/arm64`
 server and runner images are built and smoke-tested on GitHub's arm64
-runner before the release, too. See
+runner before the release, too. The 0.7.0 release run took about 33
+minutes (0.6.5's took about 57). See
 [Which machines run CI](deploy.md#which-machines-run-ci).
 
 ## New and changed APIs
@@ -125,3 +119,5 @@ runner before the release, too. See
 Opening a 0.6.5 database runs the one-time tool-list upgrades above once.
 A 0.6.5 desktop app shows icons picked from the new list as `metro:<name>`
 text. Use matching desktop and server releases.
+
+Later changes are [in the source, not released](next-source.md).

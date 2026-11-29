@@ -9,8 +9,9 @@
 > [0.6.1](https://github.com/wnzn/metro/releases/tag/v0.6.1),
 > [0.6.2](https://github.com/wnzn/metro/releases/tag/v0.6.2),
 > [0.6.3](https://github.com/wnzn/metro/releases/tag/v0.6.3),
-> [0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4) and
-> [0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5).
+> [0.6.4](https://github.com/wnzn/metro/releases/tag/v0.6.4),
+> [0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5) and
+> [0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0).
 > The checks below were local runs, not runs of the release files. It's part of the
 > [final local gate](acceptance.md#demonstrated-final-local-gate-with-documents--media-2026-11-22-primary-workspace-local):
 > 497 Rust tests, all seven e2e scripts (`library.py` ran twice), the 83
@@ -512,8 +513,7 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > including finding an unindexed Markdown file by its name, were checked
 > natively later, at `95a3d2b` ([acceptance](acceptance.md#staged-quick-search-as-you-type-2026-11-23-project-manager-local)).
 
-The screenshots below were retaken on 2026-11-30 from the source (in the
-source, not released) and show the Library page in the sidebar and file
+The screenshots below were retaken on 2026-11-30 from the 0.7.0 source and show the Library page in the sidebar and file
 search in Search › Documents & media. The media model was chosen in
 **Settings → Model choices** before them.
 They're native Linux captures, taken against the real `metro-server`
@@ -747,7 +747,7 @@ around `google/embeddinggemma-2`. Upload, listing, preview and download work
 without one.
 
 - **The reference service image is published** as
-  `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` (`linux/amd64` only, no
+  `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0` (`linux/amd64` only, no
   weights; pin the digest from the release's `IMAGES.txt`). Running that
   image from the registry hasn't been recorded, and this page doesn't yet
   describe running it outside the `compose.media.yaml` override, which

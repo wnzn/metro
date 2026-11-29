@@ -89,7 +89,7 @@ invalid or contradictory value. Empty values count as unset.
 | `METRO_CHECK_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
 | `METRO_MCP_ARGV` | unset (no MCP) | JSON argv |
 | `METRO_MCP_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
-| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills-in-the-source-not-released) | In the source, not released |
+| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0 |
 | `METRO_SANDBOX` | `none` | `none` or `docker` |
 | `METRO_SANDBOX_IMAGE` | — | Required for `docker`; must be pinned by digest |
 | `METRO_SANDBOX_MEMORY` | `1g` | Memory and swap limit |
@@ -115,9 +115,9 @@ export METRO_CHECK_ARGV='["./check.sh"]'
 export METRO_MCP_ARGV='["/usr/local/bin/my-mcp-server","--stdio"]'
 ```
 
-## MCP servers and skills (in the source, not released)
+## MCP servers and skills
 
-This section describes source after Metro 0.6.5; no release has it yet.
+Runners and the desktop app have these since Metro 0.7.0.
 
 **Runner config file.** A runner can have several named MCP servers and a
 skills folder, in a JSON file:
@@ -359,10 +359,10 @@ runner image or the Linux runner binary. Either needs Linux ≥ 5.6
 (`openat2`). The remote runner must reach the server over `https://`, so
 expose the server through a TLS reverse proxy (see [deploy.md](deploy.md)).
 
-> **Published in [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5):**
-> the image `ghcr.io/wnzn/metro-runner:v0.6.5` (`linux/amd64`,
+> **Published in [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0):**
+> the image `ghcr.io/wnzn/metro-runner:v0.7.0` (`linux/amd64`,
 > `linux/arm64`; pin the digest from the release's `IMAGES.txt`) and the
-> binary archive `Metro-runner-0.6.5-linux-x64.tar.gz` with its `.sha256`
+> binary archive `Metro-runner-0.7.0-linux-x64.tar.gz` with its `.sha256`
 > ([deploy.md](deploy.md#release-files-and-images)). Building them yourself
 > is contributor tooling ([development.md](development.md#images-and-binaries)).
 

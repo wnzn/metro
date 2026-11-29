@@ -31,8 +31,8 @@ GitHub-hosted Windows jobs aren't affected.
 - **What runs on it: nothing since Metro 0.6.5.**
   In 0.6.5, `ci.yml`'s `desktop` job and the manual `self-hosted-ci.yml`
   workflow used `metro-ci-linux-docker` from
-  [ops/ci-hosts](../ci-hosts/README.md). In the source after 0.6.5 (not
-  released), `desktop` runs on GitHub's machines, the manual workflow is
+  [ops/ci-hosts](../ci-hosts/README.md). Since 0.7.0, `desktop` runs on
+  GitHub's machines, the manual workflow is
   removed, and no workflow names `metro-ci-linux-x64`. Up to 0.6.4, `ci.yml`'s
   `desktop` job ran here for pull requests into `main` from branches of
   `wnzn/metro` by trusted authors and for pushes to `main` that don't
@@ -173,7 +173,7 @@ ops/github-runner/runner.sh status
 
 ## Run the workflow
 
-The source after 0.6.5 (not released) removed `self-hosted-ci.yml`: it
+Metro 0.7.0 removed `self-hosted-ci.yml`: it
 repeated `ci.yml`'s `desktop` job. As it was:
 
 Up to 0.6.4 this workflow ran here; since 0.6.5 it runs on

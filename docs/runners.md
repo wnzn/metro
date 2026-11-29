@@ -152,13 +152,13 @@ Linux runner binary on the host, not the runner image. See
 Dedicated runners keep their existing behaviour: with `METRO_SANDBOX=none`,
 check and MCP run with the runner's privileges over its one workspace.
 
-*In the source, not released:* a runner's config file can name several MCP
+*Since 0.7.0,* a runner's config file can name several MCP
 servers and a skills folder. The same sandbox rule applies to every named
 server, and skills (read-only files, never run) work on every runner. The
 runner reports names, statuses and descriptions to the server, never argv,
 env values or paths, because every attached Space reads the report. Each
 Space's owner turns each server and skill on or off for that Space. See
-[MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released).
+[MCP servers and skills](runner.md#mcp-servers-and-skills).
 
 ### Shell on a registered runner
 
@@ -208,8 +208,8 @@ Space's directory in the workspace volume.
 These steps use the published runner image and need no Metro source. The
 workspaces live in a named Docker volume.
 
-> **Published:** `ghcr.io/wnzn/metro-runner:v0.6.5` is in
-> [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5). Pin it
+> **Published:** `ghcr.io/wnzn/metro-runner:v0.7.0` is in
+> [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0). Pin it
 > by the digest in the release's `IMAGES.txt`
 > ([deploy.md](deploy.md#release-files-and-images)). Contributors can build
 > the same image themselves ([development.md](development.md#images-and-binaries)).
@@ -311,7 +311,7 @@ source, so it's contributor tooling
 [Settings → Runners](screenshots/settings-runners.png) lists the runners you
 can see. A Space's [Manage view](screenshots/settings-space-runner.png) shows
 which runner that Space uses, and its folder on the runner. (Both
-screenshots show the source, not released: there the Manage view is
+screenshots show Metro 0.7.0, where the Manage view is
 **Space settings → Runner**, and the screenshot shows a Space with a
 dedicated runner.)
 
@@ -350,7 +350,7 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 - `docker rm -f metro-registered-runner` stops the runner. The volume and its
   checkouts stay.
 - **Rotate token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
-  in the source, not released, it's in the runner's ⋯ menu, beside
+  since 0.7.0, it's in the runner's ⋯ menu, beside
   **Delete runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every

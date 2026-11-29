@@ -19,7 +19,7 @@ the page arbitrary network, filesystem or token access. Editors can
 edit the source and check it before saving. **Page history** lets you
 review retained versions; restoring one creates a new version.
 
-## Icons (in the source, not released)
+## Icons
 
 A Page's icon is chosen from a searchable pick list in the Page's
 settings instead of typed. Setting it needs edit rights on the Page. The
@@ -120,7 +120,7 @@ invalid authentication gets `401`; an authenticated non-admin gets `403`.
 | `pages_per_space` | 50 (1–500) | Live pages per Space, and separately per personal owner. Checked when creating or undeleting a page, including applying a new-page draft. |
 | `versions_per_page` | 200 (2–1,000) | Keep version 1 plus the newest N versions; applied when a new version is written. |
 
-*In the source, not released:* the same settings also hold the editable
+*Since 0.7.0,* the same settings also hold the editable
 **Agent prompts**, see [Settings](settings.md#agent-prompts-org-admins).
 
 GET and successful PATCH return both effective values. For example, a
