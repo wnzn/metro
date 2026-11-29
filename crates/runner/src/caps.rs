@@ -143,13 +143,15 @@ impl Capabilities {
         });
     }
 
-    /// A session failed. Only the error's first line is kept: the server's
-    /// stderr, which follows, could hold anything.
+    /// A session failed. Only its fixed category is kept: the error can
+    /// hold the MCP server's own text, which could echo the calling Space's
+    /// files, and the report is shown in every Space this runner serves.
+    /// The calling Space still gets the full error in the job result.
     pub fn failed(&self, server: &str, error: &str) {
-        let first = report::line(error, report::MAX_REASON);
+        let why = report::reason::of(error);
         self.update(server, |r| {
             r.status = Status::Error;
-            r.reason = Some(first);
+            r.reason = Some(why.into());
         });
     }
 
@@ -185,10 +187,12 @@ impl Capabilities {
             .lock()
             .map(|m| m.values().cloned().collect())
             .unwrap_or_default();
-        if let Some(why) = mcp_disabled {
+        if mcp_disabled.is_some() {
+            // The only reason is the missing docker sandbox; the runner's
+            // log has the long text.
             for s in &mut servers {
                 s.status = Status::Disabled;
-                s.reason = Some(report::line(why, report::MAX_REASON));
+                s.reason = Some(report::reason::SANDBOX_REQUIRED.into());
             }
         }
         let scan = self.scan.lock().map(|s| s.clone()).unwrap_or_default();
@@ -316,12 +320,24 @@ mod tests {
         let r = c.report(None);
         let j = r.to_json();
         assert!(!j.contains("sekrit"), "{j}");
+        assert_eq!(r.mcp_servers[1].reason.as_deref(), Some("exited"));
+        // A JSON-RPC error message is the server's own text: never reported.
+        c.failed(
+            "a",
+            "MCP tools/call failed: [-32000] no such file MARKER.md",
+        );
+        let j = c.report(None).to_json();
+        assert!(!j.contains("MARKER") && j.contains("call_failed"), "{j}");
+        c.listed("a", vec!["t1".into()], 1);
         assert_eq!(r.mcp_servers[0].status, Status::Ok);
         assert_eq!(r.mcp_servers[0].tools, ["t1"]);
         assert_eq!(r.mcp_servers[1].status, Status::Error);
         assert!(r.validate().is_ok());
         let r = c.report(Some("needs docker"));
-        assert!(r.mcp_servers.iter().all(|s| s.status == Status::Disabled));
+        assert!(r.mcp_servers.iter().all(
+            |s| s.status == Status::Disabled && s.reason.as_deref() == Some("sandbox_required")
+        ));
+        assert!(r.validate().is_ok());
         assert!(!format!("{c:?}").contains("sekrit"));
     }
 

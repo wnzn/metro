@@ -9,8 +9,9 @@
 //! redirecting to `/admin`.
 //!
 //! - `index.html`: `no-store`, so a new release shows at once.
-//!   `manifest.webmanifest`: `no-cache`. Every other file is named by its
-//!   content (`nsh.<digest>.wasm`, `browser.<digest>/…`): `immutable`.
+//!   `manifest.webmanifest`: `no-cache`. Files named by their content
+//!   (`nsh.<digest>.wasm`, `browser.<digest>/…`): `immutable`. Others (icons
+//!   and assets under their own names): `no-cache`.
 //! - The precompressed `.br` / `.gz` copies NSH writes are sent to browsers
 //!   that accept them; they are never served under their own names.
 //! - Links into the app (a `GET` for `text/html` whose last segment has no
@@ -53,6 +54,17 @@ pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval';
                        object-src 'none'";
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
+/// Whether NSH named the file (or a folder on its path) by its content:
+/// a `.`-separated part after the first that is 8 or more hex digits, as in
+/// `app.a8bf617bcc.js` or `browser.b998e17dc5/dom.js`.
+fn has_digest(name: &str) -> bool {
+    name.split('/').any(|seg| {
+        seg.split('.')
+            .skip(1)
+            .any(|p| p.len() >= 8 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
 
 struct File {
     body: Bytes,
@@ -113,7 +125,9 @@ impl WebApp {
             let cache = match name.as_str() {
                 "index.html" => "no-store",
                 "manifest.webmanifest" => "no-cache",
-                _ => IMMUTABLE,
+                n if has_digest(n) => IMMUTABLE,
+                // Icons and other assets keep their own names.
+                _ => "no-cache",
             };
             files.insert(
                 name.clone(),
@@ -475,11 +489,16 @@ mod tests {
     fn load_reads_nested_files() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("index.html"), "<html>").unwrap();
-        std::fs::create_dir(dir.path().join("browser.abc")).unwrap();
-        std::fs::write(dir.path().join("browser.abc").join("dom.js"), "x").unwrap();
+        std::fs::create_dir(dir.path().join("browser.b998e17dc5")).unwrap();
+        std::fs::write(dir.path().join("browser.b998e17dc5").join("dom.js"), "x").unwrap();
+        std::fs::write(dir.path().join("app.a8bf617bcc.js"), "x").unwrap();
+        std::fs::create_dir(dir.path().join("icons")).unwrap();
+        std::fs::write(dir.path().join("icons").join("icon-192.png"), "x").unwrap();
         let app = WebApp::load(dir.path()).unwrap();
-        assert!(app.files.contains_key("browser.abc/dom.js"));
-        assert_eq!(app.files["browser.abc/dom.js"].cache, IMMUTABLE);
+        assert!(app.files.contains_key("browser.b998e17dc5/dom.js"));
+        assert_eq!(app.files["browser.b998e17dc5/dom.js"].cache, IMMUTABLE);
+        assert_eq!(app.files["app.a8bf617bcc.js"].cache, IMMUTABLE);
+        assert_eq!(app.files["icons/icon-192.png"].cache, "no-cache");
         assert_eq!(app.files["index.html"].cache, "no-store");
     }
 }

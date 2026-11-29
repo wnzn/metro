@@ -193,15 +193,34 @@ impl Summarizer {
 }
 
 /// The summarizer of `user_id` on `route` in `space` (`None`: personal
-/// Chat), or why their model can't be used (for them alone).
+/// Chat), or why their model can't be used (for them alone). Its model
+/// call is recorded in usage under the synthetic run id `run_id`, in
+/// `scope` (`scope_id`: the room, thread or Chat thread).
 pub(crate) async fn summarizer_for(
     state: &AppState,
     user_id: &str,
     space: Option<&str>,
     mut route: Route,
+    (run_id, scope, scope_id): (&str, crate::usage::Scope, Option<&str>),
 ) -> Result<Summarizer, String> {
     match route_model(state, user_id, space, &mut route).await {
-        Ok(model) => Ok(model.summarizer()),
+        Ok(model) => {
+            let usage = crate::usage::Recorder::new(
+                &state.db,
+                run_id,
+                user_id,
+                space,
+                scope,
+                scope_id,
+                model
+                    .built_from
+                    .as_ref()
+                    .map(|(id, _)| id.as_str())
+                    .or(route.note.connection_id.as_deref()),
+                route.note.model_id.as_deref(),
+            );
+            Ok(model.summarizer().with_usage(usage))
+        }
         Err(refusal) if space.is_some() => Err(refusal.private().to_owned()),
         Err(refusal) => Err(refusal.shown),
     }
@@ -406,21 +425,6 @@ fn history(events: &[Event], key: &TurnKey) -> Vec<Message> {
         .iter()
         .filter_map(|e| event_message(e, key))
         .collect()
-}
-
-/// The run's web tools from the state of the initiator's web devices.
-fn web_state(
-    devices: Result<crate::web_devices::DeviceState, crate::device_relay::DeviceError>,
-    search: bool,
-    fetch: bool,
-) -> crate::prompt::Web {
-    use crate::web_devices::DeviceState;
-    match devices {
-        Ok(DeviceState::Online) => crate::prompt::Web::Offered { search, fetch },
-        Ok(DeviceState::Offline) => crate::prompt::Web::Offline,
-        Ok(DeviceState::None) => crate::prompt::Web::NoDevice,
-        Err(_) => crate::prompt::Web::Unknown,
-    }
 }
 
 /// Resolves once `cancel` reads `true`.
@@ -1438,7 +1442,7 @@ async fn execute_room_run(
             );
             let web = if search || fetch {
                 let user = initiator.id.clone().unwrap_or_default();
-                web_state(
+                crate::prompt::web_state(
                     crate::web_devices::device_state(state, &user).await,
                     search,
                     fetch,
@@ -2561,7 +2565,7 @@ async fn execute_personal_run(
         (false, false)
     };
     let web = if web {
-        web_state(
+        crate::prompt::web_state(
             crate::web_devices::device_state(&state, &user_id).await,
             true,
             true,

@@ -79,11 +79,30 @@ async fn content(
 ) -> ApiResult<impl IntoResponse> {
     let path = q.path.unwrap_or_default();
     let mut text = fetch(&state, who.id, sid, RunnerTool::Read, &path).await?;
-    let truncated = limit_preview(&mut text);
+    let cut = strip_truncation_note(&mut text);
+    let truncated = limit_preview(&mut text) || cut;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(json!({"path": path, "text": text, "truncated": truncated})),
     ))
+}
+
+/// The runners end a cut file with a note line of their own; it isn't file
+/// content. Removes it and says whether it was there.
+fn strip_truncation_note(text: &mut String) -> bool {
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let last = &text[start..];
+    let note = [
+        "[metro-runner: file truncated, ",
+        "[metro-desktop: file truncated, ",
+    ]
+    .iter()
+    .any(|p| last.starts_with(p))
+        && last.ends_with(" shown]");
+    if note {
+        text.truncate(start.saturating_sub(1));
+    }
+    note
 }
 
 fn limit_preview(text: &mut String) -> bool {
@@ -177,4 +196,22 @@ fn job_error(err: &JobError) -> ApiError {
         }
     };
     ApiError::new(status, err.to_string()).with_code(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runner_truncation_note_is_not_file_content() {
+        for runner in ["metro-runner", "metro-desktop"] {
+            let mut t = format!("a\nb\n[{runner}: file truncated, 9 bytes total, 4 shown]");
+            assert!(strip_truncation_note(&mut t));
+            assert_eq!(t, "a\nb");
+        }
+        let mut t = "plain [metro-runner: file truncated, x shown]".to_string();
+        assert!(!strip_truncation_note(&mut t));
+        let mut t = String::new();
+        assert!(!strip_truncation_note(&mut t));
+    }
 }

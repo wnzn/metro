@@ -139,7 +139,11 @@ skills folder, in a JSON file:
   write. The file, and the skills folder, must be outside the Space
   workspace(s) (for a registered runner, outside `METRO_WORKSPACE/spaces/`).
   It's read at startup: restart the runner after editing it. The skills
-  folder is scanned again every minute.
+  folder is scanned again every minute. Make the file and the skills folder
+  read-only for the runner's user (for example owned by root, mode 644 and
+  755): `workspace.shell`, unsandboxed, runs as that user and could otherwise
+  rewrite them, and MCP servers added that way would start after the next
+  restart without anyone approving them.
 - Names are 1 to 40 characters of `a-z`, `0-9`, `-` and `_`; at most 16
   servers. `argv` follows the [argv rules](#operator-defined-argv) (never a
   shell). `timeout_secs` defaults to `METRO_MCP_TIMEOUT_SECS` and must fit the
@@ -156,7 +160,9 @@ skills folder, in a JSON file:
   app's built-in runner keeps its file, `runner-config.json`, in its own data
   folder and edits it from the app; Metro sends it MCP work only while it's
   attached to exactly one Space, and runs those servers as you, unsandboxed,
-  in the Space's folder. Skills work on every runner.
+  in the Space's folder. Before each MCP job the app also asks the server
+  which Spaces its runner is attached to, and runs nothing unless the answer
+  is exactly that one Space. Skills work on every runner.
 
 **Skills** use the Agent Skills layout: `<skills_dir>/<name>/SKILL.md`,
 starting with YAML front matter that has `name` (equal to the folder name:
@@ -167,9 +173,17 @@ listed as issues. Skills are files to read: nothing in them runs.
 the skill, with no link followed and `..` refused, at most 256 KiB.
 
 **What the server learns.** The runner reports each server's name, status
-(`configured`, `ok`, `error` or `disabled`, with a one-line reason) and the
-tool names from its last listing, plus each skill's name and description.
-It never sends an argv, an env value or a server's output.
+(`configured`, `ok`, `error` or `disabled`) and the tool names from its last
+listing, plus each skill's name and description, problems with the skills
+folder, and whether the config file couldn't be used. An `error` or
+`disabled` server carries one of Metro's fixed reasons (`start_failed`,
+`initialize_failed`, `protocol_version`, `timed_out`, `exited`,
+`list_failed`, `call_failed`, `invalid_output`, `stopped`, `failed`,
+`sandbox_required`, `disabled`). Members of every Space the runner serves can
+read the report, so it never sends an argv, an env value or anything a
+server wrote: the full error goes only to the Space whose job failed, as that
+job's result. The server replaces any other reason a runner sends with
+`failed` or `disabled`.
 
 **Per Space.** The Space owner turns each MCP server and skill on or off for
 that Space (everything starts on); members can read the list. Agents see only

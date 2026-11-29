@@ -284,12 +284,18 @@ def pages(binary, timeout):
         require(preview["data"]["agents"]["ok"] is True, f"preview: {preview}")
 
         # Carol can set org limits but is still an outsider to this Space.
+        # The settings also hold the agent prompts; only the Page limits matter here.
+        page_limits = lambda v: {k: v.get(k) for k in ("pages_per_space", "versions_per_page")}
         _, limits = api.ok(carol, "GET", ADMIN_SETTINGS)
-        require(limits == {"pages_per_space": 50, "versions_per_page": 200}, "wrong Page defaults")
+        require(page_limits(limits) == {"pages_per_space": 50, "versions_per_page": 200},
+                f"wrong Page defaults: {page_limits(limits)}")
         status, _ = api.raw(alice, "PATCH", ADMIN_SETTINGS, {"pages_per_space": 1})
         require(status == 403, "a Space owner changed workspace-wide limits")
         _, limits = api.ok(carol, "PATCH", ADMIN_SETTINGS, {"pages_per_space": 1})
-        require(limits == {"pages_per_space": 1, "versions_per_page": 200}, "partial patch reset retention")
+        require(page_limits(limits) == {"pages_per_space": 1, "versions_per_page": 200},
+                "partial patch reset retention")
+        require(limits.get("prompts") == {"room": "", "chat": "", "page": ""},
+                f"a Page-limit patch changed the agent prompts: {limits.get('prompts')}")
         for user, expected in ((bob, 409), (carol, 404)):
             status, _ = api.raw(user, "POST", "/v1/pages", scope | {"source": ASK_PAGE})
             require(status == expected, f"direct create expected {expected}, got {status}")

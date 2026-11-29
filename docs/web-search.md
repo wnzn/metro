@@ -40,7 +40,10 @@ device is chosen.
 If no device is paired, the agent is told web tools aren't available.
 *In the source, not released:* if devices are paired but none is online
 when the run starts, the run gets no web tools and the agent is told the
-computer is offline. If there is a paired device but none is online when
+computer is offline. The server learns that a device is online only when
+it connects, so right after the server restarts, every device counts as
+offline until it connects again. A scheduled prompt
+due at that moment runs without web tools. If there is a paired device but none is online when
 a tool is called, the tool fails visibly in activity. Metro never sends the job to a
 different account, a runner, or a server-side web provider. A run,
 including a scheduled prompt, can still answer without fresh web data

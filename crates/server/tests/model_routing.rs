@@ -1722,10 +1722,11 @@ async fn space_agents_are_owner_managed_and_member_readable() {
     assert_eq!(agents[0]["name"], "Metro");
     assert_eq!(agents[0]["handle"], "agent");
     assert_eq!(agents[0]["is_default"], true);
+    // The default runner tools (skill.read too), threads and both web tools.
     assert_eq!(
         agents[0]["tools"].as_array().unwrap().len(),
-        10,
-        "runner, threads and web tools"
+        11,
+        "runner, skill, threads and web tools"
     );
     // Outsiders: 404; members: 403.
     let (s, _) = h.req(reqwest::Method::GET, "carol", &path, None).await;
@@ -2025,9 +2026,8 @@ async fn the_classifier_picks_among_agents_only_for_the_sender_who_opted_in() {
             json!({"text": "@agent [pick2] fix it"}),
         )
         .await;
-    let started = h
-        .started_after("alice", &sid, e["id"].as_i64().unwrap())
-        .await;
+    let first = e["id"].as_i64().unwrap();
+    let started = h.started_after("alice", &sid, first).await;
     assert_eq!(started["agent"]["id"], coder.as_str());
     assert!(started.get("pick").is_none(), "{started}");
     let q = h.fake.last_call().4;
@@ -2045,6 +2045,9 @@ async fn the_classifier_picks_among_agents_only_for_the_sender_who_opted_in() {
     assert_eq!(started["agent"]["handle"], "agent");
     // The room's marker names no guess and no score.
     assert_eq!(started["pick"], "Default agent");
+    // Both runs above answer (so their model calls have landed) before the
+    // failures below count model calls.
+    h.answers_after("alice", &sid, first, 2).await;
     // A failed or malformed decision runs nothing for @agent, visibly. The
     // room reads one category; only the sender learns which failure.
     let mut seen_by_bob = Vec::new();

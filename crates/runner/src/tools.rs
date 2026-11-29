@@ -229,9 +229,23 @@ impl Tool for ListTool {
         };
         let path = a.path.unwrap_or_else(|| ".".into());
         match self.ws.list(&path) {
-            Ok(l) => ToolResult::ok(serde_json::to_string_pretty(&l).unwrap_or_default()),
+            Ok(l) => ToolResult::ok(listing_json(l)),
             Err(e) => ToolResult::err(format!("workspace.list {path:?}: {e}")),
         }
+    }
+}
+
+/// A listing as JSON that fits the job output: entries are dropped from
+/// the end (and `truncated` set) instead of cutting the JSON short.
+pub fn listing_json(mut l: crate::confine::Listing) -> String {
+    loop {
+        let s = serde_json::to_string_pretty(&l).unwrap_or_default();
+        if s.len() <= MAX_OUTPUT_BYTES - 4096 || l.entries.is_empty() {
+            return s;
+        }
+        let keep = l.entries.len() * 3 / 4;
+        l.entries.truncate(keep);
+        l.truncated = true;
     }
 }
 
@@ -602,6 +616,25 @@ impl Tool for SkillReadTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_listings_stay_valid_json() {
+        let entry = |i: usize| crate::confine::DirEntry {
+            name: format!("{i:04}{}", "\u{1}".repeat(250)),
+            kind: "file",
+            size: Some(1),
+        };
+        let l = crate::confine::Listing {
+            path: ".".into(),
+            entries: (0..2000).map(entry).collect(),
+            truncated: false,
+        };
+        let out = listing_json(l);
+        assert!(out.len() <= MAX_OUTPUT_BYTES);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["truncated"], true);
+        assert!(v["entries"].as_array().unwrap().len() < 2000);
+    }
     use serde_json::json;
 
     fn registry(dir: &std::path::Path, token: &str) -> Registry {

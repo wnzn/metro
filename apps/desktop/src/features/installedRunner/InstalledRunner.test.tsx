@@ -194,9 +194,13 @@ test("configures a local MCP server with argv, keeps write-only environment on e
   await app.press("id:runner-mcp-save");
   await app.waitFor("id:runner-mcp-editor", { state: "gone" });
   expect(payloads()[1]).toEqual({ argv: ["/tools with spaces/notes", "one two"], timeout_secs: 30 });
-  t.configLive.reason = "MCP tools/list failed: [-1] local-fixture";
+  t.configLive.reason = "list_failed";
   await app.press("id:runner-config-refresh");
   await app.waitFor("text:Error · 2 tools");
+  await app.waitFor("text:Listing its tools failed.");
+  // Text from an older runner keeps only the method and code.
+  t.configLive.reason = "MCP tools/list failed: [-1] local-fixture";
+  await app.press("id:runner-config-refresh");
   await app.waitFor("text:MCP tools/list failed: [-1]");
   expect(text(app)).not.toContain("local-fixture");
   await app.press("id:runner-mcp-remove:notes");

@@ -373,13 +373,27 @@ async fn execute(spec: &Spec, job: &Job) -> (bool, String) {
     (r.0, truncate_utf8(r.1, MAX_OUTPUT_BYTES))
 }
 
+/// A listing as JSON that fits the job output: entries are dropped from
+/// the end (and `truncated` set) instead of cutting the JSON short.
+fn listing_json(mut l: super::folder::Listing) -> String {
+    loop {
+        let s = serde_json::to_string_pretty(&l).unwrap_or_default();
+        if s.len() <= MAX_OUTPUT_BYTES - 4096 || l.entries.is_empty() {
+            return s;
+        }
+        let keep = l.entries.len() * 3 / 4;
+        l.entries.truncate(keep);
+        l.truncated = true;
+    }
+}
+
 /// The two read-only tools, with the runner's output shapes.
 pub fn run_tool(ws: &Folder, tool: &str, path: Option<String>) -> (bool, String) {
     match tool {
         "workspace.list" => {
             let path = path.unwrap_or_else(|| ".".into());
             match ws.list(&path) {
-                Ok(l) => (true, serde_json::to_string_pretty(&l).unwrap_or_default()),
+                Ok(l) => (true, listing_json(l)),
                 Err(e) => (false, format!("workspace.list {path:?}: {e}")),
             }
         }
@@ -421,6 +435,26 @@ pub fn truncate_utf8(mut s: String, max: usize) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn long_listings_stay_valid_json() {
+        let l = super::super::folder::Listing {
+            path: ".".into(),
+            entries: (0..2000)
+                .map(|i| super::super::folder::DirEntry {
+                    name: format!("{i:04}{}", "\u{1}".repeat(250)),
+                    kind: "file",
+                    size: Some(1),
+                })
+                .collect(),
+            truncated: false,
+        };
+        let out = listing_json(l);
+        assert!(out.len() <= MAX_OUTPUT_BYTES);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["truncated"], true);
+        assert!(v["entries"].as_array().unwrap().len() < 2000);
+    }
 
     #[tokio::test]
     async fn a_crashed_run_is_reported_and_restarted_with_backoff() {

@@ -167,7 +167,7 @@ fn sample_report() -> Value {
         "mcp_servers": [
             {"name": "github", "status": "ok", "tool_count": 2, "tools": ["search", "issue"]},
             {"name": "notes", "status": "configured"},
-            {"name": "sandboxed", "status": "disabled", "reason": "MCP is disabled: needs docker"}
+            {"name": "sandboxed", "status": "disabled", "reason": "sandbox_required"}
         ],
         "skills": [
             {"name": "pdf-forms", "description": "Fill PDF forms."},
@@ -276,6 +276,49 @@ async fn reports_toggles_and_access_rules() {
     assert_eq!(s.report(&token2, sample_report()).await, StatusCode::OK);
     let (_, v) = s.caps(BOB, &a).await;
     assert_eq!(v["mcp_servers"][1]["enabled"], false);
+}
+
+/// A report's reasons are Metro's fixed categories: free text from an older
+/// or modified runner (which could hold an MCP server's output about one
+/// Space) is never shown in another Space the runner serves.
+#[tokio::test]
+async fn reasons_from_runners_are_fixed_categories() {
+    let s = Server::start(None).await;
+    let a = s.space(ALICE, "Reasons").await;
+    let token = s.dedicated(ALICE, &a).await;
+    let marker = "secret-plan-MARKER.md";
+    let report = json!({
+        "mcp_servers": [
+            {"name": "a", "status": "error", "reason": format!("MCP tools/call failed: [-1] {marker}")},
+            {"name": "b", "status": "disabled", "reason": marker},
+            {"name": "c", "status": "error", "reason": "timed_out"},
+            {"name": "d", "status": "ok", "reason": marker}
+        ],
+        "config_error": "the runner config file can't be used: mcp_servers.x: bad name"
+    });
+    assert_eq!(s.report(&token, report).await, StatusCode::OK);
+    let (_, v) = s.caps(ALICE, &a).await;
+    assert!(!v.to_string().contains("MARKER"), "{v}");
+    let reasons: Vec<&Value> = v["mcp_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["reason"])
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            &json!("failed"),
+            &json!("disabled"),
+            &json!("timed_out"),
+            &Value::Null
+        ]
+    );
+    // Why the owner sees nothing configured.
+    assert_eq!(
+        v["config_error"],
+        "the runner config file can't be used: mcp_servers.x: bad name"
+    );
 }
 
 #[tokio::test]

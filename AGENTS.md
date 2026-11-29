@@ -78,7 +78,9 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   `METRO_ORG_ADMINS`, a JSON array. There's no other admin role.
 - **System prompt.** Every run's prompt is one builder's labelled
   segments: a locked core (identity for the run kind, who spoke, the
-  untrusted-data rule, no credentials, honesty), the base prompt, agent
+  untrusted-data rule, no credentials, honesty; in rooms the
+  METRO_NO_REPLY rule, never used when someone named or replied to the
+  agent with a question or request), the base prompt, agent
   identity and instructions, Space context, guidance for offered tools
   only, then the turn's clock and key. Each rule is stated once. Org
   admins may replace the base prompt per run kind (room, chat, page; at
@@ -165,8 +167,10 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   (`<dir>/<name>/SKILL.md` with front matter `name` and `description`).
   Strict validation; the file and skills folder sit outside every folder
   agents can write. `METRO_MCP_ARGV` is the server `default`. Runners
-  report names, statuses, tool names and skill descriptions only, never
-  argv, env values or server output; env values stay in the file. The
+  report names, statuses (with one of Metro's fixed reason codes; the
+  server normalizes any other), tool names and skill descriptions only,
+  never argv, env values, server output, paths or other Space ids, since
+  every attached Space reads the report; env values stay in the file. The
   Space owner turns each server and skill on or off per Space (default
   on, kept by name, never granting what the runner doesn't offer);
   members read. Runs offer only enabled ones, name the server on every
@@ -175,7 +179,8 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   offered. Skills are read-only (no link
   followed, `..` refused, size-capped), never executed, on every runner.
   The built-in runner gets MCP only while attached to exactly one Space
-  (like shell `allow`), unsandboxed as its user; registered runners keep
+  (like shell `allow`), unsandboxed as its user, and itself confirms
+  that attachment with the server before each MCP job; registered runners keep
   the docker rule. A runner that never reported keeps the old
   single-server MCP tools and no skills.
 - `workspace.write` (one UTF-8 file, at most 1 MiB, parents created,
@@ -421,8 +426,9 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   change settings or apply Page drafts. Chat stop doesn't stop delegated
   runs; only their initiators can retry eligible failed or cancelled
   runs, with fresh routing. The runs registry is memory-only.
-- **Usage** records per-call token counters for agent completions, not
-  prompts or credentials. Unreported counters are null. Personal totals
+- **Usage** records per-call token counters for agent completions
+  (including manual `/compact`), not prompts or credentials; a run with no
+  person behind it isn't recorded. Unreported counters are null. Personal totals
   include only the caller's runs in destinations they can still read.
   A Space's owner can see its historical totals and breakdown by member;
   per-run Space usage is visible only to the owner and the initiator while
@@ -613,7 +619,7 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
     Native Windows by a person, real vendor accounts and real sign-ins
     remain unverified. The Mac install check was headless.
     [0.6.5 work](docs/released-0.6.5.md) is released;
-    [0.6.6](docs/next-source.md) is not.
+    [0.7.0](docs/next-source.md) is not.
   - The previous release was [Metro 0.6.4](docs/acceptance.md#published-metro-064-2026-11-28-github-release-v064)
     (`v0.6.4` on `ddbfe42`, CI run 46090688619), and before it
     [Metro 0.6.3](docs/acceptance.md#published-metro-063-2026-11-27-github-release-v063)

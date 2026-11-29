@@ -111,7 +111,9 @@ impl Recorder {
                  run_id, user_id, space_id, scope, scope_id, connection_id, model, created_at
              )
              SELECT ?1,?2,?3,?4,?5,?6,?7,?8
-             WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM spaces WHERE id=?3))
+             -- A run with no person behind it is never a member's usage.
+             WHERE ?2 <> ''
+               AND (?3 IS NULL OR EXISTS (SELECT 1 FROM spaces WHERE id=?3))
                AND (?4<>'chat_thread' OR EXISTS (
                    SELECT 1 FROM chat_threads WHERE id=?5 AND user_id=?2
                ))",
@@ -247,18 +249,43 @@ pub(crate) fn fill_run_usage(
     viewer: &str,
     runs: &mut [crate::orchestration::RunInfo],
 ) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {SUMS} FROM run_usage u
-         WHERE u.run_id=?1 AND u.space_id=?2 AND EXISTS (
-             SELECT 1 FROM space_members m WHERE m.space_id=u.space_id AND m.user_id=?3
-             AND (m.role='owner' OR u.user_id=?3)
-         )"
-    ))?;
+    // One query per Space and chunk of runs, not one per run.
+    let mut totals = std::collections::HashMap::new();
+    let mut by_space: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for run in runs.iter() {
+        by_space
+            .entry(run.space_id.as_str())
+            .or_default()
+            .push(run.id.as_str());
+    }
+    for (space, ids) in by_space {
+        for chunk in ids.chunks(500) {
+            let marks = (3..3 + chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut stmt = conn.prepare(&format!(
+                "SELECT u.run_id, {SUMS} FROM run_usage u
+                 WHERE u.space_id=?1 AND u.run_id IN ({marks}) AND EXISTS (
+                     SELECT 1 FROM space_members m WHERE m.space_id=u.space_id AND m.user_id=?2
+                     AND (m.role='owner' OR u.user_id=?2)
+                 )
+                 GROUP BY u.run_id"
+            ))?;
+            let args = [space, viewer].into_iter().chain(chunk.iter().copied());
+            let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+                Ok((r.get::<_, String>(0)?, Totals::read(r, 1)?))
+            })?;
+            for row in rows {
+                let (id, t) = row?;
+                totals.insert((space.to_owned(), id), t);
+            }
+        }
+    }
     for run in runs {
-        let totals = stmt.query_row(params![run.id, run.space_id, viewer], |r| {
-            Totals::read(r, 0)
-        })?;
-        run.usage = (totals.model_calls > 0).then_some(totals);
+        run.usage = totals
+            .remove(&(run.space_id.clone(), run.id.clone()))
+            .filter(|t| t.model_calls > 0);
     }
     Ok(())
 }

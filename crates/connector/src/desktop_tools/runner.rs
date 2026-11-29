@@ -1582,6 +1582,7 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
     };
     // Opened fresh per job, without following links: this Space's folder.
     let s = spec.clone();
+    let job_sid = sid.clone();
     let opened = tokio::task::spawn_blocking(move || job_folder(&s, &sid)).await;
     let (dir, path) = match opened {
         Ok(Ok(d)) => d,
@@ -1600,9 +1601,10 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
                 .await
                 .unwrap_or_else(|_| Err("internal error in this computer's runner".into()));
             match runner_ext::mcp_job(&file, &tool, &job.arguments) {
-                Ok((server, op)) => {
-                    runner_ext::mcp_run(server, op, &dir, &path, &spec.live, stop).await
-                }
+                Ok((server, op)) => match only_space(spec, &job_sid).await {
+                    Ok(()) => runner_ext::mcp_run(server, op, &dir, &path, &spec.live, stop).await,
+                    Err(e) => (false, e.into()),
+                },
                 Err(e) => (false, e),
             }
         }
@@ -1611,6 +1613,32 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
         r.0,
         super::worker::truncate_utf8(r.1, super::worker::MAX_OUTPUT_BYTES),
     )
+}
+
+const MCP_ONE_SPACE: &str = "This computer's runner runs MCP servers only while it is \
+     attached to exactly one Space; it ran none.";
+const MCP_UNCONFIRMED: &str = "This computer's runner couldn't confirm that it is attached only to \
+     this Space, so it ran no MCP server.";
+
+/// MCP runs unsandboxed as this person, so besides the server's check this
+/// runner asks again, before each MCP job, which Spaces it serves: exactly
+/// `sid`, or nothing runs.
+async fn only_space(spec: &Spec, sid: &str) -> Result<(), &'static str> {
+    match spec
+        .hosted
+        .runner_space_ids(&spec.session.token, &spec.runner_id)
+        .await
+    {
+        Ok(ids) => one_space(&ids, sid),
+        Err(_) => Err(MCP_UNCONFIRMED),
+    }
+}
+
+fn one_space(ids: &[String], sid: &str) -> Result<(), &'static str> {
+    match ids {
+        [one] if one == sid => Ok(()),
+        _ => Err(MCP_ONE_SPACE),
+    }
 }
 
 /// Finishes once the server says the job is over, asked every
@@ -2055,6 +2083,34 @@ mod tests {
         assert!(!ok && out.contains("no MCP servers configured"), "{out}");
         let (ok, out) = call(&s, "skill.read", json!({"name": "pdf"})).await;
         assert!(!ok && out.contains("no skills folder"), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mcp_runs_only_when_this_runner_confirms_one_space() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let dir = identity_handle(&s.root, &s.session, true).unwrap();
+        let marker = t.path().join("ran");
+        let file = metro_runner_ext::file::RunnerFile {
+            mcp_servers: vec![metro_runner_ext::file::McpServer {
+                name: "touch".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), format!("touch {:?}", marker)],
+                timeout_secs: Some(5),
+                env: BTreeMap::new(),
+            }],
+            skills_dir: None,
+        };
+        runner_ext::save(&dir, &file).unwrap();
+        // The server can't be asked: nothing runs.
+        let (ok, out) = call(&s, "workspace.mcp_list", json!({})).await;
+        assert!(!ok && out == MCP_UNCONFIRMED, "{out}");
+        assert!(!marker.exists());
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(one_space(&ids(&["s-a"]), "s-a").is_ok());
+        for bad in [ids(&[]), ids(&["s-b"]), ids(&["s-a", "s-b"])] {
+            assert_eq!(one_space(&bad, "s-a"), Err(MCP_ONE_SPACE));
+        }
     }
 
     #[test]
