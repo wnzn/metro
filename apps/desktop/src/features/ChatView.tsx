@@ -46,24 +46,31 @@ export const CHAT_SUGGESTIONS: readonly { label: string; draft: string }[] = [
   { label: "Explain something simply", draft: "Explain this in plain words: " },
 ];
 
+/** The Chat's title in the app's header row: "Chat", or the open thread's name. */
+export function ChatHeaderTitle() {
+  return (
+    <Label variant="heading" testID="room-title" lines={1} heading>
+      {activeChatThread()?.title ?? "Chat"}
+    </Label>
+  );
+}
+
+/** The Chat's actions in the header row: an open thread's menu, and the inspector. */
+export function ChatHeaderActions() {
+  return (
+    <>
+      <If when={activeChatThread()}>
+        {(t) => <MoreMenu testID="chat-thread-actions" accessibilityLabel={`More for ${t().title}`} items={threadMenuItems(t(), "chat-header")} />}
+      </If>
+      <InspectorToggle place="chat" />
+    </>
+  );
+}
+
 export function ChatView() {
   return (
     <Surface variant="app" testID="chat-view">
       <Surface variant="panel" grow>
-        <Surface variant="toolbar" padX={4} padY={3} gap={3}>
-          <Column grow gap={1}>
-            <Label variant="heading" testID="room-title" lines={1}>
-              {activeChatThread()?.title ?? "Chat"}
-            </Label>
-            <Label variant="caption" color="muted" lines={2}>
-              {activeChatThread() ? "A thread in your Chat. Only you can open it." : "Only you can open this chat in Metro."}
-            </Label>
-          </Column>
-          <If when={activeChatThread()}>
-            {(t) => <MoreMenu testID="chat-thread-actions" accessibilityLabel={`More for ${t().title}`} items={threadMenuItems(t(), "chat-header")} />}
-          </If>
-          <InspectorToggle place="chat" />
-        </Surface>
         <ConnectionBanner />
         <If when={spaces().length === 0}>
           <Onboarding />
@@ -74,6 +81,7 @@ export function ChatView() {
           <ChatNotice />
           <If when={runningChatTurn() && chatStopError()}><Banner tone="danger" message={chatStopError()} /></If>
           <Composer placeholder={activeChatThread() ? "Message this thread" : "Message your Chat"} agentHint="No runner or workspace tools here." disabled={!!chatUnavailable()}
+            footnote={activeChatThread() ? "A thread in your Chat. Only you can open it." : "Only you can open this chat in Metro."}
             stopReply={runningChatTurn() ? <>
               <SegmentedControl testID="chat-delivery" compact accessibilityLabel="While Metro replies, Send"
                 value={chatDelivery()} onChange={setChatDelivery} options={DELIVERY_OPTIONS} />
@@ -132,7 +140,7 @@ function ChatEmpty() {
       <Column padX={6} padY={needsChatModel() ? 4 : 0}>
         <ModelOnboarding testID="chat-onboarding" />
       </Column>
-      <EmptyState testID="chat-empty" title="Start a conversation" text="A suggestion only fills the message box.">
+      <EmptyState testID="chat-empty" title="Ask Metro anything" text="Ask about your Spaces or plan something. A suggestion only fills the message box.">
       <Row gap={2} wrap justify="center">
         <Each of={[...CHAT_SUGGESTIONS]} key={(s) => s.label}>
           {(s) => (

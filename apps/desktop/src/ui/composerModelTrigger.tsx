@@ -10,8 +10,10 @@ import { cx, disabledClass, focusRingClass, textClass, transitionClass } from ".
 
 /**
  * The closed trigger: the provider's mark, the model and the thinking level
- * ("gpt-5 · high", "gpt-5 · Provider default"). Long ids truncate the model,
- * never the level, so Send stays inside a narrow composer.
+ * ("gpt-5 · high", "gpt-5 · Provider default"). Default (no model chosen)
+ * reads just "Default model": its level is always the provider's default,
+ * which the accessible label and the menu still say. Long ids truncate the
+ * model, never the level, so Send stays inside a narrow composer.
  */
 export function ComposerModelTrigger(props: {
   /** The chosen model, or null for Default (normal routing). */
@@ -23,12 +25,12 @@ export function ComposerModelTrigger(props: {
   onPress: () => void;
 }) {
   return (
-    <Button class={cx("flex-row max-w-[260px] h-[28px] items-center gap-(--space-1) rounded-(--radius-sm) px-(--space-2) hover:bg-muted", focusRingClass, transitionClass)}
+    <Button class={cx("flex-row min-w-0 max-w-[260px] h-[28px] items-center gap-(--space-1) rounded-(--radius-sm) px-(--space-2) hover:bg-muted", focusRingClass, transitionClass)}
       testID="composer-model" accessibilityLabel={props.accessibilityLabel} onPress={props.onPress}>
       <If when={props.mark}>{m => <BrandMark mark={m()} />}</If>
       <Text class={cx("shrink text-(length:--text-xs)", props.model ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}
         testID="composer-model-name">{props.model ?? "Default model"}</Text>
-      <If when={props.thinking}>
+      <If when={props.model ? props.thinking : null}>
         {t => <Text class="shrink-0 text-(length:--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }} testID="composer-model-thinking">· {t()}</Text>}
       </If>
       <Icon name="chevron-down" size={14} color="muted" testID="composer-model-chevron" />

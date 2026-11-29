@@ -3,14 +3,14 @@
 // semantic props; every class and color decision lives here or in
 // theme/theme.json.
 //
-// Icons are one family drawn for Metro (./icons, 24-unit grid, 1.8 stroke,
-// round caps), monochrome templates tinted with theme tokens, so they follow
-// light and dark. Provider marks are bundled monochrome SVGs from
+// Icons are Lucide glyphs (./icons, ISC, ./icons/LICENSE-lucide.txt),
+// monochrome templates tinted with theme tokens, so they follow light and
+// dark. Provider marks are bundled monochrome SVGs from
 // @lobehub/icons-static-svg 1.105.0 (MIT; ./icons/LICENSE-brand-marks.txt),
 // tinted with the theme's foreground, shown only beside the provider's own
 // name; any other provider gets a lettermark. Nothing is fetched at runtime.
 
-import { Image, Overlay, Scroll, Text, View, cleanup, effect, keymap, reduceMotion, signal, token, untracked, windowSize } from "nsh";
+import { Image, Overlay, Scroll, Text, View, cleanup, colorScheme, effect, keymap, reduceMotion, signal, token, untracked, windowSize } from "nsh";
 import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
 import agentIcon from "./icons/agent.svg";
@@ -559,6 +559,160 @@ export function SavedServerChoice(props: Testable & { name: string; address: str
 /** The window is narrow: panels stack, side navigation turns into tabs. */
 export const compactWidth = () => windowSize().width < 900;
 
+/** The scrim under a modal layer: darker in dark (55%) than in light (35%), where the canvas is already bright. */
+export const scrimClass = () => (colorScheme() === "light" ? "bg-black/35" : "bg-black/55");
+
+// ---------------------------------------------------------------- top bar
+
+/** The main pane's header row is this wide (points); 0 before its first layout. */
+const barWidth = signal(0);
+export const topBarWidth = () => barWidth();
+
+/** A collapsed search box is open across the whole header row. */
+const searchOpen = signal(false);
+/** The header's search shows as one icon until pressed (the header row is narrow). */
+const searchCollapsed = signal(false);
+
+/**
+ * The main pane's one header row (48 high, divided from the content by the
+ * hairline): `leading` (the navigation toggle), an optional `title` (a
+ * room's breadcrumb, a Chat thread's name), the `search` box, and
+ * `trailing` actions. The title gives way before the actions, so they (the
+ * inspector toggle among them) never leave the row. Narrower than
+ * `collapseSearchBelow`, the search box turns into one icon button (the
+ * first thing to collapse); pressed, or with mod+k, it opens across the
+ * whole row until Escape or its Close. Alone (no title, no actions) the box
+ * stays on the pane's centreline, at most 560 wide.
+ */
+export function AppTopBar(props: Testable & {
+  leading: JSX.Element; title?: JSX.Element; trailing?: JSX.Element; search: JSX.Element; collapseSearchBelow: number;
+}) {
+  const leadingWidth = signal(0);
+  const split = () => !!(props.title || props.trailing);
+  const collapsed = () => barWidth() > 0 && barWidth() < props.collapseSearchBelow;
+  effect(() => {
+    const c = collapsed();
+    untracked(() => {
+      searchCollapsed.set(c);
+      if (!c) searchOpen.set(false);
+    });
+  });
+  cleanup(() => { searchCollapsed.set(false); searchOpen.set(false); });
+  // The collapsed search, open: it takes the whole row.
+  const over = () => collapsed() && searchOpen();
+  return (
+    <View
+      class="flex-row items-center shrink-0 h-(--header-height) gap-(--space-2) px-(--space-3) border-b border-border bg-background"
+      testID={props.testID}
+      onLayout={(e) => barWidth.set(Math.round(e.bounds.size.width))}
+    >
+      <View class={cx("shrink-0 flex-row items-center", over() && "hidden")} onLayout={(e) => leadingWidth.set(e.bounds.size.width)}
+        accessibilityElementsHidden={over()}>
+        {props.leading}
+      </View>
+      <If when={props.title}>
+        <View class={cx("flex-row items-center overflow-hidden", collapsed() ? "flex-1 min-w-0" : "shrink min-w-[96px] max-w-[45%]", over() && "hidden")}
+          accessibilityElementsHidden={over()}>
+          {props.title}
+        </View>
+      </If>
+      {/* One tree whatever the width, so the box keeps its focus as the place changes. */}
+      <View class={cx("flex-row items-center", collapsed() && !over() ? "shrink-0" : "flex-1 min-w-0 justify-center", split() && !collapsed() && "px-(--space-2)")}>
+        <View class={cx("flex-row items-center", collapsed() && !over() ? "" : "flex-1 min-w-0 max-w-[560px]")}>{props.search}</View>
+      </View>
+      <If when={collapsed() && !over() && !props.title}><View class="flex-1" /></If>
+      <View class={cx("shrink-0 flex-row items-center gap-(--space-1)", over() && "hidden")} accessibilityElementsHidden={over() || !split()}
+        style={split() || collapsed() ? undefined : { width: leadingWidth() }}>
+        {props.trailing}
+      </View>
+    </View>
+  );
+}
+
+/** Tight header: quiet facts leave the row and labelled buttons keep only their icons (main pane narrower than 800). */
+export const headerTight = () => barWidth() > 0 && barWidth() < 800;
+/** Very tight header (a phone): the breadcrumb keeps only the place itself. */
+export const headerMinimal = () => barWidth() > 0 && barWidth() < 560;
+
+/**
+ * A place's title in the header row: `parent` (a Space: its `lead` tile
+ * and name, muted) › the place itself (`icon`, `title`, a heading). The
+ * parent truncates long before the place does, so the room name stays
+ * readable in a narrow row; `minimal` leaves the parent out. `after` sits
+ * at the end (a thread's link back to its parent room).
+ */
+export function PlaceTitle(props: Testable & {
+  lead?: JSX.Element; parent?: string; parentTooltip?: string;
+  icon?: JSX.Element; title: string; titleTestID?: string; titleTooltip?: string;
+  after?: JSX.Element; minimal?: boolean;
+}) {
+  const tip = (t?: string) => (t ? <Text class={tooltipClass}>{t}</Text> : undefined);
+  return (
+    <View class="flex-1 min-w-0 flex-row items-center gap-(--space-2)" testID={props.testID}>
+      <If when={!props.minimal && props.parent !== undefined}>
+        <If when={props.lead}><View class="shrink-0">{props.lead}</View></If>
+        <Text class={cx(textClass.md, "min-w-[24px] text-muted-foreground")} style={{ numberOfLines: 1, flexShrink: 1 }} tooltip={tip(props.parentTooltip)}>
+          {props.parent}
+        </Text>
+        <Text class={cx(textClass.md, "shrink-0 text-muted-foreground")} accessibilityElementsHidden>›</Text>
+      </If>
+      <If when={props.icon}><View class="shrink-0">{props.icon}</View></If>
+      <Text class={cx(textClass.md, "min-w-[48px] font-semibold text-foreground")} style={{ numberOfLines: 1, flexShrink: 0.15 }}
+        role="header" testID={props.titleTestID} tooltip={tip(props.titleTooltip)}>
+        {props.title}
+      </Text>
+      {props.after}
+    </View>
+  );
+}
+
+/** A quiet status in the header row: a dot in `tone` and short words; `text` in full is its tooltip. */
+export function HeaderStatus(props: Testable & { tone: Tone; text: string; tooltip?: string }) {
+  return (
+    <View class="shrink-0 flex-row items-center gap-(--space-1) px-(--space-2)" testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel ?? props.text}
+      tooltip={props.tooltip ? <Text class={tooltipClass}>{props.tooltip}</Text> : undefined}>
+      <View class={cx("size-2 rounded-full", toneSolidClass[props.tone])} accessibilityElementsHidden />
+      <Text class={cx(textClass.sm, "text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.text}</Text>
+    </View>
+  );
+}
+
+/**
+ * The header's Members button: up to three overlapping pictures and the
+ * count (`count`; while it isn't known, the word "Members"), or just the
+ * people icon when `compact`. Its accessible name says the count.
+ */
+export function MembersButton(props: Testable & {
+  pictures?: readonly JSX.Element[]; count?: number | null; compact?: boolean; onPress: () => void; tooltip?: string;
+}) {
+  const known = () => typeof props.count === "number";
+  const label = () => props.accessibilityLabel ?? (known() ? `Members, ${props.count} ${props.count === 1 ? "person" : "people"}` : "Members");
+  return (
+    <Button
+      class={cx("shrink-0 flex-row items-center gap-(--space-2) h-[32px] rounded-(--radius-md) hover:bg-muted active:bg-muted",
+        props.compact ? "w-[32px] justify-center" : "px-(--space-2)", transitionClass, focusRing)}
+      onPress={props.onPress}
+      testID={props.testID}
+      accessibilityLabel={label()}
+      tooltip={<Text class={tooltipClass}>{props.tooltip ?? label()}</Text>}
+    >
+      <If when={!props.compact && known() && props.pictures?.length} else={<Icon name="person" color="muted" size={props.compact ? 20 : 16} />}>
+        <View class="flex-row items-center" accessibilityElementsHidden>
+          <Each of={[...(props.pictures ?? [])].slice(0, 3).map((p, i) => ({ p, i }))} key={(x) => String(x.i)}>
+            {(x) => <View class="rounded-full border-2 border-background" style={x().i > 0 ? { marginLeft: -6 } : undefined}>{x().p}</View>}
+          </Each>
+        </View>
+      </If>
+      <If when={!props.compact}>
+        <Text class={cx(textClass.sm, "font-medium text-foreground tabular-nums")} style={{ numberOfLines: 1 }}>
+          {known() ? String(props.count) : "Members"}
+        </Text>
+      </If>
+    </Button>
+  );
+}
+
 // ---------------------------------------------------------------- modal
 
 /** How many `Modal`s are open: the app's shortcuts leave the page under one alone. */
@@ -605,7 +759,7 @@ export function Modal(props: Testable & {
       onOpenChange={(e) => {
         if (!e.open && !props.guardDismiss) props.onClose();
       }}
-      backdropClass="bg-black/55"
+      backdropClass={scrimClass()}
       class="m-auto flex-col overflow-hidden rounded-(--radius-xl) border border-border bg-background shadow-2xl"
       style={size()}
     >
@@ -872,21 +1026,36 @@ export function SearchBox(
     trailing?: JSX.Element;
     shortcut?: string | null;
     popup?: SearchPopup;
+    /** The header's search (AppTopBar): one icon button while the row is narrow; `testID`-open and -close name its buttons. */
+    collapsible?: boolean;
   },
 ) {
   let field: InputRef | undefined;
+  /** Focus the field as soon as it mounts (it was just opened from the icon). */
+  let focusOnMount = false;
   const box = signal<ViewRef | null>(null);
   const width = signal(0);
   const room = signal(360);
   const focused = signal(false);
   const shortcut = props.shortcut === undefined ? "mod+k" : props.shortcut;
+  const iconOnly = () => !!props.collapsible && searchCollapsed() && !searchOpen();
+  const openCollapsed = () => {
+    focusOnMount = true;
+    searchOpen.set(true);
+  };
+  const closeCollapsed = () => {
+    props.popup?.onClose();
+    searchOpen.set(false);
+  };
   let hint = "";
   if (shortcut) {
     try {
       const unbind = keymap.bind(
         shortcut,
         () => {
-          if (!modalOpen()) field?.focus();
+          if (modalOpen()) return;
+          if (iconOnly()) openCollapsed();
+          else field?.focus();
         },
       );
       cleanup(unbind);
@@ -900,12 +1069,24 @@ export function SearchBox(
     if (!popup?.open || !focused()) return;
     return keymap.bind({ down: () => popup.onMove(1), up: () => popup.onMove(-1) }, { when: "always", repeat: true });
   });
+  // Escape in an opened collapsed box (its list closed) folds it back into the icon.
+  effect(() => {
+    if (!props.collapsible || !searchCollapsed() || !searchOpen() || !focused() || props.popup?.open) return;
+    return keymap.bind("escape", closeCollapsed, { when: "always" });
+  });
+  const opened = () => !!props.collapsible && searchCollapsed() && searchOpen();
   return (
+    <If when={!iconOnly()} else={
+      <IconButton icon="search" testID={props.testID ? `${props.testID}-open` : undefined}
+        accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+        tooltip={hint ? `${props.placeholder} (${hint})` : props.placeholder} onPress={openCollapsed} />
+    }>
+    <View class="flex-1 min-w-0 flex-row items-center gap-(--space-1)">
     <View
       ref={(node) => box.set(node)}
       onLayout={(e) => width.set(e.bounds.size.width)}
       class={cx(
-        "flex-row items-center gap-(--space-2) w-full min-w-0 rounded-(--radius-md) border bg-popover pl-(--space-3) pr-[6px] focus-within:border-ring focus-within:bg-background",
+        "flex-1 flex-row items-center gap-(--space-2) min-w-0 rounded-(--radius-md) border bg-popover pl-(--space-3) pr-[6px] focus-within:border-ring focus-within:bg-background",
         controlEdgeClass,
         controlHeightClass.default,
         transitionClass,
@@ -913,7 +1094,13 @@ export function SearchBox(
     >
       <Icon name="search" color="muted" />
       <Input
-        ref={(node) => (field = node)}
+        ref={(node) => {
+          field = node;
+          if (focusOnMount) {
+            focusOnMount = false;
+            queueMicrotask(() => node.focus());
+          }
+        }}
         class={cx("flex-1 min-w-0 py-[6px] text-foreground placeholder:text-muted-foreground", textClass.sm)}
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
@@ -965,6 +1152,12 @@ export function SearchBox(
         )}
       </If>
     </View>
+    <If when={opened()}>
+      <IconButton icon="close" testID={props.testID ? `${props.testID}-close` : undefined} accessibilityLabel="Close search"
+        tooltip="Close search (Escape)" onPress={closeCollapsed} />
+    </If>
+    </View>
+    </If>
   );
 }
 

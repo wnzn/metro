@@ -539,5 +539,5 @@ test("a Chat message in a Chat thread opens that thread", async () => {
   await app.press("id:quick-message:chat:ct-9:7");
   await app.waitFor("id:chat-view >> text:A thread in your Chat. Only you can open it.");
   await app.waitFor("id:chat-view >> text:the ferry leaves at nine");
-  expect(app.shows("id:chat-view >> text:Trip plans")).toBe(true);
+  expect(app.shows("id:top-bar >> text:Trip plans")).toBe(true);
 });

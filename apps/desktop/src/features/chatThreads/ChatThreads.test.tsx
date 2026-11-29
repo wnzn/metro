@@ -34,7 +34,7 @@ test("a new Chat thread is its own conversation, listed under Chat", async () =>
   const [thread] = threadsOf(f);
   expect(thread?.title).toBe("Trip plans");
   await app.waitFor(`id:chat-thread:${thread!.id}`);
-  await app.waitFor("id:chat-view >> text:Trip plans");
+  await app.waitFor("id:top-bar >> text:Trip plans");
   expect(app.shows("text:main chat words")).toBe(false);
 
   await app.type("id:composer", "thread only words");
@@ -94,7 +94,7 @@ test("a Chat thread is renamed and, after a confirmation, deleted from its menu"
   await app.clear("id:rename-chat-thread-title");
   await app.type("id:rename-chat-thread-title", "New name");
   await app.press("id:rename-chat-thread-save");
-  await app.waitFor("id:chat-view >> text:New name");
+  await app.waitFor("id:top-bar >> text:New name");
   expect(threadsOf(f)[0]!.title).toBe("New name");
 
   // Cancel keeps it.
@@ -203,7 +203,7 @@ test("a thread deleted elsewhere keeps the unsent draft in the main Chat and say
   await app.type("id:composer", "main words");
   await app.waitFor("id:chat-thread:ct-1");
   await app.press("id:chat-thread:ct-1");
-  await app.waitFor("id:chat-view >> text:Side");
+  await app.waitFor("id:top-bar >> text:Side");
   await app.waitUntil(() => app.value("id:composer") === "");
   await app.type("id:composer", "not sent yet");
   // Another device deletes it.

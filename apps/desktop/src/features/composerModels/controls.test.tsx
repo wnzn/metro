@@ -182,10 +182,10 @@ test("names that fail or arrive late never block choosing; they rename groups in
       owned: true, execution: "server", runs_on: "your_connection", chat_models: [{ id: "r1", reasoning_efforts: ["low", "high"] }] }] } };
   };
   const app = await open("./test/Harness.tsx", { modules: launched(), network: f.network as any });
-  // The unpinned trigger says Default model and its default thinking, naming no routed model.
+  // The unpinned trigger reads just Default model (its label still says the default thinking), naming no routed model.
   await app.waitFor(DEFAULT_LABEL);
   await app.waitFor("text:Default model");
-  await app.waitFor("text:· Provider default");
+  expect(app.shows("id:composer-model-thinking")).toBe(false);
   await app.press("id:composer-model");
   await app.waitFor("id:composer-model-options");
   await app.press("id:composer-model-options");

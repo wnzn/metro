@@ -14,7 +14,7 @@ import { messageMarkdown } from "./messageMarkdown";
 import { httpsLink } from "./pageMarkdown";
 import { Modal } from "./chrome";
 import { Action, ActionBar, Column, Label } from "./primitives";
-import { cx, focusRingClass, toneSurfaceClass, toneTextClass } from "./tokens";
+import { cx, focusRingClass, toneSurfaceClass, toneTextClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -82,10 +82,11 @@ export function MentionToken(props: Testable & {
   label: string; tone: "self" | "person" | "agent" | "unavailable";
   onPress?: () => void; ref?: (node: ViewRef) => void;
 }) {
-  const colors = () => props.tone === "self" ? "bg-tone-warning text-tone-warning-foreground font-semibold"
-    : props.tone === "person" ? "bg-accent text-accent-foreground"
-    : props.tone === "agent" ? "bg-tone-agent text-tone-agent-foreground" : "bg-muted text-muted-foreground";
-  const shape = "max-w-[175px] rounded-full px-(--space-1)";
+  // You in the accent; other people neutral; agents teal. One weight (500) for all.
+  const colors = () => props.tone === "self" ? "bg-mention-self text-mention-self-foreground font-medium"
+    : props.tone === "person" ? "bg-mention-person text-mention-person-foreground font-medium"
+    : props.tone === "agent" ? "bg-mention-agent text-mention-agent-foreground font-medium" : "bg-muted text-muted-foreground";
+  const shape = "max-w-[175px] rounded-(--radius-sm) px-(--space-1)";
   return <View class="flex-row items-center align-middle">
     <If when={props.onPress} else={
       <View class={cx(shape, colors())}
@@ -162,7 +163,8 @@ export function Avatar(
 /**
  * One transcript entry: a narrow gutter (a picture, or a continuation's
  * time) and the content beside it. `highlight` marks a message addressed to
- * the signed-in user with an accent rail and a faint tint. `toolbar` floats
+ * the signed-in user ("mentions you") with a 2-point blue rail and a faint
+ * tint of the mention colour. `toolbar` floats
  * at the top right on hover or keyboard focus (always on touch screens; see
  * MessageToolbar). The row tints while the pointer is over it.
  */
@@ -190,9 +192,10 @@ export function MessageFrame(
   return (
     <View
       class={cx(
-        "group/msg relative flex-row gap-(--space-3) rounded-(--radius-sm) px-(--space-2) hover:bg-muted/50 focus-within:bg-muted/50",
+        "group/msg relative flex-row gap-(--space-3) rounded-(--radius-md) px-(--space-2)",
         props.continued ? "py-px" : "pt-(--space-2) pb-px",
-        props.highlight && "bg-tone-warning/45 hover:bg-tone-warning/70",
+        props.highlight ? "bg-mention-self/40 hover:bg-mention-self/60 focus-within:bg-mention-self/60" : "hover:bg-muted/50 focus-within:bg-muted/50",
+        transitionClass,
         hasShortcuts() && focusRingClass,
       )}
       testID={props.testID}
@@ -203,7 +206,7 @@ export function MessageFrame(
       onBlur={() => focused.set(false)}
     >
       <If when={props.highlight}>
-        <View class="absolute left-0 top-[3px] bottom-[3px] w-[3px] rounded-full bg-tone-warning-foreground" accessibilityElementsHidden />
+        <View class="absolute left-0 top-[3px] bottom-[3px] w-[2px] rounded-full bg-primary" accessibilityElementsHidden />
       </If>
       {/* The picture's top on the author line's; the time of a follow-up on its first line. */}
       <View class="w-[52px] shrink-0 self-start items-center">{props.gutter}</View>
@@ -278,12 +281,12 @@ export function Timestamp(props: Testable & { text: string; full: string; compac
   );
 }
 
-/** A line across the transcript with the day's date in the middle. */
+/** A quiet line across the transcript with the day's date in the middle (24 high). */
 export function DaySeparator(props: Testable & { label: string }) {
   return (
-    <View class="flex-row items-center gap-(--space-3) px-(--space-2) pt-(--space-3) pb-(--space-1)" testID={props.testID}>
+    <View class="flex-row items-center gap-(--space-3) min-h-[24px] px-(--space-2) mt-(--space-3) mb-(--space-1)" testID={props.testID}>
       <View class="flex-1 h-px bg-border" />
-      <Text class="text-(length:--text-xs) font-medium text-muted-foreground" role="header">
+      <Text class="text-(length:--text-xs) text-muted-foreground" role="header">
         {props.label}
       </Text>
       <View class="flex-1 h-px bg-border" />
