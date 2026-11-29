@@ -68,9 +68,12 @@ release files and images named in these docs are 0.6.5's.
   - The web view stays on https pages: it stops any other navigation (a
     link, a redirect) as soon as it's reported and goes back. That happens
     after the navigation starts, so its first request may already have gone
-    out. A page's downloads are never saved to your Downloads folder: the
-    file is staged in Metro's data folder and deleted as soon as it
-    finishes. Don't open private or credential-bearing links there.
+    out. A page's downloads aren't meant to reach your Downloads folder:
+    NSH stages the file in Metro's data folder (its documented behaviour,
+    not yet checked natively on each platform). The file is still
+    downloaded in full, then deleted when it finishes, fails or is
+    cancelled; anything left over is removed the next time Metro starts.
+    Don't open private or credential-bearing links there.
   - If you had the Chat's Agent runs panel open in 0.6, the inspector opens
     once on Runs in the Chat; otherwise it starts minimized.
   - Icons come from a searchable pick list: a Page's icon (with edit

@@ -10,7 +10,7 @@ import { launched } from "../../../test/launched";
 import { parseCapabilities, parseContext, parsePersonalUsage } from "../../api/inspector";
 import { formatTokens, groupDigits } from "./format";
 import { DEFAULT_CONFIG, readConfig } from "./state";
-import { linksIn, stagedDownload, webItems, webViewMayShow } from "./web";
+import { linksIn, stagedDownload, sweepStagedDownloads, webItems, webViewMayShow } from "./web";
 import { reasonLabel } from "../../api/runnerReasons";
 
 type F = ReturnType<typeof world>;
@@ -143,6 +143,35 @@ test("the web view stays on https pages, and only a download's own staged file i
   expect(stagedDownload("/d", "../x", "/d/downloads/../x/r.pdf")).toBe(null);
   expect(stagedDownload("/d", "abc", "/home/me/Downloads/r.pdf")).toBe(null);
   expect(stagedDownload(null, "abc", "/d/downloads/abc/r.pdf")).toBe(null);
+});
+
+test("at start, leftover staged downloads are removed: only regular files in id folders, never links", async () => {
+  const DIR = 0o040000, FILE = 0o100644, LINK = 0o120777;
+  const tree: Record<string, number> = {
+    "/d/downloads": DIR,
+    "/d/downloads/abc": DIR, "/d/downloads/abc/report.pdf": FILE,
+    "/d/downloads/x_1": DIR, "/d/downloads/x_1/a.zip": FILE, "/d/downloads/x_1/link": LINK,
+    "/d/downloads/not an id": DIR, "/d/downloads/not an id/keep.txt": FILE,
+    "/d/downloads/lnk": LINK,
+  };
+  const removed: string[] = [];
+  const fs = {
+    readdir: async (path: string) => {
+      if (tree[path] !== DIR) throw new Error("ENOTDIR");
+      return Object.keys(tree).filter(p => p.startsWith(`${path}/`) && !p.slice(path.length + 1).includes("/")).map(p => p.slice(path.length + 1));
+    },
+    lstat: async (path: string) => { if (!(path in tree)) throw new Error("ENOENT"); return { mode: tree[path]! }; },
+    unlink: async (path: string) => { if (tree[path] !== FILE) throw new Error("EPERM"); delete tree[path]; removed.push(path); },
+    rmdir: async (path: string) => {
+      if (Object.keys(tree).some(p => p.startsWith(`${path}/`))) throw new Error("ENOTEMPTY");
+      delete tree[path]; removed.push(path);
+    },
+  };
+  expect(await sweepStagedDownloads("/d/", fs)).toBe(2);
+  expect(removed).toEqual(["/d/downloads/abc/report.pdf", "/d/downloads/abc", "/d/downloads/x_1/a.zip"]);
+  expect("/d/downloads/x_1/link" in tree && "/d/downloads/not an id/keep.txt" in tree && "/d/downloads/lnk" in tree).toBe(true);
+  expect(await sweepStagedDownloads(null, fs)).toBe(0);
+  expect(await sweepStagedDownloads("/missing", fs)).toBe(0);
 });
 
 test("web items: searches with their results, pages agents read and https links in messages, newest first", () => {
