@@ -14,7 +14,7 @@
 >
 > <!-- These changes are included in the published
 > [Metro 0.7.0 release](https://github.com/wnzn/metro/releases/tag/v0.7.0).
-> See [Acceptance](acceptance.md#ANCHOR) for the release files and image
+> See Acceptance (link the release record's anchor) for the release files and image
 > digests, and [New in Metro 0.6.5](released-0.6.5.md) for earlier features. -->
 
 ## Agents and prompts

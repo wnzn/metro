@@ -189,7 +189,7 @@ job's result. The server replaces any other reason a runner sends with
 that Space (everything starts on); members can read the list. Agents see only
 enabled ones: MCP calls name their server (`server`, omitted when only one is
 enabled), and enabled skills appear as a short list with `skill_read`. A
-runner older than 0.7.0 reports nothing and keeps its single-server MCP tools.
+runner from 0.6.5 or earlier reports nothing and keeps its single-server MCP tools.
 `skill.read` is in the default tool list, and a one-time startup migration
 adds it to every saved agent list that has `workspace.read`.
 
