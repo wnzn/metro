@@ -49,7 +49,7 @@ async function expectScheme(app: App, palette: Palette) {
 test("dark is the default, even when the system is light", async () => {
   const app = await openFixture({}, "light");
   await expectScheme(app, dark);
-  expect(bg(app, "id:appearance:dark")).toBe(rgba(dark.card)); // the checked option: a card thumb, not a blue fill
+  expect(bg(app, "id:appearance:dark")).toBe(rgba(dark["segment-selected"])); // the checked option: a raised thumb, not a blue fill
   expect(app.shows("text:Dark")).toBe(true);
   expect(app.storage()[APPEARANCE_KEY]).toBeUndefined(); // nothing written until the user chooses
 });
@@ -68,9 +68,9 @@ test("choosing Light repaints every surface and is saved", async () => {
   await expectScheme(app, light);
   expect(app.storage()[APPEARANCE_KEY]).toBe("light");
   await app.waitFor("text:Appearance saved on this computer.");
-  // Still the card thumb in foreground ink (readable) with the pointer left on it.
+  // Still the raised thumb in foreground ink (readable) with the pointer left on it.
   await app.hover("id:appearance:light");
-  expect(bg(app, "id:appearance:light")).toBe(rgba(light.card));
+  expect(bg(app, "id:appearance:light")).toBe(rgba(light["segment-selected"]));
   expect(fg(app, "id:appearance:light >> text:Light")).toBe(rgba(light.foreground));
   expect(fg(app, "id:appearance:dark >> text:Dark")).toBe(rgba(light["muted-foreground"]));
   await app.press("id:appearance:dark");
@@ -81,7 +81,7 @@ test("choosing Light repaints every surface and is saved", async () => {
 test("a saved Light preference survives a restart", async () => {
   const app = await openFixture({ [APPEARANCE_KEY]: "light" }, "dark");
   await expectScheme(app, light);
-  expect(app.viewStyle("id:appearance:light")?.backgroundColor).toBe(rgba(light.card));
+  expect(app.viewStyle("id:appearance:light")?.backgroundColor).toBe(rgba(light["segment-selected"]));
 });
 
 test("System follows the operating system live", async () => {
@@ -126,6 +126,7 @@ const TEXT_PAIRS: [string, string][] = [
   ["foreground", "card"],
   ["foreground", "muted"], // ghost Action label on its hover, the chosen segment's neighbours
   ["foreground", "secondary-hover"], // a hovered segment
+  ["foreground", "segment-selected"], // the chosen segment or inspector tab
   ["secondary-foreground", "secondary-hover"], // secondary Action and Chip on hover
   ["muted-foreground", "background"],
   ["muted-foreground", "card"],
@@ -202,6 +203,17 @@ test("every text pair the primitives draw meets WCAG AA, and every essential edg
     }
   }
   expect(failures).toEqual([]);
+});
+
+test("the chosen segment is the brightest step in dark and the lightest in light, above a hovered one", () => {
+  const lum = luminance;
+  // Dark: track < hover < thumb, with a visible step between hover and thumb.
+  expect(lum(dark.muted) < lum(dark["secondary-hover"])).toBe(true);
+  expect(contrast(dark["segment-selected"], dark["secondary-hover"]) >= 1.2).toBe(true);
+  expect(lum(dark["segment-selected"]) > lum(dark["secondary-hover"])).toBe(true);
+  // Light: a white thumb on the grey track; a hover is darker than the thumb.
+  expect(lum(light["segment-selected"]) > lum(light["secondary-hover"])).toBe(true);
+  expect(lum(light["segment-selected"]) > lum(light.muted)).toBe(true);
 });
 
 test("surfaces are distinct: cards on the page, the sidebar beside it, popovers above cards", () => {

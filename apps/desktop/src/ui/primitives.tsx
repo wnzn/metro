@@ -1339,7 +1339,7 @@ export function SegmentedControl<T extends string>(
         {(option) => (
           <Radio
             class={cx(
-              "group flex-row items-center justify-center rounded-(--radius-sm) checked:bg-card checked:shadow-sm",
+              "group flex-row items-center justify-center rounded-(--radius-sm) checked:bg-segment-selected checked:shadow-sm",
               props.compact ? "min-w-[52px] min-h-[22px] px-(--space-2)" : "min-w-[84px] min-h-[24px] px-(--space-3)",
               // Hover only on unchecked options: a hover background would
               // otherwise cover the checked one under the pointer.

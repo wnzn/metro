@@ -169,7 +169,7 @@ export function InspectorTabs<T extends string>(props: {
                 testID={tab().testID}
                 onPress={() => props.onChange(tab().value)}
                 class={cx("relative flex-row items-center min-h-[26px] rounded-(--radius-sm) px-(--space-2)",
-                  selected() ? "bg-card shadow-sm" : "hover:bg-card/60", transitionClass, focusRingClass)}
+                  selected() ? "bg-segment-selected shadow-sm" : "hover:bg-secondary-hover", transitionClass, focusRingClass)}
               >
                 <Text class={cx(textClass.sm, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")}>{tab().label}</Text>
                 <If when={tab().attention}>
