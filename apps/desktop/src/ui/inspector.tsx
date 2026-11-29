@@ -6,7 +6,7 @@
 
 import { Image, Scroll, signal, Text, token, View, WebView } from "nsh";
 import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Menu, MenuItem } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
 import externalIcon from "./icons/inspector/external.svg";
 import folderIcon from "./icons/inspector/folder.svg";
@@ -19,7 +19,8 @@ import fileIcon from "./icons/file.svg";
 import searchIcon from "./icons/search.svg";
 import closeIcon from "./icons/close.svg";
 import chevronRightIcon from "./icons/chevron-right.svg";
-import { cx, focusRingClass, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
+import moreIcon from "./icons/more.svg";
+import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -29,7 +30,7 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const GLYPHS = {
   back: backIcon, forward: forwardIcon, refresh: refreshIcon, external: externalIcon, globe: globeIcon,
   folder: folderIcon, file: fileIcon, search: searchIcon, settings: slidersIcon, minimize: minimizeIcon,
-  close: closeIcon, open: chevronRightIcon,
+  close: closeIcon, open: chevronRightIcon, more: moreIcon,
 } as const satisfies Record<string, ImageAsset>;
 export type InspectorGlyph = keyof typeof GLYPHS;
 
@@ -150,14 +151,66 @@ export function InspectorHeader(props: { children?: JSX.Element }) {
 
 export type InspectorTabItem<T extends string> = { value: T; label: string; testID?: string; attention?: boolean };
 
-/** The inspector's tabs: a segmented row (the chosen one a raised thumb) that wraps onto a second line when the panel is narrow, so no tab is hidden. */
+/** The ⋯ trigger's width (and the gap before it) that a row needing it keeps free. */
+const MORE_WIDTH = 30;
+const TAB_GAP = 2;
+const ROW_PADDING = 4;
+
+/**
+ * Which tabs fit in `width` points: the first ones in order, and the
+ * selected one always (it takes the place of the last that fit, never moving
+ * ahead of tabs before it); the rest go to the ⋯ menu, in order. While a
+ * tab's width or the row's isn't known yet, every tab is shown.
+ */
+export function fitTabs<T extends string>(
+  values: readonly T[], widths: Readonly<Partial<Record<T, number>>>, width: number | null, selected: T | null,
+): { shown: T[]; hidden: T[] } {
+  const all = { shown: [...values], hidden: [] as T[] };
+  if (width === null || values.some(v => widths[v] === undefined)) return all;
+  const w = (v: T) => widths[v]!;
+  const total = values.reduce((n, v) => n + w(v), 0) + TAB_GAP * Math.max(0, values.length - 1) + ROW_PADDING;
+  if (total <= width) return all;
+  const budget = width - ROW_PADDING - MORE_WIDTH - TAB_GAP;
+  const keep: T[] = [];
+  let used = 0;
+  for (const v of values) {
+    const next = used + (keep.length ? TAB_GAP : 0) + w(v);
+    if (next > budget) break;
+    keep.push(v);
+    used = next;
+  }
+  if (selected !== null && values.includes(selected) && !keep.includes(selected)) {
+    const cost = (list: T[]) => list.reduce((n, v) => n + w(v), 0) + TAB_GAP * Math.max(0, list.length - 1);
+    while (keep.length && cost([...keep, selected]) > budget) keep.pop();
+    keep.push(selected);
+  }
+  if (!keep.length && values.length) keep.push(values[0]);
+  const shown = values.filter(v => keep.includes(v));
+  return { shown, hidden: values.filter(v => !keep.includes(v)) };
+}
+
+/**
+ * The inspector's tabs: a segmented row (the chosen one a raised thumb).
+ * When the panel is too narrow for all of them, the ones that fit stay in
+ * the row, in the checklist's order, the chosen one always among them, and a
+ * ⋯ "More tabs" menu at the row's end holds the rest (keyboard as NSH's
+ * Menu). Each tab is measured once, at its own width, while every tab shows.
+ */
 export function InspectorTabs<T extends string>(props: {
   tabs: readonly InspectorTabItem<T>[]; value: T | null; onChange: (value: T) => void; accessibilityLabel: string; testID?: string;
 }) {
+  const rowWidth = signal<number | null>(null);
+  const widths = signal<Partial<Record<T, number>>>({});
+  const measure = (v: T, w: number) => {
+    if (w > 0 && widths()[v] !== w) widths.set({ ...widths(), [v]: w });
+  };
+  const fit = () => fitTabs(props.tabs.map(t => t.value), widths(), rowWidth(), props.value);
+  const shown = () => { const keep = fit().shown; return props.tabs.filter(t => keep.includes(t.value)); };
+  const hidden = () => { const rest = fit().hidden; return props.tabs.filter(t => rest.includes(t.value)); };
   return (
-    <View class="flex-1 min-w-0 flex-row">
-      <View class="flex-row flex-wrap items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px] max-w-full" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
-        <Each of={props.tabs} key={t => t.value}>
+    <View class="flex-1 min-w-0 flex-row overflow-hidden" onLayout={e => rowWidth.set(e.bounds.size.width)}>
+      <View class="flex-row items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px]" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
+        <Each of={shown()} key={t => t.value}>
           {tab => {
             const selected = () => props.value === tab().value;
             return (
@@ -168,10 +221,11 @@ export function InspectorTabs<T extends string>(props: {
                 accessibilityLabel={tab().attention ? `${tab().label}, needs attention` : tab().label}
                 testID={tab().testID}
                 onPress={() => props.onChange(tab().value)}
-                class={cx("relative flex-row items-center min-h-[26px] rounded-(--radius-sm) px-(--space-2)",
+                onLayout={e => measure(tab().value, e.bounds.size.width)}
+                class={cx("relative shrink-0 flex-row items-center min-h-[26px] rounded-(--radius-sm) px-(--space-2)",
                   selected() ? "bg-segment-selected shadow-sm" : "hover:bg-secondary-hover", transitionClass, focusRingClass)}
               >
-                <Text class={cx(textClass.sm, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")}>{tab().label}</Text>
+                <Text class={cx(textClass.sm, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{tab().label}</Text>
                 <If when={tab().attention}>
                   <View class="absolute right-[2px] top-[4px] size-[6px] rounded-full bg-primary" accessibilityElementsHidden />
                 </If>
@@ -179,6 +233,44 @@ export function InspectorTabs<T extends string>(props: {
             );
           }}
         </Each>
+        <If when={hidden().length > 0}>
+          <Menu
+            placement="bottom"
+            align="end"
+            offset={4}
+            popupClass={cx(popoverClass, "min-w-[160px]")}
+            popupStartingClass={popoverMotion.starting}
+            popupEndingClass={popoverMotion.ending}
+            trigger={
+              <Button
+                class={cx("relative shrink-0 items-center justify-center min-h-[26px] w-[28px] rounded-(--radius-sm) hover:bg-secondary-hover aria-expanded:bg-secondary-hover", transitionClass, focusRingClass)}
+                accessibilityLabel={hidden().some(t => t.attention) ? "More tabs, one needs attention" : "More tabs"}
+                tooltip={<Text class={tooltipClass}>More tabs</Text>}
+                testID={props.testID ? `${props.testID}-more` : undefined}
+              >
+                <Glyph name="more" />
+                <If when={hidden().some(t => t.attention)}>
+                  <View class="absolute right-[2px] top-[4px] size-[6px] rounded-full bg-primary" accessibilityElementsHidden />
+                </If>
+              </Button>
+            }
+          >
+            <Each of={hidden()} key={t => t.value}>
+              {tab => (
+                <MenuItem class={popoverItemClass} onSelect={() => props.onChange(tab().value)}
+                  testID={props.testID ? `${props.testID}-more:${tab().value}` : undefined}
+                  accessibilityLabel={tab().attention ? `${tab().label}, needs attention` : tab().label}>
+                  <View class="flex-row items-center gap-(--space-2)">
+                    <Text class={cx(textClass.sm, "flex-1", popoverLabelClass)}>{tab().label}</Text>
+                    <If when={tab().attention}>
+                      <View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden />
+                    </If>
+                  </View>
+                </MenuItem>
+              )}
+            </Each>
+          </Menu>
+        </If>
       </View>
     </View>
   );
