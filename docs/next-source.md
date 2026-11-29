@@ -89,6 +89,23 @@ release files and images named in these docs are 0.6.5's.
     [Files](spaces.md#files-in-the-source-not-released),
     [Usage](spaces.md#usage-in-the-source-not-released) and
     [Context](spaces.md#context-in-the-source-not-released).
+- **Desktop redesign.** One look across the desktop and web app, in dark
+  and light. What moved or changed:
+  - Rare actions sit in a ⋯ menu on their row: a runner's **Rotate
+    token…** and **Delete runner…** (Settings → Runners), a member's
+    **Remove…** (Space settings → Members, now a table) and an agent's
+    **Delete…** (Space settings → Agents). Each still confirms first.
+  - Pages: **Recently deleted** is a choice beside **Pages** at the top of
+    the list, and shows the deleted pages in place of the live ones.
+  - Usage in the inspector is one table.
+  - The room header's runner status says **Runner online** or **Runner
+    offline**, as the inspector's strip does.
+  - The plain-HTTP question's **Connect anyway** is drawn as the risky
+    choice, beside Cancel.
+  - The web app follows the browser's light or dark preference until you
+    choose one. Under 720 points wide its navigation is a drawer, and from
+    720 to 1023 an icon rail. Settings → About links the web app's
+    third-party notices, which the server serves at `/licenses/NOTICES.txt`.
 
 ## New and changed APIs
 
