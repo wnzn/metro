@@ -7,12 +7,14 @@
 //! - [`client`]: outbound JSON HTTP to the server (bounded, no redirects).
 //! - [`confine`]: workspace-confined file access via `openat2(RESOLVE_BENEATH)`.
 //! - [`exec`]: subprocess execution on the host or inside an opt-in docker sandbox.
-//! - [`mcp`]: minimal stdio MCP client (initialize, tools/list, tools/call).
+//! - [`mcp`]: stdio MCP sessions (initialize, tools/list, tools/call).
+//! - [`caps`]: named MCP servers and skills, and their report to the server.
 //! - [`tools`]: tool trait, registry and the built-in adapters.
 //! - [`spaces`]: per-Space roots under the base for reusable credentials.
 //! - [`runner`]: the claim/execute/report loop with backoff.
 //! - [`update`]: version reporting and the opt-in self-update.
 
+pub mod caps;
 pub mod client;
 pub mod config;
 pub mod confine;

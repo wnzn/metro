@@ -92,6 +92,9 @@ impl Registry {
         r.register(Box::new(ShellTool { ctx: ctx.clone() }));
         r.register(Box::new(CheckTool { ctx: ctx.clone() }));
         r.register(Box::new(McpListTool { ctx: ctx.clone() }));
+        r.register(Box::new(SkillReadTool {
+            cfg: ctx.cfg.clone(),
+        }));
         r.register(Box::new(McpCallTool { ctx }));
         r
     }
@@ -196,7 +199,16 @@ struct NoArgs {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct McpListArgs {
+    #[serde(default)]
+    server: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct McpCallArgs {
+    #[serde(default)]
+    server: Option<String>,
     name: String,
     #[serde(default)]
     arguments: Option<Value>,
@@ -412,15 +424,23 @@ fn section(out: &mut String, name: &str, data: &[u8], total: u64) {
     }
 }
 
-fn mcp_session(ctx: &ExecCtx, tool: &str) -> Result<McpSession, ToolResult> {
+/// A session with the job's server (`server`, or the runner's only or
+/// `default` one), with the server's name for its status.
+fn mcp_session(
+    ctx: &ExecCtx,
+    tool: &str,
+    server: Option<&str>,
+) -> Result<(McpSession, String), ToolResult> {
     let cfg = &ctx.cfg;
-    let Some(argv) = &cfg.mcp_argv else {
-        return Err(ToolResult::err(
-            "MCP is not configured on this runner (METRO_MCP_ARGV unset)",
-        ));
-    };
+    let s = cfg.caps.pick(server).map_err(ToolResult::err)?;
     let dir = ctx.workdir(tool)?;
-    McpSession::connect(argv, dir, &cfg.sandbox, cfg.mcp_timeout).map_err(ToolResult::err)
+    match McpSession::connect(&s.argv, &s.env, dir, &cfg.sandbox, cfg.caps.timeout(s)) {
+        Ok(session) => Ok((session, s.name.clone())),
+        Err(e) => {
+            cfg.caps.failed(&s.name, &e);
+            Err(ToolResult::err(e))
+        }
+    }
 }
 
 pub struct McpListTool {
@@ -432,18 +452,31 @@ impl Tool for McpListTool {
         "workspace.mcp_list"
     }
     fn call(&self, args: &Map<String, Value>) -> ToolResult {
-        if let Err(e) = parse_args::<NoArgs>(args) {
-            return e;
-        }
-        let mut s = match mcp_session(&self.ctx, "workspace.mcp_list") {
-            Ok(s) => s,
+        let a: McpListArgs = match parse_args(args) {
+            Ok(a) => a,
             Err(e) => return e,
         };
+        let (mut s, server) =
+            match mcp_session(&self.ctx, "workspace.mcp_list", a.server.as_deref()) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
         let r = s.list_tools();
         s.close();
+        let caps = &self.ctx.cfg.caps;
         match r {
-            Ok(tools) => ToolResult::ok(serde_json::to_string_pretty(&tools).unwrap_or_default()),
-            Err(e) => ToolResult::err(e),
+            Ok(tools) => {
+                caps.listed(
+                    &server,
+                    metro_runner_ext::mcp::tool_names(&tools),
+                    tools.len(),
+                );
+                ToolResult::ok(serde_json::to_string_pretty(&tools).unwrap_or_default())
+            }
+            Err(e) => {
+                caps.failed(&server, &e);
+                ToolResult::err(e)
+            }
         }
     }
 }
@@ -468,18 +501,100 @@ impl Tool for McpCallTool {
         if !arguments.is_object() {
             return ToolResult::err("invalid arguments: `arguments` must be an object");
         }
-        let mut s = match mcp_session(&self.ctx, "workspace.mcp") {
+        let (mut s, server) = match mcp_session(&self.ctx, "workspace.mcp", a.server.as_deref()) {
             Ok(s) => s,
             Err(e) => return e,
         };
         let r = s.call_tool(&a.name, arguments);
         s.close();
+        let caps = &self.ctx.cfg.caps;
         match r {
             Ok(v) => {
+                caps.worked(&server);
                 let (ok, text) = render_call_result(&v);
                 ToolResult { ok, output: text }
             }
-            Err(e) => ToolResult::err(e),
+            Err(e) => {
+                caps.failed(&server, &e);
+                ToolResult::err(e)
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillArgs {
+    name: String,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+/// `skill.read`: a skill's SKILL.md, another file in its folder, or the
+/// listing of a folder in it. Read-only; nothing in a skill is executed.
+/// No symlink is followed anywhere in the path, and `..` is refused.
+pub struct SkillReadTool {
+    pub cfg: Arc<Config>,
+}
+
+impl Tool for SkillReadTool {
+    fn name(&self) -> &'static str {
+        "skill.read"
+    }
+    fn call(&self, args: &Map<String, Value>) -> ToolResult {
+        use metro_runner_ext::skills::{MAX_READ_BYTES, SKILL_FILE, valid_skill_name};
+        let a: SkillArgs = match parse_args(args) {
+            Ok(a) => a,
+            Err(e) => return e,
+        };
+        let Some(dir) = &self.cfg.caps.skills_dir else {
+            return ToolResult::err("skill.read: this runner has no skills folder configured");
+        };
+        if !valid_skill_name(&a.name) {
+            return ToolResult::err("invalid arguments: `name` is not a skill name");
+        }
+        let path = a
+            .path
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| SKILL_FILE.into());
+        if path.starts_with('/') || path.split(['/', '\\']).any(|c| c == "..") {
+            return ToolResult::err("invalid arguments: `path` must stay inside the skill folder");
+        }
+        let fail = |e: crate::confine::ConfineError| {
+            ToolResult::err(format!("skill.read {}/{path}: {e}", a.name))
+        };
+        let root = match Workspace::open(dir) {
+            Ok(r) => r,
+            Err(e) => return fail(e),
+        };
+        if let Err(e) = root.verify_root_path() {
+            return fail(e);
+        }
+        let skill = match root.open_dir_strict(&a.name) {
+            Ok(s) => s,
+            Err(e) => return fail(e),
+        };
+        match skill.is_dir_strict(&path) {
+            Ok(true) => {
+                return match skill.open_dir_strict(&path).and_then(|d| d.list(".")) {
+                    Ok(l) => ToolResult::ok(serde_json::to_string_pretty(&l).unwrap_or_default()),
+                    Err(e) => fail(e),
+                };
+            }
+            Ok(false) => {}
+            Err(e) => return fail(e),
+        }
+        match skill.read_strict(&path) {
+            Ok(c) if c.text.len() > MAX_READ_BYTES || c.truncated => {
+                let text = crate::util::truncate_utf8(c.text, MAX_READ_BYTES);
+                ToolResult::ok(format!(
+                    "{text}\n[metro-runner: file truncated, {} bytes total, first {} shown]",
+                    c.size,
+                    text.len()
+                ))
+            }
+            Ok(c) => ToolResult::ok(c.text),
+            Err(e) => fail(e),
         }
     }
 }

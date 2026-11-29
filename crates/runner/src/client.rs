@@ -241,6 +241,30 @@ impl ServerClient {
     }
 }
 
+impl ServerClient {
+    /// POST /v1/runner/capabilities with the report ([`crate::caps`]).
+    pub fn post_capabilities(&self, body: &str) -> crate::caps::Sent {
+        use crate::caps::Sent;
+        let mut resp = match self.post("/v1/runner/capabilities", body.to_owned()) {
+            Ok(r) => r,
+            Err(e) => return Sent::Failed(e.message),
+        };
+        let status = resp.status().as_u16();
+        match status {
+            200..=299 => {
+                let _ = resp
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_ERROR_BODY)
+                    .read_to_vec();
+                Sent::Accepted
+            }
+            404 | 405 => Sent::Unsupported,
+            _ => Sent::Failed(status_error("capabilities", status, &mut resp).message),
+        }
+    }
+}
+
 /// Loopback and Tailscale servers are always reached directly.
 fn bypasses_proxy(base: &str) -> bool {
     metro_url_policy::classify_host(crate::config::url_host(base)).plain_http_ok()

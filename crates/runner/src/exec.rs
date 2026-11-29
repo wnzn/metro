@@ -103,6 +103,20 @@ pub fn prepare(
     sandbox: &Sandbox,
     interactive: bool,
 ) -> Result<Prepared, ExecError> {
+    prepare_with_env(argv, &BTreeMap::new(), workspace, sandbox, interactive)
+}
+
+/// [`prepare`] plus literal variables from the runner config (an MCP
+/// server's `env`). On the host they are added to the cleared environment.
+/// With docker their values go only into the docker CLI's own environment
+/// and the container gets `--env NAME`, so no value is on any command line.
+pub fn prepare_with_env(
+    argv: &[String],
+    extra: &BTreeMap<String, String>,
+    workspace: &Path,
+    sandbox: &Sandbox,
+    interactive: bool,
+) -> Result<Prepared, ExecError> {
     let Some((exe, args)) = argv.split_first() else {
         return Err(ExecError::Spawn("empty argv".into()));
     };
@@ -112,7 +126,8 @@ pub fn prepare(
             c.args(args)
                 .current_dir(workspace)
                 .env_clear()
-                .envs(filtered_env(HOST_ENV_ALLOWLIST));
+                .envs(filtered_env(HOST_ENV_ALLOWLIST))
+                .envs(extra);
             Ok(Prepared {
                 command: c,
                 container: None,
@@ -124,7 +139,18 @@ pub fn prepare(
             c.env_clear().envs(filtered_env(DOCKER_CLI_ENV_ALLOWLIST));
             // The docker CLI's cwd is irrelevant to the container; use "/".
             c.current_dir("/");
-            c.args(docker_run_args(d, &name, workspace, exe, args, interactive));
+            let mut a = docker_run_args(d, &name, workspace, exe, args, interactive);
+            if !extra.is_empty() {
+                // Before `--entrypoint exe image args…`.
+                let at = a
+                    .iter()
+                    .position(|x| x == "--entrypoint")
+                    .expect("docker args have an entrypoint");
+                let names = extra.keys().flat_map(|k| ["--env".to_owned(), k.clone()]);
+                a.splice(at..at, names);
+                c.envs(extra);
+            }
+            c.args(a);
             Ok(Prepared {
                 command: c,
                 container: Some(ContainerRef {
@@ -870,5 +896,54 @@ mod tests {
             run_bounded(p, Duration::from_secs(5)),
             Err(ExecError::Spawn(_))
         ));
+    }
+
+    #[test]
+    fn configured_env_reaches_the_server_but_never_a_command_line() {
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let extra: BTreeMap<String, String> =
+            [("MCP_MODE".to_string(), "sekrit".to_string())].into();
+        let p = prepare_with_env(
+            &["/bin/sh".into(), "-c".into(), "echo \"$MCP_MODE\"".into()],
+            &extra,
+            ws.path(),
+            &Sandbox::None,
+            false,
+        )
+        .unwrap();
+        let c = run_bounded(p, Duration::from_secs(10)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&c.stdout), "sekrit\n");
+        let d = DockerSandbox {
+            docker_bin: "docker".into(),
+            image: "img@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                .into(),
+            memory: "512m".into(),
+            cpus: "1".into(),
+            pids: 64,
+            user: "65534:65534".into(),
+            tmpfs_size: "64m".into(),
+        };
+        let p = prepare_with_env(
+            &["srv".into()],
+            &extra,
+            ws.path(),
+            &Sandbox::Docker(d),
+            true,
+        )
+        .unwrap();
+        let args: Vec<String> = p
+            .command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let j = args.join(" ");
+        assert!(j.contains("--env MCP_MODE --entrypoint srv"), "{j}");
+        assert!(!j.contains("sekrit"), "{j}");
+        assert!(
+            p.command
+                .get_envs()
+                .any(|(k, v)| k == "MCP_MODE" && v.is_some_and(|v| v == "sekrit"))
+        );
     }
 }

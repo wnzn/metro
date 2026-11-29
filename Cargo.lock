@@ -1786,12 +1786,23 @@ version = "0.6.5"
 dependencies = [
  "libc",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "serde",
  "serde_json",
  "socket2",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "metro-runner-ext"
+version = "0.6.5"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
