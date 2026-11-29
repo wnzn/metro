@@ -416,6 +416,143 @@ async fn chosen_device_model_and_effort_reach_each_tool_turn_and_child() {
 }
 
 #[tokio::test]
+async fn lane_data_device_chat_records_provider_token_details_and_absent_usage() {
+    let s = Server::start().await;
+    let (_, connection) = s
+        .post(
+            ALICE,
+            "/v1/providers",
+            json!({
+                "name":"ChatGPT", "provider_id":"device-openai-oauth", "model":"gpt-5.5"
+            }),
+        )
+        .await;
+    let id = connection["id"].as_str().unwrap();
+    let device = s.device_token(ALICE, id).await;
+    let poll = json!({"approved_models":["gpt-5.5"]});
+    assert_eq!(
+        s.post(&device, "/v1/device/claim", poll.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let path = "/v1/usage?scope=chat";
+    let (status, thread) = s.post(ALICE, "/v1/chat/threads", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED, "{thread}");
+    let tid = thread["id"].as_str().unwrap();
+    let mut turns = Vec::new();
+    for (reported, thread) in [(true, ""), (false, ""), (true, tid)] {
+        let query = if thread.is_empty() {
+            String::new()
+        } else {
+            format!("?thread={thread}")
+        };
+        let (status, event) = s
+            .post(
+                ALICE,
+                &format!("/v1/chat/messages{query}"),
+                json!({
+                    "text":"hello", "provider_connection_id":id, "model_id":"gpt-5.5"
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{event}");
+        let turn = event["turn_id"].as_str().unwrap();
+        turns.push(turn.to_owned());
+        let job = s.claim_with_job(&device, &poll).await;
+        assert_eq!(job["operation"], "complete");
+        let mut reply = json!({
+            "id":"fixture","object":"chat.completion","created":0,"model":"gpt-5.5",
+            "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"hello"}}]
+        });
+        if reported {
+            reply["usage"] = json!({
+                "prompt_tokens": 11, "completion_tokens": 9, "total_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens":4},
+                "completion_tokens_details": {"reasoning_tokens":5}
+            });
+        }
+        assert_eq!(
+            s.result(
+                &device,
+                job["id"].as_str().unwrap(),
+                json!({"ok":true,"response":reply})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        for i in 0..100 {
+            let (_, events) = s
+                .send(
+                    reqwest::Method::GET,
+                    ALICE,
+                    &format!("/v1/chat/events{query}"),
+                    None,
+                )
+                .await;
+            if events["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["activity"]["phase"] == "completed" && e["activity"]["id"] == turn)
+            {
+                break;
+            }
+            assert!(i < 99, "{events}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let (status, usage) = s.send(reqwest::Method::GET, ALICE, path, None).await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(
+        usage["conversation"]["runs"],
+        json!([
+            {"run_id": turns[1], "usage": {"model_calls":1, "input_tokens":null, "output_tokens":null,
+                "total_tokens":null, "cached_input_tokens":null, "cache_creation_input_tokens":null, "reasoning_tokens":null}},
+            {"run_id": turns[0], "usage": {"model_calls":1, "input_tokens":11, "output_tokens":9,
+                "total_tokens":20, "cached_input_tokens":4, "cache_creation_input_tokens":null, "reasoning_tokens":5}}
+        ])
+    );
+    let (_, other) = s.send(reqwest::Method::GET, BOB, path, None).await;
+    assert_eq!(other["conversation"]["total"]["model_calls"], 0);
+
+    let thread_usage = format!("/v1/usage?scope=chat_thread&thread_id={tid}");
+    let (status, usage) = s
+        .send(reqwest::Method::GET, ALICE, &thread_usage, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["conversation"]["runs"][0]["run_id"], turns[2]);
+    assert_eq!(usage["conversation"]["total"]["model_calls"], 1);
+    assert_eq!(usage["month"]["model_calls"], 3);
+    assert_eq!(
+        s.send(reqwest::Method::GET, BOB, &thread_usage, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.send(
+            reqwest::Method::DELETE,
+            ALICE,
+            &format!("/v1/chat/threads/{tid}"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        s.send(reqwest::Method::GET, ALICE, &thread_usage, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.send(reqwest::Method::GET, ALICE, path, None).await.1["month"]["model_calls"],
+        2
+    );
+}
+
+#[tokio::test]
 async fn owner_only_device_tokens() {
     let s = Server::start().await;
     let id = s.connection(ALICE, "device-openai-oauth").await;

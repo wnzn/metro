@@ -1136,21 +1136,7 @@ pub fn destination_in(
     user: &str,
 ) -> rusqlite::Result<Result<Destination, ActionError>> {
     use super::spec::action as kinds;
-    let room_in = |sid: &str, rid: &str| -> rusqlite::Result<Option<Room>> {
-        conn.query_row(
-            "SELECT id, name, parent_room_id, anchor_event_id FROM space_rooms WHERE space_id = ?1 AND id = ?2",
-            params![sid, rid],
-            |r| {
-                Ok(Room {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    parent_room_id: r.get(2)?,
-                    anchor_event_id: r.get(3)?,
-                })
-            },
-        )
-        .optional()
-    };
+    let room_in = |sid: &str, rid: &str| Db::room_in(conn, sid, rid);
     let Some(sid) = page_space else {
         let page_only = a.kind == kinds::RUN_AGENT && a.target.chat && a.target.space_id.is_none();
         return Ok(if page_only {
@@ -1764,19 +1750,12 @@ pub fn room_for(db: &Db, viewer: &str, space: &str, room: &str) -> anyhow::Resul
     let conn = db.lock();
     Ok(conn
         .query_row(
-            "SELECT r.id, r.name, r.parent_room_id, r.anchor_event_id FROM space_rooms r
+            "SELECT r.id, r.name, r.parent_room_id, r.anchor_event_id, r.icon FROM space_rooms r
              WHERE r.space_id = ?1 AND r.id = ?2
                AND EXISTS (SELECT 1 FROM space_members m
                            WHERE m.space_id = r.space_id AND m.user_id = ?3)",
             params![space, room, viewer],
-            |r| {
-                Ok(Room {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    parent_room_id: r.get(2)?,
-                    anchor_event_id: r.get(3)?,
-                })
-            },
+            crate::db::row_room,
         )
         .optional()?)
 }

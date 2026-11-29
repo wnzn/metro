@@ -104,6 +104,9 @@ pub struct RunInfo {
     pub agent_id: Option<String>,
     /// The stored event the run answers, when known: what a retry answers.
     pub trigger_event_id: Option<i64>,
+    /// Provider counters, hydrated only for an authorized API viewer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<crate::usage::Totals>,
     /// When the run was registered, RFC 3339 UTC.
     #[serde(serialize_with = "rfc3339_ms")]
     pub started_at: i64,
@@ -331,6 +334,7 @@ impl RunRegistry {
             kind: RunKind::Room,
             agent_id: origin.agent_id,
             trigger_event_id: origin.trigger_event_id,
+            usage: None,
             started_at: crate::db::now_ms(),
         };
         let (tx, rx) = watch::channel(false);

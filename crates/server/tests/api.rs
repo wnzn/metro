@@ -1065,6 +1065,272 @@ async fn only_agent_mentions_wake_the_agent() {
 // ---- Agent, runner tools and threads ----
 
 #[tokio::test]
+async fn lane_data_usage_counts_each_model_call_and_follows_live_membership() {
+    let model = MockModel::start(|req| {
+        if has_tool_reply(req) {
+            Reply::Text("done".into())
+        } else {
+            Reply::Tool("workspace_list", json!({"path": "."}))
+        }
+    })
+    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("usage.sqlite3");
+    let s = Server::start(config(Some(model.config.clone())), Db::open(&path).unwrap()).await;
+    let sid = s.space(ALICE, "usage team").await;
+    s.add(ALICE, &sid, "bob").await;
+    s.add(ALICE, &sid, "carol").await;
+    let runner = s.runner_token(ALICE, &sid).await;
+    s.say(
+        BOB,
+        &sid,
+        "lobby",
+        json!({"text": "list files", "invoke_agent": true}),
+    )
+    .await;
+    let job = s.claim(&runner).await;
+    assert_eq!(s.result(&runner, &job, "[]").await.0, StatusCode::OK);
+    s.wait_for(ALICE, &sid, "lobby", |e| {
+        e["activity"]["phase"] == "completed"
+    })
+    .await;
+
+    let totals = json!({
+        "model_calls": 2, "input_tokens": 2, "output_tokens": 2, "total_tokens": 4,
+        "cached_input_tokens": null, "cache_creation_input_tokens": null, "reasoning_tokens": null
+    });
+    let scoped =
+        format!("/v1/usage?scope=room&space_id={sid}&room_id=lobby&time_zone=Asia%2FManila");
+    let run = &s.runs(BOB).await[0];
+    let run_path = format!("/v1/runs/{}", run["id"].as_str().unwrap());
+    assert_eq!(run["usage"], totals);
+    assert_eq!(s.get(ALICE, &run_path).await.1["usage"], totals);
+    assert!(s.get(CAROL, &run_path).await.1.get("usage").is_none());
+    let (status, personal) = s.get(BOB, &scoped).await;
+    assert_eq!(status, StatusCode::OK, "{personal}");
+    assert_eq!(personal["time_zone"], "Asia/Manila");
+    assert_eq!(personal["today"], totals);
+    assert_eq!(personal["month"], totals);
+    assert_eq!(personal["conversation"]["total"], totals);
+    assert_eq!(
+        personal["conversation"]["runs"],
+        json!([{"run_id": run["id"], "usage": totals}])
+    );
+    assert_eq!(
+        s.get(ALICE, &scoped).await.1["conversation"]["total"]["model_calls"],
+        0
+    );
+    assert_eq!(
+        s.get(ALICE, "/v1/usage?time_zone=invalid").await.0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let space_usage = format!("/v1/spaces/{sid}/usage");
+    assert_eq!(s.get(BOB, &space_usage).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        s.get(ALICE, &space_usage).await.1,
+        json!({
+            "total": totals, "members": [{"user_id":"bob", "usage": totals}]
+        })
+    );
+    assert_eq!(
+        s.post(BOB, &format!("/v1/spaces/{sid}/leave"), json!({}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(s.get(BOB, &scoped).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.get(BOB, &space_usage).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.get(BOB, &run_path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.get(BOB, "/v1/usage").await.1["today"]["model_calls"], 0);
+    assert_eq!(s.get(ALICE, &space_usage).await.1["total"], totals);
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let count = || {
+        conn.query_row("SELECT COUNT(*) FROM run_usage", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count(), 2);
+    assert_eq!(
+        s.delete(
+            ALICE,
+            &format!("/v1/spaces/{sid}"),
+            json!({"confirm_name": "usage team"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(count(), 0);
+}
+
+#[tokio::test]
+async fn lane_data_workspace_browser_is_a_private_read_only_runner_job() {
+    let s = Server::plain().await;
+    let sid = s.space(ALICE, "files").await;
+    s.add(ALICE, &sid, "bob").await;
+    let files = format!("/v1/spaces/{sid}/files");
+    let read = format!("{files}/content?path=dir%2Fnote.txt");
+    assert_eq!(s.get(CAROL, &files).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(s.get(BOB, &files).await.0, StatusCode::CONFLICT);
+    let runner = s.runner_token(ALICE, &sid).await;
+    assert_eq!(
+        s.get(BOB, &format!("{files}/content")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (list, ()) = tokio::join!(s.get(BOB, &files), async {
+        let job = s.claim(&runner).await;
+        assert_eq!(job["tool"], "workspace.list");
+        assert_eq!(job["arguments"], json!({"path":"."}));
+        assert_eq!(
+            s.result(
+                &runner,
+                &job,
+                r#"{"path":".","entries":[{"name":"dir","type":"dir"}],"truncated":false}"#
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    });
+    assert_eq!(
+        list,
+        (
+            StatusCode::OK,
+            json!({"path":".","entries":[{"name":"dir","type":"dir"}],"truncated":false})
+        )
+    );
+    let (preview, ()) = tokio::join!(s.get(BOB, &read), async {
+        let job = s.claim(&runner).await;
+        assert_eq!(job["tool"], "workspace.read");
+        assert_eq!(job["arguments"], json!({"path":"dir/note.txt"}));
+        assert_eq!(s.result(&runner, &job, "hello").await.0, StatusCode::OK);
+    });
+    assert_eq!(
+        preview,
+        (
+            StatusCode::OK,
+            json!({"path":"dir/note.txt","text":"hello","truncated":false})
+        )
+    );
+    let long = format!("{}🚀", "a".repeat(256 * 1024 - 1));
+    let (truncated, ()) = tokio::join!(s.get(BOB, &read), async {
+        let job = s.claim(&runner).await;
+        assert_eq!(s.result(&runner, &job, &long).await.0, StatusCode::OK);
+    });
+    assert_eq!(truncated.0, StatusCode::OK);
+    assert_eq!(truncated.1["truncated"], true);
+    assert_eq!(truncated.1["text"].as_str().unwrap().len(), 256 * 1024 - 1);
+    let (unavailable, ()) = tokio::join!(s.get(BOB, &read), async {
+        let job = s.claim(&runner).await;
+        assert_eq!(
+            s.post(
+                &runner,
+                &format!("/v1/runner/jobs/{}/result", job["id"].as_str().unwrap()),
+                json!({"ok":false,"output":"host path leaked by runner error"})
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    });
+    assert_eq!(unavailable.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unavailable.1["code"], "workspace_path_unavailable");
+    assert!(!unavailable.1.to_string().contains("host path"));
+    let (denied, ()) = tokio::join!(s.get(BOB, &read), async {
+        let job = s.claim(&runner).await;
+        assert_eq!(
+            s.post(BOB, &format!("/v1/spaces/{sid}/leave"), json!({}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            s.result(&runner, &job, "private result").await.0,
+            StatusCode::OK
+        );
+    });
+    assert_eq!(denied.0, StatusCode::NOT_FOUND);
+    assert!(!denied.1.to_string().contains("private result"));
+    assert!(s.events(ALICE, &sid, "lobby").await.is_empty());
+    assert!(s.runs(ALICE).await.is_empty());
+}
+
+#[tokio::test]
+async fn lane_data_icons_round_trip_and_only_owners_can_change_space_and_thread_icons() {
+    let s = Server::plain().await;
+    let sid = s.space(ALICE, "icons").await;
+    s.add(ALICE, &sid, "bob").await;
+    let base = format!("/v1/spaces/{sid}");
+    let rooms = format!("{base}/rooms");
+    let (_, anchor) = s.say(BOB, &sid, "lobby", json!({"text":"anchor"})).await;
+    let eid = anchor
+        .get("id")
+        .or_else(|| anchor.get("event").and_then(|e| e.get("id")))
+        .unwrap();
+    let (status, thread) = s
+        .post(
+            BOB,
+            &format!("{rooms}/lobby/events/{eid}/thread"),
+            json!({}),
+        )
+        .await;
+    assert!(status.is_success(), "{thread}");
+    let room = format!("{rooms}/{}", thread["id"].as_str().unwrap());
+
+    let patch = |user, path, body| s.send(reqwest::Method::PATCH, user, path, Some(body));
+    assert_eq!(
+        patch(BOB, &room, json!({"icon":"🚀"})).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        patch(CAROL, &room, json!({"icon":"🚀"})).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        patch(ALICE, &base, json!({"icon":"\u{202e}"})).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        patch(ALICE, &base, json!({"icon":"lucide:rocket"})).await.1["icon"],
+        "lucide:rocket"
+    );
+    assert_eq!(
+        patch(ALICE, &base, json!({"description":"keeps the icon"}))
+            .await
+            .1["icon"],
+        "lucide:rocket"
+    );
+    assert_eq!(
+        s.get(BOB, "/v1/spaces").await.1["spaces"][0]["icon"],
+        "lucide:rocket"
+    );
+    assert_eq!(
+        patch(ALICE, &room, json!({"icon":"🚀"})).await.1["icon"],
+        "🚀"
+    );
+    assert_eq!(s.get(BOB, &room).await.1["icon"], "🚀");
+    assert_eq!(s.get(BOB, &rooms).await.1["rooms"][1]["icon"], "🚀");
+    assert_eq!(
+        patch(ALICE, &room, json!({"icon":null}))
+            .await
+            .1
+            .as_object()
+            .unwrap()
+            .get("icon"),
+        Some(&Value::Null)
+    );
+    assert_eq!(
+        patch(ALICE, &base, json!({"icon":null}))
+            .await
+            .1
+            .as_object()
+            .unwrap()
+            .get("icon"),
+        Some(&Value::Null)
+    );
+}
+
+#[tokio::test]
 async fn ask_agent_runs_the_rig_tool_loop_through_the_space_runner() {
     let model = MockModel::start(|req| {
         if has_tool_reply(req) {

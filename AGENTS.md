@@ -48,6 +48,9 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   Space, and deletes it. Outsiders and unknown ids get 404, non-owners get
   403, and nobody can add themselves. Users are identified by their stable
   identity-provider id (`sub`, or the dev username), never by display name.
+- Space icons, including icons of rooms and threads, are set only by the
+  Space owner. Space, room and Page icons share the 16-printable-character
+  validation; explicit `null` clears an icon.
 - Deleting a Space is permanent, owner-only and needs the Space's exact name
   typed as confirmation. It removes everything of the Space in one
   transaction (see [docs/spaces.md](docs/spaces.md#spaces-and-members)),
@@ -130,6 +133,11 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   drops old work rather than transferring it. **Test runner** posts its
   listing as Runner activity in the open Space room, not privately in
   Settings, and never calls a model.
+- **Files** lets current Space members list directories and preview text on
+  their Space's assigned runner using the same jailed list/read jobs. It
+  rechecks access and assignment before returning bounded results. It
+  never uses a model, posts in a room, indexes content or falls back to
+  another runner or the server filesystem.
 - A registered runner never runs check or MCP commands as unsandboxed host
   processes, because they could read sibling Spaces' roots. Check and MCP
   need `METRO_SANDBOX=docker`, which mounts only the claiming Space's root
@@ -377,6 +385,12 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   change settings or apply Page drafts. Chat stop doesn't stop delegated
   runs; only their initiators can retry eligible failed or cancelled
   runs, with fresh routing. The runs registry is memory-only.
+- **Usage** records per-call token counters for agent completions, not
+  prompts or credentials. Unreported counters are null. Personal totals
+  include only the caller's runs in destinations they can still read.
+  A Space's owner can see its historical totals and breakdown by member;
+  per-run Space usage is visible only to the owner and the initiator while
+  they remain a member. Deleting a Space or Chat thread removes its usage.
 - **Use-case routing** is a separate opt-in, and it decides only which of a
   person's usable chat connections answers. It can run on any run that
   starts for that person: a named agent, `@agent`, Ask agent, or one

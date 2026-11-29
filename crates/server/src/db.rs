@@ -60,6 +60,7 @@ pub struct SpaceView {
     pub name: String,
     /// The owner's short description; empty when none was set.
     pub description: String,
+    pub icon: Option<String>,
     pub role: Role,
     pub runner_paired: bool,
 }
@@ -74,6 +75,7 @@ pub struct Member {
 pub struct Room {
     pub id: String,
     pub name: String,
+    pub icon: Option<String>,
     /// The parent room of a thread; absent for top-level rooms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_room_id: Option<String>,
@@ -686,6 +688,8 @@ impl Db {
         add_activity_columns(&conn)?;
         crate::chat_threads::init(&conn)?;
         add_space_description(&conn)?;
+        crate::icons::init(&conn)?;
+        crate::usage::init(&conn)?;
         add_room_anchor(&conn)?;
         reactions::init(&conn)?;
         crate::runners::init(&conn)?;
@@ -833,6 +837,7 @@ impl Db {
             id,
             name: name.to_owned(),
             description: String::new(),
+            icon: None,
             role: Role::Owner,
             runner_paired: false,
         })
@@ -849,7 +854,7 @@ impl Db {
             "SELECT s.id, s.name, m.role,
                     (s.runner_token_hash IS NOT NULL
                      OR EXISTS (SELECT 1 FROM space_runners a WHERE a.space_id = s.id))
-             , s.description
+             , s.description, s.icon
              FROM space_members m JOIN spaces s ON s.id = m.space_id
              WHERE m.user_id = ?1 ORDER BY s.created_at, s.rowid",
         )?;
@@ -873,7 +878,7 @@ impl Db {
             "SELECT s.id, s.name, m.role,
                     (s.runner_token_hash IS NOT NULL
                      OR EXISTS (SELECT 1 FROM space_runners a WHERE a.space_id = s.id))
-                 , s.description
+                 , s.description, s.icon
                  FROM space_members m JOIN spaces s ON s.id = m.space_id
                  WHERE m.space_id = ?1 AND m.user_id = ?2",
             params![space_id, user_id],
@@ -1208,6 +1213,7 @@ impl Db {
         Ok(Room {
             id,
             name: name.to_owned(),
+            icon: None,
             parent_room_id: parent.map(str::to_owned),
             anchor_event_id: None,
         })
@@ -1891,7 +1897,7 @@ fn insert_room(tx: &Transaction<'_>, space_id: &str, id: &str, name: &str) -> ru
 }
 
 /// The columns [`row_room`] reads, in order.
-pub(crate) const ROOM_COLUMNS: &str = "id, name, parent_room_id, anchor_event_id";
+pub(crate) const ROOM_COLUMNS: &str = "id, name, parent_room_id, anchor_event_id, icon";
 
 pub(crate) fn row_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
     Ok(Room {
@@ -1899,6 +1905,7 @@ pub(crate) fn row_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
         name: r.get(1)?,
         parent_room_id: r.get(2)?,
         anchor_event_id: r.get(3)?,
+        icon: r.get(4)?,
     })
 }
 
@@ -1907,6 +1914,7 @@ fn row_space(r: &rusqlite::Row<'_>) -> rusqlite::Result<SpaceView> {
         id: r.get(0)?,
         name: r.get(1)?,
         description: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        icon: r.get(5)?,
         role: Role::parse(&r.get::<_, String>(2)?)?,
         runner_paired: r.get(3)?,
     })
@@ -2039,7 +2047,7 @@ fn add_runner_queue_floor(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn read_runner_queue_version(
+pub(crate) fn read_runner_queue_version(
     conn: &Connection,
     sid: &str,
 ) -> rusqlite::Result<Option<crate::jobs::RunnerVersion>> {
