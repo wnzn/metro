@@ -163,6 +163,9 @@ skills folder, in a JSON file:
   in the Space's folder. Before each MCP job the app also asks the server
   which Spaces its runner is attached to, and runs nothing unless the answer
   is exactly that one Space. Skills work on every runner.
+  ([Screenshot](screenshots/runner-mcp-skills.png): **Settings → Runners →
+  This computer's runner → MCP servers and skills**, taken against the
+  desktop's test fixtures, not a live runner.)
 
 **Skills** use the Agent Skills layout: `<skills_dir>/<name>/SKILL.md`,
 starting with YAML front matter that has `name` (equal to the folder name:
@@ -192,6 +195,9 @@ enabled), and enabled skills appear as a short list with `skill_read`. A
 runner from 0.6.5 or earlier reports nothing and keeps its single-server MCP tools.
 `skill.read` is in the default tool list, and a one-time startup migration
 adds it to every saved agent list that has `workspace.read`.
+The switches are in the inspector's **Tools** tab
+([screenshot](screenshots/inspector-tools.png), a dedicated runner with one
+MCP server that hasn't started yet and two skills).
 
 ## Shell commands
 

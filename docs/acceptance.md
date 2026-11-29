@@ -3,6 +3,36 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: screenshots of the 0.7.0 source (2026-11-30, finish lane, local)
+
+`lane/070-finish` at `0d283e1` (in the source, not released; version
+0.7.0 in the manifests, not published). The desktop shots were taken
+natively on NSH 0.6.1's Linux (GTK 4) host under Xvfb in the
+`metro-desktop-shots:trixie-media-xdo` image, against debug `metro-server`
+and `metro-runner` 0.7.0 on loopback, in dark and light. The Space's
+dedicated runner had a config file with one MCP server (the runner tests'
+`fake_mcp.py`) and two skills. Agent replies came from `scripted_model.py`;
+no real vendor was called. The web shots ran the packaged web build
+(`nsh package App.tsx --target web`) behind the same server in headless
+Chromium (`mcr.microsoft.com/playwright:v1.58.2-noble`) at 1440, 768 and
+390 points, plus `/admin` signed in. The capture scripts were lane copies
+of `apps/desktop/dev/screenshots/capture.sh` and the web smoke test with
+new scenarios; they aren't in git.
+
+| Files in `docs/screenshots/` | Source |
+| --- | --- |
+| `agent-activity-expanded`, `room-runner`, `chat-runs`, `thread`, `space-members`, `settings-runners`, `settings-space-runner`, `settings-appearance` (replaced) | live desktop |
+| `inspector-context`, `inspector-strip`, `inspector-tools`, `inspector-files`, `inspector-usage`, `inspector-runs`, `inspector-more-tabs`, `icon-picker` (new) | live desktop |
+| `web-app`, `web-app-phone`, `admin-prompts` (new) | live web app and `/admin` |
+| `runner-mcp-skills` (new) | desktop against the test fake server and fake launcher bridge (`InstalledRunner.test.tsx` fixtures), natively; the built-in runner needs the launcher, which the capture doesn't run |
+
+Each run's own check found none of its tokens in the output or the staged
+app, and every shot was reviewed by eye (no token on screen, sign-in shots
+not used). They were written with ImageMagick at PNG compression level 9,
+lossless. Library, routing, search, providers, scheduled tasks, connection,
+profile, onboarding, `agent-thinking` and `local-workspace-relaunch` shots
+were not retaken and still show 0.6.5's look.
+
 ## Source only: faster CI and release (2026-11-29, CI lane, local)
 
 `lane/070-ci` at `cadbcd9` (in the source, not released;

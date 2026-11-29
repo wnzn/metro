@@ -97,7 +97,8 @@ release files and images named in these docs are 0.6.5's.
     **Delete…** (Space settings → Agents). Each still confirms first.
   - Pages: **Recently deleted** is a choice beside **Pages** at the top of
     the list, and shows the deleted pages in place of the live ones.
-  - Usage in the inspector is one table.
+  - Usage in the inspector is one table. Inspector tabs that don't fit the
+    panel go under **⋯ More tabs**; the open tab stays in the row.
   - The room header's runner status says **Runner online** or **Runner
     offline**, as the inspector's strip does.
   - The plain-HTTP question's **Connect anyway** is drawn as the risky

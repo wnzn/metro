@@ -60,8 +60,9 @@ and [the desktop's own runner](install.md#the-desktops-own-runner).
 
 - **The inspector** floats over the Chat and Space conversations, minimized
   by default to a strip of facts, and replaces the Chat's Agent runs panel.
-  Its tabs are Context, Tools, Web, Files, Usage and Runs, and a checklist
-  chooses tabs and facts on each device. See
+  Its tabs are Context, Tools, Web, Files, Usage and Runs (those that don't
+  fit are under **⋯ More tabs**), and a checklist chooses tabs and facts on
+  each device. See
   [the inspector](../apps/desktop/README.md#the-inspector-in-the-source-not-released).
 - **Files:** members browse the Space runner's workspace, read only
   ([Files](spaces.md#files-in-the-source-not-released)).

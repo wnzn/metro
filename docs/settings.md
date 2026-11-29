@@ -686,6 +686,8 @@ custom texts (`room`, `chat`, `page`; empty means the default),
 `prompt_defaults` Metro's texts. `PATCH {"prompts": {"room": "..."}}`
 sets one; `null` or empty text resets it.
 
+![/admin in the dark theme: the Agent prompts card with Space rooms and threads, Personal Chat and Page conversations, each using Metro's default, and the room default shown](screenshots/admin-prompts.png)
+
 ## Appearance
 
 **Settings → Appearance → Color scheme** offers **Dark** (the default),
