@@ -1690,6 +1690,10 @@ export type DataTableRow = {
   /** One value per column key; a missing value shows as "—". */
   values: Readonly<Record<string, string>>;
   testID?: string;
+  /** Row actions (a ⋯ menu), end-aligned after the last column; not part of the spoken row. */
+  actions?: JSX.Element;
+  /** Full-width content under the row (an inline confirmation). */
+  panel?: JSX.Element;
 };
 
 /**
@@ -1710,6 +1714,7 @@ export function DataTable(props: Testable & {
   return (
     <View class="flex-col" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <View class="flex-row items-end gap-(--space-3) min-h-[32px] px-(--space-3) pb-(--space-1)" accessibilityElementsHidden>
+        <View class="flex-1 min-w-0 flex-row items-end gap-(--space-3)">
         <Text class={cx("flex-[1.3] min-w-0", textClass.xs, "font-medium text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.rowHeader}</Text>
         <Each of={[...props.columns]} key={(c) => c.key}>
           {(c) => (
@@ -1718,21 +1723,28 @@ export function DataTable(props: Testable & {
             </View>
           )}
         </Each>
+        </View>
+        <If when={props.rows.some((r) => r.actions)}><View class="w-[32px] shrink-0" /></If>
       </View>
       <Each of={[...props.rows]} key={(r) => r.key}>
         {(r) => (
-          <View class="flex-row items-center gap-(--space-3) min-h-[36px] border-t border-border px-(--space-3) py-(--space-2)"
-            testID={r().testID} accessibilityLabel={spoken(r())} focusable={false}>
-            <Text class={cx("flex-[1.3] min-w-0", textClass.sm, "text-foreground")} style={{ numberOfLines: 2 }} accessibilityElementsHidden>{r().label}</Text>
-            <Each of={[...props.columns]} key={(c) => c.key}>
-              {(c) => (
-                <View class={cell(c())} accessibilityElementsHidden>
-                  <Text class={cx(textClass.sm, "text-foreground", c().numeric && "tabular-nums text-right")} style={{ numberOfLines: 1 }}>
-                    {r().values[c().key] ?? "—"}
-                  </Text>
-                </View>
-              )}
-            </Each>
+          <View class="flex-col border-t border-border" testID={r().testID}>
+            <View class="flex-row items-center gap-(--space-3) min-h-[36px] px-(--space-3) py-(--space-2)">
+              <View class="flex-1 min-w-0 flex-row items-center gap-(--space-3)" accessibilityLabel={spoken(r())} focusable={false}>
+                <Text class={cx("flex-[1.3] min-w-0", textClass.sm, "text-foreground")} style={{ numberOfLines: 2 }} accessibilityElementsHidden>{r().label}</Text>
+                <Each of={[...props.columns]} key={(c) => c.key}>
+                  {(c) => (
+                    <View class={cell(c())} accessibilityElementsHidden>
+                      <Text class={cx(textClass.sm, "text-foreground", c().numeric && "tabular-nums text-right")} style={{ numberOfLines: 1 }}>
+                        {r().values[c().key] ?? "—"}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+              <If when={r().actions}><View class="shrink-0 flex-row items-center">{r().actions}</View></If>
+            </View>
+            <If when={r().panel}><View class="flex-col px-(--space-3) pb-(--space-3)">{r().panel}</View></If>
           </View>
         )}
       </Each>

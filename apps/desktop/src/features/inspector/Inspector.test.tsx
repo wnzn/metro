@@ -462,11 +462,10 @@ test("Usage: this conversation, today and this month; the owner also sees the Sp
   const app = await signIn(f);
   await inAcme(app);
   await openTab(app, "usage");
-  await app.waitFor("id:usage-conversation:total >> text:4,200");
+  // One table: the counters as rows, the periods as columns (each row is read as one line).
+  await app.waitFor("id:usage-table >> label:/^Tokens, This conversation 4,200, Today 12,345, This month 98,765/");
   expect(app.shows("id:usage-run:r-here >> text:Audit the build")).toBe(true);
-  expect(app.shows("id:usage-today:total >> text:12,345")).toBe(true);
-  expect(app.shows("id:usage-month:total >> text:98,765")).toBe(true);
-  await app.waitFor("id:usage-space:total >> text:50,000");
+  await app.waitFor("id:usage-table >> label:/^Tokens, .*This Space 50,000$/");
   expect(app.shows("id:usage-member:bob >> text:not reported")).toBe(true);
   expect(log.filter(r => r.path === "/v1/usage").at(-1)!.search).toBe("?time_zone=UTC&scope=room&space_id=acme&room_id=lobby");
 });
@@ -477,8 +476,9 @@ test("Usage: a member never asks for the Space's totals", async () => {
   const app = await signIn(f, { user: "bob" });
   await inAcme(app);
   await openTab(app, "usage");
-  await app.waitFor("id:usage-today");
-  expect(app.shows("id:usage-space")).toBe(false);
+  await app.waitFor("id:usage-table");
+  expect(app.shows("id:usage-table >> label:/This Space/")).toBe(false);
+  expect(app.shows("id:usage-members")).toBe(false);
   expect(log.some(r => r.path === "/v1/spaces/acme/usage")).toBe(false);
 });
 

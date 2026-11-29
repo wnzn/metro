@@ -1,33 +1,63 @@
 // The Usage tab: tokens your agent runs used in this conversation, today and
 // this month (in this device's time zone), and for a Space's owner the
-// Space's total and each member's. Only counters a provider reported are
-// shown as numbers; the rest say "not reported". Prompts and outputs are
+// Space's total and each member's, as one table (periods as columns). Only
+// counters a provider reported are shown as numbers; the rest show "—" (a
+// member's or a run's total says "not reported"). Prompts and outputs are
 // never part of usage.
 
 import type { PersonalUsage, SpaceUsage, UsageTotals } from "../../api/inspector";
 import { me, runs } from "../../store";
-import { Action, Column, Label } from "../../ui";
+import { Action, Column, DataTable, Label } from "../../ui";
 import { InspectorBody, InspectorNote, InspectorSection, MetricRow } from "../../ui/inspector";
 import { runTitle } from "../activity/runs";
 import { profileName } from "../profile/profileState";
-import { counter, formatTokens } from "./format";
+import { formatTokens, groupDigits } from "./format";
 import type { InspectorTarget, Loaded } from "./state";
 
 export const tokensText = (t: UsageTotals) => t.totalTokens === null ? (t.modelCalls ? "not reported" : "0") : formatTokens(t.totalTokens);
 
-function Totals(props: { totals: UsageTotals; testID: string; title: string }) {
-  const t = () => props.totals;
+type Field = "totalTokens" | "inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningTokens";
+
+/** One cell: a period without model calls is 0; a counter the provider didn't report is "—". */
+const cell = (t: UsageTotals | undefined, field: Field | "modelCalls"): string | undefined => {
+  if (!t) return undefined;
+  if (field === "modelCalls") return String(t.modelCalls);
+  if (t.modelCalls === 0) return "0";
+  const v = t[field];
+  return v === null ? "—" : groupDigits(v);
+};
+
+/**
+ * Every period in one table: rows are the counters (Tokens, Input, Output,
+ * then Cached input and Reasoning where any period has them, and Model
+ * calls), columns the periods (this conversation, today, this month and,
+ * for the Space's owner, the whole Space).
+ */
+function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
+  const periods = () => [
+    ...(props.usage.conversation ? [{ key: "conversation", label: "This conversation", totals: props.usage.conversation.total }] : []),
+    { key: "today", label: "Today", totals: props.usage.today },
+    { key: "month", label: "This month", totals: props.usage.month },
+    ...(props.space ? [{ key: "space", label: "This Space", totals: props.space }] : []),
+  ];
+  const any = (field: Field) => periods().some(p => p.totals.modelCalls > 0 && p.totals[field] !== null);
+  const rows = () => {
+    const out: { key: string; label: string; field: Field | "modelCalls" }[] = [
+      { key: "total", label: "Tokens", field: "totalTokens" },
+      { key: "input", label: "Input", field: "inputTokens" },
+      { key: "output", label: "Output", field: "outputTokens" },
+    ];
+    if (any("cachedInputTokens")) out.push({ key: "cached", label: "Cached input", field: "cachedInputTokens" });
+    if (any("reasoningTokens")) out.push({ key: "reasoning", label: "Reasoning", field: "reasoningTokens" });
+    out.push({ key: "calls", label: "Model calls", field: "modelCalls" });
+    return out.map(r => ({
+      key: r.key, label: r.label, testID: `usage-row:${r.key}`,
+      values: Object.fromEntries(periods().map(p => [p.key, cell(p.totals, r.field) ?? "—"])),
+    }));
+  };
   return (
-    <InspectorSection title={props.title} testID={props.testID}>
-      <MetricRow strong label="Tokens" value={t().modelCalls === 0 ? "0" : counter(t().totalTokens)} testID={`${props.testID}:total`} />
-      <If when={t().modelCalls > 0}>
-        <MetricRow label="Input" value={counter(t().inputTokens)} />
-        <MetricRow label="Output" value={counter(t().outputTokens)} />
-        <If when={t().cachedInputTokens !== null}><MetricRow label="Cached input" value={counter(t().cachedInputTokens)} /></If>
-        <If when={t().reasoningTokens !== null}><MetricRow label="Reasoning" value={counter(t().reasoningTokens)} /></If>
-      </If>
-      <MetricRow label="Model calls" value={String(t().modelCalls)} />
-    </InspectorSection>
+    <DataTable testID="usage-table" accessibilityLabel="Token usage" rowHeader=""
+      columns={periods().map(p => ({ key: p.key, label: p.label, numeric: true }))} rows={rows()} />
   );
 }
 
@@ -39,6 +69,8 @@ export function UsageTab(props: {
 }) {
   const data = () => props.usage?.data;
   const problem = () => props.usage?.state === "error" ? props.usage.problem : null;
+  const owner = () => props.target.kind === "room" && props.target.owner;
+  const space = () => owner() ? props.spaceUsage?.data : undefined;
   const runTask = (id: string) => runs().find(r => r.id === id);
   // Manual /compact records under `compact:<id>`: a summary, not a run.
   const runLabel = (id: string) => id.startsWith("compact:") ? "Compaction" : runTask(id) ? runTitle(runTask(id)!.task) : "Earlier run";
@@ -57,37 +89,34 @@ export function UsageTab(props: {
       }>
         {u => (
           <Column gap={4}>
-            <If when={u().conversation}>
-              {c => (
-                <Column gap={2}>
-                  <Totals title="This conversation (you)" testID="usage-conversation" totals={c().total} />
-                  <If when={c().runs.length > 0}>
-                    <Column gap={1} testID="usage-runs">
-                      <Label variant="caption" color="muted">Latest runs</Label>
-                      <Each of={c().runs.slice(0, 5)} key={r => r.runId}>
-                        {r => <MetricRow testID={`usage-run:${r().runId}`} label={runLabel(r().runId)}
-                          value={tokensText(r().usage)} />}
-                      </Each>
-                    </Column>
-                  </If>
-                </Column>
+            <InspectorSection title="Tokens" testID="usage-totals">
+              <UsageTable usage={u()} space={space()?.total} />
+              <Label variant="caption" color="muted" testID="usage-zone">
+                {`You in this conversation, today and this month${space() ? "; everyone in this Space" : ""}. Days start at midnight, ${u().timeZone}.`}
+              </Label>
+            </InspectorSection>
+            <If when={u().conversation?.runs.length ? u().conversation!.runs : null}>
+              {runsHere => (
+                <InspectorSection title="Latest runs here" testID="usage-runs">
+                  <Each of={runsHere().slice(0, 5)} key={r => r.runId}>
+                    {r => <MetricRow testID={`usage-run:${r().runId}`} label={runLabel(r().runId)} value={tokensText(r().usage)} />}
+                  </Each>
+                </InspectorSection>
               )}
             </If>
-            <Totals title="You today" testID="usage-today" totals={u().today} />
-            <Totals title="You this month" testID="usage-month" totals={u().month} />
-            <Label variant="caption" color="muted" testID="usage-zone">{`Days start at midnight, ${u().timeZone}.`}</Label>
           </Column>
         )}
       </If>
-      <If when={props.target.kind === "room" && props.target.owner}>
-        <SpaceTotals value={props.spaceUsage} />
+      <If when={owner()}>
+        <SpaceMembers value={props.spaceUsage} />
       </If>
-      <Label variant="caption" color="muted">Counts what providers reported for agent runs and summaries. "Not reported" means a provider didn't send that number.</Label>
+      <Label variant="caption" color="muted">Counts what providers reported for agent runs and summaries; — means a provider didn't send that number.</Label>
     </InspectorBody>
   );
 }
 
-function SpaceTotals(props: { value: Loaded<SpaceUsage> | null }) {
+/** The owner's view of who used what in the Space (the Space's total is the table's last column). */
+function SpaceMembers(props: { value: Loaded<SpaceUsage> | null }) {
   const data = () => props.value?.data;
   const name = (id: string) => id === me() ? "You" : profileName(id) ?? id;
   return (
@@ -97,18 +126,15 @@ function SpaceTotals(props: { value: Loaded<SpaceUsage> | null }) {
       </If>
     }>
       {s => (
-        <Column gap={2}>
-          <Totals title="This Space (everyone)" testID="usage-space" totals={s().total} />
-          <If when={s().members.length > 0}>
-            <InspectorSection title="By member" testID="usage-members">
-              <Each of={s().members} key={m => m.userId}>
-                {m => <MetricRow testID={`usage-member:${m().userId}`} label={name(m().userId)} value={tokensText(m().usage)}
-                  hint={`${m().usage.modelCalls} model ${m().usage.modelCalls === 1 ? "call" : "calls"}`} />}
-              </Each>
-            </InspectorSection>
-          </If>
-          <Label variant="caption" color="muted">Only you, the owner, see the Space's totals.</Label>
-        </Column>
+        <If when={s().members.length > 0}>
+          <InspectorSection title="By member" testID="usage-members">
+            <Each of={s().members} key={m => m.userId}>
+              {m => <MetricRow testID={`usage-member:${m().userId}`} label={name(m().userId)} value={tokensText(m().usage)}
+                hint={`${m().usage.modelCalls} model ${m().usage.modelCalls === 1 ? "call" : "calls"}`} />}
+            </Each>
+            <Label variant="caption" color="muted">Only you, the owner, see the Space's totals.</Label>
+          </InspectorSection>
+        </If>
       )}
     </If>
   );

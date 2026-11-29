@@ -64,6 +64,7 @@ import brandOllama from "./icons/brand-ollama.svg";
 import brandOpencode from "./icons/brand-opencode.svg";
 import brandXai from "./icons/brand-xai.svg";
 import brandSystemone from "./icons/brand-systemone.svg";
+import { colorBrandLogo } from "./brandColor";
 import {
   controlEdgeClass,
   controlHeightClass,
@@ -902,9 +903,11 @@ export function BrandMark(props: { mark: Mark; size?: "sm" | "md" }) {
           testID={`mark-logo:${key()}`}
         >
           <Image
-            src={BRAND_LOGOS[key()]}
+            src={colorBrandLogo(key()) ?? BRAND_LOGOS[key()]}
             fadeDuration={0}
-            style={{ width: md() ? 18 : 14, height: md() ? 18 : 14, tintColor: token("foreground") }}
+            style={colorBrandLogo(key())
+              ? { width: md() ? 18 : 14, height: md() ? 18 : 14 }
+              : { width: md() ? 18 : 14, height: md() ? 18 : 14, tintColor: token("foreground") }}
             accessibilityElementsHidden
           />
         </View>
