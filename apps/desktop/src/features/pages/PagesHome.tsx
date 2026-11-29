@@ -63,15 +63,19 @@ export function PagesHome(props: { route: Home }) {
         <SegmentedControl accessibilityLabel="Pages view" value={deleted() ? "deleted" : "pages"}
           options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently deleted", testID: "pages-deleted" }]}
           onChange={(view) => deleted.set(view === "deleted")} />
-        <Action compact testID="pages-reload" label="Refresh pages" variant="ghost" onPress={() => {
-          void refreshPages(); void refreshPageDrafts(valid);
-        }} />
+        <If when={!deleted()}>
+          <Action compact testID="pages-reload" label="Refresh pages" variant="ghost" onPress={() => {
+            void refreshPages(); void refreshPageDrafts(valid);
+          }} />
+        </If>
       </Row>
     </Column>
-    <If when={props.route.afterDelete}>
+    <If when={props.route.afterDelete && !deleted()}>
       <Banner tone="success" variant="inline" message="Page deleted. You can restore it for 30 days."
         action={<Action compact label="Recently deleted" testID="page-deleted-recovery" onPress={() => deleted.set(true)} />} />
     </If>
+    <If when={deleted()}><DeletedPages route={props.route} /></If>
+    <If when={!deleted()}>
     <PagesError message={pagesError()} onRetry={() => void refreshPages()} />
     <If when={pagesLoading() && !pages().length}><Label color="muted">Loading pages…</Label></If>
     <If when={empty()}>
@@ -100,9 +104,9 @@ export function PagesHome(props: { route: Home }) {
       {space => <PageGroup title={`Members of ${space().name}`} entries={pages().filter(p => p.space_id === space().id)} />}
     </Each>
     <DraftGroup route={props.route} />
+    </If>
     <If when={creating()}>{mode => <NewPageSheet route={props.route} initialMode={mode()} close={() => creating.set(null)}
       templates={templates()} templatesError={templateError()} loadingTemplates={loadingTemplates()} loadTemplates={() => { requestedTemplates = true; void templatesLoad(); }} />}</If>
-    <If when={deleted()}><DeletedPages route={props.route} close={() => deleted.set(false)} /></If>
   </PageLayout>;
 }
 
@@ -271,7 +275,7 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
   }} />;
 }
 
-function DeletedPages(props: { route: Home; close: () => void }) {
+function DeletedPages(props: { route: Home }) {
   const entries = signal<{ page: PageMeta; access: () => boolean }[]>([]);
   const error = signal(""), loading = signal(true), busy = signal<{ pageId: string } | null>(null);
   const client = apiClient();
@@ -312,32 +316,28 @@ function DeletedPages(props: { route: Home; close: () => void }) {
     } finally { if (ownsRequest()) busy.set(null); }
   }
   untracked(() => void load());
-  return <Modal open title="Recently deleted" testID="pages-recently-deleted" onClose={props.close}>
-    <PageLayout inset={compactWidth() ? 4 : 6} gap={4} footer={
-      <ActionBar>
-        <Action label="Refresh list" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
-        <Action label="Done" onPress={props.close} />
-      </ActionBar>
-    }>
-      <PageHeader title="Recently deleted" subtitle="You can restore pages you manage for 30 days after deletion." />
-      <PagesError message={error()} onRetry={() => void load()} />
-      <If when={loading()}><Label color="muted">Loading deleted pages…</Label></If>
-      <If when={!loading() && !rows().length && !error()}><Label color="muted">No recently deleted pages.</Label></If>
-      <If when={rows().length}>
-        <Column gap={2}>
-          <Each of={rows()} key={entry => entry.page.id}>
-            {entry => <Row align="center" gap={2} justify="between" wrap>
-              <Column gap={1}>
-                <Label>{entry().page.title} · {scopeName(entry().page.space_id)}</Label>
-                <Label variant="meta">{restoreTime(entry().page.deleted_at)}</Label>
-              </Column>
-              <Action compact label="Restore page" accessibilityLabel={`Restore ${entry().page.title}`} testID={`undelete-page:${entry().page.id}`} disabled={!!busy()} busy={busy()?.pageId === entry().page.id} onPress={() => void restore(entry())} />
-            </Row>}
-          </Each>
-        </Column>
-      </If>
-    </PageLayout>
-  </Modal>;
+  return <Column gap={3} testID="pages-recently-deleted" accessibilityLabel="Recently deleted pages">
+    <Row gap={2} align="center" justify="between" wrap>
+      <Label color="muted">You can restore pages you manage for 30 days after deletion.</Label>
+      <Action compact variant="ghost" label="Refresh pages" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
+    </Row>
+    <PagesError message={error()} onRetry={() => void load()} />
+    <If when={loading()}><Label color="muted">Loading deleted pages…</Label></If>
+    <If when={!loading() && !rows().length && !error()}><Label color="muted">No recently deleted pages.</Label></If>
+    <If when={rows().length}>
+      <Column gap={2}>
+        <Each of={rows()} key={entry => entry.page.id}>
+          {entry => <Row align="center" gap={2} justify="between" wrap>
+            <Column gap={1}>
+              <Label>{entry().page.title} · {scopeName(entry().page.space_id)}</Label>
+              <Label variant="meta">{restoreTime(entry().page.deleted_at)}</Label>
+            </Column>
+            <Action compact label="Restore page" accessibilityLabel={`Restore ${entry().page.title}`} testID={`undelete-page:${entry().page.id}`} disabled={!!busy()} busy={busy()?.pageId === entry().page.id} onPress={() => void restore(entry())} />
+          </Row>}
+        </Each>
+      </Column>
+    </If>
+  </Column>;
 }
 
 function restoreTime(deletedAt: string | null) {

@@ -307,9 +307,17 @@ test("Recently deleted shows the empty state when only other scopes have rows", 
   const app = await start(f);
   await app.press("id:space:acme");
   await app.press("id:space-pages:acme");
+  await app.waitFor(`id:open-page:${TEAM}`);
   await app.press("id:pages-deleted");
   await app.waitFor("text:No recently deleted pages.");
   expect(app.shows(`id:undelete-page:${PERSONAL}`)).toBe(false);
+  // Inline under the segment: no dialog, and the live pages are hidden.
+  expect(app.shows("id:pages-recently-deleted")).toBe(true);
+  expect(app.shows("id:pages-home")).toBe(true);
+  expect(app.shows(`id:open-page:${TEAM}`)).toBe(false);
+  expect(app.shows("id:pages-reload")).toBe(false);
+  await app.press("id:deleted-pages-refresh");
+  await app.waitFor("text:No recently deleted pages.");
 });
 
 test("Schedule consent sends the exact displayed version and revision, never retries a stale click", async () => {
