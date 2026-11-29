@@ -16,6 +16,8 @@ import {
   apiClient,
   isAborted,
   mainPlace,
+  onSessionEnd,
+  onSpacePurged,
   replyPane,
   rooms,
   sessionGuard,
@@ -329,6 +331,15 @@ let webViewAsked = false;
  * frame that the page's CSP and most sites refuse, so pages open in a new
  * browser tab instead.
  */
+/**
+ * The runner presence the inspector last read for a Space (its strip's
+ * "Runner online" fact): `online` is null when the Space has no runner. The
+ * room header shows the same answer, so the two never disagree.
+ */
+export const runnerPresence = signal<{ spaceId: string; online: boolean | null } | null>(null);
+onSessionEnd(() => runnerPresence.set(null));
+onSpacePurged(sid => { if (runnerPresence()?.spaceId === sid) runnerPresence.set(null); });
+
 export const webViewAvailable = (): boolean | null => isWebApp() ? false : webViewSupported();
 
 export function askWebView() {

@@ -467,6 +467,22 @@ for (const [status, code, title] of [
   });
 }
 
+test("the room header's runner status says online or offline, as the strip does", async () => {
+  const f = world();
+  let online = false;
+  standard(f, {
+    "GET /v1/spaces/acme/capabilities": () => ok(caps({ runner: { kind: "registered", name: "Build box", built_in: false, online } })),
+  });
+  const app = await signIn(f);
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:presence >> text:Runner offline");
+  await app.waitFor("id:runner-state >> text:Runner offline");
+  online = true;
+  await app.press("id:inspector-strip");
+  await openTab(app, "tools");
+  await app.waitFor("id:runner-state >> text:Runner online");
+});
+
 test("Files: an offline runner isn't asked until the person chooses to try", async () => {
   const f = world();
   const log = standard(f, {
