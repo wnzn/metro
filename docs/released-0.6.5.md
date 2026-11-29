@@ -28,4 +28,4 @@ for earlier features.
   stay on GitHub's machines. The release build used both self-hosted
   runners. See [Which machines run CI](deploy.md#which-machines-run-ci).
 
-Later changes are [in the source, not released](next-source.md).
+The [0.7.0 changes](released-0.7.0.md) came in the next release.

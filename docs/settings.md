@@ -57,7 +57,7 @@ As seen in the 0.2.0 Linux candidate:
 The ways map to the provider ids below: the `device-*` kinds run on your
 device, and the others are [server-stored API profiles](#server-stored-api-profiles).
 The [screenshot](screenshots/settings-providers.png), retaken on
-2026-11-30 from the source (not released), shows **Settings → Model
+2026-11-30 from the 0.7.0 source, shows **Settings → Model
 connections** with **Add connection** and one Chat connection to a local
 test endpoint, the default.
 
@@ -671,7 +671,7 @@ token can sign in as that person. `GET /v1/me` returns `is_org_admin`.
 
 ## Agent prompts (org admins)
 
-*In the source, not released.* An org admin can replace Metro's behaviour
+Since 0.7.0, an org admin can replace Metro's behaviour
 text for each kind of run in the **Agent prompts** card at `/admin`: Space
 rooms and threads, personal Chat, and Page conversations. **Show default**
 shows Metro's own text; **Reset to default** removes the custom text. Each

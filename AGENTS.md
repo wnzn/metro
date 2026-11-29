@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
+[New in Metro 0.7.0](docs/released-0.7.0.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -114,7 +114,7 @@ The rules describe the current source. For the published changes, see
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
     `.read`, `.check`, `.mcp_list`, `.mcp`); a list missing any of the
     five, or unreadable, is left untouched.
-  - 0.7.0 (source), in this order: both web tools to every readable list,
+  - 0.7.0, in this order: both web tools to every readable list,
     then `skill.read` to every readable list holding `workspace.read`.
 
   Shell stays gated by the shell policy below.
@@ -667,7 +667,7 @@ The rules describe the current source. For the published changes, see
   old transcript before verification or let late startup work override a
   newer navigation, session or authoritative access change. Only reuse
   in-flight model reads for the same session and scope.
-- The **inspector** (in the source, not released) floats over the Chat or
+- The **inspector** floats over the Chat or
   a Space conversation, docked right, minimized by default to a strip of
   facts; its tabs (Context, Tools, Web, Files, Usage, Runs) and strip facts
   are a per-device checklist. It describes the conversation the composer
@@ -693,7 +693,7 @@ The rules describe the current source. For the published changes, see
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
     the transfer, so the bytes are fetched; Metro deletes the staged file
     when it finishes, fails or is cancelled, and sweeps leftovers at start.
-- **Web app** (in the source, not released): `metro-server` serves the
+- **Web app**: `metro-server` serves the
   desktop app's NSH web build at `/` from `METRO_WEB_DIR` (the server image
   sets it; without it `/` still redirects to `/admin`). Same origin only,
   no CORS. Files are read once and served by exact name under a strict CSP
@@ -752,26 +752,25 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.6.5**, stable GitHub release `v0.6.5`
-  (https://github.com/wnzn/metro/releases/tag/v0.6.5, 2026-11-28T19:30:27Z),
-  tag on `0100465` (PR #27), made by CI run 46176489522, with 22 assets,
+- **Current release: Metro 0.7.0**, stable GitHub release `v0.7.0`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.0, 2026-11-29T22:10:14Z),
+  tag on `e048916` (PR #30), made by CI run 46313114047, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)):
-  `Metro-0.6.5-linux-x64.tar.gz`, `Metro-0.6.5-windows-x64.zip`,
-  `Metro-0.6.5-windows-x64.unsigned-preview.msi`,
-  `Metro-0.6.5-macos-arm64.tar.gz`, `Metro-runner-0.6.5-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070)):
+  `Metro-0.7.0-linux-x64.tar.gz`, `Metro-0.7.0-windows-x64.zip`,
+  `Metro-0.7.0-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.0-macos-arm64.tar.gz`, `Metro-runner-0.7.0-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.6.5`, `ghcr.io/wnzn/metro-runner:v0.6.5`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.0`, `ghcr.io/wnzn/metro-runner:v0.7.0`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
-  archive is ad hoc signed. [0.6.5 work](docs/released-0.6.5.md) is
-  released; [0.7.0](docs/next-source.md) is not, and
-  `docs/released-0.7.0.md` is a draft linked only at publication.
-- Earlier releases (0.6.4 on `ddbfe42`, 0.6.3 on `f5c0cf2`, 0.6.2 on
-  `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`, 0.5.1 on `5120c52`,
-  0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and their CI runs are
-  recorded in `docs/acceptance.md`, as are the historical local gates
+  archive is ad hoc signed. [0.7.0 work](docs/released-0.7.0.md) is
+  released; [0.7.1](docs/next-source.md) is not.
+- Earlier releases (0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
+  `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
+  0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and
+  their CI runs are recorded in `docs/acceptance.md`, as are the historical local gates
   (the Metro 0.2.0 local release prepublication, the Documents & media
   gate, the 403-test gate and the 0.4.0 staged gate). Don't present a
   local gate as a release result.

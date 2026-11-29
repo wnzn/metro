@@ -2,10 +2,9 @@
 
 Self-hosted GitHub Actions runners for `wnzn/metro`, from 0.6.5 on:
 
-- Linux and macOS jobs (CI and release builds) run on these hosts. In the
-  source after 0.6.5 (not released), only the jobs that gain from a warm
-  cache do: `rust`, `containers`, `runner-linux`, `desktop-linux` and the
-  Mac build. The single Linux runner runs them one at a time. `desktop`,
+- Linux and macOS jobs (CI and release builds) ran on these hosts in
+  0.6.5. Since 0.7.0, only the jobs that gain from a warm cache do:
+  `rust`, `containers`, `runner-linux`, `desktop-linux` and the Mac build. The single Linux runner runs them one at a time. `desktop`,
   `packaging` and release.yml's `meta`, `ui` and `assets` moved to GitHub's
   `ubuntu-24.04` so they don't wait in that queue.
 - Jobs that need Windows stay on GitHub-hosted `windows-2025`.
@@ -45,7 +44,7 @@ away. Sysbox would need FUSE and Proxmox config changes.
 with `nesting=1,keyctl=1`. Until then, only same-repo pull requests and
 pushes by verified writers run here (see `docs/deploy.md`).
 
-**Landlock:** the 0.6.5 release's `containers` job verified ABI 8 on
+**Landlock:** the 0.6.5 and 0.7.0 releases' `containers` jobs verified ABI 8 on
 `services-2`. Metro's sandboxed embeddinggemma2 service fails closed
 without it, so the job fails if Landlock is not enabled in the Proxmox
 kernel's `lsm=` list. `host-setup.sh` refuses a kernel without Landlock.

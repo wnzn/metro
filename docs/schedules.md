@@ -31,7 +31,7 @@ This section describes the source after 0.2.0, released in 0.3.2.
 The task cards and their **More** menu with **History** were checked in
 a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). The form's other changes are covered by automated tests. The
 [screenshot](screenshots/scheduled-tasks.png), retaken on 2026-11-30 from
-the source (not released) against the real server with a scripted model, shows four cards:
+the 0.7.0 source against the real server with a scripted model, shows four cards:
 two active daily and weekday tasks, each with its next firing in the task's
 own zone; a paused one (*Won't fire while paused*); and a one-time task that
 really fired, reading *No more firings* and *Last firing … UTC ·

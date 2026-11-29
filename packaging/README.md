@@ -5,10 +5,10 @@
 for one person, without compiling anything. Each one is a standalone file
 that's also published as a release asset next to the archives, and each is
 listed in `SHA256SUMS`. The latest published release is
-[Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5); its
-scripts are the 0.6.5 copies, so a change here after `0100465` isn't in
+[Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0); its
+scripts are the 0.7.0 copies, so a change here after `e048916` isn't in
 it until the next release
-([acceptance](../docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
+([acceptance](../docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070)).
 
 Every installer checks the archive's SHA-256 before it extracts anything.
 It takes `--sha256 HEX`, `--checksum-file` (a `.sha256` sidecar or
@@ -128,7 +128,8 @@ a LaunchDaemon; a GitHub-hosted Mac without Aqua fails). Its `dist-desktop-macos
 every preview and release: `release_assets.MACOS` and
 `release_signatures.MACOS_TARGETS` list it, the archive gets its own
 Sigstore bundle, and `install-metro-macos.sh` ships beside it.
-The 0.6.5 release build passed the headless check, not a GUI launch.
+The 0.6.5 and 0.7.0 release builds passed the headless check, not a GUI
+launch.
 
 There's no Developer ID signing or notarization, and no Intel Mac.
 `macos_release.py` (Developer ID, notarize, staple) and its tests stay but
@@ -158,7 +159,7 @@ How that code works:
 ## Release signing (protected `main` only)
 
 The pipeline below is implemented and covered by local contract tests. It
-published Metro 0.6.5 from `0100465` in CI run 46176489522 with Windows
+published Metro 0.7.0 from `e048916` in CI run 46313114047 with Windows
 unsigned, as in previous releases. The signatures are the Sigstore bundles for
 `SHA256SUMS`, the two Linux archives and the macOS archive, and the GHCR
 image signatures.

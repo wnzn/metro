@@ -5,28 +5,28 @@ source is for contributors: [development.md](development.md).
 
 ## Release files and images
 
-> **Latest release: [Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)**,
-> published 2026-11-28 from commit `0100465` of
+> **Latest release: [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)**,
+> published 2026-11-29 from commit `e048916` of
 > <https://github.com/wnzn/metro>. Releases are published automatically
 > when a version bump is merged into the protected `main` branch
 > ([CI and publishing](#ci-and-publishing)). Each archive and MSI comes
 > with a `.sha256` file beside it. The full release file list
 > is in [install.md](install.md#official-releases); what was checked is in
-> [acceptance](acceptance.md#published-metro-065-2026-11-28-github-release-v065).
+> [acceptance](acceptance.md#published-metro-070-2026-11-29-github-release-v070).
 > The image digests are in the release's
-> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.6.5/IMAGES.txt).
+> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.0/IMAGES.txt).
 
-| Part | Where | Name in 0.6.5 |
+| Part | Where | Name in 0.7.0 |
 | --- | --- | --- |
-| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.6.5` (`linux/amd64`, `linux/arm64`) |
-| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.6.5` (`linux/amd64`, `linux/arm64`) |
-| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.6.5` (`linux/amd64`, no weights) |
-| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.6.5) | `Metro-0.6.5-windows-x64.zip` and `Metro-0.6.5-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
-| Desktop, Linux x64 | Releases | `Metro-0.6.5-linux-x64.tar.gz` (+ `.sha256`) |
-| Desktop, Apple silicon | Releases | `Metro-0.6.5-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
-| Runner, Linux x64 binary | Releases | `Metro-runner-0.6.5-linux-x64.tar.gz` (+ `.sha256`) |
+| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.0` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
+| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.0` (`linux/amd64`, `linux/arm64`) |
+| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0` (`linux/amd64`, no weights) |
+| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.0) | `Metro-0.7.0-windows-x64.zip` and `Metro-0.7.0-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
+| Desktop, Linux x64 | Releases | `Metro-0.7.0-linux-x64.tar.gz` (+ `.sha256`) |
+| Desktop, Apple silicon | Releases | `Metro-0.7.0-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
+| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.0-linux-x64.tar.gz` (+ `.sha256`) |
 
-`<tag>` is the release tag, `v` plus the version (for example `v0.6.5`).
+`<tag>` is the release tag, `v` plus the version (for example `v0.7.0`).
 The Windows files ship without an Authenticode signature until a
 code-signing certificate is set up
 ([Windows releases](#windows-releases-signed-or-unsigned)); expect
@@ -90,12 +90,11 @@ same environment file, port, volume and hardening. The repository's own
 ### 3. Open the admin panel
 
 See also the [Page limits API](pages.md#live-limits-in-the-organization-admin-panel),
-the [agent prompts](settings.md#agent-prompts-org-admins) (in the source,
-not released) and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
+the [agent prompts](settings.md#agent-prompts-org-admins) and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
 
 The panel is served by the server itself at `/admin`, on the same origin as
-the API, and `/` redirects there (in the source, `/` can serve the
-[web app](#the-web-app-in-the-source-not-released) instead). It's a static page that holds no data, and
+the API, and `/` redirects there unless the server serves the
+[web app](#the-web-app) at `/`. It's a static page that holds no data, and
 does nothing until an admin signs in with their token. The token stays in
 that browser tab's memory and is forgotten on sign-out, reload or close.
 
@@ -116,10 +115,9 @@ Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
 
-### The web app (in the source, not released)
+### The web app
 
-The 0.6.5 server image doesn't have it: `/` redirects to `/admin`. In the
-source, the server image also contains the desktop app's web build and
+Since 0.7.0, the server image also contains the desktop app's web build and
 sets `METRO_WEB_DIR` to it, so a server started from such an image (with
 `docker run` or an `image:` service in Compose) serves the app at `/` with
 no extra setting. The admin panel stays at `/admin`, and `/v1` and
@@ -251,7 +249,7 @@ It runs:
 - the terminal client's pseudo-terminal test;
 - the desktop checks and tests (the test builds below package the app);
 - both container targets;
-- in the source, not released: the `linux/arm64` server and runner images,
+- the `linux/arm64` server and runner images,
   built natively on GitHub's `ubuntu-24.04-arm` runner (`containers-arm64`),
   with the web app, its notices and the release's image smoke checked, so a
   release never builds them for the first time after tagging;
@@ -287,8 +285,8 @@ under `docs/`, top-level Markdown such as `README.md`, and Markdown under
   diff, a symlink or submodule, a new branch, a forced push, a push whose
   previous commit is missing, or a classifier that didn't answer.
 - A release run always runs every job a release needs, whatever changed,
-  and the release goes ahead only if each of them ran and passed. In the
-  source after 0.6.5 (not released), the read-only release builds start at
+  and the release goes ahead only if each of them ran and passed. Since
+  0.7.0, the read-only release builds start at
   the same time as those jobs; nothing is tagged, signed or published until
   all of them and the builds have passed.
 - Pull requests into any other branch run everything.
@@ -307,7 +305,7 @@ verified so far is in [acceptance.md](acceptance.md).
 Starting with Metro 0.6.5, trusted Linux and macOS jobs, including the
 release builds, use two self-hosted runners. Metro 0.6.4 ran everything on
 GitHub's machines except the `desktop` job. See the
-[0.6.5 release record](acceptance.md#published-metro-065-2026-11-28-github-release-v065)
+[0.7.0 release record](acceptance.md#published-metro-070-2026-11-29-github-release-v070)
 for the jobs that ran on each runner, and
 [ops/ci-hosts](../ops/ci-hosts/README.md) for setup.
 
@@ -330,10 +328,10 @@ bots, other branches and any case CI can't decide.
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
-That table is the source after 0.6.5 (not released). In Metro 0.6.5,
-`desktop`, `packaging`, `meta`, `ui` and `assets` also ran on
-`metro-ci-linux-docker`. That runner takes one job at a time, so they
-waited behind each other. Also in the source: the native Windows tests
+That table is Metro 0.7.0's. In Metro 0.6.5, `desktop`, `packaging`,
+`meta`, `ui` and `assets` also ran on `metro-ci-linux-docker`. That
+runner takes one job at a time, so they waited behind each other. Also
+since 0.7.0: the native Windows tests
 (`windows-tests`) run beside the Windows build instead of inside it, and
 the Windows in-app update tests run only when their inputs change (the
 table above).
@@ -370,21 +368,20 @@ table above).
   dedicated VM is recommended
   ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
   The `containers` job fails closed if Landlock is unavailable; the
-  0.6.5 release run reported Landlock ABI 8.
+  0.6.5 and 0.7.0 release runs reported Landlock ABI 8.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
   container images are still built on GitHub's machines.
 - No workflow uses the older `metro-ci-linux-x64` runner from
   `ops/github-runner` any more. The manual `self-hosted-ci.yml` workflow,
-  which repeated the `desktop` job, is removed in the source after 0.6.5
-  (not released).
+  which repeated the `desktop` job, was removed in 0.7.0.
 
 ### Releases from `main` on a version bump
 
-This process published Metro 0.6.5 from `0100465` in CI run
-[46176489522](https://github.com/wnzn/metro/actions/runs/46176489522)
-([acceptance](acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
+This process published Metro 0.7.0 from `e048916` in CI run
+[46313114047](https://github.com/wnzn/metro/actions/runs/46313114047)
+([acceptance](acceptance.md#published-metro-070-2026-11-29-github-release-v070)).
 
 `packaging/release_policy.py` decides. A release runs only for a
 **protected, non-deleted, non-forced push to `refs/heads/main`** of
@@ -438,8 +435,8 @@ it while the second still waits, the second's `publish` is cancelled.
 Re-run that run; it still releases. The order, in `release.yml` and then
 `release-publish.yml`:
 
-1. Build and test every platform. In the source after 0.6.5 (not released)
-   this runs at the same time as the CI jobs, and step 2 waits for both.
+1. Build and test every platform. Since 0.7.0 this runs at the same time
+   as the CI jobs, and step 2 waits for both.
 2. Recheck the version bump and eligibility.
 3. The Windows gate. With Windows signed: Authenticode signing and
    verification (`windows-sign.yml`). With Windows unsigned (now): no
@@ -460,7 +457,7 @@ Image and file signatures are bound to `refs/heads/main` and to the exact
 commit. A rerun after a failure resumes, and a rerun after success changes
 nothing. A prerelease version is never marked latest.
 
-A release needs this setup, which was in place for 0.6.5:
+A release needs this setup, which was in place for 0.7.0:
 
 - **The `main` branch,** the repository's default branch, protected against
   deletion and force pushes. Changes, including version bumps, arrive

@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.6.5](../../docs/released-0.6.5.md) for the latest published
+See [New in Metro 0.7.0](../../docs/released-0.7.0.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,8 +11,8 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.6.5](https://github.com/wnzn/metro/releases/tag/v0.6.5)
-([what was checked](../../docs/acceptance.md#published-metro-065-2026-11-28-github-release-v065)).
+[Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)
+([what was checked](../../docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
 checkout or a terminal to use the app; the build commands further down are
@@ -184,9 +184,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   It's one personal runner per server and account, listed in **Settings →
   Runners**. Its credential is kept in one private file on this computer.
 - Deleting it with **Delete…** under this computer's runner also turns it
-  off here; its Space folders stay, and **Set up** creates a new one. (In
-  the source, not released: **Delete runner…** is in the ⋯ menu on its row
-  under **Your runners**.)
+  off here; its Space folders stay, and **Set up** creates a new one. (Since
+  0.7.0, **Delete runner…** is in the ⋯ menu on its row under **Your
+  runners**.)
 - Metro **never attaches it** to a Space. Attach it yourself under
   **Manage**, as with any runner.
 - It's identified by its runner ID only, never by its display name.
@@ -275,8 +275,8 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   you see it. Its agent can't see your Spaces. It can acknowledge with a
   reaction, and web tools require a separate [opt-in](../../docs/web-search.md).
   Next to it, the Chat shows active and recent
-  **agent runs** in your Spaces (in 0.6.5; in the source the
-  [inspector](#the-inspector-in-the-source-not-released) replaces this panel)
+  **agent runs** in your Spaces (in 0.6.5 and earlier; since 0.7.0 the
+  [inspector](#the-inspector) replaces this panel)
   (in a side panel at 1100 points and wider,
   or in a dialog when narrower; the icon-only panel button at the end of the
   Chat's header, or <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>,
@@ -556,9 +556,9 @@ by automated tests. Windows and macOS weren't checked.
   - Every token or key shown once is wiped from memory when you press Done,
     change page, Space or room, or disconnect. None of them is stored.
 
-### The inspector (in the source, not released)
+### The inspector
 
-In the source after 0.6.5, an **inspector** floats over the Chat and Space
+Since 0.7.0, an **inspector** floats over the Chat and Space
 conversations, docked on the right, without narrowing the conversation. It
 replaces the Chat's **Agent runs** panel described above. It describes
 the conversation the message box writes to, and reads nothing for it until
@@ -573,12 +573,12 @@ that conversation has loaded.
   - **Context:** what fills the model's context (Metro's rules, the base
     prompt, the agent, Space context, tools, summary, history), against
     the compaction budget, with **Compact now** (`/compact` without a
-    focus; your draft is untouched). See [Context](../../docs/spaces.md#context-in-the-source-not-released).
+    focus; your draft is untouched). See [Context](../../docs/spaces.md#context).
   - **Tools:** the Space runner's MCP servers and skills, with their
     status. The Space owner turns each on or off for the Space; members
     read. A runner config file that can't be used is explained here, with
     its detail for the owner. See
-    [MCP servers and skills](../../docs/runner.md#mcp-servers-and-skills-in-the-source-not-released).
+    [MCP servers and skills](../../docs/runner.md#mcp-servers-and-skills).
   - **Web:** searches and pages agents read and https links in the
     conversation's messages. Nothing loads until you press one. Pages open
     in a private web view that stays on https: any other navigation is
@@ -588,10 +588,10 @@ that conversation has loaded.
     web app, and where no web view is available, links open in a browser
     tab. Don't open private or credential-bearing links there.
   - **Files** (Spaces only): the Space runner's workspace, read only. See
-    [Files](../../docs/spaces.md#files-in-the-source-not-released).
+    [Files](../../docs/spaces.md#files).
   - **Usage:** your tokens for this conversation, today and this month,
     and for the Space owner the Space's totals by member. See
-    [Usage](../../docs/spaces.md#usage-in-the-source-not-released).
+    [Usage](../../docs/spaces.md#usage).
   - **Runs:** this conversation's runs and others in the Space; in the
     Chat, your runs across Spaces with Open, Follow up, Stop and Retry,
     and **New task**, which works as described above.
@@ -734,7 +734,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.6.5-windows-x64.zip`, a portable build with
+The release file is `Metro-0.7.0-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows

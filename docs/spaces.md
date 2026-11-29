@@ -78,9 +78,9 @@ The live dev service's profile read endpoints were also checked.
   also stops their running agent runs in that Space.
 - Only the owner renames the Space and edits its **description** (optional,
   at most 500 characters). Every member sees both.
-- **Icons** (in the source, not released). Only the owner sets the icon of
+- **Icons** (since 0.7.0). Only the owner sets the icon of
   the Space and of its rooms and threads. The desktop app has a searchable
-  pick list, shared with [Pages](pages.md#icons-in-the-source-not-released).
+  pick list, shared with [Pages](pages.md#icons).
   Through the API an icon is at most 16 printable characters (no control,
   invisible or text-direction characters); `null` or blank text clears it.
   Icons from the pick list's own symbols are stored as `metro:<name>`, and
@@ -112,8 +112,8 @@ The live dev service's profile read endpoints were also checked.
 | `GET /v1/spaces` | anyone | `{"spaces": [{"id", "name", "description", "role", "runner_paired"}]}`, only your Spaces. `description` is `""` when none was set. |
 | `POST /v1/spaces` `{"name"}` | anyone | `201` with the Space, `role: "owner"` |
 | `GET /v1/spaces/{sid}` | members | The Space, in the same shape |
-| `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` (in the source: also `"icon"?`) | owner | The changed Space |
-| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"icon"}` (in the source, not released) | members read, owner changes | The room or thread |
+| `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` (since 0.7.0: also `"icon"?`) | owner | The changed Space |
+| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"icon"}` (since 0.7.0) | members read, owner changes | The room or thread |
 | `DELETE /v1/spaces/{sid}` `{"confirm_name"}` | owner | `204`. A name that doesn't match exactly gets `400`, and nothing is deleted. |
 | `POST /v1/spaces/{sid}/leave` `{}` | members except the owner | `{"left": true, "stopped_runs": n}`. The owner gets `409`. |
 | `GET /v1/spaces/{sid}/members` | members | `{"members": [{"user_id", "role"}]}` |
@@ -157,14 +157,14 @@ A Space has one or more **agents**, at most 16. Each has:
   tools to it. Shell commands also follow the runner's
   [shell policy](runner.md#shell-commands).
 
-  *In the source, not released:* `web_search`, `web_fetch` and `skill.read`
+  *Since 0.7.0:* `web_search`, `web_fetch` and `skill.read`
   are in the list and in `default_tools`. On the first startup, one
   migration adds both web tools to every saved list, and a second adds
   `skill.read` to every saved list that has `workspace.read`. Existing
   entries stay, lists are stored in catalogue order, and an owner can turn
   any of them off again; the migrations never run twice. See
   [Web search](web-search.md) and
-  [MCP servers and skills](runner.md#mcp-servers-and-skills-in-the-source-not-released).
+  [MCP servers and skills](runner.md#mcp-servers-and-skills).
 
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
@@ -400,15 +400,15 @@ completion note.
   can read and post as you after its notice gate, and you can
   [forward](messages.md#forward) a message yourself.
 - The manual cross-Space controls in Chat are separate. **Agent runs**
-  (in the source, not released: the inspector's **Runs** tab) lists only
+  (since 0.7.0, the inspector's **Runs** tab) lists only
   Space runs, including threads; you can open, follow up on or stop runs
   where permitted (see [Runs](#runs)).
   [New task and Follow up](released-0.5.0.md#recipient-safe-dispatch-and-exact-destination-follow-up)
   send once to the generic agent in a verified room or thread. To send
   later or repeatedly, use **Scheduled tasks › New task**
   ([schedules.md](schedules.md)). All of these check your membership.
-  *In the source, not released:* these controls move to the **Runs** tab
-  of the desktop app's [inspector](../apps/desktop/README.md#the-inspector-in-the-source-not-released).
+  *Since 0.7.0,* these controls are in the **Runs** tab
+  of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
 
 ## Runs
 
@@ -435,11 +435,11 @@ completion note.
   personal Chat has a separate turn stop endpoint and remains out of
   the runs list.
 - At most 4 agent runs are active per Space, and 8 per server.
-- *In the source, not released:* `GET /v1/runs?space_id=` lists one
+- *Since 0.7.0,* `GET /v1/runs?space_id=` lists one
   Space's runs, and `&room_id=` one room's (`room_id` needs `space_id`).
   Membership is checked as before.
 
-## Files (in the source, not released)
+## Files
 
 Members can browse the Space's runner workspace read-only. In the desktop
 app it's the inspector's **Files** tab.
@@ -456,7 +456,7 @@ app it's the inspector's **Files** tab.
   a request the runner doesn't pick up within about 12 seconds (for
   example while it's offline) gets `504`.
 
-## Usage (in the source, not released)
+## Usage
 
 Metro records token counts for each model call of an agent run, including
 manual `/compact`: input, output, cached input and reasoning tokens where
@@ -475,7 +475,7 @@ app it's the inspector's **Usage** tab.
   `/compact` usage is listed as `compact:<id>`.
 - Deleting a Space or a Chat thread deletes its usage.
 
-## Context (in the source, not released)
+## Context
 
 Anyone who can read a room, thread or their own Chat can see how full its
 model context would be for a run they started now, by part: Metro's core

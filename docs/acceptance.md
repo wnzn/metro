@@ -3,9 +3,150 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
+
+**What was published.** The stable
+[Metro 0.7.0 release](https://github.com/wnzn/metro/releases/tag/v0.7.0)
+was published at `2026-11-29T22:10:14Z` (not a draft or prerelease,
+marked latest). Tag `v0.7.0` points to
+`e048916c211038fd466ea1f96028061c4db1abf4`, the merge of
+[PR #30](https://github.com/wnzn/metro/pull/30) (merged
+`2026-11-29T21:36:42Z`, head `ed1162d`). The publishing run was the push
+to `main`,
+[CI 46313114047](https://github.com/wnzn/metro/actions/runs/46313114047)
+(created `2026-11-29T21:36:45Z`, finished `22:10:19Z`, about 33.5
+minutes; 0.6.5's took about 57), which succeeded on its first attempt.
+Windows code signing (`publish / windows-sign`) was skipped.
+
+The [0.7.0 guide](released-0.7.0.md) describes the shipped changes.
+
+**Release runners.** Official Linux and macOS builds ran on the
+self-hosted runners, Windows and the images on GitHub's machines. All the
+jobs listed here succeeded:
+
+| Runner | Jobs |
+| --- | --- |
+| `metro-ci-linux-docker-services-2` | `rust`, `containers`, `release / runner-linux`, `release / desktop-linux` |
+| `metro-ci-macos-arm64` | `release / desktop-macos` |
+| GitHub-hosted | `workflows`, `release-policy`, `desktop`, `packaging`, `containers-arm64`, `release / meta`, `release / ui`, `release / windows-tests`, `release / desktop-windows`, `release / windows-distribution / seed`, `release / windows-distribution / preview`, `publish / authorize`, `publish / tag`, `publish / assets`, `publish / images / guard`, both `publish / images / build` jobs (`linux/amd64` on `ubuntu-24.04`, `linux/arm64` on `ubuntu-24.04-arm`), `publish / images / media`, `publish / images / media-reference`, `publish / images / publish`, `publish / images / sign`, `publish / sign / authorize`, `publish / sign / sign`, `publish / publish` |
+
+Skipped, as designed for this push: `package-smoke`,
+`release / windows-update-builds` and
+`release / windows-distribution / updates` (no `windows_updates` change),
+`release / assets` and `publish / windows-sign`. The release builds
+started beside the CI jobs, and `publish / authorize` started only after
+both had finished. The `containers` job reported Landlock ABI 8.
+`release / windows-distribution / preview` (GitHub image
+`windows-2025-vs2026`) installed the unsigned MSI into a chosen folder,
+matched it to the release, ran the server, uninstalled it, and passed the
+MSI lane's native upgrade, repair, refused-downgrade and uninstall tests,
+unattended. The Mac
+job installed the archive and passed its headless check; the runner had
+no Aqua session (`launchctl managername: System`), so it did not open an
+app window.
+
+**Final PR CI.** [Run 46311457198](https://github.com/wnzn/metro/actions/runs/46311457198)
+at `ed1162d`, the head of PR #30. Attempt 1 (`21:19:03Z` to `21:32:16Z`,
+about 13 minutes) passed every job but `package-smoke / desktop-macos`,
+which failed after 23 seconds with exit code 127 because `rustup` was
+missing from the Mac CI host's job `PATH`. After `rustup` was restored on
+that host, attempt 2 reran only that job and `package-smoke / assets`;
+both passed (`21:35:37Z`). This was the first recorded run of
+`containers-arm64` (passed in 4m45s on GitHub's arm64 runner), and the
+PR ran `windows-update-builds` and `windows-distribution / updates`
+(both passed). `release-policy`, `release` and `publish` were skipped.
+
+**Assets** (22):
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.7.0-linux-x64.tar.gz` + `.sha256` | `Metro-0.7.0-linux-x64.tar.gz.sigstore.json` |
+| `Metro-0.7.0-macos-arm64.tar.gz` + `.sha256` | `Metro-0.7.0-macos-arm64.tar.gz.sigstore.json`; app ad hoc signed, not notarized |
+| `Metro-0.7.0-windows-x64.zip` + `.sha256` | No Authenticode; check against the signed manifest |
+| `Metro-0.7.0-windows-x64.unsigned-preview.msi` + `.sha256` | No Authenticode; check against the signed manifest |
+| `Metro-runner-0.7.0-linux-x64.tar.gz` + `.sha256` | `Metro-runner-0.7.0-linux-x64.tar.gz.sigstore.json` |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Listed in `SHA256SUMS`; the PowerShell scripts have no Authenticode |
+| `IMAGES.txt` | Listed in `SHA256SUMS` |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest; there is no `latest` tag. The release's
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.0/IMAGES.txt)
+records these references:
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.7.0` | `sha256:eac2a17d68c2fec80cd2bc6e953e140860da2bc203cdc31470e396f66ad94063` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:3abe8ed289b97f3f1bed79d7b8f3749eed01a15df1f0166688d832eb5ef36a0c` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:3cef254f158ffe0946cfb6bf3759164f09f6909aac734d80069d3ff07b58df7a` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.7.0` | `sha256:371ff5c3e19b5961169e7ff2f6d16174487088b7d1a1c34943c533d2e5a76445` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:06b8340751d4d677d5c03b39d1627a720904c0f8ea4e3556fad1da335d4d94f3` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:f30890ffd2bb9d24683e9139997d9f5a046c017cf42c5e81cc19dc1e44240b95` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0` | `sha256:afeb69634ce1d5dcc6c9577a8932a805f65272688b8877ba9b22455f1803a6bf` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:76fb350086fd590df22d57ebc13cd27527e85bee194030d03e2ad2daa0f8f479` | `linux/amd64` |
+
+**How it was checked** (2026-11-30, read-only; every release file was
+downloaded into a new empty folder and treated as untrusted data):
+
+```sh
+gh release view v0.7.0 --repo wnzn/metro --json tagName,publishedAt,isPrerelease,isDraft,url,targetCommitish,assets
+gh api repos/wnzn/metro/releases/latest --jq .tag_name           # v0.7.0
+gh api repos/wnzn/metro/git/ref/tags/v0.7.0                      # e048916c…
+gh pr view 30 --repo wnzn/metro --json mergeCommit,url,mergedAt,headRefOid
+gh api repos/wnzn/metro/actions/runs/46313114047
+gh api repos/wnzn/metro/actions/runs/46313114047/jobs --paginate
+gh api repos/wnzn/metro/actions/runs/46311457198/attempts/1/jobs --paginate
+gh api repos/wnzn/metro/actions/runs/46311457198/attempts/2/jobs --paginate
+gh api repos/wnzn/metro/actions/jobs/<id>/logs                   # Landlock ABI, Mac headless check, PR attempt 1 failure
+gh pr checks 30 --repo wnzn/metro
+gh release download v0.7.0 --repo wnzn/metro -D <new empty dir>  # all 22 files
+sha256sum -c SHA256SUMS                                          # all 17 entries OK
+sha256sum -c <each>.sha256                                       # all 5 OK
+sh packaging/release-signatures/install_cosign.sh <tools dir>/cosign   # cosign v3.1.4, pinned checksum OK
+python3 -I packaging/release-signatures/release_signatures.py verify --version 0.7.0 \
+  --revision e048916c211038fd466ea1f96028061c4db1abf4 --cosign <cosign> --directory <dir>
+docker buildx imagetools inspect ghcr.io/wnzn/<image>:v0.7.0     # server, runner, embeddinggemma2
+cosign verify <the release-images.yml flags> <repo>@<digest>     # each of the 8 digests
+```
+
+Results:
+
+- The release lists exactly the 22 asset names above; `SHA256SUMS` lists
+  the 17 files that aren't signatures or itself, and every file matched.
+- **File signatures, verified independently:** the release's own
+  verifier (the same check `release-publish.yml` runs before publishing)
+  passed with `cosign verify-blob` against public Sigstore trust roots for
+  `SHA256SUMS` and the three `.tar.gz` archives, each bound to
+  `sign-release-assets.yml@refs/heads/main`, issuer
+  `https://token.actions.githubusercontent.com`, the Fulcio claims for
+  repository `wnzn/metro`, commit `e048916`, ref `refs/heads/main`, the
+  calling workflow `ci.yml` and a `push` trigger, and each archive's own `RELEASE.json` saying `0.7.0`.
+- **Images:** each tag resolves to the index digest in `IMAGES.txt`, with
+  the same per-platform digests (server and runner `linux/amd64` and
+  `linux/arm64`, the media image `linux/amd64`). `ghcr.io/wnzn/metro-server:latest`
+  doesn't exist.
+- **Image signatures, verified independently:** `cosign verify` passed
+  for all eight digests with identity
+  `https://github.com/wnzn/metro/.github/workflows/release-images.yml@refs/heads/main`,
+  the same issuer, workflow repository `wnzn/metro`, ref `refs/heads/main`,
+  sha `e048916…`, trigger `push`, and the signed annotations
+  `org.opencontainers.image.revision`, `.version=v0.7.0`, `.source` and
+  `dev.metro.source-ref`; one signature each.
+
+No release binary or container was run in this check, and the Windows
+files were not inspected for Authenticode (the signing job was skipped,
+and the files are documented as unsigned). The native Windows and macOS
+CI runs were unattended. Real vendor accounts and sign-ins remain
+unverified.
+
+**Release record check** (2026-11-30, local, `TMPDIR` off `/tmp`):
+`python3 -B -m unittest discover -s packaging`: 298 tests, OK (23
+skipped). `METRO_TEST_COSIGN=<cosign v3.1.4> python3 -B -m unittest
+discover -s packaging/release-signatures`: 18 tests, OK (none skipped).
+
 ## Source only: arm64 image gate and capture script token checks (2026-11-30, prerelease lane, local)
 
-`lane/070-prerelease` (in the source, not released):
+`lane/070-prerelease` (in the source, not released at the time; later
+released in 0.7.0):
 
 - **New CI job `containers-arm64`** (`ci.yml`). On GitHub's hosted
   `ubuntu-24.04-arm` runner, never self-hosted and with no secrets, it:
@@ -19,9 +160,10 @@ hasn't been demonstrated.
 
   It runs on the `containers` segment, which `image_smoke*.py` now also
   triggers, so a version bump always runs it. `publish` needs it to
-  succeed. **It hasn't run yet.** No arm64 machine was available locally,
-  so the arm64 build is still unverified until the job's first run on the
-  release PR is recorded here.
+  succeed. **It hadn't run yet at this cut.** No arm64 machine was
+  available locally. Its first runs, on PR #30 and in the 0.7.0 release
+  run, passed; see the
+  [release record](#published-metro-070-2026-11-29-github-release-v070).
 - **Image smoke.** The smoke now also loads `/` (`text/html`) and
   `/licenses/NOTICES.txt` (`text/plain`, the notices header) with no
   credentials. This applies to release-images.yml on both architectures
@@ -47,8 +189,8 @@ hasn't been demonstrated.
 
 ## Source only: screenshots of the 0.7.0 source (2026-11-30, finish lane, local)
 
-`lane/070-finish` (in the source, not released; version 0.7.0 in the
-manifests, not published). Every file in `docs/screenshots/` (39) was
+`lane/070-finish` (in the source, not released at the time; version 0.7.0
+in the manifests, later released in 0.7.0). Every file in `docs/screenshots/` (39) was
 retaken from this source with the scripts in `apps/desktop/dev/screenshots/`,
 which are in git; `local-workspace-relaunch.png`, the 0.2.0 candidate's QA
 shot, was removed and `local-workspace.png` added. Desktop shots ran
@@ -89,7 +231,8 @@ run at 30 s); the main capture replaces the 0.6 scenarios; and
 
 ## Source only: faster CI and release (2026-11-29, CI lane, local)
 
-`lane/070-ci` at `cadbcd9` (in the source, not released;
+`lane/070-ci` at `cadbcd9` (in the source, not released at the time; later
+released in 0.7.0;
 [deploy.md](deploy.md#ci-and-publishing)):
 
 - Only `rust`, `containers`, `runner-linux`, `desktop-linux` and the Mac
@@ -107,13 +250,17 @@ run at 30 s); the main capture replaces the 0.6 scenarios; and
   separate `media-reference` job checks it with the release server binary.
 - `self-hosted-ci.yml` is removed.
 
-**Not yet shown:** any GitHub run of these workflows. That includes the
+**Not yet shown at this cut:** any GitHub run of these workflows. That includes the
 new job graph and its timings, the hosted `desktop` with 3 workers, the
 first `windows-tests` cache (cold until a `main` push saves it), a PR that
 skips the update tests, the overlapped release, and `media-reference`
 (release runs only). The main-branch protection requires only `rust`,
 `containers` and `workflows` (read with `gh api`), and those names are
-unchanged.
+unchanged. The new job graph, the hosted `desktop`, the overlapped
+release and `media-reference` later ran in the
+[0.7.0 release run](#published-metro-070-2026-11-29-github-release-v070);
+the `windows-tests` cache and a PR that skips the update tests are still
+not shown.
 
 Checked locally, with `TMPDIR` off `/tmp`:
 
