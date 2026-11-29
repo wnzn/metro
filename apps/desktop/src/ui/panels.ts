@@ -47,6 +47,9 @@ function panel(name: string, size: PanelSize = { initial: 0, min: 0, max: 0 }, s
     collapse() {
       if (untracked(open)) setOpen(false);
     },
+    expand() {
+      if (!untracked(open)) setOpen(true);
+    },
     /** Sets the width, clamped to its range; `persist: false` while a drag is still going on. */
     setWidth(w: number, persist = true) {
       resized = true;

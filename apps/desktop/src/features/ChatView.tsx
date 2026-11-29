@@ -68,8 +68,24 @@ export function ChatView() {
         <If when={spaces().length === 0}>
           <Onboarding />
         </If>
-        {/* The inspector floats over the conversation, never narrowing it, and never covers the composer. */}
-        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />}>
+        {/* The inspector floats over the conversation, never narrowing it, and never covers the composer (the footer),
+            which the keyboard reaches first. */}
+        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />} footer={<>
+          <ChatNotice />
+          <If when={runningChatTurn() && chatStopError()}><Banner tone="danger" message={chatStopError()} /></If>
+          <Composer placeholder={activeChatThread() ? "Message this thread" : "Message your Chat"} agentHint="No runner or workspace tools here." disabled={!!chatUnavailable()}
+            stopReply={runningChatTurn() ? <>
+              <SegmentedControl testID="chat-delivery" compact accessibilityLabel="While Metro replies, Send"
+                value={chatDelivery()} onChange={setChatDelivery} options={DELIVERY_OPTIONS} />
+              <Action testID="chat-stop" compact variant="destructive" label="Stop"
+                accessibilityLabel="Stop Metro's reply" busy={chatStopBusy() === runningChatTurn()} busyLabel="Stopping…" onPress={() => {
+                  const id = runningChatTurn();
+                  if (!id) return;
+                  focusComposer();
+                  void stopChatReply(id);
+                }} />
+            </> : undefined} />
+        </>}>
           <If
             when={chatUnavailable()}
             else={
@@ -93,20 +109,6 @@ export function ChatView() {
             )}
           </If>
         </InspectorHost>
-        <ChatNotice />
-        <If when={runningChatTurn() && chatStopError()}><Banner tone="danger" message={chatStopError()} /></If>
-        <Composer placeholder={activeChatThread() ? "Message this thread" : "Message your Chat"} agentHint="No runner or workspace tools here." disabled={!!chatUnavailable()}
-          stopReply={runningChatTurn() ? <>
-            <SegmentedControl testID="chat-delivery" compact accessibilityLabel="While Metro replies, Send"
-              value={chatDelivery()} onChange={setChatDelivery} options={DELIVERY_OPTIONS} />
-            <Action testID="chat-stop" compact variant="destructive" label="Stop"
-              accessibilityLabel="Stop Metro's reply" busy={chatStopBusy() === runningChatTurn()} busyLabel="Stopping…" onPress={() => {
-                const id = runningChatTurn();
-                if (!id) return;
-                focusComposer();
-                void stopChatReply(id);
-              }} />
-          </> : undefined} />
       </Surface>
       <ChatThreadDialogs />
     </Surface>

@@ -157,12 +157,23 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   strip of facts; its tabs (Context, Tools, Web, Files, Usage, Runs) and
   strip facts are a per-device checklist. It describes the conversation the
   composer writes to, and reads nothing for it until the store has loaded
-  (verified) that conversation. In a room it doesn't poll the runs list
-  unless its Runs tab is open. Compact now is the `/compact` command
-  without a focus and never touches the draft. The Web tab lists searches,
-  fetched pages and https links from loaded events, loads nothing until
-  pressed, and opens pages in an incognito web view with no download
-  handler (nsh.json `webview`), or in the browser where none is available.
+  (verified) that conversation. Open tabs refresh on a timer; the strip
+  reads once per conversation, then context after new messages (at most
+  every 10 s) and run ends, usage after run ends, and the runner or web
+  device on return to the app; nothing refreshes while the app isn't in
+  use (`lifecycle()`). A room reads `/v1/runs?space_id=&room_id=` for its
+  active-run count on open, after event changes (at most every 5 s) and on
+  return; it polls the full runs list only while its Runs tab is open.
+  Escape closes the checklist, then a thread pane, then the inspector.
+  Compact now is the `/compact` command without a focus and never touches
+  the draft. The Web tab lists searches, fetched pages and https links
+  from loaded events, loads nothing until pressed, and opens pages in an
+  incognito web view (nsh.json `webview`), or in a browser tab on the web
+  app and where none is available. The web view stops any navigation that
+  isn't https as soon as it reports it and goes back (its first request
+  may already be sent); it has a download listener, so the platform never
+  saves to Downloads: NSH stages the file in Metro's data folder and Metro
+  deletes it when it finishes.
 - A registered runner never runs check or MCP commands as unsandboxed host
   processes, because they could read sibling Spaces' roots. Check and MCP
   need `METRO_SANDBOX=docker`, which mounts only the claiming Space's root

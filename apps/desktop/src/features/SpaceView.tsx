@@ -105,7 +105,7 @@ import type { MentionDirectory, MentionRecipient } from "./mentions/draft";
 import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, verifiedMembers } from "./mentions/roster";
 import { mentionSuggestion } from "./mentions/suggestions";
 import { ThreadPane } from "./replies/ThreadPane";
-import { Inspector, InspectorToggle } from "./inspector/Inspector";
+import { Inspector, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
 import { InspectorHost } from "../ui/inspector";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
@@ -153,7 +153,8 @@ export function SpaceView() {
     focusComposer();
   };
   effect(() => {
-    if (!replyPane() || !sidePanelFits() || modalOpen()) return;
+    // The inspector's checklist takes Escape first; then this pane, then the inspector.
+    if (!replyPane() || !sidePanelFits() || modalOpen() || inspectorSettingsOpen()) return;
     return keymap.bind("escape", closeThread, { when: "always" });
   });
   effect(() => {
@@ -184,11 +185,11 @@ export function SpaceView() {
         <Row grow>
           <Column grow>
             {/* The inspector floats over the room's messages (it describes the conversation the composer writes to). */}
-            <InspectorHost testID="room-conversation" layer={<Inspector place="space" />}>
+            <InspectorHost testID="room-conversation" layer={<Inspector place="space" />}
+              footer={<If when={!replyPane()}><RoomComposer /></If>}>
               <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
                 emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
             </InspectorHost>
-            <If when={!replyPane()}><RoomComposer /></If>
           </Column>
           <If when={replyPane() && sidePanelFits()}>
             <ResizeHandle panel={threadPanel} edge="start" name="thread" testID="resize-thread" />

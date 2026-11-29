@@ -294,9 +294,10 @@ jobs:
           retention-days: 14
 
   # Native Windows tests, beside the package build: they start at once and ship
-  # nothing (no upload, no release stamp), so they may restore the cache that
-  # only main pushes write, on official runs too. `publish` and the preview
-  # `assets` need them through this workflow's result.
+  # nothing (no upload, no release stamp). Previews and PRs restore the cache
+  # that only main pushes write; official release runs build clean, as every
+  # release build does. `publish` and the preview `assets` need them through
+  # this workflow's result.
   windows-tests:
     runs-on: windows-2025
     timeout-minutes: 40
@@ -310,6 +311,7 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.release }}
         with:
           key: x86_64-pc-windows-msvc-tests
           save-if: ${{ github.ref == 'refs/heads/main' }}

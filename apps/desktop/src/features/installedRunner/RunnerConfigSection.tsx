@@ -198,7 +198,7 @@ function McpEditor(props: {
         <Field testID={`runner-mcp-env-key:${i()}`} accessibilityLabel={`Environment key ${i() + 1}`} placeholder="Key"
           value={e().key} verbatim disabled={props.disabled} maxLength={128} onChange={key => editEnv(e().id, { key })} />
         <Field testID={`runner-mcp-env-value:${i()}`} accessibilityLabel={`Environment value ${i() + 1}`} placeholder="Value"
-          value={e().value} masked disabled={props.disabled} maxLength={4096} onChange={value => editEnv(e().id, { value, entered: true })} />
+          value={e().value} verbatim disabled={props.disabled} maxLength={4096} onChange={value => editEnv(e().id, { value, entered: true })} />
         <Action label="Remove variable" testID={`runner-mcp-env-remove:${i()}`} variant="ghost" disabled={props.disabled}
           onPress={() => env.set(env().filter(row => row.id !== e().id))} />
       </Column>}</Each>

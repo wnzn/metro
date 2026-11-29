@@ -41,12 +41,32 @@
   the compaction budget, with Compact now), Tools (the runner's MCP servers
   and skills; the Space owner turns them on or off), Web (searches, pages
   agents read and links in messages, opened on request in a private web
-  view or your browser), Files (the Space runner's workspace, read only),
+  view, or in your browser on the web app and where there's no web view),
+  Files (the Space runner's workspace, read only),
   Usage (tokens for this conversation, today and this month; Space totals
   for the owner) and Runs. It starts minimized to a strip showing context
   used, active runs, tokens today and whether the runner or web computer is
   online; a checklist chooses the tabs and strip facts on each device.
-  `mod+shift+b` opens and minimizes it, Escape minimizes it.
+  `mod+shift+b` opens and minimizes it. Escape closes one thing at a time:
+  the checklist, then an open thread pane, then the inspector. The
+  keyboard reaches the strip after the conversation and its message box.
+  Reason codes from the runner show as sentences, and a runner config
+  file that can't be used is explained in Tools (its detail to the owner).
+  - Reads: an open tab refreshes on a timer. The minimized strip reads
+    once per conversation, then context after new messages (at most every
+    10 s) and after a run ends, usage after a run ends, and the runner or
+    web computer when you come back to the app. Nothing refreshes while
+    Metro isn't the focused app.
+  - The web view stays on https pages: it stops any other navigation (a
+    link, a redirect) as soon as it's reported and goes back. That happens
+    after the navigation starts, so its first request may already have gone
+    out. A page's downloads are never saved to your Downloads folder: the
+    file is staged in Metro's data folder and deleted as soon as it
+    finishes. Don't open private or credential-bearing links there.
+  - If you had the Chat's Agent runs panel open in 0.6, the inspector opens
+    once on Runs in the Chat; otherwise it starts minimized.
+  - Page icons chosen from the new pick list are stored as `metro:<name>`;
+    a 0.6.5 desktop shows that text instead of the icon.
 
 ## New and changed APIs
 
@@ -55,7 +75,9 @@
   (only destinations you can still read). Manual `/compact` counts too.
 - `GET /v1/spaces/{sid}/usage` (Space owner): the Space's totals and its
   breakdown by member. Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the owner
-  and the run's initiator.
+  and the run's initiator. Manual `/compact` usage lists as `compact:<id>`.
+- `GET /v1/runs?space_id=&room_id=`: only one Space's runs, or one room's
+  (`room_id` needs `space_id`); membership is checked as before.
 - `GET /v1/spaces/{sid}/files?path=` and `GET /v1/spaces/{sid}/files/content?path=`
   (members): read-only listing and text preview from the Space's runner,
   with `truncated` when the runner or Metro cut the result.

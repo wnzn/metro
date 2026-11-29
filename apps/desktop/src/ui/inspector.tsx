@@ -4,8 +4,8 @@
 // searches and workspace files. Feature code passes semantic props only;
 // every class and color decision is here or in theme/theme.json.
 
-import { Image, Scroll, Text, token, View, WebView } from "nsh";
-import type { ImageAsset, JSX, ViewRef, WebViewNavigation, WebViewRef } from "nsh";
+import { Image, Scroll, signal, Text, token, View, WebView } from "nsh";
+import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
 import { Button } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
 import externalIcon from "./icons/inspector/external.svg";
@@ -43,12 +43,25 @@ function Glyph(props: { name: InspectorGlyph; muted?: boolean; size?: 14 | 16 })
 
 // ---------------------------------------------------------------- layers
 
-/** The conversation area the inspector floats over: its children fill it. */
-export function InspectorHost(props: { children?: JSX.Element; layer?: JSX.Element; testID?: string }) {
+/**
+ * The conversation area the inspector floats over: its children fill it,
+ * and `footer` (the composer) goes below it. The `layer` (the inspector or
+ * its strip) comes last, so the keyboard reaches it after the conversation
+ * and the composer, yet it is drawn over the conversation only, never over
+ * the footer.
+ */
+export function InspectorHost(props: { children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; testID?: string }) {
+  const area = signal<number | null>(null);
   return (
-    <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID}>
-      {props.children}
-      {props.layer}
+    <View class="relative flex-1 min-h-0 min-w-0 flex-col">
+      <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID} onLayout={e => area.set(e.bounds.size.height)}>
+        {props.children}
+      </View>
+      {props.footer}
+      <View class="absolute top-0 left-0 right-0 z-20"
+        style={area() === null ? { bottom: 0, pointerEvents: "box-none" } : { height: area()!, pointerEvents: "box-none" }}>
+        {props.layer}
+      </View>
     </View>
   );
 }
@@ -334,11 +347,13 @@ export function PreviewText(props: Testable & { text: string }) {
 
 /**
  * A web page inside the inspector, in a private session of its own
- * (incognito: no cookies or storage kept, apart from the app). Downloads
- * aren't offered: nothing listens to them.
+ * (incognito: no cookies or storage kept, apart from the app). What the
+ * feature does with its navigations and downloads is its own: this only
+ * passes them on.
  */
 export function BrowserFrame(props: Testable & {
-  src: string; viewRef?: (node: WebViewRef) => void; onNavigation?: (e: WebViewNavigation) => void; onError?: (e: { message: string; code?: string }) => void;
+  src: string; viewRef?: (node: WebViewRef) => void; onNavigation?: (e: WebViewNavigation) => void;
+  onDownload?: (e: WebViewDownload) => void; onError?: (e: { message: string; code?: string }) => void;
 }) {
   return (
     <WebView
@@ -349,6 +364,7 @@ export function BrowserFrame(props: Testable & {
       onNavigationStateChange={props.onNavigation}
       onLoad={props.onNavigation}
       onLoadStart={props.onNavigation}
+      onDownload={props.onDownload}
       onError={props.onError}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}

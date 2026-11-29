@@ -235,8 +235,9 @@ jobs:
 
   # Optional weight-free media service, linux/amd64 only (its locked CPU wheels
   # also cover aarch64, but no arm64 image has been tested, so none is shipped).
-  # Built beside the server and runner; `media-reference` checks it against the
-  # release server binary once `build` is done.
+  # Built beside the server and runner. `media-reference` builds the media
+  # service's test stage from the same source (not this pushed image) and runs
+  # it against the release server binary once `build` is done.
   media:
     if: inputs.media
     needs: guard

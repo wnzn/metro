@@ -8,6 +8,7 @@ import { signal } from "nsh";
 import type { FileEntry, FileListing, FilePreview, SpaceCapabilities } from "../../api/inspector";
 import { Action, Column, Label, Row } from "../../ui";
 import { Breadcrumb, EntryRow, InspectorBody, InspectorButton, InspectorNote, PreviewText } from "../../ui/inspector";
+import { onSessionEnd } from "../../store";
 import { openSpaceSettings } from "../space/spaceSettingsState";
 import { formatBytes } from "./format";
 import { resource } from "./state";
@@ -15,6 +16,8 @@ import type { InspectorTarget, Loaded, Problem } from "./state";
 
 /** The folder each Space's Files tab shows, for this session (not saved). */
 const folders = signal<Record<string, string>>({});
+// Paths only (the server rechecks each read), but none outlive the session.
+onSessionEnd(() => folders.set({}));
 
 const join = (dir: string, name: string) => dir === "." ? name : `${dir}/${name}`;
 const parentOf = (path: string) => { const i = path.lastIndexOf("/"); return i < 0 ? "." : path.slice(0, i); };

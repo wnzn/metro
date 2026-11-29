@@ -5,7 +5,7 @@
 // it never covers them. In a Space the tab lists that Space's runs, this
 // room's first; tasks there are just messages, so it has no task form.
 
-import { announce, cleanup, effect, signal } from "nsh";
+import { announce, cleanup, computed, effect, signal } from "nsh";
 import type { ViewRef } from "nsh";
 import {
   activeEvents,
@@ -42,6 +42,7 @@ import { InspectorBody, InspectorSection } from "../../ui/inspector";
 import { runStatusLabel, runTitle, runTone } from "../activity/runs";
 import { roomTree } from "../Sidebar";
 import { formatTokens } from "./format";
+import { inspectorTarget } from "./state";
 import type { InspectorTarget } from "./state";
 
 /** The task form is open (folded behind "New task" otherwise). Kept while the inspector closes. */
@@ -67,14 +68,24 @@ export function activeTurns(events: readonly RoomEvent[]): number {
   return open.size;
 }
 
+/** A room's active runs as `/v1/runs` last said (the inspector reads it for the room it describes). */
+export const roomRunCount = signal<{ key: string; count: number } | null>(null);
+
 /**
  * Active runs the strip and the toggle count: in the Chat, every Space's
- * (the Chat reads the runs list); in a room, this conversation's, from the
- * activity it already shows (no extra reads).
+ * (the Chat reads the runs list); in a room, this conversation's: the
+ * larger of what its loaded activity shows (quick) and what the room's runs
+ * list last said (which also counts a run started before the loaded events).
  */
 export function activeRunCount(target: InspectorTarget | null) {
-  return target?.kind === "room" ? activeTurns(activeEvents()) : runs().filter(isActiveRun).length;
+  if (target?.kind !== "room") return runs().filter(isActiveRun).length;
+  const listed = roomRunCount();
+  const key = `${target.spaceId}:${target.roomId}`;
+  return Math.max(activeTurns(activeEvents()), listed?.key === key ? listed.count : 0);
 }
+
+/** The count for the conversation the inspector describes, worked out once for the toggle, strip and tab. */
+export const activeRuns = computed(() => activeRunCount(inspectorTarget()));
 
 /** The runs list and, in the Chat, the task form. `onLeave`: opening a run leaves this view (close a sheet first). */
 export function RunsTab(props: { target: InspectorTarget; visible: boolean; onLeave?: () => void }) {

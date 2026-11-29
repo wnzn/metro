@@ -4,6 +4,7 @@
 // access on each request, and nothing here calls a model.
 
 import type { RequestFn } from "./client";
+import { reasonLabel } from "./runnerReasons";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
@@ -58,6 +59,8 @@ export type SpaceCapabilities = {
   mcpServers: McpServer[];
   skills: Skill[];
   skillIssues: number;
+  /** Why the runner's config file can't be used (its servers and skills are off); null when it can. */
+  configError: string | null;
   canManage: boolean;
 };
 
@@ -76,12 +79,14 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
       enabled: s.enabled !== false,
       status: MCP_STATUSES.includes(s.status as McpStatus) ? s.status as McpStatus : "configured",
       toolCount: count(s.tool_count) ?? (Array.isArray(s.tools) ? s.tools.length : 0),
-      reason: text(s.reason, 400),
+      // A fixed reason code (the server normalizes anything else), shown as its sentence.
+      reason: typeof s.reason === "string" && s.reason ? reasonLabel(s.reason) : null,
     }] : []),
     skills: v.skills.flatMap(s => isRecord(s) && typeof s.name === "string" ? [{
       name: s.name.slice(0, 64), description: text(s.description, 600) ?? "", enabled: s.enabled !== false,
     }] : []),
     skillIssues: Array.isArray(v.skill_issues) ? v.skill_issues.length : 0,
+    configError: text(v.config_error, 400)?.split(/\r?\n/, 1)[0] || null,
     canManage: v.can_manage === true,
   };
 }

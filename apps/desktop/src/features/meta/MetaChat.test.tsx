@@ -164,7 +164,8 @@ test("a Space post starts collapsed and opens the exact destination thread", asy
   expect(app.shows("text:Agent: @scout")).toBe(true);
   expect(app.shows(`id:space-post-message:${receipt.id}`)).toBe(true);
   await app.press(`id:space-post-open:${receipt.id}`);
-  await app.waitFor("text:# Dispatch thread");
+  await app.waitFor("id:room-header >> text:Dispatch thread"); // a thread shows its icon, not "# "
+  expect(app.shows("id:room-header >> text:# Dispatch thread")).toBe(false);
   await app.waitFor("text:Second paragraph.");
   await app.waitUntil(() => f.state.afters.some(p => p.includes("dispatch-thread")));
   expect(app.shows("id:chat-view")).toBe(false);
