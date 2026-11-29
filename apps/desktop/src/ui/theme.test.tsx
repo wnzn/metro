@@ -49,7 +49,7 @@ async function expectScheme(app: App, palette: Palette) {
 test("dark is the default, even when the system is light", async () => {
   const app = await openFixture({}, "light");
   await expectScheme(app, dark);
-  expect(bg(app, "id:appearance:dark")).toBe(rgba(dark.primary)); // the checked option
+  expect(bg(app, "id:appearance:dark")).toBe(rgba(dark.card)); // the checked option: a card thumb, not a blue fill
   expect(app.shows("text:Dark")).toBe(true);
   expect(app.storage()[APPEARANCE_KEY]).toBeUndefined(); // nothing written until the user chooses
 });
@@ -68,11 +68,11 @@ test("choosing Light repaints every surface and is saved", async () => {
   await expectScheme(app, light);
   expect(app.storage()[APPEARANCE_KEY]).toBe("light");
   await app.waitFor("text:Appearance saved on this computer.");
-  // Still the primary fill (and readable) with the pointer left on it.
+  // Still the card thumb in foreground ink (readable) with the pointer left on it.
   await app.hover("id:appearance:light");
-  expect(bg(app, "id:appearance:light")).toBe(rgba(light.primary));
-  expect(fg(app, "id:appearance:light >> text:Light")).toBe(rgba(light["primary-foreground"]));
-  expect(bg(app, "id:appearance:dark") ?? "transparent").not.toBe(rgba(light.primary));
+  expect(bg(app, "id:appearance:light")).toBe(rgba(light.card));
+  expect(fg(app, "id:appearance:light >> text:Light")).toBe(rgba(light.foreground));
+  expect(fg(app, "id:appearance:dark >> text:Dark")).toBe(rgba(light["muted-foreground"]));
   await app.press("id:appearance:dark");
   await expectScheme(app, dark);
   expect(app.storage()[APPEARANCE_KEY]).toBe("dark");
@@ -81,7 +81,7 @@ test("choosing Light repaints every surface and is saved", async () => {
 test("a saved Light preference survives a restart", async () => {
   const app = await openFixture({ [APPEARANCE_KEY]: "light" }, "dark");
   await expectScheme(app, light);
-  expect(app.viewStyle("id:appearance:light")?.backgroundColor).toBe(rgba(light.primary));
+  expect(app.viewStyle("id:appearance:light")?.backgroundColor).toBe(rgba(light.card));
 });
 
 test("System follows the operating system live", async () => {
@@ -124,7 +124,9 @@ test("the shown text colors meet WCAG AA on their surfaces, in both schemes", as
 const TEXT_PAIRS: [string, string][] = [
   ["foreground", "background"],
   ["foreground", "card"],
-  ["foreground", "muted"], // ghost Action label on its hover
+  ["foreground", "muted"], // ghost Action label on its hover, the chosen segment's neighbours
+  ["foreground", "secondary-hover"], // a hovered segment
+  ["secondary-foreground", "secondary-hover"], // secondary Action and Chip on hover
   ["muted-foreground", "background"],
   ["muted-foreground", "card"],
   ["muted-foreground", "popover"],
@@ -137,7 +139,11 @@ const TEXT_PAIRS: [string, string][] = [
   ["popover-foreground", "accent"], // menu item keyboard focus
   ["primary-foreground", "primary"],
   ["primary-foreground", "primary-hover"],
-  ["secondary-foreground", "secondary"],
+  ["secondary-foreground", "secondary"], // secondary Action, Chip, suggestion
+  ["muted-foreground", "secondary"],
+  ["link", "background"],
+  ["link", "card"],
+  ["link", "popover"],
   ["secondary-foreground", "background"], // secondary Action
   ["secondary-foreground", "card"],
   ["accent-foreground", "accent"], // selected Chip
@@ -157,7 +163,7 @@ const TEXT_PAIRS: [string, string][] = [
   ["muted-foreground", "sidebar"],
   ["muted-foreground", "sidebar-hover"],
   ["muted-foreground", "sidebar-accent"], // NavItem trailing note when selected
-  // The sidebar's gradient ends lighter: its text stays readable at the bottom, and on the account card.
+  // The sidebar is flat now (gradient-end equals it); its text stays readable on the account card.
   ["sidebar-foreground", "sidebar-gradient-end"],
   ["muted-foreground", "sidebar-gradient-end"],
   ["sidebar-foreground", "sidebar-card"],
@@ -178,7 +184,7 @@ const EDGE_PAIRS: [string, string][] = [
   ["sidebar-indicator", "sidebar"],
   ["sidebar-indicator", "sidebar-hover"], // update dot on a hovered tab or rail button
   ["sidebar-indicator", "sidebar-gradient-end"],
-  ["primary", "muted"], // the chosen segment on its track
+  // The chosen segment is a card thumb with foreground ink and a heavier weight (text pairs above), not a blue fill.
   ["primary", "background"],
   ["primary", "card"],
 ];
@@ -204,9 +210,11 @@ test("surfaces are distinct: cards on the page, the sidebar beside it, popovers 
       expect(palette[a] === palette[b]).toBe(false);
     }
   }
-  expect([light.background, light.sidebar, light.card]).toEqual(["#f8faff", "#f1f5fc", "#ffffff"]);
-  expect([dark.background, dark.sidebar]).toEqual(["#0b0f19", "#081b3b"]);
+  // Graphite (dark) and paper (light) greys: the sidebar a flat step away from the canvas, no navy.
+  expect([light.background, light.sidebar, light.card]).toEqual(["#fbfbfc", "#f3f4f6", "#ffffff"]);
+  expect([dark.background, dark.sidebar, dark.card, dark.popover]).toEqual(["#0f1115", "#0b0d10", "#16191e", "#1c1f25"]);
   expect(dark.popover === dark.card).toBe(false);
+  for (const palette of [dark, light]) expect(palette["sidebar-gradient-end"]).toBe(palette.sidebar);
 });
 
 test("both schemes define the same tokens", () => {
@@ -216,8 +224,9 @@ test("both schemes define the same tokens", () => {
 test("the shared scales retain compact controls and provide the complete brand type and radius scales", () => {
   const t = theme.cssVars.theme as Record<string, string>;
   expect(["sm", "md", "lg", "xl"].map(s => t[`radius-${s}`])).toEqual(["6px", "8px", "12px", "16px"]);
-  expect([t["control-height"], t["control-height-sm"]]).toEqual(["36px", "28px"]);
-  expect(t["text-2xl"]).toBe("24px");
+  expect([t["control-height"], t["control-height-sm"]]).toEqual(["32px", "28px"]);
+  expect(["xs", "sm", "md", "lg", "xl", "2xl", "3xl"].map(s => t[`text-${s}`])).toEqual(["12px", "13px", "15px", "16px", "18px", "22px", "28px"]);
+  expect([t["header-height"], t["sidebar-width"], t["content-width"], t["list-width"]]).toEqual(["48px", "248px", "720px", "960px"]);
   for (const size of ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "display"]) {
     const px = (v: string) => Number(v.replace("px", ""));
     expect(px(t[`leading-${size}`]) > px(t[`text-${size}`])).toBe(true);
@@ -261,14 +270,16 @@ test("the development gallery shows every kind of element, including a sample me
   expect(app.shows("text:Couldn't connect")).toBe(true);
 });
 
-test("Action variants: disabled turns neutral, destructive is an outline in the danger ink, danger is filled", async () => {
+test("Action variants: disabled turns neutral, secondary is a neutral fill, destructive is quiet danger ink, danger is filled", async () => {
   for (const [scheme, palette] of [["dark", dark], ["light", light]] as const) {
     const app = await openFixture({ [APPEARANCE_KEY]: scheme });
     await expectScheme(app, palette);
     expect(bg(app, "id:fx-disabled")).toBe(rgba(palette.muted));
     expect(fg(app, "id:fx-disabled >> text:Fixture off")).toBe(rgba(palette["muted-foreground"]));
     expect(app.enabled("id:fx-disabled")).toBe(false);
-    expect(bg(app, "id:fx-destructive")).toBe(rgba(palette.background));
+    expect(bg(app, "id:fx-destructive") ?? "transparent").toBe("transparent");
+    expect(bg(app, "id:fx-secondary")).toBe(rgba(palette.secondary));
+    expect(fg(app, "id:fx-secondary >> text:Fixture secondary")).toBe(rgba(palette["secondary-foreground"]));
     expect(fg(app, "id:fx-destructive >> text:Fixture remove")).toBe(rgba(palette.destructive));
     // Every disabled variant: the same muted surface and muted text.
     expect(bg(app, "id:fx-destructive-off")).toBe(rgba(palette.muted));
@@ -416,6 +427,51 @@ test("menus open and close with and without reduced motion (fade + 0.98 scale, n
     await app.waitFor("id:fx-menu-rename", { state: "gone" });
     await app.waitFor("text:Last: rename");
   }
+});
+
+// Hue in degrees (0-360) of a #rrggbb colour, or null for a grey.
+function hue(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d < 0.04) return null;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
+test("the chrome has no violet: agent tones, mentions, Space tiles, file families and the AI brand colour", () => {
+  const violet = (hex: string) => { const h = hue(hex); return h !== null && h >= 250 && h <= 320; };
+  const names = ["tone-agent", "tone-agent-foreground", "mention-agent", "mention-agent-foreground",
+    ...[1, 2, 3, 4, 5, 6].map((n) => `space-tile-${n}`), ...["video", "webm"].flatMap((e) => [`ext-${e}`, `ext-${e}-foreground`])];
+  const found: string[] = [];
+  for (const [scheme, palette] of [["dark", dark], ["light", light]] as const) {
+    for (const name of names) if (violet(palette[name])) found.push(`${scheme} ${name} ${palette[name]}`);
+  }
+  if (violet(theme.cssVars.theme["brand-ai"])) found.push(`brand-ai ${theme.cssVars.theme["brand-ai"]}`);
+  expect(found).toEqual([]);
+});
+
+test("DataTable: one header row, a row per item with tabular end-aligned numbers, each row spoken as one line", async () => {
+  const app = await openFixture({ [APPEARANCE_KEY]: "dark" });
+  await expectScheme(app, dark);
+  expect(app.shows("label:Tokens, This conversation 1,200, Today 3,400")).toBe(true);
+  expect(app.shows("label:Model calls, This conversation 2, Today none")).toBe(true);
+  expect(app.shows("id:fx-table:tokens >> text:1,200")).toBe(true);
+  expect(app.shows("id:fx-table:calls >> text:—")).toBe(true);
+  expect(fg(app, "id:fx-table:tokens >> text:1,200")).toBe(rgba(dark.foreground));
+});
+
+test("Drawer: opens as a dialog over the app, and Escape or the scrim closes it", async () => {
+  const app = await openFixture({ [APPEARANCE_KEY]: "dark" });
+  await expectScheme(app, dark);
+  expect(app.shows("id:fx-drawer")).toBe(false);
+  await app.press("id:fx-drawer-open");
+  await app.waitFor("id:fx-drawer >> text:Fixture drawer content");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:fx-drawer", { state: "gone" });
+  await app.press("id:fx-drawer-open");
+  await app.waitFor("id:fx-drawer-backdrop");
+  await app.press("id:fx-drawer-backdrop");
+  await app.waitFor("id:fx-drawer", { state: "gone" });
 });
 
 test("a Space's tile color is fixed by its id and drawn from the six tile tones", () => {
