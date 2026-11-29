@@ -57,7 +57,9 @@ mkdir -p "$C" && chmod 700 "$C"
 ```
 
 `METRO_ORG_ADMINS` lists admins by stable id: for local accounts, the
-username. Being an admin gives no access to anyone's Spaces. The env file
+username. Admin rights alone give no access to anyone's Spaces, but an
+admin who reissues a local account's token can sign in as that person
+([trust boundaries](#trust-boundaries)). The env file
 uses Docker's `--env-file` format, so its values aren't quoted.
 
 ### 2. Start it
@@ -528,6 +530,8 @@ in the same or a later pull request, because only a version bump releases.
   organization runners, and, with local accounts, create accounts and
   reissue or revoke their tokens. They don't gain access to any Space by
   being admins, and a new account is never added to a Space for them.
+  Reissuing an account's token lets the admin sign in and act as that
+  person, with that person's Spaces, Chats, DMs, Pages and connections.
 - **Members:** everyone in a Space can read all of its rooms and threads, and
   address its agent. The agent can use the runner's tools and spawn threads
   that use them too, so every member can effectively read any file in the

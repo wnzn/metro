@@ -78,9 +78,10 @@ The rules describe the current source. For the published changes, see
   deleted Space. It revokes its dedicated token, detaches its runner and
   stops its runs.
 - A server has one organization. Org admins are the stable user ids in
-  `METRO_ORG_ADMINS`, a JSON array. There's no other admin role, and being
-  an admin grants no access to anyone's Spaces, Chats, DMs, pages or
-  connections.
+  `METRO_ORG_ADMINS`, a JSON array. There's no other admin role. Admin
+  rights get no bypass in any Space, Chat, DM, Page or connection access
+  check. With local accounts, admins manage the managed accounts and can
+  reissue one's token, which lets them sign in and act as that person.
 - The database is pinned to one identity namespace. Never assign legacy or
   foreign history to anyone.
 - The **directory** lets signed-in people find others who have signed in to
