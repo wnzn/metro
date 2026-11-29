@@ -55,6 +55,7 @@ export function PagesHome(props: { route: Home }) {
     <Column gap={2}>
       <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All pages" onPress={() => goPages()} /></Row></If>
       <PageHeader title={inSpace() ? `${scopeName(scopeId())} pages` : "Pages"}
+        mark={spaces().find(s => s.id === scopeId())?.icon}
         subtitle={inSpace() ? scopeAudience(scopeId()) : "Private and shared dashboards or briefs."}>
         <Action testID="new-page" label="New page" variant="primary" onPress={() => creating.set("prompt")} />
       </PageHeader>

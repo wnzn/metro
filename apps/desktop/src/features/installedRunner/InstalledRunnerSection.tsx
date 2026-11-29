@@ -4,7 +4,7 @@
 // Opening reads (including each chosen folder's state); Set up, Reconnect,
 // Show folder, Change and Use default act only when pressed.
 
-import { Clipboard, effect, signal, untracked } from "nsh";
+import { Clipboard, effect, platform, signal, untracked } from "nsh";
 import type { JSX } from "nsh";
 import { runnerBusy, runners } from "../../settings";
 import { attachMany, eligibleSpaces, installedFolderRefreshExhausted, installedRunnerChoice, retryInstalledFolderRefresh, runnerAttachBusy, runnerSessionKey } from "../../runnersState";
@@ -33,6 +33,8 @@ import {
   showRunnerFolder,
 } from "./installedRunner";
 import type { InstalledRunner } from "./installedRunner";
+import { RunnerConfigSection } from "./RunnerConfigSection";
+import { runnerConfigCall } from "./runnerConfig";
 
 export function installedRunnerBadge(r: InstalledRunner): { tone: Tone; label: string } {
   switch (r.state) {
@@ -141,6 +143,11 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
   const r = () => props.r;
   const badge = () => installedRunnerBadge(r());
   const version = () => runners()?.find((item) => item.id === ownedInstalledRunner()?.id)?.presence?.version;
+  const configCall = platform.name === "web" ? null : runnerConfigCall();
+  const configScope = () => {
+    const id = ownedInstalledRunner()?.id;
+    return configCall && id && id === r().runner?.id ? [JSON.stringify([runnerSessionKey(), id])] : [];
+  };
   // Which folders were chosen: a read, so rows can show them and offer Use default.
   effect(() => {
     const id = r().runner?.id;
@@ -155,7 +162,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
     >
       <SettingRow
         label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not registered yet")}
-        description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks or MCP servers.`}
+        description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.`}
       >
         <Badge testID="installed-runner-state" tone={badge().tone} label={badge().label} />
       </SettingRow>
@@ -184,6 +191,9 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
         </If>
       </SettingRow>
       <StaleFolders />
+      <Each of={configScope()} key={key => key}>
+        {() => configCall && <RunnerConfigSection call={configCall} disabled={folderBusy()} />}
+      </Each>
       <Notes />
       <If when={r().canReconnect}>
         <Column padX={4} padY={3} gap={2}>

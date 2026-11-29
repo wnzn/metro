@@ -172,8 +172,15 @@ export function pagesFixture() {
     if (!page || !visible(page, user) || (page.deleted_at && op !== "undelete")) return fail(404, "no such page");
     const view = caps(page, user);
     if (!op && method === "PATCH") {
+      if (((body.title !== undefined || body.icon !== undefined) && !view.can_edit) ||
+          (body.members_edit !== undefined && !view.can_manage)) {
+        return fail(403, "you can't change this");
+      }
       if (body.base_version && body.base_version !== page.head_version) return fail(409, "head changed", { head_version: page.head_version });
-      return ok(caps(save(id, { title: body.title ?? page.title, icon: body.icon ?? null, members_edit: body.members_edit ?? page.members_edit }, "rename", user), user));
+      const metadata = { icon: body.icon === undefined ? page.icon : body.icon, members_edit: body.members_edit ?? page.members_edit };
+      const updated = body.title !== undefined ? save(id, { title: body.title, ...metadata }, "rename", user) : { ...page, ...metadata };
+      entries.set(id, updated);
+      return ok(caps(updated, user));
     }
     if (!op && method === "DELETE") { entries.set(id, { ...page, deleted_at: new Date().toISOString() }); return { status: 204 }; }
     if (!op) return { ...ok(view), delay: state.delayPage === id ? state.delay : 0 };

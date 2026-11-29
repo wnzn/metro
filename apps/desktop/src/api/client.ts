@@ -25,7 +25,7 @@ import { canonicalAddressing, canonicalEventTime, canonicalStableId, readPostedN
 import type { PostedSenderNotes } from "../features/senderNotices/response";
 
 /** `anchorEventId` distinguishes a reply thread from a delegated thread. */
-export type Room = { id: string; name: string; parentRoomId?: string; anchorEventId?: number };
+export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number };
 /** A thread of the personal Chat: a new one, or a reply thread under a main-Chat message. */
 export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number };
 /**
@@ -137,7 +137,7 @@ export type EventAttachment = AttachedFile | { removed: true };
 export const MAX_MESSAGE_ATTACHMENTS = 10;
 export type SpaceRole = "owner" | "member";
 /** `runnerPaired` says nothing about liveness; null is local, awaiting exact post-write proof. */
-export type Space = { id: string; name: string; role: SpaceRole; runnerPaired: boolean | null };
+export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null };
 export type Member = { userId: string; role: SpaceRole };
 /** An agent run in a Space the user belongs to (GET /v1/runs, newest first). */
 export type Run = {
@@ -880,6 +880,14 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
+    async updateRoomIcon(spaceId: string, roomId: string, icon: string | null): Promise<Room> {
+      const data = await request("PATCH", room(spaceId, roomId), { icon });
+      if (!isRoom(data) || String(data.id) !== roomId || data.icon !== icon) {
+        throw new ApiError("protocol", "The server did not confirm the room icon.");
+      }
+      return toRoom(data);
+    },
+
     async replyThread(spaceId: string, roomId: string, eventId: number): Promise<Room> {
       const data = await request("POST", `${room(spaceId, roomId)}/events/${eventId}/thread`);
       if (!isRoom(data) || data.anchor_event_id !== eventId || String(data.parent_room_id) !== roomId || String(data.id) === roomId) {
@@ -1126,7 +1134,8 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function isSpace(v: unknown): v is { id: string | number; name: string; role: SpaceRole; runner_paired: boolean } {
+type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown };
+function isSpace(v: unknown): v is WireSpace {
   return (
     isObject(v) &&
     (typeof v.id === "string" || typeof v.id === "number") &&
@@ -1136,9 +1145,11 @@ function isSpace(v: unknown): v is { id: string | number; name: string; role: Sp
   );
 }
 
-function toSpace(v: { id: string | number; name: string; role: SpaceRole; runner_paired: boolean }): Space {
-  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired };
+function toSpace(v: WireSpace): Space {
+  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon) };
 }
+
+const iconMetadata = (icon: unknown) => typeof icon === "string" ? { icon } : icon === null ? { icon: null } : {};
 
 const isId = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 const isToken = (v: unknown): v is string => typeof v === "string" && v.length > 0 && !/\s/.test(v);
@@ -1410,7 +1421,7 @@ function toConnection(v: Record<string, unknown> & { id: string | number; name: 
 }
 
 const isEventId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-type WireRoom = { id: string | number; name: string; parent_room_id?: string | number | null; anchor_event_id?: number | null };
+type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null };
 function isRoom(v: unknown): v is WireRoom {
   return isObject(v) && isId(v.id) && typeof v.name === "string" && (v.parent_room_id == null || isId(v.parent_room_id)) &&
     (v.anchor_event_id == null || (isEventId(v.anchor_event_id) && v.parent_room_id != null));
@@ -1418,7 +1429,7 @@ function isRoom(v: unknown): v is WireRoom {
 
 function toRoom(v: WireRoom): Room {
   return {
-    id: String(v.id), name: v.name,
+    id: String(v.id), name: v.name, ...iconMetadata(v.icon),
     ...(v.parent_room_id != null ? { parentRoomId: String(v.parent_room_id) } : {}),
     ...(v.anchor_event_id != null ? { anchorEventId: v.anchor_event_id } : {}),
   };

@@ -135,13 +135,15 @@ const client: Client | null = env.present ? createClient(env.endpoint) : null;
  * `/v1/local-tools/runner` only. Never reaches a Metro server: the bridge
  * answers, using the session it already holds. Null without the launcher.
  */
-export function localRunnerCall(): ((method: BridgeMethod, path: string, body?: { runner_id: string } | { path: string }) => Promise<unknown>) | null {
+export function localRunnerCall(): ((method: BridgeMethod, path: string, body?: { runner_id: string } | { path: string } |
+  { argv: string[]; timeout_secs?: number; env?: Record<string, string> }) => Promise<unknown>) | null {
   if (!client) return null;
   return (method, path, body) => {
     if (path !== "/v1/local-tools/runner" && !path.startsWith("/v1/local-tools/runner/")) {
       return Promise.reject(new BridgeError("invalid", "Not a local runner request."));
     }
-    return client.call(method, path, method === "GET" ? undefined : body ?? {});
+    const noBody = method === "GET" || (method === "DELETE" && path.startsWith("/v1/local-tools/runner/config/"));
+    return client.call(method, path, noBody ? undefined : body ?? {});
   };
 }
 

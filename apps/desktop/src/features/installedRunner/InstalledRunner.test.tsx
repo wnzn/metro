@@ -26,6 +26,21 @@ function bridgeWithRunner(f: F, runnerId: string | null, name: string, opts: Opt
   const t = { log };
   const folders = new Map<string, string>();
   const problems = new Map<string, string>();
+  const configRoot = "/v1/local-tools/runner/config";
+  const mcp = new Map<string, { argv: string[]; timeout_secs?: number; env?: Record<string, string> }>();
+  const configLive = { reason: null as string | null };
+  let skillsDir: string | null = null;
+  const config = () => ({
+    error: null, path: "/mock/config.json",
+    mcp_note: "MCP works only while this runner serves exactly one Space.",
+    default_timeout_secs: 60, max_timeout_secs: 90, skills_dir: skillsDir,
+    skills: skillsDir ? [{ name: "pdf", description: "Read PDFs." }] : [],
+    skill_issues: skillsDir ? ["broken: No SKILL.md."] : [],
+    mcp_servers: [...mcp].map(([name, s]) => ({
+      name, argv: s.argv, timeout_secs: s.timeout_secs ?? null, env_keys: Object.keys(s.env ?? {}),
+      status: configLive.reason ? "error" : "ok", tool_count: 2, reason: configLive.reason,
+    })),
+  });
   const st = { state: opts.state ?? "online", canReconnect: opts.canReconnect ?? false, runnerId, delay: 0, status: 200, available: opts.available ?? true };
   const status = () => ({
     marker: opts.requested === false ? "absent" : "accepted",
@@ -45,6 +60,16 @@ function bridgeWithRunner(f: F, runnerId: string | null, name: string, opts: Opt
     log.push({ method: req.method, path, body: req.body });
     if (header(req as any, "authorization") !== `Bearer ${BRIDGE_TOKEN}`) return { status: 401, body: { error: { code: "unauthorized", message: "Unauthorized." } } };
     if (opts.legacy && path.startsWith("/v1/local-tools/runner")) return { status: 404, body: { error: { code: "not_found", message: "unknown path" } } };
+    if (req.method === "GET" && path === configRoot) return { status: 200, body: config() };
+    if (path.startsWith(`${configRoot}/`) && (req.method === "PUT" || req.method === "DELETE")) {
+      if (req.method === "DELETE" && req.body?.trim()) return { status: 422, body: { error: { code: "invalid", message: "No body expected." } } };
+      const body = JSON.parse(req.body ?? "{}");
+      const name = path.split("/").at(-1)!;
+      if (path === `${configRoot}/skills`) skillsDir = body.path ?? null;
+      else if (req.method === "DELETE") mcp.delete(name);
+      else mcp.set(name, { ...body, env: body.env ?? mcp.get(name)?.env });
+      return { status: 200, body: config() };
+    }
     if (path === "/v1/local-tools/runner" && req.method === "GET") {
       if (opts.unavailableFor && b.state.session?.account_id === opts.unavailableFor) {
         return { status: 200, body: { ...status(), available: false, runner: null, state: "unavailable" } };
@@ -98,7 +123,7 @@ function bridgeWithRunner(f: F, runnerId: string | null, name: string, opts: Opt
     const inner = (b.network as any)[`${method} ${BRIDGE}/v1/*`];
     network[`${method} ${BRIDGE}/v1/*`] = (req: Req) => (new URL(req.url).pathname.startsWith("/v1/local-tools") ? handle(req) : inner(req));
   }
-  return { log, network, st, folders, problems };
+  return { log, network, st, folders, problems, configLive };
 }
 
 async function openWith(f: F, t: ReturnType<typeof bridgeWithRunner> | null, manualClock = false) {
@@ -128,6 +153,68 @@ async function signInToRunners(app: App, user: string) {
 const text = (app: App) => app.texts().join(" | ");
 const posts = (t: ReturnType<typeof bridgeWithRunner>) => t.log.filter((l) => l.method === "POST");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("configures a local MCP server with argv, keeps write-only environment on edit, and manages skills", async () => {
+  const f = world();
+  const mine = f.addRunner("This PC", "personal", "alice");
+  const t = bridgeWithRunner(f, mine.id, mine.name);
+  const app = await openWith(f, t);
+  await signInToRunners(app, "alice");
+  const root = "/v1/local-tools/runner/config";
+  const server = `${root}/mcp/notes`;
+  const payloads = () => t.log.filter(r => r.path === server && r.method === "PUT").map(r => JSON.parse(r.body!));
+  await app.waitFor("id:runner-config-toggle:toggle");
+  expect(t.log.some(r => r.path === root)).toBe(false);
+  await app.press("id:runner-config-toggle:toggle");
+  await app.waitFor("text:MCP works only while this runner serves exactly one Space.");
+  await app.press("id:runner-mcp-add");
+  await app.type("id:runner-mcp-name", "notes");
+  await app.type("id:runner-mcp-argv:0", "/tools with spaces/notes");
+  await app.press("id:runner-mcp-arg-add");
+  await app.type("id:runner-mcp-argv:1", "one two");
+  await app.type("id:runner-mcp-timeout", "91");
+  expect(app.enabled("id:runner-mcp-save")).toBe(false);
+  await app.clear("id:runner-mcp-timeout");
+  await app.type("id:runner-mcp-timeout", "30");
+  await app.press("id:runner-mcp-env-add");
+  await app.type("id:runner-mcp-env-key:0", "MCP_LEVEL");
+  await app.type("id:runner-mcp-env-value:0", "local-fixture");
+  await app.press("id:runner-mcp-save");
+  await app.waitFor("text:Ready · 2 tools");
+  expect(payloads()).toEqual([{ argv: ["/tools with spaces/notes", "one two"], timeout_secs: 30, env: { MCP_LEVEL: "local-fixture" } }]);
+  await app.waitFor("text:Environment keys: MCP_LEVEL");
+  expect(text(app)).not.toContain("local-fixture");
+
+  await app.press("id:runner-mcp-edit:notes");
+  expect(app.shows("id:runner-mcp-env-value:0")).toBe(false);
+  await app.press("id:runner-mcp-env-replace");
+  expect(app.value("id:runner-mcp-env-value:0")).toBe("");
+  expect(app.enabled("id:runner-mcp-save")).toBe(false);
+  await app.press("id:runner-mcp-env-replace");
+  await app.press("id:runner-mcp-save");
+  await app.waitFor("id:runner-mcp-editor", { state: "gone" });
+  expect(payloads()[1]).toEqual({ argv: ["/tools with spaces/notes", "one two"], timeout_secs: 30 });
+  t.configLive.reason = "MCP tools/list failed: [-1] local-fixture";
+  await app.press("id:runner-config-refresh");
+  await app.waitFor("text:Error · 2 tools");
+  await app.waitFor("text:MCP tools/list failed: [-1]");
+  expect(text(app)).not.toContain("local-fixture");
+  await app.press("id:runner-mcp-remove:notes");
+  expect(t.log.some(r => r.path === server && r.method === "DELETE")).toBe(false);
+  await app.press("id:runner-mcp-remove:notes:confirm");
+  await app.waitFor("text:No MCP servers configured.");
+  expect(t.log.find(r => r.path === server && r.method === "DELETE")?.body ?? null).toBe(null);
+
+  await app.press("id:runner-skills-choose");
+  await app.type("id:runner-skills-input", "/library/agent skills");
+  await app.press("id:runner-skills-save");
+  await app.waitFor("text:pdf · Read PDFs.");
+  await app.waitFor("text:broken: No SKILL.md.");
+  await app.press("id:runner-skills-clear");
+  await app.press("id:runner-skills-clear:confirm");
+  await app.waitFor("text:No folder selected.");
+  expect(t.log.find(r => r.path === `${root}/skills` && r.method === "PUT")?.body).toBe('{"path":"/library/agent skills"}');
+});
 
 test("an attached Space's folder can be changed and reset, with validation errors inline", async () => {
   const f = world();
