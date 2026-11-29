@@ -30,12 +30,14 @@ export const AGENT_PALETTE = [
   { value: "#7c3aed", name: "Violet", fill: "bg-[#7c3aed]", ink: lightInk },
 ] as const;
 
-const paletteEntry = (color: string) => AGENT_PALETTE.find((c) => c.value === color.toLowerCase()) ?? AGENT_PALETTE[0];
+// An unknown colour draws in the chrome's agent tone (teal-leaning Cyan), never Indigo or Violet;
+// stored colours, those two included, still draw as chosen.
+const paletteEntry = (color: string) => AGENT_PALETTE.find((c) => c.value === color.toLowerCase()) ?? AGENT_PALETTE[1];
 
 const box: Record<AgentAvatarSize, string> = {
   xs: "size-[16px] rounded-[4px]",
   sm: "size-[20px] rounded-[5px]",
-  md: "size-[32px] rounded-(--radius-sm)",
+  md: "size-[32px] rounded-(--radius-md)",
   lg: "size-[72px] rounded-(--radius-lg)",
 };
 const ink: Record<AgentAvatarSize, string> = {

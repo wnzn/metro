@@ -1,0 +1,112 @@
+Interface glyphs: src/ui/icons/*.svg and src/ui/icons/inspector/*.svg
+=====================================================================
+
+Every interface glyph below is a Lucide icon. Metro keeps its own file names
+(the app's icon names) and changes only the presentation attributes: one line,
+a black stroke (tinted at runtime), stroke-width 1.75 and a 16x16 intrinsic
+size. The path data is unchanged. Not covered here: brand-*.svg (see
+LICENSE-brand-marks.txt) and Metro's own metro.svg and metro-horizontal.svg.
+
+Source
+  npm package  lucide-static 1.84.0 (ISC)
+  tarball      https://registry.npmjs.org/lucide-static/-/lucide-static-1.84.0.tgz
+  integrity    sha512-nr7xSL04HGusrhcIsFeUrPN0uGQ0ZJFx3oTBZStMBSjszS0xOtI/sl1YrRH3iQ1MDPo+yrJZlAmk2u+4P3WvIQ==
+  repository   https://github.com/lucide-icons/lucide
+
+Files (Metro file <- upstream icons/<name>.svg)
+  agent.svg                    <- sparkles.svg
+  appearance.svg               <- contrast.svg
+  at.svg                       <- at-sign.svg
+  attach.svg                   <- paperclip.svg
+  chat.svg                     <- message-square.svg
+  check.svg                    <- check.svg
+  chevron-down.svg             <- chevron-down.svg
+  chevron-right.svg            <- chevron-right.svg
+  clock.svg                    <- clock.svg
+  close.svg                    <- x.svg
+  copy.svg                     <- copy.svg
+  device.svg                   <- monitor.svg
+  file-audio.svg               <- file-audio.svg
+  file-document.svg            <- file-text.svg
+  file-image.svg               <- file-image.svg
+  file.svg                     <- file-text.svg
+  file-video.svg               <- file-video.svg
+  forward.svg                  <- forward.svg
+  hash.svg                     <- hash.svg
+  library.svg                  <- library.svg
+  logout.svg                   <- log-out.svg
+  more.svg                     <- ellipsis.svg
+  panel-left.svg               <- panel-left.svg
+  panel-right.svg              <- panel-right.svg
+  pause.svg                    <- pause.svg
+  pencil.svg                   <- pencil.svg
+  person.svg                   <- user.svg
+  play.svg                     <- play.svg
+  plus.svg                     <- plus.svg
+  providers.svg                <- plug.svg
+  reaction.svg                 <- smile-plus.svg
+  reply.svg                    <- reply.svg
+  routing.svg                  <- git-fork.svg
+  runner.svg                   <- terminal.svg
+  search.svg                   <- search.svg
+  send.svg                     <- send-horizontal.svg
+  server.svg                   <- server.svg
+  settings.svg                 <- settings.svg
+  thread.svg                   <- messages-square.svg
+  trash.svg                    <- trash-2.svg
+  upload.svg                   <- upload.svg
+  inspector/back.svg           <- arrow-left.svg
+  inspector/forward.svg        <- arrow-right.svg
+  inspector/external.svg       <- external-link.svg
+  inspector/folder.svg         <- folder.svg
+  inspector/globe.svg          <- globe.svg
+  inspector/minimize.svg       <- minus.svg
+  inspector/refresh.svg        <- refresh-cw.svg
+  inspector/sliders.svg        <- sliders-horizontal.svg
+
+License (the package's LICENSE file, verbatim)
+----------------------------------------------
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

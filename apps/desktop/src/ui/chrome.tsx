@@ -183,7 +183,7 @@ const focusRing = focusRingClass;
 export function IconButton(props: { icon: IconName; accessibilityLabel: string; onPress: () => void; testID?: string; disabled?: boolean; tooltip?: string }) {
   return (
     <Button
-      class={cx("items-center justify-center size-[30px] rounded-(--radius-sm) hover:bg-muted active:bg-muted", transitionClass, disabledClass, focusRing)}
+      class={cx("items-center justify-center size-[32px] rounded-(--radius-md) hover:bg-muted active:bg-muted", transitionClass, disabledClass, focusRing)}
       onPress={props.onPress}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
@@ -206,10 +206,10 @@ export function PanelToggle(props: {
   const label = () => `${props.expanded ? "Hide" : "Show"} ${props.name}${props.status ? `, ${props.status}` : ""}`;
   const shortcut = () => props.shortcut ? ` (${keymap.label("mod+" + props.shortcut.toLowerCase())})` : "";
   return (
-    <View role="button" focusable class={cx("relative shrink-0 size-[36px] items-center justify-center rounded-(--radius-md) hover:bg-muted", transitionClass, focusRing)}
+    <View role="button" focusable class={cx("relative shrink-0 size-[32px] items-center justify-center rounded-(--radius-md) hover:bg-muted", transitionClass, focusRing)}
       testID={props.testID} accessibilityLabel={label()} accessibilityState={{ expanded: props.expanded }}
       tooltip={<Text class={tooltipClass}>{label() + shortcut()}</Text>} onPress={props.onPress}>
-      <Icon name={props.side === "left" ? "panel-left" : "panel-right"} color={props.expanded ? "accent" : "muted"} size={20} />
+      <Icon name={props.side === "left" ? "panel-left" : "panel-right"} color={props.expanded ? "default" : "muted"} size={20} />
       <If when={props.attention}>
         <View class="absolute right-[6px] top-[6px] size-[7px] rounded-full bg-primary border border-background" accessibilityElementsHidden testID={`${props.testID}-attention`} />
       </If>
@@ -229,7 +229,7 @@ export function spaceInitial(name: string): string {
 export function SpaceTile(props: { initial: string; seed: string; size?: "sm" | "md"; mark?: string | null }) {
   const md = () => props.size === "md";
   return (
-    <View class={cx("items-center justify-center", md() ? "size-[28px] rounded-(--radius-md)" : "size-[20px] rounded-[5px]", spaceTileFor(props.seed))} accessibilityElementsHidden>
+    <View class={cx("items-center justify-center", md() ? "size-[28px] rounded-(--radius-md)" : "size-[20px] rounded-(--radius-sm)", spaceTileFor(props.seed))} accessibilityElementsHidden>
       <IconMark value={props.mark} initial={props.initial} tile size={md() ? 16 : 14} />
     </View>
   );
@@ -276,14 +276,14 @@ export function RailButton(props: {
     >
       {/* The selected place: an accent bar at the rail's edge, as in the open sidebar. */}
       <If when={props.selected}>
-        <View class="absolute left-[-8px] top-[10px] bottom-[10px] w-[3px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="absolute left-[-8px] top-[10px] bottom-[10px] w-[2px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
       <If
         when={props.content}
         else={
           <If
             when={props.initial}
-            else={<Icon name={props.icon ?? "more"} color={props.selected ? "sidebar-indicator" : "sidebar"} size={20} />}
+            else={<Icon name={props.icon ?? "more"} color={props.selected ? "sidebar-active" : "muted"} size={20} />}
           >
             {(letter) => <SpaceTile initial={letter()} seed={props.seed ?? letter()} mark={props.mark} size="md" />}
           </If>
@@ -588,7 +588,7 @@ export function Modal(props: Testable & {
     // A compact modal (a short form, a question) is as tall as its content.
     if (props.size === "compact") return { width: Math.max(300, Math.min(460, w.width - margin)), maxHeight: w.height - margin };
     if (props.size === "full-height") return { width: Math.max(320, w.width - 16), height: w.height - 16 };
-    if (props.size === "form") return { width: Math.max(300, Math.min(640, w.width - margin)), height: Math.min(500, w.height - margin) };
+    if (props.size === "form") return { width: Math.max(300, Math.min(960, w.width - (compactWidth() ? margin : 96))), height: Math.min(720, w.height - (compactWidth() ? margin : 96)) };
     return { width: Math.max(320, Math.min(1080, w.width - margin)), height: Math.max(360, Math.min(800, w.height - margin)) };
   };
   return (
@@ -606,7 +606,7 @@ export function Modal(props: Testable & {
         if (!e.open && !props.guardDismiss) props.onClose();
       }}
       backdropClass="bg-black/55"
-      class="m-auto flex-col overflow-hidden rounded-(--radius-xl) border border-border bg-background shadow-lg"
+      class="m-auto flex-col overflow-hidden rounded-(--radius-xl) border border-border bg-background shadow-2xl"
       style={size()}
     >
       {props.children}
@@ -635,7 +635,7 @@ export function ModalNavSection(props: Testable & { label: string; compact?: boo
   return (
     <If when={!(props.compact ?? compactWidth())}>
       <View class={cx("shrink-0 flex-col mx-(--space-1) px-(--space-2) pt-(--space-1)", props.divided && "border-t border-sidebar-border mt-(--space-1)")}>
-        <Text class={cx(textClass.xs, "font-semibold uppercase tracking-wider text-muted-foreground")} role="header"
+        <Text class={cx(textClass.sm, "font-medium text-muted-foreground")} role="header"
           testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} style={{ numberOfLines: 1 }}>
           {props.label}
         </Text>
@@ -650,12 +650,12 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
   return (
     <Button
       class={cx(
-        // As the main sidebar's rows (NavItem): a soft pill with an accent bar at its start, the same insets.
+        // As the main sidebar's rows (NavItem): a neutral fill with a 2-point blue rail at its start, the same insets.
         "relative flex-row items-center gap-(--space-2) rounded-(--radius-md) px-(--space-3)",
         transitionClass,
         focusRing,
-        // 40px rows in the side nav; the compact row of tabs keeps its own height.
-        props.compact ? "py-[7px]" : "min-h-[40px] py-[8px]",
+        // 32px rows in the side nav; the compact row of tabs keeps its own height.
+        props.compact ? "py-[6px]" : "min-h-[32px] py-[6px]",
         props.selected ? "bg-sidebar-accent" : "hover:bg-sidebar-hover active:bg-sidebar-hover",
       )}
       role="tab"
@@ -665,14 +665,14 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
       accessibilityLabel={props.dot ? `${label()}, ${props.dot}` : label()}
     >
       <If when={props.selected && !props.compact}>
-        <View class="absolute left-0 top-[9px] bottom-[9px] w-[3px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="absolute left-0 top-[7px] bottom-[7px] w-[2px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
-      <Icon name={props.icon} color={props.selected ? "sidebar-indicator" : "sidebar"} />
-      <Text class={cx("text-(length:--text-sm)", props.dot && "shrink min-w-0", props.selected ? "font-semibold text-sidebar-accent-foreground" : "text-sidebar-foreground")} style={{ numberOfLines: 1 }}>
+      <Icon name={props.icon} color={props.selected ? "sidebar-active" : "muted"} />
+      <Text class={cx("text-(length:--text-sm)", props.dot && "shrink min-w-0", props.selected ? "font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground")} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <If when={props.dot}>
-        <View class="size-[7px] shrink-0 rounded-full bg-sidebar-indicator" accessibilityElementsHidden testID={props.testID ? `${props.testID}:dot` : undefined} />
+        <View class="size-[8px] shrink-0 rounded-full bg-sidebar-indicator" accessibilityElementsHidden testID={props.testID ? `${props.testID}:dot` : undefined} />
       </If>
     </Button>
   );
@@ -681,7 +681,7 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
 /** A modal's tabs in one wrapping row (compact windows). */
 export function ModalTabRow(props: Testable & { children?: JSX.Element }) {
   return (
-    <View class="flex-row flex-wrap gap-[2px] bg-sidebar border-b border-sidebar-border px-(--space-2) py-(--space-2)"
+    <View class="flex-row flex-wrap gap-[2px] bg-background border-b border-border px-(--space-2) py-(--space-2)"
       testID={props.testID} accessibilityLabel={props.accessibilityLabel} role="tablist">
       {props.children}
     </View>

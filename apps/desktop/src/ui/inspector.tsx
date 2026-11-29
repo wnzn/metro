@@ -202,7 +202,7 @@ export function InspectorSection(props: Testable & { title: string; trailing?: J
   return (
     <View class="flex-col gap-(--space-2)" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <View class="flex-row items-center gap-(--space-2) min-h-[24px]">
-        <Text class={cx(textClass.xs, "flex-1 font-semibold uppercase tracking-wide text-muted-foreground")} role="header">{props.title}</Text>
+        <Text class={cx(textClass.sm, "flex-1 font-semibold text-foreground")} role="header">{props.title}</Text>
         {props.trailing}
       </View>
       {props.children}
