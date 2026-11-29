@@ -1680,6 +1680,8 @@ export function SettingRow(props: Testable & { label: string; description?: stri
 export type DataTableColumn = {
   key: string;
   label: string;
+  /** What screen readers say for the column when its short label isn't enough ("This conversation" for "Here"). */
+  accessibilityLabel?: string;
   /** Numbers: end-aligned, tabular figures. */
   numeric?: boolean;
 };
@@ -1710,7 +1712,7 @@ export function DataTable(props: Testable & {
 }) {
   const cell = (column: DataTableColumn) => cx("flex-1 min-w-0", column.numeric && "items-end");
   const spoken = (row: DataTableRow) =>
-    [row.label, ...props.columns.map((c) => `${c.label} ${row.values[c.key] ?? "none"}`)].join(", ");
+    [row.label, ...props.columns.map((c) => `${c.accessibilityLabel ?? c.label} ${row.values[c.key] ?? "none"}`)].join(", ");
   return (
     <View class="flex-col" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <View class="flex-row items-end gap-(--space-3) min-h-[32px] px-(--space-3) pb-(--space-1)" accessibilityElementsHidden>

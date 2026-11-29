@@ -35,10 +35,10 @@ const cell = (t: UsageTotals | undefined, field: Field | "modelCalls"): string |
  */
 function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
   const periods = () => [
-    ...(props.usage.conversation ? [{ key: "conversation", label: "Here", totals: props.usage.conversation.total }] : []),
-    { key: "today", label: "Today", totals: props.usage.today },
-    { key: "month", label: "This month", totals: props.usage.month },
-    ...(props.space ? [{ key: "space", label: "This Space", totals: props.space }] : []),
+    ...(props.usage.conversation ? [{ key: "conversation", label: "Here", spoken: "This conversation", totals: props.usage.conversation.total }] : []),
+    { key: "today", label: "Today", spoken: undefined, totals: props.usage.today },
+    { key: "month", label: "This month", spoken: undefined, totals: props.usage.month },
+    ...(props.space ? [{ key: "space", label: "This Space", spoken: undefined, totals: props.space }] : []),
   ];
   const any = (field: Field) => periods().some(p => p.totals.modelCalls > 0 && p.totals[field] !== null);
   const rows = () => {
@@ -57,7 +57,7 @@ function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
   };
   return (
     <DataTable testID="usage-table" accessibilityLabel="Token usage" rowHeader=""
-      columns={periods().map(p => ({ key: p.key, label: p.label, numeric: true }))} rows={rows()} />
+      columns={periods().map(p => ({ key: p.key, label: p.label, accessibilityLabel: p.spoken, numeric: true }))} rows={rows()} />
   );
 }
 
@@ -89,7 +89,7 @@ export function UsageTab(props: {
       }>
         {u => (
           <Column gap={4}>
-            <InspectorSection title="Tokens" testID="usage-totals">
+            <InspectorSection title="Totals" testID="usage-totals">
               <UsageTable usage={u()} space={space()?.total} />
               <Label variant="caption" color="muted" testID="usage-zone">
                 {`Your runs here (this conversation), today and this month${space() ? "; This Space counts everyone's" : ""}. Days start at midnight, ${u().timeZone}.`}
@@ -110,7 +110,7 @@ export function UsageTab(props: {
       <If when={owner()}>
         <SpaceMembers value={props.spaceUsage} />
       </If>
-      <Label variant="caption" color="muted">Counts what providers reported for agent runs and summaries; — means a provider didn't send that number.</Label>
+      <Label variant="caption" color="muted">Counts what providers reported for agent runs and summaries. A dash means the provider didn't send that number.</Label>
     </InspectorBody>
   );
 }

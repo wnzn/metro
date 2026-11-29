@@ -406,8 +406,8 @@ export function AccountMenu(props: {
           else={
             <View
               class={cx(
-                // A raised compact card, set apart by space rather than a line.
-                "flex-row items-center gap-(--space-2) rounded-(--radius-lg) border border-sidebar-border/70 bg-sidebar-card px-(--space-3) py-[9px] shadow-sm hover:bg-sidebar-hover active:bg-sidebar-hover",
+                // The card step on the sidebar, with no shadow: a row, not an island.
+                "flex-row items-center gap-(--space-2) rounded-(--radius-lg) border border-sidebar-border/70 bg-sidebar-card px-(--space-3) py-[9px] hover:bg-sidebar-hover active:bg-sidebar-hover",
                 transitionClass,
                 focusRing,
               )}

@@ -4,37 +4,17 @@
 // compact row, ⋯ menu, problem note, details heading and model rows. Like ./primitives, feature code
 // passes only semantic props; every class lives here.
 
-import { Image, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Button, Menu, MenuItem, MenuSeparator } from "nsh/base";
-import { colorBrandLogo } from "./brandColor";
 import { BrandMark, Icon } from "./chrome";
 import type { Mark } from "./chrome";
 import { Badge, StatusDot } from "./primitives";
 import { cx, disabledClass, focusRingClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
-/**
- * A provider's mark: its own colour mark, drawn untinted, where the provider
- * has one (./brandColor), else the one-colour mark or lettermark of BrandMark.
- */
-export function ProviderMark(props: { mark: Mark; size?: "sm" | "md" }) {
-  const color = () => (props.mark.logo ? colorBrandLogo(props.mark.logo) : undefined);
-  const md = () => props.size === "md";
-  return (
-    <If when={color()} else={<BrandMark mark={props.mark} size={props.size} />}>
-      {(src) => (
-        <View
-          class={cx("items-center justify-center rounded-(--radius-sm) border border-border bg-background", md() ? "size-[30px]" : "size-[22px]")}
-          accessibilityElementsHidden
-          testID={`mark-logo:${props.mark.logo}`}
-        >
-          <Image src={src()} fadeDuration={0} style={{ width: md() ? 18 : 14, height: md() ? 18 : 14 }} accessibilityElementsHidden />
-        </View>
-      )}
-    </If>
-  );
-}
+/** A provider's mark: BrandMark (its colour mark where it has one, else its one-colour mark or lettermark). */
+export const ProviderMark = BrandMark;
 
 /** The add-connection picker: a quiet card holding its search, filter and rows. */
 export function PickerPanel(props: { testID?: string; accessibilityLabel: string; children?: JSX.Element }) {
