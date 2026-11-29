@@ -103,6 +103,8 @@ release files and images named in these docs are 0.6.5's.
     panel go under **⋯ More tabs**; the open tab stays in the row.
   - The room header's runner status says **Runner online** or **Runner
     offline**, as the inspector's strip does.
+  - A new Space's first agent is Cyan instead of Indigo, and the colours of
+    agents added later continue from there. Existing agents keep theirs.
   - The plain-HTTP question's **Connect anyway** is drawn as the risky
     choice, beside Cancel.
   - The web app follows the browser's light or dark preference until you
