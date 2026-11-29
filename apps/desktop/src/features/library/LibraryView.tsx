@@ -13,6 +13,7 @@
 // Message search (Search's Conversations mode) is a separate corpus.
 
 import { signal, untracked } from "nsh";
+import { desktopOnly } from "../../platform";
 import { me, onSessionEnd, openPlace, openSettings, spaces } from "../../store";
 import { ACCEPTED } from "../../api/library";
 import type { AvailableModel } from "../../api/client";
@@ -22,6 +23,7 @@ import {
   ActionsMenu,
   Badge,
   Banner,
+  compactWidth,
   Chip,
   Column,
   Disclosure,
@@ -35,13 +37,13 @@ import {
   MediaImage,
   MediaPlayer,
   PageHeader,
+  PageLayout,
   Picker,
   ProblemNote,
   Row,
   RowDetail,
   ResultCard,
   RevealAnchor,
-  ScrollArea,
   SettingRow,
   SettingsGroup,
   Surface,
@@ -166,13 +168,11 @@ export function LibraryHome() {
   return (
     <Surface variant="panel" grow testID="library-home">
       <ConnectionBanner />
-      <ScrollArea pad={6}>
-        <Surface variant="content" gap={6}>
-          <If when={open()} else={<LibraryFiles />}>
-            {(target) => <Viewer target={target()} backLabel="‹ Back to files" />}
-          </If>
-        </Surface>
-      </ScrollArea>
+      <PageLayout width="list" inset={compactWidth() ? 4 : 6} gap={6} testID="library-page">
+        <If when={open()} else={<LibraryFiles />}>
+          {(target) => <Viewer target={target()} backLabel="‹ Back to files" />}
+        </If>
+      </PageLayout>
     </Surface>
   );
 }
@@ -180,7 +180,7 @@ export function LibraryHome() {
 function LibraryFiles() {
   return (
     <Column gap={6} testID="library-view">
-      <PageHeader title="Library">
+      <PageHeader title="Library" subtitle="Files you upload, for you or for a Space. Nothing is indexed until you choose it.">
         <UploadButton />
       </PageHeader>
       <UploadOutcomes />
@@ -303,6 +303,7 @@ function FilesSection() {
         <Label variant="heading" heading>
           Files
         </Label>
+        <Label variant="caption" color="muted">Show</Label>
         <Picker testID="library-list-scope" accessibilityLabel="Show files from" items={accessItems()} value={scopeValue(listScope())} onChange={(v) => setListScope(scopeFrom(v))} />
         <Action testID="library-refresh" label="Refresh" busyLabel="Loading…" busy={loadingAssets()} variant="ghost" onPress={() => void loadAssets(false)} />
       </Row>
@@ -331,7 +332,7 @@ function FilesSection() {
         }
       >
         <SettingsGroup testID="library-file-list">
-          <SettingRow label="No files yet" description={`Nothing in ${scopeLabel(listScope())}.`} testID="library-files-empty" />
+          <SettingRow label="No files yet" description="Upload a document, image or recording, or pick another place under Show." testID="library-files-empty" />
         </SettingsGroup>
       </If>
       <If when={nextCursor()}>
@@ -350,7 +351,7 @@ function AssetRow(props: { asset: LibraryAsset }) {
   return (
     <FileRow
       testID={`library-file:${a().id}`}
-      leading={<FileIcon kind={fileKindOf(a().kind, a().mimeType)} />}
+      leading={<FileIcon kind={fileKindOf(a().kind, a().mimeType)} name={a().name} mimeType={a().mimeType} />}
       title={a().name}
       meta={`${sourceText(a())} · ${TYPE_LABEL[a().kind] ?? a().kind} · ${formatSize(a().sizeBytes)}`}
       trailing={
@@ -777,7 +778,7 @@ function HitCard(props: { hit: LibraryHit; query: string }) {
         accessibilityLabel={`${openLabel(h())}: ${h().name}, ${where().label}, ${locatorText(h().locator)}`}
         onPress={() => openLibraryHit(h())}
         leading={
-          <If when={thumb()} else={<FileIcon kind={h().kind} />}>
+          <If when={thumb()} else={<FileIcon kind={h().kind} name={h().name} />}>
             {(src) => <Thumbnail src={src()} testID={`library-hit-thumb:${hitKey(h())}`} />}
           </If>
         }
@@ -807,7 +808,7 @@ function Viewer(props: { target: ViewTarget; backLabel: string }) {
         <Action testID="library-viewer-back" label={props.backLabel} variant="ghost" onPress={closeViewer} />
       </Row>
       <Row align="center" gap={2} wrap>
-        <FileIcon kind={fileKindOf(t().kind, t().mimeType)} />
+        <FileIcon kind={fileKindOf(t().kind, t().mimeType)} name={t().name} mimeType={t().mimeType} />
         <Label variant="title" heading testID="library-viewer-title">
           {t().name}
         </Label>
@@ -821,7 +822,10 @@ function Viewer(props: { target: ViewTarget; backLabel: string }) {
       </Label>
       <ViewerBody target={t()} />
       <Row gap={2} align="center" wrap>
-        <Action testID="library-save-copy" label="Save a copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
+        {/* Writing to this computer's Downloads folder needs the desktop app. */}
+        <If when={desktopOnly.localFiles()}>
+          <Action testID="library-save-copy" label="Save a copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
+        </If>
         <If when={saveNotice()}>
           {(n) => (
             <Label variant="caption" color={n().ok ? "success" : "danger"} testID="library-save-notice">

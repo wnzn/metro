@@ -1,26 +1,32 @@
-// The user's appearance preference: Dark (the default), Light, or System.
+// The user's appearance preference: Dark, Light, or System. The default is
+// Dark in the desktop app; the web app follows the browser's light or dark
+// preference (System) until the user chooses one.
 //
 // The preference is a single non-secret string kept in the app's local
 // Storage under APPEARANCE_KEY, so it survives restarts. The colors
 // themselves live only in theme/theme.json; this module only picks which of
 // its two appearances NSH shows.
 //
-// Importing this module (any import of "../ui" does) shows the app dark
-// before the first frame, then applies the saved preference as soon as
-// Storage answers. A Light user sees at most that one dark frame; nothing
+// Importing this module (any import of "../ui" does) shows the default
+// before the first frame (the desktop app dark, the web app as the browser
+// prefers), then applies the saved preference as soon as Storage answers. A
+// Light user of the desktop app sees at most that one dark frame; nothing
 // ever paints in a hardcoded light default.
 
 import { colorScheme, setColorScheme, signal, Storage } from "nsh";
+import { isWebApp } from "../platform";
 
 export type AppearancePreference = "dark" | "light" | "system";
 
 export const APPEARANCE_KEY = "metro.appearance";
-export const DEFAULT_APPEARANCE: AppearancePreference = "dark";
+/** Dark in the desktop app; in the web app, the browser's preference (System). Fixed for the app's run. */
+const web = isWebApp();
+export const DEFAULT_APPEARANCE: AppearancePreference = web ? "system" : "dark";
 
 export const APPEARANCE_OPTIONS: readonly { value: AppearancePreference; label: string; description: string }[] = [
-  { value: "dark", label: "Dark", description: "The default." },
+  { value: "dark", label: "Dark", description: web ? "Dark backgrounds, light text." : "The default." },
   { value: "light", label: "Light", description: "Light backgrounds, dark text." },
-  { value: "system", label: "System", description: "Follows your operating system." },
+  { value: "system", label: "System", description: web ? "The default: follows your browser and operating system." : "Follows your operating system." },
 ];
 
 export function isAppearancePreference(value: unknown): value is AppearancePreference {
@@ -68,6 +74,6 @@ export function restoreAppearance(): Promise<void> {
   return restoring;
 }
 
-// Before mount(): dark from the first frame, whatever the system says.
+// Before mount(): the default from the first frame (the desktop app dark, whatever the system says).
 setColorScheme(DEFAULT_APPEARANCE);
 void restoreAppearance();

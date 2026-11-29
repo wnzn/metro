@@ -6,7 +6,7 @@ import { NO_CHOICE, selectionOf, selectionValue, spaceModelOptions, unlisted } f
 
 test("agents parse from the server's shape; a missing initial or colour is filled in", () => {
   const a = parseAgent({ id: "ag-1", space_id: "acme", name: "  ünder", handle: "u", description: "d", instructions: "", tools: ["threads", 3], is_default: true, avatar_version: null, color: "", created_at: "x", updated_at: "x" });
-  expect(a).toEqual({ id: "ag-1", spaceId: "acme", name: "  ünder", handle: "u", description: "d", instructions: "", tools: ["threads"], isDefault: true, avatarVersion: null, color: "#4f46e5", initial: "Ü" });
+  expect(a).toEqual({ id: "ag-1", spaceId: "acme", name: "  ünder", handle: "u", description: "d", instructions: "", tools: ["threads"], isDefault: true, avatarVersion: null, color: "#0891b2", initial: "Ü" });
   expect(parseAgent({ id: "", name: "x", handle: "x" })).toBe(null);
   expect(initialOf("--")).toBe("?");
 });

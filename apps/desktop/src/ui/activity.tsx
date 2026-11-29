@@ -254,15 +254,19 @@ export const sidePanelFits = () => windowSize().width >= 1100;
 
 // ---------------------------------------------------------------- empty state
 
-/** A centred empty state: an icon, a title, a short line, then any actions. */
-export function EmptyState(props: { title: string; text?: string; testID?: string; children?: JSX.Element }) {
+/**
+ * A centred empty state: a title (16/600), one short line (13, muted), then
+ * at most one action. No glyph in a coloured circle; `glyph` adds an
+ * optional 20-point muted line icon above the title.
+ */
+export function EmptyState(props: { title: string; text?: string; testID?: string; glyph?: "chat"; children?: JSX.Element }) {
   return (
     <View class="flex-1 flex-col items-center justify-center gap-(--space-3) px-(--space-6) py-(--space-6)" testID={props.testID}>
-      <View class="size-[44px] items-center justify-center rounded-full bg-tone-agent" accessibilityElementsHidden>
-        <Glyph src={chatIcon} tint="tone-agent-foreground" size={20} />
-      </View>
+      <If when={props.glyph}>
+        <View accessibilityElementsHidden><Glyph src={chatIcon} tint="muted-foreground" size={20} /></View>
+      </If>
       <View class="flex-col items-center gap-(--space-1) max-w-[420px]">
-        <Text class="text-(length:--text-md) font-semibold text-foreground" role="header">
+        <Text class="text-(length:--text-lg) leading-(--leading-lg) font-semibold text-foreground" role="header">
           {props.title}
         </Text>
         <If when={props.text}>
@@ -278,13 +282,13 @@ export function EmptyState(props: { title: string; text?: string; testID?: strin
 export function SuggestionChip(props: { label: string; onPress: () => void; disabled?: boolean; testID?: string; accessibilityLabel?: string }) {
   return (
     <Button
-      class={cx("rounded-(--radius) border border-border bg-background px-(--space-3) py-(--space-2) hover:bg-muted active:bg-muted disabled:opacity-50", focusRing)}
+      class={cx("rounded-(--radius-sm) bg-secondary px-(--space-3) py-[6px] hover:bg-secondary-hover active:bg-secondary-hover active:scale-[.985] transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50", focusRing)}
       disabled={props.disabled}
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       testID={props.testID}
     >
-      <Text class="text-(length:--text-sm) text-foreground">{props.label}</Text>
+      <Text class="text-(length:--text-sm) text-secondary-foreground">{props.label}</Text>
     </Button>
   );
 }

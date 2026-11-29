@@ -27,7 +27,7 @@ import {
   MAX_SPACE_DESCRIPTION,
 } from "../../api/spaces";
 import type { AgentPatch, ModelSelection, SpaceAgent, SpaceDetails, SpacePrefs, SpacePrefsView } from "../../api/spaces";
-import { apiClient, beginMemberRosterRead, closeSettings, describe, disconnect, isAborted, me, onManageOpen, onSessionEnd, onTransientClear, readHostedAccess, sessionGuard, spaceGone, spaceRenamed, spaces } from "../../store";
+import { apiClient, beginMemberRosterRead, closeSettings, describe, disconnect, isAborted, me, onManageOpen, onSessionEnd, onTransientClear, readHostedAccess, sessionGuard, spaceGone, spaces, updateSpaceMetadata } from "../../store";
 import { acknowledgeSpaceRunnerWrite, beginSpaceRunnerWrite, dismissReveal, revealDedicatedToken, revealed, spaceRunners } from "../../settings";
 import { beginSpaceRunnerObservation, isSpaceRunnerAccessDenied } from "../../spaceRunnerObservations";
 import { spaceRunnerExactPending } from "../../spaceRunnerOrder";
@@ -54,6 +54,7 @@ export const details = signal<SpaceDetails | null>(null);
 export const detailsError = signal<string | null>(null);
 export const nameDraft = signal("");
 export const descriptionDraft = signal("");
+export const iconDraft = signal<string | null>(null);
 export const savingGeneral = signal(false);
 /** The last outcome of an action on these pages, said once. */
 export const spaceNotice = signal<{ ok: boolean; message: string } | null>(null);
@@ -189,6 +190,7 @@ function resetPages() {
     detailsError.set(null);
     nameDraft.set("");
     descriptionDraft.set("");
+    iconDraft.set(null);
     savingGeneral.set(false);
     spaceNotice.set(null);
     dangerOpen.set(null);
@@ -695,6 +697,7 @@ export async function loadDetails(): Promise<void> {
       details.set(d);
       nameDraft.set(d.name);
       descriptionDraft.set(d.description);
+      iconDraft.set(d.icon ?? null);
     });
   } catch (error) {
     if (!live() || lost(error, sid)) return;
@@ -704,7 +707,7 @@ export async function loadDetails(): Promise<void> {
 
 export function generalDirty(): boolean {
   const d = details();
-  return !!d && (nameDraft().trim() !== d.name || descriptionDraft().trim() !== d.description.trim());
+  return !!d && (nameDraft().trim() !== d.name || descriptionDraft().trim() !== d.description.trim() || iconDraft() !== (d.icon ?? null));
 }
 
 export function generalProblem(): string | null {
@@ -719,9 +722,10 @@ export async function saveGeneral(): Promise<void> {
   const d = details();
   if (!api || !sid || !d || !isSettingsOwner() || savingGeneral() || generalProblem() || !generalDirty()) return;
   const live = guardFor(sid);
-  const patch: { name?: string; description?: string } = {};
+  const patch: { name?: string; description?: string; icon?: string | null } = {};
   if (nameDraft().trim() !== d.name) patch.name = nameDraft().trim();
   if (descriptionDraft().trim() !== d.description.trim()) patch.description = descriptionDraft().trim();
+  if (iconDraft() !== (d.icon ?? null)) patch.icon = iconDraft();
   batch(() => {
     savingGeneral.set(true);
     spaceNotice.set(null);
@@ -733,9 +737,10 @@ export async function saveGeneral(): Promise<void> {
       details.set(saved);
       nameDraft.set(saved.name);
       descriptionDraft.set(saved.description);
-      spaceNotice.set({ ok: true, message: "Saved. Every member sees the new name and description." });
+      iconDraft.set(saved.icon ?? null);
+      spaceNotice.set({ ok: true, message: "Saved. Every member can see these changes." });
     });
-    spaceRenamed(sid, saved.name);
+    updateSpaceMetadata(sid, { name: saved.name, ...(saved.icon !== undefined && { icon: saved.icon }) });
   } catch (error) {
     if (!live() || lost(error, sid)) return;
     spaceNotice.set({ ok: false, message: reason(error, "Couldn't save the Space") });
@@ -824,7 +829,9 @@ export function startNewAgent() {
   const sid = spaceSettingsFor();
   if (!sid || !isSettingsOwner()) return;
   const used = new Set(spaceAgents(sid).map((a) => a.color));
-  const color = AGENT_COLORS.find((c) => !used.has(c)) ?? AGENT_COLORS[0];
+  // From Cyan on, as the server picks (Indigo comes last).
+  const order = [...AGENT_COLORS.slice(1), AGENT_COLORS[0]!];
+  const color = order.find((c) => !used.has(c)) ?? order[0]!;
   batch(() => {
     editing.set({ mode: "new" });
     agentDraft.set({ name: "", handle: "", handleTouched: false, description: "", instructions: "", tools: (agentList(sid)?.defaultTools ?? []).filter((tool) => !isOptInTool(tool)), color });

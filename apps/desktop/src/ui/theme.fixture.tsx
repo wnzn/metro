@@ -5,13 +5,14 @@
 
 import { mount, signal } from "nsh";
 import { AppearanceSettings } from "../features/AppearanceSettings";
-import { Action, ActionsMenu, AgentAvatar, AskAgentChooser, Banner, BrandPicker, Column, Disclosure, Label, NavItem, Picker, Row, Surface } from "./index";
+import { Action, ActionsMenu, AgentAvatar, AskAgentChooser, Banner, BrandPicker, Column, DataTable, Disclosure, Drawer, Label, NavItem, Picker, Row, Surface } from "./index";
 
 function Fixture() {
   const last = signal("none");
   const open = signal(false);
   const picked = signal<string | null>(null);
   const brandPicked = signal<string | null>(null);
+  const drawer = signal(false);
   return (
     <Surface variant="app" testID="fx-app">
       <Surface variant="sidebar" pad={2} gap={1} testID="fx-sidebar">
@@ -49,6 +50,19 @@ function Fixture() {
             />
           </Row>
           <Label testID="fx-last">{`Last: ${last()}`}</Label>
+          <DataTable
+            testID="fx-table"
+            rowHeader="Usage"
+            columns={[{ key: "conversation", label: "This conversation", numeric: true }, { key: "today", label: "Today", numeric: true }]}
+            rows={[
+              { key: "tokens", label: "Tokens", values: { conversation: "1,200", today: "3,400" }, testID: "fx-table:tokens" },
+              { key: "calls", label: "Model calls", values: { conversation: "2" }, testID: "fx-table:calls" },
+            ]}
+          />
+          <Row gap={2}><Action testID="fx-secondary" label="Fixture secondary" variant="secondary" onPress={() => {}} /><Action testID="fx-drawer-open" label="Fixture open drawer" onPress={() => drawer.set(true)} /></Row>
+          <Drawer testID="fx-drawer" title="Fixture drawer" open={drawer()} onClose={() => drawer.set(false)}>
+            <Column pad={4}><Label>Fixture drawer content</Label></Column>
+          </Drawer>
           <Banner testID="fx-banner" variant="inline" tone="danger" title="Fixture failed" message="Fixture banner message" />
           <Disclosure testID="fx-disclosure" title="Fixture details" summary="2 items" open={open()} onToggle={(v) => open.set(v)}>
             <Label>Fixture hidden content</Label>

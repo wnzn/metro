@@ -89,7 +89,7 @@ export const toneSolidClass: Record<Tone, string> = {
   danger: "bg-tone-danger-foreground",
 };
 
-/** A tone's quiet outline (inline banners). */
+/** A tone's quiet outline (where a tone needs an edge; inline banners have none). */
 export const toneBorderClass: Record<Tone, string> = {
   neutral: "border-border",
   agent: "border-tone-agent-foreground/25",
@@ -117,36 +117,69 @@ export const textClass = {
   "2xl": "text-(length:--text-2xl) leading-(--leading-2xl)",
 } as const;
 
-/** Radii: 6 compact controls, 8 regular controls, 12 cards/popovers and 16 dialogs. */
+/** Radii, one family: 6 chips, badges and compact controls; 8 controls, rows and fields; 12 cards, popovers and the inspector; 16 dialogs. */
 export const radiusClass = {
+  chip: "rounded-(--radius-sm)",
   control: "rounded-(--radius-md)",
-  card: "rounded-(--radius)",
+  card: "rounded-(--radius-lg)",
   popover: "rounded-(--radius-lg)",
   dialog: "rounded-(--radius-xl)",
   pill: "rounded-full",
 } as const;
 
-/** Control heights: 36 by default, 28 compact. */
+/** Control heights: 32 by default, 28 compact. */
 export const controlHeightClass = {
   default: "min-h-(--control-height)",
   compact: "min-h-(--control-height-sm)",
 } as const;
 
 /**
- * Color changes on hover, press and selection: 150 ms, ease-out, none when
- * the user asked for reduced motion (NSH's `motion-reduce:` variant).
+ * Motion, one set of fixed values. No bounce or overshoot; only opacity,
+ * transform and colour animate, never size or position; the focus ring never
+ * animates. Under reduced motion nothing moves (`motion-reduce:`).
+ *
+ * - `in`: 150 ms ease-out, hover in and colour changes.
+ * - `out`: 120 ms, hover out and a popover closing.
+ * - `press`: 90 ms, a button's press (scale .985, never a translate).
+ * - `panel`: 200 ms, a popover or the inspector opening (fade + 0.98 → 1).
+ * - `slide`: 240 ms in-out, a segmented or tab indicator travelling.
  */
-export const transitionClass = "transition-colors duration-150 ease-out motion-reduce:transition-none";
+export const motion = {
+  ease: "ease-[cubic-bezier(.2,.8,.2,1)]",
+  in: "duration-150",
+  out: "duration-120",
+  press: "duration-90",
+  panel: "duration-200",
+  slide: "duration-240 ease-[cubic-bezier(.65,0,.35,1)]",
+} as const;
 
 /**
- * A popup's entrance and exit (menus, pickers): 150 ms ease-out, a fade with
+ * Color changes on hover, press and selection: `motion.in`, none when the
+ * user asked for reduced motion (NSH's `motion-reduce:` variant).
+ */
+export const transitionClass = "transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none";
+
+/**
+ * A button's colour change and its press: colour 150 ms and a 0.985 scale
+ * while pressed (the scale isn't animated), neither under reduced motion.
+ * Only colours transition, never `box-shadow`, so the focus ring never
+ * animates (NSH has no transition list that adds transform without it).
+ * List rows use `transitionClass` (a background step, never a scale or a lift).
+ */
+export const pressClass = "transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] active:scale-[.985] motion-reduce:transition-none motion-reduce:active:scale-100";
+
+/** Tabular figures for numbers that line up (counts, tokens, times). */
+export const numericClass = "tabular-nums";
+
+/**
+ * A popup's entrance and exit (menus, pickers): `motion.panel`, a fade with
  * a small 0.98 → 1 scale. `transition` animates opacity and transform
  * together. With reduced motion NSH skips the starting and ending looks
  * (nsh-base popup.rs), and `motion-reduce:transition-none` also stops any
  * transition, so the popup simply appears and goes.
  */
 export const popoverMotion = {
-  base: "transition duration-150 ease-out motion-reduce:transition-none",
+  base: "transition duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
   starting: "opacity-0 scale-[0.98]",
   ending: "opacity-0 scale-[0.98]",
 } as const;
@@ -158,8 +191,8 @@ export const popoverMotion = {
  */
 export const controlEdgeClass = "border-control-edge";
 
-/** The keyboard focus ring every interactive element shares. */
-export const focusRingClass = "focus-visible:ring-2 focus-visible:ring-ring";
+/** The keyboard focus ring every interactive element shares: 2 px `ring`, a 2 px offset, never animated. */
+export const focusRingClass = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 /**
  * Disabled, for controls without a fill of their own (fields, toggles,
@@ -177,12 +210,12 @@ export const actionDisabledClass = "disabled:bg-muted disabled:border-transparen
 /** A text inside a `group` control that turns muted while the control is disabled. */
 export const disabledTextClass = "group-disabled:text-muted-foreground";
 
-/** A floating surface one step above cards: menus, pickers, tooltips. */
+/** A floating surface one step above cards (level 2): menus, pickers. */
 export const popoverClass = cx("rounded-(--radius-lg) border border-border bg-popover p-[6px] shadow-lg", popoverMotion.base);
 
 /** One row of a popover list (a menu item, a picker option). Keep disabled text legible. */
 export const popoverItemClass =
-  "group rounded-(--radius-sm) px-(--space-2) py-[7px] text-(length:--text-sm) leading-(--leading-sm) text-popover-foreground hover:bg-muted focus:bg-accent disabled:text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none";
+  "group rounded-(--radius-sm) px-(--space-2) py-[7px] text-(length:--text-sm) leading-(--leading-sm) text-popover-foreground hover:bg-muted focus:bg-accent disabled:text-muted-foreground transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none";
 
 /** Explicit ink for a menu/option label, including when the parent row is disabled. */
 export const popoverLabelClass = cx("text-popover-foreground", disabledTextClass);
@@ -201,8 +234,9 @@ export const tooltipClass =
   "rounded-(--radius-sm) bg-popover border border-border px-(--space-2) py-[3px] text-(length:--text-xs) leading-(--leading-xs) text-popover-foreground shadow-md";
 
 /**
- * A Space's tile colors: six brand-friendly tones (theme `space-tile-N`),
- * each with white initials at 4.5:1 or better in both schemes.
+ * A Space's tile colors: six tones, none violet (theme `space-tile-N`),
+ * each with white initials at 4.5:1 or better in both schemes. Six slots,
+ * so every Space keeps its slot; only the colours changed.
  */
 export const spaceTileClass = [
   "bg-space-tile-1",

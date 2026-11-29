@@ -3,14 +3,14 @@
 // semantic props; every class and color decision lives here or in
 // theme/theme.json.
 //
-// Icons are one family drawn for Metro (./icons, 24-unit grid, 1.8 stroke,
-// round caps), monochrome templates tinted with theme tokens, so they follow
-// light and dark. Provider marks are bundled monochrome SVGs from
+// Icons are Lucide glyphs (./icons, ISC, ./icons/LICENSE-lucide.txt),
+// monochrome templates tinted with theme tokens, so they follow light and
+// dark. Provider marks are bundled monochrome SVGs from
 // @lobehub/icons-static-svg 1.105.0 (MIT; ./icons/LICENSE-brand-marks.txt),
 // tinted with the theme's foreground, shown only beside the provider's own
 // name; any other provider gets a lettermark. Nothing is fetched at runtime.
 
-import { Image, Overlay, Scroll, Text, View, cleanup, effect, keymap, reduceMotion, signal, token, untracked, windowSize } from "nsh";
+import { Image, Overlay, Scroll, Text, View, cleanup, colorScheme, effect, keymap, reduceMotion, signal, token, untracked, windowSize } from "nsh";
 import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
 import agentIcon from "./icons/agent.svg";
@@ -64,6 +64,7 @@ import brandOllama from "./icons/brand-ollama.svg";
 import brandOpencode from "./icons/brand-opencode.svg";
 import brandXai from "./icons/brand-xai.svg";
 import brandSystemone from "./icons/brand-systemone.svg";
+import { colorBrandLogo } from "./brandColor";
 import {
   controlEdgeClass,
   controlHeightClass,
@@ -87,6 +88,7 @@ import {
 import type { Tone } from "./tokens";
 import { settingsPanel } from "./panels";
 import { ResizeHandle } from "./resize";
+import { iconChoice } from "./iconChoices";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
@@ -142,7 +144,7 @@ const ICON_TOKEN = {
 } as const;
 
 /** A decorative icon: screen readers skip it; say what it means in the control's label. */
-export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 | 16 | 20; testID?: string }) {
+export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 | 16 | 20; testID?: string; tile?: boolean }) {
   const size = () => props.size ?? 16;
   return (
     <Image
@@ -152,7 +154,7 @@ export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 
       style={{
         width: size(),
         height: size(),
-        tintColor: token(ICON_TOKEN[props.color ?? "muted"]),
+        tintColor: token(props.tile ? "space-tile-foreground" : ICON_TOKEN[props.color ?? "muted"]),
         transform: props.name === "chevron-up" ? [{ rotate: "180deg" }] : undefined,
       }}
       accessibilityElementsHidden
@@ -160,13 +162,30 @@ export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 
   );
 }
 
+/** Render stored icons, including the short text allowed by older Page editors. */
+export function IconMark(props: { value?: string | null; fallback?: IconName; initial?: string; color?: IconColor; size?: 14 | 16 | 20; tile?: boolean }) {
+  const named = () => iconChoice(props.value)?.glyph;
+  const text = () => props.value && !props.value.startsWith("metro:") ? props.value : props.initial;
+  return <If when={named()} else={
+    <If when={text()} else={<If when={props.fallback}>{name => <Icon name={name()} size={props.size} color={props.color} />}</If>}>
+      <Text accessibilityElementsHidden class={cx(
+        props.tile && "font-semibold text-space-tile-foreground",
+        props.size === 14 ? textClass.xs : props.size === 20 ? textClass.md : textClass.sm,
+      )} style={{ numberOfLines: 1, ...(!props.tile && { color: token(ICON_TOKEN[props.color ?? "default"]) }) }}>{text()}</Text>
+    </If>
+  }>
+    {name => <Icon name={name()} size={props.size} color={props.color ?? "default"} tile={props.tile} />}
+  </If>;
+}
+
 const focusRing = focusRingClass;
 
 /** A square button with only an icon. `accessibilityLabel` is required: it is all a screen reader hears. */
-export function IconButton(props: { icon: IconName; accessibilityLabel: string; onPress: () => void; testID?: string; disabled?: boolean; tooltip?: string }) {
+export function IconButton(props: { icon: IconName; accessibilityLabel: string; onPress: () => void; testID?: string; disabled?: boolean; tooltip?: string; viewRef?: (node: ViewRef) => void }) {
   return (
     <Button
-      class={cx("items-center justify-center size-[30px] rounded-(--radius-sm) hover:bg-muted active:bg-muted", transitionClass, disabledClass, focusRing)}
+      ref={props.viewRef}
+      class={cx("items-center justify-center size-[32px] rounded-(--radius-md) hover:bg-muted active:bg-muted", transitionClass, disabledClass, focusRing)}
       onPress={props.onPress}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
@@ -189,10 +208,10 @@ export function PanelToggle(props: {
   const label = () => `${props.expanded ? "Hide" : "Show"} ${props.name}${props.status ? `, ${props.status}` : ""}`;
   const shortcut = () => props.shortcut ? ` (${keymap.label("mod+" + props.shortcut.toLowerCase())})` : "";
   return (
-    <View role="button" focusable class={cx("relative shrink-0 size-[36px] items-center justify-center rounded-(--radius-md) hover:bg-muted", transitionClass, focusRing)}
+    <View role="button" focusable class={cx("relative shrink-0 size-[32px] items-center justify-center rounded-(--radius-md) hover:bg-muted", transitionClass, focusRing)}
       testID={props.testID} accessibilityLabel={label()} accessibilityState={{ expanded: props.expanded }}
       tooltip={<Text class={tooltipClass}>{label() + shortcut()}</Text>} onPress={props.onPress}>
-      <Icon name={props.side === "left" ? "panel-left" : "panel-right"} color={props.expanded ? "accent" : "muted"} size={20} />
+      <Icon name={props.side === "left" ? "panel-left" : "panel-right"} color={props.expanded ? "default" : "muted"} size={20} />
       <If when={props.attention}>
         <View class="absolute right-[6px] top-[6px] size-[7px] rounded-full bg-primary border border-background" accessibilityElementsHidden testID={`${props.testID}-attention`} />
       </If>
@@ -202,12 +221,18 @@ export function PanelToggle(props: {
 
 // ---------------------------------------------------------------- rail
 
+/** The first letter or digit in the Space's name is its default mark. */
+export function spaceInitial(name: string): string {
+  const ch = [...name.trim()].find(c => /[\p{L}\p{N}]/u.test(c));
+  return (ch ?? "#").toLocaleUpperCase();
+}
+
 /** A Space's rounded letter tile; its color comes from `seed` (the Space's id), the same every time. */
-export function SpaceTile(props: { initial: string; seed: string; size?: "sm" | "md" }) {
+export function SpaceTile(props: { initial: string; seed: string; size?: "sm" | "md"; mark?: string | null }) {
   const md = () => props.size === "md";
   return (
-    <View class={cx("items-center justify-center", md() ? "size-[28px] rounded-(--radius-md)" : "size-[20px] rounded-[5px]", spaceTileFor(props.seed))} accessibilityElementsHidden>
-      <Text class={cx("font-semibold text-space-tile-foreground", md() ? textClass.sm : "text-[11px]")}>{props.initial}</Text>
+    <View class={cx("items-center justify-center", md() ? "size-[28px] rounded-(--radius-md)" : "size-[20px] rounded-(--radius-sm)", spaceTileFor(props.seed))} accessibilityElementsHidden>
+      <IconMark value={props.mark} initial={props.initial} tile size={md() ? 16 : 14} />
     </View>
   );
 }
@@ -225,6 +250,7 @@ export function RailButton(props: {
   icon?: IconName;
   /** A letter tile instead of an icon (a Space), its color fixed by `seed`. */
   initial?: string;
+  mark?: string | null;
   seed?: string;
   /** Any small picture instead (an avatar). */
   content?: JSX.Element;
@@ -252,16 +278,16 @@ export function RailButton(props: {
     >
       {/* The selected place: an accent bar at the rail's edge, as in the open sidebar. */}
       <If when={props.selected}>
-        <View class="absolute left-[-8px] top-[10px] bottom-[10px] w-[3px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="absolute left-[-8px] top-[10px] bottom-[10px] w-[2px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
       <If
         when={props.content}
         else={
           <If
             when={props.initial}
-            else={<Icon name={props.icon ?? "more"} color={props.selected ? "sidebar-indicator" : "sidebar"} size={20} />}
+            else={<Icon name={props.icon ?? "more"} color={props.selected ? "sidebar-active" : "muted"} size={20} />}
           >
-            {(letter) => <SpaceTile initial={letter()} seed={props.seed ?? letter()} size="md" />}
+            {(letter) => <SpaceTile initial={letter()} seed={props.seed ?? letter()} mark={props.mark} size="md" />}
           </If>
         }
       >
@@ -380,8 +406,8 @@ export function AccountMenu(props: {
           else={
             <View
               class={cx(
-                // A raised compact card, set apart by space rather than a line.
-                "flex-row items-center gap-(--space-2) rounded-(--radius-lg) border border-sidebar-border/70 bg-sidebar-card px-(--space-3) py-[9px] shadow-sm hover:bg-sidebar-hover active:bg-sidebar-hover",
+                // The card step on the sidebar, with no shadow: a row, not an island.
+                "flex-row items-center gap-(--space-2) rounded-(--radius-lg) border border-sidebar-border/70 bg-sidebar-card px-(--space-3) py-[9px] hover:bg-sidebar-hover active:bg-sidebar-hover",
                 transitionClass,
                 focusRing,
               )}
@@ -535,6 +561,160 @@ export function SavedServerChoice(props: Testable & { name: string; address: str
 /** The window is narrow: panels stack, side navigation turns into tabs. */
 export const compactWidth = () => windowSize().width < 900;
 
+/** The scrim under a modal layer: darker in dark (55%) than in light (35%), where the canvas is already bright. */
+export const scrimClass = () => (colorScheme() === "light" ? "bg-black/35" : "bg-black/55");
+
+// ---------------------------------------------------------------- top bar
+
+/** The main pane's header row is this wide (points); 0 before its first layout. */
+const barWidth = signal(0);
+export const topBarWidth = () => barWidth();
+
+/** A collapsed search box is open across the whole header row. */
+const searchOpen = signal(false);
+/** The header's search shows as one icon until pressed (the header row is narrow). */
+const searchCollapsed = signal(false);
+
+/**
+ * The main pane's one header row (48 high, divided from the content by the
+ * hairline): `leading` (the navigation toggle), an optional `title` (a
+ * room's breadcrumb, a Chat thread's name), the `search` box, and
+ * `trailing` actions. The title gives way before the actions, so they (the
+ * inspector toggle among them) never leave the row. Narrower than
+ * `collapseSearchBelow`, the search box turns into one icon button (the
+ * first thing to collapse); pressed, or with mod+k, it opens across the
+ * whole row until Escape or its Close. Alone (no title, no actions) the box
+ * stays on the pane's centreline, at most 560 wide.
+ */
+export function AppTopBar(props: Testable & {
+  leading: JSX.Element; title?: JSX.Element; trailing?: JSX.Element; search: JSX.Element; collapseSearchBelow: number;
+}) {
+  const leadingWidth = signal(0);
+  const split = () => !!(props.title || props.trailing);
+  const collapsed = () => barWidth() > 0 && barWidth() < props.collapseSearchBelow;
+  effect(() => {
+    const c = collapsed();
+    untracked(() => {
+      searchCollapsed.set(c);
+      if (!c) searchOpen.set(false);
+    });
+  });
+  cleanup(() => { searchCollapsed.set(false); searchOpen.set(false); });
+  // The collapsed search, open: it takes the whole row.
+  const over = () => collapsed() && searchOpen();
+  return (
+    <View
+      class="flex-row items-center shrink-0 h-(--header-height) gap-(--space-2) px-(--space-3) border-b border-border bg-background"
+      testID={props.testID}
+      onLayout={(e) => barWidth.set(Math.round(e.bounds.size.width))}
+    >
+      <View class={cx("shrink-0 flex-row items-center", over() && "hidden")} onLayout={(e) => leadingWidth.set(e.bounds.size.width)}
+        accessibilityElementsHidden={over()}>
+        {props.leading}
+      </View>
+      <If when={props.title}>
+        <View class={cx("flex-row items-center overflow-hidden", collapsed() ? "flex-1 min-w-0" : "shrink min-w-[96px] max-w-[45%]", over() && "hidden")}
+          accessibilityElementsHidden={over()}>
+          {props.title}
+        </View>
+      </If>
+      {/* One tree whatever the width, so the box keeps its focus as the place changes. */}
+      <View class={cx("flex-row items-center", collapsed() && !over() ? "shrink-0" : "flex-1 min-w-0 justify-center", split() && !collapsed() && "px-(--space-2)")}>
+        <View class={cx("flex-row items-center", collapsed() && !over() ? "" : "flex-1 min-w-0 max-w-[560px]")}>{props.search}</View>
+      </View>
+      <If when={collapsed() && !over() && !props.title}><View class="flex-1" /></If>
+      <View class={cx("shrink-0 flex-row items-center gap-(--space-1)", over() && "hidden")} accessibilityElementsHidden={over() || !split()}
+        style={split() || collapsed() ? undefined : { width: leadingWidth() }}>
+        {props.trailing}
+      </View>
+    </View>
+  );
+}
+
+/** Tight header: quiet facts leave the row and labelled buttons keep only their icons (main pane narrower than 800). */
+export const headerTight = () => barWidth() > 0 && barWidth() < 800;
+/** Very tight header (a phone): the breadcrumb keeps only the place itself. */
+export const headerMinimal = () => barWidth() > 0 && barWidth() < 560;
+
+/**
+ * A place's title in the header row: `parent` (a Space: its `lead` tile
+ * and name, muted) › the place itself (`icon`, `title`, a heading). The
+ * parent truncates long before the place does, so the room name stays
+ * readable in a narrow row; `minimal` leaves the parent out. `after` sits
+ * at the end (a thread's link back to its parent room).
+ */
+export function PlaceTitle(props: Testable & {
+  lead?: JSX.Element; parent?: string; parentTooltip?: string;
+  icon?: JSX.Element; title: string; titleTestID?: string; titleTooltip?: string;
+  after?: JSX.Element; minimal?: boolean;
+}) {
+  const tip = (t?: string) => (t ? <Text class={tooltipClass}>{t}</Text> : undefined);
+  return (
+    <View class="flex-1 min-w-0 flex-row items-center gap-(--space-2)" testID={props.testID}>
+      <If when={!props.minimal && props.parent !== undefined}>
+        <If when={props.lead}><View class="shrink-0">{props.lead}</View></If>
+        <Text class={cx(textClass.md, "min-w-[24px] text-muted-foreground")} style={{ numberOfLines: 1, flexShrink: 1 }} tooltip={tip(props.parentTooltip)}>
+          {props.parent}
+        </Text>
+        <Text class={cx(textClass.md, "shrink-0 text-muted-foreground")} accessibilityElementsHidden>›</Text>
+      </If>
+      <If when={props.icon}><View class="shrink-0">{props.icon}</View></If>
+      <Text class={cx(textClass.md, "min-w-[48px] font-semibold text-foreground")} style={{ numberOfLines: 1, flexShrink: 0.15 }}
+        role="header" testID={props.titleTestID} tooltip={tip(props.titleTooltip)}>
+        {props.title}
+      </Text>
+      {props.after}
+    </View>
+  );
+}
+
+/** A quiet status in the header row: a dot in `tone` and short words; `text` in full is its tooltip. */
+export function HeaderStatus(props: Testable & { tone: Tone; text: string; tooltip?: string }) {
+  return (
+    <View class="shrink-0 flex-row items-center gap-(--space-1) px-(--space-2)" testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel ?? props.text}
+      tooltip={props.tooltip ? <Text class={tooltipClass}>{props.tooltip}</Text> : undefined}>
+      <View class={cx("size-2 rounded-full", toneSolidClass[props.tone])} accessibilityElementsHidden />
+      <Text class={cx(textClass.sm, "text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.text}</Text>
+    </View>
+  );
+}
+
+/**
+ * The header's Members button: up to three overlapping pictures and the
+ * count (`count`; while it isn't known, the word "Members"), or just the
+ * people icon when `compact`. Its accessible name says the count.
+ */
+export function MembersButton(props: Testable & {
+  pictures?: readonly JSX.Element[]; count?: number | null; compact?: boolean; onPress: () => void; tooltip?: string;
+}) {
+  const known = () => typeof props.count === "number";
+  const label = () => props.accessibilityLabel ?? (known() ? `Members, ${props.count} ${props.count === 1 ? "person" : "people"}` : "Members");
+  return (
+    <Button
+      class={cx("shrink-0 flex-row items-center gap-(--space-2) h-[32px] rounded-(--radius-md) hover:bg-muted active:bg-muted",
+        props.compact ? "w-[32px] justify-center" : "px-(--space-2)", transitionClass, focusRing)}
+      onPress={props.onPress}
+      testID={props.testID}
+      accessibilityLabel={label()}
+      tooltip={<Text class={tooltipClass}>{props.tooltip ?? label()}</Text>}
+    >
+      <If when={!props.compact && known() && props.pictures?.length} else={<Icon name="person" color="muted" size={props.compact ? 20 : 16} />}>
+        <View class="flex-row items-center" accessibilityElementsHidden>
+          <Each of={[...(props.pictures ?? [])].slice(0, 3).map((p, i) => ({ p, i }))} key={(x) => String(x.i)}>
+            {(x) => <View class="rounded-full border-2 border-background" style={x().i > 0 ? { marginLeft: -6 } : undefined}>{x().p}</View>}
+          </Each>
+        </View>
+      </If>
+      <If when={!props.compact}>
+        <Text class={cx(textClass.sm, "font-medium text-foreground tabular-nums")} style={{ numberOfLines: 1 }}>
+          {known() ? String(props.count) : "Members"}
+        </Text>
+      </If>
+    </Button>
+  );
+}
+
 // ---------------------------------------------------------------- modal
 
 /** How many `Modal`s are open: the app's shortcuts leave the page under one alone. */
@@ -564,7 +744,7 @@ export function Modal(props: Testable & {
     // A compact modal (a short form, a question) is as tall as its content.
     if (props.size === "compact") return { width: Math.max(300, Math.min(460, w.width - margin)), maxHeight: w.height - margin };
     if (props.size === "full-height") return { width: Math.max(320, w.width - 16), height: w.height - 16 };
-    if (props.size === "form") return { width: Math.max(300, Math.min(640, w.width - margin)), height: Math.min(500, w.height - margin) };
+    if (props.size === "form") return { width: Math.max(300, Math.min(960, w.width - (compactWidth() ? margin : 96))), height: Math.min(720, w.height - (compactWidth() ? margin : 96)) };
     return { width: Math.max(320, Math.min(1080, w.width - margin)), height: Math.max(360, Math.min(800, w.height - margin)) };
   };
   return (
@@ -581,8 +761,8 @@ export function Modal(props: Testable & {
       onOpenChange={(e) => {
         if (!e.open && !props.guardDismiss) props.onClose();
       }}
-      backdropClass="bg-black/55"
-      class="m-auto flex-col overflow-hidden rounded-(--radius-xl) border border-border bg-background shadow-lg"
+      backdropClass={scrimClass()}
+      class="m-auto flex-col overflow-hidden rounded-(--radius-xl) border border-border bg-background shadow-2xl"
       style={size()}
     >
       {props.children}
@@ -611,7 +791,7 @@ export function ModalNavSection(props: Testable & { label: string; compact?: boo
   return (
     <If when={!(props.compact ?? compactWidth())}>
       <View class={cx("shrink-0 flex-col mx-(--space-1) px-(--space-2) pt-(--space-1)", props.divided && "border-t border-sidebar-border mt-(--space-1)")}>
-        <Text class={cx(textClass.xs, "font-semibold uppercase tracking-wider text-muted-foreground")} role="header"
+        <Text class={cx(textClass.sm, "font-medium text-muted-foreground")} role="header"
           testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} style={{ numberOfLines: 1 }}>
           {props.label}
         </Text>
@@ -626,12 +806,12 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
   return (
     <Button
       class={cx(
-        // As the main sidebar's rows (NavItem): a soft pill with an accent bar at its start, the same insets.
+        // As the main sidebar's rows (NavItem): a neutral fill with a 2-point blue rail at its start, the same insets.
         "relative flex-row items-center gap-(--space-2) rounded-(--radius-md) px-(--space-3)",
         transitionClass,
         focusRing,
-        // 40px rows in the side nav; the compact row of tabs keeps its own height.
-        props.compact ? "py-[7px]" : "min-h-[40px] py-[8px]",
+        // 32px rows in the side nav; the compact row of tabs keeps its own height.
+        props.compact ? "py-[6px]" : "min-h-[32px] py-[6px]",
         props.selected ? "bg-sidebar-accent" : "hover:bg-sidebar-hover active:bg-sidebar-hover",
       )}
       role="tab"
@@ -641,14 +821,14 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
       accessibilityLabel={props.dot ? `${label()}, ${props.dot}` : label()}
     >
       <If when={props.selected && !props.compact}>
-        <View class="absolute left-0 top-[9px] bottom-[9px] w-[3px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="absolute left-0 top-[7px] bottom-[7px] w-[2px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
-      <Icon name={props.icon} color={props.selected ? "sidebar-indicator" : "sidebar"} />
-      <Text class={cx("text-(length:--text-sm)", props.dot && "shrink min-w-0", props.selected ? "font-semibold text-sidebar-accent-foreground" : "text-sidebar-foreground")} style={{ numberOfLines: 1 }}>
+      <Icon name={props.icon} color={props.selected ? "sidebar-active" : "muted"} />
+      <Text class={cx("text-(length:--text-sm)", props.dot && "shrink min-w-0", props.selected ? "font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground")} style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <If when={props.dot}>
-        <View class="size-[7px] shrink-0 rounded-full bg-sidebar-indicator" accessibilityElementsHidden testID={props.testID ? `${props.testID}:dot` : undefined} />
+        <View class="size-[8px] shrink-0 rounded-full bg-sidebar-indicator" accessibilityElementsHidden testID={props.testID ? `${props.testID}:dot` : undefined} />
       </If>
     </Button>
   );
@@ -657,7 +837,7 @@ export function ModalTab(props: Testable & { label: string; icon: IconName; sele
 /** A modal's tabs in one wrapping row (compact windows). */
 export function ModalTabRow(props: Testable & { children?: JSX.Element }) {
   return (
-    <View class="flex-row flex-wrap gap-[2px] bg-sidebar border-b border-sidebar-border px-(--space-2) py-(--space-2)"
+    <View class="flex-row flex-wrap gap-[2px] bg-background border-b border-border px-(--space-2) py-(--space-2)"
       testID={props.testID} accessibilityLabel={props.accessibilityLabel} role="tablist">
       {props.children}
     </View>
@@ -724,9 +904,11 @@ export function BrandMark(props: { mark: Mark; size?: "sm" | "md" }) {
           testID={`mark-logo:${key()}`}
         >
           <Image
-            src={BRAND_LOGOS[key()]}
+            src={colorBrandLogo(key()) ?? BRAND_LOGOS[key()]}
             fadeDuration={0}
-            style={{ width: md() ? 18 : 14, height: md() ? 18 : 14, tintColor: token("foreground") }}
+            style={colorBrandLogo(key())
+              ? { width: md() ? 18 : 14, height: md() ? 18 : 14 }
+              : { width: md() ? 18 : 14, height: md() ? 18 : 14, tintColor: token("foreground") }}
             accessibilityElementsHidden
           />
         </View>
@@ -848,21 +1030,40 @@ export function SearchBox(
     trailing?: JSX.Element;
     shortcut?: string | null;
     popup?: SearchPopup;
+    /** The header's search (AppTopBar): one icon button while the row is narrow; `testID`-open and -close name its buttons. */
+    collapsible?: boolean;
   },
 ) {
   let field: InputRef | undefined;
+  /** Focus the field as soon as it mounts (it was just opened from the icon). */
+  let focusOnMount = false;
+  /** Focus the icon as soon as it mounts again (the opened box was just closed). */
+  let focusIconOnMount = false;
   const box = signal<ViewRef | null>(null);
   const width = signal(0);
   const room = signal(360);
   const focused = signal(false);
   const shortcut = props.shortcut === undefined ? "mod+k" : props.shortcut;
+  const iconOnly = () => !!props.collapsible && searchCollapsed() && !searchOpen();
+  const openCollapsed = () => {
+    focusOnMount = true;
+    searchOpen.set(true);
+  };
+  const closeCollapsed = () => {
+    props.popup?.onClose();
+    // Keyboard and screen-reader users stay where they were: on the search icon.
+    focusIconOnMount = true;
+    searchOpen.set(false);
+  };
   let hint = "";
   if (shortcut) {
     try {
       const unbind = keymap.bind(
         shortcut,
         () => {
-          if (!modalOpen()) field?.focus();
+          if (modalOpen()) return;
+          if (iconOnly()) openCollapsed();
+          else field?.focus();
         },
       );
       cleanup(unbind);
@@ -876,12 +1077,29 @@ export function SearchBox(
     if (!popup?.open || !focused()) return;
     return keymap.bind({ down: () => popup.onMove(1), up: () => popup.onMove(-1) }, { when: "always", repeat: true });
   });
+  // Escape in an opened collapsed box (its list closed) folds it back into the icon.
+  effect(() => {
+    if (!props.collapsible || !searchCollapsed() || !searchOpen() || !focused() || props.popup?.open) return;
+    return keymap.bind("escape", closeCollapsed, { when: "always" });
+  });
+  const opened = () => !!props.collapsible && searchCollapsed() && searchOpen();
   return (
+    <If when={!iconOnly()} else={
+      <IconButton icon="search" testID={props.testID ? `${props.testID}-open` : undefined}
+        accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+        tooltip={hint ? `${props.placeholder} (${hint})` : props.placeholder} onPress={openCollapsed}
+        viewRef={node => {
+          if (!focusIconOnMount) return;
+          focusIconOnMount = false;
+          queueMicrotask(() => node.focus());
+        }} />
+    }>
+    <View class="flex-1 min-w-0 flex-row items-center gap-(--space-1)">
     <View
       ref={(node) => box.set(node)}
       onLayout={(e) => width.set(e.bounds.size.width)}
       class={cx(
-        "flex-row items-center gap-(--space-2) w-full min-w-0 rounded-(--radius-md) border bg-popover pl-(--space-3) pr-[6px] focus-within:border-ring focus-within:bg-background",
+        "flex-1 flex-row items-center gap-(--space-2) min-w-0 rounded-(--radius-md) border bg-popover pl-(--space-3) pr-[6px] focus-within:border-ring focus-within:bg-background",
         controlEdgeClass,
         controlHeightClass.default,
         transitionClass,
@@ -889,7 +1107,13 @@ export function SearchBox(
     >
       <Icon name="search" color="muted" />
       <Input
-        ref={(node) => (field = node)}
+        ref={(node) => {
+          field = node;
+          if (focusOnMount) {
+            focusOnMount = false;
+            queueMicrotask(() => node.focus());
+          }
+        }}
         class={cx("flex-1 min-w-0 py-[6px] text-foreground placeholder:text-muted-foreground", textClass.sm)}
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
@@ -941,6 +1165,12 @@ export function SearchBox(
         )}
       </If>
     </View>
+    <If when={opened()}>
+      <IconButton icon="close" testID={props.testID ? `${props.testID}-close` : undefined} accessibilityLabel="Close search"
+        tooltip="Close search (Escape)" onPress={closeCollapsed} />
+    </If>
+    </View>
+    </If>
   );
 }
 

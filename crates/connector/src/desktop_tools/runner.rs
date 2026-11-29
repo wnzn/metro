@@ -79,6 +79,7 @@ use zeroize::Zeroize;
 use super::chosen::{self, Limits};
 use super::folder::{self, Folder};
 use super::hosted::{CallError, Claim, CreateError, Hosted, Job, RunnerInfo};
+use super::runner_ext::{self, Live};
 use super::shell;
 use super::store::{read_capped, subdir, valid_space_id, write_atomic};
 use super::{BoundSession, ToolsError, from_call};
@@ -108,8 +109,13 @@ pub const TOOLS: [&str; 4] = [
 ];
 
 pub const NOT_OFFERED: &str = "is not available here: this Space is served by the Metro desktop \
-     app's personal runner, which lists, reads and writes files and runs shell commands in the \
-     Space's folder on this computer, and never runs checks or MCP servers";
+     app's personal runner, which lists, reads and writes files, runs shell commands and its \
+     configured MCP servers in the Space's folder on this computer, reads its skills, and never \
+     runs checks";
+/// How often the worker reads its config and skills again for the report.
+const REPORT_EVERY: Duration = Duration::from_secs(15);
+/// An unchanged report is sent again this often.
+const RESEND_EVERY: Duration = Duration::from_secs(600);
 
 // ---------------------------------------------------------------------------
 // Installer marker
@@ -667,6 +673,8 @@ struct Handle {
     task: tokio::task::JoinHandle<()>,
     status: Arc<Mutex<Note>>,
     runner_id: String,
+    /// What its MCP sessions learned (for Settings and the report).
+    live: Arc<Live>,
 }
 
 impl Handle {
@@ -820,7 +828,9 @@ const NO_SESSION: &str = "Sign in to a Metro server to use this computer's runne
 fn spawn(cx: &Ctx<'_>, runner_id: String, token: Secret) -> Handle {
     let (tx, rx) = watch::channel(false);
     let status = Arc::new(Mutex::new(note(RunnerState::Starting, None)));
+    let live = Arc::new(Live::default());
     let spec = Spec {
+        live: live.clone(),
         hosted: cx.api.clone(),
         root: cx.root.clone(),
         root_path: cx.root_path.to_path_buf(),
@@ -858,6 +868,7 @@ fn spawn(cx: &Ctx<'_>, runner_id: String, token: Secret) -> Handle {
         task,
         status,
         runner_id,
+        live,
     }
 }
 
@@ -1376,6 +1387,7 @@ struct Spec {
     session: BoundSession,
     runner_id: String,
     token: Secret,
+    live: Arc<Live>,
 }
 
 fn set(status: &Mutex<Note>, state: RunnerState, detail: Option<String>) {
@@ -1397,10 +1409,12 @@ async fn pause(rx: &mut watch::Receiver<bool>, d: Duration) -> bool {
 
 async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>) {
     let mut backoff = Duration::from_millis(500);
+    let mut reporter = Reporter::default();
     loop {
         if *rx.borrow() {
             break;
         }
+        reporter.tick(&spec).await;
         let claim = tokio::select! {
             c = spec.hosted.claim(&spec.token) => c,
             _ = rx.changed() => break,
@@ -1517,6 +1531,7 @@ enum Call {
     Files(String, Option<String>),
     Write(WriteArgs),
     Shell(shell::Request),
+    Mcp(String),
 }
 
 async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, String) {
@@ -1535,6 +1550,25 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
         }
         "workspace.write" => args::<WriteArgs>(&job.arguments).map(Call::Write),
         "workspace.shell" => shell::parse(&job.arguments).map(Call::Shell),
+        "skill.read" => {
+            let s = spec.clone();
+            let a = job.arguments.clone();
+            let r = tokio::task::spawn_blocking(move || {
+                let (file, limits_home, others) = ext_inputs(&s);
+                let limits = Limits {
+                    home: limits_home,
+                    data_root: &s.data_root,
+                };
+                runner_ext::skill_read(&file, &a, &limits, &others)
+            })
+            .await
+            .unwrap_or_else(|_| (false, "internal error in this computer's runner".into()));
+            return (
+                r.0,
+                super::worker::truncate_utf8(r.1, super::worker::MAX_OUTPUT_BYTES),
+            );
+        }
+        "workspace.mcp_list" | "workspace.mcp" => Ok(Call::Mcp(tool.to_owned())),
         _ => {
             return (
                 false,
@@ -1548,6 +1582,7 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
     };
     // Opened fresh per job, without following links: this Space's folder.
     let s = spec.clone();
+    let job_sid = sid.clone();
     let opened = tokio::task::spawn_blocking(move || job_folder(&s, &sid)).await;
     let (dir, path) = match opened {
         Ok(Ok(d)) => d,
@@ -1560,11 +1595,50 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
             in_folder(dir, move |ws| super::worker::run_tool(ws, &tool, p)).await
         }
         Call::Write(a) => in_folder(dir, move |ws| write_tool(ws, &a)).await,
+        Call::Mcp(tool) => {
+            let s = spec.clone();
+            let file = tokio::task::spawn_blocking(move || ext_inputs(&s).0)
+                .await
+                .unwrap_or_else(|_| Err("internal error in this computer's runner".into()));
+            match runner_ext::mcp_job(&file, &tool, &job.arguments) {
+                Ok((server, op)) => match only_space(spec, &job_sid).await {
+                    Ok(()) => runner_ext::mcp_run(server, op, &dir, &path, &spec.live, stop).await,
+                    Err(e) => (false, e.into()),
+                },
+                Err(e) => (false, e),
+            }
+        }
     };
     (
         r.0,
         super::worker::truncate_utf8(r.1, super::worker::MAX_OUTPUT_BYTES),
     )
+}
+
+const MCP_ONE_SPACE: &str = "This computer's runner runs MCP servers only while it is \
+     attached to exactly one Space; it ran none.";
+const MCP_UNCONFIRMED: &str = "This computer's runner couldn't confirm that it is attached only to \
+     this Space, so it ran no MCP server.";
+
+/// MCP runs unsandboxed as this person, so besides the server's check this
+/// runner asks again, before each MCP job, which Spaces it serves: exactly
+/// `sid`, or nothing runs.
+async fn only_space(spec: &Spec, sid: &str) -> Result<(), &'static str> {
+    match spec
+        .hosted
+        .runner_space_ids(&spec.session.token, &spec.runner_id)
+        .await
+    {
+        Ok(ids) => one_space(&ids, sid),
+        Err(_) => Err(MCP_UNCONFIRMED),
+    }
+}
+
+fn one_space(ids: &[String], sid: &str) -> Result<(), &'static str> {
+    match ids {
+        [one] if one == sid => Ok(()),
+        _ => Err(MCP_ONE_SPACE),
+    }
 }
 
 /// Finishes once the server says the job is over, asked every
@@ -1592,6 +1666,118 @@ fn write_tool(ws: &Folder, a: &WriteArgs) -> (bool, String) {
         Ok(w) => (true, format!("wrote {} bytes to {}", w.bytes, w.path)),
         Err(e) => (false, format!("workspace.write {:?}: {e}", a.path)),
     }
+}
+
+/// The runner's config file, the home folder and the chosen Space folders
+/// (what a skills folder is checked against), read now.
+type ExtInputs = (
+    Result<metro_runner_ext::file::RunnerFile, String>,
+    Option<PathBuf>,
+    Vec<(String, PathBuf)>,
+);
+
+fn ext_inputs(spec: &Spec) -> ExtInputs {
+    let _g = spec.store_lock.lock();
+    let file = identity_handle(&spec.root, &spec.session, true)
+        .map_err(|_| "this computer's runner folder can't be opened".to_string())
+        .and_then(|d| runner_ext::load(&d));
+    let others = load_folders(&spec.root, &spec.session)
+        .map(|f| as_others(&f))
+        .unwrap_or_default();
+    (file, Limits::home_from_env(), others)
+}
+
+/// Sends the MCP server and skill report when it changes, and again every
+/// [`RESEND_EVERY`]; reads the config again every [`REPORT_EVERY`].
+#[derive(Default)]
+struct Reporter {
+    checked: Option<std::time::Instant>,
+    sent: Option<(String, std::time::Instant)>,
+    unsupported: bool,
+}
+
+impl Reporter {
+    async fn tick(&mut self, spec: &Spec) {
+        if self.unsupported || self.checked.is_some_and(|t| t.elapsed() < REPORT_EVERY) {
+            return;
+        }
+        self.checked = Some(std::time::Instant::now());
+        let s = spec.clone();
+        let Ok(body) = tokio::task::spawn_blocking(move || {
+            let (file, home, others) = ext_inputs(&s);
+            let limits = Limits {
+                home,
+                data_root: &s.data_root,
+            };
+            runner_ext::report(&file, &s.live, &limits, &others).to_json()
+        })
+        .await
+        else {
+            return;
+        };
+        if self
+            .sent
+            .as_ref()
+            .is_some_and(|(b, t)| *b == body && t.elapsed() < RESEND_EVERY)
+        {
+            return;
+        }
+        match spec.hosted.post_capabilities(&spec.token, &body).await {
+            Ok(true) => self.sent = Some((body, std::time::Instant::now())),
+            // A server older than 0.7.0.
+            Ok(false) => self.unsupported = true,
+            // Tried again at the next check.
+            Err(_) => {}
+        }
+    }
+}
+
+/// `GET /v1/local-tools/runner/config`: this runner's MCP servers and
+/// skills folder, as stored on this computer (never env values).
+pub(super) fn config_view(slot: &Slot, cx: &Ctx<'_>) -> Result<Value, ToolsError> {
+    let others = as_others(&cx.load_folders()?);
+    let file = {
+        let _g = cx.store_lock.lock();
+        identity_handle(cx.root, cx.session, true)
+            .map_err(|_| super::fs_error("open this computer's runner folder"))
+            .map(|d| runner_ext::load(&d))?
+    };
+    let path = cx
+        .root_path
+        .join(RUNNER_DIR)
+        .join(identity_dir(&cx.session.server_url, &cx.session.account_id))
+        .join(runner_ext::CONFIG);
+    let none = Live::default();
+    let live = slot.worker.as_ref().map_or(&none, |w| &*w.live);
+    Ok(runner_ext::view(&file, &path, live, &cx.limits(), &others))
+}
+
+/// A config change from the bridge.
+pub(super) enum ConfigEdit<'b> {
+    PutServer(&'b str, &'b [u8]),
+    DeleteServer(&'b str),
+    Skills(Option<String>),
+}
+
+pub(super) fn config_edit(
+    slot: &Slot,
+    cx: &Ctx<'_>,
+    edit: ConfigEdit<'_>,
+) -> Result<Value, ToolsError> {
+    let others = as_others(&cx.load_folders()?);
+    {
+        let _g = cx.store_lock.lock();
+        let dir = identity_handle(cx.root, cx.session, true)
+            .map_err(|_| super::fs_error("open this computer's runner folder"))?;
+        match edit {
+            ConfigEdit::PutServer(name, body) => runner_ext::put_server(&dir, name, body)?,
+            ConfigEdit::DeleteServer(name) => runner_ext::delete_server(&dir, name)?,
+            ConfigEdit::Skills(path) => {
+                runner_ext::set_skills(&dir, path.as_deref(), &cx.limits(), &others)?
+            }
+        }
+    }
+    config_view(slot, cx)
 }
 
 /// The runner id the worker serves, if one runs (tests, status).
@@ -1767,6 +1953,7 @@ mod tests {
                 .unwrap(),
             runner_id: "rn-1".into(),
             token: Secret::new("metro_rt_v2_x"),
+            live: Arc::new(Live::default()),
         }
     }
 
@@ -1890,7 +2077,40 @@ mod tests {
             assert!(!ok, "{tool} {args}: {out}");
         }
         let (_, out) = call(&s, "workspace.check", json!({})).await;
-        assert!(out.contains("never runs checks or MCP servers"), "{out}");
+        assert!(out.contains("never runs checks"), "{out}");
+        // MCP and skills without anything configured: a clear refusal.
+        let (ok, out) = call(&s, "workspace.mcp_list", json!({})).await;
+        assert!(!ok && out.contains("no MCP servers configured"), "{out}");
+        let (ok, out) = call(&s, "skill.read", json!({"name": "pdf"})).await;
+        assert!(!ok && out.contains("no skills folder"), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mcp_runs_only_when_this_runner_confirms_one_space() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let dir = identity_handle(&s.root, &s.session, true).unwrap();
+        let marker = t.path().join("ran");
+        let file = metro_runner_ext::file::RunnerFile {
+            mcp_servers: vec![metro_runner_ext::file::McpServer {
+                name: "touch".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), format!("touch {:?}", marker)],
+                timeout_secs: Some(5),
+                env: BTreeMap::new(),
+            }],
+            skills_dir: None,
+        };
+        runner_ext::save(&dir, &file).unwrap();
+        // The server can't be asked: nothing runs.
+        let (ok, out) = call(&s, "workspace.mcp_list", json!({})).await;
+        assert!(!ok && out == MCP_UNCONFIRMED, "{out}");
+        assert!(!marker.exists());
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(one_space(&ids(&["s-a"]), "s-a").is_ok());
+        for bad in [ids(&[]), ids(&["s-b"]), ids(&["s-a", "s-b"])] {
+            assert_eq!(one_space(&bad, "s-a"), Err(MCP_ONE_SPACE));
+        }
     }
 
     #[test]

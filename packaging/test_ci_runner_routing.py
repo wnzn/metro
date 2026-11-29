@@ -1,8 +1,9 @@
 """CI routes trusted events to Metro's self-hosted runners and everything else to GitHub's.
 
 The `workflows` job's selector decides once per run (self_hosted=true|false);
-every Linux job and the macOS build follow it, and nothing that signs or
-publishes ever runs on a self-hosted label.
+the Linux jobs that gain from a warm cache and the macOS build follow it,
+everything else is always GitHub-hosted, and nothing that signs or publishes
+ever runs on a self-hosted label.
 """
 
 from copy import deepcopy
@@ -157,36 +158,29 @@ sys.exit({status!r})
             self.assertEqual(self.route("push", PUSH | {flag: True})[0], HOSTED)
         self.assertEqual(self.route("workflow_dispatch", {})[0], HOSTED)
 
-    def test_release_runs_use_the_same_queue_as_other_trusted_runs(self):
-        """Evaluate the real runs-on and if expressions over every release-policy outcome."""
+    def test_desktop_runs_for_every_release_policy_outcome_on_a_hosted_runner(self):
+        """Evaluate the real if expression over every release-policy outcome; it never waits in the self-hosted queue."""
         def evaluate(expression, ctx):
-            # Exactly the two shapes used by the desktop job; anything else fails this test.
+            # Exactly the shape used by the desktop job; anything else fails this test.
             body = expression.removeprefix("${{ ").removesuffix(" }}")
             gate = ("!cancelled() && needs.workflows.result == 'success' && needs.release-policy.result != 'failure' "
                     "&& (needs.workflows.outputs.desktop != 'false' || needs.release-policy.outputs.release == 'true')")
-            if expression == LINUX:
-                return "metro-ci-linux-docker" if ctx["selected"] == "true" else "ubuntu-24.04"
             self.assertEqual(" ".join(body.split()), gate)
             return (not ctx["cancelled"] and ctx["workflows"] == "success" and ctx["policy"] != "failure"
                     and (ctx.get("desktop", "") != "false" or ctx.get("release") == "true"))
 
+        self.assertEqual(self.desktop["runs-on"], "ubuntu-24.04")
         cases = (
-            # (release-policy result, release output, selector output) -> (desktop runs, runner)
-            ("skipped", "", LOCAL, True, "metro-ci-linux-docker"),     # trusted pull request
-            ("success", "false", LOCAL, True, "metro-ci-linux-docker"),  # main push without a version bump
-            ("success", "true", LOCAL, True, "metro-ci-linux-docker"),   # release run
-            ("success", "true", HOSTED, True, "ubuntu-24.04"),
-            ("skipped", "", HOSTED, True, "ubuntu-24.04"),             # fork or untrusted PR
-            ("skipped", "", "", True, "ubuntu-24.04"),                 # no answer: hosted
-            ("failure", "", LOCAL, False, None),                       # no release, and nothing to route
+            # (release-policy result, release output) -> desktop runs
+            ("skipped", "", True),        # pull request
+            ("success", "false", True),   # main push without a version bump
+            ("success", "true", True),    # release run
+            ("failure", "", False),       # no release, and nothing to run
         )
-        for policy, release, selected, runs, runner in cases:
-            ctx = {"policy": policy, "release": release, "selected": selected, "workflows": "success",
-                   "cancelled": False}
+        for policy, release, runs in cases:
+            ctx = {"policy": policy, "release": release, "workflows": "success", "cancelled": False}
             with self.subTest(ctx=ctx):
                 self.assertIs(evaluate(self.desktop["if"], ctx), runs)
-                if runs:
-                    self.assertEqual(evaluate(self.desktop["runs-on"], ctx), runner)
         for workflows in ("failure", "skipped"):
             self.assertFalse(evaluate(self.desktop["if"], {"policy": "skipped", "workflows": workflows,
                                                            "cancelled": False}))
@@ -207,12 +201,12 @@ sys.exit({status!r})
         self.assertIs(self.selector, self.workflow_gate["steps"][0])
         self.assertEqual(self.selector["env"], {"GH_TOKEN": "${{ github.token }}"})
         self.assertEqual(self.workflow_gate["outputs"]["self_hosted"], "${{ steps.runner-route.outputs.self_hosted }}")
-        self.assertEqual(self.desktop["runs-on"], LINUX)
+        self.assertEqual(self.desktop["runs-on"], "ubuntu-24.04")
         self.assertEqual(" ".join(self.desktop["if"].split()),
                          "${{ !cancelled() && needs.workflows.result == 'success' "
                          "&& needs.release-policy.result != 'failure' && (needs.workflows.outputs.desktop != 'false' "
                          "|| needs.release-policy.outputs.release == 'true') }}")
-        self.assertIn("desktop", self.ci["jobs"]["release"]["needs"])
+        self.assertIn("desktop", self.ci["jobs"]["publish"]["needs"])
         # The slow packaging tests run in their own job, so they do not hold up the desktop job.
         packaging = self.ci["jobs"]["packaging"]
         self.assertEqual(packaging["needs"], ["workflows", "release-policy"])
@@ -220,23 +214,21 @@ sys.exit({status!r})
         for suite in ("packaging", "packaging/release-signatures", "packaging/windows-signing"):
             self.assertIn(f"python3 -B -m unittest discover -s {suite} -v\n", tests["run"])
         self.assertIn("for tool in shellcheck desktop-file-validate gio pwsh; do command -v", tests["run"])
+        # Always GitHub-hosted: apt with sudo, and the image's own pwsh.
+        self.assertEqual(packaging["runs-on"], "ubuntu-24.04")
         apt, = [s for s in packaging["steps"] if "apt-get" in str(s.get("run", ""))]
-        self.assertEqual(apt["if"], "runner.environment == 'github-hosted'")  # no sudo on the self-hosted runner
-        pwsh, = [s for s in packaging["steps"] if "PWSH_SHA256" in str(s.get("env", ""))]
-        self.assertEqual(pwsh["if"], "runner.environment == 'self-hosted'")
-        self.assertRegex(pwsh["env"]["PWSH_SHA256"], r"^[0-9a-f]{64}$")
-        self.assertLess(pwsh["run"].index("sha256sum --check"), pwsh["run"].index("tar -xzf"))
+        self.assertNotIn("if", apt)
+        self.assertNotIn("PWSH_SHA256", yaml.safe_dump(packaging))
         self.assertNotIn("unittest discover", yaml.safe_dump(self.workflow_gate))
         steps = self.desktop["steps"]
-        guard, checkout, install, *commands = steps
-        self.assertEqual(guard["if"], "runner.environment == 'self-hosted'")
+        checkout, install, *commands = steps
         self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": False})
         self.assertNotIn("if", install)  # the pinned NSH is downloaded on every runner
         self.assertIn('"$NSH_ARCHIVE_SHA256" "$archive" | sha256sum --check -', install["run"])
         self.assertEqual(commands, [
             {"run": "nsh check", "working-directory": "apps/desktop"},
             {"name": "NSH headless tests (all files, isolated workers)",
-             "env": {"METRO_NSH_WORKERS": "2"},
+             "env": {"METRO_NSH_WORKERS": "3"},
              "run": "python3 -B ../../packaging/nsh_ci_tests.py",
              "working-directory": "apps/desktop"},
         ])
@@ -256,24 +248,30 @@ class RunnerMapTests(unittest.TestCase):
     def test_the_runner_map(self):
         got = {(file, name): job.get("runs-on", job.get("uses"))
                for file, wf in self.workflows.items() for name, job in wf["jobs"].items()}
-        want_ci = {"rust": LINUX, "desktop": LINUX, "containers": LINUX, "packaging": LINUX,
+        # Self-hosted only where a warm cache pays and the job is in the single Linux queue:
+        # rust and containers, the two Linux release builds and the Mac. Short or
+        # cache-insensitive jobs are always GitHub-hosted, so they never wait in that queue.
+        # (An official-build change only touches the RELEASE_* expressions of
+        # runner-linux, desktop-linux and desktop-macos.)
+        want_ci = {"rust": LINUX, "desktop": "ubuntu-24.04", "containers": LINUX,
+                   "containers-arm64": "ubuntu-24.04-arm", "packaging": "ubuntu-24.04",
                    "workflows": "ubuntu-24.04", "release-policy": "ubuntu-24.04",
-                   "windows-update-builds": "windows-2025", "package-smoke": "./.github/workflows/release.yml",
+                   "package-smoke": "./.github/workflows/release.yml",
                    "release": "./.github/workflows/release.yml", "publish": "./.github/workflows/release-publish.yml"}
-        want_release = {"meta": RELEASE_LINUX, "runner-linux": RELEASE_LINUX, "ui": RELEASE_LINUX,
-                        "desktop-linux": RELEASE_LINUX, "assets": RELEASE_LINUX, "desktop-macos": RELEASE_MAC,
-                        "desktop-windows": "windows-2025",
+        want_release = {"meta": "ubuntu-24.04", "runner-linux": RELEASE_LINUX, "ui": "ubuntu-24.04",
+                        "desktop-linux": RELEASE_LINUX, "assets": "ubuntu-24.04", "desktop-macos": RELEASE_MAC,
+                        "windows-tests": "windows-2025", "desktop-windows": "windows-2025",
+                        "windows-update-builds": "windows-2025",
                         "windows-distribution": "./.github/workflows/windows-distribution.yml"}
         self.assertEqual({n: r for (f, n), r in got.items() if f == "ci.yml"}, want_ci)
         self.assertEqual({n: r for (f, n), r in got.items() if f == "release.yml"}, want_release)
-        self.assertEqual(got[("self-hosted-ci.yml", "desktop")], "metro-ci-linux-docker")
-        self.assertEqual(got[("self-hosted-ci.yml", "authorize")], "ubuntu-24.04")
+        self.assertNotIn("self-hosted-ci.yml", self.workflows)  # the manual duplicate of `desktop` is gone
         # Nothing that signs, publishes or holds an OIDC token reaches a self-hosted label, and no
         # workflow still names the retired metro-ci-linux-x64 runner.
         for (file, name), runner in got.items():
             text = json.dumps(self.workflows[file]["jobs"][name])
             self.assertNotIn("metro-ci-linux-x64", text, (file, name))
-            if file in ("ci.yml", "release.yml", "self-hosted-ci.yml"):
+            if file in ("ci.yml", "release.yml"):
                 continue
             with self.subTest(file=file, job=name):
                 self.assertFalse(any(label in str(runner) for label in SELF_HOSTED))
@@ -311,9 +309,15 @@ class RunnerMapTests(unittest.TestCase):
                     self.assertEqual(first["env"], {"WANT_OS": "macOS" if mac else "Linux",
                                                     "WANT_ARCH": "ARM64" if mac else "X64"})
                     guards.append(first["run"])
-        self.assertEqual(len(guards), 10)
+        self.assertEqual(len(guards), 5)  # rust, containers, runner-linux, desktop-linux, desktop-macos
         self.assertEqual(len(set(guards)), 1)  # one script, everywhere
         self.check_guard(guards[0])
+        # Always-hosted jobs carry no dead self-hosted step.
+        for file in ("ci.yml", "release.yml"):
+            for name, job in self.workflows[file]["jobs"].items():
+                if not any(label in str(job.get("runs-on", "")) for label in SELF_HOSTED):
+                    with self.subTest(file=file, job=name):
+                        self.assertNotIn("runner.environment == 'self-hosted'", json.dumps(job.get("steps", [])))
 
     def check_guard(self, script):
         with tempfile.TemporaryDirectory() as d:

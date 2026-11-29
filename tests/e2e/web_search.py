@@ -268,10 +268,8 @@ def web_search(server_binary, connector, timeout):
         for user in ("alice", "carol"):
             call(bob, "POST", f"{base}/members", body={"user_id": user})
         agents = call(bob, "GET", f"{base}/agents", read_json=True)
-        require("web_search" not in agents["agents"][0]["tools"], "web tools were on by default")
-        aid = agents["agents"][0]["id"]
-        tools = agents["agents"][0]["tools"] + ["web_search", "web_fetch"]
-        call(bob, "PATCH", f"{base}/agents/{quote(aid, safe='')}", body={"tools": tools})
+        require({"web_search", "web_fetch"} <= set(agents["agents"][0]["tools"]),
+                "web tools were off by default")
 
         # Alice and Carol register their computers; only Alice's runs.
         vendor_env = {f"METRO_WEB_TEST_BASE_{p.upper()}": f"{fx.base}/{p}"
@@ -355,16 +353,19 @@ def web_search(server_binary, connector, timeout):
         require(fx.exa_title not in req["all"] and "web-data" not in req["all"],
                 "a tool result became model history")
 
-        # 3. Carol's computer isn't running: a visible error at once.
+        # 3. Carol's computer isn't running: no web tools, the agent is told
+        # it's offline, and the run answers at once without web data.
         started = time.monotonic()
+        before = len(fx.model_requests)
         sent = call(carol, "POST", f"{room}/messages", body={"text": "@agent SEARCH-ME carol"},
                     read_json=True)
-        events = wait_events(call, carol, room, deadline, fx,
-                             lambda ev: agent_reply_after(ev, sent["id"]), "Carol's reply")
-        require(time.monotonic() - started < 10, "the offline failure was not immediate")
-        errors = [e["text"] for e in events if e["id"] > sent["id"] and e["kind"] == "error"]
-        require(any("Metro isn't running on carol's computer" in t for t in errors),
-                "no visible offline error")
+        wait_events(call, carol, room, deadline, fx,
+                    lambda ev: agent_reply_after(ev, sent["id"]), "Carol's reply")
+        require(time.monotonic() - started < 10, "the offline answer was not immediate")
+        req = fx.model_requests[before]
+        require("web_search" not in req["tools"]
+                and "web search computer of the person who asked is offline" in req["system"],
+                "Carol's run got web tools or no offline note")
 
         # 4. Everything limited, and Firecrawl echoes Alice's key back in a
         # successful answer: that answer is refused on her computer.
@@ -399,11 +400,12 @@ def web_search(server_binary, connector, timeout):
             "schedule": {"kind": "once", "at": at.isoformat().replace("+00:00", "Z")},
         })
         last = read_events(call, carol, room)[-1]["id"]
-        events = wait_events(call, carol, room, deadline, fx,
-                             lambda ev: agent_reply_after(ev, last), "the scheduled reply")
-        errors = [e["text"] for e in events if e["id"] > last and e["kind"] == "error"]
-        require(any("Metro isn't running on carol's computer" in t for t in errors),
-                "the scheduled prompt's search failure was not visible")
+        before = len(fx.model_requests)
+        wait_events(call, carol, room, deadline, fx,
+                    lambda ev: agent_reply_after(ev, last), "the scheduled reply")
+        req = fx.model_requests[before]
+        require("web_search" not in req["tools"] and "is offline" in req["system"],
+                "the scheduled prompt got web tools while Carol's computer was offline")
 
         # 6. The key stayed on Alice's computer.
         stop_child(worker.child)
@@ -411,8 +413,9 @@ def web_search(server_binary, connector, timeout):
             if path.is_file():
                 require(canary.encode() not in path.read_bytes(), "the provider key reached Metro's DB")
         require(fx.error is None, fx.error or "")
-    print("PASS: web search ran on the asker's computer with rotation shown; no device, offline, "
-          "exhausted and scheduled cases failed visibly; the provider key stayed on the device.")
+    print("PASS: web search ran on the asker's computer with rotation shown; no device and offline "
+          "computers got no web tools and a note; exhaustion failed visibly; the provider key stayed "
+          "on the device.")
 
 
 if __name__ == "__main__":

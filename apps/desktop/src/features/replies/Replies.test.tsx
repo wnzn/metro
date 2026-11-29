@@ -230,3 +230,41 @@ test("wire fields tolerate legacy and malformed metadata; deleted-agent notice b
   expect(readPostedNotes({ ...posted, reply_to: 8 }, sent)).toBe(null);
   expect(readPostedNotes(posted, { ...sent, reply: { ...sent.reply, askAgent: false } })).toBe(null);
 });
+
+test("Escape closes one thing at a time: the inspector's checklist, then the thread pane, then the inspector", async () => {
+  const { app, anchor } = await fixture();
+  await app.press(`id:react:${anchor.id}`);
+  await app.keyboard.press("escape");
+  await app.keyboard.press("right");
+  await app.keyboard.press("enter");
+  await app.waitFor(`id:thread-aside >> id:anchor:${anchor.id}`);
+  await app.press("id:inspector-toggle");
+  await app.waitFor("id:inspector");
+  await app.press("id:inspector-settings-open");
+  await app.waitFor("id:inspector-settings");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:inspector-settings", { state: "gone" });
+  expect(app.shows("id:thread-aside")).toBe(true);
+  expect(app.shows("id:inspector")).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:thread-aside", { state: "gone" });
+  expect(app.shows("id:inspector")).toBe(true);
+  await app.press("id:inspector-tab:usage"); // out of the message box
+  await app.keyboard.press("escape");
+  await app.waitFor("id:inspector", { state: "gone" });
+  expect(app.shows("id:inspector-strip")).toBe(true);
+});
+
+test("with a thread pane open, the keyboard reaches the inspector's strip after the thread's composer", async () => {
+  const { app, anchor } = await fixture();
+  await app.press(`id:reply:${anchor.id}`);
+  await app.waitFor(`id:thread-aside >> id:anchor:${anchor.id}`);
+  await app.waitFor("id:inspector-fact:runs >> text:No active runs");
+  // Views come in focus order: the thread's composer (its Ask agent) before the strip.
+  const texts = app.texts();
+  const ask = texts.lastIndexOf("Ask agent");
+  const strip = texts.indexOf("No active runs");
+  expect(ask).toBeGreaterThan(-1);
+  expect(strip).toBeGreaterThan(ask);
+  expect(app.shows("id:thread-aside >> id:inspector-strip")).toBe(false);
+});

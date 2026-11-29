@@ -219,8 +219,9 @@ export function matchesQuery(vendorName: string, p: CatalogProvider, query: stri
  * server-stored. Providers with no way left are dropped. Only what the server
  * offers is ever listed.
  */
-export function pickerGroups(providers: readonly CatalogProvider[], filter: PickerFilter, opts: { packaged?: boolean } = {}): VendorGroup[] {
-  return groupCatalog(providers)
+export function pickerGroups(providers: readonly CatalogProvider[], filter: PickerFilter, opts: { packaged?: boolean; devices?: boolean } = {}): VendorGroup[] {
+  // `devices: false` (the web app): ways that run on the person's computer are set up from the desktop app.
+  return groupCatalog(opts.devices === false ? providers.filter((p) => p.execution !== "device") : providers)
     .filter((g) => filter.vendor === null || g.key === filter.vendor)
     .map((g) => ({
       ...g,

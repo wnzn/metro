@@ -29,7 +29,7 @@ export const MAX_SPACE_AGENTS = 16;
 /** The handle only the Space's default agent may have (the generic `@agent`). */
 export const RESERVED_HANDLE = "agent";
 
-export type SpaceDetails = { id: string; name: string; description: string; role: "owner" | "member" };
+export type SpaceDetails = { id: string; name: string; description: string; icon?: string | null; role: "owner" | "member" };
 
 export type SpaceAgent = {
   id: string;
@@ -48,10 +48,11 @@ export type SpaceAgent = {
 
 export type SpaceAgents = { agents: SpaceAgent[]; tools: string[]; defaultTools: string[] };
 
-// Only the original defaults are safe to assume on servers that don't
-// advertise defaults. A tool's presence in the catalogue is not consent.
+// Fallback for servers that don't advertise defaults. Intersect with the
+// server's catalogue; don't guess defaults for other tools.
 const LEGACY_AGENT_DEFAULTS = new Set([
   "workspace.list", "workspace.read", "workspace.check", "workspace.mcp_list", "workspace.mcp", "threads",
+  "skill.read", "web_search", "web_fetch",
 ]);
 
 export type NewAgent = {
@@ -85,7 +86,8 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export function parseSpaceDetails(v: unknown): SpaceDetails | null {
   if (!isObject(v) || typeof v.id !== "string" || !v.id || typeof v.name !== "string") return null;
-  return { id: v.id, name: v.name, description: str(v.description), role: v.role === "owner" ? "owner" : "member" };
+  return { id: v.id, name: v.name, description: str(v.description), role: v.role === "owner" ? "owner" : "member",
+    ...(typeof v.icon === "string" ? { icon: v.icon } : v.icon === null ? { icon: null } : {}) };
 }
 
 export function parseAgent(v: unknown): SpaceAgent | null {
@@ -102,7 +104,7 @@ export function parseAgent(v: unknown): SpaceAgent | null {
     tools: Array.isArray(v.tools) ? v.tools.filter((t): t is string => typeof t === "string") : [],
     isDefault: v.is_default === true,
     avatarVersion: version,
-    color: typeof v.color === "string" && v.color ? v.color : AGENT_COLORS[0],
+    color: typeof v.color === "string" && v.color ? v.color : AGENT_COLORS[1], // Cyan, as new agents start
     initial: typeof v.initial === "string" && v.initial ? v.initial : initialOf(name),
   };
 }
@@ -210,9 +212,11 @@ export function spacesApi(request: RequestFn, raw: RawFn) {
       if (!s) throw new ApiError("protocol", "GET /v1/spaces/{id} did not return { id, name, description }.");
       return s;
     },
-    async updateSpace(sid: string, patch: { name?: string; description?: string }): Promise<SpaceDetails> {
+    async updateSpace(sid: string, patch: { name?: string; description?: string; icon?: string | null }): Promise<SpaceDetails> {
       const s = parseSpaceDetails(await request("PATCH", sp(sid), patch));
-      if (!s) throw new ApiError("protocol", "PATCH /v1/spaces/{id} did not return the Space.");
+      if (!s || s.id !== sid || (patch.icon !== undefined && s.icon !== patch.icon)) {
+        throw new ApiError("protocol", "PATCH /v1/spaces/{id} did not confirm the Space update.");
+      }
       return s;
     },
     /** Deletes the Space for good; `confirmName` must be exactly its name. */

@@ -33,8 +33,8 @@ const calls = (w: W, method: string, path: string) => w.s.log.filter((r) => r.me
 for (const defaults of ["legacy", "empty", "current"] as const) {
   test(`new agents use the server's tool defaults (${defaults})`, async () => {
     const w = spaceWorld();
-    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch"];
-    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads"];
+    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read"];
+    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "web_search", "web_fetch", "skill.read"];
     w.s.defaultTools = defaults === "legacy" ? undefined : defaults === "empty" ? [] : current;
     const app = await signIn(w);
     await openSettingsFor(app);
@@ -45,6 +45,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.type("id:agent-description", "Checks tool defaults.");
     expect(app.shows("id:agent-tools:workspace >> text:Write files")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Run shell commands")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Read skills")).toBe(true);
     if (defaults === "empty") {
       await app.press("id:agent-tool:page_read");
       await app.press("id:agent-tool:web_search");
@@ -54,7 +55,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.press("id:agent-save");
     await app.waitUntil(() => !app.shows("id:agent-editor"));
     expect(calls(w, "POST", "/v1/spaces/acme/agents")[0]!.body.tools).toEqual(
-      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads"] :
+      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads", "web_search", "web_fetch", "skill.read"] :
         defaults === "empty" ? ["page_read", "web_search", "workspace.write", "workspace.shell"] : current,
     );
     if (defaults === "current") {
@@ -75,6 +76,8 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   const app = await signIn(w);
   await openSettingsFor(app);
   await app.press("id:space-settings-tab:agents");
+  await app.waitFor(`id:agent:${a.id}`);
+  await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
   await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
@@ -91,6 +94,8 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.waitFor("id:agent-editor", { state: "gone" });
   const route = `/v1/spaces/acme/agents/${a.id}`;
   expect(calls(w, "PATCH", route).map((p) => p.body)).toEqual([{ tools: ["threads", "web_fetch", "pages_list"] }]);
+  await app.waitFor(`id:agent:${a.id}`);
+  await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
   await app.waitFor(`id:agent:${a.id} >> text:List Pages`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.press("id:agent-tool:web_fetch");
@@ -120,6 +125,38 @@ test("the owner edits the Space's name and description; the new name shows every
   expect(patch[0]!.body).toEqual({ name: "Acme HQ", description: "Ship it." });
   expect(w.f.state.spaces.get("acme")!.name).toBe("Acme HQ");
   await app.waitUntil(() => app.texts().some((t) => t === "Acme HQ"));
+});
+
+test("the owner chooses a Space icon and sets and clears the room icon from its header", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-icon");
+  await app.type("id:space-icon-search", "star");
+  await app.keyboard.press("return");
+  await app.press("id:space-general-save");
+  await app.waitFor("id:space-settings-notice");
+  expect(calls(w, "PATCH", "/v1/spaces/acme").at(-1)?.body).toEqual({ icon: "⭐" });
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space:acme >> text:⭐");
+
+  const route = `/v1/spaces/acme/rooms/${w.f.state.rooms.get("acme")![0].id}`;
+  await app.press("id:room-icon-menu");
+  await app.press("id:edit-room-icon");
+  await app.press("id:room-icon");
+  await app.type("id:room-icon-search", "target");
+  await app.keyboard.press("return");
+  await app.press("id:room-icon-save");
+  await app.waitFor("id:room-header >> text:🎯");
+  expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }]);
+
+  await app.press("id:room-icon-menu");
+  await app.press("id:edit-room-icon");
+  await app.press("id:room-icon");
+  await app.press("id:room-icon-pick:none");
+  await app.press("id:room-icon-save");
+  await app.waitFor("id:room-header >> text:🎯", { state: "gone" });
+  expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }, { icon: null }]);
 });
 
 test("deleting needs the exact name typed, says what goes, and forgets the Space", async () => {
@@ -162,7 +199,7 @@ test("a member reads General and the agents, can't edit them, and can leave", as
   await app.waitFor("id:member:alice >> text:Owner");
   await app.waitFor("id:member:bob >> text:Member");
   expect(app.shows("id:add-member")).toBe(false);
-  expect(app.shows("id:remove-member:bob")).toBe(false);
+  expect(app.shows("id:member-menu:bob")).toBe(false);
   await app.press("id:space-settings-tab:runner");
   await app.waitFor("id:space-runner-status >> text:Dedicated token");
   expect(app.shows("id:space-runner-advanced:toggle")).toBe(false);
@@ -195,14 +232,24 @@ test("legacy room shortcut opens Members and preserves the room draft; owner add
   await app.press("id:manage-space");
   await app.waitFor("id:space-members");
   await app.waitFor("id:member:alice >> text:Owner");
-  expect(app.shows("id:remove-member:alice")).toBe(false);
+  expect(app.shows("id:member-menu:alice")).toBe(false);
   await app.type("id:add-member-id", "carol");
   await app.press("id:add-member");
   await app.waitFor("id:member:carol");
   expect(w.f.posts().filter((p) => p.path === "/v1/spaces/acme/members").map((p) => p.body)).toEqual([{ user_id: "carol" }]);
+  await app.press("id:member-menu:carol");
+  await app.press("id:remove-member:carol");
+  await app.waitFor("id:remove-member:carol:confirm");
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space-settings-dialog", { state: "gone" });
+  await app.press("id:manage-space");
+  await app.waitFor("id:member-menu:carol");
+  expect(app.shows("id:remove-member:carol:confirm")).toBe(false);
+  await app.press("id:member-menu:carol");
   await app.press("id:remove-member:carol");
   await app.press("id:remove-member:carol:cancel");
   expect(w.f.state.spaces.get("acme")!.members.has("carol")).toBe(true);
+  await app.press("id:member-menu:carol");
   await app.press("id:remove-member:carol");
   await app.press("id:remove-member:carol:confirm");
   await app.waitFor("id:member:carol", { state: "gone" });
@@ -659,11 +706,13 @@ test("the owner adds an agent with live handle checks, makes it the default and 
   expect(calls(w, "PATCH", `/v1/spaces/acme/agents/${added.id}`)[0]!.body).toEqual({ is_default: true });
   expect(app.shows(`id:agent-default:${def.id}`)).toBe(false);
 
+  await app.press(`id:agent-menu:${def.id}`);
   await app.press(`id:delete-agent:${def.id}`);
   await app.press(`id:delete-agent-confirm:${def.id}`);
   await app.waitUntil(() => !app.shows(`id:agent:${def.id}`));
   expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}`).length).toBe(1);
   // The last agent can't be deleted.
+  await app.press(`id:agent-menu:${added.id}`);
   expect(app.enabled(`id:delete-agent:${added.id}`)).toBe(false);
 });
 

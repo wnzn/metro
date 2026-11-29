@@ -3,6 +3,8 @@
 // decide between retrying, stopping, and what to tell the user.
 
 import { discoveryApi } from "./discovery";
+import { inspectorApi, parseTotals } from "./inspector";
+import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
 import { libraryApi } from "./library";
@@ -25,7 +27,7 @@ import { canonicalAddressing, canonicalEventTime, canonicalStableId, readPostedN
 import type { PostedSenderNotes } from "../features/senderNotices/response";
 
 /** `anchorEventId` distinguishes a reply thread from a delegated thread. */
-export type Room = { id: string; name: string; parentRoomId?: string; anchorEventId?: number };
+export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number };
 /** A thread of the personal Chat: a new one, or a reply thread under a main-Chat message. */
 export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number };
 /**
@@ -137,13 +139,15 @@ export type EventAttachment = AttachedFile | { removed: true };
 export const MAX_MESSAGE_ATTACHMENTS = 10;
 export type SpaceRole = "owner" | "member";
 /** `runnerPaired` says nothing about liveness; null is local, awaiting exact post-write proof. */
-export type Space = { id: string; name: string; role: SpaceRole; runnerPaired: boolean | null };
+export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null };
 export type Member = { userId: string; role: SpaceRole };
 /** An agent run in a Space the user belongs to (GET /v1/runs, newest first). */
 export type Run = {
   id: string; spaceId: string; roomId: string; status: string; actor: string; task: string;
   kind?: "room"; agentId?: string; triggerEventId?: number; startedAt?: string;
   compactionFailure?: string;
+  /** Token counters of the run's model calls, for its starter and the Space owner; absent when none were recorded. */
+  usage?: UsageTotals;
 };
 
 export type CompactionPrefs = { auto: boolean; at_percent: number };
@@ -605,6 +609,8 @@ export function createClient(options: ClientOptions) {
     // Monitoring events (src/api/monitoring.ts): one Space, My Chat or the instance; never an aggregate.
     ...monitoringApi(request),
     ...webSearchPrefsApi(request),
+    // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
+    ...inspectorApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),
@@ -880,6 +886,14 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
+    async updateRoomIcon(spaceId: string, roomId: string, icon: string | null): Promise<Room> {
+      const data = await request("PATCH", room(spaceId, roomId), { icon });
+      if (!isRoom(data) || String(data.id) !== roomId || data.icon !== icon) {
+        throw new ApiError("protocol", "The server did not confirm the room icon.");
+      }
+      return toRoom(data);
+    },
+
     async replyThread(spaceId: string, roomId: string, eventId: number): Promise<Room> {
       const data = await request("POST", `${room(spaceId, roomId)}/events/${eventId}/thread`);
       if (!isRoom(data) || data.anchor_event_id !== eventId || String(data.parent_room_id) !== roomId || String(data.id) === roomId) {
@@ -1064,11 +1078,14 @@ export function createClient(options: ClientOptions) {
       return Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
     },
 
-    async listRuns(): Promise<Run[]> {
-      const data = await request("GET", "/v1/runs");
+    /** Every run the caller may see, or (`only`) one room's; older servers ignore the filter, so it is applied here too. */
+    async listRuns(only?: { spaceId: string; roomId: string }, signal?: AbortSignal): Promise<Run[]> {
+      const path = only ? `/v1/runs?space_id=${encodeURIComponent(only.spaceId)}&room_id=${encodeURIComponent(only.roomId)}` : "/v1/runs";
+      const data = await request("GET", path, undefined, signal);
       const runs = isObject(data) ? data.runs : undefined;
       if (!Array.isArray(runs)) throw new ApiError("protocol", "GET /v1/runs did not return { runs: [...] }.");
-      return runs.filter(isRun).map(toRun);
+      const list = runs.filter(isRun).map(toRun);
+      return only ? list.filter(r => r.spaceId === only.spaceId && r.roomId === only.roomId) : list;
     },
 
     async retryRun(runId: string): Promise<Run> {
@@ -1126,7 +1143,8 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function isSpace(v: unknown): v is { id: string | number; name: string; role: SpaceRole; runner_paired: boolean } {
+type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown };
+function isSpace(v: unknown): v is WireSpace {
   return (
     isObject(v) &&
     (typeof v.id === "string" || typeof v.id === "number") &&
@@ -1136,9 +1154,11 @@ function isSpace(v: unknown): v is { id: string | number; name: string; role: Sp
   );
 }
 
-function toSpace(v: { id: string | number; name: string; role: SpaceRole; runner_paired: boolean }): Space {
-  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired };
+function toSpace(v: WireSpace): Space {
+  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon) };
 }
+
+const iconMetadata = (icon: unknown) => typeof icon === "string" ? { icon } : icon === null ? { icon: null } : {};
 
 const isId = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 const isToken = (v: unknown): v is string => typeof v === "string" && v.length > 0 && !/\s/.test(v);
@@ -1410,7 +1430,7 @@ function toConnection(v: Record<string, unknown> & { id: string | number; name: 
 }
 
 const isEventId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-type WireRoom = { id: string | number; name: string; parent_room_id?: string | number | null; anchor_event_id?: number | null };
+type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null };
 function isRoom(v: unknown): v is WireRoom {
   return isObject(v) && isId(v.id) && typeof v.name === "string" && (v.parent_room_id == null || isId(v.parent_room_id)) &&
     (v.anchor_event_id == null || (isEventId(v.anchor_event_id) && v.parent_room_id != null));
@@ -1418,14 +1438,14 @@ function isRoom(v: unknown): v is WireRoom {
 
 function toRoom(v: WireRoom): Room {
   return {
-    id: String(v.id), name: v.name,
+    id: String(v.id), name: v.name, ...iconMetadata(v.icon),
     ...(v.parent_room_id != null ? { parentRoomId: String(v.parent_room_id) } : {}),
     ...(v.anchor_event_id != null ? { anchorEventId: v.anchor_event_id } : {}),
   };
 }
 
 type WireRun = { id: string | number; space_id: string | number; room_id: string | number; status: string; actor: string; task: string;
-  kind?: unknown; agent_id?: unknown; trigger_event_id?: unknown; started_at?: unknown; compaction_failure?: unknown };
+  kind?: unknown; agent_id?: unknown; trigger_event_id?: unknown; started_at?: unknown; compaction_failure?: unknown; usage?: unknown };
 function isRun(v: unknown): v is WireRun {
   return (
     isObject(v) &&
@@ -1442,6 +1462,7 @@ function toRun(r: WireRun): Run {
   const startedAt = toCreatedAt(r.started_at);
   const reason = isObject(r.compaction_failure) && typeof r.compaction_failure.message === "string"
     ? r.compaction_failure.message.trim().slice(0, 1200) : "";
+  const usage = r.usage === undefined ? null : parseTotals(r.usage);
   return {
     id: String(r.id), spaceId: String(r.space_id), roomId: String(r.room_id),
     status: r.status, actor: r.actor, task: r.task,
@@ -1450,6 +1471,7 @@ function toRun(r: WireRun): Run {
     ...(isEventId(r.trigger_event_id) ? { triggerEventId: r.trigger_event_id } : {}),
     ...(startedAt ? { startedAt } : {}),
     ...(reason ? { compactionFailure: reason } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -1635,7 +1657,7 @@ export function toEventAgent(v: unknown): EventAgent | undefined {
     id: v.id.trim(),
     handle: typeof v.handle === "string" ? v.handle.trim() : "",
     name: v.name.trim().slice(0, 64),
-    color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#4f46e5",
+    color: typeof v.color === "string" && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : "#0891b2", // Cyan, as new agents start
   };
   if (typeof v.avatar_version === "string" && v.avatar_version.trim()) agent.avatar_version = v.avatar_version.trim();
   return agent;

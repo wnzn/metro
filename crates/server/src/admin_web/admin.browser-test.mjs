@@ -47,7 +47,10 @@ const mock = {
   ],
   failUsers: false,
   slowUsers: 0,
-  settings: { pages_per_space: 50, versions_per_page: 200 },
+  settings: { pages_per_space: 50, versions_per_page: 200,
+    prompts: { room: "", chat: "Be brief.", page: "" },
+    prompt_defaults: { room: "Room default <b>text</b>", chat: "Chat default", page: "Page default" },
+    prompt_max_chars: 40 },
   failSettingsGet: 0,
   failSettingsPatch: 0,
   slowSettingsGet: 0,
@@ -95,7 +98,9 @@ const server = createServer(async (req, res) => {
     const patch = JSON.parse(body);
     mock.settingsPatches.push(patch);
     if (mock.failSettingsPatch) return send(res, mock.failSettingsPatch, { error: "could not persist settings" });
-    Object.assign(mock.settings, patch);
+    const { prompts, ...limits } = patch;
+    Object.assign(mock.settings, limits);
+    for (const [k, v] of Object.entries(prompts || {})) mock.settings.prompts[k] = v === null ? "" : v;
     return send(res, 200, mock.settings);
   }
   if (p === "/v1/admin/users" && req.method === "GET") {
@@ -258,11 +263,14 @@ async function type(id, value) {
   await evaluate(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.focus(); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', {bubbles:true})); })()`);
 }
 const submit = (formId) => evaluate(`document.getElementById(${JSON.stringify(formId)}).requestSubmit()`);
-async function shot(name, width, height) {
+async function shot(name, width, height, section) {
   if (!shotDir) return;
   await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+  if (section) {
+    await evaluate(`document.querySelector(${JSON.stringify(section)}).scrollIntoView()`);
+  }
   await sleep(100);
-  const { data } = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+  const { data } = await page("Page.captureScreenshot", { format: "png", captureBeyondViewport: !section });
   writeFileSync(join(shotDir, name), Buffer.from(data, "base64"));
 }
 
@@ -451,11 +459,69 @@ await test("Page limits offer recovery from load and save errors without losing 
   assert(mock.settings.versions_per_page === 9, "retry did not save");
 });
 
+await test("agent prompts load, count, show defaults, save only changes and reset after confirming", async () => {
+  // The previous test's failed load left a retry; a failed load shows no form.
+  assert(!(await evaluate(vis("prompts-form"))) && await evaluate(vis("prompts-retry")), "no prompts retry after a failed load");
+  await click("#prompts-retry");
+  await waitFor(vis("prompts-form"));
+  assert(await evaluate(value("prompt-room")) === "", "room prompt not empty");
+  assert(await evaluate(value("prompt-chat")) === "Be brief.", "saved Chat prompt missing");
+  assert((await text("prompt-room-count")) === "Using Metro's default", "no default count");
+  assert((await text("prompt-chat-count")) === "9 / 40 characters", "wrong count: " + await text("prompt-chat-count"));
+  assert(!(await evaluate(vis("prompt-room-state"))) && await evaluate(vis("prompt-chat-state")), "wrong prompt status badges");
+  // The default is shown as text, never as markup.
+  assert(!(await evaluate(vis("prompt-room-default"))), "default open before asked");
+  await click("#prompt-room-show");
+  assert(await evaluate(vis("prompt-room-default")), "default not shown");
+  assert(await evaluate("document.getElementById('prompt-room-show').getAttribute('aria-expanded')") === "true", "not expanded");
+  assert((await text("prompt-room-default-text")) === "Room default <b>text</b>", "default rendered as HTML");
+  await click("#prompt-room-copy");
+  assert(await evaluate(value("prompt-room")) === "Room default <b>text</b>", "default not copied");
+  // Over custom text, it asks first; cancelling keeps the text.
+  await type("prompt-room", "My own words");
+  await click("#prompt-room-copy");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-cancel");
+  assert(await evaluate(value("prompt-room")) === "My own words", "replaced custom text without asking");
+  await click("#prompt-room-copy");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-ok");
+  await waitFor("document.getElementById('prompt-room').value === 'Room default <b>text</b>'");
+  const before = mock.settingsPatches.length;
+  await type("prompt-room", "x".repeat(41));
+  await submit("prompts-form");
+  assert(await evaluate(vis("prompts-error")), "too-long error missing");
+  assert(await evaluate("document.activeElement.id") === "prompt-room", "too-long field not focused");
+  assert(mock.settingsPatches.length === before, "sent a too-long prompt");
+  await type("prompt-room", "Answer in French.");
+  await type("prompt-page", "   ");
+  await submit("prompts-form");
+  await waitFor("document.getElementById('prompts-status').textContent === 'Agent prompts saved.'");
+  assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { room: "Answer in French." } }),
+    "sent more than the edited prompt: " + JSON.stringify(mock.settingsPatches.at(-1)));
+  // Reset asks first; cancelling keeps the prompt.
+  await click("#prompt-chat-reset");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-cancel");
+  assert(mock.settings.prompts.chat === "Be brief.", "reset without confirmation");
+  // Reopened at once on purpose: the first dialog's close event may still be
+  // queued, and it must not answer the second confirmation.
+  await click("#prompt-chat-reset");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-ok");
+  await waitFor("document.getElementById('prompts-status').textContent.includes(\"now uses Metro's default\")");
+  assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { chat: null } }), "reset sent the wrong patch");
+  assert(await evaluate(value("prompt-chat")) === "", "reset field not empty");
+  assert(await evaluate(value("prompt-room")) === "Answer in French.", "reset touched another prompt");
+});
+
 await test("brand, text, control edges and focus meet contrast targets in light and dark", async () => {
   try {
     for (const scheme of ["light", "dark"]) {
-      await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-      // Check actual CSS, including resolved color-mix() badge backgrounds.
+      await page("Emulation.setEmulatedMedia", { features: [
+        { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
+      ] });
+      // Check the actual text, control edges and badge colors.
       const checks = await evaluate(`(() => {
         const style = s => getComputedStyle(document.querySelector(s));
         const canvas = document.createElement("canvas");
@@ -483,8 +549,8 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".brand-lockup", ".topbar");
         ink(".brand-descriptor", ".topbar");
         ink("body");
-        ink("#add-title", "#panel > section");
-        ink("#add-hint", "#panel > section");
+        ink("#add-title", "#users");
+        ink("#add-hint", "#users");
         ink("#add-name");
         ink("#add-submit");
         ink("#refresh");
@@ -495,8 +561,10 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".notice-warning");
         ink(".alert-danger");
         ink(".alert-warning");
-        check("primary button edge", bg("#add-submit"), bg("#panel > section"), 3);
-        edge("#add-name", "#panel > section");
+        ink(".btn-link", "#signin");
+        ink(".panel-nav a[href='#agent-prompts']", "body");
+        check("primary button edge", bg("#add-submit"), bg("#users"), 3);
+        edge("#add-name", "#users");
         edge("#refresh", "#users-card");
         edge(".btn-ghost-danger:not(:disabled)", "#users-card");
         edge(".secret", "body");
@@ -505,7 +573,7 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         if (input.outlineStyle !== "solid" || parseFloat(input.outlineWidth) < 2) {
           throw new Error("missing focus-visible outline on text field");
         }
-        check("focus outline", input.outlineColor, bg("#panel > section"), 3);
+        check("focus outline", input.outlineColor, bg("#users"), 3);
         return results;
       })()`);
       for (const [name, ratio, min] of checks) {
@@ -612,6 +680,7 @@ await test("rotate asks first, encodes the id, and shows a new token", async () 
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");
   await waitFor(vis("secret") + " && document.getElementById('secret-for').textContent === 'Alice'");
+  assert(await evaluate("document.getElementById('secret-value').type") === "password", "token not masked");
   await shot("admin-secret-desktop.png", 1100, 900);
   await shot("admin-secret-mobile.png", 390, 1100);
   await page("Emulation.clearDeviceMetricsOverride");
@@ -637,8 +706,36 @@ await test("a failed refresh keeps the list and marks it stale", async () => {
   mock.failUsers = false;
   await click("#refresh");
   await waitFor("!" + vis("users-error"));
-  await shot("admin-users-desktop.png", 1100, 800);
-  await page("Emulation.clearDeviceMetricsOverride");
+  try {
+    for (const width of [1440, 390]) {
+      await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+      assert(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), `admin overflows at ${width}px`);
+      const sticky = await evaluate("getComputedStyle(document.querySelector('.panel-nav')).position === 'sticky'");
+      assert(sticky === (width >= 1100), `wrong section navigation at ${width}px`);
+      for (const scheme of ["dark", "light"]) {
+        await page("Emulation.setEmulatedMedia", { features: [
+          { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
+        ] });
+        for (const [name, section, action] of [["users", "#users", "#add-submit"],
+          ["limits", "#page-limits", "#page-limits-save"], ["prompts", "#agent-prompts", "#prompts-save"]]) {
+          await click(`.panel-nav a[href="${section}"]`);
+          assert(await evaluate(`location.hash === ${JSON.stringify(section)}`), "section link did not navigate");
+          const filled = await evaluate(`(() => {
+            const primary = getComputedStyle(document.querySelector("#signin-submit")).backgroundColor;
+            return [...document.querySelectorAll("#add-submit, #page-limits-save, #prompts-save")]
+              .filter(button => getComputedStyle(button).backgroundColor === primary)
+              .map(button => "#" + button.id);
+          })()`);
+          assert(filled.length === 1 && filled[0] === action, "wrong primary action: " + filled);
+          await shot(`admin-${scheme}-${width}-${name}.png`, width, 900, name === "users" ? "body" : section);
+        }
+      }
+    }
+  } finally {
+    await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+    await page("Emulation.clearDeviceMetricsOverride");
+    await page("Emulation.setEmulatedMedia", { features: [] });
+  }
 });
 
 await test("sign-out clears data and ignores late responses", async () => {

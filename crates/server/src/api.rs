@@ -59,10 +59,10 @@ impl ApiError {
     pub(crate) fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, message)
     }
-    fn forbidden(message: impl Into<String>) -> Self {
+    pub(crate) fn forbidden(message: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, message)
     }
-    fn conflict(message: impl Into<String>) -> Self {
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, message)
     }
     pub fn message(&self) -> &str {
@@ -1427,20 +1427,47 @@ fn explicit_chat_note_never_resolves_legacy_mentions() {
 
 // ---- Runs ----
 
+/// `GET /v1/runs?space_id=…&room_id=…`: only that Space's runs, or only that
+/// room's (or thread's). Membership is checked the same way either way.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunsQuery {
+    #[serde(default)]
+    space_id: Option<String>,
+    #[serde(default)]
+    room_id: Option<String>,
+}
+
 pub async fn list_runs(
     State(state): State<AppState>,
     who: Human,
+    query: Result<Query<RunsQuery>, QueryRejection>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let Query(query) = query?;
+    if query.room_id.is_some() && query.space_id.is_none() {
+        return Err(ApiError::bad_request("room_id needs space_id"));
+    }
     let user = who.id.clone();
-    let listed = state.runs.list_with_failures();
+    let listed: Vec<_> = state
+        .runs
+        .list_with_failures()
+        .into_iter()
+        .filter(|(r, _)| {
+            query.space_id.as_ref().is_none_or(|s| *s == r.space_id)
+                && query.room_id.as_ref().is_none_or(|room| *room == r.room_id)
+        })
+        .collect();
     // Previews of deleted messages are dropped as the runs are read.
     let listed = db(&state, move |db| {
-        let spaces = db.list_spaces(&user)?;
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        let spaces = crate::db::Db::spaces_in(&tx, &user)?;
         let (mut runs, failures): (Vec<_>, Vec<_>) = listed
             .into_iter()
             .filter(|(r, _)| spaces.iter().any(|s| s.id == r.space_id))
             .unzip();
-        crate::orchestration::live_tasks(&db.lock(), &mut runs)?;
+        crate::orchestration::live_tasks(&tx, &mut runs)?;
+        crate::usage::fill_run_usage(&tx, &user, &mut runs)?;
         Ok(runs.into_iter().zip(failures).collect::<Vec<_>>())
     })
     .await?;
@@ -1470,16 +1497,21 @@ pub async fn get_run(
 ) -> ApiResult<Json<serde_json::Value>> {
     let not_found = || ApiError::not_found("no such run");
     let (run, failure) = state.runs.get_with_failure(&id).ok_or_else(not_found)?;
-    member_of(&state, &run.space_id, &who)
-        .await
-        .map_err(|e| run_not_found(e, not_found))?;
+    let user = who.id.clone();
     let run = db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        if crate::db::Db::membership_in(&tx, &run.space_id, &user)?.is_none() {
+            return Ok(None);
+        }
         let mut runs = [run];
-        crate::orchestration::live_tasks(&db.lock(), &mut runs)?;
+        crate::orchestration::live_tasks(&tx, &mut runs)?;
+        crate::usage::fill_run_usage(&tx, &user, &mut runs)?;
         let [run] = runs;
-        Ok(run)
+        Ok(Some(run))
     })
-    .await?;
+    .await?
+    .ok_or_else(not_found)?;
     Ok(Json(run_view(&state.compaction, &who, run, failure)?))
 }
 

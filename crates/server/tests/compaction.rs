@@ -810,6 +810,26 @@ async fn manual_compaction_in_rooms_and_chat() {
     let input = user_texts(h.env.summaries().last().unwrap()).join("\n");
     assert!(input.ends_with("Focus: the plan"), "{input}");
     assert!(input.contains("bob (bob) at ") && input.contains("plan step 1"));
+    // The summary's model call counts in the invoker's usage, as its own run.
+    let (s, u) = h
+        .get(
+            "bob",
+            &format!("/v1/usage?scope=room&space_id={sid}&room_id=lobby"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{u}");
+    let runs = u["conversation"]["runs"].as_array().unwrap();
+    assert!(
+        !runs.is_empty()
+            && runs
+                .iter()
+                .all(|r| r["run_id"].as_str().unwrap().starts_with("compact:")),
+        "{u}"
+    );
+    assert!(
+        u["conversation"]["total"]["total_tokens"].as_i64().unwrap() >= 2,
+        "{u}"
+    );
     assert!(
         h.events("alice", &sid, "lobby")
             .await

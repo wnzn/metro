@@ -19,6 +19,7 @@
 import { announce, cleanup, computed, effect, keymap, signal, untracked } from "nsh";
 import type { JSX } from "nsh";
 import type { Bounds, ViewRef } from "nsh";
+import { RoomIconMenu } from "./space/RoomIconMenu";
 import {
   actionError,
   activeRoom,
@@ -61,14 +62,20 @@ import {
   AnchoredPopover,
   AskAgentChooser,
   AuthorGlyph,
-  Badge,
   Banner,
   Column,
   ComposerContext,
   ComposerHint,
+  HeaderStatus,
+  headerMinimal,
+  IconButton,
+  headerTight,
+  IconMark,
   InlineLink,
   Label,
+  MembersButton,
   Modal,
+  PlaceTitle,
   PopoverNote,
   RecipientBar,
   RecipientChip,
@@ -76,6 +83,8 @@ import {
   Row,
   SuggestionList,
   SuggestionOption,
+  SpaceTile,
+  spaceInitial,
   Surface,
   ToolbarIconButton,
   modalOpen,
@@ -101,6 +110,9 @@ import type { MentionDirectory, MentionRecipient } from "./mentions/draft";
 import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, verifiedMembers } from "./mentions/roster";
 import { mentionSuggestion } from "./mentions/suggestions";
 import { ThreadPane } from "./replies/ThreadPane";
+import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
+import { runnerPresence } from "./inspector/state";
+import { InspectorHost } from "../ui/inspector";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
 const ROOM_IDEAS: DraftIdea[] = [
@@ -147,7 +159,8 @@ export function SpaceView() {
     focusComposer();
   };
   effect(() => {
-    if (!replyPane() || !sidePanelFits() || modalOpen()) return;
+    // The inspector's checklist takes Escape first; then this pane, then the inspector.
+    if (!replyPane() || !sidePanelFits() || modalOpen() || inspectorSettingsOpen()) return;
     return keymap.bind("escape", closeThread, { when: "always" });
   });
   effect(() => {
@@ -175,19 +188,21 @@ export function SpaceView() {
           </Column>
         </If>
       }>
-        <Row grow>
-          <Column grow>
-            <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
-              emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
-            <If when={!replyPane()}><RoomComposer /></If>
-          </Column>
-          <If when={replyPane() && sidePanelFits()}>
-            <ResizeHandle panel={threadPanel} edge="start" name="thread" testID="resize-thread" />
-            <Surface variant="aside" testID="thread-aside" width={threadPanel.width()}>
-              <ThreadPane onReply={pickThreadReply} onClose={closeThread} composer={<RoomComposer thread />} />
-            </Surface>
-          </If>
-        </Row>
+        {/* The inspector floats over the room's messages (it describes the conversation the composer writes to).
+            A thread pane sits beside them; the keyboard reaches the inspector after the thread's composer. */}
+        <InspectorHost testID="room-conversation" layer={<Inspector place="space" />} reserve={inspectorReserve()}
+          footer={<If when={!replyPane()}><RoomComposer /></If>}
+          aside={
+            <If when={replyPane() && sidePanelFits()}>
+              <ResizeHandle panel={threadPanel} edge="start" name="thread" testID="resize-thread" />
+              <Surface variant="aside" testID="thread-aside" width={threadPanel.width()}>
+                <ThreadPane onReply={pickThreadReply} onClose={closeThread} composer={<RoomComposer thread />} />
+              </Surface>
+            </If>
+          }>
+          <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
+            emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
+        </InspectorHost>
         <Modal testID="thread-dialog" title="Thread" size="full-height" open={!!replyPane() && !sidePanelFits()} onClose={closeThread}>
           <If when={replyPane() && !sidePanelFits()}>
             <ThreadPane onReply={pickThreadReply} onClose={closeThread} composer={<RoomComposer thread />} />
@@ -206,43 +221,71 @@ export function RoomHeaderTitle() {
     const id = activeRoom()?.parentRoomId;
     return id ? rooms().find((r) => r.id === id) ?? null : null;
   };
+  const marked = () => !!(activeRoom()?.icon || activeRoom()?.parentRoomId);
   return (
-    // Grows into the room the header row leaves; the names truncate before the parent's link does.
-    <Row grow align="center" gap={2} testID="room-header">
-      <Label variant="body" color="muted" lines={1} tooltip={ROOM_DESCRIPTION}>
-        {activeSpace()?.name ?? ""}
-      </Label>
-      <Label variant="body" color="muted">
-        ›
-      </Label>
-      <Label variant="heading" lines={1} testID="room-title" heading tooltip={parent() ? undefined : ROOM_DESCRIPTION}>
-        {activeRoom() ? `# ${activeRoom()!.name}` : roomsPending() ? "Loading rooms…" : "No room selected"}
-      </Label>
-      <If when={parent()}>
-        {(p) => (
-          <Row align="center" gap={1}>
-            <Label variant="caption" color="muted" lines={1}>
-              from
-            </Label>
-            <InlineLink testID="open-parent" label={`# ${p().name}`} accessibilityLabel={`Thread delegated from # ${p().name}. Open the parent room`} onPress={() => selectRoom(p().id)} />
-          </Row>
-        )}
-      </If>
-    </Row>
+    // The Space's name gives way first; a narrow (phone) row keeps only the room.
+    <PlaceTitle
+      testID="room-header"
+      minimal={headerMinimal()}
+      lead={<If when={activeSpace()}>{space => <SpaceTile initial={spaceInitial(space().name)} seed={space().id} mark={space().icon} />}</If>}
+      parent={activeSpace()?.name ?? ""}
+      parentTooltip={ROOM_DESCRIPTION}
+      icon={marked() ? <IconMark value={activeRoom()?.icon} fallback={activeRoom()?.parentRoomId ? "thread" : "hash"} /> : undefined}
+      title={activeRoom() ? `${marked() ? "" : "# "}${activeRoom()!.name}` : roomsPending() ? "Loading rooms…" : "No room selected"}
+      titleTestID="room-title"
+      titleTooltip={parent() ? undefined : ROOM_DESCRIPTION}
+      after={
+        <If when={parent()}>
+          {(p) => (
+            <Row align="center" gap={1}>
+              <Label variant="caption" color="muted" lines={1}>
+                from
+              </Label>
+              <If when={p().icon}><IconMark value={p().icon} fallback="hash" size={14} /></If>
+              <InlineLink testID="open-parent" label={p().icon ? p().name : `# ${p().name}`} accessibilityLabel={`Thread delegated from # ${p().name}. Open the parent room`} onPress={() => selectRoom(p().id)} />
+            </Row>
+          )}
+        </If>
+      }
+    />
   );
 }
 
-/** Room actions: runner status, an owner's Members shortcut, and Space settings. */
+/**
+ * Room actions, in the order they give way as the row narrows: the runner's
+ * status (leaves first), an owner's Members (its pictures and count, then
+ * just its icon) and room menu, Space settings, and the inspector's toggle,
+ * which never leaves the row.
+ */
 export function RoomHeaderActions() {
   const paired = () => activeSpace()?.runnerPaired;
+  // Online or offline as the inspector's strip read it; until then only "attached".
+  const online = () => {
+    const p = runnerPresence();
+    return paired() === true && p?.spaceId === activeSpaceId() && p.online !== null ? p.online : null;
+  };
+  const people = () => members();
   return (
     <>
-      <Badge testID="runner-state" tone={paired() ? "runner" : "neutral"}
-        label={paired() === true ? "Runner attached" : paired() === false ? "No runner" : "Runner not confirmed"} />
-      <If when={activeSpace()?.role === "owner"}>
-        <Action testID="manage-space" label="Members" onPress={() => openManage()} />
+      <If when={!headerTight()}>
+        <HeaderStatus testID="runner-state" tone={online() === true ? "success" : "neutral"}
+          text={paired() === true
+            ? online() === null ? "Runner attached" : online() ? "Runner online" : "Runner offline"
+            : paired() === false ? "No runner" : "Runner not confirmed"}
+          tooltip={paired() === true
+            ? online() === false
+              ? "A runner is attached to this Space but isn't connected: agents can't use its files until it is."
+              : "A runner is attached to this Space: agents can work with its files."
+            : "Space settings › Runner attaches one."} />
       </If>
-      <ToolbarIconButton
+      <If when={activeSpace()?.role === "owner"}>
+        <MembersButton testID="manage-space" compact={headerTight()} count={people()?.length ?? null}
+          tooltip="Members"
+          pictures={(people() ?? []).slice(0, 3).map(m => <PersonAvatar userId={m.userId} name={m.userId} size="sm" />)}
+          onPress={() => openManage()} />
+        <If when={activeRoom()}>{r => <RoomIconMenu spaceId={activeSpaceId() ?? ""} roomId={r().id} icon={r().icon} thread={!!r().parentRoomId} />}</If>
+      </If>
+      <IconButton
         testID="space-settings-open"
         icon="settings"
         accessibilityLabel={`Open settings for ${activeSpace()?.name ?? "this Space"}`}
@@ -253,6 +296,9 @@ export function RoomHeaderActions() {
           if (sid) openSpaceSettings(sid);
         }}
       />
+      <If when={activeRoom()}>
+        <InspectorToggle place="space" />
+      </If>
     </>
   );
 }

@@ -6,7 +6,8 @@ import { Overlay, Scroll, Storage, Text, View, announce, batch, cleanup, compute
 import type { ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { connectedTo, me, sessionGuard } from "../store";
-import { BrandMark, Icon } from "./chrome";
+import { Icon } from "./chrome";
+import { ProviderMark } from "./providers";
 import type { Mark } from "./chrome";
 import { createPickerMemory, pickerScopeKey } from "./pickerMemory";
 import type { PickerGroupMemory, PickerKind } from "./pickerMemory";
@@ -124,7 +125,7 @@ export function ModelPicker(props: PickerProps) {
         </Each>
       }>
         <If when={current()?.provider} else={<Icon name="providers" color="muted" />}>
-          {(p) => <BrandMark mark={p().mark} />}
+          {(p) => <ProviderMark mark={p().mark} />}
         </If>
         <View class="flex-1 min-w-0 flex-col">
           <Text
@@ -428,7 +429,7 @@ function PickerRow(props: {
 function GroupLabel(props: { provider: Provider; count: number }) {
   return (
     <>
-      <BrandMark mark={props.provider.mark} />
+      <ProviderMark mark={props.provider.mark} />
       <Text class={cx(textClass.xs, "font-semibold text-muted-foreground")}>
         {`${props.provider.name} · ${props.count}`}
       </Text>

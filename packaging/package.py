@@ -73,7 +73,12 @@ WINDOWS_ICON = "ui/nsh/icon.ico"
 WINDOWS_EXECUTABLES = {"Metro.exe", "ui/Metro.exe", "metro-server.exe", TUI_NAMES["windows"]}
 # Production modules in apps/desktop/src/ui that import bundled SVG icons. Only
 # these approve renderer assets: a test or fixture module never does.
-ICON_MODULES = ("chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx", "messageDelete.tsx")
+ICON_MODULES = (
+    "chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx", "messageDelete.tsx",
+    "inspector.tsx", "brandColor.ts", "fileTypes.ts",
+)
+LUCIDE_NOTICE = Path("src/ui/icons/LICENSE-lucide.txt")
+VSCODE_ICONS_NOTICE = Path("src/ui/icons/LICENSE-vscode-icons.txt")
 BRIDGE_ENV = {"METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN"}
 
 
@@ -274,7 +279,7 @@ def nsh_assets(actual, source):
     names = set()
     for module in ICON_MODULES:
         text = regular(source / "src/ui" / module).read_text(encoding="utf-8")
-        imports = re.findall(r"""^import [^;\n]+ from ["']\./icons/([a-z0-9-]+\.svg)["'];""", text, re.M)
+        imports = re.findall(r"""^import [^;\n]+ from ["']\./icons/((?:[a-z0-9-]+/)?[a-z0-9-]+\.svg)["'];""", text, re.M)
         require(bool(imports) and len(imports) == len(set(imports)),
                 f"production src/ui/{module} must import distinct SVG icons from src/ui/icons")
         names.update(imports)
@@ -353,6 +358,77 @@ def brand_notice(source, resources):
             and "MIT License" in text and "Copyright (c) 2023 LobeHub" in text,
             "expected the pinned LobeHub provider marks attribution and license")
     return notice
+
+
+# The notices for what the app's UI bundles, by their file name under
+# licenses/: the NSH runtime, the provider marks, the Lucide and vscode-icons
+# glyphs and the Inter font. Every desktop package and the web build stage
+# exactly these (stage_ui_notices), so they can't drift apart.
+UI_NOTICES = ("NSH-LICENSE-APACHE.txt", "BRAND-MARKS.txt", "LUCIDE.txt", "VSCODE-ICONS.txt", "INTER-OFL.txt")
+# The web build's combined copy, which the web app links to.
+WEB_NOTICES = "NOTICES.txt"
+ICONS_DIR = Path("src/ui/icons")
+
+
+def glyph_notices(source, resources):
+    """Every shipped interface glyph (not a provider mark or Metro's own logo)
+    must be listed in the Lucide or the vscode-icons notice."""
+    listed = set()
+    for notice in (LUCIDE_NOTICE, VSCODE_ICONS_NOTICE):
+        text = regular(source / notice).read_text(encoding="utf-8")
+        listed.update(re.findall(r"^\s+((?:[a-z0-9-]+/)?[a-z0-9-]+\.svg)\s+<- ", text, re.M))
+    shipped = set()
+    for path in resources:
+        posix = Path(path).as_posix()
+        at = posix.find(f"{ICONS_DIR.as_posix()}/")
+        name = posix[at + len(ICONS_DIR.as_posix()) + 1:] if at >= 0 else ""
+        if name.endswith(".svg") and not name.startswith(("brand-", "metro")):
+            shipped.add(name)
+    missing = sorted(shipped - listed)
+    require(not missing, f"shipped glyphs missing from the Lucide or vscode-icons notice: {', '.join(missing)}")
+
+
+def stage_ui_notices(stage, nsh_license, resources):
+    """Writes UI_NOTICES into stage/licenses, after checking that they cover
+    what `resources` (the bundled asset paths) ships."""
+    require(sha256(nsh_license) == NSH_LICENSE_SHA, "unexpected NSH license text")
+    glyph_notices(RENDERER_SOURCE, resources)
+    copy(nsh_license, stage / "licenses/NSH-LICENSE-APACHE.txt")
+    copy(brand_notice(RENDERER_SOURCE, resources), stage / "licenses/BRAND-MARKS.txt")
+    copy(RENDERER_SOURCE / LUCIDE_NOTICE, stage / "licenses/LUCIDE.txt")
+    copy(RENDERER_SOURCE / VSCODE_ICONS_NOTICE, stage / "licenses/VSCODE-ICONS.txt")
+    write_inter_notice(stage)
+    require(sorted(p.name for p in (stage / "licenses").iterdir() if p.name in UI_NOTICES) == sorted(UI_NOTICES),
+            "expected every UI notice")
+
+
+def web_notices(site, nsh_root):
+    """Adds the UI notices to an `nsh package --target web` site (…/Metro):
+    licenses/<UI_NOTICES> and licenses/NOTICES.txt, all of them in one file.
+    NSH names bundled assets by content (brand-openai.<digest>.svg); the
+    checks use the source names."""
+    directory(site)
+    regular(site / "index.html")
+    require(not (site / "licenses").exists(), f"{site}/licenses already exists")
+    resources = []
+    for path in sorted(site.rglob("*.svg")):
+        relative = path.relative_to(site)
+        name = re.sub(r"\.[0-9a-f]{8,}(?=\.svg$)", "", relative.name)
+        resources.append(relative.with_name(name))
+    stage_ui_notices(site, nsh_root / "LICENSE-APACHE", resources)
+    parts = [
+        "Metro web app: third-party notices\n"
+        "==================================\n\n"
+        "The web app bundles the Native Shell (NSH) web runtime, the Lucide and\n"
+        "vscode-icons glyphs, LobeHub provider marks and the Inter font. Their\n"
+        "notices follow, one per section. The NSH runtime's own third-party\n"
+        "notices are in its browser.*/LICENSES.txt.\n",
+    ]
+    for name in UI_NOTICES:
+        text = (site / "licenses" / name).read_text(encoding="utf-8")
+        parts.append(f"\n{'=' * 79}\n{name}\n{'=' * 79}\n\n{text.rstrip()}\n")
+    write(site / "licenses" / WEB_NOTICES, "".join(parts))
+    (site / "licenses").chmod(0o755)
 
 
 def app_icon(name):
@@ -449,9 +525,7 @@ def desktop(args, stage):
     copy(renderer, stage / "ui" / executable, True)
     for relative, resource in resources.items():
         copy(resource, stage / "ui/nsh" / relative)
-    copy(license_path, stage / "licenses/NSH-LICENSE-APACHE.txt")
-    copy(brand_notice(RENDERER_SOURCE, resources), stage / "licenses/BRAND-MARKS.txt")
-    write_inter_notice(stage)
+    stage_ui_notices(stage, license_path, resources)
     server_name = "metro-server.exe" if windows else "metro-server"
     deps[server_name] = pe(args.server) if windows else elf(args.server, (2, 39))
     copy(args.server, stage / server_name, True)
@@ -591,9 +665,7 @@ def macos(args, stage):
     codesign("--force", "--sign", "-", "--timestamp=none", str(app))
     codesign("--verify", "--deep", "--strict", str(app))
     inner_unchanged("when the outer app was signed")
-    copy(license_path, stage / "licenses/NSH-LICENSE-APACHE.txt")
-    copy(brand_notice(RENDERER_SOURCE, resources), stage / "licenses/BRAND-MARKS.txt")
-    write_inter_notice(stage)
+    stage_ui_notices(stage, license_path, resources)
     write(stage / "START.txt",
           "Metro for macOS.\n"
           "This build is ad hoc signed. It is not Developer ID signed or notarized,\n"
@@ -689,6 +761,9 @@ def main():
     d.add_argument("--tui", type=Path, help="metro-tui terminal client built for --target (shipped in the archive)")
     r = kinds.add_parser("runner")
     r.add_argument("--binary", required=True, type=Path)
+    w = kinds.add_parser("web-notices", help="add the UI's third-party notices to an NSH web build")
+    w.add_argument("--nsh-root", required=True, type=Path)
+    w.add_argument("site", type=Path, help="the directory `nsh package --target web` wrote (…/Metro)")
     check = kinds.add_parser("verify-desktop-icons")
     check.add_argument("--target", required=True, choices=("windows-x64", "linux-x64"))
     check.add_argument("root", type=Path, help="extracted Metro desktop archive root")
@@ -702,6 +777,10 @@ def main():
     try:
         if args.kind == "verify-desktop-icons":
             verify_desktop_icons(args.root, args.target == "windows-x64")
+            return
+        if args.kind == "web-notices":
+            web_notices(args.site, args.nsh_root)
+            print(args.site / "licenses")
             return
         require(re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9][A-Za-z0-9.-]{0,30})?", args.version),
                 "version must be a file-safe semantic version (e.g. 1.2.3 or v1.2.3-rc.1)")

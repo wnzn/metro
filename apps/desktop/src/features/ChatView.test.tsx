@@ -1,7 +1,8 @@
-// The personal Chat's empty state and the runs aside: suggested drafts only
-// fill an empty message box, run titles drop the @agent addressing, the task
-// form stays folded behind "New task" and keeps its draft and target when
-// folded. Real NSH engine, fake server.
+// The personal Chat's empty state and the inspector's Runs tab (it replaced
+// the runs aside): suggested drafts only fill an empty message box, run
+// titles drop the @agent addressing, the task form stays folded behind "New
+// task" and keeps its draft and target when folded. Real NSH engine, fake
+// server. Runs tests start with the inspector open (it starts minimized).
 
 import { expect, open, test } from "nsh/test";
 import { BASE, TOKENS, world } from "../../test/fakeServer";
@@ -9,8 +10,9 @@ import { launched } from "../../test/launched";
 
 type F = ReturnType<typeof world>;
 
-async function inChat(f: F, width = 1200, user: "alice" | "carol" = "alice", useClock = false) {
-  const app = await open("../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width, height: 800, clock: useClock ? {} : undefined });
+async function inChat(f: F, width = 1200, user: "alice" | "carol" = "alice", useClock = false, inspector = true) {
+  const app = await open("../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width, height: 800, clock: useClock ? {} : undefined,
+    storage: inspector ? { "metro.layout.inspector": "expanded" } : undefined });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS[user]!);
@@ -23,9 +25,9 @@ const chatPosts = (f: F) => f.posts().filter((p) => p.path.startsWith("/v1/chat/
 
 test("an empty Chat suggests drafts that only fill an empty message box and never send", async () => {
   const f = world();
-  const app = await inChat(f);
+  const app = await inChat(f, 1200, "alice", false, false);
   await app.waitFor("id:chat-empty");
-  expect(app.shows("text:Start a conversation")).toBe(true);
+  expect(app.shows("text:Ask Metro anything")).toBe(true);
 
   await app.press("id:chat-suggestion:0");
   await app.waitUntil(() => app.value("id:composer") !== "");
@@ -58,7 +60,7 @@ test("run cards: titles without @agent, compact Open and Follow up, and Stop onl
   await app.waitFor("id:run:r-done");
   expect(app.shows("id:run:r-done >> text:What is in the workspace?")).toBe(true);
   expect(app.shows("id:run-title:r-done")).toBe(true);
-  expect(app.shows("id:runs-aside >> text:@agent what is in the workspace?")).toBe(false);
+  expect(app.shows("id:inspector >> text:@agent what is in the workspace?")).toBe(false);
   expect(app.shows("id:run-open:r-done")).toBe(true);
   expect(app.shows("id:run-follow:r-done")).toBe(true);
   expect(app.shows("id:run-stop:r-done")).toBe(false);
@@ -126,7 +128,7 @@ for (const width of [1200, 780]) {
     const f = world();
     lobbyRuns(f);
     const app = await inChat(f, width);
-    if (width === 780) await app.press("id:runs-toggle");
+    if (width === 780) await app.press("id:inspector-toggle");
     await app.waitFor("id:run:run-acme >> label:Open Acme › #lobby");
     await app.waitFor("id:run:run-side >> label:Open Side project › #lobby");
     await app.press("label:Follow up in Acme › #lobby");
@@ -716,18 +718,18 @@ test("Follow up with a missing explicit thread stays unselected and never falls 
 });
 
 for (const width of [780, 860, 960]) {
-  test(`at ${width} wide the runs open in a dialog over a full-width Chat; a task sent there leaves the Chat intact`, async () => {
+  test(`at ${width} wide the inspector opens as a sheet over a full-width Chat; a task sent there leaves the Chat intact`, async () => {
     const f = world();
     f.state.runs.push({ id: "run1", space_id: "acme", room_id: "lobby", status: "running", actor: "alice", task: "Audit the build" });
     const app = await inChat(f, width);
-    await app.waitFor("label:Show agent runs, 1 active");
-    expect(app.shows("id:runs-toggle-attention")).toBe(true);
-    expect(app.shows("id:runs-toggle >> text:/Runs/")).toBe(false); // icon only
-    expect(app.shows("id:runs-aside")).toBe(false); // never squeezed beside the Chat
+    await app.waitFor("label:Show inspector, 1 active run");
+    expect(app.shows("id:inspector-toggle-attention")).toBe(true);
+    expect(app.shows("id:inspector-toggle >> text:/Inspector/")).toBe(false); // icon only
+    expect(app.shows("id:inspector")).toBe(false); // never squeezed beside the Chat
     await app.type("id:composer", "my chat draft");
 
-    await app.press("id:runs-toggle");
-    await app.waitFor("id:runs-dialog");
+    await app.press("id:inspector-toggle");
+    await app.waitFor("id:inspector-sheet");
     await app.press("id:run-follow:run1");
     await app.waitFor("text:To: agent in Acme › #lobby");
     await app.type("id:dispatch-text", "also check the tests");
@@ -735,48 +737,48 @@ for (const width of [780, 860, 960]) {
     await app.waitFor("id:dispatch-notice");
     expect(f.posts().at(-1)).toMatchObject({ path: "/v1/spaces/acme/rooms/lobby/messages", body: { text: "also check the tests", invoke_agent: true } });
 
-    await app.press("id:runs-dialog-close");
-    await app.waitFor("id:runs-dialog", { state: "gone" });
+    await app.press("id:inspector-sheet-close");
+    await app.waitFor("id:inspector-sheet", { state: "gone" });
     expect(app.shows("id:chat-view")).toBe(true);
     expect(app.value("id:composer")).toBe("my chat draft");
 
     // Escape closes it too.
-    await app.press("id:runs-toggle");
-    await app.waitFor("id:runs-dialog");
+    await app.press("id:inspector-toggle");
+    await app.waitFor("id:inspector-sheet");
     await app.back();
-    await app.waitFor("id:runs-dialog", { state: "gone" });
+    await app.waitFor("id:inspector-sheet", { state: "gone" });
     expect(app.value("id:composer")).toBe("my chat draft");
   });
 }
 
-test("wide runs collapse and reopen without losing either draft or affecting workspace navigation", async () => {
+test("the wide inspector minimizes and reopens without losing either draft or affecting workspace navigation", async () => {
   const f = world();
   const app = await inChat(f, 1200);
-  await app.waitFor("id:runs-aside");
+  await app.waitFor("id:inspector");
   await app.press("id:dispatch-new");
   await app.type("id:dispatch-text", "unfinished task");
   await app.type("id:composer", "unfinished message");
-  await app.press("label:Hide agent runs");
-  await app.waitFor("id:runs-aside", { state: "gone" });
+  await app.press("label:Hide inspector");
+  await app.waitFor("id:inspector", { state: "gone" });
   expect(app.shows("id:sidebar")).toBe(true);
-  expect(app.shows("label:Show agent runs")).toBe(true);
-  expect(app.storage()["metro.layout.runs"]).toBe("collapsed");
+  expect(app.shows("label:Show inspector")).toBe(true);
+  expect(app.storage()["metro.layout.inspector"]).toBe("collapsed");
   await app.keyboard.press("mod+shift+b");
-  await app.waitFor("id:runs-aside");
+  await app.waitFor("id:inspector");
   expect(app.value("id:dispatch-text")).toBe("unfinished task");
   expect(app.value("id:composer")).toBe("unfinished message");
   expect(f.posts().some(p => p.path.endsWith("/messages"))).toBe(false);
 });
 
-test("Open from the dialog closes it and goes to the run's room", async () => {
+test("Open from the sheet closes it and goes to the run's room", async () => {
   const f = world();
   f.state.runs.push({ id: "run1", space_id: "acme", room_id: "lobby", status: "running", actor: "alice", task: "Audit the build" });
   const app = await inChat(f, 860);
-  await app.press("id:runs-toggle");
+  await app.press("id:inspector-toggle");
   await app.waitFor("id:run-open:run1");
   await app.press("id:run-open:run1");
   await app.waitFor("text:hello from bob in acme");
-  expect(app.shows("id:runs-dialog")).toBe(false);
+  expect(app.shows("id:inspector-sheet")).toBe(false);
 });
 
 const sentAnything = (f: F) => f.posts().some((p) => p.path.endsWith("/messages"));
@@ -835,7 +837,7 @@ test("in their own Chat a person deletes Metro's replies and their notes, after 
   f.state.events.set("chat:alice", []);
   const note = f.post("chat:alice", { kind: "message", actor: "alice", actor_id: "alice", text: "a private note" });
   const reply = f.post("chat:alice", { kind: "agent", actor: "agent", text: "a reply from Metro" });
-  const app = await inChat(f);
+  const app = await inChat(f, 1200, "alice", false, false);
   await app.waitFor("text:a reply from Metro");
   for (const ev of [reply, note]) {
     await app.hover(`id:event:${ev.id}`);

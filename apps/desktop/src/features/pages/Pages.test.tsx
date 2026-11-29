@@ -307,9 +307,17 @@ test("Recently deleted shows the empty state when only other scopes have rows", 
   const app = await start(f);
   await app.press("id:space:acme");
   await app.press("id:space-pages:acme");
+  await app.waitFor(`id:open-page:${TEAM}`);
   await app.press("id:pages-deleted");
   await app.waitFor("text:No recently deleted pages.");
   expect(app.shows(`id:undelete-page:${PERSONAL}`)).toBe(false);
+  // Inline under the segment: no dialog, and the live pages are hidden.
+  expect(app.shows("id:pages-recently-deleted")).toBe(true);
+  expect(app.shows("id:pages-home")).toBe(true);
+  expect(app.shows(`id:open-page:${TEAM}`)).toBe(false);
+  expect(app.shows("id:pages-reload")).toBe(false);
+  await app.press("id:deleted-pages-refresh");
+  await app.waitFor("text:No recently deleted pages.");
 });
 
 test("Schedule consent sends the exact displayed version and revision, never retries a stale click", async () => {
@@ -843,6 +851,36 @@ test("Live data stops polling in the background, under Settings, and on another 
   expect(reads()).toBe(before);
 });
 
+test("A page opened while the window is unfocused loads; only the background cancels its read", async () => {
+  const f = pagesFixture();
+  f.state.delayPage = TEAM;
+  f.state.delay = 3000;
+  const app = await start(f, "alice", true);
+  await app.press("id:nav-pages");
+  await app.setLifecycle("inactive");
+  await app.press(`id:open-page:${TEAM}`);
+  await waitCount(app, () => readStart(app, "GET", `/${TEAM}`), 1, "page head reads");
+  await app.setLifecycle("active");
+  await app.setLifecycle("inactive");
+  await app.clock!.fastForward(3_100);
+  await app.waitFor("text:Everything looks good.");
+  expect(readAbort(app, "GET", `/${TEAM}`)).toBe(0);
+  expect(f.calls(`/${TEAM}/data`, "POST")).toHaveLength(1);
+  // Timers still wait for focus.
+  const reads = () => f.calls(`/${TEAM}/data`, "POST").length;
+  const before = reads();
+  await app.clock!.fastForward(35_000);
+  expect(reads()).toBe(before);
+  // Coming back from the background reads again; the background cancels it.
+  f.state.delay = 0;
+  f.state.dataDelay = 8000;
+  await app.setLifecycle("background");
+  await app.setLifecycle("inactive");
+  await waitCount(app, () => readStart(app, "POST", `/${TEAM}/data`), 2, "page data reads");
+  await app.setLifecycle("background");
+  await waitCount(app, () => readAbort(app, "POST", `/${TEAM}/data`), 1, "page data aborts");
+});
+
 const readAbort = (app: App, method: string, path: string) => Number(app.storage()[`pages-abort:${method}:/v1/pages${path}`] ?? 0);
 const readStart = (app: App, method: string, path: string) => Number(app.storage()[`pages-read:${method}:/v1/pages${path}`] ?? 0);
 async function waitCount(app: App, count: () => number, expected: number, label: string) {
@@ -1050,6 +1088,33 @@ test("Source conflict preserves my changes, diffs the new head, and requires an 
   await app.press("id:page-save-source");
   await app.waitFor("text:/^Version 3/");
   expect(saves().map(r => r.body)).toEqual([{ base_version: 1, source: edited }, { base_version: 2, source: edited }]);
+});
+
+test("a Space Page editor can choose and clear an icon without managing members or publishing a version", async () => {
+  const f = pagesFixture();
+  f.f.state.spaces.get("acme")!.members.add("bob");
+  f.entries.set(TEAM, { ...f.entries.get(TEAM)!, members_edit: true });
+  const app = await start(f, "bob");
+  await jump(app);
+  await menu(app, "page-settings");
+  expect(app.shows("id:page-members-edit")).toBe(false);
+  await app.press("id:page-setting-icon");
+  await app.type("id:page-setting-icon-search", "pin");
+  await app.keyboard.press("return");
+  await app.press("id:page-save-settings");
+  await app.waitFor("id:page-settings-sheet", { state: "gone" });
+  expect(f.calls(`/${TEAM}`, "PATCH").map(r => r.body)).toEqual([{ icon: "📍" }]);
+  expect(f.entries.get(TEAM)!.head_version).toBe(1);
+  await app.press("id:nav-pages");
+  await app.waitFor(`id:open-page:${TEAM} >> text:📍`);
+  await app.press(`id:open-page:${TEAM}`);
+  await app.waitFor("id:page-renderer");
+  await menu(app, "page-settings");
+  await app.press("id:page-setting-icon");
+  await app.press("id:page-setting-icon-pick:none");
+  await app.press("id:page-save-settings");
+  await app.waitFor("id:page-settings-sheet", { state: "gone" });
+  expect(f.calls(`/${TEAM}`, "PATCH").at(-1)?.body).toEqual({ icon: null });
 });
 
 test("Settings rename, history restore, delete and undelete preserve version checks", async () => {

@@ -103,7 +103,10 @@ async function send(app: App, text: string, button = "send") {
 }
 
 async function dispatch(app: App, text: string, sid = "side") {
-  if (!app.shows("id:dispatch-text")) await app.press("id:dispatch-new");
+  if (!app.shows("id:dispatch-text")) {
+    if (!app.shows("id:dispatch-new")) await app.press("id:inspector-toggle"); // the inspector starts minimized
+    await app.press("id:dispatch-new");
+  }
   await app.press(`id:dispatch-space:${sid}`);
   await app.clear("id:dispatch-text");
   await app.type("id:dispatch-text", text);
@@ -668,7 +671,8 @@ for (const status of [403, 404]) {
   test(`an exact Follow up HTTP ${status} purges the original Space and its cached notices without a fallback`, async () => {
     const { w, app, arm, lobby, thread } = await cachedFollowUp();
     await app.press("id:nav-chat");
-    await app.waitFor("id:run-follow:follow-run");
+  if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
+  await app.waitFor("id:run-follow:follow-run");
     const issued = arm({ status, body: { error: "membership denied" }, delay: 2_000 });
     await app.press("id:run-follow:follow-run");
     await app.waitUntil(issued);
@@ -712,6 +716,7 @@ test("an exact Follow up list omitting the thread invalidates only that room and
   await app.waitUntil(() => w.sent.has("held accepted thread send"));
   const held = w.sent.get("held accepted thread send")!.id;
   await app.press("id:nav-chat");
+  if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
   await app.waitFor("id:run-follow:follow-run");
   const issued = arm(omitThread());
   await app.press("id:run-follow:follow-run");
@@ -752,6 +757,7 @@ test("a held positive Follow up cannot resurrect a thread after a newer authorit
   await send(app, "recheck the thread");
   await app.waitUntil(() => w.denied.has("recheck the thread"));
   await app.press("id:nav-chat");
+  if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
   await app.waitFor("id:run-follow:follow-run");
   const first = arm({ status: 200, body: { rooms: [...w.f.state.rooms.get("side")!] }, delay: 6_000 });
   await app.press("id:run-follow:follow-run");
@@ -794,7 +800,8 @@ for (const denied of [false, true]) {
   test(`a held Follow up ${denied ? "denial" : "omission"} cannot evict newer verified access or touch another view`, async () => {
     const { w, app, arm, omitThread, thread } = await cachedFollowUp();
     await app.press("id:nav-chat");
-    await app.waitFor("id:run-follow:follow-run");
+  if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
+  await app.waitFor("id:run-follow:follow-run");
     const issued = arm(denied ? { status: 404, body: { error: "stale denial" }, delay: 5_000 } : omitThread(5_000));
     await app.press("id:run-follow:follow-run");
     await app.waitUntil(issued);

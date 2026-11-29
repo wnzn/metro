@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::{Value as Json_, json};
 
 use super::access::{self, Rights};
@@ -496,14 +496,6 @@ async fn get_page(
     Ok(Json(full_view(&state, &who, &page, &rights).await?))
 }
 
-fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(d).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PatchBody {
@@ -512,7 +504,7 @@ struct PatchBody {
     title: Option<String>,
     #[serde(default)]
     base_version: Option<i64>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "crate::icons::present_icon")]
     icon: Option<Option<String>>,
     #[serde(default)]
     members_edit: Option<bool>,
@@ -541,14 +533,7 @@ async fn patch_page(
 ) -> ApiResult<Response> {
     let (page, _) = load_live(&state, &who, &pid).await?;
     let Json(body) = body?;
-    if let Some(Some(icon)) = &body.icon
-        && (icon.chars().count() > 16 || tsx::invalid_char_in(icon).is_some())
-    {
-        return Err(ApiError::bad_request(
-            "icon is at most 16 printable characters, without control, invisible or \
-             text-direction characters",
-        ));
-    }
+    crate::icons::validate(body.icon.as_ref().and_then(|icon| icon.as_deref()))?;
     let mut rename = None;
     if let Some(title) = &body.title {
         let title = title.trim();

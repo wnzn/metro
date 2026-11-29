@@ -14,6 +14,7 @@ import fileVideoIcon from "./icons/file-video.svg";
 import pauseIcon from "./icons/pause.svg";
 import playIcon from "./icons/play.svg";
 import uploadIcon from "./icons/upload.svg";
+import { fileTypeIcon } from "./fileTypes";
 import { cx, disabledTextClass, popoverClass, popoverItemClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -50,10 +51,10 @@ export function MediaGlyphIcon(props: { name: MediaGlyph; tone?: "default" | "mu
 }
 
 /** A file's type as a tile: decorative, the row's text says the type. */
-export function FileIcon(props: { kind: FileKind; testID?: string }) {
+export function FileIcon(props: { kind: FileKind; name?: string; mimeType?: string | null; testID?: string }) {
   return (
     <View class="size-[36px] items-center justify-center rounded-(--radius-sm) bg-muted" accessibilityElementsHidden testID={props.testID}>
-      <MediaGlyphIcon name={props.kind} size={20} />
+      <Image src={fileTypeIcon(props.kind, props.name, props.mimeType)} fadeDuration={0} style={{ width: 24, height: 24 }} accessibilityElementsHidden />
     </View>
   );
 }

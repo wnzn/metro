@@ -247,13 +247,14 @@ def exercise(binary, timeout):
 
         agents = ok(alice, "GET", f"{route}/agents")
         built_in = agents["agents"][0]
-        optional = TOOLS | WEB_TOOLS
-        require(optional <= set(agents["tools"]) and not (optional & set(agents["default_tools"]))
+        require(TOOLS | WEB_TOOLS <= set(agents["tools"]) and not (TOOLS & set(agents["default_tools"]))
+                and WEB_TOOLS <= set(agents["default_tools"])
                 and set(agents["default_tools"]) == set(built_in["tools"]),
-                "Pages tools aren't catalogued or were on for the built-in agent")
+                "Pages tools aren't catalogued or were on for the built-in agent, or web tools were off")
         second = ok(alice, "POST", f"{route}/agents",
                     {"name": "Page helper", "handle": "page-helper", "description": "Help with Pages."}, 201)
-        require(not (optional & set(second["tools"])), "a newly created agent opted in by default")
+        require(not (TOOLS & set(second["tools"])) and WEB_TOOLS <= set(second["tools"]),
+                "a newly created agent got Pages tools, or no web tools, by default")
         agent = f"{route}/agents/{second['id']}"
         reject(bob, "PATCH", agent, {"tools": list(TOOLS)}, 403)
 

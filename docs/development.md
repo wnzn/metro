@@ -125,51 +125,91 @@ so never use it as evidence:
 node dev/mock-server.mjs       # Node >= 22.18; users alice, bob, carol (fake tokens in test/fakeServer.ts)
 ```
 
+### The web app
+
+The server image serves the same app in browsers at `/` (the admin panel
+stays at `/admin`). Its `web` stage runs `nsh package App.tsx --target web`
+with the pinned NSH CLI and web runtime (checked by SHA-256 in the
+`Dockerfile`); its `web-notices` stage adds the UI's third-party notices
+(`packaging/package.py web-notices`, the desktop packages' list), and the
+image sets `METRO_WEB_DIR` to the result. A
+`cargo build` never needs NSH: without `METRO_WEB_DIR`, `/` redirects to
+`/admin` as before. To serve your own build from source:
+
+```sh
+nsh component add web                       # once: NSH's web runtime
+nsh package App.tsx --target web --icon assets/metro-256.png --out .nsh/web
+python3 ../../packaging/package.py web-notices --nsh-root "$(dirname "$(dirname "$(command -v nsh)")")" .nsh/web/Metro
+METRO_WEB_DIR="$PWD/.nsh/web/Metro" cargo run --bin metro-server   # with your usual METRO_* settings
+```
+
+The server reads the directory once at startup and refuses to start when it
+isn't a packaged site (no `index.html`, a link or special file, unexpected
+names). It answers only those files, by exact name, same-origin, under
+`script-src 'self' 'wasm-unsafe-eval'` (the CSP `nsh package` reports for
+this app), with `no-store` for `index.html` and `immutable` for the
+content-named files, and sends the precompressed `.br`/`.gz` copies to
+browsers that accept them. Links into the app get `index.html`; `/v1`,
+`/admin` and `/healthz` never do. Keep `import()` of native modules out of
+the app: it makes NSH load them whole, which needs `'unsafe-inline'`.
+
+`tests/e2e/webapp.browser-test.mjs` signs in with a dev token in headless
+Chromium and checks where the token is kept, sign-out and the console (CI
+runs it on the server image):
+
+```sh
+CHROME=/path/to/chrome node tests/e2e/webapp.browser-test.mjs \
+  --server-bin target/debug/metro-server --web-dir apps/desktop/.nsh/web/Metro [--shots DIR [--tour]]
+```
+
 ### Screenshots (native Linux, isolated)
 
-Run these from `apps/desktop`.
+Run these from `apps/desktop`. Every file in `docs/screenshots/` comes from
+one of the scripts in `dev/screenshots/`; each writes straight into the
+directory it's given (default `docs/screenshots`), so run them into a
+scratch directory first and compare.
 
-`dev/screenshots/` runs the real `metro-server` and `metro-runner` on loopback
-with a temp database, workspace and tokens. It drives the app in NSH's GTK
-host on a private Xvfb display inside a container. The screenshot steps:
+| Script | Writes | Against |
+| --- | --- | --- |
+| `capture.sh` (steps in `steps.mjs`) | the room, the inspector and its tabs, a thread, agent activity, the Chat, Space settings, the icon picker, Settings (runners, model connections, device onboarding, profile, appearance), the connect screen | the real `metro-server` and `metro-runner` |
+| `capture-fixtures.sh` (`fixture-shots.tsx.in`) | `runner-mcp-skills.png`, `local-workspace.png` | the test fake server and a fake launcher bridge: these screens need the desktop launcher |
+| `capture-web.sh` (`web-shots.mjs`) | `web-app.png`, `web-app-phone.png`, `admin-prompts.png` | the real server serving the packaged web build, in the Playwright image's Chromium |
+| `capture-routing.sh` | `model-routing.png`, `model-routing-dataflow.png`, `model-sharing.png`, `route-attribution.png` | the real server and loopback fixture vendors (below) |
+| `capture-library.sh` | the six `library-*.png` | the real server and a scripted media endpoint |
+| `capture-discovery.sh` | `semantic-search.png`, `scheduled-tasks.png` | the real server, `search_fixture.py` (word overlap) and `scripted_model.py` |
 
-1. Bob @mentions Alice from his app.
-2. Alice's app captures the connect screen before any secret is entered.
-3. Alice reacts, posts, runs Demo (one collapsed Runner activity group), and
-   opens Manage.
-4. With a model: Alice asks `@agent what is in the workspace?`. One real Rig
-   turn calls `workspace.list` on the runner. `agent-thinking.png` shows the
-   turn live and collapsed ("Metro is thinking…", 2 steps) while the model
-   holds its answer. `agent-activity-expanded.png` shows the finished turn
-   ("Metro’s activity") opened to its call and listing.
-5. Alice opens Settings. Runners shows a personal and an organization runner,
-   both created through the API. Model providers saves a keyless connection
-   to the allowlisted local fixture, lists its models and picks one. Device
-   onboarding creates a device connection and shows its token masked, with
-   the connector shown as offline. Then Appearance, and the Website Space,
-   which the organization runner serves (a second real `metro-runner` with a
-   `metro_rt_v2_` token).
+`capture.sh` starts the server with a temp database, a Space whose own
+runner has a config file with one MCP server (the runner tests'
+`fake_mcp.py`) and two skills, a second Space served by an organization
+runner (a second real `metro-runner` with a `metro_rt_v2_` token), drawn
+profile pictures and Alice's model connection to the allowlisted local
+endpoint of `scripted_model.py`. That script is a deterministic stand-in
+for the model only: the server, Rig, the tool calls, the runners, the MCP
+server and the skills are real, and its replies say "Scripted test model".
+It then drives the app in NSH's GTK host on a private Xvfb display inside
+a container, one short run per scenario (NSH ends a steps run at 30 s), in
+dark and then light. Each shot is taken in one theme (`steps.mjs` says
+which); `REVIEW=1` takes every shot in both, as `<file>-<theme>.png`, and
+`ONLY="room tabs"` runs some scenarios. A step that fails is logged as
+`STEP-FAIL` with what was on screen, and the script then exits non-zero.
 
 Tokens and the provider master key (`METRO_PROVIDER_KEY_FILE`) live only in
-mode-600 files inside the temp directory, which is removed on exit. The
-script fails if any of them turns up under the output directory or the app.
+mode-600 files inside the temp directory, which is removed on exit. The app
+runs from a read-only staged copy (`nsh test` writes the steps it was fed,
+typed tokens included, to `.nsh/test/`, which is a tmpfs there). The script
+fails if any token turns up under the output directory or the app. The
+containers get the launcher's proxy route (`METRO_PROXY_ROUTE=direct` for
+loopback), as the packaged app does, so the plain-HTTP question doesn't
+appear.
 
 ```sh
 docker build -t metro-desktop-shots:trixie dev/screenshots
-dev/screenshots/capture.sh ../../docs/screenshots      # NSH_DIST=… if nsh isn't on PATH; METRO_BIN=… for other binaries
+docker build -t metro-desktop-shots:trixie-media -f dev/screenshots/Dockerfile.media dev/screenshots  # capture-library.sh
+docker pull mcr.microsoft.com/playwright:v1.58.2-noble                                             # capture-web.sh
+dev/screenshots/capture.sh /tmp/shots            # NSH_DIST=… if nsh isn't on PATH; METRO_BIN=… for other binaries
+dev/screenshots/capture-fixtures.sh /tmp/shots
+dev/screenshots/capture-web.sh /tmp/shots        # builds the web app with nsh unless WEB_DIR is set
 ```
-
-The agent shots (`agent-thinking.png`, `agent-activity-expanded.png`,
-`chat-runs.png`, `thread.png`) need a model. By default
-the script starts `scripted_model.py`, a deterministic local OpenAI-compatible
-stand-in for the model only. The server, Rig, the tool call, the runner and
-its listing are all real, and the stand-in's replies say "Scripted test
-model". To use a real model instead, set `MODEL_ENV_FILE` to a mode-600 file
-of `METRO_MODEL*` lines. To skip the agent shots, set `SCRIPTED_MODEL=0`.
-The scripted model also answers a keyless `GET /v1/models`. It is the only
-allowlisted provider endpoint (`METRO_PROVIDER_ALLOWED_BASE_URLS`), so
-`settings-providers.png` and `settings-device-onboarding.png` are captured
-only with it.
 
 ### Model routing and sharing screenshots
 
@@ -181,7 +221,8 @@ Alice's routing are set up through the API with throwaway keys. Then the
 app, from a disposable copy in the temp directory (so the step file `nsh
 test` writes, which holds the typed token, never lands in the checkout),
 captures `model-routing.png`, `model-routing-dataflow.png`,
-`model-sharing.png` and `route-attribution.png`. The last one is a real
+`model-sharing.png` and `route-attribution.png`, one run each
+(`routing-steps.mjs`). The last one is a real
 turn: Alice's unaddressed message, picked up for the Space's agent by the
 System One fixture under her opt-in for that Space (`classify_unaddressed`
 in `PUT /v1/spaces/{sid}/prefs`; her `infer_addressing` covers only her
@@ -191,8 +232,9 @@ The script fails if a fixture rejected a request, or if any token or key
 turns up under the output or the app.
 
 ```sh
-dev/screenshots/capture-routing.sh ../../docs/screenshots   # same image and NSH_DIST / METRO_BIN as above
-dev/screenshots/capture-discovery.sh ../../docs/screenshots # semantic-search.png and scheduled-tasks.png, with search_fixture.py (word overlap) and scripted_model.py
+dev/screenshots/capture-routing.sh /tmp/shots     # same image and NSH_DIST / METRO_BIN as above
+dev/screenshots/capture-library.sh /tmp/shots
+dev/screenshots/capture-discovery.sh /tmp/shots
 ```
 
 ## metro-connector (developer CLI)

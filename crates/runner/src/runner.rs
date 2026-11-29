@@ -113,6 +113,9 @@ pub struct Runner {
     pub updates: crate::update::SelfUpdate,
     /// A version the server asked for on the last claim.
     pub update_request: Option<String>,
+    /// MCP servers and skills to report, and why MCP is off, if it is.
+    pub caps: Option<(Arc<crate::caps::Capabilities>, Option<String>)>,
+    pub reporter: crate::caps::Reporter,
 }
 
 /// Outcome of a single loop iteration, for tests and logging.
@@ -156,6 +159,27 @@ impl Runner {
             result_backoff: Backoff::new(Duration::from_millis(250), Duration::from_secs(30)),
             updates: crate::update::SelfUpdate::report_only(crate::update::InstallKind::Unmanaged),
             update_request: None,
+            caps: None,
+            reporter: crate::caps::Reporter::default(),
+        }
+    }
+
+    /// Report these MCP servers and skills to the server between jobs.
+    /// `mcp_disabled`: why this runner won't start MCP servers, if so.
+    pub fn with_capabilities(
+        mut self,
+        caps: Arc<crate::caps::Capabilities>,
+        mcp_disabled: Option<String>,
+    ) -> Self {
+        self.caps = Some((caps, mcp_disabled));
+        self
+    }
+
+    fn report_capabilities(&mut self) {
+        if let Some((caps, why)) = &self.caps {
+            let client = &self.client;
+            self.reporter
+                .tick(caps, why.as_deref(), |body| client.post_capabilities(body));
         }
     }
 
@@ -169,6 +193,9 @@ impl Runner {
     pub fn run(&mut self) {
         while !crate::shutdown_requested() {
             let step = self.step();
+            if step != Step::ClaimError {
+                self.report_capabilities();
+            }
             // Between jobs only: the loop runs one job at a time, so nothing
             // is in flight here. On success this process is replaced.
             if let Some(version) = self.update_request.take() {

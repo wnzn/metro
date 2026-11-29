@@ -39,6 +39,7 @@ import type { ChatDelivery, ChatThread, Client, Deletion, Me, Member, Mention, R
 export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
 import { plainHttpAccepted } from "./plainHttp";
+import { webOrigin } from "./platform";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
 import type { CommandPlace } from "./features/commands/registry";
 import { isRoomCompactionMiss } from "./features/activity/group";
@@ -107,6 +108,8 @@ const EMPTY_ROOMS: readonly Room[] = [];
 export const status = signal<Status>({ phase: "signedOut" });
 /** Why the last connect attempt or session ended; shown on the connect screen. */
 export const connectError = signal<string | null>(null);
+/** The last failed `connect` was the server refusing the token (HTTP 401), not an outage. */
+export let connectRefused = false;
 export const serverUrlInput = signal(DEFAULT_SERVER_URL);
 export const connectedTo = signal<string | null>(null);
 /** The signed-in user's id, which others use to add them to a Space. */
@@ -340,6 +343,18 @@ let failures = 0;
 let lastListsRefresh = 0;
 let lastRunsRefresh = 0;
 let compactionRunRefresh = false;
+/** A Space's inspector shows its runs: read them in Spaces too (the Chat always does). */
+let runsWatchers = 0;
+/** The inspector shows runs (or their count) in a Space; returns the undo. */
+export function watchRuns(): () => void {
+  runsWatchers++;
+  lastRunsRefresh = 0; // at the next poll, never an extra one
+  let done = false;
+  return () => {
+    if (!done) runsWatchers--;
+    done = true;
+  };
+}
 const cursors = new Map<string, number>();
 const inflight = new Map<string, Promise<void>>();
 const pollAgain = new Set<string>();
@@ -604,8 +619,9 @@ function credentials(urlInput: string, tokenInput: string) {
   const parsed = parseServerUrl(urlInput);
   if (!parsed.ok) throw new Error(parsed.error);
   // Plain HTTP to a host that is neither loopback nor Tailscale: only once the
-  // person confirmed it for this exact address (the screens ask first).
-  if (parsed.needsConsent && !untracked(() => plainHttpAccepted(parsed.baseUrl))) {
+  // person confirmed it for this exact address (the screens ask first). The
+  // web app's own origin needs no question: the browser already chose it.
+  if (parsed.needsConsent && !untracked(() => plainHttpAccepted(parsed.baseUrl)) && parsed.baseUrl !== webOrigin()) {
     throw new Error(`Confirm the unencrypted connection to ${serverHost(parsed.baseUrl)} first.`);
   }
   const token = tokenInput.trim();
@@ -696,6 +712,7 @@ export async function connect(urlInput: string, tokenInput: string, opts: { reme
     return false;
   }
   const { baseUrl, token } = target;
+  connectRefused = false;
   const { sess, c } = beginSession(baseUrl, token);
   batch(() => {
     connectError.set(null);
@@ -712,6 +729,7 @@ export async function connect(urlInput: string, tokenInput: string, opts: { reme
   } catch (error) {
     if (sess === session) {
       endSession();
+      connectRefused = error instanceof ApiError && error.kind === "auth";
       connectError.set(describe(error, "Could not connect"));
     }
     return false;
@@ -1567,6 +1585,55 @@ export async function runComposerCommand(): Promise<void> {
     }
     if (here() && unchanged()) commandHint.set(commandError(error));
     if (isAccessDenial(error)) origin.deny();
+  } finally {
+    if (sameSession()) {
+      const running = new Set(commandsRunning());
+      running.delete(scope);
+      commandsRunning.set(running);
+    }
+  }
+}
+
+/**
+ * Compact now (the inspector's Context tab): the composer's /compact command
+ * for the conversation the composer writes to, without a focus and without
+ * touching the draft. Resolves with an error to show where the button is,
+ * or null (done, or nothing to do here any more).
+ */
+export async function compactConversation(): Promise<string | null> {
+  const c = client;
+  const scope = activeScope();
+  const sid = activeSpaceId(), rid = composerRoomId();
+  const where = composerCommandPlace();
+  const chat = where === "chat";
+  const pane = replyPane();
+  if (!c || sending() || compacting() || !scope || settingsOpen() ||
+    (chat ? !!chatUnavailable() : !sid || !rid || !inSpaceComposer() ||
+      !!pane && (!replyAnchor() || !activeLoaded()))) return null;
+  const command = parseCommand("/compact", where)?.command;
+  if (!command) return null;
+  const to: SendDestination = chat ? chatDestination() : { kind: "room", spaceId: sid!, roomId: rid! };
+  const origin = captureSendOrigin(c, to);
+  const sameSession = guard();
+  const navigation = navigationGeneration;
+  const here = () => origin.current() && navigation === navigationGeneration && activeScope() === scope && replyPane() === pane &&
+    !settingsOpen() && (chat ? !chatUnavailable() : inSpaceComposer());
+  commandsRunning.set(new Set(commandsRunning()).add(scope));
+  try {
+    await command.run(c, to, "");
+    if (here()) {
+      notice.set("Conversation summarized");
+      announce("Conversation summarized");
+    }
+    kick();
+    return null;
+  } catch (error) {
+    if (sameSession() && error instanceof ApiError && error.kind === "auth") {
+      disconnect(error.message);
+      return null;
+    }
+    if (isAccessDenial(error)) origin.deny();
+    return here() ? commandError(error) : null;
   } finally {
     if (sameSession()) {
       const running = new Set(commandsRunning());
@@ -3018,7 +3085,7 @@ async function tick(sess: number) {
       if (sid && rid && view() === "room") {
         const pane = replyPane();
         await Promise.all([pollRoom(sid, rid), pane ? pollRoom(sid, pane.roomId) : undefined]);
-        if (sess === session && compactionRunRefresh) await refreshRuns();
+        if (sess === session && (compactionRunRefresh || runsWatchers > 0 && Date.now() - lastRunsRefresh >= RUNS_REFRESH_MS)) await refreshRuns();
         if (sid === activeSpaceId() && rid === activeRoomId() && basePlace() === "space") {
           const current = replyPane();
           const recent = current ? undefined : rooms().filter(r => r.parentRoomId === rid && r.anchorEventId !== undefined);
@@ -3205,9 +3272,28 @@ export async function spaceGone(spaceId: string, message: string): Promise<void>
   if (current() && !spaces().some((s) => s.id === spaceId)) notice.set(message);
 }
 
-/** A Space's name changed (src/features/space): show it everywhere at once. */
-export function spaceRenamed(spaceId: string, name: string) {
-  spaces.set(spaces().map((s) => (s.id === spaceId ? { ...s, name } : s)));
+/** Space settings saved metadata: show it everywhere at once. */
+export function updateSpaceMetadata(spaceId: string, meta: Pick<Space, "name" | "icon">) {
+  spaces.set(spaces().map((s) => (s.id === spaceId ? { ...s, ...meta } : s)));
+}
+
+/** Update an existing room or thread, never a newly selected destination. */
+export async function saveRoomIcon(sid: string, rid: string, icon: string | null): Promise<boolean> {
+  const c = client;
+  if (!c || spaces().find(s => s.id === sid)?.role !== "owner" || !roomsOf(sid).some(r => r.id === rid)) return false;
+  const valid = guard(sid);
+  const request = nextAccessRequest();
+  try {
+    const saved = await c.updateRoomIcon(sid, rid, icon);
+    if (!valid() || newerSpaceDenial(sid, request) || roomDeniedAtOrAfter(scopeKey(sid, rid), request)) return false;
+    verifyRoomAccess(sid, rid, request);
+    const list = roomsBySpace()[sid];
+    if (list) roomsBySpace.set({ ...roomsBySpace(), [sid]: list.map(r => r.id === rid ? { ...r, icon: saved.icon } : r) });
+    return true;
+  } catch (error) {
+    if (valid() && error instanceof ApiError && error.kind === "auth") disconnect(error.message);
+    throw error;
+  }
 }
 
 function mergeSpaceRunnerHint(s: Space, previous: Space | undefined, request: number): Space {

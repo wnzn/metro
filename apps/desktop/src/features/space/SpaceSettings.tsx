@@ -7,6 +7,7 @@
 // a filled confirmation that says what happens (Delete also needs the
 // Space's exact name typed).
 
+import { signal } from "nsh";
 import { openSettings } from "../../store";
 import {
   Action,
@@ -16,8 +17,10 @@ import {
   Banner,
   ColorSwatches,
   Column,
+  Disclosure,
   compactWidth,
   Field,
+  IconPicker,
   IconButton,
   Label,
   Modal,
@@ -25,6 +28,7 @@ import {
   ModalTab,
   ModalTabRow,
   ModelPicker,
+  MoreMenu,
   PageHeader,
   PageLayout,
   Row,
@@ -62,6 +66,7 @@ import {
   deleteNameMatches,
   deleteSpaceNow,
   descriptionDraft,
+  iconDraft,
   details,
   detailsError,
   draftDirty,
@@ -112,7 +117,7 @@ const PAGES: readonly { section: SpaceSettingsSection; label: string; icon: Icon
 /** The Space settings modal. Mount it once (the Shell); it shows while a Space's settings are open. */
 export function SpaceSettingsModal() {
   return (
-    <Modal open={!!spaceSettingsFor()} title={`${settingsSpace()?.name ?? "Space"} settings`} onClose={closeSpaceSettings} testID="space-settings-dialog">
+    <Modal open={!!spaceSettingsFor()} size="form" title={`${settingsSpace()?.name ?? "Space"} settings`} onClose={closeSpaceSettings} testID="space-settings-dialog">
       {/* Unmounted while closed: half-typed drafts never outlive it. */}
       <If when={spaceSettingsFor()}>
         <If when={compactWidth()} else={<Wide />}>
@@ -262,7 +267,7 @@ function GeneralPage() {
         </Column>
       }
     >
-      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member of this Space sees its name and description." : "Only the owner can change this."} />
+      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member sees this Space’s name, description and icon." : "Only the owner can change this."} />
       <If when={detailsError()}>
         {(m) => (
           <Banner variant="inline" tone="danger" testID="space-details-error" message={m()} action={<Action label="Try again" onPress={() => void loadDetails()} />} />
@@ -297,6 +302,9 @@ function GeneralPage() {
             >
               <SettingRow label="Name" stacked>
                 <Field testID="space-name" accessibilityLabel="Space name" value={nameDraft()} onChange={nameDraft.set} placeholder="Space name" disabled={savingGeneral()} />
+              </SettingRow>
+              <SettingRow label="Icon" stacked>
+                <IconPicker testID="space-icon" accessibilityLabel="Space icon" value={iconDraft()} onChange={iconDraft.set} disabled={savingGeneral()} />
               </SettingRow>
               <SettingRow label="Description" description={`Optional, up to ${MAX_SPACE_DESCRIPTION} characters. What this Space is for.`} stacked>
                 <Field
@@ -460,10 +468,14 @@ function AgentsPage() {
   );
 }
 
+const toolLabel = (id: string) => toolInfo(id)?.label ?? id;
+
 function AgentCard(props: { agent: SpaceAgent }) {
   const a = () => props.agent;
   const sid = () => spaceSettingsFor() ?? "";
   const asking = () => confirmDeleteAgent() === a().id;
+  const toolsOpen = signal(false);
+  const toolCount = () => `${a().tools.length} ${a().tools.length === 1 ? "tool" : "tools"}`;
   return (
     <Surface variant="card" pad={4} gap={3} testID={`agent:${a().id}`}>
       <Row gap={3} align="start">
@@ -482,18 +494,26 @@ function AgentCard(props: { agent: SpaceAgent }) {
             {a().description}
           </Label>
           <If when={a().tools.length} else={<Label variant="caption" color="muted">No optional tools</Label>}>
-            <Row align="center" gap={1} wrap>
-              <Label variant="caption" color="muted">Tools:</Label>
-              <Each of={a().tools} key={(t) => t}>
-                {(t, index) => <Label variant={toolInfo(t()) ? "caption" : "mono"} color="muted">{`${toolInfo(t())?.label ?? t()}${index() < a().tools.length - 1 ? "," : ""}`}</Label>}
-              </Each>
-            </Row>
+            <Disclosure title={toolCount()} testID={`agent-tools-toggle:${a().id}`} open={toolsOpen()} onToggle={toolsOpen.set}>
+              <Row align="center" gap={1} wrap testID={`agent-tool-chips:${a().id}`}>
+                <Each of={a().tools} key={(t) => t}>
+                  {(t) => <Badge tone="neutral" label={toolLabel(t())} />}
+                </Each>
+              </Row>
+            </Disclosure>
           </If>
         </Column>
+        <If when={isSettingsOwner()}>
+          <Row gap={2} align="center">
+            <Action compact testID={`edit-agent:${a().id}`} label="Edit" variant="secondary" accessibilityLabel={`Edit ${a().name}`} onPress={() => startEditAgent(a().id)} />
+            <MoreMenu testID={`agent-menu:${a().id}`} accessibilityLabel={`More for ${a().name}`}
+              items={[{ id: `delete-agent:${a().id}`, label: "Delete…", destructive: true,
+                disabled: !!agentBusy() || spaceAgents(sid()).length <= 1, onPress: () => confirmDeleteAgent.set(a().id) }]} />
+          </Row>
+        </If>
       </Row>
       <If when={isSettingsOwner()}>
         <Row gap={2} align="center" wrap>
-          <Action compact testID={`edit-agent:${a().id}`} label="Edit" accessibilityLabel={`Edit ${a().name}`} onPress={() => startEditAgent(a().id)} />
           <If when={!a().isDefault}>
             <Action
               compact
@@ -507,21 +527,8 @@ function AgentCard(props: { agent: SpaceAgent }) {
               onPress={() => void makeDefaultAgent(a().id)}
             />
           </If>
-          <Spacer />
-          <If
-            when={asking()}
-            else={
-              <Action
-                compact
-                variant="destructive"
-                testID={`delete-agent:${a().id}`}
-                label="Delete…"
-                accessibilityLabel={`Delete ${a().name}`}
-                disabled={!!agentBusy() || spaceAgents(sid()).length <= 1}
-                onPress={() => confirmDeleteAgent.set(a().id)}
-              />
-            }
-          >
+          <If when={asking()}>
+            <Spacer />
             <Action compact variant="ghost" label="Cancel" testID={`delete-agent-cancel:${a().id}`} onPress={() => confirmDeleteAgent.set(null)} />
             <Action
               compact

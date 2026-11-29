@@ -4,6 +4,7 @@ import { httpsLink, MAX_PAGE_MARKDOWN_BYTES, MAX_PAGE_MARKDOWN_NODES, pageRichTe
 import { listItems } from "./PageRenderer";
 import { MAX_PAGE_TEXT_BYTES, MAX_RENDERED, own, planPage } from "./renderPlan";
 import { bind, lit, plainBudgetData, plainBudgetSpec, sample, sampleData } from "./test/sample";
+import theme from "../../../theme/theme.json";
 
 test("PageSpec fixture draws native blocks, tables, repeated conditions and denied sources", async () => {
   const app = await open("./test/pages.fixture.tsx", { width: 1100, height: 850, platform: "linux" });
@@ -68,7 +69,8 @@ test("Page Markdown uses underlined, high-contrast link ink", async () => {
   await app.setColorScheme("dark");
   await app.waitFor("id:page-block:markdown");
   const link = app.spanStyle("id:page-block:markdown >> text:release");
-  expect(link.color.toLowerCase()).toBe("#a6c8ffff");
+  // pageBlocks draws links in the accent-foreground token.
+  expect(link.color.toLowerCase()).toBe(`${(theme.cssVars.dark as Record<string, string>)["accent-foreground"]!.toLowerCase()}ff`);
   expect(link.underline).toBe(true);
 });
 

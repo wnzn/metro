@@ -738,7 +738,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertRegex(head, r"version:\n\s+description: .*\n\s+type: string\n\s+required: true")
 
     def test_least_privilege_per_job(self):
-        self.assertEqual(set(self.jobs), {"guard", "build", "media", "publish", "sign"})
+        self.assertEqual(set(self.jobs), {"guard", "build", "media", "media-reference", "publish", "sign"})
         for name, body in self.jobs.items():
             perms = re.search(r"(?m)^    permissions:\n((?:      .*\n)+)", body).group(1)
             granted = dict(re.findall(r"(\S+): (\S+)", perms))
@@ -773,7 +773,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(gate, " ".join(self.jobs[job].split()), job)
         # Outputs come only from the sign job, which runs only when publishing.
         self.assertEqual(re.findall(r"value: \$\{\{ jobs\.(\w+)\.", self.text), ["sign"] * 3)
-        for job in ("guard", "build", "media"):
+        for job in ("guard", "build", "media", "media-reference"):
             self.assertNotIn("packages:", self.jobs[job])
             self.assertNotRegex(self.jobs[job], r"image_release\.py push|cosign|docker push|docker login")
 
@@ -813,7 +813,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--source-ref "$GITHUB_REF" --builder', self.jobs["build"])
 
     def test_promotion_order_and_signature_binding(self):
-        self.assertIn("needs: [guard, build, media]", self.jobs["publish"])
+        self.assertIn("needs: [guard, build, media, media-reference]", self.jobs["publish"])
+        # The media image builds beside the core images; only its reference check
+        # waits for the release server binary, and promotion waits for both.
+        self.assertIn("needs: guard\n", self.jobs["media"])
+        self.assertNotIn("release-images-amd64", self.jobs["media"])
+        reference = self.jobs["media-reference"]
+        self.assertIn("    if: inputs.media\n    needs: [guard, build]\n", reference)
+        self.assertIn("name: release-images-amd64", reference)
+        self.assertIn("library_reference.py --bin-dir /metro-bin", reference)
+        self.assertNotIn("upload-artifact", reference)
+        self.assertIn("((inputs.media && needs.media.result == 'success' && needs.media-reference.result == 'success') "
+                      "|| (!inputs.media && needs.media.result == 'skipped' && needs.media-reference.result == 'skipped'))",
+                      " ".join(self.jobs["publish"].split()))
         self.assertIn("needs: [guard, publish]", self.jobs["sign"])
         self.assertIn("ubuntu-24.04-arm", self.jobs["guard"])
         self.assertIn("image_smoke.py", self.jobs["build"])
@@ -920,6 +932,23 @@ class ReleaseChannelBuildArgTests(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             ir.main(["build", "--component", "runner", "--platform", "linux/amd64", "--version", "1.2.3",
                      "--revision", "a" * 40, "--source", "x", "--out", "/nonexistent", "--release-channel", "preview"])
+
+
+class WebNoticeTests(unittest.TestCase):
+    """The server image serves the web app; it ships the UI's third-party
+    notices with it, staged by package.py like the desktop packages."""
+
+    def test_server_image_stages_the_web_build_notices(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(dockerfile, r"(?m)^FROM web-tools AS web-notices$")
+        self.assertIn("COPY packaging/package.py /src/packaging/package.py", dockerfile)
+        self.assertIn("package.py web-notices --nsh-root /opt/nsh-dist/nsh /web/Metro", dockerfile)
+        server = dockerfile.split("FROM runtime AS server", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("COPY --from=web-notices /web/Metro /usr/share/metro/web\n", server)
+        self.assertIn("COPY --from=web-notices /web/Metro/licenses /usr/share/metro/licenses\n", server)
+        self.assertNotIn("--from=web ", server)
+        ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("!packaging/package.py", ignore)
 
 
 if __name__ == "__main__":

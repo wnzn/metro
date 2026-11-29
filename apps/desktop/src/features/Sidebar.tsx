@@ -1,4 +1,5 @@
 import { announce, cleanup, Clipboard, signal } from "nsh";
+import { webNotSecure } from "../platform";
 import { onLocalWorkspace } from "../localWorkspace";
 import {
   activeChatThreadId,
@@ -11,22 +12,24 @@ import {
   isActiveRun,
   mainPlace,
   me,
-  openChat,
-  openPlace,
-  openSettings,
+  openChat as openChatNow,
+  openPlace as openPlaceNow,
+  openSettings as openSettingsNow,
   rooms,
   runs,
-  selectRoom,
-  selectSpace,
+  selectRoom as selectRoomNow,
+  selectSpace as selectSpaceNow,
   settingsOpen,
   spaces,
   status,
   view,
 } from "../store";
 import type { Room } from "../store";
-import { goPages, pages, pagesRoute } from "../pagesState";
+import { goPages as goPagesNow, pages, pagesRoute } from "../pagesState";
 import { dismissRunnerOffer, runnerOfferCount, watchInstalledRunner } from "../runnersState";
-import { AccountMenu, Action, Banner, Column, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, Surface } from "../ui";
+import { AccountMenu, Action, Banner, Column, Drawer, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, spaceInitial, Surface } from "../ui";
+import { closeNavigationDrawer, expandNavigation, navigationDrawerOpen } from "./navigation";
+import type { NavigationMode } from "./navigation";
 import type { AccountMenuItem, Tone } from "../ui";
 import { loadSavedServers, signOut } from "../savedWorkspaces";
 import { settingsPageDot } from "./SettingsView";
@@ -46,44 +49,59 @@ import { activeDm, dmUnread, openMessages } from "./dms/state";
  * account menu at the bottom.
  *
  * `mode`: the whole panel; collapsed to an icon `rail` (the same places,
- * each Space as its initial, the account at the bottom); or `hidden` (a
- * narrow window). The panel stays mounted while collapsed, so a half-typed
- * Space name is still there when it opens again.
+ * each Space as its initial, the account at the bottom); `hidden` (a
+ * narrow window); or a `drawer` over the page (the web app in a narrow
+ * browser; ./navigation opens it). The panel stays mounted while collapsed
+ * to the rail or hidden, so a half-typed Space name is still there when it
+ * opens again. The drawer mounts its own copy each time it opens, and
+ * crossing 720 wide swaps one for the other, so a draft there doesn't survive.
  */
-export function Sidebar(props: { mode: "full" | "rail" | "hidden" }) {
+export function Sidebar(props: { mode: NavigationMode }) {
   watchInstalledRunner();
+  const shown = () => props.mode === "full" || navigationDrawerOpen();
+  const panel = () => (
+    <>
+      <SidebarBrand>
+        <MetroMark />
+      </SidebarBrand>
+
+      <ScrollArea padX={2} padY={3} gap={1}>
+        <NavItem
+          testID="nav-chat"
+          label="Chat"
+          icon="chat"
+          emphasis
+          trailing={activeRunCount() ? `${activeRunCount()} running` : undefined}
+          selected={mainPlace() === "chat" && !activeChatThreadId()}
+          onPress={openChat}
+        />
+        <ChatThreadsNav />
+        <NavItem testID="nav-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
+        <NavItem testID="nav-pages" label="Pages" icon="file" selected={selectedPages()} onPress={() => goPages()} />
+        <PinnedPages />
+        <NavItem testID="nav-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+        <DirectMessagesSection visible={shown()} />
+        <SpacesSection visible={shown()} />
+      </ScrollArea>
+
+      <Column padX={2} padY={2} gap={1}>
+        <NavItem testID="nav-settings" label="Settings" icon="settings" dot={settingsPageDot("about")}
+          selected={settingsOpen()} onPress={() => openSettings()} />
+      </Column>
+      <AccountFooter />
+    </>
+  );
   return (
     <>
-      <Surface variant="sidebar" testID="sidebar" hidden={props.mode !== "full"} width={navigationPanel.width()}>
-        <SidebarBrand>
-          <MetroMark />
-        </SidebarBrand>
-
-        <ScrollArea padX={2} padY={3} gap={1}>
-          <NavItem
-            testID="nav-chat"
-            label="Chat"
-            icon="chat"
-            emphasis
-            trailing={activeRunCount() ? `${activeRunCount()} running` : undefined}
-            selected={mainPlace() === "chat" && !activeChatThreadId()}
-            onPress={openChat}
-          />
-          <ChatThreadsNav />
-          <NavItem testID="nav-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
-          <NavItem testID="nav-pages" label="Pages" icon="file" selected={selectedPages()} onPress={() => goPages()} />
-          <PinnedPages />
-          <NavItem testID="nav-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
-          <DirectMessagesSection visible={props.mode === "full"} />
-          <SpacesSection visible={props.mode === "full"} />
-        </ScrollArea>
-
-        <Column padX={2} padY={2} gap={1}>
-          <NavItem testID="nav-settings" label="Settings" icon="settings" dot={settingsPageDot("about")}
-            selected={settingsOpen()} onPress={() => openSettings()} />
-        </Column>
-        <AccountFooter />
-      </Surface>
+      <If when={props.mode === "drawer"} else={
+        <Surface variant="sidebar" testID="sidebar" hidden={props.mode !== "full"} width={navigationPanel.width()}>
+          {panel()}
+        </Surface>
+      }>
+        <Drawer testID="navigation-drawer" title="Workspace navigation" open={navigationDrawerOpen()} onClose={closeNavigationDrawer}>
+          <Column grow testID="sidebar">{panel()}</Column>
+        </Drawer>
+      </If>
       <If when={props.mode === "full"}>
         <ResizeHandle panel={navigationPanel} edge="end" name="workspace navigation" collapsible testID="resize-navigation" />
       </If>
@@ -119,6 +137,7 @@ function SidebarRail() {
               label={`Space ${space().name}`}
               initial={spaceInitial(space().name)}
               seed={space().id}
+              mark={space().icon}
               selected={space().id === activeSpaceId() && mainPlace() === "space"}
               onPress={() => void selectSpace(space().id)}
               menu={[
@@ -134,7 +153,7 @@ function SidebarRail() {
           icon="plus"
           onPress={() => {
             addingSpace.set(true);
-            navigationPanel.toggle();
+            expandNavigation();
           }}
         />
       </ScrollArea>
@@ -145,11 +164,19 @@ function SidebarRail() {
   );
 }
 
-/** A Space's tile in the rail: the first letter or digit of its name. */
-export function spaceInitial(name: string): string {
-  const ch = [...name.trim()].find((c) => /[\p{L}\p{N}]/u.test(c));
-  return (ch ?? "#").toLocaleUpperCase();
-}
+export { spaceInitial };
+
+/** Every place chosen here closes the drawer (a narrow browser), the one already open too. */
+const closing = <A extends unknown[], R>(go: (...args: A) => R) => (...args: A): R => {
+  closeNavigationDrawer();
+  return go(...args);
+};
+const openChat = closing(openChatNow);
+const openPlace = closing(openPlaceNow);
+const openSettings = closing(openSettingsNow);
+const selectRoom = closing(selectRoomNow);
+const selectSpace = closing(selectSpaceNow);
+const goPages = closing(goPagesNow);
 
 /** The new-Space form is open (the rail's New Space opens the panel on it). */
 const addingSpace = signal(false);
@@ -202,7 +229,7 @@ function SpacesSection(props: { visible: boolean }) {
             <NavItem
               testID={`space:${space().id}`}
               label={space().name}
-              tile={{ initial: spaceInitial(space().name), seed: space().id }}
+              tile={{ initial: spaceInitial(space().name), seed: space().id, mark: space().icon }}
               expanded={spaceExpanded(space().id)}
               dot={spaceRunning(space().id) ? "the agent is working here" : undefined}
               tooltip={space().role === "owner" ? `${space().name} · you own this Space` : undefined}
@@ -228,8 +255,8 @@ function SpacesSection(props: { visible: boolean }) {
                   onPress={() => goPages({ kind: "home", spaceId: space().id })} />
                 <If when={mainPlace() === "pages" && pagesRoute().spaceId === space().id}>
                   <Each of={pages().filter(page => page.space_id === space().id)} key={page => page.id}>
-                    {page => <NavItem testID={`space-page:${page().id}`} label={[page().icon, page().title].filter(Boolean).join(" ")}
-                      icon="file" depth={2} selected={false}
+                    {page => <NavItem testID={`space-page:${page().id}`} label={page().title} mark={page().icon}
+                      icon="file" depth={2} selected={selectedPage(page().id)}
                       onPress={() => goPages({ kind: "page", id: page().id, spaceId: space().id })} />}
                   </Each>
                 </If>
@@ -272,7 +299,7 @@ function PinnedPages() {
   return <If when={pinned().length}>
     <NavGroup testID="pinned-pages">
       <Each of={pinned()} key={p => p.id}>{p =>
-        <NavItem depth={1} icon="file" label={[p().icon, p().title].filter(Boolean).join(" ")}
+        <NavItem depth={1} icon="file" label={p().title} mark={p().icon}
           testID={`pinned-page:${p().id}`} selected={selectedPage(p().id)}
           onPress={() => goPages({ kind: "page", id: p().id, spaceId: p().space_id ?? undefined })} />
       }</Each>
@@ -323,6 +350,7 @@ function RoomTree() {
             testID={`room:${row().room.id}`}
             label={row().room.name}
             icon={row().depth > 1 ? "thread" : "hash"}
+            mark={row().room.icon}
             depth={row().depth}
             selected={row().room.id === activeRoomId() && view() === "room" && mainPlace() === "space"}
             onPress={() => selectRoom(row().room.id)}
@@ -419,7 +447,7 @@ function AccountFooter(props: { compact?: boolean }) {
         accessibilityLabel={`${name()}, ${connection().label}, ${where()}. Account menu`}
         avatar={<PersonAvatar userId={me()} name={name()} size={props.compact ? "md" : "sm"} />}
         name={name()}
-        detail={server().title}
+        detail={webNotSecure() ? `${server().title} · Not secure` : server().title}
         detailIcon={server().local ? "device" : "server"}
         status={{ ...connection(), testID: props.compact ? "rail-connection-state" : "connection-state" }}
         note={me() ?? undefined}

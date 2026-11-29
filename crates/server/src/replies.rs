@@ -114,6 +114,7 @@ pub fn get_or_create(
     let thread = Room {
         id: format!("r-{}", crate::db::short_id()),
         name: thread_name(event_id),
+        icon: None,
         parent_room_id: Some(room.id),
         anchor_event_id: Some(event_id),
     };

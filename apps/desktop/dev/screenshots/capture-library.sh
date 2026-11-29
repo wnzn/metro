@@ -16,7 +16,8 @@
 # (mode-600 files: two dev users' tokens, the provider master key, the
 # fixture's key) and a disposable copy of the app, so the step file
 # `nsh test App.tsx` writes (it holds the typed token) never lands in the
-# checkout. Tokens and keys are read from files only.
+# checkout. Tokens and keys are read from files only, and NSH's output is
+# redacted (redact.py) before it is shown.
 #
 #   docker build -t metro-desktop-shots:trixie apps/desktop/dev/screenshots
 #   docker build -t metro-desktop-shots:trixie-media -f apps/desktop/dev/screenshots/Dockerfile.media apps/desktop/dev/screenshots
@@ -69,18 +70,18 @@ rsync -a --exclude .nsh --exclude target --exclude node_modules "$app/" "$copy/"
 # data directory. NSH 0.6.1's Linux player plays only `file:` sources (not
 # `blob:` or `data:`), so the viewer falls back to a private preview file
 # there. The copy declares, explicitly, the grants the app already has when
-# packaged: its own data directory, ~/Downloads for "Save a copy", the
+# packaged (kept with the manifest's own, e.g. its environment): its own data directory, ~/Downloads for "Save a copy", the
 # network, the picker, the clipboard, the status bar and the home directory.
 # Only the copy's manifest changes; the code is the checkout's.
 python3 - "$copy/nsh.json" <<'PY'
 import json, sys
 p = sys.argv[1]
 m = json.load(open(p))
-m["capabilities"] = {
+m["capabilities"] = {**m.get("capabilities", {}), **{
     "network": {"hosts": ["*"]},
     "fs": {"read": ["${dataDir}", "${homeDir}/Downloads"], "write": ["${dataDir}", "${homeDir}/Downloads"]},
     "picker": True, "clipboard": True, "statusBar": True, "homeDir": True, "audio": True,
-}
+}}
 json.dump(m, open(p, "w"), indent=2)
 PY
 
@@ -157,10 +158,12 @@ bob_ids="$(python3 -c 'import sys,json; print(json.dumps({"harbor-notes.txt": sy
 run_app() { # run_app <user> <steps> <ids json>
   TOKEN_FILE="$sec/$1" URL="$url" IDS="$3" MEDIA="$conn" SHOTS=/shots node "$here/library-steps.mjs" "$2" |
     # A private, uncommon X display per run: --network host shares abstract X sockets.
-    docker run --rm -i --init --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e SCREEN=1280x1080x24 \
+    docker run --rm -i --init --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e METRO_PROXY_ROUTE=direct -e METRO_PROXY_DIRECT_FOR=localhost,127.0.0.1,::1,[::1] -e SCREEN=1600x1000x24 \
       -e DISPLAY_NUM=$((200 + RANDOM % 600)) \
       -v "$NSH_DIST":/opt/nsh:ro -v "$copy":/app -v "$out":/shots -w /app "$image" \
-      sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux
+      sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux 2>&1 |
+      python3 -I "$here/redact.py" "$sec" # NSH's output can hold the typed token; pipefail keeps a failed run failing
 }
 
 # --- Alice: choose the model, index, search, open a page and an image ---------

@@ -13,6 +13,9 @@ import { Badge, StatusDot } from "./primitives";
 import { cx, disabledClass, focusRingClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
+/** A provider's mark: BrandMark (its colour mark where it has one, else its one-colour mark or lettermark). */
+export const ProviderMark = BrandMark;
+
 /** The add-connection picker: a quiet card holding its search, filter and rows. */
 export function PickerPanel(props: { testID?: string; accessibilityLabel: string; children?: JSX.Element }) {
   return (
@@ -44,7 +47,7 @@ export function VendorHeading(props: { mark: Mark; name: string; selected: boole
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? props.name}
     >
-      <BrandMark mark={props.mark} />
+      <ProviderMark mark={props.mark} />
       <Text class={cx(textClass.sm, "font-semibold text-foreground")}>{props.name}</Text>
     </Button>
   );
@@ -145,7 +148,7 @@ export function ConnectionItem(props: {
   };
   const identity = (
     <>
-      <If when={props.leading} else={<If when={props.mark}>{(mark) => <BrandMark mark={mark()} size="md" />}</If>}>
+      <If when={props.leading} else={<If when={props.mark}>{(mark) => <ProviderMark mark={mark()} size="md" />}</If>}>
         <View class="shrink-0" accessibilityElementsHidden>{props.leading}</View>
       </If>
       <View class="flex-1 min-w-0 flex-col gap-px">
@@ -296,7 +299,7 @@ export function BackLink(props: { label: string; onPress: () => void; testID?: s
 export function ConnectionHeading(props: { mark: Mark; name: string; isDefault: boolean; status: { tone: Tone; text: string }; children?: JSX.Element; testID?: string }) {
   return (
     <View class="flex-row items-center gap-(--space-3)" testID={props.testID}>
-      <BrandMark mark={props.mark} size="md" />
+      <ProviderMark mark={props.mark} size="md" />
       <View class="flex-1 min-w-0 flex-col gap-px">
         <View class="flex-row items-center gap-(--space-2)">
           <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header" style={{ numberOfLines: 1 }}>

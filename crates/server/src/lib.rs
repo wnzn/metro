@@ -14,13 +14,16 @@ pub mod auth;
 pub mod chat_threads;
 pub mod compaction;
 pub mod config;
+pub mod context_breakdown;
 pub mod db;
 pub mod decisions;
 pub mod deletion;
 pub mod device_relay;
 mod directory;
 mod dms;
+mod files;
 mod forward;
+mod icons;
 pub mod jobs;
 pub mod library;
 pub mod library_search;
@@ -32,10 +35,12 @@ pub mod monitoring;
 pub mod orchestration;
 pub mod pages;
 pub mod profiles;
+pub mod prompt;
 pub mod providers;
 pub mod quick_search;
 pub mod replies;
 pub mod run_retry;
+pub mod runner_caps;
 pub mod runner_pairing;
 pub mod runners;
 pub mod schedules;
@@ -48,6 +53,8 @@ pub mod spaces;
 pub mod steering;
 pub mod tools;
 pub mod updates;
+pub mod usage;
+pub mod web_app;
 pub mod web_devices;
 pub mod web_tools;
 
@@ -110,6 +117,8 @@ pub struct AppState {
     pub steering: Arc<crate::steering::Steering>,
     /// `workspace.shell` approvals waiting for a decision (memory only).
     pub shell: crate::shell::SharedApprovals,
+    /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
+    pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
 
 impl AppState {
@@ -158,6 +167,7 @@ impl AppState {
             decisions: Arc::default(),
             steering: Arc::default(),
             shell: Arc::default(),
+            web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
             library,
@@ -200,6 +210,12 @@ impl AppState {
     /// (read from `METRO_DEV_USERS` by [`AppState::new`]). For tests.
     pub fn with_env_user_ids(mut self, ids: Vec<String>) -> Self {
         self.managed = crate::admin_users::Managed::new(self.auth.namespace(), ids);
+        self
+    }
+
+    /// Serve the web app at `/` (see [`crate::web_app`]).
+    pub fn with_web_app(mut self, app: Arc<crate::web_app::WebApp>) -> Self {
+        self.web_app = Some(app);
         self
     }
 
@@ -279,6 +295,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/spaces/{sid}/rooms/{rid}/events", get(api::list_events))
         .route(
+            "/v1/spaces/{sid}/rooms/{rid}/context",
+            get(context_breakdown::room_context),
+        )
+        .route(
             "/v1/spaces/{sid}/rooms/{rid}/messages",
             post(api::post_message),
         )
@@ -296,6 +316,7 @@ pub fn router(state: AppState) -> Router {
             put(api::put_space_reaction).delete(api::delete_space_reaction),
         )
         .route("/v1/chat/events", get(api::chat_events))
+        .route("/v1/chat/context", get(context_breakdown::chat_context))
         .route("/v1/chat/messages", post(api::chat_message))
         .route("/v1/forward", post(forward::post))
         .route(
@@ -341,6 +362,7 @@ pub fn router(state: AppState) -> Router {
         // Provider routes carry their full paths and authenticate people
         // themselves; they share the human body limit.
         .merge(crate::providers::router())
+        .merge(crate::runner_caps::router())
         // Personal device connector routes (`/v1/device/*` and
         // `POST /v1/providers/{id}/device-token`), with full paths.
         .merge(crate::device_relay::router())
@@ -366,6 +388,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::monitoring::router())
         // Space edit/delete/leave, Space agents and per-Space preferences.
         .merge(crate::spaces::router())
+        .merge(crate::files::router())
+        .merge(crate::icons::router())
+        .merge(crate::usage::router())
         .merge(crate::space_agents::router())
         .merge(crate::space_prefs::router())
         // Release check notice and runner update requests.
@@ -392,11 +417,18 @@ pub fn router(state: AppState) -> Router {
             post(api::runner_heartbeat),
         )
         .layer(DefaultBodyLimit::max(runner_limit));
+    // `/` is the web app when it is bundled (`METRO_WEB_DIR`), else it
+    // redirects to the admin shell as before.
+    let root = match state.web_app.clone() {
+        Some(app) => crate::web_app::router(app),
+        None => Router::new().route("/", get(crate::admin_users::to_admin)),
+    };
     Router::new()
         .route("/healthz", get(api::healthz))
-        // Static admin shell at `/admin`; `/` redirects there.
+        // Static admin shell at `/admin`.
         .merge(crate::admin_users::web_router())
         .merge(human)
         .merge(runner)
+        .merge(root)
         .with_state(state)
 }

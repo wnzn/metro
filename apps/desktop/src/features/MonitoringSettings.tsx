@@ -16,7 +16,7 @@ import {
   selectMonitoringSource,
 } from "../monitoring";
 import type { MonitoringEvent, MonitoringSource } from "../monitoring";
-import { Action, Badge, Banner, Column, compactWidth, Divider, FactList, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup } from "../ui";
+import { Action, Badge, Banner, Column, compactWidth, DataTable, Divider, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup } from "../ui";
 import type { Fact, PageScope, PickerItem } from "../ui";
 
 const GROUP: Record<MonitoringSource["kind"], string> = {
@@ -90,7 +90,9 @@ export function MonitoringSettings() {
                 </Row>
               </SettingRow>
               <SettingRow label="Scope" stacked>
-                <FactList testID="monitoring-source-facts" facts={facts(s())} />
+                <DataTable testID="monitoring-source-facts" accessibilityLabel="Scope of the shown events" rowHeader="Scope"
+                  columns={[{ key: "value", label: "Value" }]}
+                  rows={facts(s()).map((f) => ({ key: f.label, label: f.label, values: { value: f.value } }))} />
               </SettingRow>
             </SettingsGroup>
             <Result />

@@ -170,6 +170,44 @@ impl Workspace {
         }
         // O_NONBLOCK so a FIFO cannot hang the open; we reject non-regular files below.
         let fd = self.open_beneath(rel, libc::O_RDONLY | libc::O_NONBLOCK)?;
+        Self::read_fd(fd)
+    }
+
+    /// Like [`Workspace::read`], but no symlink anywhere in the path is
+    /// followed, even one that stays inside (skills).
+    pub fn read_strict(&self, rel: &str) -> Result<FileContents, ConfineError> {
+        if rel.is_empty() {
+            return Err(ConfineError::InvalidPath("path is required".into()));
+        }
+        let fd = self.open_strict(rel, libc::O_RDONLY | libc::O_NONBLOCK)?;
+        Self::read_fd(fd)
+    }
+
+    /// A directory below the root, opened without following any symlink,
+    /// as a root of its own.
+    pub fn open_dir_strict(&self, rel: &str) -> Result<Workspace, ConfineError> {
+        let fd = self.open_strict(rel, libc::O_PATH | libc::O_DIRECTORY)?;
+        let rel = validate_rel(rel)?;
+        Workspace::from_fd(fd, self.root_path.join(rel))
+    }
+
+    /// Whether `rel` names a directory, without following symlinks.
+    pub fn is_dir_strict(&self, rel: &str) -> Result<bool, ConfineError> {
+        let fd = self.open_strict(rel, libc::O_PATH)?;
+        Ok(fstat(&fd)?.st_mode & libc::S_IFMT == libc::S_IFDIR)
+    }
+
+    fn open_strict(&self, rel: &str, flags: i32) -> Result<OwnedFd, ConfineError> {
+        let rel = validate_rel(rel)?;
+        openat2(
+            self.root.as_fd(),
+            rel,
+            flags,
+            RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS,
+        )
+    }
+
+    fn read_fd(fd: OwnedFd) -> Result<FileContents, ConfineError> {
         let st = fstat(&fd)?;
         if st.st_mode & libc::S_IFMT != libc::S_IFREG {
             return Err(ConfineError::NotAFile);

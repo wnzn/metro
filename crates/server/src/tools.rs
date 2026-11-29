@@ -29,10 +29,12 @@ pub enum RunnerTool {
     Check,
     McpList,
     Mcp,
+    /// Read a skill on the runner ([`crate::runner_caps`]).
+    SkillRead,
 }
 
 impl RunnerTool {
-    pub const ALL: [RunnerTool; 7] = [
+    pub const ALL: [RunnerTool; 8] = [
         RunnerTool::List,
         RunnerTool::Read,
         RunnerTool::Write,
@@ -40,11 +42,12 @@ impl RunnerTool {
         RunnerTool::Check,
         RunnerTool::McpList,
         RunnerTool::Mcp,
+        RunnerTool::SkillRead,
     ];
 
     /// The tools an agent gets without an explicit list. Shell stays gated by
     /// the runner's shell policy.
-    pub const DEFAULT: [RunnerTool; 7] = [
+    pub const DEFAULT: [RunnerTool; 8] = [
         RunnerTool::List,
         RunnerTool::Read,
         RunnerTool::Write,
@@ -52,6 +55,7 @@ impl RunnerTool {
         RunnerTool::Check,
         RunnerTool::McpList,
         RunnerTool::Mcp,
+        RunnerTool::SkillRead,
     ];
 
     /// The name on the runner wire.
@@ -64,6 +68,7 @@ impl RunnerTool {
             RunnerTool::Check => "workspace.check",
             RunnerTool::McpList => "workspace.mcp_list",
             RunnerTool::Mcp => "workspace.mcp",
+            RunnerTool::SkillRead => "skill.read",
         }
     }
 
@@ -77,6 +82,7 @@ impl RunnerTool {
             RunnerTool::Check => "workspace_check",
             RunnerTool::McpList => "workspace_mcp_list",
             RunnerTool::Mcp => "workspace_mcp",
+            RunnerTool::SkillRead => "skill_read",
         }
     }
 
@@ -109,6 +115,8 @@ impl RunnerTool {
                 "Call one MCP tool on the runner by name. Use workspace_mcp_list first to learn \
                  the names and argument schemas."
             }
+            // Runs get the skill list in [`crate::runner_caps::RunCaps::spec`].
+            RunnerTool::SkillRead => "Read a skill on the runner.",
         }
     }
 
@@ -162,6 +170,15 @@ impl RunnerTool {
                 "required": ["name", "arguments"],
                 "additionalProperties": false
             }),
+            RunnerTool::SkillRead => json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "path": {"type": "string"}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            }),
         }
     }
 
@@ -178,8 +195,21 @@ impl RunnerTool {
             RunnerTool::List | RunnerTool::Read => &["path"],
             RunnerTool::Write => &["path", "content"],
             RunnerTool::Shell => &["command", "timeout_secs"],
-            RunnerTool::Check | RunnerTool::McpList => &[],
-            RunnerTool::Mcp => &["name", "arguments"],
+            RunnerTool::Check => &[],
+            RunnerTool::McpList => &["server"],
+            RunnerTool::Mcp => &["server", "name", "arguments"],
+            RunnerTool::SkillRead => &["name", "path"],
+        };
+        // Which servers a Space allows is checked in
+        // [`crate::runner_caps::prepare_call`]; this is the shape only.
+        let server = match obj.get("server") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s))
+                if metro_runner_ext::valid_name(s, metro_runner_ext::file::MAX_SERVER_NAME) =>
+            {
+                Some(s.clone())
+            }
+            Some(_) => return Err("`server` must be an MCP server name".into()),
         };
         if let Some(extra) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
             return Err(format!("unknown argument `{extra}`"));
@@ -231,7 +261,26 @@ impl RunnerTool {
                 };
                 Ok(json!({"command": command, "timeout_secs": timeout}))
             }
-            RunnerTool::Check | RunnerTool::McpList => Ok(json!({})),
+            RunnerTool::Check => Ok(json!({})),
+            RunnerTool::McpList => Ok(match server {
+                Some(s) => json!({"server": s}),
+                None => json!({}),
+            }),
+            RunnerTool::SkillRead => {
+                let name = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| metro_runner_ext::skills::valid_skill_name(n))
+                    .ok_or("`name` must be a skill name")?;
+                let path = match obj.get("path") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(check_path(v)?),
+                };
+                Ok(match path {
+                    Some(p) => json!({"name": name, "path": p}),
+                    None => json!({"name": name}),
+                })
+            }
             RunnerTool::Mcp => {
                 let name = obj
                     .get("name")
@@ -253,7 +302,10 @@ impl RunnerTool {
                 if arguments.to_string().len() > MAX_MCP_ARGS_BYTES {
                     return Err(format!("`arguments` exceed {MAX_MCP_ARGS_BYTES} bytes"));
                 }
-                Ok(json!({"name": name, "arguments": arguments}))
+                Ok(match server {
+                    Some(s) => json!({"server": s, "name": name, "arguments": arguments}),
+                    None => json!({"name": name, "arguments": arguments}),
+                })
             }
         }
     }
@@ -512,6 +564,51 @@ mod tests {
                 .iter()
                 .all(|t| RunnerTool::ALL.contains(t))
         );
+    }
+
+    #[test]
+    fn server_and_skill_arguments() {
+        assert_eq!(
+            RunnerTool::McpList
+                .runner_arguments(&json!({"server": "git"}))
+                .unwrap(),
+            json!({"server": "git"})
+        );
+        assert_eq!(
+            RunnerTool::McpList.runner_arguments(&json!({})).unwrap(),
+            json!({})
+        );
+        assert_eq!(
+            RunnerTool::Mcp
+                .runner_arguments(&json!({"server": "a", "name": "t", "arguments": {}}))
+                .unwrap()["server"],
+            "a"
+        );
+        for bad in [
+            json!({"server": "A"}),
+            json!({"server": 1}),
+            json!({"server": "a b"}),
+        ] {
+            assert!(RunnerTool::McpList.runner_arguments(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            RunnerTool::SkillRead
+                .runner_arguments(&json!({"name": "pdf", "path": "a/b.md"}))
+                .unwrap(),
+            json!({"name": "pdf", "path": "a/b.md"})
+        );
+        for bad in [
+            json!({}),
+            json!({"name": "../x"}),
+            json!({"name": "a", "x": 1}),
+        ] {
+            assert!(
+                RunnerTool::SkillRead.runner_arguments(&bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(RunnerTool::SkillRead.model_name(), "skill_read");
+        assert!(RunnerTool::DEFAULT.contains(&RunnerTool::SkillRead));
     }
 
     #[test]

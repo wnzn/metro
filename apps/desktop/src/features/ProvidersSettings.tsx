@@ -88,7 +88,6 @@ import {
   ActionBar,
   Badge,
   Banner,
-  BrandMark,
   Chip,
   Column,
   compactWidth,
@@ -106,12 +105,13 @@ import {
   Toggle,
 } from "../ui";
 import type { Tone } from "../ui";
-import { BackLink, ConnectionHeading, ConnectionItem, EditableName, MethodRow, ModelItem, MoreMenu, PickerPanel, ProblemNote, VendorHeading } from "../ui/providers";
+import { BackLink, ConnectionHeading, ConnectionItem, EditableName, MethodRow, ModelItem, MoreMenu, PickerPanel, ProblemNote, ProviderMark, VendorHeading } from "../ui/providers";
 import type { MoreMenuItem } from "../ui/providers";
 import { ModelOnboarding, needsChatModel } from "./ModelOnboarding";
 import { CAPABILITY_TONE, describePath, methodDetail, pickerGroups, vendorOf, wayLabel } from "./providerGroups";
 import type { VendorGroup } from "./providerGroups";
 import { localConnections, packaged } from "../device/state";
+import { DESKTOP_ONLY, desktopOnly, isWebApp } from "../platform";
 import { deviceStatusText, TokenReveal } from "./TokenReveal";
 
 const SHARE_OPTIONS = [
@@ -313,6 +313,7 @@ function deviceView(c: ProviderConnection): DeviceView {
 
 /** Where a device connection is served from, in two words. */
 function servedFrom(c: ProviderConnection): string {
+  if (isWebApp()) return "another computer";
   if (!packaged()) return "metro-connector";
   return localConnections()[c.id] ? "this computer" : "another computer";
 }
@@ -351,6 +352,8 @@ export function connectionProblem(c: ProviderConnection): Problem | null {
   if (device) {
     const v = deviceView(c);
     if (v === "unpaired") {
+      // The web app can't pair a device: that's done in the desktop app.
+      if (!desktopOnly.bridge()) return { text: `No device is paired yet. Pairing: ${DESKTOP_ONLY.toLowerCase()}.`, tone: "warning" };
       return packaged()
         ? { text: "This device isn't set up here yet.", tone: "warning", fix: { label: "Set up here", run: () => void rotateDeviceToken(c.id) } }
         : { text: "No device is paired yet.", tone: "warning", fix: { label: "New device token", run: () => void rotateDeviceToken(c.id) } };
@@ -358,7 +361,7 @@ export function connectionProblem(c: ProviderConnection): Problem | null {
     if (v === "offline") {
       const tail = c.isDefault && connectionCapability(c) === "chat" ? " Runs you start fail until it's back; Metro never switches to another connection." : "";
       if (packaged() && localConnections()[c.id]) return { text: `This computer isn't serving it right now.${tail}`, tone: "warning", fix: { label: "Open setup", run: () => void rotateDeviceToken(c.id) } };
-      return { text: packaged() ? `The computer it's paired with is offline.${tail}` : `metro-connector isn't running. Start it with metro-connector run.${tail}`, tone: "warning" };
+      return { text: packaged() || isWebApp() ? `The computer it's paired with is offline.${tail}` : `metro-connector isn't running. Start it with metro-connector run.${tail}`, tone: "warning" };
     }
   }
   if (listing?.state === "error") return { text: listing.message, tone: listing.offline ? "warning" : "danger", fix: { label: "Try again", run: () => void fetchModels(c.id) } };
@@ -1117,15 +1120,17 @@ function DeviceSection(props: { connection: ProviderConnection }) {
           compact
           onPress={() => void fetchModels(c().id)}
         />
-        <Action
-          testID={`connection-token:${c().id}`}
-          label={packaged() ? (localConnections()[c().id] ? "This computer…" : "Set up here") : "New device token"}
-          busyLabel={packaged() ? "Opening…" : "Issuing…"}
-          busy={busy() === `token:${c().id}`}
-          disabled={!!busy()}
-          compact
-          onPress={() => void rotateDeviceToken(c().id)}
-        />
+        <If when={desktopOnly.bridge()} else={<Label variant="caption" color="muted" testID={`connection-token-desktop-only:${c().id}`}>Pairing: {DESKTOP_ONLY.toLowerCase()}</Label>}>
+          <Action
+            testID={`connection-token:${c().id}`}
+            label={packaged() ? (localConnections()[c().id] ? "This computer…" : "Set up here") : "New device token"}
+            busyLabel={packaged() ? "Opening…" : "Issuing…"}
+            busy={busy() === `token:${c().id}`}
+            disabled={!!busy()}
+            compact
+            onPress={() => void rotateDeviceToken(c().id)}
+          />
+        </If>
       </Row>
     </SettingsGroup>
   );
@@ -1211,7 +1216,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
   return (
     <SettingsGroup title="Danger zone" testID={`danger-section:${c().id}`}>
       <If when={device() && paired()}>
-        <SettingRow label="Unpair" description={packaged() ? "The computer it's paired with stops serving it. The connection and its models stay." : "Its device token stops working. The connection and its models stay."}>
+        <SettingRow label="Unpair" description={packaged() || isWebApp() ? "The computer it's paired with stops serving it. The connection and its models stay." : "Its device token stops working. The connection and its models stay."}>
           <Action testID={`connection-unpair-open:${c().id}`} label="Unpair…" variant="destructive" compact disabled={!!busy()} onPress={() => deviceConfirmUnpair.set(c().id)} />
         </SettingRow>
       </If>
@@ -1221,7 +1226,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
             variant="inline"
             tone="warning"
             message={
-              packaged()
+              packaged() || isWebApp()
                 ? `Unpair “${c().name}”? The computer it's paired with stops serving it at once, until you connect a device again. The connection and its models stay, and you stay signed in to Metro.`
                 : `Unpair “${c().name}”? Its device token stops working at once, so metro-connector can't serve it until you issue a new token. The connection and its models stay, and you stay signed in to Metro.`
             }
@@ -1272,7 +1277,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
 function deleteText(c: ProviderConnection, device: boolean, shared: boolean): string {
   const cap = connectionCapability(c);
   const what = device
-    ? packaged()
+    ? packaged() || isWebApp()
       ? `Delete “${c.name}”? No computer can serve it any more.`
       : `Delete “${c.name}”? Its device token stops working, so metro-connector can't serve it any more.`
     : `Delete “${c.name}”? Its stored key is erased.`;
@@ -1456,7 +1461,7 @@ function Picker() {
       ...(["chat", "system_one", "embeddings"] as const).map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
     ];
   };
-  const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, { packaged: packaged() });
+  const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, { packaged: packaged(), devices: desktopOnly.bridge() });
   return (
     <PickerPanel testID="add-connection" accessibilityLabel="Add a connection">
       <Row align="center" gap={2} wrap>
@@ -1471,6 +1476,11 @@ function Picker() {
               <Row>
                 <Action testID="provider-picker-all" label="All providers" variant="ghost" compact onPress={() => pickVendor.set(null)} />
               </Row>
+            </If>
+            <If when={!desktopOnly.bridge() && cat().providers.some((p) => p.execution === "device")}>
+              <Label variant="caption" color="muted" testID="provider-devices-desktop-only">
+                Connections that run on your own computer (sign-ins and your own endpoints): {DESKTOP_ONLY.toLowerCase()}.
+              </Label>
             </If>
             <If when={cat().providers.length === 0}>
               <Label variant="caption" color="muted">
@@ -1533,7 +1543,7 @@ function ChoiceSummary(props: { provider: CatalogProvider }) {
   const v = () => vendorOf(props.provider);
   return (
     <Row align="center" gap={2} wrap padX={4} padY={3} testID="provider-choice">
-      <BrandMark mark={v().mark} />
+      <ProviderMark mark={v().mark} />
       <Label variant="strong" heading>
         {v().name}
       </Label>
@@ -1556,6 +1566,19 @@ function DeviceForm(props: { provider: CatalogProvider; onDone: () => void }) {
     detailsOf.set(created.id); // its details follow its setup; its models list themselves once it's online
     props.onDone();
   };
+  if (!desktopOnly.bridge()) {
+    return (
+      <SettingsGroup testID="device-form">
+        <ChoiceSummary provider={props.provider} />
+        <Row padX={4} padY={3} gap={2} justify="end" align="center" wrap>
+          <Column grow>
+            <Label variant="caption" color="muted" testID="device-form-desktop-only">{DESKTOP_ONLY}: this way runs on your own computer.</Label>
+          </Column>
+          <Action label="Close" variant="ghost" onPress={props.onDone} />
+        </Row>
+      </SettingsGroup>
+    );
+  }
   return (
     <SettingsGroup testID="device-form">
       <ChoiceSummary provider={props.provider} />

@@ -3,11 +3,12 @@
 // in theme/theme.json. To swap the design system, replace this module while
 // keeping its exports' props.
 
-import { cleanup, effect, keymap, List, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { isWebApp } from "../platform";
 import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
-import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
+import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
-import { Icon, SpaceTile } from "./chrome";
+import { Icon, IconMark, scrimClass, SpaceTile } from "./chrome";
 import type { IconColor, IconName } from "./chrome";
 import {
   actionDisabledClass,
@@ -22,13 +23,13 @@ import {
   padXClass,
   padYClass,
   popoverClass,
+  pressClass,
   popoverDangerLabelClass,
   popoverItemClass,
   popoverLabelClass,
   popoverMotion,
   selectSearchClass,
   textClass,
-  toneBorderClass,
   toneSolidClass,
   toneSurfaceClass,
   toneTextClass,
@@ -118,15 +119,15 @@ export type SurfaceVariant =
 
 const surfaceClass: Record<SurfaceVariant, string> = {
   app: "flex-1 flex-row bg-background",
-  // Navy deepening toward a lighter tone, ended by a hairline rather than a hard border.
-  sidebar: "w-(--sidebar-width) bg-sidebar bg-linear-to-b from-sidebar to-sidebar-gradient-end border-r border-sidebar-border/70",
+  // One flat step darker (dark) or greyer (light) than the canvas, ended by the one hairline.
+  sidebar: "w-(--sidebar-width) bg-sidebar border-r border-sidebar-border",
   /** A collapsed sidebar: one column of icons, the account at the bottom. */
-  rail: "w-[56px] shrink-0 items-center bg-sidebar bg-linear-to-b from-sidebar to-sidebar-gradient-end border-r border-sidebar-border/70 py-(--space-3) gap-(--space-1)",
+  rail: "w-[56px] shrink-0 items-center bg-sidebar border-r border-sidebar-border py-(--space-3) gap-(--space-1)",
   panel: "flex-1 min-w-0 bg-background",
-  // Cards are flat: a border, no shadow. Only popovers and dialogs float.
-  card: "bg-card border border-border rounded-(--radius)",
-  dialog: "w-full max-w-[460px] bg-card border border-border rounded-(--radius-xl) shadow-lg",
-  toolbar: "flex-row items-center min-h-[52px] border-b border-border bg-background",
+  // Level 1: cards are flat, a border and no shadow. Only popovers (level 2) and dialogs (level 3) float.
+  card: "bg-card border border-border rounded-(--radius-lg)",
+  dialog: "w-full max-w-[460px] bg-popover border border-border rounded-(--radius-xl) shadow-2xl",
+  toolbar: "flex-row items-center min-h-(--header-height) border-b border-border bg-background",
   footer: "border-t border-border bg-background",
   aside: "w-[340px] border-l border-border bg-sidebar",
   section: "border-b border-border",
@@ -206,12 +207,13 @@ export type LabelVariant =
 export type LabelColor = "default" | "muted" | "danger" | "accent" | "sidebar" | "sidebar-active" | Tone;
 
 const labelVariantClass: Record<LabelVariant, string> = {
-  display: cx(textClass["2xl"], "font-semibold tracking-tight"),
-  title: cx(textClass.xl, "font-semibold tracking-tight"),
+  display: cx(textClass["2xl"], "font-semibold tracking-[-0.01em]"),
+  title: cx(textClass.xl, "font-semibold"),
   heading: cx(textClass.lg, "font-semibold"),
   body: textClass.md,
   strong: cx(textClass.sm, "font-semibold"),
-  caption: textClass.xs,
+  // Descriptions and hints: 13, never 12 (12 is for metadata only).
+  caption: textClass.sm,
   meta: cx(textClass.xs, "tabular-nums"),
   mono: cx(textClass.sm, "font-mono"),
 };
@@ -296,11 +298,11 @@ function EscapeActionButton(props: ButtonProps & { onEscape?: () => void }) {
 }
 
 /**
- * - `primary`: the one main action of a view.
- * - `secondary`: an outlined everyday action.
+ * - `primary`: the one main action of a view (the blue fill).
+ * - `secondary`: an everyday action on a neutral fill, no border.
  * - `ghost`: a quiet action (Cancel, a disclosure, a link-like action).
- * - `destructive`: an outlined action that removes or revokes something and
- *   asks for confirmation next. Use it for the first press.
+ * - `destructive`: a quiet action in the danger ink that removes or revokes
+ *   something and asks for confirmation next. Use it for the first press.
  * - `danger`: filled, only for the final confirm of a destructive action.
  */
 export type ActionVariant = "primary" | "secondary" | "ghost" | "destructive" | "danger";
@@ -311,10 +313,10 @@ export type ActionVariant = "primary" | "secondary" | "ghost" | "destructive" | 
 // copy of the variant, so a disabled primary never reads as live.
 const actionClass: Record<ActionVariant, string> = {
   primary: "bg-primary hover:bg-primary-hover active:bg-primary-hover",
-  secondary: "bg-background border border-input hover:bg-muted active:bg-muted",
+  secondary: "bg-secondary hover:bg-secondary-hover active:bg-secondary-hover",
   ghost: "hover:bg-muted active:bg-muted",
-  // The danger ink as text and a 3:1 edge on page, card and popover.
-  destructive: "bg-background border border-destructive hover:bg-tone-danger active:bg-tone-danger",
+  // Quiet until confirmed: the danger ink on no fill, the danger tone on hover.
+  destructive: "hover:bg-tone-danger active:bg-tone-danger",
   danger: "bg-destructive hover:bg-destructive-hover active:bg-destructive-hover",
 };
 
@@ -346,7 +348,7 @@ export function Action(
     tooltip?: string;
     /** A disclosure: shows a chevron (right closed, down open) before the label. Say the state in `accessibilityLabel` too. */
     expanded?: boolean;
-    /** 28 high instead of 36, tighter padding: in rows, lists and table cells. */
+    /** 28 high instead of 32, tighter padding: in rows, lists and table cells. */
     compact?: boolean;
     /**
      * Ghost and destructive Actions only: pull the button out by its own
@@ -376,7 +378,7 @@ export function Action(
         props.expanded !== undefined && "justify-start",
         props.edgeAligned && quiet() && (props.compact ? "-mx-2" : "-mx-3"),
         focusRing,
-        transitionClass,
+        pressClass,
         actionClass[variant()],
         actionDisabledClass,
       )}
@@ -392,7 +394,7 @@ export function Action(
       <If when={props.expanded === undefined && props.icon ? iconColor() : null}>
         {(color) => <Icon name={props.icon!} color={color()} size={props.compact ? 14 : 16} />}
       </If>
-      <Text class={cx(props.compact ? textClass.xs : textClass.sm, "font-medium", actionTextClass[variant()], disabledTextClass)}>
+      <Text class={cx(textClass.sm, "font-medium", actionTextClass[variant()], disabledTextClass)}>
         {props.busy ? props.busyLabel ?? props.label : props.label}
       </Text>
     </Control>
@@ -428,10 +430,11 @@ export function NavItem(
     prefix?: string;
     /** An icon of the app's family before the label, in place of `prefix`. */
     icon?: IconName;
+    mark?: string | null;
     /** A small avatar in place of an icon or tile. */
     avatar?: JSX.Element;
     /** A rounded letter tile before the label (a Space), its color fixed by `seed`. */
-    tile?: { initial: string; seed: string };
+    tile?: { initial: string; seed: string; mark?: string | null };
     /** A chevron at the end: the row opens a group (a Space's rooms). */
     expanded?: boolean;
     /** A quiet note after the label (a role, a count). */
@@ -454,8 +457,8 @@ export function NavItem(
   const row = (
     <Button
       class={cx(
-        // 40 high: a comfortable list row; the selected one is a soft pill with an accent bar.
-        "relative flex-row items-center gap-(--space-2) min-h-[40px] rounded-(--radius-md) py-[8px]",
+        // 32 high; the selected row is a neutral fill with a 2-point blue rail.
+        "relative flex-row items-center gap-(--space-2) min-h-[32px] rounded-(--radius-md) py-[6px]",
         props.menu ? "pr-[40px]" : "pr-(--space-3)",
         focusRing,
         transitionClass,
@@ -471,32 +474,32 @@ export function NavItem(
       tooltip={props.tooltip ? <Text class={tooltipClass}>{props.tooltip}</Text> : undefined}
     >
       <If when={props.selected}>
-        <View class="absolute left-0 top-[9px] bottom-[9px] w-[3px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="absolute left-0 top-[7px] bottom-[7px] w-[2px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
       <View class="w-[20px] shrink-0 items-center justify-center" accessibilityElementsHidden>
         <If when={props.avatar} else={<If
           when={props.tile}
           else={
             <If
-              when={props.icon}
+              when={props.icon || props.mark}
               else={
                 <If when={props.prefix !== ""}>
                   <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.prefix ?? "#"}</Text>
                 </If>
               }
             >
-              {(name) => <Icon name={name()} color={props.selected ? "sidebar-indicator" : "sidebar"} />}
+              <IconMark value={props.mark} fallback={props.icon} color={props.selected ? "sidebar-active" : "muted"} />
             </If>
           }
         >
-          {(t) => <SpaceTile initial={t().initial} seed={t().seed} />}
+          {(t) => <SpaceTile initial={t().initial} seed={t().seed} mark={t().mark} />}
         </If>}>{props.avatar}</If>
       </View>
       <Text
         class={cx(
           "flex-1",
           textClass.sm,
-          props.selected ? "font-semibold text-sidebar-accent-foreground" : props.emphasis ? "font-semibold text-sidebar-foreground" : "text-sidebar-foreground",
+          props.selected ? "font-medium text-sidebar-accent-foreground" : props.emphasis ? "font-semibold text-sidebar-foreground" : "text-sidebar-foreground",
         )}
         style={{ numberOfLines: 1 }}
       >
@@ -506,7 +509,7 @@ export function NavItem(
         <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.trailing}</Text>
       </If>
       <If when={props.dot}>
-        <View class="size-[7px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
+        <View class="size-[8px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
       </If>
       <If when={props.expanded !== undefined}>
         <Icon name={props.expanded ? "chevron-down" : "chevron-right"} color="muted" size={12} />
@@ -545,7 +548,7 @@ export function NavItem(
               trigger={
                 <Button
                   class={cx(
-                    "items-center justify-center size-[26px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover aria-expanded:bg-sidebar-hover aria-expanded:opacity-100",
+                    "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover aria-expanded:bg-sidebar-hover aria-expanded:opacity-100",
                     "opacity-0 group-hover/nav:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
                     focusRing,
                     transitionClass,
@@ -555,7 +558,7 @@ export function NavItem(
                   accessibilityLabel={menu().accessibilityLabel}
                   tooltip={<Text class={tooltipClass}>More</Text>}
                 >
-                  <Icon name="more" color="sidebar" size={14} />
+                  <Icon name="more" color="muted" size={14} />
                 </Button>
               }
             >
@@ -583,9 +586,9 @@ export function NavGroup(props: Testable & { children?: JSX.Element }) {
 }
 
 /**
- * A section's heading in a sidebar ("SPACES"): small, uppercase, wide
- * tracking, muted, with an optional action that shows on hover and keyboard
- * focus (always on touch screens, and while `actionShown`).
+ * A section's heading in a sidebar ("Spaces"): sentence case, 13/500,
+ * muted, with an optional action that shows on hover and keyboard focus
+ * (always on touch screens, and while `actionShown`).
  */
 export function SectionHeader(
   props: Testable & {
@@ -594,15 +597,15 @@ export function SectionHeader(
   },
 ) {
   return (
-    <View class="group/section flex-row items-center min-h-[30px] pl-(--space-3) pr-[5px]" testID={props.testID}>
-      <Text class={cx("flex-1 uppercase tracking-wider font-semibold text-muted-foreground", textClass.xs)} role="header" style={{ numberOfLines: 1 }}>
+    <View class="group/section flex-row items-center min-h-[28px] pl-(--space-3) pr-[4px]" testID={props.testID}>
+      <Text class={cx("flex-1 font-medium text-muted-foreground", textClass.sm)} role="header" style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
       <If when={props.action}>
         {(a) => (
           <Button
             class={cx(
-              "items-center justify-center size-[26px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover",
+              "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover",
               transitionClass,
               focusRing,
               a().shown ? "opacity-100" : "opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
@@ -613,7 +616,7 @@ export function SectionHeader(
             accessibilityLabel={a().label}
             tooltip={<Text class={tooltipClass}>{a().tooltip ?? a().label}</Text>}
           >
-            <Icon name={a().icon} color="sidebar" size={14} />
+            <Icon name={a().icon} color="muted" size={14} />
           </Button>
         )}
       </If>
@@ -624,23 +627,23 @@ export function SectionHeader(
 /** The top of a sidebar: the logo, centred, in a band as tall as the main panel's header row, its divider on the same line. */
 /** The top of the icon rail: the compact mark in a band as tall as the main panel's header row, its divider on the same line. Pulled up over the rail's top padding. */
 export function RailBrand(props: { children?: JSX.Element }) {
-  return <View class="self-stretch shrink-0 items-center justify-center h-(--header-height) mt-[-12px] mb-(--space-2) border-b border-sidebar-border/70">{props.children}</View>;
+  return <View class="self-stretch shrink-0 items-center justify-center h-(--header-height) mt-[-12px] mb-(--space-2) border-b border-sidebar-border">{props.children}</View>;
 }
 
 export function SidebarBrand(props: { children?: JSX.Element }) {
-  return <View class="flex-row shrink-0 items-center justify-center h-(--header-height) px-(--space-4) border-b border-sidebar-border/70">{props.children}</View>;
+  return <View class="flex-row shrink-0 items-center justify-center h-(--header-height) px-(--space-4) border-b border-sidebar-border">{props.children}</View>;
 }
 
-/** A small selectable pill (targets, filters). */
+/** A small selectable chip (targets, filters): a neutral fill; the chosen one takes the accent and a ring-coloured edge. */
 export function Chip(props: Testable & { label: string; selected: boolean; onPress: () => void; disabled?: boolean }) {
   return (
     <Button
       class={cx(
-        "flex-row items-center min-h-[28px] rounded-full border px-(--space-3)",
+        "flex-row items-center min-h-[28px] rounded-(--radius-sm) border px-(--space-3)",
         focusRing,
-        transitionClass,
+        pressClass,
         disabledClass,
-        props.selected ? "border-ring bg-accent" : "border-border bg-background hover:bg-muted",
+        props.selected ? "border-ring bg-accent" : "border-transparent bg-secondary hover:bg-secondary-hover",
       )}
       selected={props.selected}
       disabled={props.disabled}
@@ -648,7 +651,7 @@ export function Chip(props: Testable & { label: string; selected: boolean; onPre
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
     >
-      <Text class={cx(textClass.xs, "font-medium", props.selected ? "text-accent-foreground" : "text-foreground")}>{props.label}</Text>
+      <Text class={cx(textClass.sm, "font-medium", props.selected ? "text-accent-foreground" : "text-secondary-foreground")}>{props.label}</Text>
     </Button>
   );
 }
@@ -668,7 +671,7 @@ export function ReactionChip(
         focusRing,
         transitionClass,
         disabledClass,
-        props.mine ? "border-ring bg-accent" : props.agent && props.count === 0 ? "border-tone-agent-foreground/40 bg-tone-agent" : "border-border bg-background hover:bg-muted",
+        props.mine ? "border-ring bg-accent" : props.agent && props.count === 0 ? "border-transparent bg-tone-agent" : "border-transparent bg-secondary hover:bg-secondary-hover",
       )}
       selected={props.mine}
       disabled={props.busy}
@@ -732,9 +735,9 @@ export function Field(
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}
       class={cx(
-        "rounded-(--radius-md) border bg-background px-(--space-3) py-[7px] text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring",
+        "rounded-(--radius-md) border bg-background px-(--space-3) py-[5px] text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring",
         controlEdgeClass,
-        textClass.md,
+        textClass.sm,
         controlHeightClass.default,
         disabledClass,
         props.error && "border-destructive focus:border-destructive focus:ring-destructive",
@@ -779,15 +782,16 @@ export function FormRow(props: { label: string; hint?: string; children?: JSX.El
 // ---------------------------------------------------------------- status
 
 /**
- * A quiet status pill. `soft` (the default) is tinted by its tone; `outline`
- * is quieter still, for metadata beside a name (a scope, a capability).
+ * A quiet status badge, 20 high. `soft` (the default) is tinted by its
+ * tone; `outline` is quieter still, for neutral counts and metadata beside
+ * a name (a scope, a capability). For status only, never a header control.
  */
 export function Badge(props: { tone: Tone | "info"; label: string; testID?: string; variant?: "soft" | "outline" }) {
   const outline = () => props.variant === "outline";
   return (
     <View
       class={cx(
-        "flex-row items-center self-center rounded-full px-[8px] py-px",
+        "flex-row items-center self-center min-h-[20px] rounded-(--radius-sm) px-[6px]",
         outline() ? "border border-border" : props.tone === "info" ? "bg-accent" : toneSurfaceClass[props.tone],
       )}
       testID={props.testID}
@@ -806,9 +810,10 @@ export function StatusDot(props: { tone: Tone }) {
 /**
  * Feedback in a tone: an error, a warning, a success, something in progress.
  *
- * - `bar` (the default): full width, square, flush with the edges of the
- *   panel or card it sits in (above a composer, under a toolbar).
- * - `inline`: a rounded, outlined box inside a form or card's flow.
+ * - `bar` (the default): page level. Full width, square, flush with the
+ *   edges of the panel or card it sits in (above a composer, under a
+ *   toolbar), with a 3-point rail in the tone.
+ * - `inline`: a rounded tone fill with no border, inside a form or card's flow.
  *
  * Give `title` and/or `message` for the standard look (a strong title, the
  * message under it, both in the tone's text color) and `action` for one
@@ -829,14 +834,17 @@ export function Banner(
   return (
     <View
       class={cx(
-        "flex-row items-center gap-(--space-3)",
-        inline() ? cx("rounded-(--radius) border px-(--space-3) py-(--space-2)", toneBorderClass[props.tone]) : "px-(--space-4) py-(--space-2)",
+        "relative flex-row items-center gap-(--space-3)",
+        inline() ? "rounded-(--radius-md) px-(--space-3) py-(--space-2)" : "pl-(--space-4) pr-(--space-4) py-(--space-2)",
         toneSurfaceClass[props.tone],
       )}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       role="alert"
     >
+      <If when={!inline()}>
+        <View class={cx("absolute left-0 top-0 bottom-0 w-[3px]", toneSolidClass[props.tone])} accessibilityElementsHidden />
+      </If>
       <If
         when={props.title || props.message}
         else={props.children}
@@ -1006,7 +1014,7 @@ export function ConfirmInline(props: Testable & ConfirmTrigger & {
         <View
           ref={(node) => (trigger = node)}
           class={cx("group self-start flex-row items-center justify-center rounded-(--radius-md) px-(--space-3)", controlHeightClass.default,
-            focusRing, transitionClass, actionClass[variant() === "destructive" ? "destructive" : "secondary"], actionDisabledClass)}
+            focusRing, pressClass, actionClass[variant() === "destructive" ? "destructive" : "secondary"], actionDisabledClass)}
           role="button"
           focusable={!unavailable()}
           disabled={unavailable()}
@@ -1076,7 +1084,7 @@ export function ConfirmInline(props: Testable & ConfirmTrigger & {
 
 /** A tone-coloured rail beside a block of content (transcript entries). */
 export function Rail(props: { tone: Tone }) {
-  return <View class={cx("w-[3px] self-stretch rounded-full", toneSolidClass[props.tone])} />;
+  return <View class={cx("w-[2px] self-stretch rounded-full", toneSolidClass[props.tone])} />;
 }
 
 // ---------------------------------------------------------------- disclosure
@@ -1130,7 +1138,7 @@ export function Disclosure(
         testID={props.testID ? `${props.testID}:toggle` : undefined}
       >
         <Icon name={props.open ? "chevron-down" : "chevron-right"} color="muted" size={14} />
-        <Text class={cx(props.lined ? textClass.md : textClass.sm, "font-semibold text-foreground", props.centered && "shrink min-w-0")}
+        <Text class={cx(props.lined ? textClass.lg : textClass.sm, props.lined ? "font-semibold" : "font-medium", "text-foreground", props.centered && "shrink min-w-0")}
           style={props.lined ? undefined : { numberOfLines: props.centered ? 2 : 1 }}>
           {props.title}
         </Text>
@@ -1195,7 +1203,7 @@ export function ActionsMenu(
           accessibilityLabel={props.accessibilityLabel ?? props.label}
           testID={props.testID}
         >
-          <Text class={cx(textClass.xs, "font-medium text-foreground", disabledTextClass)}>{props.label}</Text>
+          <Text class={cx(textClass.sm, "font-medium text-foreground", disabledTextClass)}>{props.label}</Text>
           <Icon name="chevron-down" color="muted" size={14} />
         </Button>
       }
@@ -1235,13 +1243,17 @@ export function ScrollArea(props: StackProps) {
 /**
  * A page that scrolls with a footer that doesn't: the footer (an ActionBar of
  * Save / Cancel) stays at the bottom of the page while the content scrolls
- * above it. Content and footer share the content width unless `wide`.
+ * above it. Content and footer share one frame, centred: the content width
+ * (720, forms and settings) by default, `width="list"` (960: Pages, Library,
+ * Schedules, Runs) for lists, or the whole pane when `wide`. The title, its
+ * actions and the content share the same left and right lines.
  * `inset` adds an outer gutter around the content column, and gives the
  * footer that same horizontal gutter. `pad` is inside the content column.
  * The scrolling region takes `testID`; the footer `${testID}:footer`.
  */
-export function PageLayout(props: StackProps & { footer?: JSX.Element; wide?: boolean; inset?: Space }) {
-  const content = <View class={cx(stackClass(props, "col", false), !props.wide && "w-full max-w-(--content-width) self-center")}>{props.children}</View>;
+export function PageLayout(props: StackProps & { footer?: JSX.Element; wide?: boolean; inset?: Space; width?: "content" | "list" }) {
+  const frame = () => props.wide ? "" : cx("w-full self-center", props.width === "list" ? "max-w-(--list-width)" : "max-w-(--content-width)");
+  const content = <View class={cx(stackClass(props, "col", false), frame())}>{props.children}</View>;
   return (
     <View class="flex-1 min-h-0 flex-col">
       <Scroll class="flex-1 min-h-0" testID={props.testID}>
@@ -1252,7 +1264,7 @@ export function PageLayout(props: StackProps & { footer?: JSX.Element; wide?: bo
       <If when={props.footer}>
         <View class={cx("border-t border-border bg-background py-(--space-3)", props.inset === undefined
           ? "px-(--space-8) max-md:px-(--space-4)" : padXClass[props.inset])} testID={props.testID ? `${props.testID}:footer` : undefined}>
-          <View class={cx("w-full", !props.wide && "max-w-(--content-width) self-center")}>{props.footer}</View>
+          <View class={cx("w-full", frame())}>{props.footer}</View>
         </View>
       </If>
     </View>
@@ -1298,8 +1310,10 @@ export type ChoiceOption<T extends string> = { value: T; label: string; descript
 /**
  * Pick exactly one of a few options (an appearance, a mode). A radio group
  * for screen readers and the keyboard (arrows move, Space checks). Each
- * option's testID is `${testID}:${value}`. 36 high, like every control; the
- * chosen option is the primary fill, the others muted text on the track.
+ * option's testID is `${testID}:${value}`. 32 high, like every control; the
+ * chosen option is a raised `card` thumb with foreground ink and a heavier
+ * weight on the `muted` track (blue stays for primary actions), the others
+ * muted text.
  */
 export function SegmentedControl<T extends string>(
   props: {
@@ -1317,7 +1331,7 @@ export function SegmentedControl<T extends string>(
 ) {
   return (
     <RadioGroup
-      class={cx("flex-row self-start gap-[2px] rounded-(--radius-sm) border border-border bg-muted p-[3px]", props.wrap && "flex-wrap max-w-full")}
+      class={cx("flex-row self-start gap-[2px] rounded-(--radius-md) border border-border bg-muted p-[3px]", props.wrap && "flex-wrap max-w-full")}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
     >
@@ -1325,11 +1339,11 @@ export function SegmentedControl<T extends string>(
         {(option) => (
           <Radio
             class={cx(
-              "group flex-row items-center justify-center rounded-[5px] checked:bg-primary",
-              props.compact ? "min-w-[52px] min-h-[22px] px-(--space-2)" : "min-w-[84px] min-h-[28px] px-(--space-3)",
+              "group flex-row items-center justify-center rounded-(--radius-sm) checked:bg-segment-selected checked:shadow-sm",
+              props.compact ? "min-w-[52px] min-h-[22px] px-(--space-2)" : "min-w-[84px] min-h-[24px] px-(--space-3)",
               // Hover only on unchecked options: a hover background would
               // otherwise cover the checked one under the pointer.
-              props.value !== option().value && "hover:bg-background/60",
+              props.value !== option().value && "hover:bg-secondary-hover",
               focusRing,
               transitionClass,
               disabledClass,
@@ -1343,7 +1357,7 @@ export function SegmentedControl<T extends string>(
             <Text
               class={cx(
                 props.compact ? textClass.xs : textClass.sm,
-                "font-medium text-muted-foreground group-checked:text-primary-foreground",
+                "font-medium text-muted-foreground group-checked:font-semibold group-checked:text-foreground",
                 // As with the background: hover ink only on unchecked options.
                 props.value !== option().value && "group-hover:text-foreground",
               )}
@@ -1410,7 +1424,7 @@ export function Checkbox(props: Testable & {
       <View class="shrink min-w-0 flex-col" accessibilityElementsHidden>
         <Text class={cx(textClass.sm, "font-medium text-foreground")}>{props.label}</Text>
         <If when={props.hint}>
-          <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.hint}</Text>
+          <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.hint}</Text>
         </If>
       </View>
     </BaseCheckbox>
@@ -1448,7 +1462,7 @@ export function Picker(
   return (
     <Select
       class={cx(
-        "flex-row items-center justify-between gap-(--space-2) min-w-[200px] self-start rounded-(--radius-sm) border bg-background px-(--space-3) hover:bg-muted disabled:bg-muted",
+        "flex-row items-center justify-between gap-(--space-2) min-w-[200px] self-start rounded-(--radius-md) border bg-background px-(--space-3) hover:bg-muted disabled:bg-muted",
         controlEdgeClass,
         controlHeightClass.default,
         focusRing,
@@ -1516,7 +1530,7 @@ export function ScopeLine(props: Testable & { scope: PageScope }) {
   const text = () => {
     switch (props.scope.kind) {
       case "account": return `Your account on ${props.scope.host}`;
-      case "computer": return "This computer only";
+      case "computer": return isWebApp() ? "This browser only" : "This computer only";
       case "space": return props.scope.personal ? "This Space · only you see these" : "This Space · only the owner changes it";
       case "organization": return "Organization · org admins manage it";
     }
@@ -1524,7 +1538,7 @@ export function ScopeLine(props: Testable & { scope: PageScope }) {
   const icons = { account: "person", computer: "device", space: "hash", organization: "server" } as const;
   return (
     <View class="min-w-0 flex-row items-start gap-(--space-1)" testID={props.testID}>
-      <View class="shrink-0 pt-[2px]"><Icon name={icons[props.scope.kind]} color="muted" size={12} /></View>
+      <View class="shrink-0 pt-[3px]"><Icon name={icons[props.scope.kind]} color="muted" size={14} /></View>
       <Label variant="caption" color="muted" accessibilityLabel={props.accessibilityLabel}>{text()}</Label>
     </View>
   );
@@ -1548,16 +1562,19 @@ function useHeadingFocus(wanted: () => boolean | undefined) {
   return ref.set;
 }
 
-export function PageHeader(props: Testable & { title: string; eyebrow?: string; subtitle?: string; scope?: PageScope; focusTitle?: boolean; children?: JSX.Element }) {
+export function PageHeader(props: Testable & { title: string; mark?: string | null; icon?: IconName; eyebrow?: string; subtitle?: string; scope?: PageScope; focusTitle?: boolean; children?: JSX.Element }) {
   const titleRef = useHeadingFocus(() => props.focusTitle);
   return (
     <View class="flex-row items-start gap-(--space-4) pb-(--space-2)" testID={props.testID}>
       <View class="flex-1 min-w-0 flex-col gap-(--space-1)">
         <If when={props.eyebrow}><Label variant="meta">{props.eyebrow}</Label></If>
-        <Text class={cx(textClass["2xl"], "font-semibold tracking-tight text-foreground")} role="header"
-          ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
-          {props.title}
-        </Text>
+        <View class="flex-row items-center gap-(--space-2)">
+          <IconMark value={props.mark} fallback={props.icon} size={20} />
+          <Text class={cx(textClass["2xl"], "min-w-0 shrink font-semibold tracking-[-0.01em] text-foreground")} role="header"
+            ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
+            {props.title}
+          </Text>
+        </View>
         <If when={props.subtitle}>
           <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.subtitle}</Text>
         </If>
@@ -1571,8 +1588,10 @@ export function PageHeader(props: Testable & { title: string; eyebrow?: string; 
 }
 
 /**
- * A titled group of SettingRows on one card. The rows draw the lines between
- * them; the card clips the first one's. `focusTitle` is for navigation to a group.
+ * A titled group of SettingRows on one card: the title (16/600) and its
+ * description (13, muted) sit outside the box. The rows draw the hairlines
+ * between them; the card clips the first one's. `focusTitle` is for
+ * navigation to a group. Never put a card inside the group.
  */
 export function SettingsGroup(props: Testable & { title?: string; description?: string; focusTitle?: boolean; flat?: boolean; children?: JSX.Element }) {
   const titleRef = useHeadingFocus(() => props.focusTitle);
@@ -1581,17 +1600,17 @@ export function SettingsGroup(props: Testable & { title?: string; description?: 
       <If when={props.title || props.description}>
         <View class="flex-col gap-px">
           <If when={props.title}>
-            <Text class={cx(props.flat ? textClass.md : textClass.sm, "font-semibold text-foreground")} role="header"
+            <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header"
               ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
               {props.title}
             </Text>
           </If>
           <If when={props.description}>
-            <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.description}</Text>
+            <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.description}</Text>
           </If>
         </View>
       </If>
-      <View class={cx("overflow-hidden", props.flat ? "border-y border-border" : "rounded-(--radius) border border-border bg-card")}>
+      <View class={cx("overflow-hidden", props.flat ? "border-y border-border" : "rounded-(--radius-lg) border border-border bg-card")}>
         <View class="-mt-px flex-col">{props.children}</View>
       </View>
     </View>
@@ -1616,18 +1635,16 @@ export function SettingsItemRow(props: Testable & { label: string; description?:
   </View>;
 }
 
-const itemRowClass = "flex-row items-center gap-(--space-3) min-h-[52px] border-t border-border px-(--space-2) py-(--space-2)";
+const itemRowClass = "flex-row items-center gap-(--space-3) min-h-[52px] border-t border-border px-(--space-3) py-(--space-2)";
 
 function ItemRowBody(props: { label: string; description?: string; mark?: string; icon?: IconName }) {
   return <>
-    <View class="size-[32px] shrink-0 items-center justify-center rounded-(--radius-sm) bg-muted" accessibilityElementsHidden>
-      <If when={props.mark} else={<Icon name={props.icon ?? "file"} size={16} color="muted" />}>
-        <Text class={cx(textClass.sm, "text-foreground")} style={{ numberOfLines: 1 }}>{props.mark}</Text>
-      </If>
+    <View class="size-[32px] shrink-0 items-center justify-center rounded-(--radius-md) bg-muted" accessibilityElementsHidden>
+      <IconMark value={props.mark} fallback={props.icon ?? "file"} />
     </View>
     <View class="flex-1 min-w-0 flex-col gap-px">
       <Text class={cx(textClass.sm, "font-medium text-foreground")} style={{ numberOfLines: 2 }}>{props.label}</Text>
-      <If when={props.description}><Text class={cx(textClass.xs, "text-muted-foreground")}>{props.description}</Text></If>
+      <If when={props.description}><Text class={cx(textClass.sm, "text-muted-foreground")}>{props.description}</Text></If>
     </View>
   </>;
 }
@@ -1640,20 +1657,133 @@ export function SettingRow(props: Testable & { label: string; description?: stri
   return (
     <View
       class={cx(
-        "border-t border-border px-(--space-4) py-(--space-3) gap-(--space-3) min-h-[56px]",
+        "border-t border-border px-(--space-4) py-(--space-3) gap-(--space-3) min-h-[52px]",
         props.stacked ? "flex-col" : "flex-row items-center justify-between",
       )}
       testID={props.testID}
     >
       <View class="flex-1 min-w-0 flex-col gap-px">
-        <Text class={cx(textClass.md, "font-medium text-card-foreground")} accessibilityLabel={props.accessibilityLabel}>
+        <Text class={cx(textClass.sm, "font-medium text-card-foreground")} accessibilityLabel={props.accessibilityLabel}>
           {props.label}
         </Text>
         <If when={props.description}>
-          <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.description}</Text>
+          <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.description}</Text>
         </If>
       </View>
       {props.children}
     </View>
+  );
+}
+
+// ---------------------------------------------------------------- tables
+
+export type DataTableColumn = {
+  key: string;
+  label: string;
+  /** What screen readers say for the column when its short label isn't enough ("This conversation" for "Here"). */
+  accessibilityLabel?: string;
+  /** Numbers: end-aligned, tabular figures. */
+  numeric?: boolean;
+};
+export type DataTableRow = {
+  key: string;
+  /** The row's name, in the first column. */
+  label: string;
+  /** One value per column key; a missing value shows as "—". */
+  values: Readonly<Record<string, string>>;
+  testID?: string;
+  /** Row actions (a ⋯ menu), end-aligned after the last column; not part of the spoken row. */
+  actions?: JSX.Element;
+  /** Full-width content under the row (an inline confirmation). */
+  panel?: JSX.Element;
+};
+
+/**
+ * Rows by columns (Usage periods, Members, Monitoring scope): a header row
+ * of column names, then one hairline-divided row per item, the first column
+ * its name. Numbers are end-aligned with tabular figures. A screen reader
+ * hears each row as one line: its name, then each column's name and value.
+ */
+export function DataTable(props: Testable & {
+  /** The first column's heading (what the rows are). */
+  rowHeader: string;
+  columns: readonly DataTableColumn[];
+  rows: readonly DataTableRow[];
+}) {
+  // Basis 0: column widths come from the ratios alone, never from a cell's text, so rows line up.
+  const cell = (column: DataTableColumn) => cx("flex-1 basis-0 min-w-0", column.numeric && "items-end");
+  const spoken = (row: DataTableRow) =>
+    [row.label, ...props.columns.map((c) => `${c.accessibilityLabel ?? c.label} ${row.values[c.key] ?? "none"}`)].join(", ");
+  return (
+    <View class="flex-col" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
+      <View class="flex-row items-end gap-(--space-3) min-h-[32px] px-(--space-3) pb-(--space-1)" accessibilityElementsHidden>
+        <View class="flex-1 min-w-0 flex-row items-end gap-(--space-3)">
+        <Text class={cx("grow-[1.3] shrink basis-0 min-w-0", textClass.xs, "font-medium text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.rowHeader}</Text>
+        <Each of={[...props.columns]} key={(c) => c.key}>
+          {(c) => (
+            <View class={cell(c())}>
+              <Text class={cx(textClass.xs, "font-medium text-muted-foreground", c().numeric && "text-right")} style={{ numberOfLines: 2 }}>{c().label}</Text>
+            </View>
+          )}
+        </Each>
+        </View>
+        <If when={props.rows.some((r) => r.actions)}><View class="w-[32px] shrink-0" /></If>
+      </View>
+      <Each of={[...props.rows]} key={(r) => r.key}>
+        {(r) => (
+          <View class="flex-col border-t border-border" testID={r().testID}>
+            <View class="flex-row items-center gap-(--space-3) min-h-[36px] px-(--space-3) py-(--space-2)">
+              <View class="flex-1 min-w-0 flex-row items-center gap-(--space-3)" accessibilityLabel={spoken(r())} focusable={false}>
+                <Text class={cx("grow-[1.3] shrink basis-0 min-w-0", textClass.sm, "text-foreground")} style={{ numberOfLines: 2 }} accessibilityElementsHidden>{r().label}</Text>
+                <Each of={[...props.columns]} key={(c) => c.key}>
+                  {(c) => (
+                    <View class={cell(c())} accessibilityElementsHidden>
+                      <Text class={cx(textClass.sm, "text-foreground", c().numeric && "tabular-nums text-right")} style={{ numberOfLines: 1 }}>
+                        {r().values[c().key] ?? "—"}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+              {/* Every row keeps the actions slot the header reserves, so the columns line up. */}
+              <If when={props.rows.some((x) => x.actions)}>
+                <View class="w-[32px] shrink-0 flex-row items-center justify-end">{r().actions}</View>
+              </If>
+            </View>
+            <If when={r().panel}><View class="flex-col px-(--space-3) pb-(--space-3)">{r().panel}</View></If>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- drawer
+
+/**
+ * An off-canvas panel from the start edge (the web app's sidebar below 720
+ * points): a dialog in its own layer that takes the keyboard focus, keeps
+ * it inside (NSH's Dialog), closes on Escape or a press on the scrim, and
+ * gives the focus back as it closes. `title` is what screen readers call it.
+ */
+export function Drawer(props: Testable & { open: boolean; title: string; onClose: () => void; children?: JSX.Element }) {
+  const size = () => {
+    const w = windowSize();
+    return { width: Math.max(240, Math.min(320, w.width - 56)), height: w.height };
+  };
+  return (
+    <Dialog
+      open={props.open}
+      animation={reduceMotion() ? "none" : "fade"}
+      accessibilityLabel={props.title}
+      testID={props.testID}
+      backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
+      onOpenChange={(e) => { if (!e.open) props.onClose(); }}
+      backdropClass={scrimClass()}
+      class="mr-auto flex-col overflow-hidden bg-sidebar border-r border-sidebar-border shadow-2xl"
+      style={size()}
+    >
+      {props.children}
+    </Dialog>
   );
 }

@@ -2,8 +2,11 @@
 import { cleanup, signal } from "nsh";
 import { Action, APPEARANCE_OPTIONS, appearancePreference, Badge, Banner, compactWidth, PageHeader, PageLayout, resolvedAppearance, SegmentedControl, setAppearancePreference, SettingRow, SettingsGroup } from "../ui";
 import type { AppearancePreference } from "../ui";
+import { isWebApp } from "../platform";
 
 export function AppearanceSettings() {
+  const web = isWebApp();
+  const where = web ? "in this browser" : "on this computer";
   const shown = () => `${resolvedAppearance() === "dark" ? "Dark" : "Light"}, from your system`;
   const state = signal<"saving" | "saved" | "failed" | null>(null);
   let mounted = true;
@@ -17,17 +20,17 @@ export function AppearanceSettings() {
   return (
     <PageLayout testID="appearance-settings" pad={compactWidth() ? 4 : 6} gap={6} footer={state() === "saved" || state() === "failed" ? (
       <Banner variant="inline" testID="appearance-feedback" tone={state() === "saved" ? "success" : "danger"}
-        message={state() === "saved" ? "Appearance saved on this computer." : "Appearance changed, but couldn't be saved for next time."}
+        message={state() === "saved" ? `Appearance saved ${where}.` : "Appearance changed, but couldn't be saved for next time."}
         action={state() === "failed" ? <Action label="Try again" onPress={() => void save(appearancePreference())} /> : undefined} />
     ) : undefined}>
       <PageHeader title="Appearance" subtitle="Choose how Metro looks." scope={{ kind: "computer" }} />
       <SettingsGroup title="Theme">
-        <SettingRow label="Color scheme" description="Dark is the default; System follows your operating system." stacked={compactWidth()}>
+        <SettingRow label="Color scheme" description={web ? "System, the default, follows your browser and operating system." : "Dark is the default; System follows your operating system."} stacked={compactWidth()}>
           <SegmentedControl testID="appearance" accessibilityLabel="Color scheme" options={APPEARANCE_OPTIONS}
             value={appearancePreference()} disabled={state() === "saving"} onChange={(v) => void save(v)} />
         </SettingRow>
         <If when={appearancePreference() === "system"}>
-          <SettingRow label="Showing now" description="Changes when your operating system does.">
+          <SettingRow label="Showing now" description={web ? "Changes when your browser or operating system does." : "Changes when your operating system does."}>
             <Badge tone="neutral" testID="appearance-shown" label={shown()} />
           </SettingRow>
         </If>

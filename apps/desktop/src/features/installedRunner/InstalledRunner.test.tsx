@@ -8,98 +8,13 @@ import type { App } from "nsh/test";
 import { BASE, header, TOKENS, world } from "../../../test/fakeServer";
 import { BRIDGE, BRIDGE_TOKEN, bridgeEnv, fakeBridge } from "../../device/test/fakeBridge";
 import { installedRunnerBadge } from "./InstalledRunnerSection";
+import { bridgeWithRunner, ROOT } from "./test/runnerBridge";
+import type { Opts } from "./test/runnerBridge";
 import { parseInstalledRunner } from "./installedRunner";
 import { runnerOfferStorageKey } from "../../runnersState";
 import { launched } from "../../../test/launched";
 
 type F = ReturnType<typeof world>;
-type Req = { method: string; url: string; headers: Record<string, string>; body?: string | null };
-
-const ROOT = "/home/me/.config/metro-desktop/local-tools/runner/0123456789abcdef/spaces";
-
-type Opts = { requested?: boolean; available?: boolean; state?: string; canReconnect?: boolean; legacy?: boolean; unavailableFor?: string; unconfirmedName?: string; detail?: string };
-
-/** The fake bridge plus the personal runner routes. */
-function bridgeWithRunner(f: F, runnerId: string | null, name: string, opts: Opts = {}) {
-  const b = fakeBridge(f);
-  const log: { method: string; path: string; body: string | null | undefined }[] = [];
-  const t = { log };
-  const folders = new Map<string, string>();
-  const problems = new Map<string, string>();
-  const st = { state: opts.state ?? "online", canReconnect: opts.canReconnect ?? false, runnerId, delay: 0, status: 200, available: opts.available ?? true };
-  const status = () => ({
-    marker: opts.requested === false ? "absent" : "accepted",
-    marker_detail: null,
-    available: st.available,
-    state: !st.available ? "unavailable" : st.state,
-    detail: opts.detail ?? (st.state === "revoked" ? "This computer's runner is no longer accepted by the local Metro server." : null),
-    runner: !st.available || !st.runnerId ? null : { id: st.runnerId, name },
-    ...(opts.unconfirmedName && !st.runnerId ? { unconfirmed_name: opts.unconfirmedName } : {}),
-    spaces_folder: !st.available ? null : ROOT,
-    tools: ["workspace.list", "workspace.read"],
-    can_set_up: st.state === "not_set_up",
-    can_reconnect: st.canReconnect,
-  });
-  const handle = (req: Req) => {
-    const path = new URL(req.url).pathname;
-    log.push({ method: req.method, path, body: req.body });
-    if (header(req as any, "authorization") !== `Bearer ${BRIDGE_TOKEN}`) return { status: 401, body: { error: { code: "unauthorized", message: "Unauthorized." } } };
-    if (opts.legacy && path.startsWith("/v1/local-tools/runner")) return { status: 404, body: { error: { code: "not_found", message: "unknown path" } } };
-    if (path === "/v1/local-tools/runner" && req.method === "GET") {
-      if (opts.unavailableFor && b.state.session?.account_id === opts.unavailableFor) {
-        return { status: 200, body: { ...status(), available: false, runner: null, state: "unavailable" } };
-      }
-      const body = st.status === 200 ? status() : { error: { code: "unavailable", message: "try again" } };
-      return { status: st.status, body, ...(st.delay ? { delay: st.delay } : {}) };
-    }
-    if (path === "/v1/local-tools/runner/setup" && req.method === "POST" && st.state === "not_set_up") {
-      st.runnerId = f.addRunner(name, "personal", b.state.session!.account_id).id;
-      st.state = "online";
-      return { status: 200, body: status() };
-    }
-    if (path === "/v1/local-tools/runner/forget" && req.method === "POST") {
-      if (JSON.parse(req.body ?? "{}").runner_id !== st.runnerId) return { status: 409, body: { error: { code: "runner_changed", message: "changed" } } };
-      st.runnerId = null;
-      st.state = "not_set_up";
-      return { status: 200, body: status() };
-    }
-    if (path === "/v1/local-tools/runner/reconnect" && req.method === "POST") {
-      st.state = "online";
-      st.canReconnect = false;
-      return { status: 200, body: status() };
-    }
-    const m = /^\/v1\/local-tools\/runner\/spaces\/([^/]+)\/folder$/.exec(path);
-    if (m && ["POST", "PUT", "DELETE"].includes(req.method)) {
-      const sid = m[1]!;
-      const attached = f.state.attached.get(sid) === st.runnerId;
-      if (req.method === "PUT") {
-        if (!attached) return { status: 409, body: { error: { code: "not_attached", message: "This runner is no longer attached." } } };
-        const body = JSON.parse(req.body ?? "{}");
-        if (!body.path?.startsWith("/")) return { status: 422, body: { error: { code: "folder_not_absolute", message: "Enter an absolute folder path." } } };
-        if (body.path === "/home/me/overlap") return { status: 422, body: { error: { code: "folder_overlaps", message: "That folder overlaps another Space’s folder." } } };
-        folders.set(sid, body.path);
-      }
-      if (req.method === "DELETE") folders.delete(sid);
-      const defaultFolder = `${ROOT}/${sid}`;
-      return { status: 200, body: {
-        space_id: sid, folder: folders.get(sid) ?? defaultFolder, default_folder: defaultFolder,
-        custom: folders.has(sid), folder_problem: folders.has(sid) ? problems.get(sid) ?? null : null, ...(req.method === "DELETE" ? {} : { attached }),
-        tools: ["workspace.list", "workspace.read", "workspace.write", "workspace.shell"],
-      } };
-    }
-    if (path === "/v1/local-tools/runner/folders" && req.method === "GET") {
-      return { status: 200, body: { folders: [...folders].map(([space_id, folder]) => ({ space_id, folder })) } };
-    }
-    if (path === "/v1/local-tools") return { status: 200, body: { available: true, reason: null, spaces: [] } };
-    return { status: 404, body: { error: { code: "not_found", message: "unknown path" } } };
-  };
-  const network: Record<string, (req: Req) => unknown> = {};
-  for (const method of ["GET", "POST", "PUT", "DELETE"]) {
-    const inner = (b.network as any)[`${method} ${BRIDGE}/v1/*`];
-    network[`${method} ${BRIDGE}/v1/*`] = (req: Req) => (new URL(req.url).pathname.startsWith("/v1/local-tools") ? handle(req) : inner(req));
-  }
-  return { log, network, st, folders, problems };
-}
 
 async function openWith(f: F, t: ReturnType<typeof bridgeWithRunner> | null, manualClock = false) {
   const network = { ...(f.network as any), ...(t ? t.network : {}) };
@@ -128,6 +43,72 @@ async function signInToRunners(app: App, user: string) {
 const text = (app: App) => app.texts().join(" | ");
 const posts = (t: ReturnType<typeof bridgeWithRunner>) => t.log.filter((l) => l.method === "POST");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("configures a local MCP server with argv, keeps write-only environment on edit, and manages skills", async () => {
+  const f = world();
+  const mine = f.addRunner("This PC", "personal", "alice");
+  const t = bridgeWithRunner(f, mine.id, mine.name);
+  const app = await openWith(f, t);
+  await signInToRunners(app, "alice");
+  const root = "/v1/local-tools/runner/config";
+  const server = `${root}/mcp/notes`;
+  const payloads = () => t.log.filter(r => r.path === server && r.method === "PUT").map(r => JSON.parse(r.body!));
+  await app.waitFor("id:runner-config-toggle:toggle");
+  expect(t.log.some(r => r.path === root)).toBe(false);
+  await app.press("id:runner-config-toggle:toggle");
+  await app.waitFor("text:MCP works only while this runner serves exactly one Space.");
+  await app.press("id:runner-mcp-add");
+  await app.type("id:runner-mcp-name", "notes");
+  await app.type("id:runner-mcp-argv:0", "/tools with spaces/notes");
+  await app.press("id:runner-mcp-arg-add");
+  await app.type("id:runner-mcp-argv:1", "one two");
+  await app.type("id:runner-mcp-timeout", "91");
+  expect(app.enabled("id:runner-mcp-save")).toBe(false);
+  await app.clear("id:runner-mcp-timeout");
+  await app.type("id:runner-mcp-timeout", "30");
+  await app.press("id:runner-mcp-env-add");
+  await app.type("id:runner-mcp-env-key:0", "MCP_LEVEL");
+  await app.type("id:runner-mcp-env-value:0", "local-fixture");
+  await app.press("id:runner-mcp-save");
+  await app.waitFor("text:Ready · 2 tools");
+  expect(payloads()).toEqual([{ argv: ["/tools with spaces/notes", "one two"], timeout_secs: 30, env: { MCP_LEVEL: "local-fixture" } }]);
+  await app.waitFor("text:Environment keys: MCP_LEVEL");
+  expect(text(app)).not.toContain("local-fixture");
+
+  await app.press("id:runner-mcp-edit:notes");
+  expect(app.shows("id:runner-mcp-env-value:0")).toBe(false);
+  await app.press("id:runner-mcp-env-replace");
+  expect(app.value("id:runner-mcp-env-value:0")).toBe("");
+  expect(app.enabled("id:runner-mcp-save")).toBe(false);
+  await app.press("id:runner-mcp-env-replace");
+  await app.press("id:runner-mcp-save");
+  await app.waitFor("id:runner-mcp-editor", { state: "gone" });
+  expect(payloads()[1]).toEqual({ argv: ["/tools with spaces/notes", "one two"], timeout_secs: 30 });
+  t.configLive.reason = "list_failed";
+  await app.press("id:runner-config-refresh");
+  await app.waitFor("text:Error · 2 tools");
+  await app.waitFor("text:Listing its tools failed.");
+  // Text from an older runner keeps only the method and code.
+  t.configLive.reason = "MCP tools/list failed: [-1] local-fixture";
+  await app.press("id:runner-config-refresh");
+  await app.waitFor("text:MCP tools/list failed: [-1]");
+  expect(text(app)).not.toContain("local-fixture");
+  await app.press("id:runner-mcp-remove:notes");
+  expect(t.log.some(r => r.path === server && r.method === "DELETE")).toBe(false);
+  await app.press("id:runner-mcp-remove:notes:confirm");
+  await app.waitFor("text:No MCP servers configured.");
+  expect(t.log.find(r => r.path === server && r.method === "DELETE")?.body ?? null).toBe(null);
+
+  await app.press("id:runner-skills-choose");
+  await app.type("id:runner-skills-input", "/library/agent skills");
+  await app.press("id:runner-skills-save");
+  await app.waitFor("text:pdf · Read PDFs.");
+  await app.waitFor("text:broken: No SKILL.md.");
+  await app.press("id:runner-skills-clear");
+  await app.press("id:runner-skills-clear:confirm");
+  await app.waitFor("text:No folder selected.");
+  expect(t.log.find(r => r.path === `${root}/skills` && r.method === "PUT")?.body).toBe('{"path":"/library/agent skills"}');
+});
 
 test("an attached Space's folder can be changed and reset, with validation errors inline", async () => {
   const f = world();
@@ -480,7 +461,7 @@ for (const mode of ["current", "replacement", "bridge"] as const) {
     await app.waitUntil(() => bridgeReads() > before);
     // Let the general Runners roster load while bridge status is still held;
     // only its subsequent installed-runner scope check should receive 401.
-    await app.waitFor(`id:delete-runner:${mine.id}`);
+    await app.waitFor(`id:runner-menu:${mine.id}`);
     if (mode !== "bridge") {
       armed = true;
       await app.clock!.runFor(1_100);
@@ -620,7 +601,10 @@ test("reconnect is offered only when allowed, explains itself, and posts only af
   const app = await openWith(f, t);
   await signInToRunners(app, "alice");
   await app.waitFor("id:installed-runner-reconnect");
+  await app.press(`id:runner-menu:${mine.id}`);
+  await app.waitFor(`id:delete-runner:${mine.id}`);
   expect(app.shows(`id:rotate-runner:${mine.id}`)).toBe(false); // Reconnect already rotates the token.
+  await app.keyboard.press("Escape");
   expect(text(app)).toContain("Token no longer accepted");
   await app.press("id:installed-runner-reconnect");
   await app.waitFor("id:installed-runner-reconnect:warning");
@@ -650,11 +634,13 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.waitFor("id:installed-runner-folder:solo");
   const rotate = `id:rotate-runner:${mine.id}`;
   const remove = `id:delete-runner:${mine.id}`;
+  const menu = `id:runner-menu:${mine.id}`;
   expect(app.shows("id:installed-runner-reconnect")).toBe(false);
-  expect(app.shows(`id:installed-runner >> ${rotate}`)).toBe(true);
-  expect(app.shows(`id:installed-runner >> ${remove}`)).toBe(true);
-  expect(app.shows(`id:runner-list >> ${rotate}`)).toBe(false);
-  expect(app.shows(`id:runner-list >> ${remove}`)).toBe(false);
+  expect(app.shows(`id:installed-runner >> ${menu}`)).toBe(true);
+  expect(app.shows(`id:runner-list >> ${menu}`)).toBe(false);
+  await app.press(menu);
+  expect(app.shows(rotate)).toBe(true);
+  expect(app.shows(remove)).toBe(true);
   await app.press(rotate);
   await app.waitFor(`text:/This computer's runner will disconnect/`);
   await app.waitFor("text:/Spaces you belong to that use it: Solo/");
@@ -663,6 +649,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.waitFor("id:token-reveal");
   await app.press("id:hide-runner-token");
   await app.waitFor("id:installed-runner-folder:solo");
+  await app.press(menu);
   await app.press(remove);
   await app.waitFor(`${remove}:warning`);
   await app.press(`${remove}:confirm`);
@@ -1636,8 +1623,8 @@ test("a held keyboard update keeps its scoped busy panel and restores focus to r
   expect(app.shows(`${id}:panel`)).toBe(false);
   expect(app.shows(id)).toBe(false);
   await app.keyboard.press("tab"); // Result summary → Shell commands.
-  await app.keyboard.press("tab"); // Shell commands → Rotate token.
-  await app.keyboard.press("enter");
+  await app.press(`id:runner-menu:${mine.id}`); // Rotate token… lives in the row's menu.
+  await app.press(`id:rotate-runner:${mine.id}`);
   await app.waitFor(`id:rotate-runner:${mine.id}:panel`);
   expect(updates()).toHaveLength(2);
 });
@@ -1665,8 +1652,8 @@ test("an idle confirmation closes without a POST and hands keyboard focus to sta
   expect(app.shows(id)).toBe(false);
   await app.keyboard.press("enter"); // The focused status cannot submit.
   await app.keyboard.press("tab"); // Status → this runner's Shell commands.
-  await app.keyboard.press("tab"); // Shell commands → Rotate token.
-  await app.keyboard.press("enter");
+  await app.press(`id:runner-menu:${mine.id}`); // Rotate token… lives in the row's menu.
+  await app.press(`id:rotate-runner:${mine.id}`);
   await app.waitFor(`id:rotate-runner:${mine.id}:panel`);
   expect(f.posts().filter((p) => p.path.endsWith("/update"))).toEqual([]);
 });

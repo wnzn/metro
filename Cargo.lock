@@ -1680,7 +1680,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "metro-auth"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "metro-connector"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1712,6 +1712,7 @@ dependencies = [
  "libc",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "rand 0.9.5",
  "reqwest",
@@ -1729,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "metro-desktop"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "libc",
  "metro-connector",
@@ -1743,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "metro-model-protocol"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1757,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "metro-release"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1782,10 +1783,11 @@ dependencies = [
 
 [[package]]
 name = "metro-runner"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "libc",
  "metro-release",
+ "metro-runner-ext",
  "metro-url-policy",
  "serde",
  "serde_json",
@@ -1795,8 +1797,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "metro-runner-ext"
+version = "0.7.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "metro-server"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1812,6 +1824,7 @@ dependencies = [
  "metro-connector",
  "metro-model-protocol",
  "metro-release",
+ "metro-runner-ext",
  "reqwest",
  "rig-agent",
  "rig-core",
@@ -1831,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "metro-tui"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -1850,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "metro-url-policy"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "serde_json",
  "ureq",

@@ -5,7 +5,8 @@ Runs the images as they ship (non-root, read-only root file system, all
 capabilities dropped, no-new-privileges, bounded pids/memory/CPU) on a fresh
 internal Docker network with no published ports and only throwaway volumes:
 
-  * the server answers /healthz and refuses anonymous and unknown bearers (401);
+  * the server answers /healthz, serves its packaged web app at / and the
+    web app's licenses/NOTICES.txt, and refuses anonymous and unknown bearers (401);
   * a dedicated runner (Space token) and a registered personal runner
     (metro_rt_v2_ token, attached to two Spaces) start from mode-600 token
     files, claim real Demo jobs and report results; each lists only its own
@@ -195,7 +196,7 @@ class Smoke:
         return {
             "result": "PASS", "platform": a.platform,
             "server_image": a.server_image, "runner_image": a.runner_image,
-            "checks": ["healthz", "401 anonymous/unknown bearer/unknown runner", "404 outsiders",
+            "checks": ["healthz", "web app and notices", "401 anonymous/unknown bearer/unknown runner", "404 outsiders",
                        "dedicated runner claim+result", "registered runner claim+result in 2 Spaces",
                        "spaces/<sid> created by runner", "non-root uids", "read-only rootfs",
                        "no published ports", "no token in inspect or logs"],

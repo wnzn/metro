@@ -3,6 +3,14 @@
 !Cargo.lock
 !crates/
 !crates/**
+# The web app's sources (the `web` stage packages them; not dev/ or tests' output).
+!apps/
+!apps/desktop/
+!apps/desktop/**
+apps/desktop/dev/
+# The web build's notices step (the `web-notices` stage).
+!packaging/package.py
+apps/desktop/**/.nsh/
 **/target/
 **/node_modules/
 **/.git/

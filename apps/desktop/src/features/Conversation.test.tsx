@@ -231,7 +231,8 @@ test("disabled Send and Ask agent are muted, never a dimmed brand fill, in both 
     }
     await app.type("id:composer", "ready");
     expect(norm(app.viewStyle("id:send")!.backgroundColor)).toBe(palette.primary!.toLowerCase());
-    expect(norm(app.viewStyle("id:ask-agent")!.backgroundColor)).toBe(palette["tone-agent"]!.toLowerCase());
+    // Ask agent is the secondary button; the one blue fill is Send.
+    expect(norm(app.viewStyle("id:ask-agent")!.backgroundColor)).toBe(palette.secondary!.toLowerCase());
     expect(f.posts().some((p) => p.path.endsWith("/messages"))).toBe(false); // the chip asks only when pressed
   }
 });

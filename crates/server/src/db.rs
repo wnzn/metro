@@ -60,6 +60,7 @@ pub struct SpaceView {
     pub name: String,
     /// The owner's short description; empty when none was set.
     pub description: String,
+    pub icon: Option<String>,
     pub role: Role,
     pub runner_paired: bool,
 }
@@ -74,6 +75,7 @@ pub struct Member {
 pub struct Room {
     pub id: String,
     pub name: String,
+    pub icon: Option<String>,
     /// The parent room of a thread; absent for top-level rooms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_room_id: Option<String>,
@@ -686,11 +688,14 @@ impl Db {
         add_activity_columns(&conn)?;
         crate::chat_threads::init(&conn)?;
         add_space_description(&conn)?;
+        crate::icons::init(&conn)?;
+        crate::usage::init(&conn)?;
         add_room_anchor(&conn)?;
         reactions::init(&conn)?;
         crate::runners::init(&conn)?;
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
+        crate::runner_caps::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -744,6 +749,9 @@ impl Db {
             ),
         }
         crate::space_agents::migrate_runner_tools(&conn)?;
+        // 0.7.0, in this order: web tools, then the skill tool.
+        crate::space_agents::migrate_web_tools(&conn)?;
+        crate::space_agents::migrate_skill_tool(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -833,6 +841,7 @@ impl Db {
             id,
             name: name.to_owned(),
             description: String::new(),
+            icon: None,
             role: Role::Owner,
             runner_paired: false,
         })
@@ -849,7 +858,7 @@ impl Db {
             "SELECT s.id, s.name, m.role,
                     (s.runner_token_hash IS NOT NULL
                      OR EXISTS (SELECT 1 FROM space_runners a WHERE a.space_id = s.id))
-             , s.description
+             , s.description, s.icon
              FROM space_members m JOIN spaces s ON s.id = m.space_id
              WHERE m.user_id = ?1 ORDER BY s.created_at, s.rowid",
         )?;
@@ -873,7 +882,7 @@ impl Db {
             "SELECT s.id, s.name, m.role,
                     (s.runner_token_hash IS NOT NULL
                      OR EXISTS (SELECT 1 FROM space_runners a WHERE a.space_id = s.id))
-                 , s.description
+                 , s.description, s.icon
                  FROM space_members m JOIN spaces s ON s.id = m.space_id
                  WHERE m.space_id = ?1 AND m.user_id = ?2",
             params![space_id, user_id],
@@ -1208,6 +1217,7 @@ impl Db {
         Ok(Room {
             id,
             name: name.to_owned(),
+            icon: None,
             parent_room_id: parent.map(str::to_owned),
             anchor_event_id: None,
         })
@@ -1891,7 +1901,7 @@ fn insert_room(tx: &Transaction<'_>, space_id: &str, id: &str, name: &str) -> ru
 }
 
 /// The columns [`row_room`] reads, in order.
-pub(crate) const ROOM_COLUMNS: &str = "id, name, parent_room_id, anchor_event_id";
+pub(crate) const ROOM_COLUMNS: &str = "id, name, parent_room_id, anchor_event_id, icon";
 
 pub(crate) fn row_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
     Ok(Room {
@@ -1899,6 +1909,7 @@ pub(crate) fn row_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
         name: r.get(1)?,
         parent_room_id: r.get(2)?,
         anchor_event_id: r.get(3)?,
+        icon: r.get(4)?,
     })
 }
 
@@ -1907,6 +1918,7 @@ fn row_space(r: &rusqlite::Row<'_>) -> rusqlite::Result<SpaceView> {
         id: r.get(0)?,
         name: r.get(1)?,
         description: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        icon: r.get(5)?,
         role: Role::parse(&r.get::<_, String>(2)?)?,
         runner_paired: r.get(3)?,
     })
@@ -2039,7 +2051,7 @@ fn add_runner_queue_floor(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn read_runner_queue_version(
+pub(crate) fn read_runner_queue_version(
     conn: &Connection,
     sid: &str,
 ) -> rusqlite::Result<Option<crate::jobs::RunnerVersion>> {
@@ -2630,7 +2642,8 @@ mod tests {
             "workspace.mcp",
             "threads",
         ];
-        // Exactly what a new agent gets, in the same order.
+        // Exactly what a new agent gets, in the same order (the 0.7.0 web
+        // migration runs in the same start).
         let migrated = crate::space_agents::default_tools();
         assert_eq!(
             migrated,
@@ -2642,13 +2655,17 @@ mod tests {
                 "workspace.check",
                 "workspace.mcp_list",
                 "workspace.mcp",
+                "skill.read",
                 "threads",
+                "web_search",
+                "web_fetch",
             ]
         );
         {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
             assert_eq!(read_tools(&conn, "agent"), migrated);
+            // 0.7.0 adds skill.read to every list that may read files.
             assert_eq!(
                 read_tools(&conn, "narrowed"),
                 [
@@ -2656,7 +2673,10 @@ mod tests {
                     "workspace.read",
                     "workspace.check",
                     "workspace.mcp_list",
+                    "skill.read",
                     "threads",
+                    "web_search",
+                    "web_fetch",
                 ]
             );
             assert_eq!(read_tools(&conn, "writer"), migrated);
@@ -2670,6 +2690,7 @@ mod tests {
                     "workspace.check",
                     "workspace.mcp_list",
                     "workspace.mcp",
+                    "skill.read",
                     "threads",
                     "pages_list",
                     "page_read",
@@ -2700,6 +2721,173 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(read_tools(&db.lock(), "agent"), old_default);
+    }
+
+    #[test]
+    fn v065_agent_lists_gain_web_tools_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v065.sqlite3");
+        let sid = {
+            let db = Db::open(&path).unwrap();
+            db.create_space("alice", "a", 10).unwrap().id
+        };
+        let set = |handle: &str, tools: rusqlite::types::Value| {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                           color, created_at, updated_at)
+                 VALUES ('ag-' || ?2 || '0000000000000', ?1, ?2, ?2, 'Odd.', ?3, '#4f46e5', 9, 9)",
+                rusqlite::params![sid, handle, tools],
+            )
+            .unwrap();
+        };
+        use rusqlite::types::Value;
+        // As 0.6.5 left it: its defaults, the migration not yet run.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                r#"DELETE FROM metro_meta WHERE key IN ('agent_web_tools_v070', 'agent_skill_tool_v070');
+                   UPDATE space_agents SET tools = '["workspace.list","workspace.read","workspace.write","workspace.shell","workspace.check","workspace.mcp_list","workspace.mcp","threads"]';"#,
+            )
+            .unwrap();
+        }
+        set("none", Value::Text("[]".into()));
+        set(
+            "search",
+            Value::Text(r#"["future.tool","web_search","page_read"]"#.into()),
+        );
+        set("garbage", Value::Text("not json".into()));
+        set("blob", Value::Blob(vec![0xff]));
+        let read = |conn: &Connection, handle: &str| -> Value {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let list = |v: Value| -> Vec<String> {
+            match v {
+                Value::Text(raw) => serde_json::from_str(&raw).unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(
+                list(read(&conn, "agent")),
+                crate::space_agents::default_tools()
+            );
+            assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
+            assert_eq!(
+                list(read(&conn, "search")),
+                ["page_read", "web_search", "web_fetch", "future.tool"]
+            );
+            assert_eq!(read(&conn, "garbage"), Value::Text("not json".into()));
+            assert_eq!(read(&conn, "blob"), Value::Blob(vec![0xff]));
+            // The owner turns web tools off again; a restart keeps that.
+            conn.execute(
+                "UPDATE space_agents SET tools = '[]' WHERE handle = 'none'",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(list(read(&db.lock(), "none")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn v065_databases_gain_skill_read_and_capability_tables_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v065.sqlite3");
+        let full = [
+            "workspace.list",
+            "workspace.read",
+            "workspace.write",
+            "workspace.shell",
+            "workspace.check",
+            "workspace.mcp_list",
+            "workspace.mcp",
+            "threads",
+            "web_search",
+        ];
+        let set = |conn: &Connection, handle: &str, tools: &[&str]| {
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = ?2",
+                rusqlite::params![serde_json::to_string(tools).unwrap(), handle],
+            )
+            .unwrap();
+        };
+        let tools = |conn: &Connection, handle: &str| -> Vec<String> {
+            let raw: String = conn
+                .query_row(
+                    "SELECT tools FROM space_agents WHERE handle = ?1",
+                    [handle],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        {
+            let db = Db::open(&path).unwrap();
+            let s = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            for (n, handle) in ["full", "listonly", "unknown"].iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                               color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', '[]', '#4f46e5', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000000b{n}"), s.id, handle],
+                )
+                .unwrap();
+            }
+            set(&conn, "agent", &full);
+            set(&conn, "full", &full);
+            set(&conn, "listonly", &["workspace.list", "threads"]);
+            set(&conn, "unknown", &["workspace.read", "future.tool"]);
+            // As 0.6.5 left it: no 0.7.0 tables, the migration not done.
+            conn.execute_batch(
+                "DROP TABLE runner_capabilities; DROP TABLE space_capability_toggles;
+                 DELETE FROM metro_meta
+                  WHERE key IN ('agent_web_tools_v070', 'agent_skill_tool_v070');",
+            )
+            .unwrap();
+        }
+        // Both 0.7.0 migrations run: web tools first, then the skill tool.
+        let mut with_skill: Vec<String> = full.iter().map(|t| t.to_string()).collect();
+        with_skill.insert(7, "skill.read".into());
+        with_skill.push("web_fetch".into());
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(tools(&conn, "agent"), with_skill);
+            assert_eq!(tools(&conn, "full"), with_skill);
+            assert_eq!(
+                tools(&conn, "listonly"),
+                ["workspace.list", "threads", "web_search", "web_fetch"]
+            );
+            assert_eq!(
+                tools(&conn, "unknown"),
+                [
+                    "workspace.read",
+                    "skill.read",
+                    "web_search",
+                    "web_fetch",
+                    "future.tool"
+                ]
+            );
+            for table in ["runner_capabilities", "space_capability_toggles"] {
+                let n: i64 = conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(n, 0);
+            }
+            // The owner turns it off; the next start doesn't undo that.
+            set(&conn, "agent", &full);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(tools(&db.lock(), "agent"), full);
     }
 
     #[test]

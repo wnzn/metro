@@ -1,11 +1,12 @@
 import { appInfo, cleanup, Clipboard, effect, openUrl, platform, signal } from "nsh";
+import { isWebApp, webOrigin } from "../platform";
 import type { ViewRef } from "nsh";
 import type { ServerUpdate } from "../api/serverUpdate";
 import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../store";
 import { desktopUpdates, JOURNAL_UNCERTAIN, METRO_LICENSES, METRO_RELEASES, METRO_SOURCE, needsManualRecovery, newerVersion, officialReleaseUrl, outcomeKey, stableVersion } from "../updates";
 import type { DesktopUpdates, UpdateOffer, UpdateState } from "../updates";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, Label, PageHeader,
-  PageLayout, ProgressLine, SettingRow, SettingsGroup, Toggle } from "../ui";
+  PageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 
 const buildName = { release: "Published release", preview: "Preview build", source: "Source build" } as const;
@@ -417,11 +418,11 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
   const ui = appInfo();
   const info = () => updates.state()?.current;
   const version = () => info()?.version ?? ui.version ?? "Unknown";
-  const build = () => [ui.build !== null ? `Build ${ui.build}` : null, info() ? installName[info()!.install] : "Launcher details unavailable"]
+  const build = () => [ui.build !== null ? `Build ${ui.build}` : null, info() ? installName[info()!.install] : isWebApp() ? null : "Launcher details unavailable"]
     .filter(Boolean).join(" · ");
   const currentRelease = () => info()?.channel === "release" ? `${METRO_RELEASES}/tag/v${info()!.version}` : METRO_RELEASES;
   return <PageLayout testID="about-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-    <PageHeader title="About & updates" scope={{ kind: "computer" }} />
+    <PageHeader title={isWebApp() ? "About" : "About & updates"} scope={isWebApp() ? undefined : { kind: "computer" }} />
     <SettingsGroup title="Metro">
       <SettingRow label="Version" description={version()} testID="about-version">
         <If when={info()}>{current => <Badge label={buildName[current().channel]} tone="neutral" />}</If>
@@ -431,15 +432,23 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
       <SettingRow label="Connected server" testID="about-server-version"
         description={connectedTo() ? `${serverHost(connectedTo())} · ${server() ? `server ${server()!.current}` : "version unknown"}` : "Not connected"} />
       <SettingRow label="Links" stacked>
-        <ActionBar>
+        <Row gap={2} wrap>
           <OfficialLink label="Release notes" url={currentRelease()} testID="about-releases" />
           <OfficialLink label="Source (GitHub)" url={METRO_SOURCE} testID="about-source" />
           <OfficialLink label="Third-party license sources" url={METRO_LICENSES} testID="about-licenses" />
-        </ActionBar>
-        <Label variant="caption" color="muted">Packaged copies include their license notices in the licenses folder.</Label>
+          <If when={isWebApp() && webOrigin()}>{origin =>
+            <OfficialLink label="Third-party notices" url={`${origin()}/licenses/NOTICES.txt`} testID="about-notices" />}</If>
+        </Row>
+        <Label variant="caption" color="muted">{isWebApp()
+          ? "This server publishes the web app's license notices."
+          : "Packaged copies include their license notices in the licenses folder."}</Label>
       </SettingRow>
     </SettingsGroup>
-    <UpdatePanel updates={updates} />
+    <If when={!isWebApp()} else={<SettingsGroup title="Updates">
+      <SettingRow label="Web app" description="Served by your Metro server, so it updates when the server does." testID="update-web" />
+    </SettingsGroup>}>
+      <UpdatePanel updates={updates} />
+    </If>
     <If when={server()}>{data => <ServerNotice data={data()} />}</If>
     <Privacy focusTitle={props.focusPrivacy} />
   </PageLayout>;

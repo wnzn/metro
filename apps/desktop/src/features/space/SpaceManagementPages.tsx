@@ -1,10 +1,11 @@
 import { signal } from "nsh";
+import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Disclosure, Field, Label, PageHeader, PageLayout, SettingRow, SettingsGroup } from "../../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
+import { desktopOnly } from "../../platform";
 import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools/localTools";
-import { PersonAvatar } from "../profile/PersonAvatar";
 import { profileName } from "../profile/profileState";
 import { TokenReveal } from "../TokenReveal";
 import { SpaceShellSection } from "../shellPolicy/ShellPolicySettings";
@@ -21,6 +22,7 @@ const pad = () => compactWidth() ? 4 : 6;
 
 export function MembersPage() {
   const newId = signal("");
+  const removing = signal<string | null>(null);
   const submit = async () => {
     if (await changeMember("add", newId())) newId.set("");
   };
@@ -39,40 +41,48 @@ export function MembersPage() {
       <SettingsGroup title="People in this Space" testID="members-card">
         <If when={roster()} else={<If when={!rosterError()}><SettingRow label="Loading members…" /></If>}>
           {(list) => (
-            <Column testID="members-list">
-              <Each of={list()} key={(m) => m.userId}>
-                {(m) => {
-                  const uid = () => m().userId;
-                  const display = () => profileName(uid()) ?? uid();
-                  const you = () => uid() === me();
-                  return (
-                    <ConnectionItem
-                      testID={`member:${uid()}`}
-                      name={display()}
-                      leading={<PersonAvatar userId={uid()} name={display()} size="sm" />}
-                      tags={[{ label: m().role === "owner" ? "Owner" : "Member", tone: m().role === "owner" ? "agent" : "neutral" }]}
-                      status={{ tone: "neutral", text: `@${uid()}${you() ? " · You" : ""}` }}
-                      trailing={
-                        <If when={isSettingsOwner() && m().role !== "owner" && !you()}>
-                          <ConfirmInline testID={`remove-member:${uid()}`} triggerLabel="Remove…" confirmLabel={`Remove ${display()}`}
-                            message={`${display()} loses access to this Space and runs they started here stop.`}
-                            scopeKey={`${spaceSettingsFor()}:${uid()}`} disabled={!!memberBusy()}
-                            onConfirm={() => void changeMember("remove", uid())} />
-                        </If>
-                      }
-                    />
-                  );
-                }}
-              </Each>
+            <Column testID="members-list" padY={2}>
+              <DataTable rowHeader="Person" accessibilityLabel="People in this Space"
+                columns={[{ key: "role", label: "Role" }, { key: "id", label: "User ID" }]}
+                rows={list().map((m) => {
+                  const uid = m.userId;
+                  const display = profileName(uid) ?? uid;
+                  const removable = isSettingsOwner() && m.role !== "owner" && uid !== me();
+                  // One pending removal at a time, for this Space only.
+                  const target = `${spaceSettingsFor()}:${uid}`;
+                  let menuNode: ViewRef | undefined;
+                  return {
+                    key: uid,
+                    testID: `member:${uid}`,
+                    label: uid === me() ? `${display} (you)` : display,
+                    values: { role: m.role === "owner" ? "Owner" : "Member", id: uid },
+                    actions: removable ? (
+                      <MoreMenu testID={`member-menu:${uid}`} accessibilityLabel={`More for ${display}`} disabled={!!memberBusy()}
+                        triggerRef={(node) => { menuNode = node; }}
+                        items={[{ id: `remove-member:${uid}`, label: "Remove…", destructive: true, onPress: () => removing.set(target) }]} />
+                    ) : undefined,
+                    panel: removable ? (
+                      <ConfirmInline testID={`remove-member:${uid}`} confirmLabel={`Remove ${display}`}
+                        message={`${display} loses access to this Space and runs they started here stop.`}
+                        open={removing() === target} onOpenChange={(open) => removing.set(open ? target : null)}
+                        returnFocus={() => menuNode} scopeKey={target} disabled={!!memberBusy()}
+                        onConfirm={() => { removing.set(null); void changeMember("remove", uid); }} />
+                    ) : undefined,
+                  };
+                })} />
             </Column>
           )}
         </If>
         <If when={isSettingsOwner()}>
           <SettingRow label="Add member by user ID" description="Ask the person to use Copy ID in their account menu." stacked>
-            <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
-              placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
-            <Action testID="add-member" label="Add member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
-              disabled={!!memberBusy()} variant="primary" onPress={() => void submit()} />
+            <Row gap={2} align="center">
+              <Column grow>
+                <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
+                  placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
+              </Column>
+              <Action testID="add-member" label="Add member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
+                disabled={!!memberBusy()} variant="secondary" onPress={() => void submit()} />
+            </Row>
           </SettingRow>
         </If>
       </SettingsGroup>
@@ -132,7 +142,7 @@ export function RunnerPage() {
           <SpaceShellSection />
           <ChooseRunner />
           <If when={isSettingsOwner()}>
-            <Disclosure title="Advanced: dedicated token and local tools" testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
+            <Disclosure title={desktopOnly.builtInRunner() ? "Advanced: dedicated token and local tools" : "Advanced: dedicated token"} testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
               <If when={runnerAdvanced()}>
                 <DedicatedAndLocalTools />
               </If>
@@ -290,8 +300,11 @@ function DedicatedAndLocalTools() {
           <SettingRow label="Waiting for runner status" />
         </If>
       </SettingsGroup>
-      <LocalToolsCard spaceId={spaceSettingsFor()} runner={runner()} disabled={!!runnerBusy()}
-        refreshRunner={reconcileLocalToolsRunner} />
+      {/* Local tools run in the desktop app on this computer. */}
+      <If when={desktopOnly.builtInRunner()}>
+        <LocalToolsCard spaceId={spaceSettingsFor()} runner={runner()} disabled={!!runnerBusy()}
+          refreshRunner={reconcileLocalToolsRunner} />
+      </If>
     </Column>
   );
 }

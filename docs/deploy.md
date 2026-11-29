@@ -57,7 +57,9 @@ mkdir -p "$C" && chmod 700 "$C"
 ```
 
 `METRO_ORG_ADMINS` lists admins by stable id: for local accounts, the
-username. Being an admin gives no access to anyone's Spaces. The env file
+username. Admin rights alone give no access to anyone's Spaces, but an
+admin who reissues a local account's token can sign in as that person
+([trust boundaries](#trust-boundaries)). The env file
 uses Docker's `--env-file` format, so its values aren't quoted.
 
 ### 2. Start it
@@ -87,11 +89,13 @@ same environment file, port, volume and hardening. The repository's own
 
 ### 3. Open the admin panel
 
-See also the [Page limits API](pages.md#live-limits-in-the-organization-admin-panel)
-and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
+See also the [Page limits API](pages.md#live-limits-in-the-organization-admin-panel),
+the [agent prompts](settings.md#agent-prompts-org-admins) (in the source,
+not released) and [transport and proxy rules](released-0.5.0.md#http-tailscale-and-proxies).
 
 The panel is served by the server itself at `/admin`, on the same origin as
-the API, and `/` redirects there. It's a static page that holds no data, and
+the API, and `/` redirects there (in the source, `/` can serve the
+[web app](#the-web-app-in-the-source-not-released) instead). It's a static page that holds no data, and
 does nothing until an admin signs in with their token. The token stays in
 that browser tab's memory and is forgotten on sign-out, reload or close.
 
@@ -111,6 +115,42 @@ The panel requires confirmation before sign-in over ordinary plain HTTP.
 Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
+
+### The web app (in the source, not released)
+
+The 0.6.5 server image doesn't have it: `/` redirects to `/admin`. In the
+source, the server image also contains the desktop app's web build and
+sets `METRO_WEB_DIR` to it, so a server started from such an image (with
+`docker run` or an `image:` service in Compose) serves the app at `/` with
+no extra setting. The admin panel stays at `/admin`, and `/v1` and
+`/healthz` are unchanged. A server without `METRO_WEB_DIR` keeps
+redirecting `/` to `/admin`.
+
+- **Same origin only.** The page talks only to the server that served
+  it, with no CORS, under a strict Content-Security-Policy that allows no
+  inline scripts. People sign in with the same access token they use in
+  the desktop app. It's kept in that browser tab until they sign out or
+  close it, or, with **Remember on this browser**, in that browser until
+  they sign out. A refused token is forgotten.
+- **Serve it over HTTPS**, through the same reverse proxy or SSH forward
+  as the API ([below](#reaching-the-server-from-other-machines)). The
+  browser picked the address, so the page doesn't ask the plain-HTTP
+  question; on plain HTTP to a host that isn't loopback or Tailscale it
+  says the connection is not secure.
+- **Desktop-only features.** Anything that needs the person's computer is
+  hidden or says it's available in the desktop app: device connections,
+  web search devices, the built-in runner, local tools, **Use locally**,
+  updates and saving files to Downloads. People who want those use the
+  desktop app against the same server.
+- **Third-party notices.** The web build's notices (the NSH runtime, the
+  Lucide and vscode-icons glyphs, the LobeHub provider marks and the Inter
+  font) are served at `/licenses/NOTICES.txt`, linked from Settings →
+  About, and are also in the image at `/usr/share/metro/licenses`.
+
+| | |
+| --- | --- |
+| ![The web app at 1440 points in the light theme: #lobby with the inspector open on Context](screenshots/web-app.png) | ![The web app at 390 points, three phone screens: #lobby with the strip, the navigation drawer, and the inspector as a sheet](screenshots/web-app-phone.png) |
+| In a desktop browser | On a phone (390 points) |
 
 ### 4. Create people's accounts
 
@@ -211,6 +251,10 @@ It runs:
 - the terminal client's pseudo-terminal test;
 - the desktop checks and tests (the test builds below package the app);
 - both container targets;
+- in the source, not released: the `linux/arm64` server and runner images,
+  built natively on GitHub's `ubuntu-24.04-arm` runner (`containers-arm64`),
+  with the web app, its notices and the release's image smoke checked, so a
+  release never builds them for the first time after tagging;
 - the packaging and workflow tests;
 - unsigned test builds for Linux and Windows and an ad hoc signed
   Apple-silicon Mac build
@@ -226,14 +270,15 @@ Each job then runs only if a changed path needs it:
 | --- | --- |
 | `rust` | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, `tests`, `examples`, `apps/desktop/assets` |
 | `desktop` | `apps/desktop`, except `apps/desktop/dev` and Markdown |
-| `containers` | `crates`, `Cargo.lock`, `rust-toolchain`, the Dockerfile and `.dockerignore`, the Compose files, `services`, `tests/e2e`, the container runner scripts |
+| `containers`, `containers-arm64` | `crates`, `Cargo.lock`, `rust-toolchain`, the Dockerfile and `.dockerignore`, the Compose files, `services`, `tests/e2e`, `apps/desktop` (except `dev` and Markdown), `packaging/package.py`, the image smoke scripts, the container runner scripts |
 | `packaging` | `packaging`, `.github`, the Compose files, `apps/desktop/assets` and `apps/desktop/src/ui` |
 | Test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, the Dockerfile and `.dockerignore`, `services`, `packaging`, `.github`, `apps/desktop` (except `dev` and Markdown) |
+| Windows in-app update tests, within the test builds | `crates`, `Cargo.lock`, `.cargo`, `rust-toolchain`, `packaging/windows-msi`, `packaging/windows_update_e2e.py`, `packaging/install-metro-windows.ps1`, `release.yml`, `windows-distribution.yml` |
 | All of them | `ci.yml`, `.gitattributes`, the version files (`Cargo.toml`, `apps/desktop/nsh.json`), and any path not listed here |
 
 A change made only of documentation runs none of them: Markdown and images
 under `docs/`, top-level Markdown such as `README.md`, and Markdown under
-`ops/` and `apps/desktop/`. Nor does a change only to `apps/desktop/dev`
+`ops/`, `apps/desktop/`, `packaging/` and `.github/`. Nor does a change only to `apps/desktop/dev`
 (screenshot scripts), `ops/` (the runner stack there has its own workflow,
 `check-runner-stack.yml`), `.gitignore` or `.env.example`.
 
@@ -242,7 +287,10 @@ under `docs/`, top-level Markdown such as `README.md`, and Markdown under
   diff, a symlink or submodule, a new branch, a forced push, a push whose
   previous commit is missing, or a classifier that didn't answer.
 - A release run always runs every job a release needs, whatever changed,
-  and the release goes ahead only if each of them ran and passed.
+  and the release goes ahead only if each of them ran and passed. In the
+  source after 0.6.5 (not released), the read-only release builds start at
+  the same time as those jobs; nothing is tagged, signed or published until
+  all of them and the builds have passed.
 - Pull requests into any other branch run everything.
 - A new push to a pull request cancels that pull request's older run.
   Pushes are never cancelled.
@@ -275,10 +323,20 @@ bots, other branches and any case CI can't decide.
 
 | Jobs | Allowed run | Any other run |
 | --- | --- | --- |
-| `rust`, `desktop`, `containers`, `packaging`; the Linux builds and checks in `release.yml` | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
+| `rust`, `containers`, and the Linux builds in `release.yml` (`runner-linux`, `desktop-linux`) | `metro-ci-linux-docker` (Debian 13 in a privileged Proxmox LXC, rootless Docker) | `ubuntu-24.04` |
 | The macOS build (`desktop-macos`) | `metro-ci-macos-arm64` | `macos-15` |
+| `desktop`, `packaging`, and `meta`, `ui` and `assets` in `release.yml` | `ubuntu-24.04` | `ubuntu-24.04` |
+| `containers-arm64` | `ubuntu-24.04-arm` | `ubuntu-24.04-arm` |
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
+
+That table is the source after 0.6.5 (not released). In Metro 0.6.5,
+`desktop`, `packaging`, `meta`, `ui` and `assets` also ran on
+`metro-ci-linux-docker`. That runner takes one job at a time, so they
+waited behind each other. Also in the source: the native Windows tests
+(`windows-tests`) run beside the Windows build instead of inside it, and
+the Windows in-app update tests run only when their inputs change (the
+table above).
 
 - Every job on a self-hosted runner checks the repository, the event, the
   branch and the pull request's source repository again before it checks
@@ -317,9 +375,10 @@ bots, other branches and any case CI can't decide.
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
   container images are still built on GitHub's machines.
-- The manual `self-hosted-ci.yml` workflow also uses
-  `metro-ci-linux-docker`. No workflow uses the older `metro-ci-linux-x64`
-  runner from `ops/github-runner` any more.
+- No workflow uses the older `metro-ci-linux-x64` runner from
+  `ops/github-runner` any more. The manual `self-hosted-ci.yml` workflow,
+  which repeated the `desktop` job, is removed in the source after 0.6.5
+  (not released).
 
 ### Releases from `main` on a version bump
 
@@ -379,7 +438,8 @@ it while the second still waits, the second's `publish` is cancelled.
 Re-run that run; it still releases. The order, in `release.yml` and then
 `release-publish.yml`:
 
-1. Build and test every platform.
+1. Build and test every platform. In the source after 0.6.5 (not released)
+   this runs at the same time as the CI jobs, and step 2 waits for both.
 2. Recheck the version bump and eligibility.
 3. The Windows gate. With Windows signed: Authenticode signing and
    verification (`windows-sign.yml`). With Windows unsigned (now): no
@@ -484,6 +544,8 @@ in the same or a later pull request, because only a version bump releases.
   organization runners, and, with local accounts, create accounts and
   reissue or revoke their tokens. They don't gain access to any Space by
   being admins, and a new account is never added to a Space for them.
+  Reissuing an account's token lets the admin sign in and act as that
+  person, with that person's Spaces, Chats, DMs, Pages and connections.
 - **Members:** everyone in a Space can read all of its rooms and threads, and
   address its agent. The agent can use the runner's tools and spawn threads
   that use them too, so every member can effectively read any file in the

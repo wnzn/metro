@@ -17,7 +17,7 @@
 //! - `PATCH /v1/chat/threads/{tid} {title}`: rename.
 //! - `DELETE /v1/chat/threads/{tid}`: permanent. One transaction removes the
 //!   thread and everything in it: events, reactions, attachment links,
-//!   search vectors, summaries and pending decisions, so nothing of it
+//!   search vectors, usage, summaries and pending decisions, so nothing of it
 //!   reaches a model again. Its running turns are stopped.
 
 use std::collections::HashMap;
@@ -356,6 +356,11 @@ pub fn delete(db: &Db, who: &Human, id: &str) -> anyhow::Result<Option<Deleted>>
     )?;
     tx.execute(
         "DELETE FROM personal_events WHERE user_id = ?1 AND thread_id = ?2",
+        params![who.id, id],
+    )?;
+    tx.execute(
+        "DELETE FROM run_usage
+         WHERE user_id = ?1 AND scope = 'chat_thread' AND space_id IS NULL AND scope_id = ?2",
         params![who.id, id],
     )?;
     tx.execute(

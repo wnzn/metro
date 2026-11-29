@@ -255,6 +255,7 @@ test("deleting a registration reconciles its confirmed Space without guessing em
   await app.press("id:space:solo");
   await app.waitFor("id:runner-state >> text:Runner attached");
   await openRunnerSettings(app);
+  await app.press(`id:runner-menu:${r.id}`);
   await app.press(`id:delete-runner:${r.id}`);
   await app.waitFor("text:/Spaces you belong to that use it: Solo/");
   const held = { sid: "solo", delay: 600, parked: false };
@@ -280,6 +281,7 @@ test("Delete cannot submit while impact is held or failed and can retry with pro
   t.gate.runnerRead = held;
   t.gate.runnerReadError = "solo";
   const confirm = `id:delete-runner:${r.id}:confirm`;
+  await app.press(`id:runner-menu:${r.id}`);
   await app.press(`id:delete-runner:${r.id}`);
   await app.waitUntil(() => held.parked);
   expect(app.enabled(confirm)).toBe(false);
@@ -319,6 +321,7 @@ test("a held Delete impact 401 signs out after dismissal without waiting for its
   await openRunnerSettings(app);
   const held = { sid: "solo", delay: 3_000, parked: false, errorStatus: 401 };
   t.gate.runnerRead = held;
+  await app.press(`id:runner-menu:${r.id}`);
   await app.press(`id:delete-runner:${r.id}`);
   await app.waitUntil(() => held.parked && sibling);
   await app.press("id:settings-close");
@@ -344,6 +347,7 @@ test("a held assignment write immediately disables Delete and exposes a fresh im
   await app.waitFor("id:installed-runner-space:kept");
   const confirm = `id:delete-runner:${other.id}:confirm`;
   const retry = `id:delete-runner:${other.id}:retry-impact`;
+  await app.press(`id:runner-menu:${other.id}`);
   await app.press(`id:delete-runner:${other.id}`);
   await app.waitUntil(() => app.enabled(confirm));
   expect(app.shows(retry)).toBe(false);
@@ -382,12 +386,14 @@ test("a held Delete impact cannot authorize a different registration or a reopen
   await openRunnerSettings(app);
   const aHeld = { sid: "solo", delay: 500, parked: false };
   t.gate.runnerRead = aHeld;
+  await app.press(`id:runner-menu:${a.id}`);
   await app.press(`id:delete-runner:${a.id}`);
   await app.waitUntil(() => aHeld.parked);
   await app.press("id:settings-close");
   await openRunnerSettings(app);
   const bHeld = { sid: "solo", delay: 1000, parked: false };
   t.gate.runnerRead = bHeld;
+  await app.press(`id:runner-menu:${b.id}`);
   await app.press(`id:delete-runner:${b.id}`);
   await app.waitUntil(() => bHeld.parked);
   const confirm = `id:delete-runner:${b.id}:confirm`;

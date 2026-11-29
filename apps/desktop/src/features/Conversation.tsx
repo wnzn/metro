@@ -83,6 +83,7 @@ import {
   ComposerBar,
   ComposerBox,
   ComposerField,
+  ComposerFootnote,
   ComposerHint,
   DaySeparator,
   DeleteConfirmation,
@@ -967,6 +968,8 @@ export function Composer(props: {
   askChooser?: JSX.Element;
   /** Beside Chat Send while a reply is running (Stop, and what Send does meanwhile). Send stays. */
   stopReply?: JSX.Element;
+  /** One quiet line under the box: who can read this conversation. */
+  footnote?: string;
 }) {
   const hasFiles = () => stagedFor(composerScope()).length > 0;
   const ready = () => !props.disabled && status().phase !== "signedOut" && !sending() && !compacting();
@@ -1127,6 +1130,7 @@ export function Composer(props: {
           }
         />
       </ComposerBox>
+      <If when={props.footnote}>{note => <ComposerFootnote text={note()} />}</If>
     </Column>
   );
 }

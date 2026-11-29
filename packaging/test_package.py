@@ -24,6 +24,9 @@ MODULE_ICONS = {
     "chatControls.tsx": ["send.svg"],
     "library.tsx": ["play.svg"],
     "messageDelete.tsx": ["trash.svg"],
+    "inspector.tsx": ["inspector/refresh.svg"],
+    "brandColor.ts": ["brand-example-color.svg"],
+    "fileTypes.ts": ["filetype/pdf.svg"],
 }
 
 
@@ -34,6 +37,7 @@ def renderer_source(source):
         (icons.parent / module).write_text(
             "".join(f'import {Path(n).stem} from "./icons/{n}";\n' for n in names))
         for name in names:
+            (icons / name).parent.mkdir(parents=True, exist_ok=True)
             (icons / name).write_text(f"<svg id='{name}'/>")
     package.copy(package.RENDERER_SOURCE / package.INTER_FONT, source / package.INTER_FONT)
     return icons
@@ -78,7 +82,8 @@ class PackageTests(unittest.TestCase):
 
     def test_windows_zip_modes_are_independent_of_host_stat(self):
         executables = ("Metro.exe", "metro-server.exe", "metro-tui.exe", "ui/Metro.exe")
-        data = ("RELEASE.json", "START.txt", "licenses/BRAND-MARKS.txt", "licenses/INTER-OFL.txt",
+        data = ("RELEASE.json", "START.txt", "licenses/BRAND-MARKS.txt", "licenses/LUCIDE.txt",
+                "licenses/VSCODE-ICONS.txt", "licenses/INTER-OFL.txt",
                 "ui/nsh/icon.ico", "ui/nsh/assets/src/ui/fonts/InterVariable.ttf")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -178,8 +183,8 @@ class PackageTests(unittest.TestCase):
             asset = packaged_icons / "check.svg"
             with self.assertRaisesRegex(ValueError, "missing renderer assets"):
                 package.nsh_resources(ui, source, "0.2.0")
-            for icon in icons.iterdir():
-                package.copy(icon, packaged_icons / icon.name)
+            for icon in icons.rglob("*.svg"):
+                package.copy(icon, packaged_icons / icon.relative_to(icons))
             bundle_font(source, resources / "assets")
             self.assertIn(Path("assets/src/ui/icons/check.svg"), package.nsh_resources(ui, source, "0.2.0"))
             # The final packager supplies its own exact renderer sidecar, not an
@@ -215,7 +220,7 @@ class PackageTests(unittest.TestCase):
             icons = renderer_source(source)
             bundled = actual / "src/ui/icons"
             bundled.mkdir(parents=True)
-            for name in ("check.svg", "send.svg"):
+            for name in ("check.svg", "send.svg", "inspector/refresh.svg", "brand-example-color.svg", "filetype/pdf.svg"):
                 package.copy(icons / name, bundled / name)
             bundle_font(source, actual)
             # library.tsx's own import is required, though chrome.tsx doesn't import it.
@@ -225,7 +230,12 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"missing renderer assets: src/ui/icons/trash\.svg"):
                 package.nsh_assets(actual, source)
             package.copy(icons / "trash.svg", bundled / "trash.svg")
-            expected = {Path("src/ui/icons") / n for n in ("check.svg", "send.svg", "play.svg", "trash.svg")}
+            nested = "inspector/refresh.svg"
+            (bundled / nested).unlink()
+            with self.assertRaisesRegex(ValueError, r"missing renderer assets: src/ui/icons/inspector/refresh\.svg"):
+                package.nsh_assets(actual, source)
+            package.copy(icons / nested, bundled / nested)
+            expected = {Path("src/ui/icons") / n for names in MODULE_ICONS.values() for n in names}
             expected.add(package.INTER_FONT)
             self.assertEqual(set(package.nsh_assets(actual, source)), expected)
 
@@ -259,8 +269,8 @@ class PackageTests(unittest.TestCase):
             scratch = Path(directory)
             source, actual = scratch / "source", scratch / "assets"
             icons = renderer_source(source)
-            for icon in icons.iterdir():
-                package.copy(icon, actual / "src/ui/icons" / icon.name)
+            for icon in icons.rglob("*.svg"):
+                package.copy(icon, actual / "src/ui/icons" / icon.relative_to(icons))
             bundled = actual / package.INTER_FONT
             with self.assertRaisesRegex(ValueError, r"missing renderer assets: src/ui/fonts/InterVariable\.ttf"):
                 package.nsh_assets(actual, source)
@@ -327,7 +337,47 @@ class PackageTests(unittest.TestCase):
             for call in codesign.call_args_list:
                 self.assertFalse("--sign" in call.args and "MetroUI.app" in call.args[-1])
             stock_renderer.assert_called_once_with(contents / "MacOS/Metro", stock, contents, target)
+            self.assertEqual(sorted(p.name for p in (stage / "licenses").iterdir()), sorted(package.UI_NOTICES))
             self.assertEqual(package.sha256(stage / "licenses/INTER-OFL.txt"), package.INTER_OFL_SHA)
+            self.assertEqual((stage / "licenses/LUCIDE.txt").read_bytes(),
+                             (package.RENDERER_SOURCE / package.LUCIDE_NOTICE).read_bytes())
+            self.assertEqual((stage / "licenses/VSCODE-ICONS.txt").read_bytes(),
+                             (package.RENDERER_SOURCE / package.VSCODE_ICONS_NOTICE).read_bytes())
+
+    def test_web_notices_match_the_desktop_list_and_cover_the_web_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nsh = root / "nsh"
+            nsh.mkdir()
+            package.write(nsh / "LICENSE-APACHE", "Apache")
+            site = root / "Metro"
+            icons = site / "assets/src/ui/icons"
+            (icons / "inspector").mkdir(parents=True)
+            package.write(site / "index.html", "<html>")
+            package.write(icons / "chat.0123456789.svg", "<svg/>")
+            package.write(icons / "inspector/refresh.89abcdef01.svg", "<svg/>")
+            package.write(icons / "brand-openai.aaaaaaaaaa.svg", "<svg/>")
+            brand = package.RENDERER_SOURCE / "src/ui/icons/LICENSE-brand-marks.txt"
+            with (patch.object(package, "NSH_LICENSE_SHA", package.sha256(nsh / "LICENSE-APACHE")),
+                  patch.object(package, "brand_notice", return_value=brand) as brand_check):
+                package.web_notices(site, nsh)
+                licenses = site / "licenses"
+                self.assertEqual(sorted(p.name for p in licenses.iterdir()),
+                                 sorted((*package.UI_NOTICES, package.WEB_NOTICES)))
+                combined = (licenses / package.WEB_NOTICES).read_text(encoding="utf-8")
+                for name in package.UI_NOTICES:
+                    self.assertIn(name, combined)
+                    self.assertIn((licenses / name).read_text(encoding="utf-8").strip(), combined)
+                self.assertIn("ISC", combined)
+                self.assertIn("Copyright (c) 2023 LobeHub", combined)
+                self.assertIn("SIL OPEN FONT LICENSE", combined.upper())
+                # The marks are checked by their source names, not NSH's digest names.
+                self.assertIn(Path("assets/src/ui/icons/brand-openai.svg"), brand_check.call_args.args[1])
+                # A shipped glyph neither notice lists stops the build.
+                shutil.rmtree(licenses)
+                package.write(icons / "unlisted-glyph.0123456789.svg", "<svg/>")
+                with self.assertRaisesRegex(ValueError, "unlisted-glyph.svg"):
+                    package.web_notices(site, nsh)
 
     def test_brand_notice_must_cover_every_shipped_mark(self):
         with tempfile.TemporaryDirectory() as directory:

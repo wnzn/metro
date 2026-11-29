@@ -8,11 +8,11 @@ import type { JSX } from "nsh";
 import { Input, Progress } from "nsh/base";
 import { compactWidth, IconButton } from "./chrome";
 import { Disclosure } from "./primitives";
-import { cx, textClass } from "./tokens";
+import { controlEdgeClass, controlHeightClass, cx, textClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
-const focusRing = "focus-visible:ring-2 focus-visible:ring-ring";
+const focusRing = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 /**
  * A whole-number percentage, 0 to 100, typed beside a "%" sign. `value` and
@@ -34,8 +34,10 @@ export function PercentField(
       <View class="flex-row items-center gap-(--space-2)">
         <Input
           class={cx(
-            "w-[88px] rounded-(--radius-sm) border bg-background px-(--space-3) py-(--space-2) text-(length:--text-md) text-foreground placeholder:text-muted-foreground focus:ring-1 disabled:opacity-60",
-            props.error ? "border-destructive focus:border-destructive focus:ring-destructive" : "border-input focus:border-ring focus:ring-ring",
+            "w-[88px] rounded-(--radius-md) border bg-background px-(--space-3) py-[5px] text-foreground placeholder:text-muted-foreground focus:ring-1 disabled:opacity-60",
+            textClass.sm,
+            controlHeightClass.default,
+            props.error ? "border-destructive focus:border-destructive focus:ring-destructive" : cx(controlEdgeClass, "focus:border-ring focus:ring-ring"),
             focusRing,
           )}
           value={props.value}
@@ -49,13 +51,13 @@ export function PercentField(
           accessibilityDescription={props.error ?? undefined}
           testID={props.testID}
         />
-        <Text class="text-(length:--text-md) text-muted-foreground" accessibilityElementsHidden>
+        <Text class={cx(textClass.sm, "text-muted-foreground")} accessibilityElementsHidden>
           %
         </Text>
       </View>
       <If when={props.error}>
         {(e) => (
-          <Text class="text-(length:--text-xs) text-destructive" testID={props.testID ? `${props.testID}-error` : undefined}>
+          <Text class={cx(textClass.sm, "text-destructive")} testID={props.testID ? `${props.testID}-error` : undefined}>
             {e()}
           </Text>
         )}
@@ -76,8 +78,8 @@ export function FactList(props: Testable & { facts: readonly Fact[] }) {
       <Each of={props.facts.map((fact, i) => ({ ...fact, i }))} key={(f) => String(f.i)}>
         {(f) => (
           <View class={cx("gap-x-(--space-3)", compactWidth() ? "flex-col" : "flex-row items-start")}>
-            <Text class="w-[96px] shrink-0 text-(length:--text-xs) font-medium text-muted-foreground">{f().label}</Text>
-            <Text class="flex-1 min-w-0 text-(length:--text-xs) text-card-foreground">{f().value}</Text>
+            <Text class={cx("w-[96px] shrink-0 font-medium text-muted-foreground", textClass.sm)}>{f().label}</Text>
+            <Text class={cx("flex-1 min-w-0 text-card-foreground", textClass.sm)}>{f().value}</Text>
           </View>
         )}
       </Each>

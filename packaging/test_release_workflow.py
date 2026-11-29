@@ -33,9 +33,11 @@ MAIN_IF = """github.event_name == 'push' && github.repository == 'wnzn/metro' &&
 && github.workflow_ref == 'wnzn/metro/.github/workflows/ci.yml@refs/heads/main'"""
 
 
-GATES = ("rust", "desktop", "containers", "workflows", "packaging")
-RELEASE_IF = "needs.release-policy.outputs.release == 'true' && " + " && ".join(
-    f"needs.{gate}.result == 'success'" for gate in GATES)
+GATES = ("rust", "desktop", "containers", "containers-arm64", "workflows", "packaging")
+# The read-only release builds start beside the gates; publication needs them all.
+RELEASE_IF = "needs.release-policy.outputs.release == 'true' && needs.workflows.result == 'success'"
+PUBLISH_GATES = "needs.release-policy.outputs.release == 'true' && " + " && ".join(
+    f"needs.{job}.result == 'success'" for job in ("release",) + GATES)
 E2E_RELEASE_MARKERS = ("e2e-test-release", "metro-release/e2e", "--all-features",
                        "METRO_TEST_RELEASE_", "METRO_TEST_CRASH_VERSION",
                        "metro-update-e2e-target")
@@ -109,8 +111,9 @@ class E2eTestHooksNeverShipTests(unittest.TestCase):
         paths = sorted(WF.glob("*.yml")) + [ROOT / "Dockerfile", ROOT / "packaging/Dockerfile.build"]
         paths += sorted((ROOT / "packaging").glob("*.py")) + sorted((ROOT / "packaging").glob("*.sh"))
         for path in paths:
-            # ci.yml has one step-level exception, checked on the parsed workflow below.
-            if path in (WF / "ci.yml", Path(__file__).resolve()) or not path.is_file():
+            # ci.yml and release.yml each have one step-level exception, checked on the
+            # parsed workflows below.
+            if path in (WF / "ci.yml", WF / "release.yml", Path(__file__).resolve()) or not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8")
             markers = E2E_RELEASE_WORKFLOW_MARKERS if path.parent == WF else E2E_RELEASE_MARKERS
@@ -192,7 +195,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         smoke = self.ci["jobs"]["package-smoke"]
         self.assertEqual(smoke["uses"], "./.github/workflows/release.yml")
         self.assertEqual(smoke["with"], {"release": False,
-                                         "self_hosted": "${{ needs.workflows.outputs.self_hosted == 'true' }}"})
+                                         "self_hosted": "${{ needs.workflows.outputs.self_hosted == 'true' }}",
+                                         "update_tests": "${{ needs.workflows.outputs.windows_updates != 'false' }}"})
         self.assertEqual(smoke["permissions"], {"contents": "read"})
         self.assertNotIn("secrets", smoke)
         for name, job in self.release["jobs"].items():
@@ -209,38 +213,72 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn("secrets: inherit", (WF / name).read_text())
         release, publish = self.ci["jobs"]["release"], self.ci["jobs"]["publish"]
         self.assertEqual(" ".join(self.ci["jobs"]["release-policy"]["if"].split()), " ".join(MAIN_IF.split()))
-        self.assertEqual(" ".join(publish["if"].split()),
-                         "needs.release-policy.outputs.release == 'true' && " + " ".join(MAIN_IF.split()))
+        self.assertEqual(" ".join(publish["if"].split()), PUBLISH_GATES + " && " + " ".join(MAIN_IF.split()))
         self.assertEqual(" ".join(release["if"].split()), RELEASE_IF)
         self.assertEqual(release["with"], {"release": True, "version": "${{ needs.release-policy.outputs.version }}",
                                            "self_hosted": "${{ needs.workflows.outputs.self_hosted == 'true' }}"})
         self.assertEqual(release["permissions"], {"contents": "read"})
-        self.assertEqual(set(release["needs"]), {"rust", "desktop", "containers", "workflows", "packaging",
-                                                 "release-policy"})
-        self.assertEqual(publish["needs"], ["release-policy", "release"])
+        self.assertEqual(release["needs"], ["workflows", "release-policy"])
+        self.assertEqual(publish["needs"], ["release-policy", "release", *GATES])
         self.assertEqual(publish["uses"], "./.github/workflows/release-publish.yml")
         self.assertEqual(publish["permissions"], {"contents": "write", "packages": "write", "id-token": "write"})
         self.assertEqual(publish["with"], {"version": "${{ needs.release-policy.outputs.version }}"})
         self.assertEqual(publish["concurrency"], {"group": "metro-official-release", "cancel-in-progress": False})
 
     def test_a_release_needs_every_gate_to_have_run_and_passed(self):
-        """A gate skipped by its CI segment, failed or cancelled stops the release; it never waives it."""
-        release = self.ci["jobs"]["release"]
-        self.assertEqual(set(release["needs"]), set(GATES) | {"release-policy"})
-        base = {"needs.release-policy.outputs.release": "true"} | {f"needs.{gate}.result": "success" for gate in GATES}
-        self.assertTrue(matches_conjunction(release["if"], base))
-        self.assertFalse(matches_conjunction(release["if"], base | {"needs.release-policy.outputs.release": "false"}))
-        for gate in GATES:
+        """A gate skipped by its CI segment, failed or cancelled stops the release; it never waives it.
+
+        The read-only builds (`release`) start beside the gates; the gates guard `publish`,
+        the first job that tags, signs or publishes anything."""
+        publish = self.ci["jobs"]["publish"]
+        self.assertEqual(set(publish["needs"]), set(GATES) | {"release-policy", "release"})
+        main = {"github.event_name": "push", "github.repository": "wnzn/metro", "github.repository_id": "1467654868",
+                "github.ref": "refs/heads/main", "github.ref_protected": True, "github.event.deleted": False,
+                "github.event.forced": False, "github.event.after": "a" * 40, "github.sha": "a" * 40,
+                "github.workflow_ref": "wnzn/metro/.github/workflows/ci.yml@refs/heads/main"}
+        base = main | {"needs.release-policy.outputs.release": "true"} | {
+            f"needs.{job}.result": "success" for job in ("release",) + GATES}
+        self.assertTrue(matches_conjunction(publish["if"], base))
+        self.assertFalse(matches_conjunction(publish["if"], base | {"needs.release-policy.outputs.release": "false"}))
+        for job in ("release",) + GATES:
             for result in ("skipped", "failure", "cancelled"):
-                with self.subTest(gate=gate, result=result):
-                    self.assertFalse(matches_conjunction(release["if"], base | {f"needs.{gate}.result": result}))
+                with self.subTest(job=job, result=result):
+                    self.assertFalse(matches_conjunction(publish["if"], base | {f"needs.{job}.result": result}))
+        # Nothing in the release build tree can publish: contents: read, no secrets, no OIDC.
+        release = self.ci["jobs"]["release"]
+        self.assertEqual(release["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", release)
+        self.assertTrue(matches_conjunction(release["if"], {"needs.release-policy.outputs.release": "true",
+                                                            "needs.workflows.result": "success"}))
+        for update in ({"needs.release-policy.outputs.release": "false"}, {"needs.workflows.result": "failure"}):
+            self.assertFalse(matches_conjunction(release["if"], {"needs.release-policy.outputs.release": "true",
+                                                                 "needs.workflows.result": "success"} | update))
         # And on a release run every gated job runs whatever its segment says.
-        for gate in ("rust", "desktop", "containers", "packaging"):
+        for gate, segment in (("rust", "rust"), ("desktop", "desktop"), ("containers", "containers"),
+                              ("containers-arm64", "containers"), ("packaging", "packaging")):
             job = self.ci["jobs"][gate]
             self.assertIn("release-policy", job["needs"], gate)
-            self.assertIn(f"(needs.workflows.outputs.{gate} != 'false' || needs.release-policy.outputs.release == 'true')",
+            self.assertIn(f"(needs.workflows.outputs.{segment} != 'false' || needs.release-policy.outputs.release == 'true')",
                           " ".join(job["if"].split()), gate)
         self.assertNotIn("if", self.ci["jobs"]["workflows"])
+
+    def test_arm64_images_are_built_and_smoked_before_any_release_tags(self):
+        """release-publish.yml builds arm64 only after `tag`; this gate proves the same
+        Dockerfile on GitHub's hosted arm64 runner first, with no secrets."""
+        job = self.ci["jobs"]["containers-arm64"]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04-arm")
+        self.assertNotIn("secrets", job)
+        self.assertNotIn("permissions", job)  # the workflow's contents: read
+        text = json.dumps(job)
+        self.assertNotIn("secrets.", text)
+        runs = [step.get("run", "") for step in job["steps"]]
+        self.assertIn("docker build --target server -t metro-server:ci-arm64 .", runs)
+        self.assertIn("docker build --target runner -t metro-runner:ci-arm64 .", runs)
+        self.assertTrue(any('test "$(uname -m)" = aarch64' in run for run in runs))
+        self.assertTrue(any("web/index.html" in run and "licenses/NOTICES.txt" in run for run in runs))
+        smoke, = [run for run in runs if "image_smoke.py" in run]
+        self.assertIn("--platform linux/arm64", smoke)
+        self.assertIn("containers-arm64", self.ci["jobs"]["publish"]["needs"])
 
     def test_main_is_the_only_release_branch(self):
         for path in sorted(WF.glob("*.yml")):
@@ -293,7 +331,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     "github.event.deleted": False, "github.event.forced": False,
                     "github.event.after": "a" * 40, "github.sha": "a" * 40,
                     "github.workflow_ref": "wnzn/metro/.github/workflows/ci.yml@refs/heads/main",
-                    "needs.release-policy.outputs.release": "true"}
+                    "needs.release-policy.outputs.release": "true"} | {
+            f"needs.{job}.result": "success" for job in ("release",) + GATES}
         cases = (
             ("main", {}, True),
             ("no version bump or already public", {"needs.release-policy.outputs.release": "false"}, True),
@@ -483,7 +522,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         jobs = self.release["jobs"]
         self.assertEqual({name: jobs[name].get("timeout-minutes")
                           for name in ("desktop-linux", "desktop-windows", "desktop-macos", "runner-linux")},
-                         {"desktop-linux": 30, "desktop-windows": 40, "desktop-macos": 90, "runner-linux": 20})
+                         {"desktop-linux": 30, "desktop-windows": 30, "desktop-macos": 90, "runner-linux": 20})
+        self.assertEqual(jobs["windows-tests"]["timeout-minutes"], 40)
 
     def test_only_final_outputs_are_named_dist(self):
         names = {(job, u) for job, j in self.release["jobs"].items() for u in uploads(j) if u.startswith("dist-")}
@@ -494,13 +534,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
         win = self.release["jobs"]["windows-distribution"]
         self.assertEqual(win["uses"], "./.github/workflows/windows-distribution.yml")
         self.assertEqual(win["with"], {"release": "${{ inputs.release }}",
-                                       "version": "${{ needs.meta.outputs.version }}"})
-        self.assertEqual(set(win["needs"]), {"meta", "desktop-windows"})
+                                       "version": "${{ needs.meta.outputs.version }}",
+                                       "update_tests": "${{ needs.windows-update-builds.result == 'success' }}"})
+        self.assertEqual(win["needs"], ["meta", "desktop-windows", "windows-update-builds"])
+        # Runs on releases too (the update builds are skipped there), never after a failed build.
+        self.assertEqual(win["if"], "${{ !cancelled() && needs.meta.result == 'success' "
+                                    "&& needs.desktop-windows.result == 'success' }}")
 
     def test_preview_aggregate_runs_only_in_read_only_mode(self):
         assets = self.release["jobs"]["assets"]
-        self.assertEqual(set(assets["needs"]), {"meta", "runner-linux", "windows-distribution", "desktop-linux",
-                                                "desktop-macos"})
+        self.assertEqual(set(assets["needs"]), {"meta", "runner-linux", "windows-tests", "windows-distribution",
+                                                "desktop-linux", "desktop-macos"})
         self.assertEqual(assets["if"], "${{ !inputs.release }}")
         self.assertIn("--mode smoke", steps_text(assets))
         self.assertEqual(uploads(assets), ["preview-assets"])
@@ -642,7 +686,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("Metro conversations", text, name)
 
     def test_rust_caches_are_written_by_main_only_and_never_reach_official_builds(self):
+        """Official release runs never restore a cache, the Windows tests included (a
+        release builds clean). The two jobs that only test upload no dist or seed
+        artifact and stamp nothing, and the update builds never run on a release."""
         pin = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        test_only = {"windows-tests", "windows-update-builds"}
         main_only = "${{ github.ref == 'refs/heads/main' }}"
         found = {}
         for file, wf in (("ci.yml", self.ci), ("release.yml", self.release), ("release-publish.yml", self.publish)):
@@ -657,20 +705,29 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     before = " ".join(str(s.get("run", "")) for s in job["steps"][:index])
                     self.assertIn("rustup toolchain install", before, name)
                     self.assertNotRegex(before, r"cargo (build|test|clippy)", name)
-                    if file != "ci.yml":
+                    if file != "ci.yml" and name != "windows-update-builds":  # that whole job is skipped on releases
                         self.assertEqual(step["if"], "${{ !inputs.release }}", name)
-        self.assertEqual(found, {"ci.yml": {"rust", "windows-update-builds"},
-                                 "release.yml": {"desktop-linux", "desktop-windows", "desktop-macos"}})
-        e2e, = [s for s in self.ci["jobs"]["windows-update-builds"]["steps"] if "rust-cache" in str(s.get("uses", ""))]
+        self.assertEqual(found, {"ci.yml": {"rust"},
+                                 "release.yml": {"desktop-linux", "desktop-windows", "desktop-macos"} | test_only})
+        jobs = self.release["jobs"]
+        for name in test_only:
+            with self.subTest(job=name):
+                self.assertFalse([u for u in uploads(jobs[name]) if u.startswith(("dist-", "seed-", "unsigned-"))])
+                self.assertNotIn("METRO_RELEASE_CHANNEL", str(jobs[name]))
+                self.assertNotIn("needs", jobs[name])  # they start at once
+        self.assertEqual(uploads(jobs["windows-tests"]), [])
+        self.assertEqual(jobs["windows-update-builds"]["if"], "${{ !inputs.release && inputs.update_tests }}")
+        e2e, = [s for s in jobs["windows-update-builds"]["steps"] if "rust-cache" in str(s.get("uses", ""))]
         self.assertEqual(e2e["with"], {"key": "windows-update-e2e", "workspaces": ". -> target-e2e",
                                        "save-if": main_only})
-        keys = {name: self.release["jobs"][name]["steps"] for name in found["release.yml"]}
-        self.assertEqual({name: next(s["with"]["key"] for s in steps if "rust-cache" in str(s.get("uses", "")))
-                          for name, steps in keys.items()},
+        self.assertEqual({name: next(s["with"]["key"] for s in jobs[name]["steps"] if "rust-cache" in str(s.get("uses", "")))
+                          for name in found["release.yml"] - {"windows-update-builds"}},
                          {"desktop-linux": "x86_64-unknown-linux-gnu", "desktop-windows": "x86_64-pc-windows-msvc",
-                          "desktop-macos": "aarch64-apple-darwin"})
-        # release.yml never runs an official build with a cache: every use is in a guarded step.
-        self.assertEqual((WF / "release.yml").read_text().count("rust-cache@"), 3)
+                          "desktop-macos": "aarch64-apple-darwin", "windows-tests": "x86_64-pc-windows-msvc-tests"})
+        # Every other use in release.yml is in a guarded step of an official build job.
+        self.assertEqual((WF / "release.yml").read_text().count("rust-cache@"), 5)
+        self.assertEqual((WF / "release.yml").read_text().count("if: ${{ !inputs.release }}\n        with:\n"
+                                                                "          key: "), 4)
 
     def test_ci_compiles_each_profile_once(self):
         rust = [s.get("run", "") for s in self.ci["jobs"]["rust"]["steps"]]
@@ -682,9 +739,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("cargo test", linux)
         self.assertIn("cargo fetch --locked --target x86_64-unknown-linux-gnu", linux)
         self.assertIn("sys.version_info >= (3, 11)", linux)
-        for name in ("desktop-windows", "desktop-macos"):
+        for name in ("windows-tests", "desktop-macos"):
             self.assertRegex(steps_text(self.release["jobs"][name]),
                              r"cargo test --locked --release --target \S+ -p metro-desktop", name)
+        # The Windows package build compiles only what it ships; its tests are windows-tests.
+        self.assertNotIn("cargo test", steps_text(self.release["jobs"]["desktop-windows"]))
+        tests = steps_text(self.release["jobs"]["windows-tests"])
+        self.assertNotIn("cargo build", tests)
+        for needle in ("-p metro-connector --lib -- desktop::store::handoff_tests desktop::update::msi "
+                       "desktop::update::install::state_share_tests", "-p metro-release --lib -- win_rename",
+                       "--test desktop_sign_in --test openai_oauth", "--lib openai_oauth::store::tests",
+                       "--test desktop_local_runner --test desktop_tools --test desktop_runner"):
+            self.assertIn(needle, tests)
 
     def test_ci_runs_the_terminal_client_in_a_real_pty(self):
         rust = self.ci["jobs"]["rust"]
@@ -733,9 +799,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         })
         self.assertNotIn("continue-on-error", rust)
         self.assertEqual(uploads(rust), [])
-        # The native Windows update tests' builds: one step of their own job,
-        # own target dir, uploaded only as a non-dist artifact.
-        win = ci["jobs"]["windows-update-builds"]
+        for needle in E2E_RELEASE_WORKFLOW_MARKERS:
+            self.assertNotIn(needle, yaml.safe_dump(ci))
+        # The native Windows update tests' builds: one step of their own preview-only
+        # release.yml job, own target dir, uploaded only as a non-dist artifact.
+        release = deepcopy(self.release)
+        win = release["jobs"]["windows-update-builds"]
         step, = [s for s in win["steps"] if "e2e-test-release" in str(s)]
         win["steps"].remove(step)
         self.assertEqual(win["runs-on"], "windows-2025")
@@ -750,15 +819,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
         upload, = [s for s in win["steps"] if "upload-artifact" in str(s.get("uses", ""))]
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/windows-update-e2e-builds/")
         self.assertNotIn("target-e2e", str(upload))
-        self.assertEqual(self.ci["jobs"]["package-smoke"]["needs"], ["workflows", "release-policy", "windows-update-builds"])
-        self.assertNotIn("windows-update-builds", self.ci["jobs"]["release"]["needs"])
+        self.assertEqual(win["if"], "${{ !inputs.release && inputs.update_tests }}")
+        self.assertNotIn("windows-update-builds", self.ci["jobs"])
+        self.assertEqual(self.ci["jobs"]["package-smoke"]["needs"], ["workflows", "release-policy"])
         for needle in E2E_RELEASE_WORKFLOW_MARKERS:
-            self.assertNotIn(needle, yaml.safe_dump(ci))
+            self.assertNotIn(needle, yaml.safe_dump(release))
 
     def test_windows_update_tests_run_only_on_previews_and_ship_nothing(self):
         dist = load("windows-distribution.yml")
         seed, updates = dist["jobs"]["seed"], dist["jobs"]["updates"]
-        self.assertEqual(updates["if"], "needs.seed.outputs.mode == 'preview'")
+        self.assertEqual(updates["if"], "needs.seed.outputs.mode == 'preview' && inputs.update_tests")
+        spec = dist["on"]["workflow_call"]["inputs"]["update_tests"]
+        self.assertEqual((spec["type"], spec["default"]), ("boolean", False))
         self.assertEqual(updates["runs-on"], "windows-2025")
         self.assertEqual(uploads(updates), ["windows-update-logs"])
         self.assertEqual({d["name"] for d in downloads(updates)},
@@ -767,7 +839,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         uses = [s for s in seed["steps"] if "update-builds" in str(s) or "update-fixtures" in str(s)]
         self.assertEqual(len(uses), 3)
         for s in uses:
-            self.assertEqual(s["if"], "steps.mode.outputs.mode == 'preview'")
+            self.assertEqual(s["if"], "steps.mode.outputs.mode == 'preview' && inputs.update_tests")
         self.assertIn("windows-update-msi-fixtures", uploads(seed))
         for name, job in dist["jobs"].items():
             for u in uploads(job):

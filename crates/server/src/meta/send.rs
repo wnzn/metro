@@ -301,6 +301,7 @@ mod tests {
 
     fn space(name: &str) -> SpaceView {
         SpaceView {
+            icon: None,
             id: "s-abc123".into(),
             name: name.into(),
             description: String::new(),

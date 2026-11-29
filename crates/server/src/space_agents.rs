@@ -53,11 +53,15 @@ pub const DEFAULT_HANDLE: &str = "agent";
 /// The thread tools (`thread_create`, `thread_send`, ...), as one entry of
 /// the allowlist.
 pub const THREADS_TOOL: &str = "threads";
-/// The colours an agent without an image may be shown on.
+/// The colours an agent without an image may be shown on. New agents start
+/// at [`FIRST_COLOR`] (Cyan, the app's agent tone); Indigo stays for agents
+/// that already have it or choose it.
 pub const COLORS: [&str; 8] = [
     "#4f46e5", "#0891b2", "#059669", "#ca8a04", "#ea580c", "#dc2626", "#db2777", "#7c3aed",
 ];
 const NO_AGENT: &str = "no such agent";
+/// Where new agents' colours start in [`COLORS`].
+const FIRST_COLOR: usize = 1;
 
 /// Every entry an agent's tool allowlist may hold. The web tools run on the
 /// computer of whoever asks (`crate::web_tools`).
@@ -74,12 +78,17 @@ pub fn all_tools() -> Vec<String> {
         .collect()
 }
 
-/// Pages and web tools are opt-in, even for the Space's built-in agent.
+/// What a new agent gets. Pages tools are opt-in, even for the Space's
+/// built-in agent; web tools are on (0.7.0) and owners can turn them off.
 pub(crate) fn default_tools() -> Vec<String> {
     RunnerTool::DEFAULT
         .iter()
         .map(|t| t.runner_name().to_owned())
         .chain([THREADS_TOOL.to_owned()])
+        .chain([
+            crate::web_tools::WEB_SEARCH.to_owned(),
+            crate::web_tools::WEB_FETCH.to_owned(),
+        ])
         .collect()
 }
 
@@ -195,42 +204,96 @@ pub(crate) fn migrate_runner_tools(conn: &Connection) -> anyhow::Result<()> {
         [],
     )? == 1
     {
-        // A non-text cell reads as None instead of failing startup.
-        let agents: Vec<(i64, Option<String>)> = {
-            let mut stmt = tx.prepare("SELECT rowid, tools FROM space_agents")?;
-            stmt.query_map([], |row| {
-                Ok((row.get(0)?, row.get::<_, Option<String>>(1).ok().flatten()))
-            })?
-            .collect::<rusqlite::Result<_>>()?
-        };
         let added = [RunnerTool::Write, RunnerTool::Shell].map(RunnerTool::runner_name);
-        let catalogue = all_tools();
-        let mut update = tx.prepare("UPDATE space_agents SET tools = ?1 WHERE rowid = ?2")?;
-        for (rowid, raw) in agents {
-            // Like normal reads, never grant tools from an invalid allowlist.
-            let Some(tools) = raw.and_then(|r| serde_json::from_str::<Vec<String>>(&r).ok()) else {
-                continue;
-            };
-            let has = |tool: &str| tools.iter().any(|t| t == tool);
-            if !OLD_DEFAULTS.iter().all(|tool| has(tool)) || added.iter().all(|tool| has(tool)) {
-                continue;
-            }
-            // Known entries in catalogue order (as the API saves them), then
-            // anything unrecognised as it was; duplicates collapse.
-            let mut next: Vec<String> = catalogue
+        add_to_saved_lists(&tx, &added, |tools| {
+            OLD_DEFAULTS
                 .iter()
-                .filter(|t| has(t) || added.contains(&t.as_str()))
-                .cloned()
-                .collect();
-            for t in &tools {
-                if !next.contains(t) {
-                    next.push(t.clone());
-                }
-            }
-            update.execute(params![serde_json::to_string(&next)?, rowid])?;
-        }
+                .all(|tool| tools.iter().any(|t| t == tool))
+        })?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.0): web tools are on by default, so every saved
+/// allowlist gains `web_search` and `web_fetch`, in catalogue order like
+/// every saved list, keeping its other entries. Unreadable allowlists stay
+/// as saved. Owners can turn them off again; this never runs twice.
+pub(crate) fn migrate_web_tools(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_web_tools_v070', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let added = [crate::web_tools::WEB_SEARCH, crate::web_tools::WEB_FETCH];
+        add_to_saved_lists(&tx, &added, |_| true)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.0, after [`migrate_web_tools`]): agents that may
+/// read the workspace get `skill.read` too (it reads only skills the Space
+/// owner left on), the same way. Lists without `workspace.read`, and
+/// unreadable ones, stay as saved.
+pub(crate) fn migrate_skill_tool(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_skill_tool_v070', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let read = RunnerTool::Read.runner_name();
+        add_to_saved_lists(&tx, &[RunnerTool::SkillRead.runner_name()], |tools| {
+            tools.iter().any(|t| t == read)
+        })?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Adds `added` to every readable saved allowlist that `wants`, keeping
+/// known entries in catalogue order (as the API saves them), then anything
+/// unrecognised as it was; duplicates collapse. A non-text or invalid cell
+/// is left untouched: like normal reads, never grant tools from it.
+fn add_to_saved_lists(
+    tx: &Transaction<'_>,
+    added: &[&str],
+    wants: impl Fn(&[String]) -> bool,
+) -> anyhow::Result<()> {
+    // A non-text cell reads as None instead of failing startup.
+    let agents: Vec<(i64, Option<String>)> = {
+        let mut stmt = tx.prepare("SELECT rowid, tools FROM space_agents")?;
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get::<_, Option<String>>(1).ok().flatten()))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    let catalogue = all_tools();
+    let mut update = tx.prepare("UPDATE space_agents SET tools = ?1 WHERE rowid = ?2")?;
+    for (rowid, raw) in agents {
+        let Some(tools) = raw.and_then(|r| serde_json::from_str::<Vec<String>>(&r).ok()) else {
+            continue;
+        };
+        let has = |tool: &str| tools.iter().any(|t| t == tool);
+        if !wants(&tools) || added.iter().all(|tool| has(tool)) {
+            continue;
+        }
+        let mut next: Vec<String> = catalogue
+            .iter()
+            .filter(|t| has(t) || added.contains(&t.as_str()))
+            .cloned()
+            .collect();
+        for t in &tools {
+            if !next.contains(t) {
+                next.push(t.clone());
+            }
+        }
+        update.execute(params![serde_json::to_string(&next)?, rowid])?;
+    }
     Ok(())
 }
 
@@ -265,7 +328,7 @@ fn insert_default(
             description,
             instructions,
             serde_json::to_string(&default_tools()).unwrap_or_else(|_| "[]".to_owned()),
-            COLORS[0],
+            COLORS[FIRST_COLOR],
             now,
         ],
     )?;
@@ -513,7 +576,7 @@ fn create(conn: &mut Connection, space_id: &str, f: Fields) -> anyhow::Result<Wr
             serde_json::to_string(&f.tools.unwrap_or_default())?,
             f.make_default,
             f.color
-                .unwrap_or_else(|| COLORS[(count as usize) % COLORS.len()].to_owned()),
+                .unwrap_or_else(|| COLORS[(count as usize + FIRST_COLOR) % COLORS.len()].to_owned()),
             now,
         ],
     )?;
@@ -968,5 +1031,14 @@ mod tests {
         assert!(valid_agent_id(&new_id()));
         assert!(!valid_agent_id("ag-xyz"));
         assert_eq!(initial("  coder"), "C");
+    }
+
+    #[test]
+    fn new_spaces_default_agent_is_cyan_not_indigo() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let space = db.create_space("alice", "a", 10).unwrap();
+        let agent = db.default_space_agent(&space.id).unwrap().unwrap();
+        assert_eq!(agent.color, "#0891b2");
+        assert_eq!(COLORS[FIRST_COLOR], "#0891b2");
     }
 }

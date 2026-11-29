@@ -3,6 +3,129 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: arm64 image gate and capture script token checks (2026-11-30, prerelease lane, local)
+
+`lane/070-prerelease` (in the source, not released):
+
+- **New CI job `containers-arm64`** (`ci.yml`). On GitHub's hosted
+  `ubuntu-24.04-arm` runner, never self-hosted and with no secrets, it:
+  - builds `--target server` and `--target runner` natively from the
+    Dockerfile;
+  - checks that the server image has `web/index.html` and
+    `web/licenses/NOTICES.txt`, and that the copy in
+    `/usr/share/metro/licenses` is identical;
+  - runs the release's own image smoke (`packaging/image_smoke.py`) for
+    `linux/arm64`.
+
+  It runs on the `containers` segment, which `image_smoke*.py` now also
+  triggers, so a version bump always runs it. `publish` needs it to
+  succeed. **It hasn't run yet.** No arm64 machine was available locally,
+  so the arm64 build is still unverified until the job's first run on the
+  release PR is recorded here.
+- **Image smoke.** The smoke now also loads `/` (`text/html`) and
+  `/licenses/NOTICES.txt` (`text/plain`, the notices header) with no
+  credentials. This applies to release-images.yml on both architectures
+  too. Run locally on amd64 with the server image built from this source
+  and a runner image from `0a3ade0` (same Dockerfile and crates): PASS.
+- **Capture scripts.**
+  - `capture-routing.sh` and `capture-library.sh` now pass NSH's output
+    through `redact.py`: every token in the secrets folder and every
+    fixture `key`.
+  - `capture-web.sh` makes the dev token itself, in a mode-600 file
+    (`web-shots.mjs --token-file`). Afterwards it checks the output, the
+    run's log, the checkout and the review folder for it.
+  - `capture-fixtures.sh` passes the fake bridge token in a mode-600
+    `--env-file` instead of in argv. Afterwards it checks the output and
+    NSH's log for it.
+  - All four were run into scratch folders; `docs/screenshots/` is
+    unchanged. They used the release `metro-server` and web build copied
+    from the amd64 server image above, and NSH 0.6.1. All passed, and no
+    token check fired.
+- **Desktop.** When an agent's colour is missing, the fallback is now Cyan,
+  matching the server's first agent (`api/spaces.ts`, `api/client.ts`).
+  `nsh check` and the four affected test files pass.
+
+## Source only: screenshots of the 0.7.0 source (2026-11-30, finish lane, local)
+
+`lane/070-finish` (in the source, not released; version 0.7.0 in the
+manifests, not published). Every file in `docs/screenshots/` (39) was
+retaken from this source with the scripts in `apps/desktop/dev/screenshots/`,
+which are in git; `local-workspace-relaunch.png`, the 0.2.0 candidate's QA
+shot, was removed and `local-workspace.png` added. Desktop shots ran
+natively on NSH 0.6.1's Linux (GTK 4) host under Xvfb in
+`metro-desktop-shots:trixie` (`:trixie-media` for the library), against
+debug `metro-server` and `metro-runner` 0.7.0 on loopback. Every model was
+a local double (`scripted_model.py`, and the loopback fixtures for System
+One, embeddings and media embeddings); no real vendor was called.
+
+| Script | Files | Result |
+| --- | --- | --- |
+| `capture.sh` (dark and light) | `connection`, `connection-error`, `room-runner`, `inspector-context`, `inspector-more-tabs`, `inspector-strip`, `inspector-tools`, `inspector-files`, `inspector-usage`, `inspector-runs`, `thread`, `agent-thinking`, `agent-activity-expanded`, `chat-runs`, `space-members`, `settings-space-runner`, `icon-picker`, `settings-runners`, `settings-providers`, `settings-profile`, `settings-appearance`, `settings-device-onboarding` | pass; the Space runner loaded its MCP server and two skills |
+| `capture-fixtures.sh` | `runner-mcp-skills`, `local-workspace` | pass; against the test fake server and a fake launcher bridge, not a live runner or local server |
+| `capture-web.sh` | `web-app`, `web-app-phone`, `admin-prompts` | pass; no console error in the browser |
+| `capture-routing.sh` | `model-routing`, `model-routing-dataflow`, `model-sharing`, `route-attribution` | pass; the routed turn went through the System One fixture to Bob's shared endpoint |
+| `capture-library.sh` | the six `library-*` files | pass; Bob's removal closed his viewer |
+| `capture-discovery.sh` | `semantic-search`, `scheduled-tasks` | pass; System One was called, and the one-time task dispatched |
+
+Four scripts end with their own token check: `capture.sh`,
+`capture-routing.sh`, `capture-library.sh` and `capture-discovery.sh`. Each
+found none of its tokens or keys in the output, the checkout or the staged
+app. At this point `capture-web.sh` had no such check (its dev token was
+random and removed with its temp folder), and `capture-fixtures.sh` used
+the published test value from the fake bridge; both checks were added
+afterwards ([below](#source-only-arm64-image-gate-and-capture-script-token-checks-2026-11-30-prerelease-lane-local)).
+Only `capture.sh` and `capture-discovery.sh` redacted NSH's output in this
+run. Every shot was reviewed by eye: no token on screen
+(the device token is masked; sign-in shots aren't used). They were written
+with ImageMagick at PNG compression level 9, lossless.
+
+Script changes: the scripts pass the launcher's proxy route to the app
+(without it, the redesigned connect flow asks the plain-HTTP question for
+loopback); the library script keeps the manifest's own capabilities; the
+routing and main captures run one short scenario each (NSH ends a steps
+run at 30 s); the main capture replaces the 0.6 scenarios; and
+`capture-profile.sh` with its templates was removed, superseded by
+`capture.sh`.
+
+## Source only: faster CI and release (2026-11-29, CI lane, local)
+
+`lane/070-ci` at `cadbcd9` (in the source, not released;
+[deploy.md](deploy.md#ci-and-publishing)):
+
+- Only `rust`, `containers`, `runner-linux`, `desktop-linux` and the Mac
+  build use the self-hosted runners. `desktop` (3 NSH workers), `packaging`
+  and `release.yml`'s `meta`, `ui` and `assets` run on GitHub's machines.
+- `windows-tests` runs the native Windows tests beside the package build,
+  which now only builds, packages and smokes. Official release runs restore
+  no cache there either (`lane/070-m2fix`).
+- `windows-update-builds` moved into `release.yml` and runs only with the
+  new `windows_updates` segment. Markdown under `packaging/` and `.github/`
+  runs no jobs.
+- `release` needs only `workflows` and `release-policy`. `publish` needs
+  `release` and every gate to succeed.
+- `release-images.yml`'s media image builds beside the core images, and a
+  separate `media-reference` job checks it with the release server binary.
+- `self-hosted-ci.yml` is removed.
+
+**Not yet shown:** any GitHub run of these workflows. That includes the
+new job graph and its timings, the hosted `desktop` with 3 workers, the
+first `windows-tests` cache (cold until a `main` push saves it), a PR that
+skips the update tests, the overlapped release, and `media-reference`
+(release runs only). The main-branch protection requires only `rust`,
+`containers` and `workflows` (read with `gh api`), and those names are
+unchanged.
+
+Checked locally, with `TMPDIR` off `/tmp`:
+
+```sh
+~/.cache/actionlint-1.7.12/actionlint -color                    # clean
+shellcheck -s sh packaging/*.sh                                 # clean
+python3 -B -m unittest discover -s packaging                    # 295 tests, OK (23 skipped: no pwsh or MSI tools)
+python3 -B -m unittest discover -s packaging/release-signatures # 18 tests, OK (1 skipped)
+python3 -B -m unittest discover -s packaging/windows-signing    # 41 tests, OK (6 skipped)
+python3 -B -m unittest discover -s ops/github-runner            # 34 tests, OK
+```
+
 ## Published: Metro 0.6.5 (2026-11-28, GitHub release v0.6.5)
 
 **What was published.** The stable
@@ -2777,8 +2900,9 @@ with Docker `--network none`.
 5. After quitting, every listener and child process had ended.
 6. On reopening, the same local room, the message, and the saved profile
    and avatar were all still there
-   ([screenshot](screenshots/local-workspace-relaunch.png),
-   [profile](screenshots/settings-profile.png)). Both screenshots were
+   (screenshots `local-workspace-relaunch.png` and `settings-profile.png`
+   in `docs/screenshots/` at `89eedf7`; the first was removed and the
+   second retaken in the 0.7.0 screenshot refresh). Both screenshots were
    checked for sanitization.
 
 | Item | Result |

@@ -164,7 +164,8 @@ test("a Space post starts collapsed and opens the exact destination thread", asy
   expect(app.shows("text:Agent: @scout")).toBe(true);
   expect(app.shows(`id:space-post-message:${receipt.id}`)).toBe(true);
   await app.press(`id:space-post-open:${receipt.id}`);
-  await app.waitFor("text:# Dispatch thread");
+  await app.waitFor("id:room-header >> text:Dispatch thread"); // a thread shows its icon, not "# "
+  expect(app.shows("id:room-header >> text:# Dispatch thread")).toBe(false);
   await app.waitFor("text:Second paragraph.");
   await app.waitUntil(() => f.state.afters.some(p => p.includes("dispatch-thread")));
   expect(app.shows("id:chat-view")).toBe(false);
@@ -220,6 +221,7 @@ test("Retry is for your retriable runs only, is busy once, and displays the new 
   f.state.runs.push(oldRun, { ...oldRun, id: "run_other", actor: "bob" },
     { id: "run_legacy", space_id: "acme", room_id: "lobby", status: "cancelled", actor: "alice", task: "Earlier task" });
   const app = await launch(f, 1200, true);
+  await app.press("id:inspector-toggle"); // the runs are in the inspector, which starts minimized
   await app.waitFor("id:run-retry:run_failed");
   expect(app.shows("id:run-retry:run_other")).toBe(false);
   expect(app.shows("id:run-retry:run_legacy")).toBe(false);

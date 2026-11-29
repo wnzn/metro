@@ -705,7 +705,7 @@ async fn js() -> Response {
     asset("text/javascript; charset=utf-8", ADMIN_JS)
 }
 
-async fn to_admin() -> Redirect {
+pub(crate) async fn to_admin() -> Redirect {
     Redirect::to("/admin")
 }
 
@@ -723,7 +723,6 @@ pub fn api_router() -> Router<AppState> {
 /// The unauthenticated, data-free admin shell.
 pub fn web_router() -> Router<AppState> {
     Router::new()
-        .route("/", get(to_admin))
         .route("/admin", get(index))
         .route("/admin/", get(to_admin))
         .route("/admin/assets/admin.css", get(css))

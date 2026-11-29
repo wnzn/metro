@@ -238,14 +238,14 @@ fn exit_text(s: &std::process::ExitStatus) -> String {
     "unknown".into()
 }
 
-fn keep(cmd: &mut tokio::process::Command, name: &str) {
+pub(super) fn keep(cmd: &mut tokio::process::Command, name: &str) {
     if let Some(v) = std::env::var_os(name).filter(|v| !v.is_empty()) {
         cmd.env(name, v);
     }
 }
 
 #[cfg(unix)]
-mod platform {
+pub(super) mod platform {
     use std::fs::File;
     use std::os::fd::AsRawFd;
     use std::path::Path;
@@ -309,7 +309,7 @@ mod platform {
 }
 
 #[cfg(windows)]
-mod platform {
+pub(super) mod platform {
     use std::fs::File;
     use std::path::{Path, PathBuf};
 

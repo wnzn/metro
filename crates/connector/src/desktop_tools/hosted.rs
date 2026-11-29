@@ -334,6 +334,42 @@ impl Hosted {
             .map(str::to_owned))
     }
 
+    /// The Spaces registered runner `runner_id` is attached to, as the
+    /// person who manages it sees them (its shell-policy view lists every
+    /// attachment).
+    pub async fn runner_space_ids(
+        &self,
+        session: &Secret,
+        runner_id: &str,
+    ) -> Result<Vec<String>, CallError> {
+        if !valid_job_id(runner_id) {
+            return Err(CallError::Other("invalid runner id".into()));
+        }
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::GET,
+                &format!("/v1/runners/{runner_id}/shell-policy"),
+                session,
+                &[],
+                None,
+                4 * MAX_BODY,
+            )
+            .await?;
+        if s != 200 {
+            return Err(Self::classify(s, &v));
+        }
+        let Some(list) = v.get("spaces").and_then(Value::as_array) else {
+            return Err(CallError::Other(
+                "the Metro server sent no attachment list".into(),
+            ));
+        };
+        Ok(list
+            .iter()
+            .filter_map(|x| x.get("space_id").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Use a separate route so an older server cannot ignore the guard.
     pub async fn issue_guarded(
         &self,
@@ -583,6 +619,28 @@ impl Hosted {
         match s {
             204 => Ok(Claim::Idle),
             200 => Ok(parse_claim(&v)),
+            _ => Err(Self::classify(s, &v)),
+        }
+    }
+
+    /// `POST /v1/runner/capabilities`: this runner's MCP servers and
+    /// skills. `Ok(false)`: the server doesn't take reports (before 0.7.0).
+    pub async fn post_capabilities(&self, token: &Secret, report: &str) -> Result<bool, CallError> {
+        let body: Value =
+            serde_json::from_str(report).map_err(|e| CallError::Other(e.to_string()))?;
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::POST,
+                "/v1/runner/capabilities",
+                token,
+                &[(PROTOCOL_HEADER, "2")],
+                Some(&body),
+                MAX_BODY,
+            )
+            .await?;
+        match s {
+            200..=299 => Ok(true),
+            404 | 405 => Ok(false),
             _ => Err(Self::classify(s, &v)),
         }
     }

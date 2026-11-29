@@ -63,6 +63,9 @@ export function PageView(props: { route: ViewRoute }) {
   cleanup(() => { alive = false; });
   const valid = () => alive && guard() && !unavailableSpace() && scopeGuard() && hasSpace(verifiedSpace());
   const live = () => valid() && lifecycle() === "active";
+  // Reads run while the page is on screen, focused or not; timers run only
+  // while the window is active.
+  const onScreen = () => valid() && lifecycle() !== "background" && !modalOpen();
   const visible = () => live() && !modalOpen();
   const cancelRead = () => { reads.cancel(); runReads.cancel(); refreshing.set(false); };
   function actionStatus(message: string) {
@@ -101,11 +104,11 @@ export function PageView(props: { route: ViewRoute }) {
     return true;
   }
   function refresh(loadHead = false, replace = false): Promise<void> {
-    if (!client || !visible()) return Promise.resolve();
+    if (!client || !onScreen()) return Promise.resolve();
     const needsHead = loadHead || !page();
     const before = spaceGrants();
     return reads.run(needsHead, async (signal, current) => {
-      const allowed = () => current() && visible() && [...before.values()].every(ok => ok());
+      const allowed = () => current() && onScreen() && [...before.values()].every(ok => ok());
       if (!allowed()) return;
       refreshing.set(true);
       try {
@@ -146,7 +149,7 @@ export function PageView(props: { route: ViewRoute }) {
     const now = spaceGrants();
     const sid = verifiedSpace();
     const spaceLost = !unavailableSpace() && !!sid && (!now.has(sid) || !scopeGuard());
-    const shown = visible();
+    const shown = onScreen();
     const changed = membership !== undefined && !sameSpaceGrants(membership, now);
     const justShown = shown && !wasVisible;
     membership = now;
@@ -361,7 +364,7 @@ export function PageView(props: { route: ViewRoute }) {
     </Column>
     <If when={shownPage()}>{head => <>
       <Column gap={2}>
-        <PageHeader title={[head().icon, head().title].filter(Boolean).join(" ")} subtitle={scopeAudience(head().space_id)} />
+        <PageHeader title={head().title} mark={head().icon} icon="file" subtitle={scopeAudience(head().space_id)} />
         <Label variant="meta">{`Version ${head().head_version} · Edited by ${profileName(head().version.author_id) ?? head().version.author_id} · ${
           refreshing() ? "Refreshing data…" : data() ? `Data updated ${cell(data()?.resolved_at, "relative").label.toLowerCase()}` : "Data not loaded"}`}</Label>
         <Row gap={2} align="center" wrap>
