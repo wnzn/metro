@@ -777,8 +777,9 @@ The rules describe the current source. For the published changes, see
   a GUI launch on a Mac (the Mac install check was headless), real vendor
   accounts and sign-ins, a real commercial provider, production auth,
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
-  video playback and seeking, and the native file picker for library
-  uploads, until a run is recorded.
+  video playback and seeking, the native file picker for library uploads,
+  and the web view's download staging on each platform, until a run is
+  recorded.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.
