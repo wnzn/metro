@@ -11,10 +11,13 @@ github.event.before..github.sha). It prints one answer per segment, and
 - containers: the `containers` job (images, Compose files, media service).
 - packaging:  the `packaging` job (packaging, release and signing unit tests).
 - previews:   `package-smoke`, the read-only release.yml build.
+- windows_updates: within `package-smoke`, the native Windows in-app update
+              tests (their e2e builds and windows-distribution.yml `updates`).
 
 Each path gets the union of the segments of every rule in RULES it matches. A
 path no rule knows runs everything. Documentation (Markdown and images under
-docs/, top-level Markdown, Markdown under ops/ and apps/desktop/), the desktop
+docs/, top-level Markdown, Markdown under ops/, apps/desktop/, packaging/ and
+.github/), the desktop
 developer scripts in apps/desktop/dev/, ops/ (its own workflow,
 check-runner-stack.yml, tests it), .gitignore and .env.example are known and
 need no segment, so a change made only of them runs none.
@@ -34,7 +37,7 @@ import subprocess
 import sys
 
 
-SEGMENTS = ("rust", "updates", "desktop", "containers", "packaging", "previews")
+SEGMENTS = ("rust", "updates", "desktop", "containers", "packaging", "previews", "windows_updates")
 ALL = frozenset(SEGMENTS)
 NONE = frozenset()
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -52,13 +55,14 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     (r"Cargo\.toml|apps/desktop/nsh\.json", ALL),
     # Known, and read by no ci.yml job.
     (r"docs/.+\.(?:md|png|jpe?g|gif|svg|webp)|[^/]+\.md|ops/.+\.md|apps/desktop/.+\.md", NONE),
-    # This exact release-notes companion is prose, not a packaging input.
-    (r"packaging/README\.md", NONE),
+    # Prose next to the packaging scripts and workflows: no script, test or
+    # build reads them (crates/ Markdown stays a build input: include_str!).
+    (r"packaging/.+\.md|\.github/.+\.md", NONE),
     (r"apps/desktop/dev/.+|ops/.+|\.gitignore|\.env\.example", NONE),
     # Rust workspace and everything its tests and end-to-end scripts read.
     # crates/ is also the Docker build context and a release build input.
-    (r"crates/.+|Cargo\.lock|rust-toolchain(?:\.toml)?", {"rust", "containers", "previews"}),
-    (r"\.cargo/.+", {"rust", "previews"}),
+    (r"crates/.+|Cargo\.lock|rust-toolchain(?:\.toml)?", {"rust", "containers", "previews", "windows_updates"}),
+    (r"\.cargo/.+", {"rust", "previews", "windows_updates"}),
     (r"tests/e2e/.+", {"rust", "containers"}),  # containers runs library_reference.py and webapp.browser-test.mjs
     (r"tests/.+|examples/.+", {"rust"}),
     # The updater fixture builds server and runner with their local runtime
@@ -78,7 +82,11 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # test_image_release.py reads compose.yaml and compose.prebuilt.yaml.
     (r"compose(?:\.[a-z0-9-]+)?\.yaml", {"containers", "packaging"}),
     # The packaging tests read every workflow; release.yml and its calls build the previews.
-    (r"packaging/(?!README\.md\Z).+|\.github/.+", {"packaging", "previews"}),
+    (r"packaging/(?!.+\.md\Z).+|\.github/(?!.+\.md\Z).+", {"packaging", "previews"}),
+    # The native Windows update tests: launchers from crates/ (above), the MSI
+    # tooling and fixtures, the e2e driver and the workflows that run them.
+    (r"packaging/(?:windows_update_e2e\.py|install-metro-windows\.ps1|windows-msi/(?!.+\.md\Z).+)"
+     r"|\.github/workflows/(?:release|windows-distribution)\.yml", {"windows_updates"}),
     (r"packaging/metro-runner-container\.(?:sh|ps1)", {"containers"}),
 ))
 

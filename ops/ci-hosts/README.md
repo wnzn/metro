@@ -2,7 +2,12 @@
 
 Self-hosted GitHub Actions runners for `wnzn/metro`, from 0.6.5 on:
 
-- Linux and macOS jobs (CI and release builds) run on these hosts.
+- Linux and macOS jobs (CI and release builds) run on these hosts. In the
+  source after 0.6.5 (not released), only the jobs that gain from a warm
+  cache do: `rust`, `containers`, `runner-linux`, `desktop-linux` and the
+  Mac build. The single Linux runner runs them one at a time. `desktop`,
+  `packaging` and release.yml's `meta`, `ui` and `assets` moved to GitHub's
+  `ubuntu-24.04` so they don't wait in that queue.
 - Jobs that need Windows stay on GitHub-hosted `windows-2025`.
 - Fork pull requests run only on hosted runners. Workflows must never send a
   fork PR to these labels, because jobs here run with the host user's access.

@@ -29,9 +29,11 @@ GitHub-hosted Windows jobs aren't affected.
   (`self-hosted`, `Linux`, `X64`). A workflow reaches it only with
   `runs-on: metro-ci-linux-x64`.
 - **What runs on it: nothing since Metro 0.6.5.**
-  `ci.yml`'s `desktop` job and the manual `self-hosted-ci.yml` workflow now
-  use `metro-ci-linux-docker` from [ops/ci-hosts](../ci-hosts/README.md),
-  and no workflow names `metro-ci-linux-x64`. Up to 0.6.4, `ci.yml`'s
+  In 0.6.5, `ci.yml`'s `desktop` job and the manual `self-hosted-ci.yml`
+  workflow used `metro-ci-linux-docker` from
+  [ops/ci-hosts](../ci-hosts/README.md). In the source after 0.6.5 (not
+  released), `desktop` runs on GitHub's machines, the manual workflow is
+  removed, and no workflow names `metro-ci-linux-x64`. Up to 0.6.4, `ci.yml`'s
   `desktop` job ran here for pull requests into `main` from branches of
   `wnzn/metro` by trusted authors and for pushes to `main` that don't
   release, and the manual workflow ran here too. A runner that's still
@@ -170,6 +172,9 @@ ops/github-runner/runner.sh status
   remove it ([Lost registration](#lost-registration)).
 
 ## Run the workflow
+
+The source after 0.6.5 (not released) removed `self-hosted-ci.yml`: it
+repeated `ci.yml`'s `desktop` job. As it was:
 
 Up to 0.6.4 this workflow ran here; since 0.6.5 it runs on
 `metro-ci-linux-docker` and downloads the pinned NSH itself. Only a manual

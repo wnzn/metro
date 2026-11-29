@@ -9,7 +9,9 @@ name: Windows distribution
 #                   MSI lane (packaging/windows-msi, on Linux), checks and
 #                   installs it on a fresh Windows VM, runs the MSI lane's native
 #                   tests and self-tests the verifiers with a throwaway
-#                   certificate. Uploads dist-desktop-windows-x64.
+#                   certificate. Uploads dist-desktop-windows-x64. With
+#                   update_tests, also the native in-app update tests, from
+#                   release.yml's windows-update-builds.
 #   release: true   Only a push (not a deletion) to protected main of
 #                   wnzn/metro whose top-level workflow is ci.yml on main,
 #                   with exactly github.sha checked out; tags, pull requests
@@ -36,6 +38,10 @@ on:
         description: 'Version without the leading v (the seed is Metro-<version>-windows-x64.zip).'
         type: string
         required: true
+      update_tests:
+        description: 'Previews only: run the in-app update tests with the windows-update-e2e-builds artifact.'
+        type: boolean
+        default: false
     outputs:
       mode:
         description: 'official (signed main release hand-off), unsigned-release (unsigned main release dist) or preview'
@@ -173,15 +179,15 @@ jobs:
           path: ${{ runner.temp }}/fixtures/
           if-no-files-found: error
           retention-days: 3
-      # Previews only: ci.yml's windows-update-builds made the test launchers
-      # (never on a release run). MSIs A and B and a test release of B, for
-      # the `updates` job only; never part of the dist.
-      - if: steps.mode.outputs.mode == 'preview'
+      # Previews only: release.yml's windows-update-builds made the test
+      # launchers (never on a release run). MSIs A and B and a test release of
+      # B, for the `updates` job only; never part of the dist.
+      - if: steps.mode.outputs.mode == 'preview' && inputs.update_tests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-update-e2e-builds
           path: ${{ runner.temp }}/update-builds
-      - if: steps.mode.outputs.mode == 'preview'
+      - if: steps.mode.outputs.mode == 'preview' && inputs.update_tests
         name: In-app MSI update fixtures (test builds 1.0.0 and 1.0.1, test release of 1.0.1)
         run: |
           set -eu
@@ -198,7 +204,7 @@ jobs:
           done
           python3 -I "$u" release --version 1.0.1 --msi "$o/msi/Metro-1.0.1-windows-x64.unsigned-preview.msi" \
             --dest "$o/release"
-      - if: steps.mode.outputs.mode == 'preview'
+      - if: steps.mode.outputs.mode == 'preview' && inputs.update_tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-update-msi-fixtures
@@ -212,7 +218,7 @@ jobs:
   # helper or msiexec killed; update and failure as a standard user).
   # Uploads only logs.
   updates:
-    if: needs.seed.outputs.mode == 'preview'
+    if: needs.seed.outputs.mode == 'preview' && inputs.update_tests
     needs: seed
     runs-on: windows-2025
     permissions:

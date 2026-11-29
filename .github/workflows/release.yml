@@ -8,11 +8,13 @@ name: Release artifacts
 # tested unsigned Windows build (unsigned). No job in this tree can sign with
 # credentials or publish.
 #
-# Runners (inputs.self_hosted, from ci.yml's `workflows` selector): Linux jobs
-# on `metro-ci-linux-docker` and the Mac on `metro-ci-macos-arm64` when true;
-# GitHub-hosted ubuntu-24.04 and macos-15 otherwise (forks, any doubt).
-# Native Windows jobs are always GitHub-hosted. There is no Intel Mac build
-# and no Developer ID signing or notarization.
+# Runners (inputs.self_hosted, from ci.yml's `workflows` selector): the two
+# Linux builds (`runner-linux`, `desktop-linux`) on `metro-ci-linux-docker`
+# and the Mac on `metro-ci-macos-arm64` when true; GitHub-hosted ubuntu-24.04
+# and macos-15 otherwise (forks, any doubt). Each of those three jobs has one
+# runs-on expression. `meta`, `ui`, `assets` and the native Windows jobs are
+# always GitHub-hosted. There is no Intel Mac build and no Developer ID
+# signing or notarization.
 
 on:
   workflow_call:
@@ -29,6 +31,10 @@ on:
         description: "Use Metro's self-hosted Linux and macOS runners (ci.yml decides: trusted events only)."
         type: boolean
         default: false
+      update_tests:
+        description: 'Previews only: also build and run the native Windows in-app update tests.'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -42,31 +48,10 @@ env:
 
 jobs:
   meta:
-    runs-on: ${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -229,29 +214,8 @@ jobs:
   # distribution as NSH_RUNTIME.
   ui:
     needs: meta
-    runs-on: ${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -329,10 +293,11 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  # Native Windows x64: metro-desktop (with the connector linked in) and metro-server
-  # are compiled on a Windows runner (MSVC), never cross-compiled. No runner here.
-  desktop-windows:
-    needs: [meta, ui]
+  # Native Windows tests, beside the package build: they start at once and ship
+  # nothing (no upload, no release stamp), so they may restore the cache that
+  # only main pushes write, on official runs too. `publish` and the preview
+  # `assets` need them through this workflow's result.
+  windows-tests:
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -342,18 +307,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ui-windows-x64
-          path: ${{ runner.temp }}/stage
       - name: Rust toolchain
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
-      # Previews only: official builds always compile from a clean target. Only
-      # main pushes write the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: ${{ !inputs.release }}
         with:
-          key: x86_64-pc-windows-msvc
+          key: x86_64-pc-windows-msvc-tests
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Locked fetch and native tests of the launcher
         run: |
@@ -383,6 +341,41 @@ jobs:
       - name: Test runner through the desktop's local tools and installed runner on native Windows
         run: |
           cargo test --locked --release --target x86_64-pc-windows-msvc -p metro-server --test desktop_local_runner --test desktop_tools --test desktop_runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Native Windows x64: metro-desktop (with the connector linked in) and metro-server
+  # are compiled on a Windows runner (MSVC), never cross-compiled. No runner here.
+  # Its native tests are `windows-tests`.
+  desktop-windows:
+    needs: [meta, ui]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui-windows-x64
+          path: ${{ runner.temp }}/stage
+      - name: Rust toolchain
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      # Previews only: official builds always compile from a clean target. Only
+      # main pushes write the cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.release }}
+        with:
+          key: x86_64-pc-windows-msvc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Locked fetch and build tools
+        run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python --version
+          python -I -c "import sys; assert sys.version_info >= (3, 11), sys.version"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build metro-desktop, metro-server and metro-tui (native, locked)
         env:
@@ -721,6 +714,63 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  # Previews only: test builds for the native in-app update tests
+  # (windows-distribution.yml, job `updates`): e2e launchers that play
+  # versions 1.0.0 and 1.0.1 and the stand-in UIs. Never on a release run.
+  # Own target dir, never release-stamped (the e2e feature refuses to compile
+  # then), never packaged: the artifact isn't dist-*.
+  windows-update-builds:
+    if: ${{ !inputs.release && inputs.update_tests }}
+    runs-on: windows-2025
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-update-e2e
+          workspaces: '. -> target-e2e'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the e2e update test launchers and stand-in UIs
+        timeout-minutes: 45
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = Join-Path $env:RUNNER_TEMP 'windows-update-e2e-builds'
+          New-Item -ItemType Directory $out | Out-Null
+          $rel = 'target-e2e\x86_64-pc-windows-msvc\release'
+          foreach ($v in '1.0.0', '1.0.1') {
+            # Test-only workspace version in this throwaway checkout; Cargo.lock follows offline.
+            $toml = [IO.File]::ReadAllText('Cargo.toml')
+            $set = $toml -replace '(?m)^(\[workspace\.package\]\r?\nversion = )"[^"]+"', "`${1}`"$v`""
+            if ($set -eq $toml) { throw "cannot set the workspace version to $v" }
+            [IO.File]::WriteAllText('Cargo.toml', $set, [Text.UTF8Encoding]::new($false))
+            cargo build --offline --release --target x86_64-pc-windows-msvc --target-dir target-e2e -p metro-desktop `
+              --features e2e-test-release --bin metro-desktop --bin metro-ui-stub --example msi_update_ui
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Copy-Item "$rel\metro-desktop.exe" (Join-Path $out "launcher-$v.exe")
+          }
+          Copy-Item "$rel\metro-ui-stub.exe" (Join-Path $out 'metro-ui-stub.exe')
+          Copy-Item "$rel\examples\msi_update_ui.exe" (Join-Path $out 'msi_update_ui.exe')
+          git checkout -- Cargo.toml Cargo.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem $out | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-update-e2e-builds
+          path: ${{ runner.temp }}/windows-update-e2e-builds/
+          if-no-files-found: error
+          retention-days: 3
+
   # Windows distribution (owned by the Windows lane): turns the seed into the
   # ZIP, the MSI and the two PowerShell scripts, the ZIP and MSI each with a
   # .sha256. Pull requests and main pushes without a release: uploaded as
@@ -731,13 +781,16 @@ jobs:
   # unsigned: the same unsigned build as a preview, tested natively, uploaded
   # as dist-desktop-windows-x64 for release-publish.yml. This call grants
   # contents: read only, so nothing in its tree may request more (GitHub
-  # checks nested permissions before any `if:`).
+  # checks nested permissions before any `if:`). It runs the update tests
+  # only with their builds; a failed build still fails this workflow.
   windows-distribution:
-    needs: [meta, desktop-windows]
+    needs: [meta, desktop-windows, windows-update-builds]
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.desktop-windows.result == 'success' }}
     uses: ./.github/workflows/windows-distribution.yml
     with:
       release: ${{ inputs.release }}
       version: ${{ needs.meta.outputs.version }}
+      update_tests: ${{ needs.windows-update-builds.result == 'success' }}
     permissions:
       contents: read
 
@@ -1181,33 +1234,12 @@ jobs:
   # sidecars and the installer scripts in one SHA256SUMS, checked by the same
   # release_assets.py as the release but without signature requirements.
   assets:
-    needs: [meta, runner-linux, windows-distribution, desktop-linux, desktop-macos]
+    needs: [meta, runner-linux, windows-tests, windows-distribution, desktop-linux, desktop-macos]
     if: ${{ !inputs.release }}
-    runs-on: ${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
