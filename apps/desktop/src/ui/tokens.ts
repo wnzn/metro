@@ -161,10 +161,12 @@ export const transitionClass = "transition-colors duration-150 ease-[cubic-bezie
 
 /**
  * A button's colour change and its press: colour 150 ms and a 0.985 scale
- * while pressed, neither under reduced motion. List rows use
- * `transitionClass` (a background step, never a scale or a lift).
+ * while pressed (the scale isn't animated), neither under reduced motion.
+ * Only colours transition, never `box-shadow`, so the focus ring never
+ * animates (NSH has no transition list that adds transform without it).
+ * List rows use `transitionClass` (a background step, never a scale or a lift).
  */
-export const pressClass = "transition duration-150 ease-[cubic-bezier(.2,.8,.2,1)] active:scale-[.985] motion-reduce:transition-none motion-reduce:active:scale-100";
+export const pressClass = "transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] active:scale-[.985] motion-reduce:transition-none motion-reduce:active:scale-100";
 
 /** Tabular figures for numbers that line up (counts, tokens, times). */
 export const numericClass = "tabular-nums";

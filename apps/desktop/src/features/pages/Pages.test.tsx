@@ -307,9 +307,17 @@ test("Recently deleted shows the empty state when only other scopes have rows", 
   const app = await start(f);
   await app.press("id:space:acme");
   await app.press("id:space-pages:acme");
+  await app.waitFor(`id:open-page:${TEAM}`);
   await app.press("id:pages-deleted");
   await app.waitFor("text:No recently deleted pages.");
   expect(app.shows(`id:undelete-page:${PERSONAL}`)).toBe(false);
+  // Inline under the segment: no dialog, and the live pages are hidden.
+  expect(app.shows("id:pages-recently-deleted")).toBe(true);
+  expect(app.shows("id:pages-home")).toBe(true);
+  expect(app.shows(`id:open-page:${TEAM}`)).toBe(false);
+  expect(app.shows("id:pages-reload")).toBe(false);
+  await app.press("id:deleted-pages-refresh");
+  await app.waitFor("text:No recently deleted pages.");
 });
 
 test("Schedule consent sends the exact displayed version and revision, never retries a stale click", async () => {
@@ -841,6 +849,36 @@ test("Live data stops polling in the background, under Settings, and on another 
   before = reads();
   await app.clock!.fastForward(35_000);
   expect(reads()).toBe(before);
+});
+
+test("A page opened while the window is unfocused loads; only the background cancels its read", async () => {
+  const f = pagesFixture();
+  f.state.delayPage = TEAM;
+  f.state.delay = 3000;
+  const app = await start(f, "alice", true);
+  await app.press("id:nav-pages");
+  await app.setLifecycle("inactive");
+  await app.press(`id:open-page:${TEAM}`);
+  await waitCount(app, () => readStart(app, "GET", `/${TEAM}`), 1, "page head reads");
+  await app.setLifecycle("active");
+  await app.setLifecycle("inactive");
+  await app.clock!.fastForward(3_100);
+  await app.waitFor("text:Everything looks good.");
+  expect(readAbort(app, "GET", `/${TEAM}`)).toBe(0);
+  expect(f.calls(`/${TEAM}/data`, "POST")).toHaveLength(1);
+  // Timers still wait for focus.
+  const reads = () => f.calls(`/${TEAM}/data`, "POST").length;
+  const before = reads();
+  await app.clock!.fastForward(35_000);
+  expect(reads()).toBe(before);
+  // Coming back from the background reads again; the background cancels it.
+  f.state.delay = 0;
+  f.state.dataDelay = 8000;
+  await app.setLifecycle("background");
+  await app.setLifecycle("inactive");
+  await waitCount(app, () => readStart(app, "POST", `/${TEAM}/data`), 2, "page data reads");
+  await app.setLifecycle("background");
+  await waitCount(app, () => readAbort(app, "POST", `/${TEAM}/data`), 1, "page data aborts");
 });
 
 const readAbort = (app: App, method: string, path: string) => Number(app.storage()[`pages-abort:${method}:/v1/pages${path}`] ?? 0);

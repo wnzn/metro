@@ -90,6 +90,8 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
      r"|test-fixtures/install-metro-windows-[^/]+\.ps1)"
      r"|\.github/workflows/(?:release|windows-distribution)\.yml", {"windows_updates"}),
     (r"packaging/metro-runner-container\.(?:sh|ps1)", {"containers"}),
+    # The server image's `web-notices` stage runs it.
+    (r"packaging/package\.py", {"containers"}),
 ))
 
 

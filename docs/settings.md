@@ -665,8 +665,10 @@ their runs keep using `METRO_MODEL` until they choose a default.
 A server has one organization. `METRO_ORG_ADMINS` lists its admins by
 **stable user id**: the dev username, or the OIDC `sub`, never a display
 name. Duplicates are ignored. Org admins create and manage organization
-runners ([runners.md](runners.md)). Being an admin gives no access to
-anyone's Spaces or connections. `GET /v1/me` returns `is_org_admin`.
+runners ([runners.md](runners.md)). Admin rights alone give no access to
+anyone's Spaces, Chats, DMs, Pages or connections. With local accounts,
+admins also manage the accounts, and an admin who reissues an account's
+token can sign in as that person. `GET /v1/me` returns `is_org_admin`.
 
 ## Agent prompts (org admins)
 

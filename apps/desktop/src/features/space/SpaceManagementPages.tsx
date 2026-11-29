@@ -55,7 +55,7 @@ export function MembersPage() {
                     key: uid,
                     testID: `member:${uid}`,
                     label: uid === me() ? `${display} (you)` : display,
-                    values: { role: m.role === "owner" ? "Owner" : "Member", id: `@${uid}` },
+                    values: { role: m.role === "owner" ? "Owner" : "Member", id: uid },
                     actions: removable ? (
                       <MoreMenu testID={`member-menu:${uid}`} accessibilityLabel={`More for ${display}`} disabled={!!memberBusy()}
                         triggerRef={(node) => { menuNode = node; }}

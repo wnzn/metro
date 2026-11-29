@@ -337,11 +337,47 @@ class PackageTests(unittest.TestCase):
             for call in codesign.call_args_list:
                 self.assertFalse("--sign" in call.args and "MetroUI.app" in call.args[-1])
             stock_renderer.assert_called_once_with(contents / "MacOS/Metro", stock, contents, target)
+            self.assertEqual(sorted(p.name for p in (stage / "licenses").iterdir()), sorted(package.UI_NOTICES))
             self.assertEqual(package.sha256(stage / "licenses/INTER-OFL.txt"), package.INTER_OFL_SHA)
             self.assertEqual((stage / "licenses/LUCIDE.txt").read_bytes(),
                              (package.RENDERER_SOURCE / package.LUCIDE_NOTICE).read_bytes())
             self.assertEqual((stage / "licenses/VSCODE-ICONS.txt").read_bytes(),
                              (package.RENDERER_SOURCE / package.VSCODE_ICONS_NOTICE).read_bytes())
+
+    def test_web_notices_match_the_desktop_list_and_cover_the_web_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nsh = root / "nsh"
+            nsh.mkdir()
+            package.write(nsh / "LICENSE-APACHE", "Apache")
+            site = root / "Metro"
+            icons = site / "assets/src/ui/icons"
+            (icons / "inspector").mkdir(parents=True)
+            package.write(site / "index.html", "<html>")
+            package.write(icons / "chat.0123456789.svg", "<svg/>")
+            package.write(icons / "inspector/refresh.89abcdef01.svg", "<svg/>")
+            package.write(icons / "brand-openai.aaaaaaaaaa.svg", "<svg/>")
+            brand = package.RENDERER_SOURCE / "src/ui/icons/LICENSE-brand-marks.txt"
+            with (patch.object(package, "NSH_LICENSE_SHA", package.sha256(nsh / "LICENSE-APACHE")),
+                  patch.object(package, "brand_notice", return_value=brand) as brand_check):
+                package.web_notices(site, nsh)
+                licenses = site / "licenses"
+                self.assertEqual(sorted(p.name for p in licenses.iterdir()),
+                                 sorted((*package.UI_NOTICES, package.WEB_NOTICES)))
+                combined = (licenses / package.WEB_NOTICES).read_text(encoding="utf-8")
+                for name in package.UI_NOTICES:
+                    self.assertIn(name, combined)
+                    self.assertIn((licenses / name).read_text(encoding="utf-8").strip(), combined)
+                self.assertIn("ISC", combined)
+                self.assertIn("Copyright (c) 2023 LobeHub", combined)
+                self.assertIn("SIL OPEN FONT LICENSE", combined.upper())
+                # The marks are checked by their source names, not NSH's digest names.
+                self.assertIn(Path("assets/src/ui/icons/brand-openai.svg"), brand_check.call_args.args[1])
+                # A shipped glyph neither notice lists stops the build.
+                shutil.rmtree(licenses)
+                package.write(icons / "unlisted-glyph.0123456789.svg", "<svg/>")
+                with self.assertRaisesRegex(ValueError, "unlisted-glyph.svg"):
+                    package.web_notices(site, nsh)
 
     def test_brand_notice_must_cover_every_shipped_mark(self):
         with tempfile.TemporaryDirectory() as directory:

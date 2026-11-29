@@ -111,6 +111,7 @@ import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, ve
 import { mentionSuggestion } from "./mentions/suggestions";
 import { ThreadPane } from "./replies/ThreadPane";
 import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
+import { runnerPresence } from "./inspector/state";
 import { InspectorHost } from "../ui/inspector";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
@@ -258,13 +259,24 @@ export function RoomHeaderTitle() {
  */
 export function RoomHeaderActions() {
   const paired = () => activeSpace()?.runnerPaired;
+  // Online or offline as the inspector's strip read it; until then only "attached".
+  const online = () => {
+    const p = runnerPresence();
+    return paired() === true && p?.spaceId === activeSpaceId() && p.online !== null ? p.online : null;
+  };
   const people = () => members();
   return (
     <>
       <If when={!headerTight()}>
-        <HeaderStatus testID="runner-state" tone={paired() === true ? "success" : "neutral"}
-          text={paired() === true ? "Runner attached" : paired() === false ? "No runner" : "Runner not confirmed"}
-          tooltip={paired() === true ? "A runner is attached to this Space: agents can work with its files." : "Space settings › Runner attaches one."} />
+        <HeaderStatus testID="runner-state" tone={online() === true ? "success" : "neutral"}
+          text={paired() === true
+            ? online() === null ? "Runner attached" : online() ? "Runner online" : "Runner offline"
+            : paired() === false ? "No runner" : "Runner not confirmed"}
+          tooltip={paired() === true
+            ? online() === false
+              ? "A runner is attached to this Space but isn't connected: agents can't use its files until it is."
+              : "A runner is attached to this Space: agents can work with its files."
+            : "Space settings › Runner attaches one."} />
       </If>
       <If when={activeSpace()?.role === "owner"}>
         <MembersButton testID="manage-space" compact={headerTight()} count={people()?.length ?? null}

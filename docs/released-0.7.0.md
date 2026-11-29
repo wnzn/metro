@@ -71,6 +71,12 @@ and [the desktop's own runner](install.md#the-desktops-own-runner).
 - **Icons** come from a pick list for Pages, and the Space owner sets icons
   for the Space, its rooms and threads
   ([Pages](pages.md#icons-in-the-source-not-released)).
+- **Desktop redesign:** one look across the desktop and web app. A runner's
+  Rotate token… and Delete runner…, a member's Remove… and an agent's
+  Delete… moved into ⋯ menus on their rows. Recently deleted is a choice on
+  the Pages list. The room header says whether the runner is online. The
+  web app follows the browser's colour scheme by default and links its
+  third-party notices from Settings → About.
 
 ## Web app
 

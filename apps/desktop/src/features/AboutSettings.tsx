@@ -1,5 +1,5 @@
 import { appInfo, cleanup, Clipboard, effect, openUrl, platform, signal } from "nsh";
-import { isWebApp } from "../platform";
+import { isWebApp, webOrigin } from "../platform";
 import type { ViewRef } from "nsh";
 import type { ServerUpdate } from "../api/serverUpdate";
 import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../store";
@@ -436,8 +436,12 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
           <OfficialLink label="Release notes" url={currentRelease()} testID="about-releases" />
           <OfficialLink label="Source (GitHub)" url={METRO_SOURCE} testID="about-source" />
           <OfficialLink label="Third-party license sources" url={METRO_LICENSES} testID="about-licenses" />
+          <If when={isWebApp() && webOrigin()}>{origin =>
+            <OfficialLink label="Third-party notices" url={`${origin()}/licenses/NOTICES.txt`} testID="about-notices" />}</If>
         </Row>
-        <Label variant="caption" color="muted">Packaged copies include their license notices in the licenses folder.</Label>
+        <Label variant="caption" color="muted">{isWebApp()
+          ? "This server publishes the web app's license notices."
+          : "Packaged copies include their license notices in the licenses folder."}</Label>
       </SettingRow>
     </SettingsGroup>
     <If when={!isWebApp()} else={<SettingsGroup title="Updates">

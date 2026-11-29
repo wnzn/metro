@@ -124,7 +124,7 @@ class SegmentTests(GitFixture):
             "compose.media.yaml": only("containers", "packaging"),
             "compose.prebuilt.yaml": only("containers", "packaging"),
             "compose.provider-key-file.yaml": only("containers", "packaging"),
-            "packaging/package.py": only("packaging", "previews"),
+            "packaging/package.py": only("containers", "packaging", "previews"),
             "packaging/nsh_ci_tests.py": only("desktop", "packaging", "previews"),
             "packaging/README.md": NOTHING,
             "packaging/windows-msi/README.md": NOTHING,
@@ -195,7 +195,7 @@ class SegmentTests(GitFixture):
         self.assertEqual(self.classify("apps/desktop/App.tsx", "packaging/windows_update_e2e.py"),
                          only("desktop", "containers", "packaging", "previews", "windows_updates"))
         self.assertEqual(self.classify("packaging/package.py", "examples/workspace/check.sh"),
-                         only("rust", "packaging", "previews"))
+                         only("rust", "containers", "packaging", "previews"))
 
     def test_deletions_and_renames_count_both_paths(self):
         self.git("checkout", "-q", "--detach", self.base)
@@ -322,7 +322,7 @@ class EnvironmentTests(GitFixture):
                                 (["crates/server/src/main.rs"],
                                  only("rust", "updates", "containers", "previews", "windows_updates")),
                                 (["apps/desktop/src/features/Shell.tsx"], only("desktop", "containers", "previews")),
-                                (["packaging/package.py"], only("packaging", "previews")),
+                                (["packaging/package.py"], only("containers", "packaging", "previews")),
                                 ([".github/workflows/ci.yml"], EVERYTHING),
                                 (["LICENSE"], EVERYTHING)):
             head = self.change(*paths)

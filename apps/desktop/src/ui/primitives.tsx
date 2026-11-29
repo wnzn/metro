@@ -1339,7 +1339,7 @@ export function SegmentedControl<T extends string>(
         {(option) => (
           <Radio
             class={cx(
-              "group flex-row items-center justify-center rounded-(--radius-sm) checked:bg-card checked:shadow-sm",
+              "group flex-row items-center justify-center rounded-(--radius-sm) checked:bg-segment-selected checked:shadow-sm",
               props.compact ? "min-w-[52px] min-h-[22px] px-(--space-2)" : "min-w-[84px] min-h-[24px] px-(--space-3)",
               // Hover only on unchecked options: a hover background would
               // otherwise cover the checked one under the pointer.
@@ -1680,6 +1680,8 @@ export function SettingRow(props: Testable & { label: string; description?: stri
 export type DataTableColumn = {
   key: string;
   label: string;
+  /** What screen readers say for the column when its short label isn't enough ("This conversation" for "Here"). */
+  accessibilityLabel?: string;
   /** Numbers: end-aligned, tabular figures. */
   numeric?: boolean;
 };
@@ -1708,14 +1710,15 @@ export function DataTable(props: Testable & {
   columns: readonly DataTableColumn[];
   rows: readonly DataTableRow[];
 }) {
-  const cell = (column: DataTableColumn) => cx("flex-1 min-w-0", column.numeric && "items-end");
+  // Basis 0: column widths come from the ratios alone, never from a cell's text, so rows line up.
+  const cell = (column: DataTableColumn) => cx("flex-1 basis-0 min-w-0", column.numeric && "items-end");
   const spoken = (row: DataTableRow) =>
-    [row.label, ...props.columns.map((c) => `${c.label} ${row.values[c.key] ?? "none"}`)].join(", ");
+    [row.label, ...props.columns.map((c) => `${c.accessibilityLabel ?? c.label} ${row.values[c.key] ?? "none"}`)].join(", ");
   return (
     <View class="flex-col" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <View class="flex-row items-end gap-(--space-3) min-h-[32px] px-(--space-3) pb-(--space-1)" accessibilityElementsHidden>
         <View class="flex-1 min-w-0 flex-row items-end gap-(--space-3)">
-        <Text class={cx("flex-[1.3] min-w-0", textClass.xs, "font-medium text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.rowHeader}</Text>
+        <Text class={cx("grow-[1.3] shrink basis-0 min-w-0", textClass.xs, "font-medium text-muted-foreground")} style={{ numberOfLines: 1 }}>{props.rowHeader}</Text>
         <Each of={[...props.columns]} key={(c) => c.key}>
           {(c) => (
             <View class={cell(c())}>
@@ -1731,7 +1734,7 @@ export function DataTable(props: Testable & {
           <View class="flex-col border-t border-border" testID={r().testID}>
             <View class="flex-row items-center gap-(--space-3) min-h-[36px] px-(--space-3) py-(--space-2)">
               <View class="flex-1 min-w-0 flex-row items-center gap-(--space-3)" accessibilityLabel={spoken(r())} focusable={false}>
-                <Text class={cx("flex-[1.3] min-w-0", textClass.sm, "text-foreground")} style={{ numberOfLines: 2 }} accessibilityElementsHidden>{r().label}</Text>
+                <Text class={cx("grow-[1.3] shrink basis-0 min-w-0", textClass.sm, "text-foreground")} style={{ numberOfLines: 2 }} accessibilityElementsHidden>{r().label}</Text>
                 <Each of={[...props.columns]} key={(c) => c.key}>
                   {(c) => (
                     <View class={cell(c())} accessibilityElementsHidden>
@@ -1742,7 +1745,10 @@ export function DataTable(props: Testable & {
                   )}
                 </Each>
               </View>
-              <If when={r().actions}><View class="shrink-0 flex-row items-center">{r().actions}</View></If>
+              {/* Every row keeps the actions slot the header reserves, so the columns line up. */}
+              <If when={props.rows.some((x) => x.actions)}>
+                <View class="w-[32px] shrink-0 flex-row items-center justify-end">{r().actions}</View>
+              </If>
             </View>
             <If when={r().panel}><View class="flex-col px-(--space-3) pb-(--space-3)">{r().panel}</View></If>
           </View>

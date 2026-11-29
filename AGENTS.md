@@ -78,9 +78,10 @@ The rules describe the current source. For the published changes, see
   deleted Space. It revokes its dedicated token, detaches its runner and
   stops its runs.
 - A server has one organization. Org admins are the stable user ids in
-  `METRO_ORG_ADMINS`, a JSON array. There's no other admin role, and being
-  an admin grants no access to anyone's Spaces, Chats, DMs, pages or
-  connections.
+  `METRO_ORG_ADMINS`, a JSON array. There's no other admin role. Admin
+  rights get no bypass in any Space, Chat, DM, Page or connection access
+  check. With local accounts, admins manage the managed accounts and can
+  reissue one's token, which lets them sign in and act as that person.
 - The database is pinned to one identity namespace. Never assign legacy or
   foreign history to anyone.
 - The **directory** lets signed-in people find others who have signed in to
@@ -687,9 +688,11 @@ The rules describe the current source. For the published changes, see
     web view (nsh.json `webview`), or in a browser tab on the web app and
     where none is available. The web view stops any navigation that isn't
     https as soon as it reports it and goes back (its first request may
-    already be sent). It has a download listener, so the platform never
-    saves to Downloads: NSH stages the file in Metro's data folder and
-    Metro deletes it when it finishes.
+    already be sent). It has a download listener, so per NSH's `onDownload`
+    contract (not verified natively) the platform doesn't save to
+    Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
+    the transfer, so the bytes are fetched; Metro deletes the staged file
+    when it finishes, fails or is cancelled, and sweeps leftovers at start.
 - **Web app** (in the source, not released): `metro-server` serves the
   desktop app's NSH web build at `/` from `METRO_WEB_DIR` (the server image
   sets it; without it `/` still redirects to `/admin`). Same origin only,
@@ -703,7 +706,10 @@ The rules describe the current source. For the published changes, see
   isn't loopback or Tailscale shows "Not secure". It never uses the
   launcher bridge, local files or another server: those features are
   hidden or say "Available in the desktop app" (`src/platform.ts`), never a
-  control that fails.
+  control that fails. The web build carries the UI's third-party notices
+  in `licenses/` (`NOTICES.txt` combines them), staged by `package.py` from
+  the same list as the desktop packages; the server image also keeps them in
+  `/usr/share/metro/licenses`.
 - **Transport.** Prefer HTTPS or SSH forwarding. The desktop and `/admin`
   require informed consent before sending a token over ordinary plain HTTP;
   runner and CLI clients warn rather than prompt. Direct loopback and
@@ -774,8 +780,9 @@ The rules describe the current source. For the published changes, see
   a GUI launch on a Mac (the Mac install check was headless), real vendor
   accounts and sign-ins, a real commercial provider, production auth,
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
-  video playback and seeking, and the native file picker for library
-  uploads, until a run is recorded.
+  video playback and seeking, the native file picker for library uploads,
+  and the web view's download staging on each platform, until a run is
+  recorded.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.

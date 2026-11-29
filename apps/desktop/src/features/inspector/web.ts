@@ -101,8 +101,50 @@ export function webViewMayShow(url: string): boolean {
  * when `path` is exactly one file directly inside it; otherwise null, and
  * nothing is removed.
  */
+const DOWNLOAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const S_IFMT = 0o170000, S_IFREG = 0o100000, S_IFDIR = 0o040000;
+
+export type DownloadFs = {
+  readdir(path: string): Promise<string[]>;
+  lstat(path: string): Promise<{ mode: number }>;
+  unlink(path: string): Promise<void>;
+  rmdir(path: string): Promise<void>;
+};
+
+/**
+ * Removes what an earlier run left in `<dataDir>/downloads/` (a crash, or a
+ * transfer still running when the app quit): each `<id>` folder whose name
+ * could be a download id, the regular files directly inside it, then the
+ * folder. Links and anything else are left alone, and so is a folder that
+ * isn't empty afterwards. Errors are ignored: this is best effort.
+ */
+export async function sweepStagedDownloads(dataDir: string | null, fs: DownloadFs): Promise<number> {
+  if (!dataDir) return 0;
+  const sep = dataDir.includes("\\") && !dataDir.includes("/") ? "\\" : "/";
+  const root = `${dataDir.replace(/[\\/]+$/, "")}${sep}downloads`;
+  let removed = 0;
+  let ids: string[];
+  try { ids = await fs.readdir(root); } catch { return 0; }
+  for (const id of ids) {
+    if (!DOWNLOAD_ID.test(id)) continue;
+    const dir = `${root}${sep}${id}`;
+    try {
+      if (((await fs.lstat(dir)).mode & S_IFMT) !== S_IFDIR) continue;
+      for (const name of await fs.readdir(dir)) {
+        if (name === "." || name === ".." || name.includes("/") || name.includes("\\")) continue;
+        const file = `${dir}${sep}${name}`;
+        if (((await fs.lstat(file)).mode & S_IFMT) !== S_IFREG) continue;
+        await fs.unlink(file);
+        removed++;
+      }
+      await fs.rmdir(dir);
+    } catch { /* best effort */ }
+  }
+  return removed;
+}
+
 export function stagedDownload(dataDir: string | null, id: string, path: string): { file: string; dir: string } | null {
-  if (!dataDir || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+  if (!dataDir || !DOWNLOAD_ID.test(id)) return null;
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
   const dir = `${norm(dataDir)}/downloads/${id}`;
   const file = norm(path);

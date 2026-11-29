@@ -130,13 +130,16 @@ node dev/mock-server.mjs       # Node >= 22.18; users alice, bob, carol (fake to
 The server image serves the same app in browsers at `/` (the admin panel
 stays at `/admin`). Its `web` stage runs `nsh package App.tsx --target web`
 with the pinned NSH CLI and web runtime (checked by SHA-256 in the
-`Dockerfile`), and the image sets `METRO_WEB_DIR` to the result. A
+`Dockerfile`); its `web-notices` stage adds the UI's third-party notices
+(`packaging/package.py web-notices`, the desktop packages' list), and the
+image sets `METRO_WEB_DIR` to the result. A
 `cargo build` never needs NSH: without `METRO_WEB_DIR`, `/` redirects to
 `/admin` as before. To serve your own build from source:
 
 ```sh
 nsh component add web                       # once: NSH's web runtime
 nsh package App.tsx --target web --icon assets/metro-256.png --out .nsh/web
+python3 ../../packaging/package.py web-notices --nsh-root "$(dirname "$(dirname "$(command -v nsh)")")" .nsh/web/Metro
 METRO_WEB_DIR="$PWD/.nsh/web/Metro" cargo run --bin metro-server   # with your usual METRO_* settings
 ```
 

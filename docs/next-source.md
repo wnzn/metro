@@ -68,9 +68,12 @@ release files and images named in these docs are 0.6.5's.
   - The web view stays on https pages: it stops any other navigation (a
     link, a redirect) as soon as it's reported and goes back. That happens
     after the navigation starts, so its first request may already have gone
-    out. A page's downloads are never saved to your Downloads folder: the
-    file is staged in Metro's data folder and deleted as soon as it
-    finishes. Don't open private or credential-bearing links there.
+    out. A page's downloads aren't meant to reach your Downloads folder:
+    NSH stages the file in Metro's data folder (its documented behaviour,
+    not yet checked natively on each platform). The file is still
+    downloaded in full, then deleted when it finishes, fails or is
+    cancelled; anything left over is removed the next time Metro starts.
+    Don't open private or credential-bearing links there.
   - If you had the Chat's Agent runs panel open in 0.6, the inspector opens
     once on Runs in the Chat; otherwise it starts minimized.
   - Icons come from a searchable pick list: a Page's icon (with edit
@@ -86,6 +89,23 @@ release files and images named in these docs are 0.6.5's.
     [Files](spaces.md#files-in-the-source-not-released),
     [Usage](spaces.md#usage-in-the-source-not-released) and
     [Context](spaces.md#context-in-the-source-not-released).
+- **Desktop redesign.** One look across the desktop and web app, in dark
+  and light. What moved or changed:
+  - Rare actions sit in a ⋯ menu on their row: a runner's **Rotate
+    token…** and **Delete runner…** (Settings → Runners), a member's
+    **Remove…** (Space settings → Members, now a table) and an agent's
+    **Delete…** (Space settings → Agents). Each still confirms first.
+  - Pages: **Recently deleted** is a choice beside **Pages** at the top of
+    the list, and shows the deleted pages in place of the live ones.
+  - Usage in the inspector is one table.
+  - The room header's runner status says **Runner online** or **Runner
+    offline**, as the inspector's strip does.
+  - The plain-HTTP question's **Connect anyway** is drawn as the risky
+    choice, beside Cancel.
+  - The web app follows the browser's light or dark preference until you
+    choose one. Under 720 points wide its navigation is a drawer, and from
+    720 to 1023 an icon rail. Settings → About links the web app's
+    third-party notices, which the server serves at `/licenses/NOTICES.txt`.
 
 ## New and changed APIs
 

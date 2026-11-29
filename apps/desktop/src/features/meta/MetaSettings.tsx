@@ -24,14 +24,15 @@ export function MetaSettings() {
           </SettingRow>
         </SettingsGroup>
         <SettingsGroup title="Spaces Metro can use">
-          <If when={spaces().length === 0}><SettingRow label="You're not in any Spaces." /></If>
-          <Column padX={4} padY={3} gap={2}>
-            <Each of={spaces()} key={s => s.id}>{s =>
-              <Checkbox label={s().name} testID={`metro-chat-space:${s().id}`}
-                checked={!access().excluded_space_ids.includes(s().id)} disabled={!access().enabled || spaceAccessBusy()}
-                onChange={included => setSpaceIncluded(s().id, included)} />
-            }</Each>
-          </Column>
+          <If when={spaces().length > 0} else={<SettingRow label="You're not in any Spaces." />}>
+            <Column padX={4} padY={3} gap={2}>
+              <Each of={spaces()} key={s => s.id}>{s =>
+                <Checkbox label={s().name} testID={`metro-chat-space:${s().id}`}
+                  checked={!access().excluded_space_ids.includes(s().id)} disabled={!access().enabled || spaceAccessBusy()}
+                  onChange={included => setSpaceIncluded(s().id, included)} />
+              }</Each>
+            </Column>
+          </If>
         </SettingsGroup>
         <Column gap={1}>
           <Label variant="caption" color="muted">{NOTICE_BODY}</Label>

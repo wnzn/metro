@@ -88,9 +88,11 @@ export function WebTab(props: { conversation: string; events: readonly RoomEvent
  * view reports it, and the view goes back (or closes when there's nothing to
  * go back to). That happens after the navigation starts, so its first
  * request may already have gone out. Downloads have a listener, so the
- * platform's own download handling (which may save to Downloads) never
- * runs: NSH stages the file in Metro's data folder, and it's deleted as soon
- * as it finishes.
+ * platform's own download handling (which may save to Downloads) doesn't
+ * run, per NSH's `onDownload` contract: NSH stages the file in Metro's data
+ * folder. NSH can't cancel the transfer, so the bytes are still fetched; the
+ * staged file is deleted when it finishes, fails or is cancelled, and
+ * anything left over is swept at the next start (sweepStagedDownloads).
  */
 function Browser(props: { url: string; onClose: () => void }) {
   let view: WebViewRef | undefined;
@@ -111,10 +113,14 @@ function Browser(props: { url: string; onClose: () => void }) {
     if (!e.loading) failure.set(null);
   };
   const onDownload = (e: WebViewDownload) => {
-    if (e.state === "started") notice.set("Downloads aren't available here. Open the page in your browser to download files.");
-    if (e.state !== "finished") return;
+    if (e.state === "started") {
+      notice.set("Downloads aren't available here. Open the page in your browser to download files.");
+      return;
+    }
+    // Finished, failed or cancelled (also when the tab closes): remove
+    // whatever NSH staged. NSH can't cancel the transfer itself.
     const staged = stagedDownload(proc.dataDir, e.id, e.path);
-    if (staged) void unlink(staged.file).then(() => rmdir(staged.dir)).catch(() => {});
+    if (staged) void unlink(staged.file).catch(() => {}).then(() => rmdir(staged.dir)).catch(() => {});
   };
   return (
     <Column grow testID="web-browser">

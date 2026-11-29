@@ -477,6 +477,16 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   assert((await text("prompt-room-default-text")) === "Room default <b>text</b>", "default rendered as HTML");
   await click("#prompt-room-copy");
   assert(await evaluate(value("prompt-room")) === "Room default <b>text</b>", "default not copied");
+  // Over custom text, it asks first; cancelling keeps the text.
+  await type("prompt-room", "My own words");
+  await click("#prompt-room-copy");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-cancel");
+  assert(await evaluate(value("prompt-room")) === "My own words", "replaced custom text without asking");
+  await click("#prompt-room-copy");
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-ok");
+  await waitFor("document.getElementById('prompt-room').value === 'Room default <b>text</b>'");
   const before = mock.settingsPatches.length;
   await type("prompt-room", "x".repeat(41));
   await submit("prompts-form");

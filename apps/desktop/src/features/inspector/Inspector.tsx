@@ -42,6 +42,7 @@ import {
   TABS,
   targetKey,
   visibleTabs,
+  runnerPresence,
 } from "./state";
 import type { InspectorPlace, InspectorTab, InspectorTarget } from "./state";
 import { ChatToolsTab, SpaceToolsTab } from "./ToolsTab";
@@ -156,6 +157,15 @@ export function Inspector(props: { place: InspectorPlace }) {
     returnMs: 30_000,
     // Opening one of its tabs reads it again (the strip's answer may be old).
     triggers: [{ on: () => toolsOpened() + filesOpened() + contextOpened(), delayMs: () => 0 }],
+  });
+  effect(() => {
+    const v = caps.value(), r = room();
+    if (!r || !v || v.key !== `caps:${r.spaceId}` || !v.data) return;
+    const online = v.data.runner ? v.data.runner.online : null;
+    untracked(() => {
+      const before = runnerPresence();
+      if (before?.spaceId !== r.spaceId || before.online !== online) runnerPresence.set({ spaceId: r.spaceId, online });
+    });
   });
   const usage = resource<PersonalUsage>({
     key: () => key() && (wants("usage") || strip() && facts().tokens) ? `usage:${key()}:${deviceTimeZone()}` : null,

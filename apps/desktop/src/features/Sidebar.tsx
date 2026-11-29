@@ -51,8 +51,10 @@ import { activeDm, dmUnread, openMessages } from "./dms/state";
  * `mode`: the whole panel; collapsed to an icon `rail` (the same places,
  * each Space as its initial, the account at the bottom); `hidden` (a
  * narrow window); or a `drawer` over the page (the web app in a narrow
- * browser; ./navigation opens it). The panel stays mounted while collapsed,
- * so a half-typed Space name is still there when it opens again.
+ * browser; ./navigation opens it). The panel stays mounted while collapsed
+ * to the rail or hidden, so a half-typed Space name is still there when it
+ * opens again. The drawer mounts its own copy each time it opens, and
+ * crossing 720 wide swaps one for the other, so a draft there doesn't survive.
  */
 export function Sidebar(props: { mode: NavigationMode }) {
   watchInstalledRunner();

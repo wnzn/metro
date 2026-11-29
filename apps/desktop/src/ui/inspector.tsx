@@ -150,13 +150,13 @@ export function InspectorHeader(props: { children?: JSX.Element }) {
 
 export type InspectorTabItem<T extends string> = { value: T; label: string; testID?: string; attention?: boolean };
 
-/** The inspector's tabs: a segmented row (the chosen one a raised thumb) that scrolls sideways when the panel is narrow. */
+/** The inspector's tabs: a segmented row (the chosen one a raised thumb) that wraps onto a second line when the panel is narrow, so no tab is hidden. */
 export function InspectorTabs<T extends string>(props: {
   tabs: readonly InspectorTabItem<T>[]; value: T | null; onChange: (value: T) => void; accessibilityLabel: string; testID?: string;
 }) {
   return (
-    <Scroll horizontal scrollbar={false} class="flex-1 min-w-0">
-      <View class="flex-row items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px]" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
+    <View class="flex-1 min-w-0 flex-row">
+      <View class="flex-row flex-wrap items-center gap-[2px] rounded-(--radius-md) bg-muted p-[2px] max-w-full" role="tablist" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
         <Each of={props.tabs} key={t => t.value}>
           {tab => {
             const selected = () => props.value === tab().value;
@@ -169,7 +169,7 @@ export function InspectorTabs<T extends string>(props: {
                 testID={tab().testID}
                 onPress={() => props.onChange(tab().value)}
                 class={cx("relative flex-row items-center min-h-[26px] rounded-(--radius-sm) px-(--space-2)",
-                  selected() ? "bg-card shadow-sm" : "hover:bg-card/60", transitionClass, focusRingClass)}
+                  selected() ? "bg-segment-selected shadow-sm" : "hover:bg-secondary-hover", transitionClass, focusRingClass)}
               >
                 <Text class={cx(textClass.sm, "font-medium", selected() ? "text-foreground" : "text-muted-foreground")}>{tab().label}</Text>
                 <If when={tab().attention}>
@@ -180,7 +180,7 @@ export function InspectorTabs<T extends string>(props: {
           }}
         </Each>
       </View>
-    </Scroll>
+    </View>
   );
 }
 
