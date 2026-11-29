@@ -7,7 +7,7 @@ import type { App, ColorScheme } from "nsh/test";
 import theme from "../../theme/theme.json";
 import { AGENT_PALETTE } from "./agentAvatar";
 import { APPEARANCE_KEY } from "./appearance";
-import { pickerInputInkClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, selectSearchClass, spaceTileClass, spaceTileFor } from "./tokens";
+import { focusRingClass, pressClass, transitionClass, pickerInputInkClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, selectSearchClass, spaceTileClass, spaceTileFor } from "./tokens";
 import { launched } from "../../test/launched";
 
 type Palette = Record<string, string>;
@@ -203,6 +203,12 @@ test("every text pair the primitives draw meets WCAG AA, and every essential edg
     }
   }
   expect(failures).toEqual([]);
+});
+
+test("the focus ring never animates: controls transition colours only, never box-shadow", () => {
+  const animatesShadow = /(^|\s)(?:[a-z-]+:)*transition(?:-all|-shadow)?(?=\s|$)/;
+  for (const cls of [pressClass, transitionClass]) expect(animatesShadow.test(cls)).toBe(false);
+  expect(focusRingClass.includes("transition")).toBe(false);
 });
 
 test("the chosen segment is the brightest step in dark and the lightest in light, above a hovered one", () => {

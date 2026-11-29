@@ -282,7 +282,7 @@ export function EmptyState(props: { title: string; text?: string; testID?: strin
 export function SuggestionChip(props: { label: string; onPress: () => void; disabled?: boolean; testID?: string; accessibilityLabel?: string }) {
   return (
     <Button
-      class={cx("rounded-(--radius-sm) bg-secondary px-(--space-3) py-[6px] hover:bg-secondary-hover active:bg-secondary-hover active:scale-[.985] transition duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50", focusRing)}
+      class={cx("rounded-(--radius-sm) bg-secondary px-(--space-3) py-[6px] hover:bg-secondary-hover active:bg-secondary-hover active:scale-[.985] transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50", focusRing)}
       disabled={props.disabled}
       onPress={props.onPress}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
