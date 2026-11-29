@@ -26,7 +26,7 @@ import {
 import type { Room } from "../store";
 import { goPages, pages, pagesRoute } from "../pagesState";
 import { dismissRunnerOffer, runnerOfferCount, watchInstalledRunner } from "../runnersState";
-import { AccountMenu, Action, Banner, Column, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, Surface } from "../ui";
+import { AccountMenu, Action, Banner, Column, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, spaceInitial, Surface } from "../ui";
 import type { AccountMenuItem, Tone } from "../ui";
 import { loadSavedServers, signOut } from "../savedWorkspaces";
 import { settingsPageDot } from "./SettingsView";
@@ -119,6 +119,7 @@ function SidebarRail() {
               label={`Space ${space().name}`}
               initial={spaceInitial(space().name)}
               seed={space().id}
+              mark={space().icon}
               selected={space().id === activeSpaceId() && mainPlace() === "space"}
               onPress={() => void selectSpace(space().id)}
               menu={[
@@ -145,11 +146,7 @@ function SidebarRail() {
   );
 }
 
-/** A Space's tile in the rail: the first letter or digit of its name. */
-export function spaceInitial(name: string): string {
-  const ch = [...name.trim()].find((c) => /[\p{L}\p{N}]/u.test(c));
-  return (ch ?? "#").toLocaleUpperCase();
-}
+export { spaceInitial };
 
 /** The new-Space form is open (the rail's New Space opens the panel on it). */
 const addingSpace = signal(false);
@@ -202,7 +199,7 @@ function SpacesSection(props: { visible: boolean }) {
             <NavItem
               testID={`space:${space().id}`}
               label={space().name}
-              tile={{ initial: spaceInitial(space().name), seed: space().id }}
+              tile={{ initial: spaceInitial(space().name), seed: space().id, mark: space().icon }}
               expanded={spaceExpanded(space().id)}
               dot={spaceRunning(space().id) ? "the agent is working here" : undefined}
               tooltip={space().role === "owner" ? `${space().name} · you own this Space` : undefined}
@@ -228,8 +225,8 @@ function SpacesSection(props: { visible: boolean }) {
                   onPress={() => goPages({ kind: "home", spaceId: space().id })} />
                 <If when={mainPlace() === "pages" && pagesRoute().spaceId === space().id}>
                   <Each of={pages().filter(page => page.space_id === space().id)} key={page => page.id}>
-                    {page => <NavItem testID={`space-page:${page().id}`} label={[page().icon, page().title].filter(Boolean).join(" ")}
-                      icon="file" depth={2} selected={false}
+                    {page => <NavItem testID={`space-page:${page().id}`} label={page().title} mark={page().icon}
+                      icon="file" depth={2} selected={selectedPage(page().id)}
                       onPress={() => goPages({ kind: "page", id: page().id, spaceId: space().id })} />}
                   </Each>
                 </If>
@@ -272,7 +269,7 @@ function PinnedPages() {
   return <If when={pinned().length}>
     <NavGroup testID="pinned-pages">
       <Each of={pinned()} key={p => p.id}>{p =>
-        <NavItem depth={1} icon="file" label={[p().icon, p().title].filter(Boolean).join(" ")}
+        <NavItem depth={1} icon="file" label={p().title} mark={p().icon}
           testID={`pinned-page:${p().id}`} selected={selectedPage(p().id)}
           onPress={() => goPages({ kind: "page", id: p().id, spaceId: p().space_id ?? undefined })} />
       }</Each>
@@ -323,6 +320,7 @@ function RoomTree() {
             testID={`room:${row().room.id}`}
             label={row().room.name}
             icon={row().depth > 1 ? "thread" : "hash"}
+            mark={row().room.icon}
             depth={row().depth}
             selected={row().room.id === activeRoomId() && view() === "room" && mainPlace() === "space"}
             onPress={() => selectRoom(row().room.id)}

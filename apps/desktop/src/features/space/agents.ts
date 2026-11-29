@@ -26,6 +26,7 @@ export const TOOL_LABELS: Readonly<Record<string, { label: string; description: 
   "workspace.check": { label: "Run checks", description: "Run checks defined by the runner operator.", group: "workspace" },
   "workspace.mcp_list": { label: "List MCP tools", description: "See the operator's MCP tools.", group: "workspace" },
   "workspace.mcp": { label: "Use MCP tools", description: "Call the operator's MCP tools.", group: "workspace" },
+  "skill.read": { label: "Read skills", description: "Read enabled skills from the runner's skills folder. On by default.", group: "workspace" },
   threads: { label: "Threads", description: "Start and reply in threads in this Space.", group: "workspace" },
   web_search: { label: "Search the web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
   web_fetch: { label: "Read web pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
@@ -39,8 +40,7 @@ export function toolInfo(id: string) {
 }
 
 export function isOptInTool(id: string) {
-  const group = toolInfo(id)?.group;
-  return group === "web" || group === "pages";
+  return toolInfo(id)?.group === "pages";
 }
 
 export type AgentList = {

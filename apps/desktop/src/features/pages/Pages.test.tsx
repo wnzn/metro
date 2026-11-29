@@ -1052,6 +1052,33 @@ test("Source conflict preserves my changes, diffs the new head, and requires an 
   expect(saves().map(r => r.body)).toEqual([{ base_version: 1, source: edited }, { base_version: 2, source: edited }]);
 });
 
+test("a Space Page editor can choose and clear an icon without managing members or publishing a version", async () => {
+  const f = pagesFixture();
+  f.f.state.spaces.get("acme")!.members.add("bob");
+  f.entries.set(TEAM, { ...f.entries.get(TEAM)!, members_edit: true });
+  const app = await start(f, "bob");
+  await jump(app);
+  await menu(app, "page-settings");
+  expect(app.shows("id:page-members-edit")).toBe(false);
+  await app.press("id:page-setting-icon");
+  await app.type("id:page-setting-icon-search", "pin");
+  await app.keyboard.press("return");
+  await app.press("id:page-save-settings");
+  await app.waitFor("id:page-settings-sheet", { state: "gone" });
+  expect(f.calls(`/${TEAM}`, "PATCH").map(r => r.body)).toEqual([{ icon: "📍" }]);
+  expect(f.entries.get(TEAM)!.head_version).toBe(1);
+  await app.press("id:nav-pages");
+  await app.waitFor(`id:open-page:${TEAM} >> text:📍`);
+  await app.press(`id:open-page:${TEAM}`);
+  await app.waitFor("id:page-renderer");
+  await menu(app, "page-settings");
+  await app.press("id:page-setting-icon");
+  await app.press("id:page-setting-icon-pick:none");
+  await app.press("id:page-save-settings");
+  await app.waitFor("id:page-settings-sheet", { state: "gone" });
+  expect(f.calls(`/${TEAM}`, "PATCH").at(-1)?.body).toEqual({ icon: null });
+});
+
 test("Settings rename, history restore, delete and undelete preserve version checks", async () => {
   const f = pagesFixture();
   const app = await start(f);

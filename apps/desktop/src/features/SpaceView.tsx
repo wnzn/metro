@@ -19,6 +19,7 @@
 import { announce, cleanup, computed, effect, keymap, signal, untracked } from "nsh";
 import type { JSX } from "nsh";
 import type { Bounds, ViewRef } from "nsh";
+import { RoomIconMenu } from "./space/RoomIconMenu";
 import {
   actionError,
   activeRoom,
@@ -66,6 +67,7 @@ import {
   Column,
   ComposerContext,
   ComposerHint,
+  IconMark,
   InlineLink,
   Label,
   Modal,
@@ -76,6 +78,8 @@ import {
   Row,
   SuggestionList,
   SuggestionOption,
+  SpaceTile,
+  spaceInitial,
   Surface,
   ToolbarIconButton,
   modalOpen,
@@ -209,14 +213,19 @@ export function RoomHeaderTitle() {
   return (
     // Grows into the room the header row leaves; the names truncate before the parent's link does.
     <Row grow align="center" gap={2} testID="room-header">
+      <If when={activeSpace()}>{space => <SpaceTile initial={spaceInitial(space().name)} seed={space().id} mark={space().icon} />}</If>
       <Label variant="body" color="muted" lines={1} tooltip={ROOM_DESCRIPTION}>
         {activeSpace()?.name ?? ""}
       </Label>
       <Label variant="body" color="muted">
         ›
       </Label>
+      <If when={activeRoom()?.icon || activeRoom()?.parentRoomId}>
+        <IconMark value={activeRoom()?.icon} fallback={activeRoom()?.parentRoomId ? "thread" : "hash"} />
+      </If>
       <Label variant="heading" lines={1} testID="room-title" heading tooltip={parent() ? undefined : ROOM_DESCRIPTION}>
-        {activeRoom() ? `# ${activeRoom()!.name}` : roomsPending() ? "Loading rooms…" : "No room selected"}
+        {activeRoom() ? `${activeRoom()?.icon || activeRoom()?.parentRoomId ? "" : "# "}${activeRoom()!.name}` :
+          roomsPending() ? "Loading rooms…" : "No room selected"}
       </Label>
       <If when={parent()}>
         {(p) => (
@@ -224,7 +233,8 @@ export function RoomHeaderTitle() {
             <Label variant="caption" color="muted" lines={1}>
               from
             </Label>
-            <InlineLink testID="open-parent" label={`# ${p().name}`} accessibilityLabel={`Thread delegated from # ${p().name}. Open the parent room`} onPress={() => selectRoom(p().id)} />
+            <If when={p().icon}><IconMark value={p().icon} fallback="hash" size={14} /></If>
+            <InlineLink testID="open-parent" label={p().icon ? p().name : `# ${p().name}`} accessibilityLabel={`Thread delegated from # ${p().name}. Open the parent room`} onPress={() => selectRoom(p().id)} />
           </Row>
         )}
       </If>
@@ -241,6 +251,7 @@ export function RoomHeaderActions() {
         label={paired() === true ? "Runner attached" : paired() === false ? "No runner" : "Runner not confirmed"} />
       <If when={activeSpace()?.role === "owner"}>
         <Action testID="manage-space" label="Members" onPress={() => openManage()} />
+        <If when={activeRoom()}>{r => <RoomIconMenu spaceId={activeSpaceId() ?? ""} roomId={r().id} icon={r().icon} thread={!!r().parentRoomId} />}</If>
       </If>
       <ToolbarIconButton
         testID="space-settings-open"

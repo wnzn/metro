@@ -3205,9 +3205,28 @@ export async function spaceGone(spaceId: string, message: string): Promise<void>
   if (current() && !spaces().some((s) => s.id === spaceId)) notice.set(message);
 }
 
-/** A Space's name changed (src/features/space): show it everywhere at once. */
-export function spaceRenamed(spaceId: string, name: string) {
-  spaces.set(spaces().map((s) => (s.id === spaceId ? { ...s, name } : s)));
+/** Space settings saved metadata: show it everywhere at once. */
+export function updateSpaceMetadata(spaceId: string, meta: Pick<Space, "name" | "icon">) {
+  spaces.set(spaces().map((s) => (s.id === spaceId ? { ...s, ...meta } : s)));
+}
+
+/** Update an existing room or thread, never a newly selected destination. */
+export async function saveRoomIcon(sid: string, rid: string, icon: string | null): Promise<boolean> {
+  const c = client;
+  if (!c || spaces().find(s => s.id === sid)?.role !== "owner" || !roomsOf(sid).some(r => r.id === rid)) return false;
+  const valid = guard(sid);
+  const request = nextAccessRequest();
+  try {
+    const saved = await c.updateRoomIcon(sid, rid, icon);
+    if (!valid() || newerSpaceDenial(sid, request) || roomDeniedAtOrAfter(scopeKey(sid, rid), request)) return false;
+    verifyRoomAccess(sid, rid, request);
+    const list = roomsBySpace()[sid];
+    if (list) roomsBySpace.set({ ...roomsBySpace(), [sid]: list.map(r => r.id === rid ? { ...r, icon: saved.icon } : r) });
+    return true;
+  } catch (error) {
+    if (valid() && error instanceof ApiError && error.kind === "auth") disconnect(error.message);
+    throw error;
+  }
 }
 
 function mergeSpaceRunnerHint(s: Space, previous: Space | undefined, request: number): Space {

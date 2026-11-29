@@ -7,7 +7,7 @@ import { cleanup, effect, keymap, List, Scroll, signal, Text, untracked, View } 
 import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
 import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
-import { Icon, SpaceTile } from "./chrome";
+import { Icon, IconMark, SpaceTile } from "./chrome";
 import type { IconColor, IconName } from "./chrome";
 import {
   actionDisabledClass,
@@ -428,10 +428,11 @@ export function NavItem(
     prefix?: string;
     /** An icon of the app's family before the label, in place of `prefix`. */
     icon?: IconName;
+    mark?: string | null;
     /** A small avatar in place of an icon or tile. */
     avatar?: JSX.Element;
     /** A rounded letter tile before the label (a Space), its color fixed by `seed`. */
-    tile?: { initial: string; seed: string };
+    tile?: { initial: string; seed: string; mark?: string | null };
     /** A chevron at the end: the row opens a group (a Space's rooms). */
     expanded?: boolean;
     /** A quiet note after the label (a role, a count). */
@@ -478,18 +479,18 @@ export function NavItem(
           when={props.tile}
           else={
             <If
-              when={props.icon}
+              when={props.icon || props.mark}
               else={
                 <If when={props.prefix !== ""}>
                   <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.prefix ?? "#"}</Text>
                 </If>
               }
             >
-              {(name) => <Icon name={name()} color={props.selected ? "sidebar-indicator" : "sidebar"} />}
+              <IconMark value={props.mark} fallback={props.icon} color={props.selected ? "sidebar-indicator" : "sidebar"} />
             </If>
           }
         >
-          {(t) => <SpaceTile initial={t().initial} seed={t().seed} />}
+          {(t) => <SpaceTile initial={t().initial} seed={t().seed} mark={t().mark} />}
         </If>}>{props.avatar}</If>
       </View>
       <Text
@@ -1548,16 +1549,19 @@ function useHeadingFocus(wanted: () => boolean | undefined) {
   return ref.set;
 }
 
-export function PageHeader(props: Testable & { title: string; eyebrow?: string; subtitle?: string; scope?: PageScope; focusTitle?: boolean; children?: JSX.Element }) {
+export function PageHeader(props: Testable & { title: string; mark?: string | null; icon?: IconName; eyebrow?: string; subtitle?: string; scope?: PageScope; focusTitle?: boolean; children?: JSX.Element }) {
   const titleRef = useHeadingFocus(() => props.focusTitle);
   return (
     <View class="flex-row items-start gap-(--space-4) pb-(--space-2)" testID={props.testID}>
       <View class="flex-1 min-w-0 flex-col gap-(--space-1)">
         <If when={props.eyebrow}><Label variant="meta">{props.eyebrow}</Label></If>
-        <Text class={cx(textClass["2xl"], "font-semibold tracking-tight text-foreground")} role="header"
-          ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
-          {props.title}
-        </Text>
+        <View class="flex-row items-center gap-(--space-2)">
+          <IconMark value={props.mark} fallback={props.icon} size={20} />
+          <Text class={cx(textClass["2xl"], "min-w-0 shrink font-semibold tracking-tight text-foreground")} role="header"
+            ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
+            {props.title}
+          </Text>
+        </View>
         <If when={props.subtitle}>
           <Text class={cx(textClass.sm, "text-muted-foreground")}>{props.subtitle}</Text>
         </If>
@@ -1621,9 +1625,7 @@ const itemRowClass = "flex-row items-center gap-(--space-3) min-h-[52px] border-
 function ItemRowBody(props: { label: string; description?: string; mark?: string; icon?: IconName }) {
   return <>
     <View class="size-[32px] shrink-0 items-center justify-center rounded-(--radius-sm) bg-muted" accessibilityElementsHidden>
-      <If when={props.mark} else={<Icon name={props.icon ?? "file"} size={16} color="muted" />}>
-        <Text class={cx(textClass.sm, "text-foreground")} style={{ numberOfLines: 1 }}>{props.mark}</Text>
-      </If>
+      <IconMark value={props.mark} fallback={props.icon ?? "file"} />
     </View>
     <View class="flex-1 min-w-0 flex-col gap-px">
       <Text class={cx(textClass.sm, "font-medium text-foreground")} style={{ numberOfLines: 2 }}>{props.label}</Text>

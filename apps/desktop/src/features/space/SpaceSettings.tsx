@@ -18,6 +18,7 @@ import {
   Column,
   compactWidth,
   Field,
+  IconPicker,
   IconButton,
   Label,
   Modal,
@@ -62,6 +63,7 @@ import {
   deleteNameMatches,
   deleteSpaceNow,
   descriptionDraft,
+  iconDraft,
   details,
   detailsError,
   draftDirty,
@@ -262,7 +264,7 @@ function GeneralPage() {
         </Column>
       }
     >
-      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member of this Space sees its name and description." : "Only the owner can change this."} />
+      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member sees this Space’s name, description and icon." : "Only the owner can change this."} />
       <If when={detailsError()}>
         {(m) => (
           <Banner variant="inline" tone="danger" testID="space-details-error" message={m()} action={<Action label="Try again" onPress={() => void loadDetails()} />} />
@@ -297,6 +299,9 @@ function GeneralPage() {
             >
               <SettingRow label="Name" stacked>
                 <Field testID="space-name" accessibilityLabel="Space name" value={nameDraft()} onChange={nameDraft.set} placeholder="Space name" disabled={savingGeneral()} />
+              </SettingRow>
+              <SettingRow label="Icon" stacked>
+                <IconPicker testID="space-icon" accessibilityLabel="Space icon" value={iconDraft()} onChange={iconDraft.set} disabled={savingGeneral()} />
               </SettingRow>
               <SettingRow label="Description" description={`Optional, up to ${MAX_SPACE_DESCRIPTION} characters. What this Space is for.`} stacked>
                 <Field

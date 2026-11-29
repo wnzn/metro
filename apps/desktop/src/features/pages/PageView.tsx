@@ -361,7 +361,7 @@ export function PageView(props: { route: ViewRoute }) {
     </Column>
     <If when={shownPage()}>{head => <>
       <Column gap={2}>
-        <PageHeader title={[head().icon, head().title].filter(Boolean).join(" ")} subtitle={scopeAudience(head().space_id)} />
+        <PageHeader title={head().title} mark={head().icon} icon="file" subtitle={scopeAudience(head().space_id)} />
         <Label variant="meta">{`Version ${head().head_version} · Edited by ${profileName(head().version.author_id) ?? head().version.author_id} · ${
           refreshing() ? "Refreshing data…" : data() ? `Data updated ${cell(data()?.resolved_at, "relative").label.toLowerCase()}` : "Data not loaded"}`}</Label>
         <Row gap={2} align="center" wrap>

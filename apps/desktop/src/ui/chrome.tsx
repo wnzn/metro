@@ -87,6 +87,7 @@ import {
 import type { Tone } from "./tokens";
 import { settingsPanel } from "./panels";
 import { ResizeHandle } from "./resize";
+import { iconChoice } from "./iconChoices";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
@@ -142,7 +143,7 @@ const ICON_TOKEN = {
 } as const;
 
 /** A decorative icon: screen readers skip it; say what it means in the control's label. */
-export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 | 16 | 20; testID?: string }) {
+export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 | 16 | 20; testID?: string; tile?: boolean }) {
   const size = () => props.size ?? 16;
   return (
     <Image
@@ -152,12 +153,28 @@ export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 
       style={{
         width: size(),
         height: size(),
-        tintColor: token(ICON_TOKEN[props.color ?? "muted"]),
+        tintColor: token(props.tile ? "space-tile-foreground" : ICON_TOKEN[props.color ?? "muted"]),
         transform: props.name === "chevron-up" ? [{ rotate: "180deg" }] : undefined,
       }}
       accessibilityElementsHidden
     />
   );
+}
+
+/** Render stored icons, including the short text allowed by older Page editors. */
+export function IconMark(props: { value?: string | null; fallback?: IconName; initial?: string; color?: IconColor; size?: 14 | 16 | 20; tile?: boolean }) {
+  const named = () => iconChoice(props.value)?.glyph;
+  const text = () => props.value && !props.value.startsWith("metro:") ? props.value : props.initial;
+  return <If when={named()} else={
+    <If when={text()} else={<If when={props.fallback}>{name => <Icon name={name()} size={props.size} color={props.color} />}</If>}>
+      <Text accessibilityElementsHidden class={cx(
+        props.tile && "font-semibold text-space-tile-foreground",
+        props.size === 14 ? textClass.xs : props.size === 20 ? textClass.md : textClass.sm,
+      )} style={{ numberOfLines: 1, ...(!props.tile && { color: token(ICON_TOKEN[props.color ?? "default"]) }) }}>{text()}</Text>
+    </If>
+  }>
+    {name => <Icon name={name()} size={props.size} color={props.color ?? "default"} tile={props.tile} />}
+  </If>;
 }
 
 const focusRing = focusRingClass;
@@ -202,12 +219,18 @@ export function PanelToggle(props: {
 
 // ---------------------------------------------------------------- rail
 
+/** The first letter or digit in the Space's name is its default mark. */
+export function spaceInitial(name: string): string {
+  const ch = [...name.trim()].find(c => /[\p{L}\p{N}]/u.test(c));
+  return (ch ?? "#").toLocaleUpperCase();
+}
+
 /** A Space's rounded letter tile; its color comes from `seed` (the Space's id), the same every time. */
-export function SpaceTile(props: { initial: string; seed: string; size?: "sm" | "md" }) {
+export function SpaceTile(props: { initial: string; seed: string; size?: "sm" | "md"; mark?: string | null }) {
   const md = () => props.size === "md";
   return (
     <View class={cx("items-center justify-center", md() ? "size-[28px] rounded-(--radius-md)" : "size-[20px] rounded-[5px]", spaceTileFor(props.seed))} accessibilityElementsHidden>
-      <Text class={cx("font-semibold text-space-tile-foreground", md() ? textClass.sm : "text-[11px]")}>{props.initial}</Text>
+      <IconMark value={props.mark} initial={props.initial} tile size={md() ? 16 : 14} />
     </View>
   );
 }
@@ -225,6 +248,7 @@ export function RailButton(props: {
   icon?: IconName;
   /** A letter tile instead of an icon (a Space), its color fixed by `seed`. */
   initial?: string;
+  mark?: string | null;
   seed?: string;
   /** Any small picture instead (an avatar). */
   content?: JSX.Element;
@@ -261,7 +285,7 @@ export function RailButton(props: {
             when={props.initial}
             else={<Icon name={props.icon ?? "more"} color={props.selected ? "sidebar-indicator" : "sidebar"} size={20} />}
           >
-            {(letter) => <SpaceTile initial={letter()} seed={props.seed ?? letter()} size="md" />}
+            {(letter) => <SpaceTile initial={letter()} seed={props.seed ?? letter()} mark={props.mark} size="md" />}
           </If>
         }
       >

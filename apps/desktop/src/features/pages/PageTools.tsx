@@ -4,7 +4,7 @@ import type { Page, PageDiagnostic, VersionMeta, Definition } from "../../api/pa
 import { isPageStatus, pageFailure, targetOf } from "../../api/pages";
 import { pagesProblem } from "../../pagesState";
 import { apiClient } from "../../store";
-import { Action, ActionBar, Badge, Banner, Column, compactWidth, Field, Label, Modal, PageHeader, Row, ScrollArea, SegmentedControl, Surface, Toggle } from "../../ui";
+import { Action, ActionBar, Badge, Banner, Column, compactWidth, Field, IconPicker, Label, Modal, PageHeader, Row, ScrollArea, SegmentedControl, Surface, Toggle } from "../../ui";
 import { PageCode, PageDiff } from "../../ui/pageBlocks";
 import { profileName } from "../profile/profileState";
 import { Diagnostics, PagesError, scopeName } from "./controls";
@@ -278,17 +278,17 @@ function versionKind(v: VersionMeta) {
 
 export function PageSettings(props: PageToolProps) {
   const { base, client, valid, finish } = useTool(props);
-  const title = signal(base.title), icon = signal(base.icon ?? ""), members = signal(base.members_edit);
+  const title = signal(base.title), icon = signal(base.icon ?? null), members = signal(base.members_edit);
   const busy = signal(false), error = signal(""), conflict = signal(false);
-  const changed = () => (base.can_edit && title().trim() !== base.title)
-    || (base.can_manage && (icon().trim() !== (base.icon ?? "") || (base.space_id && members() !== base.members_edit)));
+  const changed = () => (base.can_edit && (title().trim() !== base.title || icon() !== (base.icon ?? null)))
+    || (base.can_manage && base.space_id && members() !== base.members_edit);
   async function save() {
     if (!client || !valid() || busy() || conflict() || !changed() || !title().trim()) return;
     busy.set(true); error.set("");
     try {
       finish(await client.patchPage(base.id, {
         ...(base.can_edit && title().trim() !== base.title ? { title: title().trim(), base_version: base.head_version } : {}),
-        ...(base.can_manage && icon().trim() !== (base.icon ?? "") ? { icon: icon().trim() || null } : {}),
+        ...(base.can_edit && icon() !== (base.icon ?? null) ? { icon: icon() } : {}),
         ...(base.can_manage && base.space_id && members() !== base.members_edit ? { members_edit: members() } : {}),
       }));
     } catch (e) {
@@ -308,11 +308,13 @@ export function PageSettings(props: PageToolProps) {
           <Field accessibilityLabel="Page title" testID="page-setting-title" value={title()} onChange={title.set} maxLength={120} disabled={busy()} />
         </Column>
       </If>
-      <If when={base.can_manage}>
+      <If when={base.can_edit}>
         <Column gap={1}>
           <Label variant="strong">Icon (optional)</Label>
-          <Field accessibilityLabel="Page icon" testID="page-setting-icon" value={icon()} onChange={icon.set} placeholder="Emoji or short text" maxLength={16} disabled={busy()} />
+          <IconPicker accessibilityLabel="Page icon" testID="page-setting-icon" value={icon()} onChange={icon.set} disabled={busy()} />
         </Column>
+      </If>
+      <If when={base.can_manage}>
         <If when={base.space_id}>
           <Toggle label="Members can edit" checked={members()} onChange={members.set} testID="page-members-edit" disabled={busy()} />
           <Label variant="caption" color="muted">Editing doesn’t grant permission to delete or manage the page. When off, only the creator and Space owner can edit.</Label>

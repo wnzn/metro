@@ -30,6 +30,7 @@ export function spaceWorld() {
   let next = 1;
   const s = {
     descriptions: new Map<string, string>([["acme", "Where Acme ships."]]),
+    icons: new Map<string, string | null>(),
     agents: new Map<string, FakeAgent[]>(),
     prefs: new Map<string, Prefs>(),
     /** Users with a usable System One connection (the classifier). */
@@ -59,20 +60,27 @@ export function spaceWorld() {
     const user = userOf(req);
     const url = new URL(req.url);
     const path = url.pathname;
-    const m = /^\/v1\/spaces\/([^/]+)(?:\/(leave|agents|prefs)(?:\/([^/]+)(\/avatar)?)?)?$/.exec(path);
+    const m = /^\/v1\/spaces\/([^/]+)(?:\/(leave|agents|prefs|rooms)(?:\/([^/]+)(\/avatar)?)?)?$/.exec(path);
     if (!m) return undefined;
     const [, sidRaw, sub, aid, avatar] = m;
     const sid = decodeURIComponent(sidRaw!);
     // Only the routes this lane adds; the rest stays with the shared double.
     if (!sub && req.method === "POST") return undefined;
+    if (sub === "rooms" && (!aid || req.method !== "PATCH")) return undefined;
     const body = req.body ? (() => { try { return JSON.parse(req.body!); } catch { return null; } })() : null;
     s.log.push({ user: user ?? "", method: req.method, path, body });
     if (!user) return err(401, "invalid token");
     const space = f.state.spaces.get(sid);
     if (!space || !space.members.has(user)) return err(404, "no such Space");
     const owner = space.owner === user;
-    const spaceJson = () => ({ id: space.id, name: space.name, description: s.descriptions.get(sid) ?? "", role: owner ? "owner" : "member", runner_paired: !!space.runnerToken });
+    const spaceJson = () => ({ id: space.id, name: space.name, description: s.descriptions.get(sid) ?? "", icon: s.icons.get(sid) ?? null, role: owner ? "owner" : "member", runner_paired: !!space.runnerToken });
 
+    if (sub === "rooms") {
+      const room = f.state.rooms.get(sid)?.find(r => r.id === decodeURIComponent(aid!));
+      if (!room) return err(404, "no such room");
+      if (!owner) return err(403, "only the Space owner can set room and thread icons");
+      return ok(Object.assign(room, { icon: body.icon }));
+    }
     if (!sub) {
       if (req.method === "GET") return ok(spaceJson());
       if (!owner) return err(403, "only the owner can do that");
@@ -85,6 +93,7 @@ export function spaceWorld() {
           if (String(body.description).length > 500) return err(400, "description must be at most 500 printable characters");
           s.descriptions.set(sid, String(body.description).trim());
         }
+        if (body.icon !== undefined) s.icons.set(sid, body.icon);
         return ok(spaceJson());
       }
       if (req.method === "DELETE") {

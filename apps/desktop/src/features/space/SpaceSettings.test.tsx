@@ -33,8 +33,8 @@ const calls = (w: W, method: string, path: string) => w.s.log.filter((r) => r.me
 for (const defaults of ["legacy", "empty", "current"] as const) {
   test(`new agents use the server's tool defaults (${defaults})`, async () => {
     const w = spaceWorld();
-    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch"];
-    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads"];
+    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read"];
+    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "web_search", "web_fetch", "skill.read"];
     w.s.defaultTools = defaults === "legacy" ? undefined : defaults === "empty" ? [] : current;
     const app = await signIn(w);
     await openSettingsFor(app);
@@ -45,6 +45,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.type("id:agent-description", "Checks tool defaults.");
     expect(app.shows("id:agent-tools:workspace >> text:Write files")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Run shell commands")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Read skills")).toBe(true);
     if (defaults === "empty") {
       await app.press("id:agent-tool:page_read");
       await app.press("id:agent-tool:web_search");
@@ -54,7 +55,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.press("id:agent-save");
     await app.waitUntil(() => !app.shows("id:agent-editor"));
     expect(calls(w, "POST", "/v1/spaces/acme/agents")[0]!.body.tools).toEqual(
-      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads"] :
+      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads", "web_search", "web_fetch", "skill.read"] :
         defaults === "empty" ? ["page_read", "web_search", "workspace.write", "workspace.shell"] : current,
     );
     if (defaults === "current") {
@@ -120,6 +121,38 @@ test("the owner edits the Space's name and description; the new name shows every
   expect(patch[0]!.body).toEqual({ name: "Acme HQ", description: "Ship it." });
   expect(w.f.state.spaces.get("acme")!.name).toBe("Acme HQ");
   await app.waitUntil(() => app.texts().some((t) => t === "Acme HQ"));
+});
+
+test("the owner chooses a Space icon and sets and clears the room icon from its header", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-icon");
+  await app.type("id:space-icon-search", "star");
+  await app.keyboard.press("return");
+  await app.press("id:space-general-save");
+  await app.waitFor("id:space-settings-notice");
+  expect(calls(w, "PATCH", "/v1/spaces/acme").at(-1)?.body).toEqual({ icon: "⭐" });
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space:acme >> text:⭐");
+
+  const route = `/v1/spaces/acme/rooms/${w.f.state.rooms.get("acme")![0].id}`;
+  await app.press("id:room-icon-menu");
+  await app.press("id:edit-room-icon");
+  await app.press("id:room-icon");
+  await app.type("id:room-icon-search", "target");
+  await app.keyboard.press("return");
+  await app.press("id:room-icon-save");
+  await app.waitFor("id:room-header >> text:🎯");
+  expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }]);
+
+  await app.press("id:room-icon-menu");
+  await app.press("id:edit-room-icon");
+  await app.press("id:room-icon");
+  await app.press("id:room-icon-pick:none");
+  await app.press("id:room-icon-save");
+  await app.waitFor("id:room-header >> text:🎯", { state: "gone" });
+  expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }, { icon: null }]);
 });
 
 test("deleting needs the exact name typed, says what goes, and forgets the Space", async () => {

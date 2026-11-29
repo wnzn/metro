@@ -9,6 +9,7 @@ export * from "./resize";
 import "./fonts/InterVariable.ttf";
 export * from "./primitives";
 export * from "./chrome";
+export * from "./IconPicker";
 export * from "./media";
 export * from "./chat";
 export * from "./agentAvatar";

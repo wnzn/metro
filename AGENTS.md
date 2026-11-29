@@ -50,7 +50,8 @@ see [New in Metro 0.6.5](docs/released-0.6.5.md); for later changes, see
   identity-provider id (`sub`, or the dev username), never by display name.
 - Space icons, including icons of rooms and threads, are set only by the
   Space owner. Space, room and Page icons share the 16-printable-character
-  validation; explicit `null` clears an icon.
+  validation; explicit `null` clears an icon. The desktop uses a shared icon
+  pick list and renderer. Setting a Page icon requires Page edit rights.
 - Deleting a Space is permanent, owner-only and needs the Space's exact name
   typed as confirmation. It removes everything of the Space in one
   transaction (see [docs/spaces.md](docs/spaces.md#spaces-and-members)),
