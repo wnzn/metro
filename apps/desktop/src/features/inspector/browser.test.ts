@@ -44,6 +44,15 @@ function fakeView(id: string, answer?: (script: string, url: string) => unknown)
     reload: () => calls.push({ kind: "reload" }),
     stopLoading: () => calls.push({ kind: "stop" }),
   };
+  // Like a real web view, it loads its tab's first `src` once mounted.
+  setTimeout(() => {
+    const t = tabs().find(x => x.id === id);
+    if (t && t.src !== "about:blank" && url === "about:blank") {
+      url = new URL(t.src).href;
+      navigated(id, nav(url, true));
+      navigated(id, nav(url, false));
+    }
+  }, 10);
   return { view, calls };
 }
 
@@ -180,9 +189,12 @@ test("a run's first job opens its own tab and shows it; open waits for the page 
   expect(tabs().length).toBe(1);
   expect(tabs()[0]!.agent).toEqual({ runId: "run-1", name: "Scout" });
   expect(activeTabId()).toBe(tabs()[0]!.id);
-  expect(made[tabs()[0]!.id]!.map(c => c.kind)).toEqual(["load", "evaluate"]);
-  // The same run keeps its tab; another run gets its own.
+  // The new tab's web view starts at the page (its first src): no load() call.
+  expect(tabs()[0]!.src).toBe("https://example.com/a");
+  expect(made[tabs()[0]!.id]!.map(c => c.kind)).toEqual(["evaluate"]);
+  // The same run keeps its tab, which loads the next page into the same view.
   await run(job("open", { url: "https://example.com/b" }));
+  expect(made[tabs()[0]!.id]!.map(c => c.kind)).toEqual(["evaluate", "load", "evaluate"]);
   await run(job("open", { url: "https://example.org/", run_id: "run-2" }));
   expect(tabs().length).toBe(2);
   expect(tabs().map(t => t.agent?.runId)).toEqual(["run-1", "run-2"]);
@@ -273,7 +285,7 @@ test("a same-URL reload invalidates refs and a later snapshot never reuses them"
   const second = (await run(job("snapshot")) as any).response.buttons[0].ref;
   expect(first === second).toBe(false);
   expect(await run(job("click", { ref: first }))).toEqual({ ok: false, error: "unknown_ref" });
-  expect(made[id]!.map(c => c.kind)).toEqual(["load", "evaluate", "evaluate", "evaluate"]);
+  expect(made[id]!.map(c => c.kind)).toEqual(["evaluate", "evaluate", "evaluate"]);
   resetBrowser();
 });
 

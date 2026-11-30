@@ -218,7 +218,13 @@ async function agentTab(opts: Opts = {}) {
   const run = (op: string, request: Record<string, unknown> = {}) => {
     const p = runJob(job(op, request), () => true);
     const t = tabs()[0];
-    if (t && !id) { id = t.id; attachView(id, view); }
+    if (t && !id) {
+      id = t.id;
+      attachView(id, view);
+      // A real web view loads its tab's first `src` once mounted.
+      const first = t.src;
+      if (first !== "about:blank") setTimeout(() => { url = first; navigated(id, nav(url, true)); navigated(id, nav(url, false)); }, 5);
+    }
     return p;
   };
   expect(await run("open", { url: URL_A })).toEqual({ ok: true, response: { url: URL_A, title: "T", v: 1 } });

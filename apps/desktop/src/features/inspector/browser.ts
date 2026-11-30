@@ -459,7 +459,10 @@ export async function runJob(job: Job, watching?: () => boolean): Promise<JobAns
   const existing = untracked(tabs).find(t => t.agent?.runId === runId);
   if (!existing && job.op !== "open") return fail("no_page");
   if (existing?.busy) return fail("busy");
-  const id = existing?.id ?? openTab("", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" });
+  // A new tab starts at the approved page itself (its web view's first
+  // `src`). On Linux GTK, a load() sent as a new about:blank view attached
+  // never reached the site (NSH 0.6.1, WebKitGTK 2.54), so open failed.
+  const id = existing?.id ?? openTab(job.op === "open" ? url : "", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" });
   if (!id) return fail("tabs_full");
   if (!existing) listShown.set(false);
   patch(id, { busy: true });
@@ -470,7 +473,7 @@ export async function runJob(job: Job, watching?: () => boolean): Promise<JobAns
       if (!tab(id)) return fail("closed");
     }
     guards.set(id, origins);
-    return await act(id, job, watching, origins, url);
+    return await act(id, job, watching, origins, url, !existing);
   } finally {
     if (tab(id)) patch(id, { busy: false });
   }
@@ -481,7 +484,7 @@ function approvedOrigin(url: string, origins: readonly string[]): string | null 
   return new URL(url).origin;
 }
 
-async function act(id: string, job: Job, watching: () => boolean, origins: readonly string[], openUrl: string): Promise<JobAnswer> {
+async function act(id: string, job: Job, watching: () => boolean, origins: readonly string[], openUrl: string, fresh = false): Promise<JobAnswer> {
   const req = job.request;
   const visible = () => watching() && !untracked(listShown) && untracked(activeTabId) === id;
   if (!visible()) return fail("hidden");
@@ -509,7 +512,8 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
   if (job.op === "open" || job.op === "back" || job.op === "forward") {
     const expected = job.op === "open" ? approvedOrigin(openUrl, origins) : origin;
     if (!expected || job.op !== "open" && blocked.has(id)) return fail("no_page");
-    if (job.op === "open") go(id, openUrl);
+    // A tab this open just made is already loading openUrl.
+    if (job.op === "open") { if (!fresh) go(id, openUrl); }
     else if (job.op === "back") back(id);
     else forward(id);
     await settle(id, before);
