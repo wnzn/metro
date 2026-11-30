@@ -306,7 +306,7 @@ export function BrowserLayer() {
   return (
     <If when={tabs().length > 0}>
       <FloatingLayer rect={browserSlot()} testID="web-browser-layer">
-        <Each of={tabs()} key={t => t.id}>
+        <Each of={tabs().filter(t => t.mounted)} key={t => t.id}>
           {t => <TabFrame tab={t()} shown={!!browserSlot() && t().id === activeTabId()} />}
         </Each>
       </FloatingLayer>

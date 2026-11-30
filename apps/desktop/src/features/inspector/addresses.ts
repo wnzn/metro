@@ -132,7 +132,8 @@ export function exactOrigin(text: unknown): OriginCheck {
 export function siteFromInput(input: string): OriginCheck {
   const text = input.trim();
   if (!text) return { ok: false, error: ORIGIN_ERRORS.empty };
-  if (/\s/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
+  // A backslash reads as a path separator in http(s) addresses.
+  if (/[\s\\]/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
   const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
   // Only an authority and at most one trailing slash, checked on the raw
   // text: a URL parser would drop a path such as "/.." on its own.

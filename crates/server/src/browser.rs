@@ -676,7 +676,15 @@ impl Hosts {
         let claimed = tokio::select! {
             r = &mut rx => return r.unwrap_or(Err(HostError::TimedOut)),
             () = tokio::time::sleep(CLAIM_TIMEOUT) => {
-                self.lock().jobs.get(&id).is_some_and(|j| j.claimed)
+                // Decide and withdraw in one lock: an unclaimed job leaves
+                // the queue here, so no poll can take it after the run was
+                // told it wasn't claimed.
+                let mut inner = self.lock();
+                let claimed = inner.jobs.get(&id).is_some_and(|j| j.claimed);
+                if !claimed {
+                    inner.jobs.remove(&id);
+                }
+                claimed
             }
         };
         if !claimed {

@@ -448,3 +448,34 @@ test("browser: actions need the page itself on screen; a new tab waits for its f
   expect(fake.injected.length).toBe(before);
   resetBrowser();
 });
+
+test("browser: a new agent tab whose page never gets on screen mounts nothing, loads nothing and goes", async () => {
+  resetBrowser();
+  const job = { id: `bj_${"3".repeat(32)}`, op: "open", request: { run_id: "run-n", agent: "Scout", url: URL_A, guard: { origins: ["https://dev.example.com"] } } };
+  const opened = runJob(job, () => true, () => false);
+  await tick(20);
+  // Reserved, selected, but no web view (so no request) while not on screen.
+  expect(tabs().map(t => [t.agent?.runId, t.mounted])).toEqual([["run-n", false]]);
+  expect(await opened).toEqual({ ok: false, error: "hidden" });
+  expect(tabs()).toEqual([]);
+  resetBrowser();
+});
+
+test("browser: a read whose fields have the wrong types fails, extra keys or not", async () => {
+  for (const bad of [
+    { headings: "x" }, { text: 7 }, { truncated: "no" }, { links: [{ ref: "e1", text: "a" }] },
+    { buttons: [{ ref: "e1", text: "Go", onclick: "x" }] }, { fields: [{ ref: "e1", text: "f", value: 3 }] },
+    { buttons: Array.from({ length: 61 }, (_, i) => ({ ref: `e${i}`, text: "b" })) },
+  ]) {
+    const t = await agentTab({ onBody: (body, url) => snapshotRef(body)
+      ? { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [], ...bad }
+      : { url, title: "T" } });
+    expect(await t.run("snapshot")).toEqual({ ok: false, error: "script_failed" });
+  }
+  for (const bad of [{ entries: [{ level: "log", text: 1 }] }, { dropped: -1 }, { entries: "x" }]) {
+    const t = await agentTab({ onBody: (body, url) => body.includes("__metroConsole")
+      ? { url, title: "T", entries: [], dropped: 0, ...bad } : { url, title: "T" } });
+    expect(await t.run("console")).toEqual({ ok: false, error: "script_failed" });
+  }
+  resetBrowser();
+});

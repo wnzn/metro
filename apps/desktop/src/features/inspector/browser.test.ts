@@ -18,6 +18,13 @@ import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 
 type Call = { kind: string; arg?: unknown; script?: string };
 
+/** The snapshot script's full shape around a test's partial answer (items get empty text). */
+function fullSnapshot(v: unknown) {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const items = (k: string) => Array.isArray(o[k]) ? (o[k] as Record<string, unknown>[]).map(i => ({ text: "", ...i })) : [];
+  return { text: "", truncated: false, ...o, headings: items("headings"), links: items("links"), fields: items("fields"), buttons: items("buttons") };
+}
+
 /** A web view that "loads" synchronously and answers scripts with `answer`. */
 function fakeView(id: string, answer?: (script: string, url: string) => unknown) {
   const calls: Call[] = [];
@@ -30,7 +37,8 @@ function fakeView(id: string, answer?: (script: string, url: string) => unknown)
     post: data => pageMessage(id, view, data),
     answer: async (body, here, call) => {
       calls.push({ kind: "evaluate", arg: body, script: call.script });
-      return { value: answer ? await answer(body, here) : { url: here, title: `Title of ${here}` } };
+      const v = answer ? await answer(body, here) : { url: here, title: `Title of ${here}` };
+      return { value: /var refs = Object.create/.test(body) ? fullSnapshot(v) : v };
     },
   });
   const view: PageView = {
@@ -124,6 +132,8 @@ test("one origin rule for the environment, the device list and approvals: exact,
   expect(siteFromInput("localhost:3000/..").ok).toBe(false);
   expect(siteFromInput("https://dev.example.com/a/..").ok).toBe(false);
   expect(siteFromInput("localhost:3000//").ok).toBe(false);
+  expect(siteFromInput("localhost:3000\\..").ok).toBe(false);
+  expect(siteFromInput("https://dev.example.com\\").ok).toBe(false);
   expect(siteFromInput("https://me:pw@dev.example.com").ok).toBe(false);
   expect(siteFromInput("ftp://dev.example.com").ok).toBe(false);
   expect(siteFromInput("").ok).toBe(false);

@@ -56,6 +56,8 @@ export type BrowserTab = {
   busy: boolean;
   /** A navigation the tab stopped, for the person. */
   notice: string | null;
+  /** Its web view exists (a new agent tab gets one only once its page is on screen). */
+  mounted: boolean;
   /** The page couldn't load. */
   error: string | null;
 };
@@ -147,12 +149,12 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export const CLOSE_A_TAB = "All four browser tabs are open. Close a tab first.";
 
 /** Opens a tab without replacing anyone's existing tab. */
-export function openTab(src = "", agent: BrowserTab["agent"] = null): string | null {
+export function openTab(src = "", agent: BrowserTab["agent"] = null, mounted = true): string | null {
   const list = untracked(tabs);
   if (list.length >= MAX_TABS) return null;
   const id = `t${nextTab++}`;
   src ||= "about:blank";
-  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null, error: null };
+  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null, error: null, mounted };
   batch(() => {
     tabs.set([...list, t]);
     activeTabId.set(id);
@@ -441,8 +443,24 @@ const LOG = `(function() {
     entries: log ? log.entries.slice(-${MAX_CONSOLE}) : [], dropped: log ? log.dropped : 0 };
 })()`;
 
-/** What a snapshot answer may carry besides its address and title. */
-const SNAPSHOT_FIELDS = ["text", "truncated", "headings", "links", "fields", "buttons"];
+// What each read answers besides its address and title, with its types.
+// The page can forge the whole reply, so a wrong type fails the read.
+type Check = (v: unknown) => boolean;
+const str: Check = v => typeof v === "string";
+const optStr: Check = v => v === undefined || typeof v === "string";
+const list = (max: number, item: Record<string, Check>): Check => v =>
+  Array.isArray(v) && v.length <= max && v.every(x =>
+    x !== null && typeof x === "object" && !Array.isArray(x) &&
+    Object.keys(x).every(k => k in item) && Object.entries(item).every(([k, c]) => c((x as Record<string, unknown>)[k])));
+const ITEM = { ref: str, text: str };
+const SNAPSHOT_FIELDS: Record<string, Check> = {
+  text: str, truncated: v => typeof v === "boolean",
+  headings: list(40, { ...ITEM, level: str }), links: list(80, { ...ITEM, url: str }),
+  fields: list(40, { ...ITEM, value: optStr }), buttons: list(60, ITEM),
+};
+const CONSOLE_FIELDS: Record<string, Check> = {
+  entries: list(MAX_CONSOLE, { level: str, text: str }), dropped: v => Number.isInteger(v) && (v as number) >= 0,
+};
 
 /** What a click or type answers when its outcome is unknown: it may have happened. */
 export const OUTCOME_UNKNOWN = "action_uncertain";
@@ -467,7 +485,8 @@ export async function runJob(job: Job, watching?: () => boolean, shown: () => bo
   // A new tab starts at the approved page itself (its web view's first
   // `src`). On Linux GTK, a load() sent as a new about:blank view attached
   // never reached the site (NSH 0.6.1, WebKitGTK 2.54), so open failed.
-  const id = existing?.id ?? openTab(job.op === "open" ? url : "", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" });
+  // It mounts (and so loads) only once its page is on screen (act).
+  const id = existing?.id ?? openTab(job.op === "open" ? url : "", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" }, false);
   if (!id) return fail("tabs_full");
   if (!existing) listShown.set(false);
   patch(id, { busy: true });
@@ -492,8 +511,14 @@ function approvedOrigin(url: string, origins: readonly string[]): string | null 
 async function act(id: string, job: Job, watching: () => boolean, origins: readonly string[], openUrl: string, fresh = false): Promise<JobAnswer> {
   const req = job.request;
   const visible = () => watching() && !untracked(listShown) && untracked(activeTabId) === id;
-  // A tab this job just opened gets a moment for its first layout.
-  if (fresh) for (const end = Date.now() + VIEW_WAIT_MS; !visible() && Date.now() < end && tab(id);) await sleep(50);
+  // A tab this job just opened gets a moment for its first layout; its web
+  // view (and so its first request) comes only once it's on screen. Never
+  // shown: it goes, having loaded nothing.
+  if (fresh) {
+    for (const end = Date.now() + VIEW_WAIT_MS; !visible() && Date.now() < end && tab(id);) await sleep(50);
+    if (!visible()) { if (tab(id)) closeTab(id); return fail("hidden"); }
+    patch(id, { mounted: true });
+  }
   if (!visible()) return fail("hidden");
   const view = await viewOf(id);
   if (!view) return fail(tab(id) ? "hidden" : "closed");
@@ -507,7 +532,7 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
   const seq = () => navSeq.get(id) ?? 0;
   const before = seq();
   const current = () => ready() && seq() === before;
-  const read = async (script: string, url: string, fields: readonly string[]): Promise<JobAnswer> => {
+  const read = async (script: string, url: string, fields: Record<string, Check>): Promise<JobAnswer> => {
     const n = seq();
     const r = await bridgeCall(view, script, url, () => ready() && seq() === n);
     if (!ready()) return fail("hidden");
@@ -515,10 +540,13 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
     if (!r.ok) return fail(r.error === "timeout" ? "timeout" : r.error === "no_bridge" ? "unavailable" : "script_failed");
     const v = r.value;
     if (v.url !== url || typeof v.title !== "string") return fail("script_failed");
-    // A fresh answer from this read's own fields only: anything else the
-    // page put in (it can forge the whole reply) never reaches the server.
+    // A fresh answer from this read's own fields only, each of its type:
+    // anything else the page put in never reaches the server.
     const response: Record<string, unknown> = { v: 1, url, title: v.title };
-    for (const k of fields) if (k in v) response[k] = v[k];
+    for (const [k, check] of Object.entries(fields)) {
+      if (!check(v[k])) return fail("script_failed");
+      response[k] = v[k];
+    }
     return { ok: true, response };
   };
   if (job.op === "open" || job.op === "back" || job.op === "forward") {
@@ -535,7 +563,7 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
     if (landed.error) return fail("navigation_failed");
     if (landed.loading) return fail("timeout");
     if (blocked.has(id) || approvedOrigin(landed.url, origins) !== expected) return fail("no_page");
-    return read(PAGE, landed.url, []);
+    return read(PAGE, landed.url, {});
   }
   if (!origin || t.loading || t.error || blocked.has(id)) return fail("no_page");
   switch (job.op) {
@@ -551,7 +579,7 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
       if (answer.ok) snapshots.set(id, { seed, token });
       return answer;
     }
-    case "console": return read(LOG, t.url, ["entries", "dropped"]);
+    case "console": return read(LOG, t.url, CONSOLE_FIELDS);
     case "click":
     case "type": {
       const r = ref(req.ref);
