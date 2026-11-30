@@ -3,6 +3,23 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: GTK WebView repaint follow-up (2026-11-30, local)
+
+- Compared the same manual tab on `14962a1` and `a6d0195` in the native
+  NSH 0.6.1 GTK/WebKitGTK Xvfb fixture. Without hiding the inspector,
+  address entry, Back, Forward and Reload all updated the native URL and
+  title, the page's own heading, and the window and X11 pixels at 1440×900
+  in both themes. The merged build also passed at 720×740; the old
+  dialog masked the page there even though navigation completed.
+- After hiding and restoring the same WebView, document and history
+  changes still completed, but both captures showed the first page at
+  1440×900 on either revision and at 720×740 on the merged build.
+  The same symptom reproduced without logging in Metro's handlers and in
+  a standalone NSH WebView with no Metro code. Disabling WebKit's DMA-BUF
+  renderer in the fixture did not resolve it. No production workaround or
+  browser policy change was made. Whether it occurs outside this
+  Xvfb/Linux fixture remains unverified.
+
 ## Source only: Linux WebView and Chat thread focus (2026-11-30, local)
 
 - NSH 0.6.1 native Linux host, Debian 13 x86-64, GTK 4.18.6 and WebKitGTK
