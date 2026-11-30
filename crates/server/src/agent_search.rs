@@ -325,15 +325,22 @@ struct Ctx {
 const REVOKED: &str = "this run no longer has permission to use this tool";
 const INVALID: &str = "invalid arguments; use the tool schema";
 
+fn space_search_allowed(
+    conn: &Connection,
+    space: &str,
+    room: &str,
+    user: &str,
+    agent: &str,
+) -> anyhow::Result<bool> {
+    Ok(Db::room_member_in(conn, space, room, user)?
+        && crate::space_agents::get_in(conn, space, agent)?.is_some_and(|a| a.allows(SPACE_SEARCH)))
+}
+
 impl Ctx {
     /// The live grant: the person is a member now, the room exists, and
     /// the agent still allows the tool.
     fn allowed_in(&self, conn: &Connection) -> anyhow::Result<bool> {
-        Ok(
-            Db::room_member_in(conn, &self.space, &self.room, &self.user)?
-                && crate::space_agents::get_in(conn, &self.space, &self.agent)?
-                    .is_some_and(|a| a.allows(SPACE_SEARCH)),
-        )
+        space_search_allowed(conn, &self.space, &self.room, &self.user, &self.agent)
     }
 
     async fn allowed(&self) -> bool {
@@ -353,9 +360,17 @@ impl Ctx {
     }
 
     fn scope(&self) -> Scope {
-        let me = self.clone();
+        // A queued device job can retain this check; do not capture the
+        // AppState that owns its relay.
+        let (space, room, user, agent) = (
+            self.space.clone(),
+            self.room.clone(),
+            self.user.clone(),
+            self.agent.clone(),
+        );
         std::sync::Arc::new(move |conn, sid| {
-            Ok(sid == Some(me.space.as_str()) && me.allowed_in(conn)?)
+            Ok(sid == Some(space.as_str())
+                && space_search_allowed(conn, &space, &room, &user, &agent)?)
         })
     }
 

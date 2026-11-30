@@ -3,6 +3,18 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Incremental embedding dispatch (M1 final review, local)
+
+- `cargo test -p metro-server --lib -- search:: device_relay:: providers::`:
+  151 passed. A mock connector delayed its claim while messages were
+  deleted, tombstoned or changed, or the narrower search scope was revoked.
+  The tests checked the actual claim payload and that the cursor did not
+  skip surviving messages. A loopback HTTP provider received only the
+  reloaded batch after a change during provider preparation.
+- `cargo test -p metro-server --test search --test agent_search --test device_relay`:
+  12 passed. Formatting and diff checks passed.
+- No native WebView download staging or cleanup was tested.
+
 ## Source only: Incremental message search (M1 re-review finding 3, local)
 
 - `cargo test -p metro-server --lib search::`: 78 passed. The dispatch

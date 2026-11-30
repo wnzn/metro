@@ -533,9 +533,11 @@ The rules describe the current source. For the published changes, see
   Decisions call ranked them. Chat's Space search also checks the Metro in
   Chat grant. Incremental message embedding reloads the bounded batch's
   live message/reply text by ID under the same lock as the scope check.
-  Deleted rows and anchor tombstones are not sent; an empty surviving
-  batch still advances its cursor. The Documents & media library is a
-  separate corpus.
+  Server dispatch and device claim check the same live scope and bounded
+  IDs and text hashes before handing off the request. Stale batches
+  reload once without advancing the cursor; a reloaded batch with no
+  surviving inputs can still advance. The Documents & media library is
+  a separate corpus.
 - **Agent search** (`crate::agent_search`) runs as the run's initiator,
   with only their own message and library indexes, and never indexes
   files.
@@ -849,8 +851,9 @@ The rules describe the current source. For the published changes, see
     back (its first request may already be sent). It has a download listener, so per NSH's `onDownload`
     contract (not verified natively) the platform doesn't save to
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
-    the transfer, so the bytes are fetched; Metro deletes the staged file
-    when it finishes, fails or is cancelled, and sweeps leftovers at start.
+    the transfer, so the bytes are fetched; Metro attempts to delete the
+    staged file when it finishes, fails or is cancelled, and sweeps
+    leftovers at start. Closing a tab doesn't guarantee cleanup.
 - **Web app**: `metro-server` serves the
   desktop app's NSH web build at `/` from `METRO_WEB_DIR` (the server image
   sets it; without it `/` still redirects to `/admin`). Same origin only,

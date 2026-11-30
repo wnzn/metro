@@ -996,7 +996,7 @@ fn device_error_text(tool: &str, whose: &str, e: &DeviceError) -> (String, &'sta
             format!("{what} couldn't run: {whose} computer sent an answer Metro can't use."),
             "bad_response",
         ),
-        DeviceError::InvalidRequest(_) | DeviceError::Internal => (
+        DeviceError::InvalidRequest(_) | DeviceError::StaleInput | DeviceError::Internal => (
             format!("{what} couldn't run because of an internal error."),
             "failed",
         ),

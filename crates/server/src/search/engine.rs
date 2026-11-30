@@ -25,11 +25,17 @@ use crate::db::Db;
 /// never contain key material; the provider layer's messages are written
 /// that way.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelError(pub String);
+pub enum ModelError {
+    StaleInput,
+    Other(String),
+}
 
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::StaleInput => f.write_str("messages or search access changed before dispatch"),
+            Self::Other(text) => f.write_str(text),
+        }
     }
 }
 
@@ -51,6 +57,7 @@ pub trait Models: Send + Sync {
         dest: Option<&'a str>,
         connection: &'a str,
         inputs: Vec<String>,
+        batch: Option<Arc<MessageBatch>>,
     ) -> ModelFuture<'a, Vec<Vec<f32>>>;
     /// One System One request; returns the response (or its `answers`).
     fn decide<'a>(
@@ -60,6 +67,44 @@ pub trait Models: Send + Sync {
         state: Value,
         questions: Value,
     ) -> ModelFuture<'a, Value>;
+}
+
+/// Proof for just the bounded message inputs in one embedding request.
+/// Keeps hashes, not extra copies of raw text or a reference to the relay.
+pub struct MessageBatch {
+    user: String,
+    source: Source,
+    scope: Option<crate::agent_search::Scope>,
+    versions: Vec<(i64, Vec<u8>)>,
+}
+
+impl MessageBatch {
+    fn can_read(
+        conn: &rusqlite::Connection,
+        user: &str,
+        source: &Source,
+        scope: Option<&crate::agent_search::Scope>,
+    ) -> anyhow::Result<bool> {
+        Ok(store::can_read(conn, user, source)?
+            && match scope {
+                Some(check) => check(conn, source.destination())?,
+                None => true,
+            })
+    }
+
+    pub(crate) fn is_current(&self, conn: &rusqlite::Connection) -> anyhow::Result<bool> {
+        if !Self::can_read(conn, &self.user, &self.source, self.scope.as_ref())? {
+            return Ok(false);
+        }
+        for (id, version) in &self.versions {
+            if store::live_event(conn, &self.user, &self.source, *id)?
+                .is_none_or(|row| store::text_hash(&row.text) != *version)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// The caller's chosen connections.
@@ -199,7 +244,7 @@ impl<'a> Engine<'a> {
                 Err(e) => {
                     tracing::debug!(source = %source.key(), "search source skipped");
                     report.partial = true;
-                    report.failed.push(e.0.clone());
+                    report.failed.push(e.to_string());
                     match source {
                         Source::Chat => {
                             report.notice(format!("Your personal Chat was not searched: {e}."))
@@ -229,58 +274,69 @@ impl<'a> Engine<'a> {
     ) -> Result<bool, SearchError> {
         let conn = self.embedding()?.to_owned();
         let source = &ready.source;
-        for _ in 0..batches {
+        let mut completed = 0;
+        let mut retried_stale = false;
+        let mut retry = None;
+        while completed < batches {
             let (user, src, fp) = (
                 self.user.to_owned(),
                 source.clone(),
                 ready.fingerprint.clone(),
             );
-            let (state, ids) = self
-                .db
-                .call(move |db| {
-                    let mut c = db.lock();
-                    let state = store::ensure_source(&mut c, &user, &src, &fp)?;
-                    let ids = store::event_ids_after(&c, &user, &src, state.cursor, INDEX_BATCH)?;
-                    Ok((state, ids))
-                })
-                .await?;
+            let (state, ids) = match retry.take() {
+                Some(pending) => pending,
+                None => {
+                    self.db
+                        .call(move |db| {
+                            let mut c = db.lock();
+                            let state = store::ensure_source(&mut c, &user, &src, &fp)?;
+                            let ids =
+                                store::event_ids_after(&c, &user, &src, state.cursor, INDEX_BATCH)?;
+                            Ok((state, ids))
+                        })
+                        .await?
+                }
+            };
             let Some(&last) = ids.last() else {
                 return Ok(true);
             };
             let (user, src, scope) = (self.user.to_owned(), source.clone(), self.scope.clone());
-            let Some((keep, skipped)) = self
+            let pending = ids.clone();
+            let Some((keep, skipped, batch)) = self
                 .db
                 .call(move |db| {
                     let c = db.lock();
-                    if !store::can_read(&c, &user, &src)? {
-                        return Ok(None);
-                    }
-                    if let Some(check) = scope
-                        && !check(&c, src.destination())?
-                    {
+                    if !MessageBatch::can_read(&c, &user, &src, scope.as_ref())? {
                         return Ok(None);
                     }
                     // Check scope and reload the exact pending IDs under the same
                     // lock. A deleted anchor is still an event, but not an input.
-                    let mut keep = Vec::with_capacity(ids.len());
+                    let mut keep = Vec::with_capacity(pending.len());
+                    let mut versions = Vec::with_capacity(pending.len());
                     let mut skipped = 0;
-                    for id in ids {
+                    for id in pending {
                         let Some(row) = store::live_event(&c, &user, &src, id)? else {
                             continue;
                         };
                         if indexable(&row.text) {
+                            versions.push((id, store::text_hash(&row.text)));
                             keep.push((row.id, row.room_id, embed_text(&row.text)));
                         } else {
                             skipped += 1;
                         }
                     }
-                    Ok(Some((keep, skipped)))
+                    let batch = Arc::new(MessageBatch {
+                        user,
+                        source: src,
+                        scope,
+                        versions,
+                    });
+                    Ok(Some((keep, skipped, batch)))
                 })
                 .await?
             else {
                 return Ok(false);
             };
-            report.skipped += skipped;
             let mut vectors = Vec::new();
             let mut dims = state.dims;
             if !keep.is_empty() {
@@ -293,11 +349,19 @@ impl<'a> Engine<'a> {
                 let n = inputs.len();
                 let out = match tokio::time::timeout(
                     EMBED_TIMEOUT,
-                    self.models.embed(source.destination(), &conn, inputs),
+                    self.models
+                        .embed(source.destination(), &conn, inputs, Some(batch)),
                 )
                 .await
                 {
                     Ok(Ok(out)) => out,
+                    Ok(Err(ModelError::StaleInput)) if !retried_stale => {
+                        // No vector or cursor write happened. Reload the same
+                        // bounded selection, including any surviving inputs.
+                        retried_stale = true;
+                        retry = Some((state, ids));
+                        continue;
+                    }
                     Ok(Err(e)) => {
                         report.partial = true;
                         report.notice(format!("Some messages could not be indexed: {e}."));
@@ -362,7 +426,9 @@ impl<'a> Engine<'a> {
                     )?)
                 })
                 .await?;
+            report.skipped += skipped;
             report.indexed += stored as u64;
+            completed += 1;
             match outcome {
                 // The source is full; `waiting` reports it.
                 StoreOutcome::Full => return Ok(true),
@@ -382,14 +448,7 @@ impl<'a> Engine<'a> {
         let scope = self.scope.clone();
         Ok(self
             .db
-            .call(move |db| {
-                let conn = db.lock();
-                Ok(store::can_read(&conn, &user, &src)?
-                    && match scope {
-                        Some(check) => check(&conn, src.destination())?,
-                        None => true,
-                    })
-            })
+            .call(move |db| MessageBatch::can_read(&db.lock(), &user, &src, scope.as_ref()))
             .await?)
     }
 
@@ -492,25 +551,29 @@ impl<'a> Engine<'a> {
             return Ok(v);
         }
         if budget.embed_calls == 0 {
-            return Err(ModelError(
+            return Err(ModelError::Other(
                 "this search made as many model calls as one search may".into(),
             ));
         }
         budget.embed_calls -= 1;
         let conn = self
             .embedding()
-            .map_err(|_| ModelError("no embedding model".into()))?;
+            .map_err(|_| ModelError::Other("no embedding model".into()))?;
         let out = tokio::time::timeout(
             EMBED_TIMEOUT,
-            self.models
-                .embed(ready.source.destination(), conn, vec![query.to_owned()]),
+            self.models.embed(
+                ready.source.destination(),
+                conn,
+                vec![query.to_owned()],
+                None,
+            ),
         )
         .await
-        .map_err(|_| ModelError("the embedding model timed out".into()))??;
+        .map_err(|_| ModelError::Other("the embedding model timed out".into()))??;
         let [v] = <[Vec<f32>; 1]>::try_from(out).map_err(|_| {
-            ModelError("the embedding model returned the wrong number of vectors".into())
+            ModelError::Other("the embedding model returned the wrong number of vectors".into())
         })?;
-        let v = Arc::new(vector::normalize(v).map_err(|e| ModelError(e.to_string()))?);
+        let v = Arc::new(vector::normalize(v).map_err(|e| ModelError::Other(e.to_string()))?);
         cache_put(key, v.clone());
         Ok(v)
     }
@@ -744,7 +807,7 @@ impl<'a> Engine<'a> {
                 Ok(q) => q,
                 Err(e) => {
                     report.partial = true;
-                    report.failed.push(e.0.clone());
+                    report.failed.push(e.to_string());
                     report.notice(match &r.source {
                         Source::Chat => format!("Your personal Chat was not searched: {e}."),
                         Source::Space(_) => format!("A Space was not searched: {e}."),

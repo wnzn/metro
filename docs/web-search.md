@@ -191,9 +191,13 @@ security testing, exploitation or offensive workflows.
 - **Watching and taking over.** The agent's tab is marked and says which
   agent uses it. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
-  to 20 seconds for **Release**, then fail. Each tab is a private session
-  that keeps nothing after it closes. Downloads aren't offered: the file
-  is fetched into Metro's data folder and deleted at once.
+  to 20 seconds for **Release**, then fail. Tabs use the platform's
+  private WebView sessions, not your regular browser profile. Metro
+  doesn't offer to save downloads, but the WebView can still fetch and
+  stage a file in Metro's data folder. Metro attempts to remove it when
+  the transfer completes, fails or is cancelled, and sweeps leftovers
+  at startup. Closing a tab doesn't guarantee that a staged file is gone.
+  Native download staging and cleanup haven't been verified.
   Your manual tabs keep their pages across inspector and conversation
   changes. If all four slots are in use, close a tab before opening
   another. Metro never replaces a tab to make room. Signing out closes

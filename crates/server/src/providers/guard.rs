@@ -80,6 +80,7 @@ pub(crate) struct DeviceClaimGrant {
     /// Typed calls always use the saved model, even for their owner.
     require_saved_model: bool,
     library_selection: Option<(String, i64)>,
+    pub(crate) message_batch: Option<Arc<crate::search::MessageBatch>>,
 }
 
 impl DeviceClaimGrant {
@@ -99,6 +100,7 @@ impl DeviceClaimGrant {
             config_rev: row.config_rev,
             require_saved_model: true,
             library_selection,
+            message_batch: None,
         }
     }
 
@@ -413,6 +415,7 @@ impl Transport<Chat> for GuardedDeviceTransport {
                                 config_rev: check.selection.config_rev,
                                 require_saved_model: false,
                                 library_selection: None,
+                                message_batch: None,
                             },
                         )
                         .await

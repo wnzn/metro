@@ -20,8 +20,8 @@
 
 use serde_json::Value;
 
-use super::SearchError;
 use super::engine::{ModelError, ModelFuture, Models, Routing};
+use super::{MessageBatch, SearchError};
 use crate::AppState;
 use crate::auth::Human;
 
@@ -55,7 +55,7 @@ impl<'a> ProviderModels<'a> {
 }
 
 fn safe(e: impl std::fmt::Display) -> ModelError {
-    ModelError(e.to_string())
+    ModelError::Other(e.to_string())
 }
 
 impl Models for ProviderModels<'_> {
@@ -76,11 +76,15 @@ impl Models for ProviderModels<'_> {
         dest: Option<&'a str>,
         connection: &'a str,
         inputs: Vec<String>,
+        batch: Option<std::sync::Arc<MessageBatch>>,
     ) -> ModelFuture<'a, Vec<Vec<f32>>> {
         Box::pin(async move {
-            crate::providers::embed(self.state, self.caller, dest, connection, inputs)
+            crate::providers::embed_bound(self.state, self.caller, dest, connection, inputs, batch)
                 .await
-                .map_err(safe)
+                .map_err(|e| match e {
+                    crate::providers::ProviderError::StaleInput => ModelError::StaleInput,
+                    e => safe(e),
+                })
         })
     }
 
