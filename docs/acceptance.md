@@ -20,6 +20,39 @@ hasn't been demonstrated.
   browser policy change was made. Whether it occurs outside this
   Xvfb/Linux fixture remains unverified.
 
+## Source only: Metro 0.7.1 release preparation (2026-11-30, local)
+
+- On `a6d0195` plus the version bump, `packaging/release_policy.py version`
+  reported `version=0.7.1` and `prerelease=false`. Offline Linux
+  `cargo metadata --locked` resolved all 10 workspace packages at 0.7.1.
+  `cargo fmt --all --check`, `nsh check` (NSH 0.6.1), the workflow SHA
+  pin check and `actionlint` 1.7.12 all passed. The packaging unittest
+  suites passed: release policy (27), release workflows (35), asset
+  names (19), package (18; 1 MSI case skipped without `METRO_MSI_TOOLS`),
+  CI change classification (29) and runner routing (10).
+- The earlier M1 run at `d603c76` passed 1,533 Rust tests (4 ignored) and
+  strict Clippy; the unchanged desktop at that tip had passed 1,149 NSH
+  tests at `bc08649`. Those runs are not a test of rebuilt 0.7.1 release
+  binaries. The screenshot runs reused the frozen M1 server and runner
+  with the 0.7.1 client source, local fixture data and throwaway accounts.
+- The [screen captures](next-source.md#screenshots) show the item picker,
+  authenticated inline preview, Notifications and Voice on the native
+  Linux GTK 4 host under Xvfb. Six scenario runs produced 20 captures,
+  visually checked at 1440×900 and 720×820 in light and dark. The image
+  rendered in both themes; some settings extend below the fold at the
+  narrow width. Archive is shown in Chromium from the packaged NSH web
+  build against the real loopback server. All four light/dark captures
+  at 1440×900 and 390×844 displayed the archived Chat thread, Space and
+  Page with no horizontal overflow. The native NSH steps host stayed on
+  “Loading Archive…” despite X11 focus, so no native Archive pass is
+  claimed here.
+- No physical microphone or speaker, voice provider, OS notification
+  delivery, Windows/macOS GUI, installed 0.7.1 desktop package or server
+  image was tested in this lane. The test host has no desktop launcher
+  microphone bridge or notification service. Embedded-browser images
+  are omitted; same-tab repaint is a separate check. No tag, push,
+  signing or publication.
+
 ## Source only: Linux WebView and Chat thread focus (2026-11-30, local)
 
 - NSH 0.6.1 native Linux host, Debian 13 x86-64, GTK 4.18.6 and WebKitGTK
