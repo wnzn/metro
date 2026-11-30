@@ -25,6 +25,7 @@ import type { SpaceShell } from "./shell";
 import { spacesApi } from "./spaces";
 import type { RawFn } from "./profile";
 import { parseWebTool, webSearchPrefsApi } from "./webSearch";
+import { browserApi } from "./browser";
 import type { WebToolNote } from "./webSearch";
 import type { MentionSend, WireMentionSpan } from "../features/mentions/draft";
 import { readMentionSpans } from "../features/mentions/sent";
@@ -622,6 +623,8 @@ export function createClient(options: ClientOptions) {
     // Monitoring events (src/api/monitoring.ts): one Space, My Chat or the instance; never an aggregate.
     ...monitoringApi(request),
     ...webSearchPrefsApi(request),
+    // The agent browser: the person's policy and this app's job relay (src/api/browser.ts).
+    ...browserApi(request),
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
     ...serverUpdateApi(request),

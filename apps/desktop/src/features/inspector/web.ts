@@ -7,6 +7,7 @@
 import type { RoomEvent } from "../../api/client";
 import { httpsLink } from "../../ui/pageMarkdown";
 import { webResultCount } from "../activity/web";
+import { checkPage } from "./addresses";
 
 export type WebSearchItem = { kind: "search"; id: string; query: string; keywords: string[]; result: string; failed: boolean };
 export type WebPageItem = { kind: "page"; id: string; url: string; host: string; source: "fetched" | "message"; by: string };
@@ -88,12 +89,13 @@ export function webItems(events: readonly RoomEvent[]): WebItems {
 }
 
 /**
- * Whether the inspector's web view may stay on `url`: an https page, or the
- * blank page a web view starts on. Anything else (http, file, data, a
- * custom scheme) is stopped as soon as the web view reports it.
+ * Whether a person's tab may stay on `url`: an https page, http on a
+ * private address, or the blank page a web view starts on. Anything else
+ * (public http, file, data, a custom scheme) is stopped as soon as the web
+ * view reports it (addresses.ts).
  */
 export function webViewMayShow(url: string): boolean {
-  return url === "" || url === "about:blank" || httpsLink(url) !== null;
+  return checkPage(url, null).ok;
 }
 
 /**

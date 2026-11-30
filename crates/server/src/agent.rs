@@ -1457,6 +1457,14 @@ async fn execute_room_run(
             } else {
                 crate::prompt::Web::Off
             };
+            // The browser: only when the agent may use it, in the desktop
+            // app of the person who started the run, while it is open.
+            let browser = if agent.allows(crate::browser::BROWSER) {
+                let user = initiator.id.clone().unwrap_or_default();
+                crate::browser::state_at_start(state, &user, Some(space_id)).await
+            } else {
+                crate::browser::Availability::Off
+            };
             let threads = !is_thread && agent.allows(crate::space_agents::THREADS_TOOL);
             let scope = ReactionScope::Space {
                 space_id: space_id.to_owned(),
@@ -1482,6 +1490,7 @@ async fn execute_room_run(
                 caps: &caps,
                 threads,
                 web,
+                browser,
                 pages: if offers_pages {
                     crate::pages::agent_tools::allowed(agent)
                 } else {
@@ -1559,6 +1568,20 @@ async fn execute_room_run(
                     agent_id: Some(agent.id.clone()),
                 };
                 builder = builder.dynamic_tools(crate::web_tools::tools(&ctx, search, fetch));
+            }
+            if browser == crate::browser::Availability::Offered {
+                let ctx = crate::browser::BrowserContext::new(
+                    state.clone(),
+                    crate::web_tools::WebScope::Room {
+                        space_id: space_id.to_owned(),
+                        room_id: room.id.clone(),
+                    },
+                    initiator.clone(),
+                    turn.clone(),
+                    Some(agent.id.clone()),
+                    agent.name.clone(),
+                );
+                builder = builder.dynamic_tools(crate::browser::tools(&ctx));
             }
             if threads {
                 let control: Arc<dyn ThreadControl> = Arc::new(Threads {
@@ -2583,7 +2606,7 @@ async fn execute_personal_run(
     // In Chat only: web tools for a person who turned them on, always on
     // their own computer; Space tools while "Use my Spaces in Chat" is on
     // and its notice was shown (each call checks again).
-    let (web, spaces) = if thread.is_some() {
+    let (web, spaces, browser) = if thread.is_some() {
         let user = user_id.clone();
         state
             .db
@@ -2592,15 +2615,21 @@ async fn execute_personal_run(
                 Ok((
                     crate::web_devices::personal_chat_enabled(&conn, &user)?,
                     crate::meta::active(&conn, &user)?,
+                    crate::browser::prefs_in(&conn, &user)?.0,
                 ))
             })
             .await
             .unwrap_or_else(|e| {
                 tracing::error!(error = %format!("{e:#}"), "reading Chat tool prefs");
-                (false, false)
+                (false, false, false)
             })
     } else {
-        (false, false)
+        (false, false, false)
+    };
+    let browser = if browser {
+        crate::browser::state_at_start(&state, &user_id, None).await
+    } else {
+        crate::browser::Availability::Off
     };
     let web = if web {
         crate::prompt::web_state(
@@ -2627,6 +2656,7 @@ async fn execute_personal_run(
             base: &base,
             spaces,
             web,
+            browser,
             reaction: reaction.is_some(),
         }),
         PersonalLane::Page { .. } => crate::prompt::page(&base),
@@ -2743,6 +2773,22 @@ async fn execute_personal_run(
             agent_id: None,
         };
         builder = builder.dynamic_tools(crate::web_tools::tools(&ctx, true, true));
+    }
+    if browser == crate::browser::Availability::Offered {
+        let ctx = crate::browser::BrowserContext::new(
+            state.clone(),
+            crate::web_tools::WebScope::PersonalChat {
+                thread: thread.clone().flatten(),
+            },
+            Author {
+                id: Some(user_id.clone()),
+                name: String::new(),
+            },
+            turn.clone(),
+            None,
+            "Metro".to_owned(),
+        );
+        builder = builder.dynamic_tools(crate::browser::tools(&ctx));
     }
     let mut reacted = Arc::new(AtomicBool::new(false));
     if let Some((tool, flag)) = reaction {

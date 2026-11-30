@@ -64,6 +64,38 @@ export function stepPhase(a: Activity): "called" | "complete" | "failed" | "thin
   return a.tone === "warning" ? "stopped" : "progress";
 }
 
+/**
+ * A browser approval (`browser_approval`) or how it ended
+ * (`browser_approval_resolved`): JSON the server wrote; anything else in it
+ * is ignored.
+ */
+function browserApproval(k: string, text: string): Activity | null {
+  let v: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    v = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const str = (x: unknown, max = 200) => typeof x === "string" ? x.slice(0, max) : "";
+  if (k === "browser_approval") {
+    const who = str((v.requested_by as Record<string, unknown> | null)?.name, 80) || "the person who asked";
+    const agent = str(v.agent, 64) || "The agent";
+    const details = v.kind === "private" && str(v.url, 2048)
+      ? `${agent} asked ${who} to open ${str(v.url, 2048)}, a private address.`
+      : `${agent} asked ${who} to let it use their browser in this run.`;
+    return { kind: "progress", summary: "Browser · approval asked", tone: "warning", details, mono: false };
+  }
+  const by = str((v.by as Record<string, unknown> | null)?.name, 80);
+  switch (v.decision) {
+    case "approve": return { kind: "progress", summary: "Browser · allowed", tone: "runner", details: by ? `Allowed by ${by}.` : "", mono: false };
+    case "deny": return { kind: "progress", summary: "Browser · not allowed", tone: "warning", details: by ? `Not allowed by ${by}.` : "", mono: false };
+    case "expired": return { kind: "progress", summary: "Browser · approval expired", tone: "warning", details: "", mono: false };
+    default: return { kind: "progress", summary: "Browser · approval cancelled", tone: "warning", details: "", mono: false };
+  }
+}
+
 /** The event's activity, or null when it should stay visible as it is. */
 export function activityOf(event: { kind: string; text: string; actorId?: string; activity?: { tool?: WebToolNote; meta?: MetaNote } }): Activity | null {
   const k = norm(event.kind);
@@ -87,6 +119,7 @@ export function activityOf(event: { kind: string; text: string; actorId?: string
       tone: k === "error" ? "danger" : "runner", details, mono: false, meta,
     };
   }
+  if ((k === "browser_approval" || k === "browser_approval_resolved") && !event.actorId) return browserApproval(k, text);
   // Errors and failures are never hidden, whatever else their kind says.
   if (/(error|fail|denied|reject)/.test(k)) return null;
 

@@ -126,7 +126,8 @@ The rules describe the current source. For the published changes, see
   - 0.7.1 (source): `space_search` to every readable list
     (`agent_space_search_v071`).
 
-  Shell stays gated by the shell policy below.
+  Shell stays gated by the shell policy below. `browser` (0.7.1, in the
+  source) is opt-in: never in `default_tools`, and no migration adds it.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items
@@ -597,6 +598,38 @@ The rules describe the current source. For the published changes, see
   don't describe these checks as proof a URL is public. Warn against
   submitting private or credential-bearing links.
 
+### Agent browser (in the source, not released)
+
+- `browser` in an agent's allowlist (or the person's Chat opt-in, off by
+  default) offers `browser_open`, `_snapshot`, `_click`, `_type`,
+  `_console`, `_back` and `_forward`. They run only in the **initiator's
+  own desktop app**: it claims jobs with the person's session (`POST
+  /v1/browser/claim`, host id random per start); never the server, a
+  runner, another person's app or the web app. No app online at run start:
+  no tools, and the model is told why; gone at call time: a visible failure.
+  Every call, claim and result rechecks membership, the allowlist (or Chat
+  opt-in) and the policy.
+- **Policy is the person's own** (the browser is on their computer, so they
+  alone set and approve it): `off` / `approve` (default) / `allow`, a
+  personal default plus per-Space overrides (`null` inherits), removed on
+  leaving and with the Space. `approve` asks once per run, and again per
+  private origin; `allow` never asks. Approvals are `browser_approval` /
+  `browser_approval_resolved` run activity (never messages, history or
+  indexed), answered in the app's Web tab as a relayed job within 10
+  minutes; pending ones expire at restart.
+- Addresses: https, or http on a private address (literal host only, no
+  DNS); public http, other schemes and userinfo are refused. A private
+  address needs approval unless `allow`; the app stops unapproved private
+  navigations of the agent's tab and reports them.
+- The app's Web tab is the browser: up to four private tabs, one per run
+  for agents, shown live with Take over (agent calls then wait up to 20 s,
+  then fail `taken_over`). Actions use `evaluate`; `sendInput` (nsh.json
+  `webview.input`) where it works (macOS). No screenshots.
+- `tool_call` shows the address, ref or the typed text's length, never the
+  text; `tool_result` a summary, never page text. Page content reaches the
+  model only in a `<web-data>` block, never history. Password values are
+  never read.
+
 ### Pages
 
 - **Pages** are validated Page TSX, not executable user code. Reads are as
@@ -787,10 +820,11 @@ The rules describe the current source. For the published changes, see
     the draft.
   - The Web tab lists searches, fetched pages and https links from loaded
     events, loads nothing until pressed, and opens pages in an incognito
-    web view (nsh.json `webview`), or in a browser tab on the web app and
-    where none is available. The web view stops any navigation that isn't
-    https as soon as it reports it and goes back (its first request may
-    already be sent). It has a download listener, so per NSH's `onDownload`
+    web view (nsh.json `webview`; 0.7.1 source: tabs and an address bar,
+    see Agent browser), or in a browser tab on the web app and where none
+    is available. The web view stops any navigation that isn't https (0.7.1
+    source: or http on a private address) as soon as it reports it and goes
+    back (its first request may already be sent). It has a download listener, so per NSH's `onDownload`
     contract (not verified natively) the platform doesn't save to
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
     the transfer, so the bytes are fetched; Metro deletes the staged file
