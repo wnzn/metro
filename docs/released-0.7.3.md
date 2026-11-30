@@ -1,7 +1,9 @@
-# New in Metro 0.7.3 — draft, not released
+# New in Metro 0.7.3
 
-This change is in the source, not released. [Metro 0.7.2](released-0.7.2.md)
-is still the current release.
+[Download Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)
+or see [Install](install.md) and [Deploy](deploy.md). This release builds
+on [Metro 0.7.2](released-0.7.2.md). For what CI and local checks
+demonstrated, see the [release record](acceptance.md#published-metro-073-2026-11-30-github-release-v073).
 
 ## Agent browsing without saved sites
 
@@ -12,10 +14,9 @@ is on by default for Space agents, and the browser is on by default in
 Personal Chat. On upgrade, Metro adds the tool once to readable saved
 agent lists and turns the Chat switch on once for existing accounts:
 older versions couldn't distinguish a saved Off from the old default.
-Later choices stick. Your browser policy and Space overrides don't change.
-The upgrade adds **Browse in Web** to every existing agent with a readable
-tool list, even an empty one; Space owners who want it off should review
-their agents' tools in **Space settings → Agents**.
+This includes empty tool lists. Space owners who want it off should review
+their agents' tools in **Space settings → Agents**. Later choices stick.
+Your browser policy and Space overrides don't change.
 The address field and agent both accept bare hosts like `google.com`.
 
 Choose a default policy in **Settings → Web search → Agent browser**,
@@ -44,8 +45,11 @@ credential fields. The WebView is not a network sandbox;
 don't use it for sign-ins, security testing or unattended browsing.
 See [The agent browser](web-search.md#the-agent-browser).
 
-The [local Linux GTK/WebKitGTK fixture](acceptance.md#source-only-public-https-agent-browser-2026-12-01-local)
-opened and interacted with a controlled HTTPS page without saved sites,
-both after approval and under **Allow always**. The fixture used a
-loopback target in an isolated container, not a live public site or a
-physical Linux session. macOS and Windows were not tested for this change.
+In [local Linux GTK/WebKitGTK tests](acceptance.md#source-only-google-with-fresh-browser-defaults-local),
+a scripted agent opened and read live Google in both a Space and
+Personal Chat after approval, with no saved sites. A
+[separate test](acceptance.md#source-only-google-in-the-native-web-tab-local)
+also confirmed that **Allow always** opened Google without a prompt.
+These were source builds in an Xvfb container, not tests of the published
+packages or a physical desktop. Agent browsing on macOS and Windows
+remains untested.

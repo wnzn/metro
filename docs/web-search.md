@@ -158,9 +158,9 @@ reports; desktop monitoring isn't included in update checks.
 
 ## The agent browser
 
-*Since Metro 0.7.1.*
+*Introduced in Metro 0.7.1; public browsing since 0.7.3.*
 
-**In the source, not released:** When you ask an agent to open a public
+When you ask an agent to open a public
 HTTPS page (for example, “Open `https://www.google.com` in Metro’s Web
 tab”), it can navigate, read and interact in a private tab in **your
 Metro desktop app** while you watch. You don't need to save the site
@@ -168,7 +168,7 @@ first. It never runs on the server, a runner, the web app or another
 person's computer. Don't use it for sign-ins, security testing,
 exploitation or unattended browsing.
 
-**Who allows it.** In the source, **Browse in Web** is on by default
+**Who allows it.** **Browse in Web** is on by default
 for Space agents. The Space owner can turn it off in **Space settings →
 Agents**. **Allow the browser in personal Chat** is also on by default;
 you can turn it off in **Settings → Web search → Agent browser**. Neither
@@ -220,7 +220,7 @@ Settings shows **Off** and explains why. The bridge runs only Metro's
 fixed scripts; answers are bounded and untrusted. A click or type that
 may already have happened is not retried automatically.
 
-**Released versions:** Metro 0.7.2 requires at least one configured
+**Earlier versions:** Metro 0.7.2 requires at least one configured
 site and asks per run. Its message bridge was tested on GTK/WebKitGTK
 under Xvfb, not on a physical Linux session; macOS and Windows remain
 unverified. Metro 0.7.1 requires `METRO_BROWSER_DEV_ORIGINS` and can't
