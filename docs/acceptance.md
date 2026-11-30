@@ -3,6 +3,156 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
+
+The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)
+was published at `2026-11-30T19:15:11Z` (marked latest, neither draft nor
+prerelease). The remote tag points to `df93255e8a1720aabc5a2c14f2654aafcaeac8f4`,
+the merge of [PR #35](https://github.com/wnzn/metro/pull/35) at
+`18:46:55Z` (PR head `c2ed22afa15f96df594747792145b02591b7862d`).
+The `ci.yml` push to `main`, [run 46488069433](https://github.com/wnzn/metro/actions/runs/46488069433),
+passed on attempt 1 (`18:47:01Z` to `19:15:14Z`). See the
+[0.7.2 guide](released-0.7.2.md) for shipped changes.
+
+**Release CI.** `metro-ci-linux-docker-services-2` ran `rust`,
+`containers`, `release / runner-linux` and `release / desktop-linux`;
+`metro-ci-macos-arm64` ran `release / desktop-macos`. Other jobs ran on
+GitHub-hosted runners.
+
+- `workflows`, `release-policy`, `packaging`, `desktop` (NSH check and
+  headless tests), `rust` (formatting, strict Clippy, locked workspace
+  tests and E2E fixtures) and both container jobs passed. The amd64 job
+  reported Landlock ABI 8 and passed 10 web app checks in headless
+  Chrome. The arm64 job checked the web app and notices and ran the
+  integrated arm64 smoke.
+- `release / meta`, `release / ui`, all three desktop packages and the
+  Linux runner package passed. The Mac installed-app check used the
+  headless path (`launchctl managername: System`); it did not open a
+  window. Native Windows jobs used unattended fixtures. The unsigned
+  MSI preview job (runner label `windows-2025`) installed into a
+  chosen folder, matched the payload, ran the bundled server and
+  uninstalled. The native MSI lane passed upgrade, repair, refused
+  downgrade, uninstall and standard-user fixtures.
+- The publishing jobs authorized and tagged the exact commit, assembled
+  assets, built and smoked the server and runner image archives on
+  native amd64 and arm64, and checked the weight-free amd64 media image
+  and offline reference worker. They published and signed the images,
+  signed and checked the assets, and checked GitHub's uploaded digests
+  before publishing the release.
+
+The release push skipped `package-smoke`, `release / windows-update-builds`,
+`release / windows-distribution / updates`, `release / assets` and
+`publish / windows-sign`.
+
+**Final PR CI.** [Run 46485350077](https://github.com/wnzn/metro/actions/runs/46485350077)
+passed on attempt 1 at the PR head (`18:32:07Z` to `18:45:53Z`). Workflow,
+packaging, desktop, Rust and both container jobs passed. Package smoke
+passed on Linux, Windows and macOS, including the Windows debug test job,
+unsigned MSI preview, and native script and MSI update fixtures: script
+commit/rollback, MSI failure/retry and a killed helper. `release-policy`,
+`release` and `publish` were skipped.
+
+**Local native fixture evidence, not publication tests.** The
+[integrated gate](#local-metro-072-integrated-gate-2026-12-01) used a
+test-only GTK/WebKitGTK assembly under Xvfb: a scripted agent opened,
+read, typed into and clicked a controlled loopback page, and read its
+console; independent requests confirmed the input and click. Expand and
+Restore preserved the applied state. Separately, the final PR head
+passed all 1,215 headless NSH tests across 93 files. Its locally assembled
+Linux archive, using the previously checked Rust binaries, opened a
+native window under Xvfb, started its bundled server, created a database,
+answered `/healthz` and shut down cleanly. The matching web build passed
+10 headless browser checks with `--shm-size=1g`;
+the first run had 9 passes and a console-check failure
+(`net::ERR_INSUFFICIENT_RESOURCES`). Logs are under
+`~/.cache/metro-071/scratch/gate-072-final`. The
+[device voice checks](#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local)
+used a loopback endpoint and connector workers, not packaged desktop
+pairing, physical audio or a real speech provider.
+
+**Assets (22).**
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.7.2-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `Metro-0.7.2-macos-arm64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle; app ad hoc signed, not notarized |
+| `Metro-0.7.2-windows-x64.zip` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-0.7.2-windows-x64.unsigned-preview.msi` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-runner-0.7.2-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Signed manifest; the PowerShell scripts have no Authenticode |
+| `IMAGES.txt` | Signed manifest |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest, using the signed manifest's
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.2/IMAGES.txt):
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.7.2` | `sha256:960dc5c31cd60f6c0a426896624e7165c7feed6d2d84991de484c537b282aa96` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:73bae1c51a7678dcae8a2be0b2a9019b2a2f3f2148b40e2eaf140083136de1c9` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:6430eb3d399e5e5f42e13794657f0f1e859584e4d8321dc0eb02a956efe8f29e` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.7.2` | `sha256:52b9026b3a7ded705b7e815699d4c8a0b6ed5973a06b6d68b0b16633274e4b76` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:abf000aeeb33e21d0f02fa2646cb98631c219a17bbbfa93dc2ca709abe2198c6` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:815b58086ac18429f4c4a662bdc9a0892d63cb7f5460e294bd1e07be456ce99e` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.2` | `sha256:3ded8e7c8c5c0da30b598d519ab42830d112b2f5671692a871a7851bad0307b4` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:d11c206bfc7bcf531bc48025038bd4a7b0a7fd56d5f8a765652b3ec12cb95703` | `linux/amd64` |
+
+**Independent publication checks (read-only).** Downloads went into a
+new scratch directory, with tools and logs separate.
+
+1. Checked GitHub's `/releases/latest` and `/releases/tags/v0.7.2`,
+   `git ls-remote origin 'refs/tags/v0.7.2*'`, `gh pr view 35`, and
+   both Actions runs, job records and native fixture logs.
+2. `gh release download v0.7.2 -R wnzn/metro -p '*'` downloaded all
+   22 assets. Python `hashlib.file_digest` matched every filename and
+   SHA-256 to the tag endpoint's `.assets[].digest`.
+   `sha256sum --strict -c SHA256SUMS` passed all 17 entries, and
+   `sha256sum --strict -c` passed all five sidecars.
+3. Installed checksum-pinned Cosign **v3.1.4** with
+   `sh packaging/release-signatures/install_cosign.sh <cosign>`. Ran:
+
+   ```sh
+   python3 -I packaging/release-signatures/release_signatures.py verify \
+     --version 0.7.2 --revision df93255e8a1720aabc5a2c14f2654aafcaeac8f4 \
+     --cosign <cosign> --directory <downloads>
+   ```
+
+   The verifier passed for `SHA256SUMS` and the three tarball bundles,
+   with the GitHub Actions OIDC issuer,
+   `sign-release-assets.yml@refs/heads/main` identity, source repository
+   and ref, top-level `ci.yml`, push trigger, exact release commit and
+   archive version. `cmp` matched the downloaded Linux desktop installer
+   to the script at the tag; `tar -tzf` found `notify.wav` in both native
+   and NSH locations in the Mac archive.
+4. `docker buildx imagetools inspect --raw` (Buildx v0.38.0) fetched the
+   three indexes by tag and by digest; the bytes matched. Independently
+   hashed all three indexes and five platform manifests and checked the
+   indexes' platform-to-digest mappings against `IMAGES.txt`.
+   `cosign verify` used the flags from `release-images.yml`: signer
+   `https://github.com/wnzn/metro/.github/workflows/release-images.yml@refs/heads/main`,
+   issuer `https://token.actions.githubusercontent.com`, repository
+   `wnzn/metro`, ref `refs/heads/main`, exact release SHA and `push`
+   trigger, with signed revision, version `v0.7.2`, source URL and ref
+   annotations. `packaging/image_release.py check-signatures` checked
+   each result against the digest and annotations: one signature per
+   digest passed, eight total.
+
+**Limits.** No publication check failed. These checks did not run the
+downloaded installers, binaries or containers or independently test
+Authenticode. Windows CI was unattended and macOS CI headless. The
+Linux GUI fixture was containerized, not a physical desktop. No claim
+is made about native Windows use by a person, a Mac GUI launch, native
+WebView downloads, agent browser actions on macOS or Windows, real
+microphone input or audio playback, OS notification delivery, production
+auth, real vendor accounts or pretrained media ranking quality.
+
+**Release record checks.** `python3 -B -m unittest discover -s packaging`
+ran 305 tests (23 skipped); `METRO_TEST_COSIGN=<cosign v3.1.4> python3 -B
+-m unittest discover -s packaging/release-signatures` ran 18 (none
+skipped). Both passed, as did `git diff --check` and the local Markdown
+link and heading-anchor checks. The GitHub API lookups and asset download
+confirmed the release, PR, Actions and `IMAGES.txt` links.
+
 ## Local Metro 0.7.2 integrated gate (2026-12-01)
 
 The clean `5e4e26c` candidate was **blocked locally**, not released. Rust

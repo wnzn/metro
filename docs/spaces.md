@@ -113,7 +113,7 @@ The live dev service's profile read endpoints were also checked.
 | `POST /v1/spaces` `{"name"}` | anyone | `201` with the Space, `role: "owner"` |
 | `GET /v1/spaces/{sid}` | members | The Space, in the same shape |
 | `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` (since 0.7.0: also `"icon"?`) | owner | The changed Space |
-| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"name"?, "icon"?}` | members read, owner changes | The room or thread. Renaming from this endpoint is in the 0.7.2 source; the `icon` field dates to 0.7.0. |
+| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"name"?, "icon"?}` | members read, owner changes | The room or thread. Renaming from this endpoint is available since 0.7.2; the `icon` field dates to 0.7.0. |
 | `DELETE /v1/spaces/{sid}` `{"confirm_name"}` | owner | `204`. A name that doesn't match exactly gets `400`, and nothing is deleted. |
 | `POST /v1/spaces/{sid}/leave` `{}` | members except the owner | `{"left": true, "stopped_runs": n}`. The owner gets `409`. |
 | `GET /v1/spaces/{sid}/members` | members | `{"members": [{"user_id", "role"}]}` |
@@ -395,7 +395,7 @@ completion note.
 *Since 0.7.1,* the Space owner can delete a
 thread, agent-made or reply thread, after a confirmation: **Delete** on
 the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
-**Thread options › Delete** in an open thread. In the 0.7.2 source,
+**Thread options › Delete** in an open thread. Since 0.7.2,
 **⋯ › Delete…** is available for Space threads and eligible rooms.
 Deleting is permanent, with no Trash. One transaction
 removes the thread's own data: its messages and other events,
@@ -427,7 +427,7 @@ naming the thread.
 
 ### Deleting a room
 
-*In the 0.7.2 source, not released:* The Space owner can choose **⋯ ›
+*Since 0.7.2:* The Space owner can choose **⋯ ›
 Delete…** on a room's row. The confirmation names the room and explains
 that deleting it also deletes all its threads. A Space must keep at
 least one top-level room.
@@ -444,7 +444,7 @@ the schedule pauses, and its owner gets a notice in personal Chat.
 ## Archive
 
 *Since 0.7.1,* you can archive Space threads,
-your Chat threads, Spaces and Pages. The 0.7.2 source adds top-level
+your Chat threads, Spaces and Pages. Metro 0.7.2 adds top-level
 Space rooms. Archiving hides the item from **your
 own** lists only: nothing changes for anyone else, and you keep exactly
 the access you had. A new message or agent reply in an archived Space
@@ -468,14 +468,14 @@ In the desktop and web app:
   **Thread options › Archive** (or **Delete**, for the owner).
 - **Archive a Space** from its **⋯** menu in the sidebar (or the Space
   icon's menu in the rail), next to **Space settings**.
-- **Archive a Page** from **Page options › Archive** on the Page. In
-  the 0.7.2 source, Page rows in the sidebar and Pages list also have
+- **Archive a Page** from **Page options › Archive** on the Page. Since
+  0.7.2, Page rows in the sidebar and Pages list also have
   **⋯ › Archive**; the same menu offers **Rename…**, **Change icon…**
   and **Delete…** when allowed. **⋯ › Archive** on a room works the
   same way.
 - **Find them again** on the **Archive** page, below **Scheduled tasks**
   in the sidebar (and in the rail). It groups your items under Threads,
-   Spaces, Pages and (in the 0.7.2 source) Rooms. **Open** goes to the
+   Spaces, Pages and (since 0.7.2) Rooms. **Open** goes to the
    item without unarchiving it; a room or thread comes back to your sidebar
    once a new message or reply arrives.
   **Unarchive** returns it to your lists. An archived Page's
@@ -490,7 +490,7 @@ See [Archive in the web app](screenshots/archive.png).
 | `DELETE /v1/archive/{kind}/{id}` | Unarchives it (`204`, also when it wasn't archived) |
 
 `kind` is `space`, `thread` (a Space thread: agent-made or a reply
-thread), `chat_thread`, `page`, or (in the 0.7.2 source) `room` for a
+thread), `chat_thread`, `page`, or (since 0.7.2) `room` for a
 top-level room. Both writes check that you can read the
 item now: outsiders, someone else's Chat thread or personal Page, a
 wrong item type and unknown ids all get `404`; another `kind` gets `400`.
@@ -727,7 +727,7 @@ anyway.
 
 A 0.7.0 database gains the [archive](#archive) table on its first start
 with Metro 0.7.1; nothing existing changes and nothing starts out
-archived. The 0.7.2 source upgrades a 0.7.1 database's Archive on startup
+archived. Metro 0.7.2 upgrades a 0.7.1 database's Archive on startup
 to support rooms. Existing entries and dates are kept.
 
 ## Upgrading from the single-room build

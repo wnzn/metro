@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.1](docs/released-0.7.1.md); for later changes, see
+[New in Metro 0.7.2](docs/released-0.7.2.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -500,8 +500,8 @@ The rules describe the current source. For the published changes, see
 
 - `transcription` and `speech` connections are server-stored (`openai-*`
   with the owner's key, `custom-*` on an exact
-  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included) or, in the
-  source after 0.7.1 (not released), device connections
+  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included) or, since
+  0.7.2, device connections
   (`device-transcription`, `device-speech`; UI "On this computer"). They
   follow every connection rule above: personal, explicit sharing (the
   owner sees borrowers' requests), rechecked on each use, no fallback.
@@ -670,7 +670,7 @@ The rules describe the current source. For the published changes, see
   call, binds it to the sending view and document generation, and never
   retries a click or type whose answer was lost (`action_uncertain`).
   0.7.1 needed `evaluate`, so it can't automate stock NSH 0.6.1 Linux
-  GTK/WebKitGTK; the source's bridge drove a real page there in the
+  GTK/WebKitGTK; a local build of the 0.7.2 bridge drove a real page there in the
   recorded live gate (`docs/acceptance.md`); macOS and Windows stay
   unverified. A 0.7.1 server refuses the claim's new fields (422, unknown
   field): the app then sends `{host}` only, and only while ready; other
@@ -988,21 +988,22 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.1**, stable GitHub release `v0.7.1`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.1, 2026-11-30T13:52:25Z),
-  tag on `f2922a4` (PR #33), made by CI run 46426721245, with 22 assets,
+- **Current release: Metro 0.7.2**, stable GitHub release `v0.7.2`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.2, 2026-11-30T19:15:11Z),
+  tag on `df93255` (PR #35), made by CI run 46488069433, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-071-2026-11-30-github-release-v071)):
-  `Metro-0.7.1-linux-x64.tar.gz`, `Metro-0.7.1-windows-x64.zip`,
-  `Metro-0.7.1-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.1-macos-arm64.tar.gz`, `Metro-runner-0.7.1-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-072-2026-11-30-github-release-v072)):
+  `Metro-0.7.2-linux-x64.tar.gz`, `Metro-0.7.2-windows-x64.zip`,
+  `Metro-0.7.2-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.2-macos-arm64.tar.gz`, `Metro-runner-0.7.2-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.1`, `ghcr.io/wnzn/metro-runner:v0.7.1`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.1` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.2`, `ghcr.io/wnzn/metro-runner:v0.7.2`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.2` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
   archive is ad hoc signed.
-- Earlier releases (0.7.0 on `e048916`, 0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
+- Earlier releases (0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
+  0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
   0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and
   their CI runs are recorded in `docs/acceptance.md`, as are the historical local gates
@@ -1019,8 +1020,8 @@ The rules describe the current source. For the published changes, see
   a native WebView on macOS or Windows, and native WebView download
   staging on each platform. On stock NSH 0.6.1 Linux GTK/WebKitGTK,
   0.7.1 is verified not to work (no `evaluate`; a container/Xvfb check
-  of the 0.7.1 source, recorded in `docs/acceptance.md`); the source's
-  message bridge passed a live gate in the same container setup, not on
+  of the 0.7.1 source, recorded in `docs/acceptance.md`); the 0.7.2
+  message bridge passed a local live gate in the same container setup, not on
   physical Linux hardware.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
