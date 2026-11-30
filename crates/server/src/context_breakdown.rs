@@ -216,6 +216,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 threads: agent.allows(crate::space_agents::THREADS_TOOL),
                 web,
                 pages: crate::pages::agent_tools::allowed(&agent),
+                search: agent.allows(crate::agent_search::SPACE_SEARCH),
                 reaction: true,
             })
         }

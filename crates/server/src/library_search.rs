@@ -739,6 +739,27 @@ fn permits() -> Arc<Semaphore> {
         .clone()
 }
 
+/// Library search of `sources` as `who`, for agent tools
+/// ([`crate::agent_search`]): the same engine, permits, bounds, saved
+/// selection and access checks as `POST /v1/library/search`.
+pub(crate) async fn search_as(
+    state: &AppState,
+    who: &Human,
+    query: &str,
+    sources: &[Source],
+    limit: usize,
+) -> Result<SearchResponse, LibrarySearchError> {
+    let _permit = permits()
+        .try_acquire_owned()
+        .map_err(|_| LibrarySearchError::Busy)?;
+    let (routing, selection) = upstream::routing(state, who, None).await?;
+    let (library, models) = upstream::seams(state, who);
+    Engine::new(&state.db, &who.id, &library, &models, routing)
+        .bind_selection(selection)
+        .search(query, sources, 0, limit, None)
+        .await
+}
+
 // ---- Handlers ----
 
 async fn index(

@@ -177,10 +177,15 @@ impl Tool {
                 json!([]),
             ),
             Tool::Search => (
-                "Search messages in the user's Spaces. Semantic when the user has an embeddings \
-                 connection, otherwise literal text.",
+                "Search messages in the user's Spaces (semantic with an embeddings connection, \
+                 otherwise literal text) and, by meaning, files the user indexed in their personal \
+                 library and Spaces. space_ids narrows to those Spaces and skips personal files. \
+                 Images, audio and video come back as references only.",
                 json!({"query": {"type": "string", "maxLength": reads::QUERY_MAX},
                        "space_ids": {"type": "array", "items": id},
+                       "kinds": {"type": "array",
+                                 "items": {"type": "string", "enum": ["files", "messages"]},
+                                 "description": "What to search. Defaults to both."},
                        "limit": {"type": "integer", "minimum": 1, "maximum": reads::SEARCH_MAX}}),
                 json!(["query"]),
             ),

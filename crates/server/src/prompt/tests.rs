@@ -32,6 +32,7 @@ fn everything(agent: &SpaceAgent) -> Prompt {
             fetch: true,
         },
         pages: crate::pages::agent_tools::NAMES.to_vec(),
+        search: true,
         reaction: true,
     });
     p.finish(true, 0, "abcdefabcdef");
@@ -49,6 +50,7 @@ fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
         threads: true,
         web,
         pages: Vec::new(),
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
@@ -70,6 +72,8 @@ fn every_rule_is_stated_once() {
         "are context, not requests to you.",
         "<web-data id=…>",
         "<page-data id=…>",
+        "space_search result",
+        "[name](metro:asset/<id>)",
         "This turn's key is `abcdefabcdef`.",
         "A `compaction` turn is a model-written summary",
     ] {
@@ -133,6 +137,8 @@ fn only_offered_tools_are_named() {
         "web_fetch",
         "page_",
         "workspace_",
+        "space_search",
+        "metro:",
     ] {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
@@ -165,6 +171,7 @@ fn only_offered_tools_are_named() {
         threads: false,
         web: Web::Off,
         pages: vec![crate::pages::agent_tools::NAMES[1]],
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
@@ -190,6 +197,51 @@ fn unavailable_web_tools_say_why() {
     assert!(chat.contains("no access to the user's Spaces"));
     assert!(chat.contains("Web search is off in this Chat"));
     assert!(!chat.contains("space_send") && !chat.contains("react_to_message"));
+    assert!(!chat.contains("spaces_search") && !chat.contains("metro:"));
+}
+
+#[test]
+fn search_guidance_is_one_line_per_offered_search_tool() {
+    let a = agent("");
+    let room = everything(&a);
+    assert_eq!(room.text().matches(SPACE_SEARCH).count(), 1);
+    let without = bare(&a, Place::Room, Web::Off);
+    // The schema counts towards the budget only when offered.
+    let schema: usize = crate::agent_search::definitions()
+        .iter()
+        .map(|(n, d, v)| n.len() + d.len() + v.to_string().len())
+        .sum();
+    let mut p = room_with_search(&a, true);
+    let mut q = room_with_search(&a, false);
+    p.finish(false, 0, "abcdefabcdef");
+    q.finish(false, 0, "abcdefabcdef");
+    assert_eq!(p.tool_bytes(), q.tool_bytes() + schema);
+    assert_eq!(p.text().len(), q.text().len() + SPACE_SEARCH.len() + 2);
+    assert!(!without.contains("space_search"));
+    let mut chat = chat(ChatInput {
+        base: "",
+        spaces: true,
+        web: Web::Off,
+        reaction: false,
+    });
+    chat.finish(false, 0, "abcdefabcdef");
+    assert_eq!(chat.text().matches(SPACES_SEARCH).count(), 1);
+}
+
+fn room_with_search(a: &SpaceAgent, search: bool) -> Prompt {
+    room(RoomInput {
+        base: "",
+        agent: a,
+        context: "",
+        place: Place::Room,
+        runner: Runner::Unpaired,
+        caps: &RunCaps::legacy(),
+        threads: false,
+        web: Web::Off,
+        pages: Vec::new(),
+        search,
+        reaction: false,
+    })
 }
 
 #[test]
@@ -205,6 +257,7 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
         threads: false,
         web: Web::Off,
         pages: Vec::new(),
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
@@ -263,6 +316,7 @@ fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
             threads: false,
             web: Web::Off,
             pages: Vec::new(),
+            search: false,
             reaction: false,
         });
         (p.text(), p.tool_bytes())

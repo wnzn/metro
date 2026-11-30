@@ -114,8 +114,8 @@ The rules describe the current source. For the published changes, see
   it never adds one. Every agent stores its list, in catalogue order as the
   API does. `default_tools` (new agents, and agents created without a list)
   holds the runner tools (`workspace.list`, `.read`, `.write`, `.shell`,
-  `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search` and
-  `web_fetch`. One-time startup migrations, each guarded in `metro_meta`,
+  `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search`,
+  `web_fetch` and `space_search`. One-time startup migrations, each guarded in `metro_meta`,
   add tools to saved lists and keep every existing entry:
   - 0.6.4: whichever of `workspace.write` and `workspace.shell` is missing,
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
@@ -123,6 +123,8 @@ The rules describe the current source. For the published changes, see
     five, or unreadable, is left untouched.
   - 0.7.0, in this order: both web tools to every readable list,
     then `skill.read` to every readable list holding `workspace.read`.
+  - 0.7.1 (source): `space_search` to every readable list
+    (`agent_space_search_v071`).
 
   Shell stays gated by the shell policy below.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
@@ -461,6 +463,17 @@ The rules describe the current source. For the published changes, see
   with a real System One call. Results are never labelled reranked unless a
   System One call ranked them. Chat's Space search also checks the Metro in
   Chat grant. The Documents & media library is a separate corpus.
+- **Agent search** (`crate::agent_search`) runs as the run's initiator,
+  with only their own message and library indexes, and never indexes
+  files.
+  `space_search` covers its own Space only; Chat's `spaces_search` adds the
+  personal library and granted Spaces' files (`kinds`). The grant is
+  rechecked before searching and before returning, and each result again
+  (readable, same Space, still allowed). Excerpts and locators only; media
+  as references; each result has a `ref` (`metro:asset/<id>`,
+  `metro:room/<id>`). No index or model: a short note, never anyone
+  else's (Chat's message part keeps its literal-text fallback). The room
+  sees the query and counts, never results.
 - **Documents & media** ([docs/library.md](docs/library.md)) holds only
   files a person **explicitly uploads**, either to their personal library
   (only the uploader sees it, with no admin bypass) or to a Space they're a

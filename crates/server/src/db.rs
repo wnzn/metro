@@ -756,6 +756,8 @@ impl Db {
         // 0.7.0, in this order: web tools, then the skill tool.
         crate::space_agents::migrate_web_tools(&conn)?;
         crate::space_agents::migrate_skill_tool(&conn)?;
+        // 0.7.1: Space search.
+        crate::space_agents::migrate_search_tool(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2649,7 +2651,7 @@ mod tests {
             "threads",
         ];
         // Exactly what a new agent gets, in the same order (the 0.7.0 web
-        // migration runs in the same start).
+        // and 0.7.1 search migrations run in the same start).
         let migrated = crate::space_agents::default_tools();
         assert_eq!(
             migrated,
@@ -2665,6 +2667,7 @@ mod tests {
                 "threads",
                 "web_search",
                 "web_fetch",
+                "space_search",
             ]
         );
         {
@@ -2683,6 +2686,7 @@ mod tests {
                     "threads",
                     "web_search",
                     "web_fetch",
+                    "space_search",
                 ]
             );
             assert_eq!(read_tools(&conn, "writer"), migrated);
@@ -2703,6 +2707,7 @@ mod tests {
                     "page_propose",
                     "web_search",
                     "web_fetch",
+                    "space_search",
                     "future.tool",
                 ]
             );
@@ -2781,10 +2786,11 @@ mod tests {
         {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
-            assert_eq!(
-                list(read(&conn, "agent")),
-                crate::space_agents::default_tools()
-            );
+            // The 0.7.1 search migration already ran when this database
+            // was made, so it doesn't run again.
+            let mut v070 = crate::space_agents::default_tools();
+            v070.retain(|t| t != crate::agent_search::SPACE_SEARCH);
+            assert_eq!(list(read(&conn, "agent")), v070);
             assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
             assert_eq!(
                 list(read(&conn, "search")),
@@ -2894,6 +2900,97 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(tools(&db.lock(), "agent"), full);
+    }
+
+    #[test]
+    fn v070_agent_lists_gain_space_search_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v070.sqlite3");
+        let tools = |conn: &Connection, handle: &str| -> rusqlite::types::Value {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let list = |v: rusqlite::types::Value| -> Vec<String> {
+            match v {
+                rusqlite::types::Value::Text(raw) => serde_json::from_str(&raw).unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let v070 = [
+            "workspace.list",
+            "workspace.read",
+            "workspace.write",
+            "workspace.shell",
+            "workspace.check",
+            "workspace.mcp_list",
+            "workspace.mcp",
+            "skill.read",
+            "threads",
+            "web_search",
+            "web_fetch",
+        ];
+        {
+            let db = Db::open(&path).unwrap();
+            let s = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            let insert = |n: usize, handle: &str, tools: rusqlite::types::Value| {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                               color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', ?4, '#0891b2', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000000c{n}"), s.id, handle, tools],
+                )
+                .unwrap();
+            };
+            use rusqlite::types::Value;
+            insert(0, "none", Value::Text("[]".into()));
+            insert(
+                1,
+                "pages",
+                Value::Text(r#"["future.tool","page_read","threads"]"#.into()),
+            );
+            insert(2, "garbage", Value::Text("not json".into()));
+            insert(3, "blob", Value::Blob(vec![0xff]));
+            // As 0.7.0 left it: its defaults, this migration not yet run.
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = 'agent'",
+                [serde_json::to_string(&v070).unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "DELETE FROM metro_meta WHERE key = 'agent_space_search_v071'",
+                [],
+            )
+            .unwrap();
+        }
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(
+                list(tools(&conn, "agent")),
+                crate::space_agents::default_tools()
+            );
+            assert_eq!(list(tools(&conn, "none")), ["space_search"]);
+            assert_eq!(
+                list(tools(&conn, "pages")),
+                ["threads", "page_read", "space_search", "future.tool"]
+            );
+            use rusqlite::types::Value;
+            assert_eq!(tools(&conn, "garbage"), Value::Text("not json".into()));
+            assert_eq!(tools(&conn, "blob"), Value::Blob(vec![0xff]));
+            // The owner turns it off; the next start keeps that.
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = 'agent'",
+                [serde_json::to_string(&v070).unwrap()],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(list(tools(&db.lock(), "agent")), v070);
     }
 
     #[test]
