@@ -28,7 +28,7 @@ import { InspectorHost } from "../ui/inspector";
 import { Composer, ConnectionBanner, focusComposer, ThreadAnchor, Transcript } from "./Conversation";
 import { ChatThreadDialogs, threadMenuItems } from "./chatThreads/ChatThreads";
 import { CreateSpaceForm } from "./CreateSpaceForm";
-import { Inspector, InspectorToggle } from "./inspector/Inspector";
+import { Inspector, inspectorCoversConversation, InspectorToggle } from "./inspector/Inspector";
 import { ModelOnboarding, needsChatModel } from "./ModelOnboarding";
 import { ChatNotice } from "./meta/ChatNotice";
 import { chatStopBusy, chatStopError, runningChatTurn, stopChatReply } from "./meta/state";
@@ -79,7 +79,7 @@ export function ChatView() {
         </If>
         {/* The inspector floats over the conversation, never narrowing it, and never covers the composer (the footer),
             which the keyboard reaches first. */}
-        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />} footer={<>
+        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />} coversConversation={inspectorCoversConversation()} footer={<>
           <ChatNotice />
           <If when={runningChatTurn() && chatStopError()}><Banner tone="danger" message={chatStopError()} /></If>
           <Composer placeholder={activeChatThread() ? "Message this thread" : "Message your Chat"} agentHint="No runner or workspace tools here." disabled={!!chatUnavailable()}

@@ -3,6 +3,31 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Linux WebView and Chat thread focus (2026-11-30, local)
+
+- NSH 0.6.1 native Linux host, Debian 13 x86-64, GTK 4.18.6 and WebKitGTK
+  2.54.0 under Xvfb: four passes, at 720×740 and 1440×900 in both Metro
+  themes. The app used a fake Metro API and launcher bridge; its actual
+  WebViews loaded local HTTP fixture pages. Window captures and independent
+  X11 captures show the unstyled page. Window pixels show `#000000` on
+  `#ffffff` even in dark Metro; an authored page kept `#f1ffe4` on `#15382d`,
+  and a page declaring only dark `color-scheme` showed white on `#1e1e1e`.
+  The inspector checklist hid the view; closing and reopening the inspector
+  showed the same unstyled page without another request. These are first
+  loads in separate manual tabs, not a same-tab history or reload gate.
+- `nsh check` passed. `nsh test src/features/inspector/Inspector.test.tsx`
+  passed 39 tests; `nsh test src/features/Archive.test.tsx` passed 5.
+  The packaged web app, served by the Metro test server in Chromium 1208
+  headless shell, passed `tests/e2e/webapp.browser-test.mjs` (10 tests).
+  At 1280×800 the new regression verifies row → More by Tab with a visible
+  focus stop, then opens Delete confirmation using the keyboard alone.
+  A separate browser matrix at 390×844 and 1440×900 in light and dark
+  passed 12 checks: no pointer and emulated touch skip the quick buttons
+  and reach Delete through More; a fine pointer keeps both quick buttons
+  visible at 24×24 on hover and focus.
+- No native Windows/macOS, Wayland, physical touch, display/GPU matrix,
+  native downloads or agent-run browser workflows were exercised.
+
 ## Source only: Incremental embedding dispatch (M1 final review, local)
 
 - `cargo test -p metro-server --lib -- search:: device_relay:: providers::`:

@@ -328,7 +328,7 @@ test("the checklist hides tabs and strip facts, keeps the last tab, and is saved
   expect(second.shows("id:inspector-tab:runs")).toBe(true);
 });
 
-test("on a narrow window the inspector opens as a sheet, never by itself, and Escape closes it", async () => {
+test("on narrow Linux the in-window inspector opens only on request and Escape closes it", async () => {
   const f = world();
   standard(f);
   const app = await signIn(f, { width: 900, storage: { "metro.layout.inspector": "expanded" } });
@@ -338,8 +338,12 @@ test("on a narrow window the inspector opens as a sheet, never by itself, and Es
   await app.press("id:inspector-toggle");
   await app.waitFor("id:inspector-sheet");
   await app.waitFor("id:context-percent");
-  await app.back();
+  expect(app.shows("text:hello from bob in acme")).toBe(false);
+  expect(app.shows("id:composer")).toBe(true);
+  await app.keyboard.press("escape");
   await app.waitFor("id:inspector-sheet", { state: "gone" });
+  await app.waitFor("id:inspector-strip");
+  await app.waitFor("text:hello from bob in acme");
 });
 
 // ---------------------------------------------------------------- Context
@@ -521,6 +525,30 @@ test("Web: address, reload and new tab; the browser returns after minimizing, Se
   await app.waitFor("id:web-browser-layer");
   expect(app.value("id:web-browser-url")).toBe("http://localhost:3000/");
   expect(app.shows("label:New tab")).toBe(true);
+});
+
+test("Web: narrow Linux hides the browser under inspector settings and restores the same tab", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f, { width: 900, browser: true });
+  await inAcme(app);
+  await app.press("id:inspector-toggle");
+  await app.waitFor("id:inspector-sheet");
+  await app.press("id:inspector-tab:web");
+  await app.type("id:web-address-new", "http://127.0.0.1:3000/");
+  await app.submit("id:web-address-new");
+  await app.waitFor("id:web-browser-layer");
+  await app.press("id:inspector-settings-open");
+  await app.waitFor("id:inspector-settings");
+  await app.waitFor("id:web-browser-layer", { state: "gone" });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:web-browser-layer");
+  await app.press("id:inspector-sheet-close");
+  await app.waitFor("id:web-browser-layer", { state: "gone" });
+  await app.press("id:inspector-toggle");
+  await app.waitFor("id:web-browser-layer");
+  expect(app.value("id:web-browser-url")).toBe("http://127.0.0.1:3000/");
+  expect(app.count("label:Close 127.0.0.1:3000")).toBe(1);
 });
 
 test("Agent browser settings save Ask me and Chat opt-in without offering unattended Allow", async () => {

@@ -91,6 +91,8 @@ as in the main Chat. Scheduled prompts still post to the main Chat.
 
 Only you see your threads; there is no admin bypass. Use the thread's
 **⋯** menu to **Rename** it, or to **Delete** it after a confirmation.
+In the 0.7.1 source, the menu also has **Archive**. The menu works with
+a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
 summaries are removed, so no later run sends them to a model, and a

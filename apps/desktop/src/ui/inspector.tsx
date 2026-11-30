@@ -58,10 +58,12 @@ const MIN_READING_WIDTH = 360;
  * footer or the aside. `reserve` (points, the open panel's width and its
  * margin) is kept free at the conversation's right so no line runs under
  * the panel, as long as at least 360 stay for reading; narrower, the panel
- * covers the conversation's right edge.
+ * covers the conversation's right edge. `coversConversation` hides the
+ * transcript, including its focus targets, under a full-width panel.
  */
 export function InspectorHost(props: {
-  children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; aside?: JSX.Element; reserve?: number; testID?: string;
+  children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; aside?: JSX.Element; reserve?: number;
+  coversConversation?: boolean; testID?: string;
 }) {
   const area = signal<number | null>(null);
   const width = signal<number | null>(null);
@@ -73,7 +75,8 @@ export function InspectorHost(props: {
   return (
     <View class="relative flex-1 min-h-0 min-w-0 flex-row">
       <View class="flex-1 min-h-0 min-w-0 flex-col" onLayout={e => width.set(e.bounds.size.width)}>
-        <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID} style={{ paddingRight: reserve() }}
+        <View class={cx("relative flex-1 min-h-0 min-w-0 flex-col", props.coversConversation && "invisible")}
+          accessibilityElementsHidden={props.coversConversation} testID={props.testID} style={{ paddingRight: reserve() }}
           onLayout={e => area.set(e.bounds.size.height)}>
           {props.children}
         </View>
@@ -93,13 +96,14 @@ export function InspectorHost(props: {
  * from its edges, above the transcript. `handle` (a ResizeHandle) sits on
  * its inner edge.
  */
-export function InspectorFloat(props: Testable & { width: number; handle?: JSX.Element; children?: JSX.Element }) {
+export function InspectorFloat(props: Testable & { width: number | "fill"; handle?: JSX.Element; children?: JSX.Element }) {
   return (
-    <View class="absolute top-(--space-2) bottom-(--space-2) right-(--space-2) flex-row z-20">
+    <View class={cx("absolute top-(--space-2) bottom-(--space-2) right-(--space-2) flex-row z-20",
+      props.width === "fill" && "left-(--space-2)")}>
       {props.handle}
       <View
         class="min-h-0 flex-col overflow-hidden rounded-(--radius-lg) border border-border bg-popover shadow-lg"
-        style={{ width: props.width }}
+        style={props.width === "fill" ? { flex: 1 } : { width: props.width }}
         role="region"
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
@@ -475,8 +479,11 @@ export function BrowserFrame(props: Testable & {
   hidden?: boolean; beforeContent?: string; onMessage?: (data: string) => void;
 }) {
   return (
+    // Use the browser's default light canvas behind transparent documents,
+    // not Metro's theme. Author backgrounds still paint on top; the
+    // fallback does not inject a script or stylesheet.
     <WebView
-      class={cx("flex-1 min-h-0 bg-background", props.hidden && "hidden")}
+      class={cx("flex-1 min-h-0 bg-white", props.hidden && "hidden")}
       src={props.src}
       incognito
       ref={props.viewRef}

@@ -470,8 +470,8 @@ export function NavItem(
         props.menu
           // Room for the hover actions only while they show, so an unread
           // count sits by the edge and moves aside for them.
-          ? props.quickActions?.length === 1 ? "pr-[40px] group-hover/nav:pr-[66px] group-focus-within/nav:pr-[66px] pointer-coarse:pr-[40px]"
-            : props.quickActions?.length ? "pr-[40px] group-hover/nav:pr-[92px] group-focus-within/nav:pr-[92px] pointer-coarse:pr-[40px]" : "pr-[40px]"
+          ? props.quickActions?.length === 1 ? "pr-[40px] pointer-fine:group-hover/nav:pr-[66px] pointer-fine:group-focus-within/nav:pr-[66px]"
+            : props.quickActions?.length ? "pr-[40px] pointer-fine:group-hover/nav:pr-[92px] pointer-fine:group-focus-within/nav:pr-[92px]" : "pr-[40px]"
           : "pr-(--space-3)",
         focusRing,
         transitionClass,
@@ -562,7 +562,10 @@ export function NavItem(
               {item => <Button
                 class={cx(
                   "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover",
-                  "opacity-0 group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden",
+                  // NSH lays hidden views out at zero size. Visibility also
+                  // keeps those web buttons out of sequential keyboard focus.
+                  "hidden invisible pointer-fine:flex pointer-fine:visible",
+                  "opacity-0 group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 focus-visible:opacity-100",
                   focusRing, transitionClass,
                 )}
                 testID={`${item().id}:quick`}
@@ -582,8 +585,8 @@ export function NavItem(
               trigger={
                 <Button
                   class={cx(
-                    "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover aria-expanded:bg-sidebar-hover aria-expanded:opacity-100",
-                    "opacity-0 group-hover/nav:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
+                    "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover aria-expanded:bg-sidebar-hover",
+                    "pointer-fine:opacity-0 pointer-fine:group-hover/nav:opacity-100 pointer-fine:focus-visible:opacity-100 pointer-fine:aria-expanded:opacity-100",
                     focusRing,
                     transitionClass,
                   )}

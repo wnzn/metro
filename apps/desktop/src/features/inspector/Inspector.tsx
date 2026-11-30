@@ -8,7 +8,7 @@
 // Escape closes one thing at a time, innermost first: the inspector's
 // checklist, then an open thread pane, then the inspector itself (outside a
 // text field). Windows too narrow to float it beside the conversation open
-// it as a sheet instead.
+// it as a sheet instead (an in-window panel on Linux).
 //
 // Reads: an open tab refreshes on a timer; the minimized strip reads once
 // as the conversation opens, then context after new messages (at most every
@@ -16,7 +16,7 @@
 // device again only as the app comes back into use. Nothing refreshes while
 // the app isn't in use.
 
-import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
+import { cleanup, effect, keymap, platform, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
 import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, watchRuns } from "../../store";
@@ -56,6 +56,9 @@ const threadPaneShown = () => !!replyPane() && sidePanelFits();
 
 /** The sheet is open (narrow windows only; it never opens by itself). */
 const sheetOpen = signal(false);
+
+/** The in-window Linux sheet replaces the transcript, not the composer. */
+export const inspectorCoversConversation = () => platform.name === "linux" && !sidePanelFits() && sheetOpen();
 
 /** The inspector's checklist popover is open: Escape closes it before anything else. */
 export const inspectorSettingsOpen = signal(false);
@@ -110,17 +113,23 @@ export function Inspector(props: { place: InspectorPlace }) {
   } catch { /* The header button works on hosts that reserve this shortcut. */ }
   const floating = () => sidePanelFits() && inspectorPanel.open();
   const sheet = () => !sidePanelFits() && sheetOpen();
+  // GTK draws a native dialog over the Shell, including the persistent
+  // WebViews. Keep the narrow inspector in the same window layer as those
+  // views, without remounting a tab or changing its document on resize.
+  const inWindowSheet = inspectorCoversConversation;
+  const panel = () => floating() || inWindowSheet();
+  const modalSheet = () => sheet() && !inWindowSheet();
   // Escape: the checklist closes itself, a thread pane beside the room goes
   // next (SpaceView binds that), and only then does the inspector minimize.
   effect(() => {
-    if (!floating() || modalOpen() || inspectorSettingsOpen() || threadPaneShown()) return;
-    return keymap.bind("escape", () => inspectorPanel.collapse(), { when: "notEditing" });
+    if (!panel() || modalOpen() || inspectorSettingsOpen() || threadPaneShown()) return;
+    return keymap.bind("escape", minimizeInspector, { when: "notEditing" });
   });
   const target = inspectorTarget;
   const tab = () => currentTab(props.place);
   const facts = () => inspectorConfig().facts;
-  /** The strip shows while the panel doesn't float (under a sheet too: it is back as the sheet closes). */
-  const strip = () => !floating();
+  /** A native dialog covers the strip; an in-window panel replaces it. */
+  const strip = () => !panel();
   const wants = (t: InspectorTab) => (floating() || sheet()) && tab() === t;
   const key = () => targetKey(target());
   const room = () => { const t = target(); return t?.kind === "room" ? t : null; };
@@ -266,15 +275,16 @@ export function Inspector(props: { place: InspectorPlace }) {
     return out;
   };
 
-  const content = (onClose: () => void, closeGlyph: "minimize" | "close") => (
-    <InspectorContent place={props.place} target={target()} tab={tab()} onClose={onClose} closeGlyph={closeGlyph}
+  const content = (onClose: () => void, inDialog = false) => (
+    <InspectorContent place={props.place} target={target()} tab={tab()} onClose={onClose}
+      closeGlyph={inDialog || inWindowSheet() ? "close" : "minimize"}
       context={context} caps={caps} usage={usage} spaceUsage={spaceUsage} devices={devices} webChat={webChat}
-      agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} />
+      agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} inDialog={inDialog} />
   );
 
   return (
     <>
-      <If when={floating()} else={
+      <If when={panel()} else={
         <InspectorStrip testID="inspector-strip" onPress={toggleInspector} tooltip="Show the inspector"
           accessibilityLabel={`Show the inspector${stripFacts().length ? `: ${stripFacts().map(f => f.label).join(", ")}` : ""}`}>
           <If when={stripFacts().length > 0} else={<Label variant="caption">Inspector</Label>}>
@@ -284,13 +294,14 @@ export function Inspector(props: { place: InspectorPlace }) {
           </If>
         </InspectorStrip>
       }>
-        <InspectorFloat testID="inspector" accessibilityLabel={subjectLabel(target())} width={inspectorPanel.width()}
-          handle={<ResizeHandle panel={inspectorPanel} edge="start" name="inspector" testID="resize-inspector" />}>
-          {content(() => inspectorPanel.collapse(), "minimize")}
+        <InspectorFloat testID={inWindowSheet() ? "inspector-sheet" : "inspector"} accessibilityLabel={subjectLabel(target())}
+          width={inWindowSheet() ? "fill" : inspectorPanel.width()}
+          handle={<If when={floating()}><ResizeHandle panel={inspectorPanel} edge="start" name="inspector" testID="resize-inspector" /></If>}>
+          {content(minimizeInspector)}
         </InspectorFloat>
       </If>
-      <Modal testID="inspector-sheet" title={subjectLabel(target())} size="form" open={sheet()} onClose={() => sheetOpen.set(false)}>
-        <If when={sheet()}>{content(() => sheetOpen.set(false), "close")}</If>
+      <Modal testID="inspector-sheet" title={subjectLabel(target())} size="form" open={modalSheet()} onClose={() => sheetOpen.set(false)}>
+        <If when={modalSheet()}>{content(() => sheetOpen.set(false), true)}</If>
       </Modal>
     </>
   );
@@ -327,6 +338,7 @@ function InspectorContent(props: {
   visible: boolean;
   onClose: () => void;
   closeGlyph: "minimize" | "close";
+  inDialog: boolean;
   context: Res<ContextBreakdown>;
   caps: Res<SpaceCapabilities>;
   usage: Res<PersonalUsage>;
@@ -375,7 +387,7 @@ function InspectorContent(props: {
             </If>
             <If when={props.tab === "web"}>
               <WebTab events={activeEvents()} covered={appSettingsOpen() || inspectorSettingsOpen()
-                || props.closeGlyph === "minimize" && modalOpen()} />
+                || !props.inDialog && modalOpen()} />
             </If>
             <If when={props.tab === "files" ? room() : null}>
               {r => <FilesTab target={r()} caps={props.caps.value()} />}

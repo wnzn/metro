@@ -3,7 +3,8 @@
 - **Archive** (desktop and web app): archive Space threads, your Chat
   threads, Spaces and Pages for yourself only. Thread rows show
   **Archive** (and **Delete** for Chat threads and, for the Space owner,
-  Space threads) on hover or focus;
+  Space threads) on hover or focus with a fine pointer;
+  Archive and Delete are also in the thread's **⋯** menu.
   Spaces and Pages use their existing menus. The **Archive** page next to
   **Scheduled tasks** lists what you archived, with **Open** and
   **Unarchive**. A new message or reply in an archived thread brings it
@@ -99,3 +100,6 @@
   agent's tab shows live, says which agent uses it, and **Take over**
   pauses the agent until you release it. Plain http opens only on a
   private address (a dev server on your computer or network).
+  On narrow Linux windows the inspector opens over the transcript and
+  leaves the composer available. Unstyled pages stay readable in Metro's
+  dark theme; pages with their own theme keep it.

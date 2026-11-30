@@ -111,7 +111,7 @@ import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, ve
 import { mentionSuggestion } from "./mentions/suggestions";
 import { refPicker } from "./refs/RefPicker";
 import { ThreadPane } from "./replies/ThreadPane";
-import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
+import { Inspector, inspectorCoversConversation, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
 import { runnerPresence } from "./inspector/state";
 import { InspectorHost } from "../ui/inspector";
 
@@ -192,6 +192,7 @@ export function SpaceView() {
         {/* The inspector floats over the room's messages (it describes the conversation the composer writes to).
             A thread pane sits beside them; the keyboard reaches the inspector after the thread's composer. */}
         <InspectorHost testID="room-conversation" layer={<Inspector place="space" />} reserve={inspectorReserve()}
+          coversConversation={inspectorCoversConversation()}
           footer={<If when={!replyPane()}><RoomComposer /></If>}
           aside={
             <If when={replyPane() && sidePanelFits()}>

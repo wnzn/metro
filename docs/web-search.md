@@ -199,9 +199,10 @@ security testing, exploitation or offensive workflows.
   at startup. Closing a tab doesn't guarantee that a staged file is gone.
   Native download staging and cleanup haven't been verified.
   Your manual tabs keep their pages across inspector and conversation
-  changes. If all four slots are in use, close a tab before opening
-  another. Metro never replaces a tab to make room. Signing out closes
-  all tabs.
+  changes. Unstyled pages use a light canvas, even when Metro is dark.
+  Metro does not change a page's own theme. If all four slots are in use,
+  close a tab before opening another. Metro never replaces a tab to make
+  room. Signing out closes all tabs.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
   characters it typed, never the text. Click and type results don't

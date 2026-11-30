@@ -77,6 +77,8 @@ The rules describe the current source. For the published changes, see
   writes unarchive a thread on a new `message` or `agent` event and drop
   rows on leaving or removal and on deleting the Space, thread or Page
   (soft delete included).
+  Chat thread rows show quick actions only with a fine pointer. Archive
+  and Delete are also in the row's More menu, reachable without hovering.
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
   name typed as confirmation. One transaction removes everything of the
   Space (see [docs/spaces.md](docs/spaces.md#spaces-and-members)),
@@ -832,6 +834,9 @@ The rules describe the current source. For the published changes, see
   are a per-device checklist. It describes the conversation the composer
   writes to, and reads nothing for it until the store has loaded (verified)
   that conversation.
+  - On narrow Linux windows the open inspector replaces the transcript
+    in the same window layer as the persistent browser, leaving the
+    composer available.
   - Reads: open tabs refresh on a timer. The strip reads once per
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
@@ -846,8 +851,9 @@ The rules describe the current source. For the published changes, see
     events, loads nothing until pressed, and opens pages in an incognito
     web view (nsh.json `webview`; 0.7.1 source: tabs and an address bar,
     see Agent browser), or in a browser tab on the web app and where none
-    is available. The web view stops any navigation that isn't https (0.7.1
-    source: or http on a private address) as soon as it reports it and goes
+    is available. Transparent pages have a light fallback canvas; the app
+    does not restyle the document. The web view stops any navigation that
+    isn't https (0.7.1 source: or http on a private address) as soon as it reports it and goes
     back (its first request may already be sent). It has a download listener, so per NSH's `onDownload`
     contract (not verified natively) the platform doesn't save to
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
