@@ -410,6 +410,17 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(!off.contains("browser"));
     let (offered, bytes) = text(Availability::Offered);
     assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
+    for rule in [
+        "public HTTPS (no saved site needed)",
+        "configured private development site the requester controls",
+        "foreground Metro desktop",
+        "exact origin",
+        "per-run approval",
+        "Allow always for public HTTPS; private origins always ask",
+        "reload or Take over; use refs only on that document",
+    ] {
+        assert!(offered.contains(rule), "missing browser rule: {rule}");
+    }
     assert!(bytes > off_bytes);
     let (no_app, no_app_bytes) = text(Availability::NoApp);
     assert!(no_app.contains("No Metro desktop app is online"));
@@ -436,6 +447,11 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
         text(Availability::ChatOptOut)
             .0
             .contains("hasn't enabled Allow the browser in personal Chat")
+    );
+    assert!(
+        text(Availability::ChatOptOut)
+            .0
+            .contains("Settings → Web search → Agent browser")
     );
     assert!(
         text(Availability::TurnedOff)

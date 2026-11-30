@@ -824,7 +824,7 @@ fn is_ref(s: &str) -> bool {
 pub fn definitions() -> Vec<(&'static str, String, Value)> {
     let none = json!({"type": "object", "additionalProperties": false, "properties": {}});
     let element = |extra: Value| {
-        let mut props = json!({"ref": {"type": "string", "description": "An element ref from browser_snapshot, like e12."}});
+        let mut props = json!({"ref": {"type": "string", "description": "Ref from the latest browser_snapshot."}});
         if let (Some(p), Some(e)) = (props.as_object_mut(), extra.as_object()) {
             p.extend(e.clone());
         }
@@ -833,23 +833,20 @@ pub fn definitions() -> Vec<(&'static str, String, Value)> {
     vec![
         (
             OPEN,
-            "Open a public HTTPS page for ordinary browsing when the requester asks. The requester \
-             approves each exact origin per run unless they explicitly enabled Allow always for \
-             public HTTPS. Private development origins require local configuration and approval."
-                .to_owned(),
+            "Open a page by URL in the agent's tab.".to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["url"],
                    "properties": {"url": {"type": "string"}}}),
         ),
         (
             SNAPSHOT,
-            "Read the open page: title, address, visible text, headings, links, form fields and \
-             buttons, with element refs (like e12) for browser_click and browser_type."
+            "Read the current URL, title, visible text, headings, links, form fields and buttons. \
+             Returns element refs (e.g. e12)."
                 .to_owned(),
             none.clone(),
         ),
         (
             CLICK,
-            "Click an element by its ref from the latest browser_snapshot.".to_owned(),
+            "Click an element by ref.".to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["ref"],
                    "properties": element(json!({}))}),
         ),

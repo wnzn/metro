@@ -23,8 +23,33 @@ hasn't been demonstrated.
   type into the fixture's marked credential field. The other two checks
   verified the hidden viewport in light and dark.
 
-No live public site, physical Linux session, macOS or Windows was tested
-for this change.
+The independent gate on `f72df09` passed NSH typecheck and all 1,220
+desktop tests across 93 files. Its full-app Linux GTK/WebKitGTK run used
+a synthetic public-shaped hostname and a valid HTTPS certificate from
+the isolated container's disposable CA. The real desktop and server
+opened, read, typed and clicked on the controlled page with no saved
+sites, first after exact-origin approval and then without prompting under
+**Allow always**. The fixture observed the input and click; a subsequent
+snapshot and console read confirmed the change. Switching back to Ask
+prompted on a subsequent run, as did legacy `allow`. The fixture target
+was mapped to loopback inside the container; no public internet target was
+contacted.
+
+The same gate's full server suite reported 941 passed, 1 failed and 1
+ignored. The sole failure was `typical_space_and_chat_prompts_stay_small`:
+the Space and Chat system prompts measured 4,120 and 2,905 characters.
+The first wording-only attempt measured 4,076 and 2,900; the latter still
+failed the strict `< 2,900` assertion.
+
+With the shorter notes, the exact size test passed against a freshly built
+server, with all assertions unchanged. The Space tuple (system characters,
+tool-schema characters, tools) was `(4076, 3876, 8)` and Chat was
+`(2895, 1547, 3)`. The `--lib prompt` filter passed 13 tests, `--lib
+browser` passed 17, and the browser and web-search integration suites
+passed 2 and 21, respectively. No failures or ignored tests in those runs.
+
+The prompt follow-up did not rerun native UI or the full desktop suite.
+No physical Linux session, macOS or Windows was tested for this change.
 
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
