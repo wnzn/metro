@@ -98,7 +98,7 @@ pub(crate) fn bad_request(what: &str) -> ClientError {
 
 fn bad_decide(what: &str) -> ClientError {
     ClientError::new(format!(
-        "the model endpoint returned an invalid System One response: {what}"
+        "the model endpoint returned an invalid Decisions response: {what}"
     ))
 }
 

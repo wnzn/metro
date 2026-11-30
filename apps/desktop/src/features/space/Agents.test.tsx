@@ -129,8 +129,8 @@ test("a run and its reply show their agent: name, picture or initial, and how it
   expect(app.shows("text:Picked by classifier: Coder")).toBe(false);
   await app.press("id:activity-toggle:agent:run_c1");
   await app.waitFor("text:Look at the failing test first.");
-  expect(app.shows("text:Coder · detected by System One")).toBe(false);
-  expect(app.texts().join(" ").includes("System One")).toBe(false);
+  expect(app.shows("text:Coder · detected by Decisions")).toBe(false);
+  expect(app.texts().join(" ").includes("Decisions")).toBe(false);
 });
 
 test("every member opens Space settings from the room header and the Space's menu", async () => {

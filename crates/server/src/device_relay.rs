@@ -2396,7 +2396,7 @@ fn validate_response(operation: Operation, response: &Value) -> Result<(), Strin
         // (`DeviceRelay::decide` / `embed`); here only the outer shape.
         Operation::Decide => match response.get("answers") {
             Some(Value::Object(_)) => Ok(()),
-            _ => Err("expected a System One response with an answers object".into()),
+            _ => Err("expected a Decisions response with an answers object".into()),
         },
         Operation::Embed => match response.get("data") {
             Some(Value::Array(_)) => Ok(()),

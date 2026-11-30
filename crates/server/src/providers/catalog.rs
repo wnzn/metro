@@ -392,8 +392,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(typed(
         SYSTEMONE,
-        "TypeSafe System One",
-        "TypeSafe's System One API (POST /v1/systemone) with your own TypeSafe API key, called by \
+        "TypeSafe Decisions",
+        "TypeSafe's Decisions API (POST /v1/systemone) with your own TypeSafe API key, called by \
          the Metro server. Answers typed Noul, Choice and Score questions; it does not chat.",
         Adapter::SystemOne,
         Capability::SystemOne,
@@ -402,8 +402,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(typed(
         CUSTOM_SYSTEMONE,
-        "System One on an approved endpoint",
-        "The System One wire (POST /systemone, GET /models) on an endpoint your operator \
+        "Decisions on an approved endpoint",
+        "The Decisions wire (POST /systemone, GET /models) on an endpoint your operator \
          approved, such as a self-hosted deployment. An API key is optional.",
         Adapter::SystemOne,
         Capability::SystemOne,
@@ -432,8 +432,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(device_for(
         DEVICE_SYSTEMONE,
-        "System One (on your device)",
-        "A System One endpoint reached from your own machine by metro-connector, with any key \
+        "Decisions (on your device)",
+        "A Decisions endpoint reached from your own machine by metro-connector, with any key \
          kept on that device. Metro relays typed decisions and never receives the key.",
         Capability::SystemOne,
     ));
@@ -495,7 +495,7 @@ fn typed(
     default_base_url: Option<&str>,
 ) -> Entry {
     let (format, api) = match adapter {
-        Adapter::SystemOne => ("systemone", "TypeSafe System One"),
+        Adapter::SystemOne => ("systemone", "TypeSafe Decisions"),
         _ => ("openai-embeddings", "OpenAI Embeddings"),
     };
     Entry {

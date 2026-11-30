@@ -39,8 +39,8 @@ test("wording never claims more than the server reported", () => {
     expect(runStatus(s).label).not.toMatch(/succe|complete|done/i);
   }
   expect(runStatus("future_status").label).toBe("future_status");
-  expect(rankingText("embeddings").label).not.toContain("System One");
-  expect(rankingText("classifier").label).toBe("Reranked by System One");
+  expect(rankingText("embeddings").label).not.toContain("Decisions");
+  expect(rankingText("classifier").label).toBe("Reranked by Decisions");
 
   const task: ScheduledTask = {
     id: "t",

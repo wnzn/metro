@@ -244,7 +244,7 @@ The server decides for each call, before any job reaches the runner:
 | --- | --- | --- |
 | `off` | Off | The tool fails. No job, no approval. |
 | `approve` (default) | Ask every time | An approval card appears; the command runs only once someone approves it. |
-| `classify` | Ask when System One flags it | System One judges the command. It runs at once only when System One says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
+| `classify` | Ask when Decisions flags it | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
 | `allow` | Always allow | The command runs without asking. |
 
 Who approves is either the owner (default) or **Any Space member**. The
@@ -263,16 +263,16 @@ Space.
   under **Space settings → Runner → Shell commands**.
 - Every member sees the effective policy for their Space under **Space
   settings → Runner → Shell commands**, read-only.
-- Organization runners can't use *Ask when System One flags it*, because
-  there's no one owner whose System One connection would be used.
+- Organization runners can't use *Ask when Decisions flags it*, because
+  there's no one owner whose Decisions connection would be used.
 - On the desktop's built-in runner, *Always allow* takes effect only while
   it's attached to exactly one Space. Otherwise it acts as *Ask every time*,
   and Settings says why.
 
-`classify` makes one System One call on the runner owner's System One
+`classify` makes one Decisions call on the runner owner's Decisions
 connection (for a dedicated runner, the Space owner's). It sends only the
 command, the Space's name and the text of the message that started the run
-(at most 4,000 characters). If that person has no usable System One
+(at most 4,000 characters). If that person has no usable Decisions
 connection, or the call fails, the command waits for approval.
 
 ### Approvals

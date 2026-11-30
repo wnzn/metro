@@ -84,7 +84,7 @@ test("Chat Return sends directly with the picked model, even with @text; Save no
   expect(posts()[6]!.body).toMatchObject({ invoke_agent: true, ...chosen });
 });
 
-test("with System One available, Send still asks directly; a stale pin blocks Send but not Save note", async () => {
+test("with Decisions available, Send still asks directly; a stale pin blocks Send but not Save note", async () => {
   const { f, target, posts } = setup(true);
   const app = await chat(f);
   await pin(app, target);

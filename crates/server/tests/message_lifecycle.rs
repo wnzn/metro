@@ -75,7 +75,7 @@ impl RoutingBackend for Backend {
                 .as_str()
                 .is_some_and(|m| m.contains("[fail]"))
             {
-                anyhow::bail!("System One is down");
+                anyhow::bail!("Decisions is down");
             }
             let has_none = questions["agent"]["criteria"].get("no_agent").is_some();
             let mut probabilities = json!({"agent_1": 0.95});
@@ -1249,7 +1249,7 @@ async fn queued_work_never_sends_a_deleted_message_to_system_one() {
     assert_eq!(
         h.classifier_calls(),
         0,
-        "a deleted message reached System One"
+        "a deleted message reached Decisions"
     );
     assert_eq!(h.pending(), 0);
     assert!(h.model_calls.lock().unwrap().is_empty());

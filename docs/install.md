@@ -258,7 +258,7 @@ Available since 0.6.3.
   choose **Use default**; Metro never falls back to the default folder.
 - **Shell mode.** **Settings → Runners → Shell commands** sets this
   runner's mode: **Off**, **Ask every time** (the default), **Ask when
-  System One flags it** or **Always allow**, and who approves: **Runner
+  Decisions flags it** or **Always allow**, and who approves: **Runner
   owner** (you, the default) or **Any Space member**. Each Space can
   override both or **Inherit** the default. **Always
   allow** applies only while the runner is attached to exactly one Space;
@@ -270,7 +270,7 @@ Available since 0.6.3.
   change anything you can, including other Spaces' folders, your files and
   the network. There's no sandbox for the built-in runner. Keep **Ask every
   time** and **Runner owner** unless you trust every member of the Space
-  with that access. **Ask when System One flags it** relies on a model's
+  with that access. **Ask when Decisions flags it** relies on a model's
   judgement, which can be wrong.
 - **Stopping.** A command is stopped with everything it started when it
   times out, when the run is stopped, when the runner stops (sign-out or

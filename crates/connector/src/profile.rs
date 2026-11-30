@@ -134,7 +134,7 @@ impl Kind {
                 "OpenAI-compatible endpoint with your own key (or a local server)"
             }
             Kind::SystemOne => {
-                "System One endpoint (TypeSafe with your own key, or a self-hosted OpenJev server)"
+                "Decisions endpoint (TypeSafe with your own key, or a self-hosted OpenJev server)"
             }
             Kind::Embeddings => {
                 "OpenAI-compatible embeddings endpoint with your own key (or a local server)"

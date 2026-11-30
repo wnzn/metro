@@ -798,7 +798,7 @@ async fn changing_a_system_one_endpoint_tests_its_typed_model_listing() {
         .connect(
             ALICE,
             json!({
-                "name": "System One", "provider_id": "custom-systemone",
+                "name": "Decisions", "provider_id": "custom-systemone",
                 "base_url": old, "model": "jev-test",
             }),
         )

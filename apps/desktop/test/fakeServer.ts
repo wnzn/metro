@@ -34,13 +34,13 @@ export const CATALOG: { providers: { id: string; name: string; requires_key: boo
     { id: "device-openai-oauth", name: "Sign in with ChatGPT (eligible local integrations)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
     { id: "device-claude-code", name: "Claude (local CLI)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
     { id: "device-openai-compatible", name: "Local OpenAI-compatible endpoint", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
-    { id: "device-systemone", name: "System One on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "system_one", lists_models: true },
+    { id: "device-systemone", name: "Decisions on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "system_one", lists_models: true },
     { id: "device-embeddings", name: "Embeddings on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "embeddings", lists_models: true },
     { id: "openai", name: "OpenAI API", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "chat", lists_models: true },
     { id: "openai-embeddings", name: "OpenAI embeddings", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "embeddings", lists_models: true },
     { id: "anthropic", name: "Anthropic", requires_key: true, allow_custom_url: false, default_base_url: "https://api.anthropic.com/v1", execution: "server", capability: "chat", lists_models: true },
     { id: "custom", name: "Custom OpenAI-compatible endpoint", requires_key: false, allow_custom_url: true, execution: "server", capability: "chat", lists_models: true },
-    { id: "systemone", name: "TypeSafe System One", requires_key: true, allow_custom_url: false, default_base_url: "https://api.typesafe.ai/v1", execution: "server", capability: "system_one", lists_models: true },
+    { id: "systemone", name: "TypeSafe Decisions", requires_key: true, allow_custom_url: false, default_base_url: "https://api.typesafe.ai/v1", execution: "server", capability: "system_one", lists_models: true },
     { id: "custom-embeddings", name: "Self-hosted embeddings (OpenAI-compatible)", requires_key: false, allow_custom_url: true, execution: "server", capability: "embeddings", lists_models: false },
   ],
   allowed_base_urls: ["http://127.0.0.1:11434/v1"],
@@ -412,7 +412,7 @@ export function fakeServer() {
         const p = (n: unknown) => typeof n === "number" && n >= 0 && n <= 1;
         if (!p(b.min_directedness) || b.min_directedness < 0.2 || !p(b.min_route_probability)) return err(400, "min_directedness must be 0.2..=1, min_route_probability 0..=1");
         if ((b.cases ?? []).length > 16 || (b.cases ?? []).some((c) => !/^[a-z][a-z0-9_]{0,31}$/.test(c.key))) return err(400, "bad cases");
-        if (b.classifier_id && !usableAs(b.classifier_id, "system_one", user)) return err(400, "classifier_id is not a System One connection you can use");
+        if (b.classifier_id && !usableAs(b.classifier_id, "system_one", user)) return err(400, "classifier_id is not a Decisions connection you can use");
         if (b.embedding_id && !usableAs(b.embedding_id, "embeddings", user)) return err(400, "embedding_id is not an embeddings connection you can use");
         if (b.default_chat_id && !usableAs(b.default_chat_id, "chat", user)) return err(400, "default_chat_id is not a chat connection you can use");
         if ((b.enabled && b.cases?.length) && !b.classifier_id) return err(400, "a classifier is required");

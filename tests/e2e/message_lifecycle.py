@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""System One decisions after a message is stored, and deleting messages, through a real server.
+"""Decisions made after a message is stored, and deleting messages, through a real server.
 
-A scripted System One takes DELAY seconds to answer. The script measures how
+A scripted Decisions takes DELAY seconds to answer. The script measures how
 long a classified message takes to come back and to be visible to another
-member, before (`defer_decisions` off: the POST waits on System One) and
+member, before (`defer_decisions` off: the POST waits on Decisions) and
 after (`defer_decisions: true`), then checks deletion permissions, polling
 and that a deleted message never reaches the model.
 """
@@ -50,7 +50,7 @@ def latency(f, classifier, sid, lobby):
     before = f.post("bob", lobby, "first question?")
     before_s = time.monotonic() - start
     require(before_s >= DELAY and "decisions_pending" not in before,
-            "the synchronous POST didn't wait on System One")
+            "the synchronous POST didn't wait on Decisions")
     f.phase("bob", lobby, before["id"])
 
     start = time.monotonic()
@@ -75,7 +75,7 @@ def latency(f, classifier, sid, lobby):
     require(not any("addressing_note" in e or "classified" in e for e in f.events("bob", lobby)),
             "a sender note reached the transcript")
     f.call("bob", "PUT", f"/v1/spaces/{sid}/prefs", {"classify_unaddressed": False})
-    print(f"latency to the message with System One answering in {DELAY * 1000:.0f} ms: "
+    print(f"latency to the message with Decisions answering in {DELAY * 1000:.0f} ms: "
           f"before {before_s * 1000:.0f} ms; after {after_s * 1000:.0f} ms "
           f"(visible to another member after {seen_s * 1000:.0f} ms)")
 
@@ -141,7 +141,7 @@ def exercise(binary, timeout):
         sid, lobby = f.space("alice", "Lifecycle Lab", "bob")
         latency(f, classifier, sid, lobby)
         deletion(f, classifier, sid, lobby)
-    print("PASS: deferred System One decisions, message deletion permissions, polling and model history")
+    print("PASS: deferred decisions, message deletion permissions, polling and model history")
 
 
 if __name__ == "__main__":

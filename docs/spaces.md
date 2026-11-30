@@ -202,7 +202,7 @@ leaving or being removed deletes them.
 
 | Field | Meaning |
 | --- | --- |
-| `classify_unaddressed` | Let your System One connection decide whether your unaddressed messages here are for one of the Space's agents, and which. Off by default. It can be turned on only while you have a System One connection usable in this Space (otherwise `409`); `classifier_available` in the answer says whether you do. See [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages). |
+| `classify_unaddressed` | Let your Decisions connection decide whether your unaddressed messages here are for one of the Space's agents, and which. Off by default. It can be turned on only while you have a Decisions connection usable in this Space (otherwise `409`); `classifier_available` in the answer says whether you do. See [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages). |
 | `default_model` | `{"provider_connection_id", "model_id"?, "reasoning_effort"?}`: your chat model for every agent here |
 | `agent_models` | Per agent id, your chat model for that agent here |
 | `routing` | Whether your [use-case routing](system-one.md#use-case-routing), if you turned it on, applies here. Default on. |
@@ -228,7 +228,7 @@ The table and rules below describe 0.5.0. **Since 0.6.0,**
 the [opt-in classifier](system-one.md#classification-since-060)
 uses a lower threshold and brief room context for unaddressed text.
 **Since 0.6.1,** a message is stored and shown before
-[System One decides](system-one.md#decisions-after-posting), and members
+[Decisions decides](system-one.md#decisions-after-posting), and members
 can [delete messages](messages.md#delete).
 
 | You write | Addressed to | Which agent runs |
@@ -244,20 +244,20 @@ can [delete messages](messages.md#delete).
 Explicit recipients always decide who a message is addressed to:
 
 - **People only** (`@bob`, no agent, not sent with Ask agent) never starts
-  an agent and is never sent to System One.
+  an agent and is never sent to Decisions.
 - **An agent's `@handle`** (or Ask agent with that agent chosen) starts that
   agent, with no classification. Several agents mentioned start one run
   each; one agent mentioned twice still runs once.
 - **`@agent` or Ask agent without an agent** starts the default agent. If
   the sender [opted in](#your-preferences-in-a-space) to classification in
-  this Space (which needs a usable System One connection) and the Space has
-  more than one agent, one System One Choice over the agents (with no "no
-  agent" option) picks one instead, on the sender's System One connection.
+  this Space (which needs a usable Decisions connection) and the Space has
+  more than one agent, one Decisions Choice over the agents (with no "no
+  agent" option) picks one instead, on the sender's Decisions connection.
   An unsure answer keeps the default agent. If the decision fails (the
   connection errs, times out, answers malformed or can no longer be used),
   the room shows an error and no agent runs for `@agent`.
 - **Unaddressed** text is ordinary conversation, unless the sender opted in
-  here. Then one System One Choice over the agents plus *No agent* decides;
+  here. Then one Decisions Choice over the agents plus *No agent* decides;
   only a clear pick starts that agent, as the sender. *No agent*, an unsure,
   malformed or failed answer starts nothing. See
   [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages).

@@ -7,14 +7,14 @@ import type { PickerItem } from "../../ui";
 export const MODE_LABEL: Record<ShellMode, string> = {
   off: "Off",
   approve: "Ask every time",
-  classify: "Ask when System One flags it",
+  classify: "Ask when Decisions flags it",
   allow: "Always allow",
 };
 
 export const MODE_HELP: Record<ShellMode, string> = {
   off: "Agents can't run commands.",
   approve: "Each command waits for an approver.",
-  classify: "System One checks each command on the runner owner's connection. Flagged or unclear ones wait for an approver.",
+  classify: "Decisions checks each command on the runner owner's connection. Flagged or unclear ones wait for an approver.",
   allow: "Commands run without asking.",
 };
 
@@ -38,7 +38,7 @@ export const ORG_APPROVER_LABEL: Record<ShellApprover, string> = {
 export function downgradeText(reason: ShellDowngrade): string {
   return reason === "built_in_multiple_spaces"
     ? "A built-in runner allows commands only while it serves exactly one Space, so each command asks."
-    : "Organization runners can't use System One checks, so each command asks.";
+    : "Organization runners can't use Decisions checks, so each command asks.";
 }
 
 export const CLASSIFY_UNAVAILABLE = "Not available for organization runners.";

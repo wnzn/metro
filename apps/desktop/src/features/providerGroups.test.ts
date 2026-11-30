@@ -33,8 +33,8 @@ const CATALOG: CatalogProvider[] = [
   entry("device-openai-oauth", "Sign in with ChatGPT (on your device)"),
   entry("device-claude-code", "Claude (local CLI)"),
   entry("device-openai-compatible", "OpenAI-compatible endpoint (on your device)"),
-  entry("systemone", "TypeSafe System One", { capability: "system_one" }),
-  entry("device-systemone", "System One (on your device)", { capability: "system_one" }),
+  entry("systemone", "TypeSafe Decisions", { capability: "system_one" }),
+  entry("device-systemone", "Decisions (on your device)", { capability: "system_one" }),
   entry("openai-embeddings", "OpenAI embeddings", { capability: "embeddings" }),
   entry("custom-embeddings", "OpenAI-compatible embeddings endpoint", { capability: "embeddings", requiresKey: false, allowCustomUrl: true, defaultBaseUrl: null }),
   entry("embeddinggemma-2", "EmbeddingGemma 2 on an approved endpoint", { capability: "embeddings", requiresKey: false, allowCustomUrl: true, defaultBaseUrl: null }),
@@ -76,7 +76,7 @@ test("bundled marks for providers Metro ships one for; a lettermark from its own
   expect(vendorOf({ id: "openai", name: "OpenAI" }).mark.logo).toBe("openai");
   expect(vendorOf({ id: "device-openai-oauth", name: "Sign in with ChatGPT (on your device)" }).mark.logo).toBe("openai");
   expect(vendorOf({ id: "device-claude-code", name: "Claude (local CLI)" }).mark.logo).toBe("anthropic");
-  expect(vendorOf({ id: "systemone", name: "TypeSafe System One" }).mark.logo).toBe("systemone");
+  expect(vendorOf({ id: "systemone", name: "TypeSafe Decisions" }).mark.logo).toBe("systemone");
   expect(vendorOf({ id: "moonshot", name: "Moonshot AI" }).mark).toMatchObject({ letters: "MA", logo: "moonshot" });
   expect(vendorOf({ id: "opencode-go", name: "OpenCode Go" }).mark.logo).toBe("opencode");
   // Custom, self-hosted and private endpoints, and vendors without a bundled mark: letters only.
@@ -108,7 +108,7 @@ test("two ways of one provider never read the same: a chat API key and an embedd
   const way = (id: string, packaged = false) => wayLabel(CATALOG.find((p) => p.id === id)!, { packaged });
   expect(way("openai")).toBe("Chat API key · OpenAI Responses");
   expect(way("openai-embeddings")).toBe("Embeddings API key");
-  expect(way("systemone")).toBe("System One API key");
+  expect(way("systemone")).toBe("Decisions API key");
   expect(way("custom")).toBe("Approved chat endpoint");
   expect(way("custom-embeddings")).toBe("Approved embeddings endpoint");
   expect(way("device-openai-compatible", true)).toBe("Your chat endpoint, from this computer");

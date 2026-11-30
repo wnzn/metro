@@ -169,7 +169,7 @@ export function finalize(d: RoutingDraft, usable: readonly AvailableModel[]): { 
     return { ok: false, error: `Space classification confidence must be a whole number from ${Math.round(MIN_DIRECTEDNESS_FLOOR * 100)} to 100%, such as 35%.` };
   }
   if (d.enabled && !d.classifierId) {
-    return { ok: false, error: "Choose a System One classifier to use model routing." };
+    return { ok: false, error: "Choose a Decisions classifier to use model routing." };
   }
   if (d.classifierId && !has(d.classifierId, "system_one")) return { ok: false, error: "The classifier you chose isn't available to you any more. Choose another one." };
   if (d.embeddingId && !has(d.embeddingId, "embeddings")) return { ok: false, error: "The embeddings model you chose isn't available to you any more. Choose another one." };

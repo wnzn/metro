@@ -1721,7 +1721,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
   if (status === 400 && reason === "base_url must be exactly one of this server's allowed_base_urls") {
     return new EndpointPatchError(status, "endpoint_not_approved", reason);
   }
-  const legacyProbe = /^the new endpoint failed its (?:model listing test(?:: .+)?|(?:chat completion(?: \(response too large\))?|System One (?:Noul|request setup)|embeddings(?: request setup)?) test(?: \(timed out\))?)$/;
+  const legacyProbe = /^the new endpoint failed its (?:model listing test(?:: .+)?|(?:chat completion(?: \(response too large\))?|(?:System One|Decisions) (?:Noul|request setup)|embeddings(?: request setup)?) test(?: \(timed out\))?)$/;
   if ((status === 502 || status === 504) && legacyProbe.test(reason)) {
     return new EndpointPatchError(status, "endpoint_probe_failed", reason);
   }

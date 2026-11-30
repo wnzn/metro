@@ -739,7 +739,7 @@ test("editing an agent sends only what changed; a taken handle shows the server'
   expect(patches[patches.length - 1]!.body).toEqual({ handle: "docs" });
 });
 
-test("your preferences: the classifier switch needs System One; routing and models are your own", async () => {
+test("your preferences: the classifier switch needs Decisions; routing and models are your own", async () => {
   const w = spaceWorld();
   const chat = w.f.addConnection("alice", "openai", "My OpenAI", "gpt-test");
   const app = await signIn(w);

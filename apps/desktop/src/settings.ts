@@ -427,11 +427,11 @@ export const isDeviceConnection = (c: ProviderConnection) => (providerById(c.pro
 /** What a connection serves: as the server says, else as its catalog entry says, else chat (an older server). */
 export const connectionCapability = (c: ProviderConnection): Capability => c.capability ?? providerById(c.providerId)?.capability ?? "chat";
 
-export const CAPABILITY_LABEL: Record<Capability, string> = { chat: "Chat", system_one: "System One", embeddings: "Embeddings" };
+export const CAPABILITY_LABEL: Record<Capability, string> = { chat: "Chat", system_one: "Decisions", embeddings: "Embeddings" };
 /** What a default of each capability is used for, in a sentence. */
 export const CAPABILITY_USE: Record<Capability, string> = {
   chat: "answers and tool turns of runs you start",
-  system_one: "typed System One decisions (routing, opt-in classification, search rerank)",
+  system_one: "typed decisions (routing, opt-in classification, search rerank)",
   embeddings: "indexing and searching the messages you can read",
 };
 

@@ -85,9 +85,7 @@ pub fn operation_allowed(kind: Kind, op: &Operation) -> R<()> {
             Capability::Chat => {
                 "unsupported operation: this connection serves chat completions only"
             }
-            Capability::SystemOne => {
-                "unsupported operation: this connection serves System One decisions only"
-            }
+            Capability::SystemOne => "unsupported operation: this connection serves decisions only",
             Capability::Embeddings => {
                 "unsupported operation: this connection serves embeddings only"
             }

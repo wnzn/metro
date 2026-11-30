@@ -753,10 +753,10 @@ function askChooser(): JSX.Element | undefined {
       out.push({
         id: CLASSIFIER_CHOICE,
         title: "Let the classifier choose",
-        detail: "Your System One picks per question",
+        detail: "Your Decisions connection picks per question",
         leading: <AuthorGlyph kind="agent" tone="agent" size="sm" />,
         checked: current === CLASSIFIER_CHOICE,
-        accessibilityLabel: "Let the classifier choose: your System One connection picks the agent for each question",
+        accessibilityLabel: "Let the classifier choose: your Decisions connection picks the agent for each question",
         onSelect: () => chooseAskAgent(sid, CLASSIFIER_CHOICE),
         separated: true,
       });

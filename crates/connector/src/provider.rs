@@ -138,7 +138,7 @@ impl Provider<'_> {
     /// again in full and validates the answers.
     pub async fn decide(&self, request: Value) -> Result<Value> {
         if self.config.kind != Kind::SystemOne {
-            return Err(not_for_kind("System One decisions"));
+            return Err(not_for_kind("decisions"));
         }
         let ep = self.endpoint()?;
         let key = ep.key.as_ref().map(|k| k.expose());

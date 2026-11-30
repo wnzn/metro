@@ -66,7 +66,7 @@ test("zero-similarity messages fold under Less relevant, closed, with separate c
   expect(app.shows("id:search-result:acme:lobby:101")).toBe(false);
 });
 
-test("a System One-ordered answer folds nothing: a score of 0 there is System One's, not missing similarity", async () => {
+test("a Decisions-ordered answer folds nothing: a score of 0 there is Decisions', not missing similarity", async () => {
   const w = discoveryWorld();
   seed(w);
   w.d.ranking = "classifier";
@@ -74,5 +74,5 @@ test("a System One-ordered answer folds nothing: a score of 0 there is System On
   await search(app, "deploy");
   expect(app.shows("id:search-less-relevant")).toBe(false);
   expect(app.shows("id:search-result:acme:lobby:101")).toBe(true);
-  expect(text(app)).toContain("Reranked by System One");
+  expect(text(app)).toContain("Reranked by Decisions");
 });

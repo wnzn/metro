@@ -37,7 +37,7 @@ const KNOWN: readonly { key: string; name: string; letters: string; tone: Tone; 
   { key: "anthropic", name: "Anthropic", letters: "A", tone: "warning", ids: (id) => id === "anthropic" || id.startsWith("anthropic/") || id === "device-claude-code" },
   { key: "gemini", name: "Google Gemini", letters: "G", tone: "runner", ids: (id) => id === "gcp.gemini" || id.startsWith("gcp.gemini/") },
   { key: "azure-openai", name: "Azure OpenAI", letters: "Az", tone: "runner", ids: (id) => id === "azure.openai" || id.startsWith("azure.openai/") },
-  { key: "systemone", name: "System One", letters: "S1", tone: "agent", ids: (id) => id === "systemone" || id === "custom-systemone" || id === "device-systemone" },
+  { key: "systemone", name: "Decisions", letters: "S1", tone: "agent", ids: (id) => id === "systemone" || id === "custom-systemone" || id === "device-systemone" },
   { key: "embeddinggemma", name: "EmbeddingGemma 2", letters: "EG", tone: "system", ids: (id) => id === "embeddinggemma-2" || id === "device-embeddinggemma-2" },
   {
     key: "custom",
@@ -141,7 +141,7 @@ export type PathSummary = {
   scope: string;
 };
 
-const CAPABILITY_WORD: Record<Capability, string> = { chat: "Chat", system_one: "System One", embeddings: "Embeddings" };
+const CAPABILITY_WORD: Record<Capability, string> = { chat: "Chat", system_one: "Decisions", embeddings: "Embeddings" };
 /** The capability inside a phrase: "chat", "embeddings", but "System One". */
 const capWord = (c: Capability) => (c === "system_one" ? CAPABILITY_WORD[c] : CAPABILITY_WORD[c].toLowerCase());
 

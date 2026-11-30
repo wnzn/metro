@@ -169,11 +169,11 @@ export function runDetail(status: string, detail: string | null | undefined): st
 export function rankingText(ranking: SearchRanking): { label: string; tone: Tone; explain: string } {
   switch (ranking) {
     case "classifier":
-      return { label: "Reranked by System One", tone: "success", explain: "Every result was scored by your System One connection." };
+      return { label: "Reranked by Decisions", tone: "success", explain: "Every result was scored by your Decisions connection." };
     case "mixed":
-      return { label: "Partly reranked", tone: "warning", explain: "System One scored the top results; the rest follow in similarity order." };
+      return { label: "Partly reranked", tone: "warning", explain: "Decisions scored the top results; the rest follow in similarity order." };
     case "embeddings":
-      return { label: "Similarity order", tone: "neutral", explain: "Ordered by embedding similarity only. System One didn't rerank these." };
+      return { label: "Similarity order", tone: "neutral", explain: "Ordered by embedding similarity only. Decisions didn't rerank these." };
   }
 }
 
@@ -183,7 +183,7 @@ export function rankingText(ranking: SearchRanking): { label: string; tone: Tone
  */
 export function scoreText(score: number, ranking: SearchRanking): string {
   const value = score.toFixed(2);
-  if (ranking === "classifier") return `System One relevance ${value}`;
+  if (ranking === "classifier") return `Decisions relevance ${value}`;
   if (ranking === "embeddings") return `similarity ${value}`;
   return `score ${value}`;
 }

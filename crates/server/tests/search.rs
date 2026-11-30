@@ -358,7 +358,7 @@ async fn search_ranks_by_embeddings_then_system_one_and_sends_only_readable_text
         r["notice"]
             .as_str()
             .unwrap()
-            .contains("No System One connection")
+            .contains("No Decisions connection")
     );
     assert_eq!(texts(&r).last().unwrap(), "deploy lunch");
     assert_eq!(texts(&r).len(), 3);
@@ -451,10 +451,7 @@ async fn system_one_failure_falls_back_to_embeddings_visibly() {
         r["notice"].as_str().unwrap().contains("could not rerank"),
         "{r}"
     );
-    assert!(
-        !fixture.decided().is_empty(),
-        "System One was really called"
-    );
+    assert!(!fixture.decided().is_empty(), "Decisions was really called");
 }
 
 #[tokio::test]
