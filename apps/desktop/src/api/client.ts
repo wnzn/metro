@@ -9,6 +9,8 @@ import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
 import { libraryApi } from "./library";
 import { metaApi, readMetaNote, readSpacePost } from "./meta";
+import { readRefs, refsApi } from "./refs";
+import type { SentRef, WireRef } from "./refs";
 import type { MetaNote, SpacePost } from "./meta";
 import { monitoringApi } from "./monitoring";
 import { pagesApi } from "./pages";
@@ -122,6 +124,8 @@ export type RoomEvent = {
   compaction?: { events: number; trigger: "auto" | "manual"; byName: string; focus?: string };
   /** On a personal Chat error: the Chat turn it ended before it started. */
   turnId?: string;
+  /** Items a person's message tagged with `#` (src/api/refs.ts). */
+  refs?: SentRef[];
 };
 export type ReplyAddress = { eventId: number; askAgent: boolean; agentId?: string };
 /** What a Chat message sent while Metro replies does: wait for that reply (queue) or join it (steer). */
@@ -606,6 +610,8 @@ export function createClient(options: ClientOptions) {
     // A Space's settings, agents and the person's own preferences there (src/api/spaces.ts).
     ...spacesApi(request, binary),
     ...metaApi(request),
+    // Tagged items (src/api/refs.ts).
+    ...refsApi(request),
     // Monitoring events (src/api/monitoring.ts): one Space, My Chat or the instance; never an aggregate.
     ...monitoringApi(request),
     ...webSearchPrefsApi(request),
@@ -918,12 +924,14 @@ export function createClient(options: ClientOptions) {
       assetIds?: readonly string[],
       choice?: TurnModelChoice,
       reply?: ReplyAddress,
+      refs?: readonly WireRef[],
     ): Promise<SentSpaceMessage> {
       // The message is stored and shown at once; System One decides afterwards
       // (collect its sender-only notes with messageDecisions).
       const body: Record<string, unknown> = { invoke_agent: false, ...addressing, infer_text_mentions: false, ...turnModelBody(choice), defer_decisions: true };
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
+      if (refs?.length) body.refs = refs;
       if (reply) {
         body.reply_to = reply.eventId;
         if (!reply.askAgent) body.reply_to_agent = false;
@@ -1010,9 +1018,10 @@ export function createClient(options: ClientOptions) {
       return events.filter(isEvent).map(toEvent);
     },
 
-    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string): Promise<SentChatMessage> {
+    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string, refs?: readonly WireRef[]): Promise<SentChatMessage> {
       // Text sends also ask the agent on servers that require the legacy flag.
       const body: Record<string, unknown> = { text, invoke_agent: true, ...turnModelBody(choice) };
+      if (refs?.length) body.refs = refs;
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
       // Queue is the server's default; only Steer is sent.
@@ -1033,10 +1042,12 @@ export function createClient(options: ClientOptions) {
       return { notes: readPostedNotes(data, { kind: "chat", text }), turn };
     },
 
-    async saveChatNote(text: string, assetIds?: readonly string[], thread?: string): Promise<void> {
+    async saveChatNote(text: string, assetIds?: readonly string[], thread?: string, refs?: readonly WireRef[]): Promise<void> {
       const ids = assetIdsBody(assetIds);
       try {
-        await request("POST", `/v1/chat/messages${chatThreadQuery(thread, "?")}`, { text, save_note: true, ...(ids ? { asset_ids: ids } : {}) });
+        await request("POST", `/v1/chat/messages${chatThreadQuery(thread, "?")}`, {
+          text, save_note: true, ...(ids ? { asset_ids: ids } : {}), ...(refs?.length ? { refs } : {}),
+        });
       } catch (error) {
         // Older servers reject the unknown field while decoding the request.
         // Never fall back to invoke_agent: false: a mention could still start work.
@@ -1515,6 +1526,10 @@ function toEvent(v: RoomEvent): RoomEvent {
     if (mentions.length) event.mentions = mentions;
   }
   if ("spans" in raw) event.spans = readMentionSpans(raw.spans, event.text, indexes);
+  if (event.kind === "message" && "refs" in raw) {
+    const refs = readRefs(raw.refs, event.text);
+    if (refs) event.refs = refs;
+  }
   if (raw.audience === "room" || raw.audience === "agent" || raw.audience === "users" || raw.audience === "mixed") event.audience = raw.audience;
   const activity = toActivity(raw.activity);
   if (activity) {

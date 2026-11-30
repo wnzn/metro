@@ -77,15 +77,16 @@ export function MessageBody(props: {
   </>;
 }
 
-/** An inline attachment, focusable only for a verified identity. */
+/** An inline mention or tagged item (`item`), focusable only when it can be opened. */
 export function MentionToken(props: Testable & {
-  label: string; tone: "self" | "person" | "agent" | "unavailable";
+  label: string; tone: "self" | "person" | "agent" | "item" | "unavailable";
   onPress?: () => void; ref?: (node: ViewRef) => void;
 }) {
   // You in the accent; other people neutral; agents teal. One weight (500) for all.
   const colors = () => props.tone === "self" ? "bg-mention-self text-mention-self-foreground font-medium"
     : props.tone === "person" ? "bg-mention-person text-mention-person-foreground font-medium"
-    : props.tone === "agent" ? "bg-mention-agent text-mention-agent-foreground font-medium" : "bg-muted text-muted-foreground";
+    : props.tone === "agent" ? "bg-mention-agent text-mention-agent-foreground font-medium"
+    : props.tone === "item" ? "bg-accent text-accent-foreground font-medium" : "bg-muted text-muted-foreground";
   const shape = "max-w-[175px] rounded-(--radius-sm) px-(--space-1)";
   return <View class="flex-row items-center align-middle">
     <If when={props.onPress} else={

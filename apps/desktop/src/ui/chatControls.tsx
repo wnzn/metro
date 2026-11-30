@@ -485,31 +485,32 @@ export function ComposerContext(props: Testable & { children?: JSX.Element }) {
   );
 }
 
-/** The quiet "To:" line of explicit recipients above the field. */
-export function RecipientBar(props: Testable & { children?: JSX.Element }) {
+/** The quiet "To:" line of explicit recipients above the field (or another `label`, such as "Tagged"). */
+export function RecipientBar(props: Testable & { label?: string; children?: JSX.Element }) {
   return (
     <View class="flex-row flex-wrap items-center gap-(--space-1) px-(--space-3) pt-(--space-2)" testID={props.testID}>
-      <Text class="text-(length:--text-xs) text-muted-foreground pr-(--space-1)">To</Text>
+      <Text class="text-(length:--text-xs) text-muted-foreground pr-(--space-1)">{props.label ?? "To"}</Text>
       {props.children}
     </View>
   );
 }
 
-/** A chosen recipient in the composer; pressing it removes it. */
-export function RecipientChip(props: Testable & { label: string; agent?: boolean; onRemove: () => void }) {
+/** A chosen recipient (or, `item`, a tagged item) in the composer; pressing it removes it. */
+export function RecipientChip(props: Testable & { label: string; agent?: boolean; item?: boolean; onRemove: () => void }) {
+  const fg = () => props.item ? "text-accent-foreground" : props.agent ? "text-tone-agent-foreground" : "text-mention-person-foreground";
   return (
     <Button
       class={cx(
         "flex-row items-center gap-[4px] rounded-(--radius-sm) px-(--space-2) py-px hover:opacity-80",
         focusRing,
-        props.agent ? "bg-tone-agent" : "bg-mention-person",
+        props.item ? "bg-accent" : props.agent ? "bg-tone-agent" : "bg-mention-person",
       )}
       onPress={props.onRemove}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel ?? `Remove ${props.label}`}
     >
-      <Text class={cx("text-(length:--text-xs) font-medium", props.agent ? "text-tone-agent-foreground" : "text-mention-person-foreground")}>{props.label}</Text>
-      <Text class={cx("text-(length:--text-xs)", props.agent ? "text-tone-agent-foreground" : "text-mention-person-foreground")}>×</Text>
+      <Text class={cx("text-(length:--text-xs) font-medium", fg())} style={{ numberOfLines: 1 }}>{props.label}</Text>
+      <Text class={cx("text-(length:--text-xs)", fg())}>×</Text>
     </Button>
   );
 }

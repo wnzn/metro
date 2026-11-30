@@ -13,6 +13,7 @@ import { SpaceAgentAvatar } from "../space/SpaceAgentAvatar";
 import { openSpaceSettings, spaceSettingsFor, startEditAgent } from "../space/spaceSettingsState";
 import { verifiedAgents, verifiedMembers } from "./roster";
 import type { MentionPiece } from "./sent";
+import { RefImages, RefToken, refPieces } from "../refs/sent";
 
 type Identity = { kind: "user"; id: string; name: string; bio?: string; role: string }
   | { kind: "agent"; agent: SpaceAgent; name: string };
@@ -58,6 +59,23 @@ export function MentionedBody(props: { event: RoomEvent; sid?: string; pieces: r
     card.set(null);
     if (canRestore) previous?.anchor.focus();
   };
+  // Mentions and tagged items share the body's chip slots, in text order.
+  const refs = computed(() => refPieces(props.event));
+  const slots = computed(() => {
+    const all = [
+      ...props.pieces.map((p, mention) => ({ start: p.start, end: p.end, literal: p.literal, mention, ref: -1 })),
+      ...refs().map((r, ref) => ({ start: r.start, end: r.end, literal: r.literal, mention: -1, ref })),
+    ].sort((a, b) => a.start - b.start);
+    let end = 0;
+    return all.filter(s => s.start >= end ? (end = s.end, true) : false);
+  });
+  const renderSlot = (ordinal: number) => {
+    const slot = slots()[ordinal];
+    if (!slot) return null;
+    return slot.ref >= 0
+      ? <RefToken piece={refs()[slot.ref]!} testID={`ref-token:${props.event.id}:${slot.ref}`} />
+      : renderMention(slot.mention);
+  };
   const renderMention = (ordinal: number) => {
     const piece = () => props.pieces[ordinal];
     let anchor: ViewRef | null = null;
@@ -87,7 +105,8 @@ export function MentionedBody(props: { event: RoomEvent; sid?: string; pieces: r
   return (
     <Column gap={1}>
       <MessageBody text={shown()} testID={`message-body:${props.event.id}`}
-        scopeKey={props.stateKey} mentions={props.pieces} renderMention={renderMention} />
+        scopeKey={props.stateKey} mentions={slots()} renderMention={renderSlot} />
+      <RefImages pieces={refs()} eventId={props.event.id} />
       <If when={view().toggleLabel}>
         {label => <Row><Action label={label()} variant="ghost" onPress={() => { close(); toggle(props.stateKey); }} /></Row>}
       </If>
