@@ -174,13 +174,18 @@ impl Fixture {
                         if asked.contains("[tool]") && !replied {
                             let _open = gate.read().await;
                             let tool = body["tools"][0]["function"]["name"].clone();
+                            let arguments = if tool == "space_search" {
+                                r#"{"query":"project notes"}"#
+                            } else {
+                                "{}"
+                            };
                             return Json(json!({
                                 "id": "chatcmpl-1", "object": "chat.completion", "created": 0,
                                 "model": body["model"],
                                 "choices": [{"index": 0, "finish_reason": "tool_calls",
                                              "message": {"role": "assistant", "content": null,
                                                          "tool_calls": [{"id": "call_1", "type": "function",
-                                                             "function": {"name": tool, "arguments": "{}"}}]}}],
+                                                             "function": {"name": tool, "arguments": arguments}}]}}],
                                 "usage": {"prompt_tokens": 1, "completion_tokens": 1,
                                           "total_tokens": 2}
                             }))

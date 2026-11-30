@@ -98,7 +98,7 @@ pub(crate) fn bad_request(what: &str) -> ClientError {
 
 fn bad_decide(what: &str) -> ClientError {
     ClientError::new(format!(
-        "the model endpoint returned an invalid System One response: {what}"
+        "the model endpoint returned an invalid Decisions response: {what}"
     ))
 }
 
@@ -518,7 +518,7 @@ pub fn check_embed_response(request: &EmbedRequest, response: &Value) -> R<Value
 
 /// The normalized base URL, or an error. Only `http`/`https`, no user
 /// name, password, query or fragment.
-fn base_url(base: &str) -> R<String> {
+pub(crate) fn base_url(base: &str) -> R<String> {
     let bad = || ClientError::new("the model endpoint URL is not usable");
     let url = url::Url::parse(base.trim()).map_err(|_| bad())?;
     if !matches!(url.scheme(), "http" | "https")
@@ -533,7 +533,7 @@ fn base_url(base: &str) -> R<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn http(timeout: Duration) -> R<reqwest::Client> {
+pub(crate) fn http(timeout: Duration) -> R<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10).min(timeout))
@@ -543,7 +543,7 @@ fn http(timeout: Duration) -> R<reqwest::Client> {
         .map_err(|_| ClientError::new("cannot set up the HTTP client"))
 }
 
-fn send_error(e: &reqwest::Error) -> ClientError {
+pub(crate) fn send_error(e: &reqwest::Error) -> ClientError {
     ClientError::new(if e.is_timeout() {
         "the model endpoint did not answer in time"
     } else if e.is_connect() {
@@ -553,7 +553,7 @@ fn send_error(e: &reqwest::Error) -> ClientError {
     })
 }
 
-fn status_error(status: reqwest::StatusCode) -> ClientError {
+pub(crate) fn status_error(status: reqwest::StatusCode) -> ClientError {
     let hint = match status.as_u16() {
         300..=399 => " (redirects are not followed; check the base URL)",
         401 | 403 => " (check the API key)",
@@ -668,10 +668,13 @@ pub async fn embed(base: &str, key: Option<&str>, request: Value) -> anyhow::Res
 }
 
 /// Model ids from `GET {base}/models`. `kind` is `system_one` (TypeSafe's
-/// `{models:[{name}]}`, or `{data:[{id}]}`) or `embeddings`
-/// (`{data:[{id}]}`).
+/// `{models:[{name}]}`, or `{data:[{id}]}`), `embeddings`, `transcription`
+/// or `speech` (`{data:[{id}]}`).
 pub async fn list_models(base: &str, key: Option<&str>, kind: &str) -> anyhow::Result<Vec<String>> {
-    if !matches!(kind, "system_one" | "embeddings") {
+    if !matches!(
+        kind,
+        "system_one" | "embeddings" | "transcription" | "speech"
+    ) {
         return Err(ClientError::new("unknown model kind").into());
     }
     let v = call(

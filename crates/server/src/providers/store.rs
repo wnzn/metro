@@ -75,10 +75,9 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         Ok(names.iter().any(|n| n == column))
     };
     if !has("capability")? {
-        conn.execute_batch(
-            "ALTER TABLE provider_connections ADD COLUMN capability TEXT NOT NULL DEFAULT 'chat'
-                 CHECK (capability IN ('chat', 'system_one', 'embeddings'));",
-        )?;
+        conn.execute_batch(&format!(
+            "ALTER TABLE provider_connections ADD COLUMN {CAPABILITY_COLUMN};"
+        ))?;
     }
     if !has("config_rev")? {
         conn.execute_batch(
@@ -90,6 +89,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             "ALTER TABLE provider_connections ADD COLUMN edit_rev INTEGER NOT NULL DEFAULT 0;",
         )?;
     }
+    widen_capabilities(conn)?;
     conn.execute_batch(
         // Keep the compare token in step with every row mutation, including
         // implicit default changes and writes from older clients.
@@ -122,6 +122,89 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              ON provider_share_spaces (space_id);",
     )?;
     super::models::init(conn)
+}
+
+/// The capability column, with every capability this build stores.
+const CAPABILITY_COLUMN: &str = "capability TEXT NOT NULL DEFAULT 'chat'
+    CHECK (capability IN ('chat', 'system_one', 'embeddings', 'transcription', 'speech'))";
+
+/// Databases from 0.7.0 and older check `capability` against three values.
+/// SQLite can't change a CHECK in place, so the table is rebuilt once, by
+/// SQLite's documented procedure: foreign keys off (so shares and model
+/// lists keep every row), copy into a new table, drop the old one, rename,
+/// check the references, commit. The edit-rev trigger and the indexes are
+/// made again by [`init`] right after.
+fn widen_capabilities(conn: &Connection) -> rusqlite::Result<()> {
+    let ddl: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_connections'",
+        [],
+        |r| r.get(0),
+    )?;
+    if ddl.contains("'speech'") {
+        return Ok(());
+    }
+    let foreign_keys: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    // Inside a transaction the pragma is a no-op, and dropping the table with
+    // foreign keys on would delete every share: refuse instead.
+    let off: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    if off != 0 {
+        return Err(upgrade_error(
+            "cannot widen provider_connections inside a transaction",
+        ));
+    }
+    let columns = "id, user_id, name, provider_id, base_url, model, is_default, sealed_key, \
+                   created_at, updated_at, capability, config_rev, edit_rev";
+    let rebuilt = conn
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE provider_connections_widened (
+                 id           TEXT PRIMARY KEY NOT NULL,
+                 user_id      TEXT NOT NULL,
+                 name         TEXT NOT NULL,
+                 provider_id  TEXT NOT NULL,
+                 base_url     TEXT,
+                 model        TEXT NOT NULL DEFAULT '',
+                 is_default   INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+                 sealed_key   BLOB,
+                 created_at   INTEGER NOT NULL,
+                 updated_at   INTEGER NOT NULL,
+                 {CAPABILITY_COLUMN},
+                 config_rev   INTEGER NOT NULL DEFAULT 0,
+                 edit_rev     INTEGER NOT NULL DEFAULT 0,
+                 CHECK (is_default = 0 OR model <> '')
+             );
+             INSERT INTO provider_connections_widened ({columns})
+                 SELECT {columns} FROM provider_connections;
+             DROP TABLE provider_connections;
+             ALTER TABLE provider_connections_widened RENAME TO provider_connections;
+             CREATE INDEX IF NOT EXISTS provider_connections_user
+                 ON provider_connections (user_id, created_at);"
+        ))
+        .and_then(|()| {
+            let broken: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_check
+                     WHERE parent = 'provider_connections'",
+                [],
+                |r| r.get(0),
+            )?;
+            if broken == 0 {
+                conn.execute_batch("COMMIT;")
+            } else {
+                Err(upgrade_error(
+                    "widening provider_connections broke a reference",
+                ))
+            }
+        });
+    if rebuilt.is_err() && !conn.is_autocommit() {
+        let _ = conn.execute_batch("ROLLBACK;");
+    }
+    conn.execute_batch(&format!("PRAGMA foreign_keys = {foreign_keys};"))?;
+    rebuilt
+}
+
+fn upgrade_error(message: &str) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(1), Some(message.to_owned()))
 }
 
 fn now() -> i64 {

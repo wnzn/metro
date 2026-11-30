@@ -29,7 +29,7 @@ mod send;
 mod tests;
 mod tools;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path, State};
@@ -102,7 +102,7 @@ pub struct Ctx {
     pub budget: budget::Budget,
     /// What the person wrote: this turn's message and their previous few
     /// Chat messages. The only text that may name a post's destination.
-    pub own_text: Arc<Vec<String>>,
+    pub own_text: Arc<OwnWords>,
     /// When the person's previous Chat message was stored (epoch ms).
     pub previous_message_at: Option<i64>,
     /// When this turn's own `agent_timeout` ends: a delegated wait leaves
@@ -112,6 +112,32 @@ pub struct Ctx {
 
 /// How many of the person's earlier Chat messages count as their words.
 pub const OWN_MESSAGES: usize = 5;
+
+#[derive(Default)]
+pub struct OwnWords {
+    text: Vec<String>,
+    spaces: HashSet<String>,
+}
+
+impl OwnWords {
+    fn add(&mut self, event: &crate::db::Event) {
+        let refs = event.meta.refs.as_deref().unwrap_or_default();
+        let Ok(refs) = crate::refs::normalize(&event.text, refs.to_vec()) else {
+            return;
+        };
+        let text = event.text.trim();
+        let mut at = 0;
+        for r in refs {
+            // Separate fragments: matching must not span a chip.
+            self.text.push(text[at..r.start].to_owned());
+            if r.kind == crate::refs::Kind::Space {
+                self.spaces.insert(r.id);
+            }
+            at = r.end;
+        }
+        self.text.push(text[at..].to_owned());
+    }
+}
 
 impl Ctx {
     /// A context for `user`'s Chat turn answering `trigger`, with
@@ -128,8 +154,13 @@ impl Ctx {
             e.kind == crate::db::kind::MESSAGE && e.actor_id.as_deref() == Some(user)
         };
         let previous: Vec<&crate::db::Event> = earlier.iter().rev().filter(mine).collect();
-        let mut own = vec![trigger.text.clone()];
-        own.extend(previous.iter().take(OWN_MESSAGES).map(|e| e.text.clone()));
+        let mut own = OwnWords::default();
+        if mine(&trigger) {
+            own.add(trigger);
+        }
+        for event in previous.iter().take(OWN_MESSAGES) {
+            own.add(event);
+        }
         Self {
             state: state.clone(),
             user: user.to_owned(),

@@ -8,9 +8,8 @@
 //!    (a second instance still opens a UI but serves no connections).
 //! 3. Starts the loopback bridge (`metro_connector::desktop::bridge`) with
 //!    the linked on-device connection service and local workspace manager.
-//! 4. Starts the UI with only `METRO_DESKTOP_BRIDGE_URL` and
-//!    `METRO_DESKTOP_BRIDGE_TOKEN` added to its environment (and `127.0.0.1`
-//!    added to `NO_PROXY`), `NSH_APP_DIR` removed. The UI dies with the
+//! 4. Starts the UI with the bridge and proxy settings in its environment
+//!    and `NSH_APP_DIR` removed. The UI dies with the
 //!    launcher (Linux parent-death signal, Windows kill-on-close Job Object).
 //! 5. When the UI exits (or the launcher is told to stop), stops every
 //!    worker and sign-in, drops the session token, stops the local
@@ -26,6 +25,7 @@
 
 #[cfg(unix)]
 mod macos;
+mod mic;
 mod msi;
 mod update;
 
@@ -355,11 +355,15 @@ async fn launch(
     cfg.tools = tools_hook(root, primary);
     cfg.updater = updater.clone();
     let desktop = Desktop::new(cfg);
-    let bridge = bridge::start(desktop.clone()).await.map_err(|e| {
-        start_failed(format!(
-            "cannot start Metro's local connection service: {e}"
-        ))
-    })?;
+    let microphone: std::sync::Arc<dyn metro_connector::desktop::mic::MicBackend> =
+        std::sync::Arc::new(mic::CpalMic);
+    let bridge = bridge::start_with_mic(desktop.clone(), Some(microphone))
+        .await
+        .map_err(|e| {
+            start_failed(format!(
+                "cannot start Metro's local connection service: {e}"
+            ))
+        })?;
 
     #[cfg(not(target_os = "macos"))]
     let mut cmd = tokio::process::Command::new(&ui);
@@ -378,6 +382,17 @@ async fn launch(
     };
     if let Some(ui_dir) = ui.parent() {
         cmd.current_dir(ui_dir);
+    }
+    // NSH's dataDir is shared even by launchers with distinct desktop
+    // roots. Only the lock holder gets a playback scratch namespace, bound
+    // to the actual root that owns that lock. Never inherit one.
+    const VOICE_SCRATCH: &str = "METRO_VOICE_SCRATCH";
+    cmd.env_remove(VOICE_SCRATCH);
+    if primary && let Ok(root) = root.canonicalize() {
+        cmd.env(
+            VOICE_SCRATCH,
+            metro_release::hex(&metro_release::sha256(root.as_os_str().as_encoded_bytes())),
+        );
     }
     cmd.env_remove("NSH_APP_DIR")
         .env(ENV_URL, &bridge.url)

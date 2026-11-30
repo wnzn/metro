@@ -2,24 +2,30 @@
 // timers, no UI. Every failure is an ApiError whose `kind` the store uses to
 // decide between retrying, stopping, and what to tell the user.
 
+import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
+import { notificationsApi } from "./notifications";
 import { libraryApi } from "./library";
 import { metaApi, readMetaNote, readSpacePost } from "./meta";
+import { readRefs, refsApi } from "./refs";
+import type { SentRef, WireRef } from "./refs";
 import type { MetaNote, SpacePost } from "./meta";
 import { monitoringApi } from "./monitoring";
 import { pagesApi } from "./pages";
 import type { PageDraftEvent } from "./pages";
 import { profileApi } from "./profile";
+import { voiceApi } from "./voice";
 import { serverUpdateApi } from "./serverUpdate";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
 import { spacesApi } from "./spaces";
 import type { RawFn } from "./profile";
 import { parseWebTool, webSearchPrefsApi } from "./webSearch";
+import { browserApi } from "./browser";
 import type { WebToolNote } from "./webSearch";
 import type { MentionSend, WireMentionSpan } from "../features/mentions/draft";
 import { readMentionSpans } from "../features/mentions/sent";
@@ -27,9 +33,9 @@ import { canonicalAddressing, canonicalEventTime, canonicalStableId, readPostedN
 import type { PostedSenderNotes } from "../features/senderNotices/response";
 
 /** `anchorEventId` distinguishes a reply thread from a delegated thread. */
-export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number };
+export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number; archived?: boolean };
 /** A thread of the personal Chat: a new one, or a reply thread under a main-Chat message. */
-export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number };
+export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number; archived?: boolean };
 /**
  * Who a message addresses: the Space's agent, or a member by their stable
  * user id. An agent mention with `agentId` names one of the Space's agents
@@ -122,6 +128,8 @@ export type RoomEvent = {
   compaction?: { events: number; trigger: "auto" | "manual"; byName: string; focus?: string };
   /** On a personal Chat error: the Chat turn it ended before it started. */
   turnId?: string;
+  /** Items a person's message tagged with `#` (src/api/refs.ts). */
+  refs?: SentRef[];
 };
 export type ReplyAddress = { eventId: number; askAgent: boolean; agentId?: string };
 /** What a Chat message sent while Metro replies does: wait for that reply (queue) or join it (steer). */
@@ -139,7 +147,7 @@ export type EventAttachment = AttachedFile | { removed: true };
 export const MAX_MESSAGE_ATTACHMENTS = 10;
 export type SpaceRole = "owner" | "member";
 /** `runnerPaired` says nothing about liveness; null is local, awaiting exact post-write proof. */
-export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null };
+export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null; archived?: boolean };
 export type Member = { userId: string; role: SpaceRole };
 /** An agent run in a Space the user belongs to (GET /v1/runs, newest first). */
 export type Run = {
@@ -189,12 +197,13 @@ export type ProviderExecution = "device" | "server";
 
 /**
  * What a connection is for, fixed by its adapter: agent answers (`chat`),
- * typed System One decisions (`system_one`) or vectors for search
- * (`embeddings`). A connection is never used for another capability, and
- * each capability has its own default.
+ * typed System One decisions (`system_one`), vectors for search
+ * (`embeddings`), speech to text (`transcription`) or text to speech
+ * (`speech`). A connection is never used for another capability, and each
+ * capability has its own default.
  */
-export type Capability = "chat" | "system_one" | "embeddings";
-export const CAPABILITIES: readonly Capability[] = ["chat", "system_one", "embeddings"];
+export type Capability = "chat" | "system_one" | "embeddings" | "transcription" | "speech";
+export const CAPABILITIES: readonly Capability[] = ["chat", "system_one", "embeddings", "transcription", "speech"];
 
 /** One adapter the server's build implements (GET /v1/provider-catalog). */
 export type CatalogProvider = {
@@ -594,8 +603,10 @@ export function createClient(options: ClientOptions) {
 
   return {
     baseUrl: options.baseUrl,
+    ...archiveApi(request),
     ...directoryApi(request),
     ...dmsApi(request),
+    ...notificationsApi(request),
     // Search and scheduled prompts (src/api/discovery.ts), on the same transport.
     ...discoveryApi(request),
     // Documents & media (src/api/library.ts): JSON on `request`, bytes on `binary`.
@@ -603,12 +614,17 @@ export function createClient(options: ClientOptions) {
     ...pagesApi(request),
     // Profiles (src/api/profile.ts): JSON on `request`, pictures on `binary`.
     ...profileApi(request, binary),
+    ...voiceApi(request, binary),
     // A Space's settings, agents and the person's own preferences there (src/api/spaces.ts).
     ...spacesApi(request, binary),
     ...metaApi(request),
+    // Tagged items (src/api/refs.ts).
+    ...refsApi(request),
     // Monitoring events (src/api/monitoring.ts): one Space, My Chat or the instance; never an aggregate.
     ...monitoringApi(request),
     ...webSearchPrefsApi(request),
+    // The agent browser: the person's policy and this app's job relay (src/api/browser.ts).
+    ...browserApi(request),
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
     ...serverUpdateApi(request),
@@ -894,6 +910,14 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
+    /** Deletes a Space thread and everything in it (owner only); `{ deleted: true }` or an empty 204 confirms it. */
+    async deleteRoom(spaceId: string, roomId: string): Promise<void> {
+      const data = await request("DELETE", room(spaceId, roomId));
+      if (data !== null && !(isObject(data) && data.deleted === true)) {
+        throw new ApiError("protocol", "The server did not confirm the deletion.");
+      }
+    },
+
     async replyThread(spaceId: string, roomId: string, eventId: number): Promise<Room> {
       const data = await request("POST", `${room(spaceId, roomId)}/events/${eventId}/thread`);
       if (!isRoom(data) || data.anchor_event_id !== eventId || String(data.parent_room_id) !== roomId || String(data.id) === roomId) {
@@ -918,12 +942,14 @@ export function createClient(options: ClientOptions) {
       assetIds?: readonly string[],
       choice?: TurnModelChoice,
       reply?: ReplyAddress,
+      refs?: readonly WireRef[],
     ): Promise<SentSpaceMessage> {
       // The message is stored and shown at once; System One decides afterwards
       // (collect its sender-only notes with messageDecisions).
       const body: Record<string, unknown> = { invoke_agent: false, ...addressing, infer_text_mentions: false, ...turnModelBody(choice), defer_decisions: true };
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
+      if (refs?.length) body.refs = refs;
       if (reply) {
         body.reply_to = reply.eventId;
         if (!reply.askAgent) body.reply_to_agent = false;
@@ -1010,9 +1036,10 @@ export function createClient(options: ClientOptions) {
       return events.filter(isEvent).map(toEvent);
     },
 
-    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string): Promise<SentChatMessage> {
+    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string, refs?: readonly WireRef[]): Promise<SentChatMessage> {
       // Text sends also ask the agent on servers that require the legacy flag.
       const body: Record<string, unknown> = { text, invoke_agent: true, ...turnModelBody(choice) };
+      if (refs?.length) body.refs = refs;
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
       // Queue is the server's default; only Steer is sent.
@@ -1033,10 +1060,12 @@ export function createClient(options: ClientOptions) {
       return { notes: readPostedNotes(data, { kind: "chat", text }), turn };
     },
 
-    async saveChatNote(text: string, assetIds?: readonly string[], thread?: string): Promise<void> {
+    async saveChatNote(text: string, assetIds?: readonly string[], thread?: string, refs?: readonly WireRef[]): Promise<void> {
       const ids = assetIdsBody(assetIds);
       try {
-        await request("POST", `/v1/chat/messages${chatThreadQuery(thread, "?")}`, { text, save_note: true, ...(ids ? { asset_ids: ids } : {}) });
+        await request("POST", `/v1/chat/messages${chatThreadQuery(thread, "?")}`, {
+          text, save_note: true, ...(ids ? { asset_ids: ids } : {}), ...(refs?.length ? { refs } : {}),
+        });
       } catch (error) {
         // Older servers reject the unknown field while decoding the request.
         // Never fall back to invoke_agent: false: a mention could still start work.
@@ -1127,6 +1156,7 @@ function toChatThread(v: unknown): ChatThread | null {
   const count = typeof v.count === "number" && Number.isInteger(v.count) && v.count >= 0 ? v.count : 0;
   return {
     id: v.id, title: v.title, count,
+    ...archiveMetadata(v.archived),
     ...(isEventId(v.anchor_event_id) ? { anchorEventId: v.anchor_event_id } : {}),
     ...(typeof v.created_at === "string" ? { createdAt: v.created_at } : {}),
     ...(typeof v.last_at === "string" ? { lastAt: v.last_at } : {}),
@@ -1143,7 +1173,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown };
+type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown; archived?: unknown };
 function isSpace(v: unknown): v is WireSpace {
   return (
     isObject(v) &&
@@ -1155,10 +1185,11 @@ function isSpace(v: unknown): v is WireSpace {
 }
 
 function toSpace(v: WireSpace): Space {
-  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon) };
+  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon), ...archiveMetadata(v.archived) };
 }
 
 const iconMetadata = (icon: unknown) => typeof icon === "string" ? { icon } : icon === null ? { icon: null } : {};
+const archiveMetadata = (archived: unknown) => typeof archived === "boolean" ? { archived } : {};
 
 const isId = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 const isToken = (v: unknown): v is string => typeof v === "string" && v.length > 0 && !/\s/.test(v);
@@ -1242,7 +1273,7 @@ function toCatalogProvider(v: Record<string, unknown> & { id: string; name: stri
   };
 }
 
-const isCapability = (v: unknown): v is Capability => v === "chat" || v === "system_one" || v === "embeddings";
+const isCapability = (v: unknown): v is Capability => CAPABILITIES.includes(v as Capability);
 const isShareVisibility = (v: unknown): v is ShareVisibility => v === "personal" || v === "spaces" || v === "organization";
 
 function toSharing(v: unknown, what: string): Sharing {
@@ -1430,7 +1461,7 @@ function toConnection(v: Record<string, unknown> & { id: string | number; name: 
 }
 
 const isEventId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null };
+type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null; archived?: unknown };
 function isRoom(v: unknown): v is WireRoom {
   return isObject(v) && isId(v.id) && typeof v.name === "string" && (v.parent_room_id == null || isId(v.parent_room_id)) &&
     (v.anchor_event_id == null || (isEventId(v.anchor_event_id) && v.parent_room_id != null));
@@ -1439,6 +1470,7 @@ function isRoom(v: unknown): v is WireRoom {
 function toRoom(v: WireRoom): Room {
   return {
     id: String(v.id), name: v.name, ...iconMetadata(v.icon),
+    ...archiveMetadata(v.archived),
     ...(v.parent_room_id != null ? { parentRoomId: String(v.parent_room_id) } : {}),
     ...(v.anchor_event_id != null ? { anchorEventId: v.anchor_event_id } : {}),
   };
@@ -1515,6 +1547,10 @@ function toEvent(v: RoomEvent): RoomEvent {
     if (mentions.length) event.mentions = mentions;
   }
   if ("spans" in raw) event.spans = readMentionSpans(raw.spans, event.text, indexes);
+  if (event.kind === "message" && "refs" in raw) {
+    const refs = readRefs(raw.refs, event.text);
+    if (refs) event.refs = refs;
+  }
   if (raw.audience === "room" || raw.audience === "agent" || raw.audience === "users" || raw.audience === "mixed") event.audience = raw.audience;
   const activity = toActivity(raw.activity);
   if (activity) {
@@ -1706,7 +1742,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
   if (status === 400 && reason === "base_url must be exactly one of this server's allowed_base_urls") {
     return new EndpointPatchError(status, "endpoint_not_approved", reason);
   }
-  const legacyProbe = /^the new endpoint failed its (?:model listing test(?:: .+)?|(?:chat completion(?: \(response too large\))?|System One (?:Noul|request setup)|embeddings(?: request setup)?) test(?: \(timed out\))?)$/;
+  const legacyProbe = /^the new endpoint failed its (?:model listing test(?:: .+)?|(?:chat completion(?: \(response too large\))?|(?:System One|Decisions) (?:Noul|request setup)|embeddings(?: request setup)?) test(?: \(timed out\))?)$/;
   if ((status === 502 || status === 504) && legacyProbe.test(reason)) {
     return new EndpointPatchError(status, "endpoint_probe_failed", reason);
   }
@@ -1803,6 +1839,18 @@ export function parseDeletion(event: RoomEvent): Deletion | null {
     if (isObject(v) && isEventId(v.target_event_id) && typeof v.tombstone === "boolean") {
       return { targetEventId: v.target_event_id, tombstone: v.tombstone };
     }
+  } catch {
+    /* malformed: ignore */
+  }
+  return null;
+}
+
+/** The thread a `room_deleted` event (in its parent room) names: the JSON `{ room_id }` of its text. */
+export function parseRoomDeleted(event: RoomEvent): string | null {
+  if (event.kind !== "room_deleted") return null;
+  try {
+    const v = JSON.parse(event.text);
+    if (isObject(v) && typeof v.room_id === "string" && v.room_id) return v.room_id;
   } catch {
     /* malformed: ignore */
   }

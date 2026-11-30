@@ -121,50 +121,35 @@ pub struct EventRow {
     pub text: String,
 }
 
-/// The next `limit` indexable-kind events of `source` after `cursor`,
+/// The next `limit` indexable-kind event IDs of `source` after `cursor`,
 /// oldest first; empty when `user` may not read it.
-pub fn events_after(
+pub fn event_ids_after(
     conn: &Connection,
     user: &str,
     source: &Source,
     cursor: i64,
     limit: usize,
-) -> rusqlite::Result<Vec<EventRow>> {
+) -> rusqlite::Result<Vec<i64>> {
     let limit = limit as i64;
     match source {
         Source::Chat => {
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT id, actor, text, thread_id FROM personal_events
+                "SELECT id FROM personal_events
                  WHERE user_id = ?1 AND id > ?2 AND kind IN {INDEXED_KINDS}
                  ORDER BY id ASC LIMIT ?3"
             ))?;
-            // A Chat thread's id stands where a room's would.
-            let rows = stmt.query_map(params![user, cursor, limit], |r| {
-                Ok(EventRow {
-                    id: r.get(0)?,
-                    room_id: r.get(3)?,
-                    actor: r.get(1)?,
-                    text: r.get(2)?,
-                })
-            })?;
+            let rows = stmt.query_map(params![user, cursor, limit], |r| r.get(0))?;
             rows.collect()
         }
         Source::Space(sid) => {
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT e.id, e.room_id, e.actor, e.text FROM space_events e
+                "SELECT e.id FROM space_events e
                  WHERE e.space_id = ?1 AND e.id > ?2 AND e.kind IN {INDEXED_KINDS}
                    AND EXISTS (SELECT 1 FROM space_members m
                                WHERE m.space_id = ?1 AND m.user_id = ?3)
                  ORDER BY e.id ASC LIMIT ?4"
             ))?;
-            let rows = stmt.query_map(params![sid, cursor, user, limit], |r| {
-                Ok(EventRow {
-                    id: r.get(0)?,
-                    room_id: Some(r.get(1)?),
-                    actor: r.get(2)?,
-                    text: r.get(3)?,
-                })
-            })?;
+            let rows = stmt.query_map(params![sid, cursor, user, limit], |r| r.get(0))?;
             rows.collect()
         }
     }
@@ -391,6 +376,47 @@ pub fn vectors_page(
     rows.collect()
 }
 
+/// Read an event of an indexable kind by ID, in the caller's readable source.
+pub fn live_event(
+    conn: &Connection,
+    user: &str,
+    source: &Source,
+    id: i64,
+) -> rusqlite::Result<Option<EventRow>> {
+    match source {
+        Source::Chat => conn
+            .prepare_cached(&format!(
+                "SELECT id, actor, text, thread_id FROM personal_events
+                     WHERE user_id = ?1 AND id = ?2 AND kind IN {INDEXED_KINDS}"
+            ))?
+            .query_row(params![user, id], |r| {
+                Ok(EventRow {
+                    id: r.get(0)?,
+                    room_id: r.get(3)?,
+                    actor: r.get(1)?,
+                    text: r.get(2)?,
+                })
+            })
+            .optional(),
+        Source::Space(sid) => conn
+            .prepare_cached(&format!(
+                "SELECT e.id, e.room_id, e.actor, e.text FROM space_events e
+                     WHERE e.space_id = ?1 AND e.id = ?2 AND e.kind IN {INDEXED_KINDS}
+                       AND EXISTS (SELECT 1 FROM space_members m
+                                   WHERE m.space_id = ?1 AND m.user_id = ?3)"
+            ))?
+            .query_row(params![sid, id, user], |r| {
+                Ok(EventRow {
+                    id: r.get(0)?,
+                    room_id: Some(r.get(1)?),
+                    actor: r.get(2)?,
+                    text: r.get(3)?,
+                })
+            })
+            .optional(),
+    }
+}
+
 /// The current text of indexed events that `user` may still read and whose
 /// text still matches what was embedded. Anything deleted, edited, of
 /// another kind, or no longer readable is left out.
@@ -409,39 +435,9 @@ pub fn current_events(
         "SELECT text_hash FROM search_vectors WHERE user_id = ?1 AND source = ?2 AND event_id = ?3",
     )?;
     for &id in ids {
-        let row = match source {
-            Source::Chat => conn
-                .prepare_cached(&format!(
-                    "SELECT id, actor, text, thread_id FROM personal_events
-                     WHERE user_id = ?1 AND id = ?2 AND kind IN {INDEXED_KINDS}"
-                ))?
-                .query_row(params![user, id], |r| {
-                    Ok(EventRow {
-                        id: r.get(0)?,
-                        room_id: r.get(3)?,
-                        actor: r.get(1)?,
-                        text: r.get(2)?,
-                    })
-                })
-                .optional()?,
-            Source::Space(sid) => conn
-                .prepare_cached(&format!(
-                    "SELECT e.id, e.room_id, e.actor, e.text FROM space_events e
-                     WHERE e.space_id = ?1 AND e.id = ?2 AND e.kind IN {INDEXED_KINDS}
-                       AND EXISTS (SELECT 1 FROM space_members m
-                                   WHERE m.space_id = ?1 AND m.user_id = ?3)"
-                ))?
-                .query_row(params![sid, id, user], |r| {
-                    Ok(EventRow {
-                        id: r.get(0)?,
-                        room_id: Some(r.get(1)?),
-                        actor: r.get(2)?,
-                        text: r.get(3)?,
-                    })
-                })
-                .optional()?,
+        let Some(row) = live_event(conn, user, source, id)? else {
+            continue;
         };
-        let Some(row) = row else { continue };
         let hash: Option<Vec<u8>> = hash_stmt
             .query_row(params![user, key, id], |r| r.get(0))
             .optional()?;
@@ -534,7 +530,10 @@ mod tests {
         let rows = {
             let mut conn = db.lock();
             let state = ensure_source(&mut conn, "alice", &source, "fp").unwrap();
-            events_after(&conn, "alice", &source, state.cursor, 10).unwrap()
+            let ids = event_ids_after(&conn, "alice", &source, state.cursor, 10).unwrap();
+            ids.into_iter()
+                .map(|id| live_event(&conn, "alice", &source, id).unwrap().unwrap())
+                .collect::<Vec<_>>()
         };
         assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [a, gone, c]);
         let vectors: Vec<NewVector> = rows

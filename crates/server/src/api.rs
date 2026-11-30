@@ -299,7 +299,18 @@ pub async fn list_spaces(
     State(state): State<AppState>,
     who: Human,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let spaces = db(&state, move |db| db.list_spaces(&who.id)).await?;
+    let spaces = db(&state, move |db| {
+        let spaces = db.list_spaces(&who.id)?;
+        let archived =
+            crate::archive::ids_in(&db.lock(), &who.id, crate::archive::Kind::Space, None)?;
+        let mut spaces: Vec<serde_json::Value> = spaces
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut spaces, &archived);
+        Ok(spaces)
+    })
+    .await?;
     Ok(Json(json!({"spaces": spaces})))
 }
 
@@ -513,7 +524,20 @@ pub async fn list_rooms(
     let Query(query) = query?;
     let space = member_of(&state, &sid, &who).await?;
     let rooms = db(&state, move |db| {
-        db.list_rooms_filtered(&space.id, query.top_level_only)
+        let rooms = db.list_rooms_filtered(&space.id, query.top_level_only)?;
+        // Only threads can be archived (by this caller); rooms say false.
+        let archived = crate::archive::ids_in(
+            &db.lock(),
+            &who.id,
+            crate::archive::Kind::Thread,
+            Some(&space.id),
+        )?;
+        let mut rooms: Vec<serde_json::Value> = rooms
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut rooms, &archived);
+        Ok(rooms)
     })
     .await?;
     Ok(Json(json!({"rooms": rooms})))
@@ -654,6 +678,9 @@ pub struct PostMessage {
     /// (see [`crate::decisions`]).
     #[serde(default)]
     defer_decisions: bool,
+    /// Items of this Space tagged with `#` ([`crate::refs`]).
+    #[serde(default)]
+    refs: Vec<crate::refs::Ref>,
 }
 
 fn default_true() -> bool {
@@ -770,6 +797,7 @@ pub async fn post_message(
             reply_to: body.reply_to,
             reply_to_agent: body.reply_to_agent,
             defer_decisions: body.defer_decisions,
+            refs: body.refs,
             ..crate::messages::Outgoing::new(body.text)
         },
     )
@@ -813,10 +841,20 @@ pub async fn demo(
     let event = {
         let (sid, rid, author) = (space.id.clone(), room.id.clone(), who.author());
         let text = "Demo: workspace.list on the paired runner".to_owned();
-        db(&state, move |db| {
-            db.append_event(&sid, &rid, kind::DEMO, &author, &text, &Addressed::room())
-        })
-        .await?
+        let appended = state
+            .db
+            .call(move |db| {
+                db.append_event(&sid, &rid, kind::DEMO, &author, &text, &Addressed::room())
+            })
+            .await;
+        match appended {
+            Ok(event) => event,
+            // The thread was deleted since it was looked up.
+            Err(e) if e.is::<crate::db::ThreadGone>() => {
+                return Err(ApiError::not_found("no such room"));
+            }
+            Err(e) => return Err(ApiError::internal(e)),
+        }
     };
     let task_state = state.clone();
     tokio::spawn(async move {
@@ -1007,6 +1045,10 @@ pub struct ChatMessage {
     /// waits for it to end, `steer` joins it ([`crate::steering`]).
     #[serde(default)]
     delivery: Delivery,
+    /// Items tagged with `#`: kind, id and the byte range of the label in
+    /// `text` ([`crate::refs`]). Never recipients.
+    #[serde(default)]
+    refs: Vec<crate::refs::Ref>,
 }
 
 /// How a Chat message sent while a turn runs is handled.
@@ -1047,6 +1089,15 @@ pub async fn chat_message(
     let Json(body) = body?;
     let thread = crate::chat_threads::checked(&state, &who, query.thread).await?;
     let text = check_message(&state, &who.id, None, &body.text, &body.asset_ids).await?;
+    let refs = crate::refs::checked(
+        &state,
+        &who.id,
+        crate::refs::Scope::Chat,
+        &body.text,
+        &text,
+        &body.refs,
+    )
+    .await?;
     let resolved = body.recipients(&text)?;
     let addressing = Addressing::of(&resolved);
     let chosen = if body.save_note {
@@ -1102,6 +1153,10 @@ pub async fn chat_message(
     let addressed = addressed(&resolved);
     let (uid, author, stored) = (who.id.clone(), who.author(), text.clone());
     let (ids, delivery) = (body.asset_ids, body.delivery);
+    let meta = MessageMeta {
+        refs,
+        ..MessageMeta::default()
+    };
     let place = Place::Personal {
         user_id: uid.clone(),
         thread: thread.clone(),
@@ -1120,7 +1175,7 @@ pub async fn chat_message(
                 &addressed,
                 &ids,
                 &[],
-                &MessageMeta::default(),
+                &meta,
                 pending.as_ref(),
                 None,
             )
@@ -1132,6 +1187,7 @@ pub async fn chat_message(
         Append::Posted(event) => *event,
         // The thread was deleted meanwhile.
         Append::NoRoom => return Err(ApiError::not_found("no such Chat thread")),
+        Append::StaleRef => return Err(crate::refs::Refused::Stale.error()),
         Append::NoAsset | Append::NoRecipient | Append::NoReplyTarget => {
             return Err(no_attachment());
         }

@@ -742,10 +742,10 @@ for (const width of [780, 860, 960]) {
     expect(app.shows("id:chat-view")).toBe(true);
     expect(app.value("id:composer")).toBe("my chat draft");
 
-    // Escape closes it too.
+    // The narrow Linux inspector is an in-window panel, not a native modal.
     await app.press("id:inspector-toggle");
     await app.waitFor("id:inspector-sheet");
-    await app.back();
+    await app.keyboard.press("escape");
     await app.waitFor("id:inspector-sheet", { state: "gone" });
     expect(app.value("id:composer")).toBe("my chat draft");
   });

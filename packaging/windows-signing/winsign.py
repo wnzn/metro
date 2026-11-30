@@ -637,8 +637,7 @@ def check_sources(root, manifest, exes):
     """The seed matches the sources and pins this checkout builds from."""
     ico = package.app_icon("metro.ico")
     require(len(package.ico_images(ico)) == ICON_FRAMES, f"Metro's ICO must have {ICON_FRAMES} frames")
-    package.verify_desktop_icons(root, True)
-    deps = {"Metro.exe": package.pe(root / "Metro.exe", gui=True, icon=ico),
+    deps = {"Metro.exe": package.verify_desktop_icons(root, True),
             "ui/Metro.exe": package.pe(root / "ui/Metro.exe", gui=True),
             "metro-server.exe": package.pe(root / "metro-server.exe")}
     if TUI_EXE in exes:

@@ -32,19 +32,19 @@ const KNOWN: readonly { key: string; name: string; letters: string; tone: Tone; 
     name: "OpenAI",
     letters: "AI",
     tone: "success",
-    ids: (id) => id === "openai" || id.startsWith("openai/") || id === "openai-embeddings" || id === "device-openai-oauth",
+    ids: (id) => id === "openai" || id.startsWith("openai/") || id === "openai-embeddings" || id === "openai-transcription" || id === "openai-speech" || id === "device-openai-oauth",
   },
   { key: "anthropic", name: "Anthropic", letters: "A", tone: "warning", ids: (id) => id === "anthropic" || id.startsWith("anthropic/") || id === "device-claude-code" },
   { key: "gemini", name: "Google Gemini", letters: "G", tone: "runner", ids: (id) => id === "gcp.gemini" || id.startsWith("gcp.gemini/") },
   { key: "azure-openai", name: "Azure OpenAI", letters: "Az", tone: "runner", ids: (id) => id === "azure.openai" || id.startsWith("azure.openai/") },
-  { key: "systemone", name: "System One", letters: "S1", tone: "agent", ids: (id) => id === "systemone" || id === "custom-systemone" || id === "device-systemone" },
+  { key: "systemone", name: "Decisions", letters: "S1", tone: "agent", ids: (id) => id === "systemone" || id === "custom-systemone" || id === "device-systemone" },
   { key: "embeddinggemma", name: "EmbeddingGemma 2", letters: "EG", tone: "system", ids: (id) => id === "embeddinggemma-2" || id === "device-embeddinggemma-2" },
   {
     key: "custom",
     name: "Custom & self-hosted",
     letters: "{}",
     tone: "neutral",
-    ids: (id) => id === "custom" || id === "custom-embeddings" || id === "device-openai-compatible" || id === "device-embeddings",
+    ids: (id) => id === "custom" || id === "custom-embeddings" || id === "custom-transcription" || id === "custom-speech" || id === "device-openai-compatible" || id === "device-embeddings",
   },
 ];
 
@@ -88,7 +88,7 @@ export function vendorOf(provider: Pick<CatalogProvider, "id" | "name">): { key:
   return { key, name, mark: markOf(key, lettersOf(name), toneOf(key)) };
 }
 
-const CAPABILITY_ORDER: Record<Capability, number> = { chat: 0, system_one: 1, embeddings: 2 };
+const CAPABILITY_ORDER: Record<Capability, number> = { chat: 0, system_one: 1, embeddings: 2, transcription: 3, speech: 4 };
 
 /**
  * Each capability's badge tone, the same wherever a capability is named
@@ -96,7 +96,7 @@ const CAPABILITY_ORDER: Record<Capability, number> = { chat: 0, system_one: 1, e
  * other badges on a connection (Default, Key saved) are outlined, so a
  * capability's color always means the capability.
  */
-export const CAPABILITY_TONE: Record<Capability, Tone> = { chat: "runner", system_one: "agent", embeddings: "success" };
+export const CAPABILITY_TONE: Record<Capability, Tone> = { chat: "runner", system_one: "agent", embeddings: "success", transcription: "warning", speech: "system" };
 
 /** The catalog grouped by provider, in a stable, readable order. */
 export function groupCatalog(providers: readonly CatalogProvider[]): VendorGroup[] {
@@ -141,7 +141,7 @@ export type PathSummary = {
   scope: string;
 };
 
-const CAPABILITY_WORD: Record<Capability, string> = { chat: "Chat", system_one: "System One", embeddings: "Embeddings" };
+const CAPABILITY_WORD: Record<Capability, string> = { chat: "Chat", system_one: "Decisions", embeddings: "Embeddings", transcription: "Speech to text", speech: "Text to speech" };
 /** The capability inside a phrase: "chat", "embeddings", but "System One". */
 const capWord = (c: Capability) => (c === "system_one" ? CAPABILITY_WORD[c] : CAPABILITY_WORD[c].toLowerCase());
 

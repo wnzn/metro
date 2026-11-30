@@ -5,7 +5,7 @@ import type { ForwardDestination } from "../../api/dms";
 import { ApiError, apiClient, readHostedAccess, spaces } from "../../store";
 import type { Room } from "../../store";
 import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, ScrollArea, SegmentedControl } from "../../ui";
-import { sidePanelFits } from "../../ui/activity";
+import { sidePanelFits } from "../../conversationLayout";
 import { DirectorySearch } from "../dms/DirectorySearch";
 import { refreshDmList } from "../dms/state";
 import { MentionedBody } from "../mentions/MentionedBody";

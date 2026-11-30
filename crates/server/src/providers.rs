@@ -241,7 +241,10 @@ impl ProviderService {
         entry: &Entry,
         row: &Row,
     ) -> Result<(String, Option<String>), UseError> {
-        if !matches!(entry.adapter, Adapter::SystemOne | Adapter::Embeddings) {
+        if !matches!(
+            entry.adapter,
+            Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio
+        ) {
             return Err(UseError::Unsupported);
         }
         let key = self.open_key(row)?;
@@ -285,7 +288,7 @@ impl ProviderService {
             Adapter::Custom => {
                 ProviderConfig::OpenAi(OpenAIConfig::with_key(&catalog::CUSTOM_DIALECT, key))
             }
-            Adapter::Device | Adapter::SystemOne | Adapter::Embeddings => {
+            Adapter::Device | Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
                 return Err(UseError::Unsupported);
             }
         };
@@ -867,7 +870,7 @@ fn build_model_for_turn(
             let config = state.providers.server_config(entry, &row)?;
             config.completion_model(&row.model, http(), ModelFacts::default())
         }
-        Adapter::SystemOne | Adapter::Embeddings => {
+        Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
             return Err(UseError::WrongCapability {
                 expected: Capability::Chat,
                 actual: entry.capability,
@@ -896,6 +899,8 @@ pub enum ProviderError {
     Use(UseError),
     /// The payload was refused before anything was sent.
     InvalidInput(String),
+    /// Pending message inputs or their narrower search scope changed.
+    StaleInput,
     /// The device relay failed.
     Device(DeviceError),
     /// The endpoint failed or answered with something that is not the
@@ -924,6 +929,9 @@ impl std::fmt::Display for ProviderError {
         match self {
             ProviderError::Use(e) => e.fmt(f),
             ProviderError::InvalidInput(m) => f.write_str(m),
+            ProviderError::StaleInput => {
+                f.write_str("messages or search access changed before dispatch")
+            }
             ProviderError::Device(e) => e.fmt(f),
             ProviderError::Endpoint(m) => f.write_str(m),
             ProviderError::Busy => {
@@ -942,6 +950,7 @@ impl ProviderError {
         match self {
             ProviderError::Use(_) => "unusable",
             ProviderError::InvalidInput(_) => "invalid_input",
+            ProviderError::StaleInput => "stale_input",
             ProviderError::Device(e) => e.kind(),
             ProviderError::Endpoint(_) => "endpoint",
             ProviderError::Busy => "busy",
@@ -966,6 +975,7 @@ impl ProviderError {
             ) => S::UNPROCESSABLE_ENTITY,
             ProviderError::Use(_) => S::CONFLICT,
             ProviderError::InvalidInput(_) => S::UNPROCESSABLE_ENTITY,
+            ProviderError::StaleInput => S::CONFLICT,
             ProviderError::Device(DeviceError::NotFound) => S::NOT_FOUND,
             ProviderError::Device(DeviceError::TimedOut) => S::GATEWAY_TIMEOUT,
             ProviderError::Endpoint(m) if m.contains("did not answer in time") => {
@@ -1085,6 +1095,14 @@ async fn typed_use(
 /// [`UseError::Revoked`]; a changed connection is [`UseError::TurnChanged`]
 /// and is never silently retargeted; internal errors propagate.
 async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderError> {
+    still_current_with_batch(state, u, None).await
+}
+
+async fn still_current_with_batch(
+    state: &AppState,
+    u: &TypedUse,
+    batch: Option<std::sync::Arc<crate::search::MessageBatch>>,
+) -> Result<(), ProviderError> {
     let (caller, space, chosen) = (u.caller.clone(), u.space.clone(), u.chosen.clone());
     let prepared = u.row.clone();
     let providers = state.providers.clone();
@@ -1097,17 +1115,17 @@ async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderErr
             if let Some((id, revision)) = selection
                 && !crate::library_search::selection_is(&conn, &caller, &id, revision)?
             {
-                return Ok(Err(UseError::TurnChanged));
+                return Ok(Err(UseError::TurnChanged.into()));
             }
             if let Some(sid) = &space
                 && !store::is_member(&conn, sid, &caller)?
             {
-                return Ok(Err(UseError::Revoked));
+                return Ok(Err(UseError::Revoked.into()));
             }
             let now = match sharing::authorize(&conn, &caller, space.as_deref(), &chosen) {
                 Ok(now) => now.row,
-                Err(UseError::NotFound) => return Ok(Err(UseError::Revoked)),
-                Err(e) => return Ok(Err(e)),
+                Err(UseError::NotFound) => return Ok(Err(UseError::Revoked.into())),
+                Err(e) => return Ok(Err(e.into())),
             };
             let same = now.id == prepared.id
                 && now.user_id == prepared.user_id
@@ -1124,7 +1142,15 @@ async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderErr
                         .effective_base_url(entry, now.base_url.as_deref())
                         .is_ok(),
                 };
-            Ok(same.then_some(()).ok_or(UseError::TurnChanged))
+            if !same {
+                return Ok(Err(UseError::TurnChanged.into()));
+            }
+            if let Some(batch) = batch
+                && !batch.is_current(&conn)?
+            {
+                return Ok(Err(ProviderError::StaleInput));
+            }
+            Ok(Ok(()))
         })
         .await
         .map_err(read_error)??;
@@ -1149,7 +1175,7 @@ enum TypedTarget {
 
 fn typed_target(state: &AppState, u: &TypedUse) -> Result<TypedTarget, ProviderError> {
     match u.entry.adapter {
-        Adapter::SystemOne | Adapter::Embeddings => {
+        Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
             let (base, key) = state.providers.typed_endpoint(u.entry, &u.row)?;
             Ok(TypedTarget::Server { base, key })
         }
@@ -1249,23 +1275,43 @@ pub async fn embed(
     id: &str,
     inputs: Vec<String>,
 ) -> Result<Vec<Vec<f32>>, ProviderError> {
+    embed_bound(state, caller, space, id, inputs, None).await
+}
+
+pub(crate) async fn embed_bound(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    inputs: Vec<String>,
+    batch: Option<std::sync::Arc<crate::search::MessageBatch>>,
+) -> Result<Vec<Vec<f32>>, ProviderError> {
     let u = typed_use(state, caller, space, id, Capability::Embeddings).await?;
     let request = typed::embedding_request(&u.row.model, &inputs)?;
-    still_current(state, &u).await?;
-    let vectors = match typed_target(state, &u)? {
+    let target = typed_target(state, &u)?;
+    // All async connection preparation is over. Check the message inputs
+    // and the live connection together before the server request leaves.
+    still_current_with_batch(state, &u, batch.clone()).await?;
+    let vectors = match target {
         TypedTarget::Server { base, key } => typed::embed(&base, key.as_deref(), request).await,
-        TypedTarget::Device(binding) => state
-            .device
-            .embed_bound(
-                &state.db,
-                &caller_of(caller, space),
-                &u.row.id,
-                request,
-                Some(binding),
-            )
-            .await
-            .map_err(ProviderError::from)
-            .and_then(|answer| typed::vectors(&answer)),
+        TypedTarget::Device(mut binding) => {
+            binding.grant.message_batch = batch;
+            state
+                .device
+                .embed_bound(
+                    &state.db,
+                    &caller_of(caller, space),
+                    &u.row.id,
+                    request,
+                    Some(binding),
+                )
+                .await
+                .map_err(|e| match e {
+                    DeviceError::StaleInput => ProviderError::StaleInput,
+                    e => e.into(),
+                })
+                .and_then(|answer| typed::vectors(&answer))
+        }
     }
     .inspect_err(|e| log_typed_failure(&u, e))?;
     if vectors.len() != inputs.len() {
@@ -1352,6 +1398,85 @@ pub(crate) async fn media_embed_bound(
     .inspect_err(|e| log_typed_failure(&u, e))?;
     recheck_typed_answer(state, &u).await?;
     Ok(answer)
+}
+
+/// The text of one recording on speech to text connection `id`, which
+/// `caller` may use in `space` (`None`: personal Chat and DMs), always with
+/// the connection's saved model and endpoint. The recording lives in memory
+/// for this call only: it is never stored, logged or retried.
+pub async fn transcribe(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    mime: &str,
+    audio: Vec<u8>,
+    language: Option<&str>,
+) -> Result<String, ProviderError> {
+    let u = typed_use(state, caller, space, id, Capability::Transcription).await?;
+    // Recordings are large: they share the media calls' caps.
+    let _slot = state.providers.media_slot(caller, &u.row.id)?;
+    let request =
+        metro_model_protocol::check_transcribe_request(&u.row.model, mime, audio, language)
+            .map_err(|e| ProviderError::InvalidInput(e.to_string()))?;
+    still_current(state, &u).await?;
+    let text = match typed_target(state, &u)? {
+        TypedTarget::Server { base, key } => {
+            metro_model_protocol::transcribe(&base, key.as_deref(), request)
+                .await
+                .map_err(|e| ProviderError::Endpoint(e.to_string()))
+        }
+        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+    }
+    .inspect_err(|e| log_typed_failure(&u, e))?;
+    recheck_typed_answer(state, &u).await?;
+    Ok(text)
+}
+
+/// MP3 audio of `text` read with `voice` on text to speech connection `id`,
+/// which `caller` may use in `space`, always with the connection's saved
+/// model and endpoint. Nothing is stored.
+pub(crate) async fn speak(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    text: &str,
+    voice: &str,
+    automatic_revision: Option<i64>,
+) -> crate::api::ApiResult<Vec<u8>> {
+    use crate::voice::{check_automatic, provider_error};
+    let u = typed_use(state, caller, space, id, Capability::Speech)
+        .await
+        .map_err(provider_error)?;
+    let _slot = state
+        .providers
+        .media_slot(caller, &u.row.id)
+        .map_err(provider_error)?;
+    let request = metro_model_protocol::check_speech_request(&u.row.model, text, voice)
+        .map_err(|e| provider_error(ProviderError::InvalidInput(e.to_string())))?;
+    still_current(state, &u).await.map_err(provider_error)?;
+    let target = typed_target(state, &u).map_err(provider_error)?;
+    if let Some(revision) = automatic_revision {
+        check_automatic(state, caller, revision).await?;
+    }
+    let audio = match target {
+        TypedTarget::Server { base, key } => {
+            metro_model_protocol::speak(&base, key.as_deref(), request)
+                .await
+                .map_err(|e| ProviderError::Endpoint(e.to_string()))
+        }
+        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+    }
+    .inspect_err(|e| log_typed_failure(&u, e))
+    .map_err(provider_error)?;
+    recheck_typed_answer(state, &u)
+        .await
+        .map_err(provider_error)?;
+    if let Some(revision) = automatic_revision {
+        check_automatic(state, caller, revision).await?;
+    }
+    Ok(audio)
 }
 
 /// Whether connection `id` is a media embeddings connection `caller` may

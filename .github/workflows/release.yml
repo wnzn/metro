@@ -977,7 +977,7 @@ jobs:
             if sh "$i" install --archive "$a" </dev/null 2>"$RUNNER_TEMP/deps.err"; then
               echo "installed without its runtime libraries" >&2; exit 1
             fi
-            grep -F 'sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base' "$RUNNER_TEMP/deps.err"
+            grep -F 'sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base libasound2t64' "$RUNNER_TEMP/deps.err"
             grep -F -- '--install-deps' "$RUNNER_TEMP/deps.err"
             test ! -e "$app" && test ! -e "$entry"
           else

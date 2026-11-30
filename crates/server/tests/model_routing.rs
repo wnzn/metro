@@ -707,7 +707,7 @@ async fn defaults_are_off_and_keep_the_old_behaviour() {
         .await;
     assert_eq!(route["source"], "environment");
     assert_eq!(route["addressed_by"], "explicit");
-    assert_eq!(h.fake.calls(), 0, "System One is never asked by default");
+    assert_eq!(h.fake.calls(), 0, "Decisions is never asked by default");
 }
 
 #[tokio::test]
@@ -1168,7 +1168,7 @@ async fn routing_failures_in_a_room_do_not_reveal_the_senders_access() {
         upstream["routing_note"]["message"]
             .as_str()
             .unwrap()
-            .contains(": the System One call failed.")
+            .contains(": the Decisions call failed.")
     );
     assert_eq!(upstream["addressing_note"], Value::Null);
     let upstream_seen = h
@@ -1195,7 +1195,7 @@ async fn routing_failures_in_a_room_do_not_reveal_the_senders_access() {
         revoked["routing_note"]["message"]
             .as_str()
             .unwrap()
-            .contains(": the System One connection is not usable here.")
+            .contains(": the Decisions connection is not usable here.")
     );
     let revoked_seen = h
         .answer_after("bob", Some(&sid), revoked["id"].as_i64().unwrap())
@@ -1209,7 +1209,7 @@ async fn routing_failures_in_a_room_do_not_reveal_the_senders_access() {
             seen["text"]
                 .as_str()
                 .unwrap()
-                .contains(": the System One call failed."),
+                .contains(": the Decisions call failed."),
             "{seen}"
         );
     }
@@ -1722,12 +1722,10 @@ async fn space_agents_are_owner_managed_and_member_readable() {
     assert_eq!(agents[0]["name"], "Metro");
     assert_eq!(agents[0]["handle"], "agent");
     assert_eq!(agents[0]["is_default"], true);
-    // The default runner tools (skill.read too), threads and both web tools.
-    assert_eq!(
-        agents[0]["tools"].as_array().unwrap().len(),
-        11,
-        "runner, skill, threads and web tools"
-    );
+    let tools = agents[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 12, "includes the default Space search tool");
+    assert!(tools.contains(&json!("space_search")));
+    assert!(!tools.contains(&json!("browser")), "browser remains opt-in");
     // Outsiders: 404; members: 403.
     let (s, _) = h.req(reqwest::Method::GET, "carol", &path, None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -2009,7 +2007,7 @@ async fn the_classifier_picks_among_agents_only_for_the_sender_who_opted_in() {
         .put_prefs("alice", &sid, json!({"classify_unaddressed": true}))
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("System One"));
+    assert!(v["error"].as_str().unwrap().contains("Decisions"));
     let (s, v) = h.put_routing("alice", routing_on(false, false)).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (s, v) = h
@@ -2058,7 +2056,7 @@ async fn the_classifier_picks_among_agents_only_for_the_sender_who_opted_in() {
         ("@agent [bad] x", "invalid_answer"),
         ("@agent [timeout] x", "timeout"),
     ] {
-        let reason = "the System One call failed";
+        let reason = "the Decisions call failed";
         let calls = h.model_calls().len();
         let e = h.say("alice", Some(&sid), json!({"text": text})).await;
         // Not an unaddressed classification: its own kind, for the sender.
@@ -2223,7 +2221,7 @@ async fn the_classifier_picks_among_agents_only_for_the_sender_who_opted_in() {
         err["text"]
             .as_str()
             .unwrap()
-            .contains(": the System One call failed.")
+            .contains(": the Decisions call failed.")
     );
 }
 

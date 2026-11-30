@@ -67,7 +67,7 @@ SETUP OPTIONS (anything you leave out is asked interactively)
   --kind KIND                device-openai-oauth | device-claude-code |
                              device-openai-compatible | device-systemone |
                              device-embeddings | device-embeddinggemma-2
-                             device-systemone is a System One endpoint:
+                             device-systemone is a Decisions endpoint:
                              TypeSafe (https://api.typesafe.ai/v1) with your
                              own key, or a self-hosted OpenJev server
                              (http://127.0.0.1:3000/v1). device-embeddings is
@@ -488,7 +488,7 @@ async fn cmd_setup(a: Args) -> Result<()> {
                 let def = previous.as_ref().and_then(|p| p.base_url.clone());
                 let question = match kind {
                     Kind::SystemOne => {
-                        "System One base URL (e.g. https://api.typesafe.ai/v1 or http://127.0.0.1:3000/v1)"
+                        "Decisions base URL (e.g. https://api.typesafe.ai/v1 or http://127.0.0.1:3000/v1)"
                     }
                     Kind::Embeddings => {
                         "Embeddings base URL (e.g. https://api.openai.com/v1 or http://127.0.0.1:11434/v1)"

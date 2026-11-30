@@ -508,7 +508,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         run = step["run"]
         # The real refusal on this runner: the exact command, and nothing installed.
         self.assertIn("grep -F 'sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 "
-                      "gstreamer1.0-plugins-base' \"$RUNNER_TEMP/deps.err\"", run)
+                      "gstreamer1.0-plugins-base libasound2t64' \"$RUNNER_TEMP/deps.err\"", run)
         self.assertIn('test ! -e "$app" && test ! -e "$entry"', run)
         # --install-deps and apt only in what it checks, never run (packaging/test_installers.py covers them).
         commands = [line.strip() for line in run.splitlines() if line.strip().startswith(("sh ", "yes ", "sudo "))]
@@ -770,6 +770,19 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "-p metro-connector --lib openai_oauth::store::tests",
             "-p metro-server --test desktop_local_runner --test desktop_tools --test desktop_runner",
         )])
+
+    def test_alsa_headers_wherever_metro_desktop_builds_on_linux(self):
+        """cpal (the desktop app's microphone) links ALSA on Linux."""
+        build = (ROOT / "packaging/Dockerfile.build").read_text()
+        linux = build.split(" AS linux\n", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn("apt-get install -y --no-install-recommends libasound2-dev", linux)
+        rust = self.ci["jobs"]["rust"]["steps"]
+        alsa, = [s for s in rust if "libasound2-dev" in str(s.get("run", ""))]
+        self.assertEqual(alsa["if"], "runner.environment != 'self-hosted'")
+        clippy = [i for i, s in enumerate(rust) if "cargo clippy" in str(s.get("run", ""))][0]
+        self.assertLess(rust.index(alsa), clippy)
+        host = (ROOT / "ops/ci-hosts/linux/host-setup.sh").read_text()
+        self.assertIn(" libasound2-dev ", host)
 
     def test_ci_runs_the_terminal_client_in_a_real_pty(self):
         rust = self.ci["jobs"]["rust"]

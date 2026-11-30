@@ -12,6 +12,7 @@ import {
 } from "../ui";
 import { createWebSearchSettings, providerSettings } from "../webSearch";
 import type { WebSearchSettingsModel } from "../webSearch";
+import { AgentBrowserSettings } from "./BrowserSettings";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 
 const TERMS: Record<WebProvider, string> = {
@@ -88,6 +89,7 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
       </If>
       <If when={local()}>{(state) => <Computer model={model} state={state()} />}</If>
       <PersonalChat model={model} server={props.server} />
+      <AgentBrowserSettings />
       <SettingsGroup title="Privacy">
         <SettingRow label="What providers see" description={webProviderDisclosure} />
         <SettingRow label="What Metro relays and keeps" description={webActivityDisclosure} />

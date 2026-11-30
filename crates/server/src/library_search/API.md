@@ -189,7 +189,7 @@ Response `200`:
     file's own bytes at the locator's code-point range. If the model's
     excerpt doesn't match that text (exactly, or as its `…`-cut prefix), or
     the range is missing or outside the text, there is no excerpt. Text a
-    model made up is never shown or sent to System One.
+    model made up is never shown or sent to Decisions.
   - **PDF and DOCX:** the model service's extracted text, the only text
     Metro has for them.
   - **Images, audio, video and rendered PDF pages:** never an excerpt. Any
@@ -198,19 +198,19 @@ Response `200`:
   are the library's current values.
 - `score_kind` is per result and says what `score` is:
   - `cosine`: cosine similarity of unit vectors, clamped to 0..1.
-  - `classifier`: a System One `noul` for that document excerpt.
+  - `classifier`: a Decisions `noul` for that document excerpt.
 
   The two are different measures, so don't compare them or display them as
   the same thing.
 - `ranking`:
-  - `embeddings`: nothing was reranked. Possible reasons: no System One
-    connection chosen in `/v1/model-routing`, nothing eligible, or System
-    One failed (`notice` says which).
-  - `classifier`: **every** returned result was scored by System One.
-  - `mixed`: System One reranked some document excerpts among the positions
+  - `embeddings`: nothing was reranked. Possible reasons: no Decisions
+    connection chosen in `/v1/model-routing`, nothing eligible, or Decisions
+    failed (`notice` says which).
+  - `classifier`: **every** returned result was scored by Decisions.
+  - `mixed`: Decisions reranked some document excerpts among the positions
     those documents already held. Images, audio and video (and any
     unreranked result) keep their embedding position and cosine score.
-- System One only ever sees eligible **document** text excerpts, never a
+- Decisions only ever sees eligible **document** text excerpts, never a
   rendered PDF page, which has no excerpt: at most 10,
   one query and excerpt pair per call, each sent for its own source.
   Images, audio and video bytes or excerpts are never sent to it, and file
@@ -252,7 +252,7 @@ POST /v1/library/search {"query": "billing invoice", "scope": "all"}
 ```
 
 A scanned or rendered PDF page comes back as `{"kind": "page", "page": 2}`
-with no `excerpt` and `score_kind: "cosine"`, also when System One is
+with no `excerpt` and `score_kind: "cosine"`, also when Decisions is
 configured. An excerpt is never built from a file name. Optional extras in the service's response (per-row
 `modality`, top-level `notes`) are accepted and not shown.
 
@@ -274,7 +274,7 @@ Errors:
   nothing is stored for someone removed mid-call. Metro also checks the
   uploader or membership itself, even if the library answer were wrong.
 - Search reads index rows joined with current `space_members`. Each
-  candidate is rechecked through the library before any System One call and
+  candidate is rechecked through the library before any Decisions call and
   again on the final results.
 - Rows for files that changed (sha256), files gone, or Spaces the person
   left are deleted on the next request. Index rows reference

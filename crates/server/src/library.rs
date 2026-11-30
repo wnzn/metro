@@ -318,6 +318,8 @@ pub fn visible(db: &Db, user: &str, id: &str) -> anyhow::Result<Option<Asset>> {
     store::visible(db, user, id)
 }
 
+pub(crate) use store::visible_in;
+
 /// `id`'s metadata and full bytes if `user` may read it right now, in one
 /// statement.
 pub fn bytes_for(db: &Db, user: &str, id: &str) -> anyhow::Result<Option<(Asset, Vec<u8>)>> {

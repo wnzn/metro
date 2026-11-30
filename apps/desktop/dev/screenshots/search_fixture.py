@@ -10,7 +10,7 @@ screenshot (capture-discovery.sh). A test double, not a vendor: keyless,
 
 It is NOT a semantic model, and its scores say nothing about search quality.
 They only let the real metro-server run its real embedding, indexing and
-System One rerank code paths on ordinary sentences. (typed_fixtures.py, the
+Decisions rerank code paths on ordinary sentences. (typed_fixtures.py, the
 e2e vendors, rank by SEARCH_* marker words, which would show in the shot.)
 
     search_fixture.py PORT_FILE

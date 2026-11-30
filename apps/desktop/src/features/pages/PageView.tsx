@@ -2,7 +2,7 @@ import { announce, cleanup, computed, effect, lifecycle, openUrl, signal, untrac
 import type { InputRef, ViewRef } from "nsh";
 import type { ActionKind, Confirmation, Page, PageData, PageDiagnostic } from "../../api/pages";
 import { isPageStatus, pageFailure } from "../../api/pages";
-import { goPages, hasSpace, pageGuard, pagesProblem, refreshPages, sameSpaceGrants, scopeVisible, spaceGrants } from "../../pagesState";
+import { goPages, hasSpace, pageGuard, pageIsArchived, pagesProblem, refreshPages, sameSpaceGrants, scopeVisible, spaceGrants } from "../../pagesState";
 import type { PagesRoute } from "../../pagesState";
 import { apiClient, me, openChat, openExactRoom, openPlace, sessionGuard } from "../../store";
 import { Action, ActionBar, ActionsMenu, Banner, Column, compactWidth, Label, Modal, modalOpen, PageHeader, PageLayout, Row } from "../../ui";
@@ -18,6 +18,7 @@ import { PageHistory, PageSettings, SourceEditor } from "./PageTools";
 import { capabilityOf, cell, MAX_DEPTH, otherApprovalButtons, own, str } from "./renderPlan";
 import { intervalFor, pageReadLane, visiblePolling } from "./refresh";
 import { answerScheduling } from "./scheduleAnswer";
+import { archiveProblem, changeArchive } from "../archiveState";
 
 type ViewRoute = Extract<PagesRoute, { kind: "page" }>;
 type Sheet = "source" | "history" | "settings" | "delete" | null;
@@ -390,6 +391,16 @@ export function PageView(props: { route: ViewRoute }) {
                 if (valid() && page() === current) page.set({ ...current, ...prefs });
                 if (valid()) void refreshPages();
               }, e => { if (valid()) error.set(pagesProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
+            } },
+            { id: "page-archive", label: (pageIsArchived(head().id) ?? head().archived) ? "Unarchive" : "Archive", onPress: () => {
+              const current = head();
+              if (!live() || busy()) return;
+              const archived = !(pageIsArchived(current.id) ?? current.archived);
+              busy.set(true);
+              actionError.set("");
+              void changeArchive({ kind: "page", id: current.id, spaceId: current.space_id ?? undefined }, archived).then(done => {
+                if (done && valid() && page()?.id === current.id) page.set({ ...page()!, archived });
+              }, e => { if (valid()) actionError.set(archiveProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
             } },
             ...(head().can_edit ? [{ id: "page-source", label: "Edit source", onPress: () => sheet.set("source") }] : []),
             { id: "page-history", label: "History", onPress: () => sheet.set("history") },

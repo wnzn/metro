@@ -16,6 +16,45 @@ credentials are clickable. Verified Space mentions still show as chips
 in formatted text, and as literal text inside code. Rendering is bounded
 to 32 KiB and 800 nodes per message.
 
+## Tag items with #
+
+In the source, not released (0.7.1). Type `#` in a Space room or thread,
+or in your Chat (main or a thread), or press the **#** button, and pick an
+item to tag:
+
+- **In a Space:** that Space's rooms and threads, Pages and library files.
+- **In your Chat:** your own Pages and library files, and the Spaces
+  [Metro in Chat](settings.md) may use (switch on, notice shown, not
+  excluded), with their rooms, Pages and files.
+- **DMs:** nothing can be tagged.
+
+See the [item picker](screenshots/tag-picker.png) and a
+[tagged image in a Space conversation](screenshots/tagged-image.png).
+
+A pick writes `#Name` into the message and shows it above the box under
+**Tagged**; press a chip there to remove the tag. Typed `#text` you didn't
+pick stays plain text. Send checks every tag again: if you can no longer
+tag an item there, or it was renamed, nothing is sent, your draft stays,
+and you tag it again. A tag is never moved to another item.
+
+In the conversation a tag is a chip. Pressing it opens the item (a Space,
+room, Page or the file in the Library) with your access checked again; a
+reader who can't open it sees its name only. A tagged or attached PNG or
+JPEG up to 4 MiB can show a preview under the message, loaded through the
+Library with your own access. Press a preview to open the full image.
+Metro keeps up to 16 previews loaded or loading at once; even an eligible
+image can show **Preview unavailable** when that limit is reached.
+While the app is active, Metro rechecks displayed previews every 15 seconds.
+An image deleted elsewhere may remain visible until the next check.
+Remote images in Markdown stay blocked.
+
+Agents see a message's tags as each item's name, kind and id, as data,
+and can tag items in replies as `[name](metro:<kind>/<id>)`. Before the
+reply is stored Metro checks each link against the access of the person
+who started the run and the conversation's scope; a link that doesn't
+pass becomes plain text. Tagging a Space in your Chat counts as naming it
+for Metro in Chat, like writing its name.
+
 ## Reply
 
 In a top-level Space room, **Reply** opens a thread anchored to that
@@ -55,6 +94,8 @@ as in the main Chat. Scheduled prompts still post to the main Chat.
 
 Only you see your threads; there is no admin bypass. Use the thread's
 **⋯** menu to **Rename** it, or to **Delete** it after a confirmation.
+In the 0.7.1 source, the menu also has **Archive**. The menu works with
+a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
 summaries are removed, so no later run sends them to a model, and a
@@ -94,7 +135,7 @@ it, so no later run sends it to a model. A message that anchors a reply
 thread, even an empty one, leaves a **Message deleted** line so the thread
 keeps its place; the deleted message is no longer part of that thread's
 agent history. Runs it already started keep going; a run that hadn't
-started yet (for example while System One was still deciding) never
+started yet (for example while Decisions was still deciding) never
 starts. Deleting never starts or stops agent work. A run's task preview
 copies the start of its message, so once the message is deleted the run
 lists (**Agent runs**, `/v1/runs`, Pages and Metro in Chat) show the run
@@ -162,10 +203,65 @@ message brings back the conversation, not the history you hid. Once both
 people have hidden all its messages, the conversation and history are
 purged. Hiding doesn't block a person from contacting you.
 
+## Unread and notifications
+
+Metro keeps your own read position in each conversation: Space rooms and
+threads, your Chat and its threads, and DMs. The navigation shows how many
+messages and agent replies you haven't seen (up to 99+) on each Space,
+room, thread, Chat thread and DM. A Space's or room's count is accented when someone
+named you, replied to your message, or an agent answered a run you started.
+Your own messages never count. Opening a conversation marks it read while
+Metro is in front. In a Space, only messages from after you joined count;
+after upgrading from 0.7.0, earlier history counts as read.
+
+**Mute** a Space, room, thread, Chat thread or DM from its ⋯ menu. A muted
+conversation shows no count and never plays a sound or shows a
+notification; muting a Space mutes all its rooms and threads.
+
+**Settings → Notifications** is saved to your account:
+
+- **Sound**: Metro's short chime when a new message arrives in a
+  conversation you aren't looking at.
+- **System notifications** (in the web app, **Browser notifications**):
+  while Metro (or its tab) isn't in front. Each shows who wrote, where, and
+  the start of the message (at most 140 characters), and opens the
+  conversation when you press it. The web app asks the browser for
+  permission only when you press **Allow notifications**; the desktop app
+  shows the same button while your system hasn't decided.
+- **In Spaces**: all messages, or only mentions and replies. Direct
+  messages and Chat replies always count.
+- **Spaces**, **Direct messages**, **Chat replies**: turn each kind off.
+  Unread counts stay.
+
+See [Notifications settings](screenshots/settings-notifications.png).
+
+Notifications include only what you can read now: the server rechecks your
+Space membership, DM participation and Chat ownership on every read.
+Leaving or being removed from a Space, deleting a Space, a Space thread
+or a Chat thread, and a purged DM remove your read positions and mutes
+there. On macOS, the
+ad hoc signed app may be unable to show system notifications; Settings
+says so.
+
 ## Messaging API
 
 All routes take a signed-in person's bearer token. Missing or out-of-scope
 conversations and messages generally return `404`.
+
+### Tagged items
+
+- `GET /v1/refs?q=&space_id=` lists up to 12 items the caller may tag in
+  that Space's rooms (members only, else `404`), or without `space_id` in
+  their personal Chat: `{"items": [{"kind", "id", "name", "space_id"?,
+  "space_name"?, "mime_type"?}]}`. Kinds are `space` (Chat only), `room`
+  (id `<space_id>/<room_id>`), `page` and `file`. `q` matches names
+  literally.
+- `POST .../messages` (Space) and `POST /v1/chat/messages` take `refs`:
+  up to 16 `{"kind", "id", "start", "end"}`, each a UTF-8 byte range of the
+  submitted text holding exactly `#` and the item's current name as a
+  standalone token. A malformed ref is `400`; one out of scope, not
+  readable now or renamed is `409`, and nothing is stored. Stored message
+  events return `refs` over the stored (trimmed) text.
 
 ### Reply threads
 
@@ -201,7 +297,9 @@ these; anyone else, and an unknown thread, gets `404`.
 | `DELETE /v1/chat/threads/{tid}` | Deletes it and everything in it: `{deleted: true, events}` |
 
 A thread has `id`, `title`, `anchor_event_id` (reply threads only),
-`created_at`, `last_at` and `count` (messages and replies). Titles are 1
+`created_at`, `last_at` and `count` (messages and replies). In the list,
+`archived` says whether you [archived](spaces.md#archive) it (in the
+source, not released). Titles are 1
 to 80 printable characters; a Chat has at most 500 threads.
 `GET /v1/chat/events`, `POST /v1/chat/messages` and `POST /v1/chat/compact`
 take `?thread={tid}` for a thread; without it they use the main Chat.
@@ -293,3 +391,15 @@ callers who aren't the person or a current Space or DM peer.
 | `PUT /v1/dms/{id}/read` with `{last_read}` | `204`. Advances the caller's read point to a visible event ID; older positions don't move it back. |
 | `DELETE /v1/dms/{id}` | `204`; hides existing history for the caller, purging the conversation when both have hidden all events. |
 | `PUT` or `DELETE /v1/dms/{id}/events/{eid}/reactions` with `{emoji}` | Adds or removes the caller's reaction on a visible event and returns `{changed}`. |
+
+### Unread, mutes and notifications
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/notifications[?after=cursor]` | `{cursor, spaces, chat, dms, items, prefs}` in one read. `spaces`: every Space you're a member of with `unread`, `mentions` and `muted` (counts exclude muted rooms; `0` while the Space is muted) and `rooms` holding only rooms and threads with something unread or muted. `chat`: the main Chat's `unread` and `muted`, `total` with unmuted threads, and `threads`. `dms`: DMs with something unread or muted. Counts stop at 99. `items` is empty without `after`; with the `cursor` of an earlier read it holds up to 20 new messages worth a notification, oldest first: `{event_id, place, author, context, preview, mention}`, never your own, muted or already read, filtered by your preferences. |
+| `PUT /v1/spaces/{sid}/rooms/{rid}/read` with `{last_read}` | `204`. `last_read` must be an event of that room or thread; older positions don't move it back. Non-members get `404`. |
+| `PUT /v1/chat/read` with `{last_read, thread_id?}` | `204`, the same for your main Chat or one of your Chat threads. |
+| `PUT /v1/notifications/mute` with `{target, muted}` | `204`. `target` is `{kind: "space", space_id}`, `{kind: "room", space_id, room_id}`, `{kind: "dm", dm_id}` or `{kind: "chat", thread_id}` (`null`: the main Chat). Only what you can read; anything else is `404`. |
+| `GET` or `PUT /v1/notifications/prefs` | `{sound, system, mode, spaces, dms, chat}`; `mode` is `all` or `mentions`. Missing fields take their defaults (everything on, `all`). |
+
+DM read positions stay on `PUT /v1/dms/{id}/read`.

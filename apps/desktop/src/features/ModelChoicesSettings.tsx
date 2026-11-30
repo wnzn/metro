@@ -265,23 +265,23 @@ function SectionMore(props: { testID: string; children?: JSX.Element }) {
 function ClassifierGroup(props: { draft: RoutingDraft }) {
   return (
     <SettingsGroup
-      title="System One"
+      title="Decisions"
       description="Used by routing, Space classification and search. A chat model never stands in for it."
       testID="routing-classifier-group"
     >
       <SectionMore testID="classifier-learn-more">
         <FactList facts={[{ label: "Answers", value: "Typed questions: Noul, choice and score." }, { label: "Used by", value: "Use-case routing, Space classification when enabled, and search, which reranks with it." }]} />
       </SectionMore>
-      <SettingRow label="System One connection" stacked>
+      <SettingRow label="Decisions connection" stacked>
         <RoutingModelPicker
           testID="routing-classifier"
-          label="System One classifier"
+          label="Decisions classifier"
           capability="system_one"
           value={props.draft.classifierId}
           onChange={(id) => editRouting({ classifierId: id })}
           none="None"
         />
-        <NoneOf capability="system_one" what="System One" testID="routing-no-classifier" />
+        <NoneOf capability="system_one" what="Decisions" testID="routing-no-classifier" />
       </SettingRow>
     </SettingsGroup>
   );
@@ -292,7 +292,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
   return (
     <SettingsGroup
       title="Use-case routing"
-      description="System One picks a use case; that use case's model answers."
+      description="Decisions picks a use case; that use case's model answers."
       testID="routing-group"
     >
       <SectionMore testID="routing-learn-more">
@@ -301,11 +301,11 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
             { label: "Applies to", value: "Agent runs you start when use-case routing is on and no model choice overrides it." },
             { label: "Override", value: "A model you pick for one turn overrides it. Models chosen for a Space or agent also take priority there." },
             { label: "When off", value: "Your default chat connection answers." },
-            { label: "Use cases", value: "System One reads each name and description to tell them apart." },
+            { label: "Use cases", value: "Decisions reads each name and description to tell them apart." },
           ]}
         />
       </SectionMore>
-      <SettingRow label="Route by use case" description="Send eligible agent requests to System One to pick an answering model. Off by default.">
+      <SettingRow label="Route by use case" description="Send eligible agent requests to Decisions to pick an answering model. Off by default.">
         <Toggle testID="routing-enabled" label="Route by use case" checked={d().enabled} disabled={routingSaving()} onChange={(on) => editRouting({ enabled: on })} />
       </SettingRow>
       <SettingRow label="Space-only connections" description="A model shared only with a Space can answer there, not in personal Chat." />
@@ -320,7 +320,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
           placeholder="65"
         />
       </SettingRow>
-      <SettingRow label="Fallback answer model" description="Answers when there's no match or the confidence is below the minimum. If System One fails, no model answers." stacked>
+      <SettingRow label="Fallback answer model" description="Answers when there's no match or the confidence is below the minimum. If Decisions fails, no model answers." stacked>
         <RoutingModelPicker
           testID="routing-default-chat"
           label="Fallback answer model"
@@ -483,7 +483,7 @@ function DataFlow(props: { draft: RoutingDraft }) {
   };
   return (
     <SettingsGroup title="Where your text goes" description="Draft changes take effect only after you save." testID="routing-dataflow">
-      <SettingRow label="Send in personal Chat" description="Send starts your Chat agent directly; System One never decides whether to start it." testID="dataflow-chat-send" />
+      <SettingRow label="Send in personal Chat" description="Send starts your Chat agent directly; Decisions never decides whether to start it." testID="dataflow-chat-send" />
       <SettingRow label="Save note in personal Chat" description="Save note keeps the message in your Chat without starting an agent or routing a request." testID="dataflow-chat-note" />
       <FlowRow
         label="Use-case routing"
@@ -499,7 +499,7 @@ function DataFlow(props: { draft: RoutingDraft }) {
       />
       <SettingRow
         label="Space classification"
-        description="Where enabled, System One gets your unaddressed message, the Space name and description, the room name, members' names, and up to eight recent messages or agent replies from the room or thread, including the message that started a reply thread unless deleted. It also gets who wrote those messages and whom they addressed. It receives your requests to the generic agent without this message history. This never applies to personal Chat."
+        description="Where enabled, Decisions gets your unaddressed message, the Space name and description, the room name, members' names, and up to eight recent messages or agent replies from the room or thread, including the message that started a reply thread unless deleted. It also gets who wrote those messages and whom they addressed. It receives your requests to the generic agent without this message history. This never applies to personal Chat."
         testID="dataflow-addressing"
       />
       <FlowRow

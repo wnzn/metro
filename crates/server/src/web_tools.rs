@@ -408,7 +408,7 @@ pub struct ToolNote {
 }
 
 impl ToolNote {
-    fn named(name: &str) -> Self {
+    pub(crate) fn named(name: &str) -> Self {
         Self {
             name: name.to_owned(),
             provider: None,
@@ -419,7 +419,7 @@ impl ToolNote {
         }
     }
 
-    fn failed(name: &str, failure: &str) -> Self {
+    pub(crate) fn failed(name: &str, failure: &str) -> Self {
         Self {
             failure: Some(failure.to_owned()),
             ..Self::named(name)
@@ -461,7 +461,7 @@ pub struct WebAnswer {
 
 /// Drop control characters (keeping newlines and tabs) and cut to `max`
 /// bytes on a character boundary. Returns whether it cut.
-fn clean(s: &str, max: usize) -> (String, bool) {
+pub(crate) fn clean(s: &str, max: usize) -> (String, bool) {
     let mut out: String = s
         .chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -477,7 +477,7 @@ fn clean(s: &str, max: usize) -> (String, bool) {
     (out, cut)
 }
 
-fn clean_chars(s: &str, max_chars: usize) -> String {
+pub(crate) fn clean_chars(s: &str, max_chars: usize) -> String {
     let one_line: String = s
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -843,7 +843,7 @@ pub fn summary(operation: Operation, answer: &WebAnswer) -> String {
 }
 
 /// Make `web-data` inside untrusted text unable to close or open a block.
-fn defang(text: &str) -> String {
+pub(crate) fn defang(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     if !lower.contains("web-data") {
         return text.to_owned();
@@ -864,7 +864,7 @@ fn defang(text: &str) -> String {
 }
 
 /// A random block id for one call.
-fn block_id() -> String {
+pub(crate) fn block_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
 }
 
@@ -996,7 +996,7 @@ fn device_error_text(tool: &str, whose: &str, e: &DeviceError) -> (String, &'sta
             format!("{what} couldn't run: {whose} computer sent an answer Metro can't use."),
             "bad_response",
         ),
-        DeviceError::InvalidRequest(_) | DeviceError::Internal => (
+        DeviceError::InvalidRequest(_) | DeviceError::StaleInput | DeviceError::Internal => (
             format!("{what} couldn't run because of an internal error."),
             "failed",
         ),
@@ -1029,6 +1029,69 @@ pub fn exhausted_text(tool: &str, whose: &str, attempts: &[Attempt]) -> String {
 
 // ---------------------------------------------------------------------------
 // The tools.
+
+/// Append one tool event of a run to its room or the initiator's Chat:
+/// `activity.tool` carries `note` (with the starter's id on errors), the
+/// text is bounded. Shared with [`crate::browser`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn append_tool_event(
+    state: &AppState,
+    scope: &WebScope,
+    initiator: &Author,
+    turn: &Activity,
+    kind: &'static str,
+    author: Author,
+    text: &str,
+    mut note: ToolNote,
+) {
+    let max = state.config.limits.max_event_text;
+    let text = truncate(text, max);
+    if kind == kind::ERROR {
+        note.starter_id = initiator.id.clone();
+    }
+    let activity = turn.with_tool(note);
+    append_scoped(state, scope, initiator, kind, author, &text, &activity).await;
+}
+
+/// Append `text` (already bounded) tagged with `activity` in `scope`.
+pub(crate) async fn append_scoped(
+    state: &AppState,
+    scope: &WebScope,
+    initiator: &Author,
+    kind: &'static str,
+    author: Author,
+    text: &str,
+    activity: &Activity,
+) {
+    match scope {
+        WebScope::Room { space_id, room_id } => {
+            state
+                .append_with(space_id, room_id, kind, &author, text, Some(activity))
+                .await;
+        }
+        WebScope::PersonalChat { thread } => {
+            let user = initiator.id.clone().unwrap_or_default();
+            let (thread, text, activity) = (thread.clone(), text.to_owned(), activity.clone());
+            let r = state
+                .db
+                .call(move |db| {
+                    db.append_personal_with(
+                        &user,
+                        thread.as_deref(),
+                        kind,
+                        &author,
+                        &text,
+                        &Addressed::room(),
+                        Some(&activity),
+                    )
+                })
+                .await;
+            if let Err(e) = r {
+                crate::db::log_append_error(&e, "appending tool event");
+            }
+        }
+    }
+}
 
 /// Where a run's web tool events go.
 #[derive(Clone, Debug)]
@@ -1132,41 +1195,18 @@ impl WebContext {
         }
     }
 
-    async fn append(&self, kind: &'static str, author: Author, text: &str, mut note: ToolNote) {
-        let max = self.state.config.limits.max_event_text;
-        let text = truncate(text, max);
-        if kind == kind::ERROR {
-            note.starter_id = self.initiator.id.clone();
-        }
-        let activity = self.turn.with_tool(note);
-        match &self.scope {
-            WebScope::Room { space_id, room_id } => {
-                self.state
-                    .append_with(space_id, room_id, kind, &author, &text, Some(&activity))
-                    .await;
-            }
-            WebScope::PersonalChat { thread } => {
-                let (user, thread) = (self.user().to_owned(), thread.clone());
-                let r = self
-                    .state
-                    .db
-                    .call(move |db| {
-                        db.append_personal_with(
-                            &user,
-                            thread.as_deref(),
-                            kind,
-                            &author,
-                            &text,
-                            &Addressed::room(),
-                            Some(&activity),
-                        )
-                    })
-                    .await;
-                if let Err(e) = r {
-                    crate::db::log_append_error(&e, "appending web tool event");
-                }
-            }
-        }
+    async fn append(&self, kind: &'static str, author: Author, text: &str, note: ToolNote) {
+        append_tool_event(
+            &self.state,
+            &self.scope,
+            &self.initiator,
+            &self.turn,
+            kind,
+            author,
+            text,
+            note,
+        )
+        .await;
     }
 
     /// Record a refused call: `{tool} refused: {why}` (fixed wording, no

@@ -53,8 +53,11 @@ synchronization ucrtbase uiautomationcore user32 userenv version windowscodecs w
 winmm ws2_32 wtsapi32 xaudio2_8
 """.split())
 WINDOWS_REDIST = {"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"}
+# cpal's WASAPI backend imports ActivateAudioInterfaceAsync (Windows 8+).
+WINDOWS_LAUNCHER = {"mmdevapi.dll"}
 LINUX_BASE = {"ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1", "libm.so.6",
               "libdl.so.2", "libpthread.so.0", "librt.so.1", "libutil.so.1"}
+LINUX_LAUNCHER = {"libasound.so.2"}  # cpal microphone capture; installed by the distro
 LINUX_UI = {
     "libharfbuzz.so.0", "libfontconfig.so.1", "libpangoft2-1.0.so.0",
     "libpangocairo-1.0.so.0", "libpango-1.0.so.0", "libgobject-2.0.so.0",
@@ -79,6 +82,7 @@ ICON_MODULES = (
 )
 LUCIDE_NOTICE = Path("src/ui/icons/LICENSE-lucide.txt")
 VSCODE_ICONS_NOTICE = Path("src/ui/icons/LICENSE-vscode-icons.txt")
+NOTIFY_SOUND = Path("assets/sounds/notify.wav")
 BRIDGE_ENV = {"METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN"}
 
 
@@ -188,7 +192,7 @@ def pe_icon(resources, resource_rva, path, images):
         require(actual == expected, invalid(f"PE RT_ICON {id} does not match the Metro ICO"))
 
 
-def pe(path, gui=False, icon=None):
+def pe(path, gui=False, icon=None, *, launcher=False):
     """Inspect PE32+ header, imports and optional icon without host binutils."""
     data = regular(path).read_bytes()
 
@@ -240,6 +244,8 @@ def pe(path, gui=False, icon=None):
         else:
             raise ValueError(f"{path}: unterminated PE import table")
     unknown = imports - WINDOWS_REDIST - {f"{name}.dll" for name in WINDOWS_SYSTEM}
+    if launcher:
+        unknown -= WINDOWS_LAUNCHER
     unknown = {name for name in unknown if not name.startswith(("api-ms-win-", "ext-ms-win-"))}
     require(not unknown, f"{path}: unhandled DLL dependencies: {', '.join(sorted(unknown))}")
     require("kernel32.dll" in imports, f"{path}: no standard Windows import table found")
@@ -253,7 +259,7 @@ def pe(path, gui=False, icon=None):
     return sorted(imports)
 
 
-def elf(path, max_glibc, ui=False):
+def elf(path, max_glibc, ui=False, *, launcher=False):
     with regular(path).open("rb") as stream:
         header = stream.read(64)
     require(header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\0"
@@ -269,13 +275,13 @@ def elf(path, max_glibc, ui=False):
     require(bool(glibc) and glibc <= max_glibc,
             f"{path}: needs glibc {glibc}, expected at most {max_glibc}")
     needed = set(re.findall(r"Shared library: \[([^\]]+)\]", output))
-    unknown = needed - LINUX_BASE - (LINUX_UI if ui else set())
+    unknown = needed - LINUX_BASE - (LINUX_UI if ui else set()) - (LINUX_LAUNCHER if launcher else set())
     require(not unknown, f"{path}: unhandled shared libraries: {', '.join(sorted(unknown))}")
     return {"glibc": ".".join(map(str, glibc)), "needed": sorted(needed)}
 
 
 def nsh_assets(actual, source):
-    """Allow only the imported production icons and the pinned Inter font."""
+    """Allow the production icons, pinned Inter font and Metro's notification sound."""
     names = set()
     for module in ICON_MODULES:
         text = regular(source / "src/ui" / module).read_text(encoding="utf-8")
@@ -283,7 +289,7 @@ def nsh_assets(actual, source):
         require(bool(imports) and len(imports) == len(set(imports)),
                 f"production src/ui/{module} must import distinct SVG icons from src/ui/icons")
         names.update(imports)
-    expected = {Path("src/ui/icons") / name for name in names} | {INTER_FONT}
+    expected = {Path("src/ui/icons") / name for name in names} | {INTER_FONT, NOTIFY_SOUND}
     parents = {parent for p in expected for parent in p.parents}
     found = {}
 
@@ -298,7 +304,9 @@ def nsh_assets(actual, source):
                 bundled_bytes = regular(path).read_bytes()
                 # CI builds the NSH bundle on Linux; a Windows checkout can
                 # have CRLF in the same tracked SVG text.
-                if relative == INTER_FONT:
+                if relative == NOTIFY_SOUND:
+                    matches = bundled_bytes == source_bytes
+                elif relative == INTER_FONT:
                     require(hashlib.sha256(source_bytes).hexdigest() == INTER_FONT_SHA
                             and hashlib.sha256(bundled_bytes).hexdigest() == INTER_FONT_SHA,
                             f"unexpected Inter font digest: {relative}")
@@ -315,6 +323,24 @@ def nsh_assets(actual, source):
     require(found.keys() == expected,
             f"missing renderer assets: {', '.join(map(str, sorted(expected - found.keys())))}")
     return found
+
+
+def verify_macos_cargo_notices(path):
+    """An overview alone is not a license notice. Check the staged text per crate."""
+    names = {"block2", "objc2", "objc2-encode", "objc2-audio-toolbox", "objc2-core-audio",
+             "objc2-core-audio-types", "objc2-core-foundation", "objc2-foundation"}
+    contents = regular(path).read_text(encoding="utf-8")
+    notices = runpy.run_path(str(Path(__file__).with_name("cargo-notices.py")))
+    texts = [notices["vendored_text"](f"third-party-licenses/{filename}", digest)
+             for filename, digest, _ in notices["OBJC2_NOTICES"]]
+    for section in contents.split("=" * 72 + "\n"):
+        match = re.match(r"^(\S+) \S+ — ([^\n]+)\n", section)
+        if not match or (match[1] not in names and not match[1].startswith("objc2-")):
+            continue
+        require("MIT" in match[2].split(" OR ") and all(text in section for text in texts),
+                f"{path}: missing upstream MIT grant or attribution for {match[1]}")
+        names.discard(match[1])
+    require(not names, f"{path}: missing Cargo notice sections: {', '.join(sorted(names))}")
 
 
 def nsh_resources(ui_dir, source, version, app_id=APP_ID):
@@ -462,11 +488,11 @@ def linux_icon_assets():
 
 
 def verify_desktop_icons(root, windows):
-    """Check extracted archives against the same source icons as the build."""
+    """Check extracted icons; on Windows also return the launcher's verified imports."""
     if windows:
         ico = app_icon("metro.ico")
         require(sha256(root / WINDOWS_ICON) == sha256(ico), "packaged NSH ICO differs from Metro's source")
-        pe(root / "Metro.exe", gui=True, icon=ico)
+        return pe(root / "Metro.exe", gui=True, icon=ico, launcher=True)
     else:
         for dest, path in linux_icon_assets().items():
             require(sha256(root / dest) == sha256(path), f"packaged icon differs from source: {dest}")
@@ -492,7 +518,8 @@ def desktop(args, stage):
             "launcher, server, terminal client and NSH renderer must be separate executables")
     if windows:
         ico = app_icon("metro.ico")
-        deps = {executable: pe(args.launcher, gui=True, icon=ico), f"ui/{executable}": pe(renderer, gui=True)}
+        deps = {executable: pe(args.launcher, gui=True, icon=ico, launcher=True),
+                f"ui/{executable}": pe(renderer, gui=True)}
         # The stock Windows runner loads this external icon for its windows.
         # Do not let NSH's native Windows packager rewrite the pinned EXE.
         copy(ico, stage / WINDOWS_ICON)
@@ -503,7 +530,7 @@ def desktop(args, stage):
             "https://aka.ms/vs/17/release/vc_redist.x64.exe\n"
         )
     else:
-        deps = {executable: elf(args.launcher, (2, 39)),
+        deps = {executable: elf(args.launcher, (2, 39), launcher=True),
                 f"ui/{executable}": elf(renderer, (2, 39), ui=True)}
         for dest, source in linux_icon_assets().items():
             copy(source, stage / dest)
@@ -518,8 +545,8 @@ def desktop(args, stage):
         )
         prerequisites = (
             "Linux x64 with glibc 2.39 or newer (e.g. Ubuntu 24.04 or Debian 13).\n"
-            "Requires GTK 4, WebKitGTK 6.0 and GStreamer runtime libraries. Debian/Ubuntu:\n"
-            "  sudo apt install libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base\n"
+            "Requires GTK 4, WebKitGTK 6.0, GStreamer and ALSA runtime libraries. Debian/Ubuntu:\n"
+            "  sudo apt install libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base libasound2t64\n"
         )
     copy(args.launcher, stage / executable, True)
     copy(renderer, stage / "ui" / executable, True)
@@ -585,6 +612,9 @@ def stock_renderer(inner_exe, stock, contents, target):
                          f"(package with NSH_RUNTIME set to the pinned runtime): {exc}") from None
 
 
+MICROPHONE_USAGE = "Metro uses the microphone only while you dictate a message."
+
+
 def macos(args, stage):
     """Outer Metro.app (launcher + server) around the stock, signed NSH MetroUI.app."""
     import plistlib
@@ -608,12 +638,17 @@ def macos(args, stage):
     icon = info.get("CFBundleIconFile")
     if icon and not icon.endswith(".icns"):
         icon += ".icns"
+    resource_dir = directory(contents / "Resources")
+    # NSH also puts the imported WAV in Resources for named system notification sounds.
+    sound = resource_dir / NOTIFY_SOUND.name
     require({p.name for p in contents.iterdir()} <= {"Info.plist", "MacOS", "Resources", "_CodeSignature", "PkgInfo"}
             and {p.name for p in directory(contents / "MacOS").iterdir()} == {"Metro"}
-            and {p.name for p in directory(contents / "Resources").iterdir()} <= {"nsh", *([icon] if icon else [])},
+            and {p.name for p in resource_dir.iterdir()} <= {"nsh", sound.name, *([icon] if icon else [])},
             "unexpected files in the NSH app bundle")
     require(not any(p.is_symlink() for p in ui.rglob("*")), "the NSH app bundle must not contain links")
-    resources = nsh_resources(contents / "Resources", RENDERER_SOURCE, version, MACOS_UI_ID)
+    require(sha256(sound) == sha256(RENDERER_SOURCE / NOTIFY_SOUND) and not sound.stat().st_mode & 0o111,
+            f"{sound}: native notification sound must be an exact non-executable copy of its source")
+    resources = nsh_resources(resource_dir, RENDERER_SOURCE, version, MACOS_UI_ID)
     inner_exe = contents / "MacOS/Metro"
     codesign("--verify", "--strict", str(ui))
     # Digests of the signed inner app as NSH produced it (after its ad hoc
@@ -652,6 +687,8 @@ def macos(args, stage):
         "CFBundleVersion": str(read_json(RENDERER_SOURCE / "nsh.json").get("build", 1)),
         "CFBundleSupportedPlatforms": ["MacOSX"], "LSMinimumSystemVersion": MACOS_MIN,
         "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
+        # The launcher (this bundle's executable) records dictation; macOS asks with this sentence.
+        "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
     }
     icon_helper = runpy.run_path(str(Path(__file__).with_name("macos_icon.py")))
     outer_info["CFBundleIconFile"] = icon_helper["write_outer_icon"](out_contents, app_icon("metro-256.png"))
@@ -800,6 +837,8 @@ def main():
             else:
                 manifest = desktop(args, stage)
             copy(args.notices, stage / "licenses/THIRD-PARTY-NOTICES.txt")
+            if args.kind == "desktop" and target.startswith("macos-"):
+                verify_macos_cargo_notices(stage / "licenses/THIRD-PARTY-NOTICES.txt")
             if args.metro_license:
                 copy(args.metro_license, stage / "licenses/METRO-LICENSE.txt")
             manifest.update(version=args.version, target=target, kind=args.kind, files={

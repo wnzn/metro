@@ -34,7 +34,15 @@ const TOOL_NAMES: Record<string, string> = {
   "workspace.check": "Run check",
   "workspace.mcp_list": "List MCP tools",
   "workspace.mcp": "Call MCP tool",
+  browser_open: "Open browser page",
+  browser_snapshot: "Inspect browser page",
+  browser_click: "Click page element",
+  browser_type: "Type into page",
+  browser_console: "Read browser console",
+  browser_back: "Go back in browser",
+  browser_forward: "Go forward in browser",
 };
+const BROWSER_TOOL = /^(browser_(?:open|snapshot|click|type|console|back|forward))(?=[: ]|$)/;
 
 /** "workspace.list" or the model's "workspace_list" → "List workspace"; unknown names are spelled out. */
 export function toolName(raw: string): string {
@@ -64,6 +72,40 @@ export function stepPhase(a: Activity): "called" | "complete" | "failed" | "thin
   return a.tone === "warning" ? "stopped" : "progress";
 }
 
+/**
+ * A browser approval (`browser_approval`) or how it ended
+ * (`browser_approval_resolved`): JSON the server wrote; anything else in it
+ * is ignored.
+ */
+function browserApproval(k: string, text: string): Activity | null {
+  let v: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    v = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const str = (x: unknown, max = 200) => typeof x === "string" ? x.slice(0, max) : "";
+  if (k === "browser_approval") {
+    const who = str((v.requested_by as Record<string, unknown> | null)?.name, 80) || "the person who asked";
+    const agent = str(v.agent, 64) || "The agent";
+    const details = v.kind === "origin" && str(v.origin, 2048)
+      ? `${agent} asked ${who} to test ${str(v.origin, 2048)} in this run.`
+      : v.kind === "private" && str(v.url, 2048)
+      ? `${agent} asked ${who} to open ${str(v.url, 2048)}, a private address.`
+      : `${agent} asked ${who} to let it use their browser in this run.`;
+    return { kind: "progress", summary: "Browser · approval asked", tone: "warning", details, mono: false };
+  }
+  const by = str((v.by as Record<string, unknown> | null)?.name, 80);
+  switch (v.decision) {
+    case "approve": return { kind: "progress", summary: "Browser · allowed", tone: "runner", details: by ? `Allowed by ${by}.` : "", mono: false };
+    case "deny": return { kind: "progress", summary: "Browser · not allowed", tone: "warning", details: by ? `Not allowed by ${by}.` : "", mono: false };
+    case "expired": return { kind: "progress", summary: "Browser · approval expired", tone: "warning", details: "", mono: false };
+    default: return { kind: "progress", summary: "Browser · approval cancelled", tone: "warning", details: "", mono: false };
+  }
+}
+
 /** The event's activity, or null when it should stay visible as it is. */
 export function activityOf(event: { kind: string; text: string; actorId?: string; activity?: { tool?: WebToolNote; meta?: MetaNote } }): Activity | null {
   const k = norm(event.kind);
@@ -86,6 +128,14 @@ export function activityOf(event: { kind: string; text: string; actorId?: string
       kind: k === "tool_call" ? "tool_call" : "tool_result", summary: label,
       tone: k === "error" ? "danger" : "runner", details, mono: false, meta,
     };
+  }
+  if ((k === "browser_approval" || k === "browser_approval_resolved") && !event.actorId) return browserApproval(k, text);
+  const browser = !event.actorId && BROWSER_TOOL.exec(text);
+  if (browser && (k === "tool_call" || k === "tool_result")) {
+    const name = toolName(browser[1]!);
+    const failed = k === "tool_result" && text.includes("\nStopped ");
+    return { kind: k, summary: `Tool · ${name} · ${k === "tool_call" ? "called" : failed ? "failed" : "complete"}`,
+      tone: failed ? "danger" : "runner", details: k === "tool_call" ? text : text.slice(browser[1]!.length + 1).trim(), mono: false };
   }
   // Errors and failures are never hidden, whatever else their kind says.
   if (/(error|fail|denied|reject)/.test(k)) return null;

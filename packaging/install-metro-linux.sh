@@ -30,7 +30,7 @@ Options for install/update:
   --no-local-runner     do not enable Metro's local runner support
   --local-runner        enable it (the default for a new install; updates
                         keep your previous choice)
-  --install-deps        if GTK 4 / WebKitGTK 6.0 / GStreamer are missing, run
+  --install-deps        if GTK 4 / WebKitGTK 6.0 / GStreamer / ALSA are missing, run
                         your package manager (with sudo) for a fixed package
                         list, then check again
   --no-menu             do not add Metro to the applications menu
@@ -171,9 +171,9 @@ distro_family() {
 
 deps_command() { # the fixed, bounded package list per family
     case "$(distro_family)" in
-        arch) echo "pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base" ;;
-        debian) echo "apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base" ;;
-        fedora) echo "dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base" ;;
+        arch) echo "pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base alsa-lib" ;;
+        debian) echo "apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base libasound2t64" ;;
+        fedora) echo "dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base alsa-lib" ;;
         *) echo "" ;;
     esac
 }
@@ -198,7 +198,7 @@ check_runtime() { # $1 = extracted app dir
     printf '%s: missing runtime libraries:\n' "$PROG" >&2
     printf '%s\n' "$missing" | sed 's/^/  /' >&2
     if [ -z "$cmd" ]; then
-        die "install GTK 4, WebKitGTK 6.0 and the GStreamer base plugins with your distribution's package manager, then run this again"
+        die "install GTK 4, WebKitGTK 6.0, the GStreamer base plugins and ALSA (libasound.so.2) with your distribution's package manager, then run this again"
     fi
     if [ "$install_deps" != 1 ]; then
         printf '%s: install them with:\n  sudo %s\n' "$PROG" "$cmd" >&2

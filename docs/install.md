@@ -66,6 +66,10 @@ sh install-metro-linux.sh check-deps [--install-deps]
   | Debian, Ubuntu, Mint, Pop!_OS | `sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base` |
   | Fedora | `sudo dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base` |
 
+  Metro 0.7.1 source (not released) also links to ALSA (`libasound.so.2`)
+  for microphone capture. Its installer adds `libasound2t64` on supported
+  Debian- and Ubuntu-based systems, or `alsa-lib` on Arch and Fedora.
+
 - **`--install-deps` is opt-in.** Only with it does the installer run that
   fixed command through `sudo`. Your password prompt and the package
   manager's own confirmation are the authorization. Afterwards it checks the
@@ -258,7 +262,7 @@ Available since 0.6.3.
   choose **Use default**; Metro never falls back to the default folder.
 - **Shell mode.** **Settings → Runners → Shell commands** sets this
   runner's mode: **Off**, **Ask every time** (the default), **Ask when
-  System One flags it** or **Always allow**, and who approves: **Runner
+  Decisions flags it** or **Always allow**, and who approves: **Runner
   owner** (you, the default) or **Any Space member**. Each Space can
   override both or **Inherit** the default. **Always
   allow** applies only while the runner is attached to exactly one Space;
@@ -270,7 +274,7 @@ Available since 0.6.3.
   change anything you can, including other Spaces' folders, your files and
   the network. There's no sandbox for the built-in runner. Keep **Ask every
   time** and **Runner owner** unless you trust every member of the Space
-  with that access. **Ask when System One flags it** relies on a model's
+  with that access. **Ask when Decisions flags it** relies on a model's
   judgement, which can be wrong.
 - **Stopping.** A command is stopped with everything it started when it
   times out, when the run is stopped, when the runner stops (sign-out or

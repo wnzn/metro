@@ -15,6 +15,10 @@ import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
 import agentIcon from "./icons/agent.svg";
 import appearanceIcon from "./icons/appearance.svg";
+import archiveIcon from "./icons/archive.svg";
+import archiveRestoreIcon from "./icons/archive-restore.svg";
+import bellIcon from "./icons/bell.svg";
+import bellOffIcon from "./icons/bell-off.svg";
 import chatIcon from "./icons/chat.svg";
 import fileIcon from "./icons/file.svg";
 import libraryIcon from "./icons/library.svg";
@@ -34,6 +38,7 @@ import pencilIcon from "./icons/pencil.svg";
 import deviceIcon from "./icons/device.svg";
 import hashIcon from "./icons/hash.svg";
 import logoutIcon from "./icons/logout.svg";
+import micIcon from "./icons/mic.svg";
 import personIcon from "./icons/person.svg";
 import plusIcon from "./icons/plus.svg";
 import providersIcon from "./icons/providers.svg";
@@ -43,6 +48,8 @@ import searchIcon from "./icons/search.svg";
 import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
 import threadIcon from "./icons/thread.svg";
+import trashIcon from "./icons/trash.svg";
+import volumeIcon from "./icons/volume.svg";
 import brandOpenai from "./icons/brand-openai.svg";
 import brandAnthropic from "./icons/brand-anthropic.svg";
 import brandGemini from "./icons/brand-gemini.svg";
@@ -99,6 +106,10 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const ICONS = {
   agent: agentIcon,
   appearance: appearanceIcon,
+  archive: archiveIcon,
+  "archive-restore": archiveRestoreIcon,
+  bell: bellIcon,
+  "bell-off": bellOffIcon,
   chat: chatIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
@@ -114,6 +125,7 @@ const ICONS = {
   library: libraryIcon,
   logout: logoutIcon,
   metro: metroIcon,
+  mic: micIcon,
   more: moreIcon,
   "panel-left": panelLeftIcon,
   "panel-right": panelRightIcon,
@@ -127,6 +139,8 @@ const ICONS = {
   server: serverIcon,
   settings: settingsIcon,
   thread: threadIcon,
+  trash: trashIcon,
+  volume: volumeIcon,
 } as const;
 
 export type IconName = keyof typeof ICONS;

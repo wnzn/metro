@@ -46,6 +46,15 @@ pub const CUSTOM_EMBEDDINGS: &str = "custom-embeddings";
 /// service) on an operator-approved endpoint: `POST {base}/embeddings` for
 /// text and Metro's `POST {base}/media/embeddings` for documents and media.
 pub const EMBEDDINGGEMMA: &str = "embeddinggemma-2";
+/// OpenAI's own speech to text (`POST /v1/audio/transcriptions`).
+pub const OPENAI_TRANSCRIPTION: &str = "openai-transcription";
+/// OpenAI-compatible speech to text on an operator-approved endpoint, such
+/// as a self-hosted Whisper server.
+pub const CUSTOM_TRANSCRIPTION: &str = "custom-transcription";
+/// OpenAI's own text to speech (`POST /v1/audio/speech`).
+pub const OPENAI_SPEECH: &str = "openai-speech";
+/// OpenAI-compatible text to speech on an operator-approved endpoint.
+pub const CUSTOM_SPEECH: &str = "custom-speech";
 
 /// The model the media adapters suggest. Any other model the chosen
 /// endpoint lists can be picked instead.
@@ -110,13 +119,19 @@ pub enum Capability {
     SystemOne,
     /// Vectors for semantic search.
     Embeddings,
+    /// Speech to text: what someone dictates into a composer.
+    Transcription,
+    /// Text to speech: messages read aloud.
+    Speech,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 3] = [
+    pub const ALL: [Capability; 5] = [
         Capability::Chat,
         Capability::SystemOne,
         Capability::Embeddings,
+        Capability::Transcription,
+        Capability::Speech,
     ];
 
     /// The stored and wire name.
@@ -125,6 +140,8 @@ impl Capability {
             Capability::Chat => "chat",
             Capability::SystemOne => "system_one",
             Capability::Embeddings => "embeddings",
+            Capability::Transcription => "transcription",
+            Capability::Speech => "speech",
         }
     }
 
@@ -145,6 +162,9 @@ pub enum Adapter {
     SystemOne,
     /// OpenAI-compatible embeddings (`POST {base}/embeddings`).
     Embeddings,
+    /// OpenAI-compatible audio: `POST {base}/audio/transcriptions` or
+    /// `POST {base}/audio/speech`, by the entry's capability.
+    Audio,
     /// Relayed to the owner's device.
     Device,
 }
@@ -159,7 +179,7 @@ pub struct Entry {
     /// The one capability this adapter serves.
     pub capability: Capability,
     /// The wire protocol family: `openai`, `anthropic`, `gemini`,
-    /// `systemone`, `openai-embeddings` or `device`.
+    /// `systemone`, `openai-embeddings`, `openai-audio` or `device`.
     pub format: &'static str,
     /// The endpoint the adapter speaks.
     pub api: &'static str,
@@ -392,8 +412,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(typed(
         SYSTEMONE,
-        "TypeSafe System One",
-        "TypeSafe's System One API (POST /v1/systemone) with your own TypeSafe API key, called by \
+        "TypeSafe Decisions",
+        "TypeSafe's Decisions API (POST /v1/systemone) with your own TypeSafe API key, called by \
          the Metro server. Answers typed Noul, Choice and Score questions; it does not chat.",
         Adapter::SystemOne,
         Capability::SystemOne,
@@ -402,8 +422,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(typed(
         CUSTOM_SYSTEMONE,
-        "System One on an approved endpoint",
-        "The System One wire (POST /systemone, GET /models) on an endpoint your operator \
+        "Decisions on an approved endpoint",
+        "The Decisions wire (POST /systemone, GET /models) on an endpoint your operator \
          approved, such as a self-hosted deployment. An API key is optional.",
         Adapter::SystemOne,
         Capability::SystemOne,
@@ -432,8 +452,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     ));
     entries.push(device_for(
         DEVICE_SYSTEMONE,
-        "System One (on your device)",
-        "A System One endpoint reached from your own machine by metro-connector, with any key \
+        "Decisions (on your device)",
+        "A Decisions endpoint reached from your own machine by metro-connector, with any key \
          kept on that device. Metro relays typed decisions and never receives the key.",
         Capability::SystemOne,
     ));
@@ -481,6 +501,55 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             Capability::Embeddings,
         )
     });
+    entries.push(Entry {
+        default_model: Some("whisper-1"),
+        ..typed(
+            OPENAI_TRANSCRIPTION,
+            "OpenAI speech to text",
+            "OpenAI's transcriptions API (POST /v1/audio/transcriptions) with your own OpenAI API \
+             key, called by the Metro server. Turns what you dictate into text; OpenAI hears the \
+             recording.",
+            Adapter::Audio,
+            Capability::Transcription,
+            true,
+            Some(OPENAI_BASE_URL),
+        )
+    });
+    entries.push(typed(
+        CUSTOM_TRANSCRIPTION,
+        "Speech to text on an approved endpoint",
+        "An OpenAI-compatible POST /audio/transcriptions endpoint your operator approved, such as \
+         a self-hosted Whisper server. Whoever runs it hears the recordings. An API key is \
+         optional.",
+        Adapter::Audio,
+        Capability::Transcription,
+        false,
+        None,
+    ));
+    entries.push(Entry {
+        default_model: Some("gpt-4o-mini-tts"),
+        ..typed(
+            OPENAI_SPEECH,
+            "OpenAI text to speech",
+            "OpenAI's speech API (POST /v1/audio/speech) with your own OpenAI API key, called by \
+             the Metro server. Reads messages aloud; OpenAI receives their text.",
+            Adapter::Audio,
+            Capability::Speech,
+            true,
+            Some(OPENAI_BASE_URL),
+        )
+    });
+    entries.push(typed(
+        CUSTOM_SPEECH,
+        "Text to speech on an approved endpoint",
+        "An OpenAI-compatible POST /audio/speech endpoint your operator approved, such as a \
+         self-hosted voice server. Whoever runs it receives the text it reads. An API key is \
+         optional.",
+        Adapter::Audio,
+        Capability::Speech,
+        false,
+        None,
+    ));
     entries
 });
 
@@ -494,8 +563,10 @@ fn typed(
     requires_key: bool,
     default_base_url: Option<&str>,
 ) -> Entry {
-    let (format, api) = match adapter {
-        Adapter::SystemOne => ("systemone", "TypeSafe System One"),
+    let (format, api) = match (adapter, capability) {
+        (Adapter::SystemOne, _) => ("systemone", "TypeSafe Decisions"),
+        (Adapter::Audio, Capability::Speech) => ("openai-audio", "OpenAI Audio Speech"),
+        (Adapter::Audio, _) => ("openai-audio", "OpenAI Audio Transcriptions"),
         _ => ("openai-embeddings", "OpenAI Embeddings"),
     };
     Entry {

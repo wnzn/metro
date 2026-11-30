@@ -50,7 +50,7 @@ fn ctx(state: &AppState, user: &str) -> Ctx {
         name: user.to_owned(),
         turn: Activity::chat(),
         budget: budget::Budget::default(),
-        own_text: Arc::new(Vec::new()),
+        own_text: Arc::new(super::OwnWords::default()),
         previous_message_at: None,
         deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(60),
     }
@@ -202,4 +202,327 @@ async fn output_fits_the_turn_budget_by_dropping_list_items() {
     let text = tools::render(&c, &mut second);
     assert!(text.len() <= budget::MAX_OUTPUT_BYTES - st.config.limits.max_tool_output_to_model + 1);
     assert!(c.budget.admit(budget::Kind::Read).is_err());
+}
+
+fn upload(db: &Db, id: &str, owner: &str, space: Option<&str>) {
+    let c = db.lock();
+    c.execute(
+        "INSERT INTO library_assets
+             (id, uploader_id, space_id, name, kind, mime_type, size_bytes, sha256, created_at)
+         VALUES (?1, ?2, ?3, ?1, 'text', 'text/plain', 1, 'aa', 0)",
+        rusqlite::params![id, owner, space],
+    )
+    .unwrap();
+}
+
+fn file_hit(id: &str, space: Option<&str>) -> crate::library_search::SearchResult {
+    use crate::library_search::{Kind, Locator, LocatorKind, ScoreKind};
+    crate::library_search::SearchResult {
+        asset_id: id.to_owned(),
+        name: id.to_owned(),
+        mime_type: "text/plain".to_owned(),
+        kind: Kind::Document,
+        space_id: space.map(str::to_owned),
+        locator: Locator {
+            kind: LocatorKind::Text,
+            start: None,
+            end: None,
+            page: None,
+            start_ms: None,
+            end_ms: None,
+        },
+        excerpt: Some("x".to_owned()),
+        score: 0.5,
+        score_kind: ScoreKind::Cosine,
+    }
+}
+
+#[tokio::test]
+async fn chat_file_results_follow_the_grant() {
+    let st = state().await;
+    let db = &st.db;
+    let design = space(db, "Design");
+    let ops = space(db, "Ops");
+    let elsewhere = db.create_space("carol", "Carol's", 10).ok().unwrap().id;
+    upload(db, "f-design", "alice", Some(&design));
+    upload(db, "f-ops", "alice", Some(&ops));
+    upload(db, "f-carol", "carol", Some(&elsewhere));
+    upload(db, "bob-own", "bob", None);
+    upload(db, "alice-own", "alice", None);
+    let results = [
+        file_hit("f-design", Some(&design)),
+        file_hit("f-ops", Some(&ops)),
+        file_hit("f-carol", Some(&elsewhere)),
+        file_hit("bob-own", None),
+        file_hit("alice-own", None),
+    ];
+    let ids = || -> Vec<String> {
+        crate::agent_search::checked_files(db, "bob", &results, &super::reads::file_scope("bob"))
+            .unwrap()
+            .iter()
+            .map(|v| v["asset_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Before the notice: nothing, not even personal files.
+    assert!(ids().is_empty());
+    shown(db, "bob");
+    // Never another person's file or a Space bob isn't in.
+    assert_eq!(ids(), ["f-design", "f-ops", "bob-own"]);
+    let exclude = AccessBody {
+        excluded_space_ids: Some(vec![ops.clone()]),
+        ..Default::default()
+    };
+    prefs::put(&mut db.lock(), "bob", &exclude)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ids(), ["f-design", "bob-own"]);
+    db.remove_member(&design, "bob").unwrap();
+    assert_eq!(ids(), ["bob-own"]);
+    let off = AccessBody {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    prefs::put(&mut db.lock(), "bob", &off).unwrap().unwrap();
+    assert!(ids().is_empty());
+}
+
+#[tokio::test]
+async fn spaces_search_kinds_are_checked_and_missing_models_are_named() {
+    let st = state().await;
+    let db = &st.db;
+    space(db, "Design");
+    shown(db, "bob");
+    let c = ctx(&st, "bob");
+    for bad in [
+        json!({"query": "q", "kinds": []}),
+        json!({"query": "q", "kinds": ["pages"]}),
+    ] {
+        assert!(super::reads::search(&c, bad).await.is_err());
+    }
+    let out = super::reads::search(&c, json!({"query": "invoice", "kinds": ["files"]}))
+        .await
+        .unwrap();
+    assert_eq!(out.value["items"], json!([]));
+    assert!(
+        out.value["files_notice"]
+            .as_str()
+            .unwrap()
+            .contains("the user hasn't chosen a media embedding model"),
+        "{}",
+        out.value
+    );
+    assert!(out.value.get("mode").is_none());
+    // Both kinds: messages fall back to literal text, files say why.
+    let out = super::reads::search(&c, json!({"query": "invoice"}))
+        .await
+        .unwrap();
+    assert_eq!(out.value["mode"], "text");
+    assert!(out.value["files_notice"].is_string());
+}
+
+#[tokio::test]
+async fn mixed_search_rechecks_both_corpora_after_the_other_branch_finishes() {
+    let st = state().await;
+    let db = &st.db;
+    let design = space(db, "Design");
+    let ops = space(db, "Ops");
+    shown(db, "bob");
+    upload(db, "f-design", "alice", Some(&design));
+    upload(db, "f-ops", "alice", Some(&ops));
+    let msg = db
+        .append_event(
+            &ops,
+            "lobby",
+            crate::db::kind::MESSAGE,
+            &crate::db::Author::server("Alice"),
+            "notes",
+            &crate::db::Addressed::room(),
+        )
+        .unwrap();
+    let files = [&design, &ops]
+        .into_iter()
+        .zip(["f-design", "f-ops"])
+        .map(|(sid, id)| crate::agent_search::file_item(&file_hit(id, Some(sid))))
+        .collect::<Vec<_>>();
+    let grant = super::grant::Grant::new("bob");
+    let message =
+        json!({"kind": "message", "space_id": ops, "room_id": "lobby", "event_id": msg.id});
+    let out = |files: Vec<Value>, message: Value| {
+        super::tools::Out::list(
+            files.into_iter().chain([message]).collect(),
+            json!({"reranked": true, "files_reranked": true}),
+            "Searched",
+        )
+    };
+    let original =
+        super::reads::check_search(&db.lock(), &grant, out(files.clone(), message.clone()))
+            .unwrap()
+            .unwrap();
+    assert_eq!(original.count, Some(3));
+    assert_eq!(original.spaces, ["Design", "Ops"]);
+    // Model the second corpus held by an upstream request while access
+    // changes after the first corpus has already returned.
+    let (release, later) = tokio::sync::oneshot::channel();
+    let pending = tokio::spawn(async move {
+        later.await.unwrap();
+        out(files, message)
+    });
+    {
+        let mut conn = db.lock();
+        prefs::put(
+            &mut conn,
+            "bob",
+            &AccessBody {
+                excluded_space_ids: Some(vec![design]),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        conn.execute(
+            "UPDATE space_events SET kind = 'deleted', text = '' WHERE id = ?1",
+            [msg.id],
+        )
+        .unwrap();
+    }
+    release.send(()).unwrap();
+    let finished = pending.await.unwrap();
+    let current = super::reads::check_search(&db.lock(), &grant, finished)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.count, Some(1));
+    assert_eq!(current.spaces, ["Ops"]);
+    assert_eq!(current.value["items"][0]["asset_id"], "f-ops");
+    assert_eq!(current.value["reranked"], false);
+}
+
+#[tokio::test]
+async fn a_tagged_space_counts_as_named_by_the_user() {
+    let st = state().await;
+    let tagged_space = space(&st.db, "Design");
+    let other = space(&st.db, "Design");
+    let studio = space(&st.db, "Studio");
+    shown(&st.db, "bob");
+    let message = |text: &str, refs| crate::db::Event {
+        id: 1,
+        kind: crate::db::kind::MESSAGE.to_owned(),
+        actor: "bob".to_owned(),
+        actor_id: Some("bob".to_owned()),
+        text: text.to_owned(),
+        mentions: json!([]),
+        spans: None,
+        audience: "agent".to_owned(),
+        activity: None,
+        created_at: None,
+        attachments: Vec::new(),
+        meta: crate::db::MessageMeta {
+            refs,
+            ..Default::default()
+        },
+        replies: None,
+    };
+    let space = |id: &str| crate::db::SpaceView {
+        id: id.to_owned(),
+        name: "Design".to_owned(),
+        description: String::new(),
+        icon: None,
+        role: crate::db::Role::Member,
+        runner_paired: false,
+    };
+    let tagged = Some(vec![crate::refs::Ref {
+        kind: crate::refs::Kind::Space,
+        id: tagged_space.clone(),
+        start: 0,
+        end: 7,
+    }]);
+    let turn = Activity::chat();
+    let ctx = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message("#Design post it in Studio", tagged),
+        &[],
+    );
+    assert!(super::send::named_by_user(
+        &ctx.own_text,
+        &space(&tagged_space)
+    ));
+    assert!(!super::send::named_by_user(&ctx.own_text, &space(&other)));
+    let mut renamed = space(&tagged_space);
+    renamed.name = "New name".to_owned();
+    assert!(super::send::named_by_user(&ctx.own_text, &renamed));
+    let mut independently_named = space(&studio);
+    independently_named.name = "Studio".to_owned();
+    assert!(super::send::named_by_user(
+        &ctx.own_text,
+        &independently_named
+    ));
+    let plain = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message("post it there", None),
+        &[],
+    );
+    assert!(!super::send::named_by_user(
+        &plain.own_text,
+        &space(&tagged_space)
+    ));
+    let file = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message(
+            "Review #Design brief.txt",
+            Some(vec![crate::refs::Ref {
+                kind: crate::refs::Kind::File,
+                id: "brief-id".to_owned(),
+                start: 7,
+                end: "Review #Design brief.txt".len(),
+            }]),
+        ),
+        &[],
+    );
+    assert!(!super::send::named_by_user(
+        &file.own_text,
+        &space(&tagged_space)
+    ));
+    let post = |sid: &str| json!({"space_id": sid, "room_id": "lobby", "text": "Please review our notes."});
+    let schedule = |sid: &str, prompt: &str| {
+        json!({
+            "name": "Review notes", "prompt": prompt,
+            "destination": {"space_id": sid, "room_id": "lobby"},
+            "schedule": {"kind": "once", "at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()},
+        })
+    };
+    assert!(
+        matches!(super::send::space_send(&ctx, post(&other)).await, Err(e) if e == super::send::NOT_NAMED)
+    );
+    assert!(
+        matches!(tools::schedule_create(&ctx, schedule(&other, "Review notes")).await, Err(e) if e == super::send::NOT_NAMED)
+    );
+    // A prompt using the ambiguous label is also refused; use the exact id.
+    assert!(
+        tools::schedule_create(&ctx, schedule(&tagged_space, "Review notes in Design"))
+            .await
+            .is_err()
+    );
+    st.db
+        .lock()
+        .execute(
+            "UPDATE spaces SET name = 'Design team' WHERE id = ?1",
+            [&tagged_space],
+        )
+        .unwrap();
+    for sid in [&tagged_space, &studio] {
+        assert!(super::send::space_send(&ctx, post(sid)).await.is_ok());
+        assert!(
+            tools::schedule_create(&ctx, schedule(sid, "Review notes"))
+                .await
+                .is_ok()
+        );
+    }
 }

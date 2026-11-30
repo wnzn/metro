@@ -130,6 +130,9 @@ pub enum Append {
     NoAsset,
     /// `reply_to` is not an event this message may reply to.
     NoReplyTarget,
+    /// A tagged item went away or was renamed since it was checked (for
+    /// example a thread deleted meanwhile); see [`crate::refs`].
+    StaleRef,
 }
 
 /// Write a person's message with its attachments and metadata, in one
@@ -179,6 +182,17 @@ pub fn append_message(
             }
         }
         Place::Personal { .. } => {}
+    }
+    // Tagged items were checked before; again here, so one deleted in
+    // between (a thread, a file, a Page) is never stored as a tag.
+    if let Some(refs) = meta.refs.as_deref().filter(|r| !r.is_empty()) {
+        let scope = match place {
+            Place::Space { space_id, .. } => crate::refs::Scope::Space(space_id.clone()),
+            Place::Personal { .. } => crate::refs::Scope::Chat,
+        };
+        if crate::refs::check_in(&tx, sender, &scope, text, refs)?.is_err() {
+            return Ok(Append::StaleRef);
+        }
     }
     let mut attachments = Vec::with_capacity(asset_ids.len());
     if !asset_ids.is_empty() {

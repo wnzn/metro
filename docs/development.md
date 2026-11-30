@@ -16,6 +16,10 @@ Everything below builds from a checkout of
 - [Native Shell](https://nsh.dev) 0.6.x for `apps/desktop` (see
   [the desktop requirements](#requirements)).
 - `python3` and `openssl` for the e2e scripts and the token helpers.
+- On Linux, the ALSA headers (`libasound2-dev` on Debian and Ubuntu,
+  `alsa-lib-devel` on Fedora) to build `metro-desktop`, which records the
+  microphone for dictation through `cpal`. `cargo build --workspace` and
+  `cargo test --workspace` need them; the server, runner and connector don't.
 
 ## Local stack from source
 
@@ -172,8 +176,10 @@ scratch directory first and compare.
 | Script | Writes | Against |
 | --- | --- | --- |
 | `capture.sh` (steps in `steps.mjs`) | the room, the inspector and its tabs, a thread, agent activity, the Chat, Space settings, the icon picker, Settings (runners, model connections, device onboarding, profile, appearance), the connect screen | the real `metro-server` and `metro-runner` |
+| `capture.sh` (0.7.1 scenarios) | the item picker and inline image, Notifications, and Voice settings | the same server and runner, with a drawn plan uploaded to a Space and loopback voice profiles |
 | `capture-fixtures.sh` (`fixture-shots.tsx.in`) | `runner-mcp-skills.png`, `local-workspace.png` | the test fake server and a fake launcher bridge: these screens need the desktop launcher |
 | `capture-web.sh` (`web-shots.mjs`) | `web-app.png`, `web-app-phone.png`, `admin-prompts.png` | the real server serving the packaged web build, in the Playwright image's Chromium |
+| `ARCHIVE_ONLY=1 capture-web.sh` | `archive.png` | the same web build and server, with a Chat thread, Space and Page archived |
 | `capture-routing.sh` | `model-routing.png`, `model-routing-dataflow.png`, `model-sharing.png`, `route-attribution.png` | the real server and loopback fixture vendors (below) |
 | `capture-library.sh` | the six `library-*.png` | the real server and a scripted media endpoint |
 | `capture-discovery.sh` | `semantic-search.png`, `scheduled-tasks.png` | the real server, `search_fixture.py` (word overlap) and `scripted_model.py` |
@@ -192,6 +198,14 @@ dark and then light. Each shot is taken in one theme (`steps.mjs` says
 which); `REVIEW=1` takes every shot in both, as `<file>-<theme>.png`, and
 `ONLY="room tabs"` runs some scenarios. A step that fails is logged as
 `STEP-FAIL` with what was on screen, and the script then exits non-zero.
+For the 0.7.1 screenshots, set
+`ONLY="tagged-items notifications voice-settings"`. With `REVIEW=1`,
+those scenarios also save 720×820 windows as `<file>-720-<theme>.png`.
+The Voice scenarios show settings; they don't contact an audio endpoint
+or request microphone access. Speech to text is review-only because
+the standalone test host has no launcher microphone bridge. For Archive,
+use `ARCHIVE_ONLY=1 REVIEW=/tmp/archive-review` with `capture-web.sh` to
+review at 1440×900 and 390×844 in both themes.
 
 Tokens and the provider master key (`METRO_PROVIDER_KEY_FILE`) live only in
 mode-600 files inside the temp directory, which is removed on exit. The app
@@ -214,7 +228,7 @@ dev/screenshots/capture-web.sh /tmp/shots        # builds the web app with nsh u
 ### Model routing and sharing screenshots
 
 `dev/screenshots/capture-routing.sh` runs the real `metro-server` with four
-loopback fixture vendors from `tests/e2e/intelligence.py` (System One,
+loopback fixture vendors from `tests/e2e/intelligence.py` (Decisions,
 embeddings and two OpenAI-compatible chat endpoints; `typed_fixtures.py`).
 Nothing reaches a real vendor. Alice and Bob's connections, the shares and
 Alice's routing are set up through the API with throwaway keys. Then the
@@ -224,7 +238,7 @@ captures `model-routing.png`, `model-routing-dataflow.png`,
 `model-sharing.png` and `route-attribution.png`, one run each
 (`routing-steps.mjs`). The last one is a real
 turn: Alice's unaddressed message, picked up for the Space's agent by the
-System One fixture under her opt-in for that Space (`classify_unaddressed`
+Decisions fixture under her opt-in for that Space (`classify_unaddressed`
 in `PUT /v1/spaces/{sid}/prefs`; her `infer_addressing` covers only her
 personal Chat), and routed to a use case that Bob's shared connection
 answers.

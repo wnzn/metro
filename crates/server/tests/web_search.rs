@@ -1840,12 +1840,16 @@ async fn typical_space_and_chat_prompts_stay_small() {
     s.wait_for(ALICE, "/v1/chat/events", "agent", "hi").await;
     eprintln!("space run (system chars, tool schema chars, tools): {space:?}");
     eprintln!("chat run (system chars, tool schema chars, tools): {chat:?}");
-    // 0.6.5 sent (4398, 4584, 7) and (2577, 1911, 3) for the same runs.
+    // 0.6.5 sent (4398, 4584, 7) and (2577, 1911, 3) for the same runs;
+    // 0.7.1 adds space_search to the Space run (3704, 3876, 8), then the
+    // locked core's tagged-items note (about 290 characters, both runs) and
+    // the fuller default Chat base prompt (about 700): (3990, 3876, 8) and
+    // (2774, 1547, 3).
     assert!(
-        space.0 < 3_700 && space.1 < 3_600 && space.2 == 7,
+        space.0 < 4_100 && space.1 < 3_950 && space.2 == 8,
         "{space:?}"
     );
-    assert!(chat.0 < 1_900 && chat.1 < 1_700 && chat.2 == 3, "{chat:?}");
+    assert!(chat.0 < 2_900 && chat.1 < 1_700 && chat.2 == 3, "{chat:?}");
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@
 #   WEB_DIR    a packaged web build (…/Metro); default: built here with
 #              `nsh package App.tsx --target web` (nsh on PATH)
 #   REVIEW     a directory for every screen at 1440, 768 and 390 in both schemes
+#   ARCHIVE_ONLY=1  capture only Archive (1440 and 390 in REVIEW)
 #   PLAYWRIGHT the image; default mcr.microsoft.com/playwright:v1.58.2-noble
 # Writes web-app.png, web-app-phone.png and admin-prompts.png.
 set -euo pipefail
@@ -46,7 +47,7 @@ chmod -R a+rX "$web" "$tmp" 2>/dev/null || true
 mkdir -m 700 "$tmp/secret"
 openssl rand -hex 24 >"$tmp/secret/token" # mode 600 (umask)
 
-docker run --rm --ipc=host --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm --ipc=host --init --user "$(id -u):$(id -g)" -e HOME=/tmp -e ARCHIVE_ONLY="${ARCHIVE_ONLY:-0}" \
   -v "$here":/tools:ro -v "$server":/bin-metro/metro-server:ro -v "$web":/web:ro \
   -v "$tmp/work":/work -v "$tmp/secret":/secret:ro -v "$out":/shots ${REVIEW:+-v "$(cd "${REVIEW:-.}" && pwd)":/review} -w /tools "$image" \
   sh -c 'CHROME=$(ls -d /ms-playwright/chromium-*/chrome-linux*/chrome | head -1) METRO_TEST_TMP=/work node /tools/web-shots.mjs --server-bin /bin-metro/metro-server --web-dir /web --shots /shots --token-file /secret/token '"${REVIEW:+--review /review}" \
@@ -56,4 +57,9 @@ if grep -rqF -f "$tmp/secret/token" -- "$out" "$tmp/run.log" "$app" ${REVIEW:+"$
   echo "the token was found in the output, the run's log or the checkout; refusing to keep the output" >&2
   exit 1
 fi
-echo "== wrote"; ls -l "$out"/web-app.png "$out"/web-app-phone.png "$out"/admin-prompts.png
+echo "== wrote"
+if [ "${ARCHIVE_ONLY:-0}" = 1 ]; then
+  ls -l "$out"/archive.png
+else
+  ls -l "$out"/web-app.png "$out"/web-app-phone.png "$out"/admin-prompts.png
+fi

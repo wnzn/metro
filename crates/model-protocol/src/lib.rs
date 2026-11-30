@@ -16,9 +16,11 @@
 
 use std::collections::BTreeMap;
 
+mod audio;
 mod client;
 mod media;
 pub mod web_privacy;
+pub use audio::*;
 pub use client::*;
 pub use media::*;
 

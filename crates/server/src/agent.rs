@@ -381,7 +381,7 @@ impl TurnKey {
 
 /// `e` as a user turn: Metro's context part, then the untrusted text.
 fn user_turn(e: &Event, key: &TurnKey) -> Message {
-    let meta = json!({
+    let mut meta = json!({
         "turn_key": key.0,
         "event_id": e.id,
         "kind": e.kind,
@@ -391,6 +391,10 @@ fn user_turn(e: &Event, key: &TurnKey) -> Message {
         "mentions": e.mentions,
         "sent_at": e.created_at.and_then(crate::db::rfc3339_utc),
     });
+    // Items the person tagged with `#`: name, kind and id.
+    if let Some(r) = e.meta.refs.as_deref().filter(|r| !r.is_empty()) {
+        meta["refs"] = crate::refs::for_model(&e.text, r).into();
+    }
     Message::User {
         content: vec![
             UserContent::text(format!("{CONTEXT_PREFIX}{meta}")),
@@ -1434,6 +1438,9 @@ async fn execute_room_run(
                 agent,
             );
             let offers_pages = !page_tools.is_empty();
+            // Space search, as the person who started the run.
+            let search_tool =
+                crate::agent_search::tool(state, space_id, room, initiator, turn, agent);
             // Web tools: only when the agent may use them, and only on the
             // computer of the person who started the run, while it is online.
             let (search, fetch) = (
@@ -1449,6 +1456,14 @@ async fn execute_room_run(
                 )
             } else {
                 crate::prompt::Web::Off
+            };
+            // The browser: only when the agent may use it, in the desktop
+            // app of the person who started the run, while it is open.
+            let browser = if agent.allows(crate::browser::BROWSER) {
+                let user = initiator.id.clone().unwrap_or_default();
+                crate::browser::state_at_start(state, &user, Some(space_id)).await
+            } else {
+                crate::browser::Availability::Off
             };
             let threads = !is_thread && agent.allows(crate::space_agents::THREADS_TOOL);
             let scope = ReactionScope::Space {
@@ -1475,11 +1490,13 @@ async fn execute_room_run(
                 caps: &caps,
                 threads,
                 web,
+                browser,
                 pages: if offers_pages {
                     crate::pages::agent_tools::allowed(agent)
                 } else {
                     Vec::new()
                 },
+                search: search_tool.is_some(),
                 reaction: reaction.is_some(),
             });
             let key = TurnKey::new();
@@ -1507,6 +1524,9 @@ async fn execute_room_run(
             let mut builder = model.builder().add_hook(usage).preamble(prompt.text());
             if offers_pages {
                 builder = builder.dynamic_tools(page_tools);
+            }
+            if let Some(tool) = search_tool {
+                builder = builder.dynamic_tools(vec![tool]);
             }
             if paired && !allowed.is_empty() {
                 let bound = RunnerBinding {
@@ -1548,6 +1568,20 @@ async fn execute_room_run(
                     agent_id: Some(agent.id.clone()),
                 };
                 builder = builder.dynamic_tools(crate::web_tools::tools(&ctx, search, fetch));
+            }
+            if browser == crate::browser::Availability::Offered {
+                let ctx = crate::browser::BrowserContext::new(
+                    state.clone(),
+                    crate::web_tools::WebScope::Room {
+                        space_id: space_id.to_owned(),
+                        room_id: room.id.clone(),
+                    },
+                    initiator.clone(),
+                    turn.clone(),
+                    Some(agent.id.clone()),
+                    agent.name.clone(),
+                );
+                builder = builder.dynamic_tools(crate::browser::tools(&ctx));
             }
             if threads {
                 let control: Arc<dyn ThreadControl> = Arc::new(Threads {
@@ -1619,10 +1653,17 @@ async fn execute_room_run(
     let (status, posted) = match outcome {
         Outcome::Completed(text) => {
             let (result, posted) = match room_final_reply(text, reacted.load(Ordering::SeqCst)) {
-                Reply::Text(text) => (
-                    RunOutcome::Reply,
-                    Some((kind::AGENT, truncate(&text, limits.max_event_text))),
-                ),
+                Reply::Text(text) => {
+                    // Tagged items: only what the initiator may tag in this Space.
+                    let text = crate::refs::sanitize_reply(
+                        state,
+                        initiator.id.as_deref(),
+                        crate::refs::Scope::Space(space_id.to_owned()),
+                        truncate(&text, limits.max_event_text),
+                    )
+                    .await;
+                    (RunOutcome::Reply, Some((kind::AGENT, text)))
+                }
                 Reply::ReactionOnly => (RunOutcome::Reaction, None),
                 Reply::None => (RunOutcome::NoReply, None),
             };
@@ -1720,17 +1761,37 @@ async fn execute_room_run(
         };
         let mirror = truncate(&mirror, limits.max_event_text);
         // Tagged with the thread's turn, so it can be linked to it; it is
-        // a result, not a lifecycle event.
-        state
-            .append_with(
-                space_id,
-                parent,
-                kind::THREAD,
-                &Author::server(actor::AGENT),
-                &mirror,
-                Some(turn),
-            )
+        // a result, not a lifecycle event. Only while the thread exists,
+        // checked under the same lock: a deleted thread's result never
+        // reaches its parent.
+        let (sid, parent, thread, turn) = (
+            space_id.to_owned(),
+            parent.clone(),
+            room.id.clone(),
+            turn.clone(),
+        );
+        let mirrored = state
+            .db
+            .call(move |db| {
+                let conn = db.lock();
+                if crate::db::Db::room_in(&conn, &sid, &thread)?.is_none() {
+                    return Err(crate::db::ThreadGone.into());
+                }
+                crate::db::Db::append_event_in(
+                    &conn,
+                    &sid,
+                    &parent,
+                    kind::THREAD,
+                    &Author::server(actor::AGENT),
+                    &mirror,
+                    &Addressed::room(),
+                    Some(&turn),
+                )
+            })
             .await;
+        if let Err(e) = mirrored {
+            crate::db::log_append_error(&e, "mirroring a thread's result");
+        }
     }
 }
 
@@ -2545,7 +2606,7 @@ async fn execute_personal_run(
     // In Chat only: web tools for a person who turned them on, always on
     // their own computer; Space tools while "Use my Spaces in Chat" is on
     // and its notice was shown (each call checks again).
-    let (web, spaces) = if thread.is_some() {
+    let (web, spaces, browser) = if thread.is_some() {
         let user = user_id.clone();
         state
             .db
@@ -2554,15 +2615,21 @@ async fn execute_personal_run(
                 Ok((
                     crate::web_devices::personal_chat_enabled(&conn, &user)?,
                     crate::meta::active(&conn, &user)?,
+                    crate::browser::prefs_in(&conn, &user)?.0,
                 ))
             })
             .await
             .unwrap_or_else(|e| {
                 tracing::error!(error = %format!("{e:#}"), "reading Chat tool prefs");
-                (false, false)
+                (false, false, false)
             })
     } else {
-        (false, false)
+        (false, false, false)
+    };
+    let browser = if browser {
+        crate::browser::state_at_start(&state, &user_id, None).await
+    } else {
+        crate::browser::Availability::Off
     };
     let web = if web {
         crate::prompt::web_state(
@@ -2589,6 +2656,7 @@ async fn execute_personal_run(
             base: &base,
             spaces,
             web,
+            browser,
             reaction: reaction.is_some(),
         }),
         PersonalLane::Page { .. } => crate::prompt::page(&base),
@@ -2706,6 +2774,22 @@ async fn execute_personal_run(
         };
         builder = builder.dynamic_tools(crate::web_tools::tools(&ctx, true, true));
     }
+    if browser == crate::browser::Availability::Offered {
+        let ctx = crate::browser::BrowserContext::new(
+            state.clone(),
+            crate::web_tools::WebScope::PersonalChat {
+                thread: thread.clone().flatten(),
+            },
+            Author {
+                id: Some(user_id.clone()),
+                name: String::new(),
+            },
+            turn.clone(),
+            None,
+            "Metro".to_owned(),
+        );
+        builder = builder.dynamic_tools(crate::browser::tools(&ctx));
+    }
     let mut reacted = Arc::new(AtomicBool::new(false));
     if let Some((tool, flag)) = reaction {
         builder = builder.tool(tool);
@@ -2742,7 +2826,14 @@ async fn execute_personal_run(
     {
         Outcome::Completed(text) => {
             if let Reply::Text(text) = final_reply(text, reacted.load(Ordering::SeqCst)) {
-                tagged(kind::AGENT, truncate(&text, limits.max_event_text)).await;
+                let text = crate::refs::sanitize_reply(
+                    &state,
+                    Some(&user_id),
+                    crate::refs::Scope::Chat,
+                    truncate(&text, limits.max_event_text),
+                )
+                .await;
+                tagged(kind::AGENT, text).await;
             }
             activity::COMPLETED
         }
@@ -2884,6 +2975,24 @@ mod tests {
         assert_eq!(ctx["speaker_id"], "alice");
         assert_eq!(ctx["event_id"], 7);
         assert_eq!(texts(&m)[1], "hi");
+        assert!(ctx.get("refs").is_none());
+    }
+
+    #[test]
+    fn tagged_items_reach_the_model_as_name_kind_and_id() {
+        let key = TurnKey::new();
+        let mut e = event(kind::MESSAGE, "see #Design", Some(1));
+        e.meta.refs = Some(vec![crate::refs::Ref {
+            kind: crate::refs::Kind::Space,
+            id: "s-1".into(),
+            start: 4,
+            end: 11,
+        }]);
+        let ctx = context(&user_turn(&e, &key));
+        assert_eq!(
+            ctx["refs"],
+            json!([{"name": "Design", "kind": "space", "id": "s-1"}])
+        );
     }
 
     #[test]

@@ -97,7 +97,7 @@ class Vendor(ThreadingHTTPServer):
         require(not any(marker in json.dumps(payload) for marker in INACCESSIBLE),
                 "a model upstream received unauthorized transcript material")
         if self.capability == "systemone":
-            require(path == "/v1/systemone", "System One used the wrong wire route")
+            require(path == "/v1/systemone", "Decisions used the wrong wire route")
             return self.decide(payload)
         if self.capability == "embeddings":
             require(path == "/v1/embeddings", "embeddings used the wrong wire route")
@@ -123,7 +123,7 @@ class Vendor(ThreadingHTTPServer):
     def decide(self, body):
         state, questions = body["state"], body["questions"]
         require(isinstance(state, (str, dict, list)) and isinstance(questions, dict) and questions,
-                "System One did not send state and named questions")
+                "Decisions did not send state and named questions")
         rerank = "relevant" in questions
         if rerank:
             require(set(questions) == {"relevant"} and questions["relevant"]["type"] == "noul"
@@ -194,7 +194,7 @@ class Vendor(ThreadingHTTPServer):
                     "probabilities": probabilities,
                 }
             else:
-                raise RuntimeError("unexpected System One question type")
+                raise RuntimeError("unexpected Decisions question type")
         return 200, {"model": self.model, "answers": answers,
                      "usage": {"input_tokens": 42, "output_tokens": 0}}
 
@@ -484,11 +484,11 @@ def assert_questions(vendor, after, prompt, expected):
     payloads = vendor.posts()[after:]
     require(len(payloads) == len(expected)
             and all(body["state"]["message"] == prompt for body in payloads),
-            "System One did not evaluate the intended outgoing turn")
+            "Decisions did not evaluate the intended outgoing turn")
     actual = tuple({name: question["type"] for name, question in body["questions"].items()}
                    for body in payloads)
     require(actual == tuple({name: kind} for name, kind in expected),
-            "routing did not send the expected sequence of single-question System One requests")
+            "routing did not send the expected sequence of single-question Decisions requests")
 
 
 def configure_routing(run, user, **options):
@@ -509,7 +509,7 @@ def exercise_chat(run, classifier, default, routed):
     route = run.expect_reply("alice", CHAT, sent["id"], run.default, direct)
     require(sent["mentions"] == [{"kind": "agent"}] and sent.get("addressing_note") is None
             and route["addressed_by"] == "explicit" and len(run.systemone.posts()) == before[0],
-            "Chat did not send directly without System One")
+            "Chat did not send directly without Decisions")
 
     configure_routing(
         run, "alice", enabled=True, infer_addressing=True, classifier_id=classifier,
@@ -672,12 +672,12 @@ def exercise_search(run, shared_space, stranger_space):
             "embedding shortlist did not prefer the higher-cosine candidate")
     require(raw.get("notice"), "rerank failure was not disclosed")
     require(len(run.systemone.posts()) > classifier_before,
-            "the failed rerank did not actually call System One")
+            "the failed rerank did not actually call Decisions")
     classifier_before = len(run.systemone.posts())
 
     ranked = search_results(search_request(run, "space", shared_space), "classifier")
     require(keys(ranked)[:2] == expected[::-1] and ranked[0]["score"] > ranked[1]["score"],
-            "System One did not reverse the embedding preference")
+            "Decisions did not reverse the embedding preference")
     ranked_chat = search_results(search_request(run, "chat"), "classifier")
     require(keys(ranked_chat) == [(None, None, chat)],
             "Chat search did not restrict results to Bob's personal Chat")
@@ -691,7 +691,7 @@ def exercise_search(run, shared_space, stranger_space):
             "embedding upstream did not see the query and all authorized candidates")
     require({body["state"]["candidate_message"] for body in scored} == {LEXICAL, SEMANTIC, CHAT_HIT}
             and all(body["state"]["search_query"] == QUERY for body in scored),
-            "System One did not score each authorized query–candidate pair independently")
+            "Decisions did not score each authorized query–candidate pair independently")
     rubrics = {json.dumps(body["questions"], sort_keys=True) for body in scored}
     require(len(rubrics) == 1 and all(
         {name: question["type"] for name, question in body["questions"].items()}

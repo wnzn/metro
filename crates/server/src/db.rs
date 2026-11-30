@@ -116,6 +116,10 @@ pub struct MessageMeta {
     /// started (its sender knew its id from the POST).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// Items its author tagged with `#` ([`crate::refs`]), ranges over the
+    /// stored text. Only on a person's message in a Space or their Chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Vec<crate::refs::Ref>>,
 }
 
 impl MessageMeta {
@@ -138,6 +142,7 @@ impl MessageMeta {
             forwarded: key(m, "forwarded"),
             compaction: key(m, "compaction"),
             turn_id: key(m, "turn_id"),
+            refs: key(m, "refs"),
         }
     }
 }
@@ -515,6 +520,10 @@ pub mod kind {
     /// What remains of a deleted message that anchors a reply thread with
     /// replies: no text, recipients or metadata. Never model history.
     pub const DELETED: &str = "deleted";
+    /// A thread of this room was deleted ([`crate::thread_deletion`]). In
+    /// the parent room; its text is `{"room_id": "<thread id>"}` in JSON.
+    /// Never a message, never model history, never indexed or unread.
+    pub const ROOM_DELETED: &str = "room_deleted";
     /// A person's message was delivered into a running agent turn
     /// (`activity.steered` names it; [`crate::steering`]). Empty text.
     /// Never a message, never model history, never indexed.
@@ -526,6 +535,12 @@ pub mod kind {
     /// A shell approval was decided, expired or cancelled. JSON text; run
     /// activity like [`SHELL_APPROVAL`].
     pub const SHELL_APPROVAL_RESOLVED: &str = "shell_approval_resolved";
+    /// An agent asks the person who started its run to let it use their
+    /// browser, or open a private address ([`crate::browser`]). JSON text;
+    /// run activity like [`SHELL_APPROVAL`].
+    pub const BROWSER_APPROVAL: &str = "browser_approval";
+    /// How a browser approval ended. JSON text; run activity.
+    pub const BROWSER_APPROVAL_RESOLVED: &str = "browser_approval_resolved";
 }
 
 /// Actors the server writes for non-human events.
@@ -604,6 +619,7 @@ impl std::error::Error for LegacyHistory {}
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    pub(crate) notify_counts: Arc<Mutex<crate::notifications::CountCache>>,
 }
 
 impl Db {
@@ -701,8 +717,10 @@ impl Db {
         crate::profiles::init(&conn)?;
         crate::dms::init(&conn)?;
         crate::providers::init(&conn)?;
+        crate::voice::init(&conn)?;
         crate::device_relay::init(&conn)?;
         crate::web_devices::init(&conn)?;
+        crate::browser::init(&conn)?;
         crate::model_routing::init(&conn)?;
         crate::search::init(&conn)?;
         crate::schedules::init(&conn)?;
@@ -721,6 +739,10 @@ impl Db {
         crate::decisions::init(&conn)?;
         // After spaces (Space pages reference them).
         crate::pages::init(&conn)?;
+        // 0.7.1, additive: after Spaces, rooms, Chat threads and pages.
+        crate::archive::init(&conn)?;
+        // After every conversation table (its baseline reads them).
+        crate::notifications::init(&conn)?;
         let version: Option<String> = conn
             .query_row(
                 "SELECT value FROM metro_meta WHERE key = 'schema_version'",
@@ -752,9 +774,12 @@ impl Db {
         // 0.7.0, in this order: web tools, then the skill tool.
         crate::space_agents::migrate_web_tools(&conn)?;
         crate::space_agents::migrate_skill_tool(&conn)?;
+        // 0.7.1: Space search.
+        crate::space_agents::migrate_search_tool(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            notify_counts: Arc::default(),
         })
     }
 
@@ -968,6 +993,10 @@ impl Db {
                 crate::meta::prefs::member_removed(&tx, space_id, user_id)?;
                 // Their page preferences, confirmations and drafts there too.
                 crate::pages::hooks::member_removed(&tx, space_id, user_id)?;
+                // Their read positions and mutes there too.
+                crate::notifications::member_removed(&tx, space_id, user_id)?;
+                // Their browser policy override there too.
+                crate::browser::member_removed(&tx, space_id, user_id)?;
                 RemoveMember::Removed
             }
         };
@@ -1386,9 +1415,15 @@ impl Db {
         meta: &MessageMeta,
     ) -> anyhow::Result<Event> {
         let at = now_ms();
-        conn.execute(
+        // An agent's links to a thread deleted since they were checked go.
+        let unlinked = crate::refs::live_room_links_in(conn, kind, text)?;
+        let text = unlinked.as_deref().unwrap_or(text);
+        // Only into a room or thread that exists: a deleted thread's late
+        // events (a stopped run's end) have nowhere to go.
+        let n = conn.execute(
             "INSERT INTO space_events (space_id, room_id, kind, actor, actor_id, text, mentions, audience, created_at, activity)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             WHERE EXISTS (SELECT 1 FROM space_rooms WHERE space_id = ?1 AND id = ?2)",
             params![
                 space_id,
                 room_id,
@@ -1402,6 +1437,9 @@ impl Db {
                 event_metadata_json(activity, addressed.spans.as_deref(), meta)?,
             ],
         )?;
+        if n != 1 {
+            return Err(ThreadGone.into());
+        }
         let mut event = new_event(
             conn.last_insert_rowid(),
             kind,
@@ -1568,9 +1606,28 @@ impl Db {
         activity: Option<&Activity>,
     ) -> anyhow::Result<Event> {
         let conn = self.lock();
+        Self::append_personal_in(
+            &conn, user_id, thread, kind, author, text, addressed, activity,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_personal_in(
+        conn: &Connection,
+        user_id: &str,
+        thread: Option<&str>,
+        kind: &str,
+        author: &Author,
+        text: &str,
+        addressed: &Addressed,
+        activity: Option<&Activity>,
+    ) -> anyhow::Result<Event> {
         let at = now_ms();
+        // An agent's links to a Space thread deleted since they were checked go.
+        let unlinked = crate::refs::live_room_links_in(conn, kind, text)?;
+        let text = unlinked.as_deref().unwrap_or(text);
         insert_personal_in(
-            &conn,
+            conn,
             user_id,
             thread,
             kind,
@@ -1841,24 +1898,25 @@ pub(crate) fn insert_personal_in(
     Ok(())
 }
 
-/// Nothing was written: the Chat thread was deleted (a turn still running
-/// there when it was is stopped; its last events have nowhere to go).
+/// Nothing was written: the Chat thread or Space thread was deleted (a run
+/// or turn still running there when it was is stopped; its last events have
+/// nowhere to go).
 #[derive(Debug)]
 pub struct ThreadGone;
 
 impl std::fmt::Display for ThreadGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this Chat thread was deleted")
+        f.write_str("this thread was deleted")
     }
 }
 
 impl std::error::Error for ThreadGone {}
 
-/// Log a failed Chat append as an error, except one refused because its
-/// thread was deleted: that is expected and logged at debug level.
+/// Log a failed append as an error, except one refused because its thread
+/// was deleted: that is expected and logged at debug level.
 pub fn log_append_error(e: &anyhow::Error, what: &'static str) {
     if e.is::<ThreadGone>() {
-        tracing::debug!(what, "Chat thread deleted; event dropped");
+        tracing::debug!(what, "thread deleted; event dropped");
     } else {
         tracing::error!(error = %format!("{e:#}"), "{what}");
     }
@@ -2643,7 +2701,7 @@ mod tests {
             "threads",
         ];
         // Exactly what a new agent gets, in the same order (the 0.7.0 web
-        // migration runs in the same start).
+        // and 0.7.1 search migrations run in the same start).
         let migrated = crate::space_agents::default_tools();
         assert_eq!(
             migrated,
@@ -2659,6 +2717,7 @@ mod tests {
                 "threads",
                 "web_search",
                 "web_fetch",
+                "space_search",
             ]
         );
         {
@@ -2677,6 +2736,7 @@ mod tests {
                     "threads",
                     "web_search",
                     "web_fetch",
+                    "space_search",
                 ]
             );
             assert_eq!(read_tools(&conn, "writer"), migrated);
@@ -2697,6 +2757,7 @@ mod tests {
                     "page_propose",
                     "web_search",
                     "web_fetch",
+                    "space_search",
                     "future.tool",
                 ]
             );
@@ -2775,10 +2836,11 @@ mod tests {
         {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
-            assert_eq!(
-                list(read(&conn, "agent")),
-                crate::space_agents::default_tools()
-            );
+            // The 0.7.1 search migration already ran when this database
+            // was made, so it doesn't run again.
+            let mut v070 = crate::space_agents::default_tools();
+            v070.retain(|t| t != crate::agent_search::SPACE_SEARCH);
+            assert_eq!(list(read(&conn, "agent")), v070);
             assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
             assert_eq!(
                 list(read(&conn, "search")),
@@ -2891,6 +2953,97 @@ mod tests {
     }
 
     #[test]
+    fn v070_agent_lists_gain_space_search_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v070.sqlite3");
+        let tools = |conn: &Connection, handle: &str| -> rusqlite::types::Value {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let list = |v: rusqlite::types::Value| -> Vec<String> {
+            match v {
+                rusqlite::types::Value::Text(raw) => serde_json::from_str(&raw).unwrap(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let v070 = [
+            "workspace.list",
+            "workspace.read",
+            "workspace.write",
+            "workspace.shell",
+            "workspace.check",
+            "workspace.mcp_list",
+            "workspace.mcp",
+            "skill.read",
+            "threads",
+            "web_search",
+            "web_fetch",
+        ];
+        {
+            let db = Db::open(&path).unwrap();
+            let s = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            let insert = |n: usize, handle: &str, tools: rusqlite::types::Value| {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools,
+                                               color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', ?4, '#0891b2', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000000c{n}"), s.id, handle, tools],
+                )
+                .unwrap();
+            };
+            use rusqlite::types::Value;
+            insert(0, "none", Value::Text("[]".into()));
+            insert(
+                1,
+                "pages",
+                Value::Text(r#"["future.tool","page_read","threads"]"#.into()),
+            );
+            insert(2, "garbage", Value::Text("not json".into()));
+            insert(3, "blob", Value::Blob(vec![0xff]));
+            // As 0.7.0 left it: its defaults, this migration not yet run.
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = 'agent'",
+                [serde_json::to_string(&v070).unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "DELETE FROM metro_meta WHERE key = 'agent_space_search_v071'",
+                [],
+            )
+            .unwrap();
+        }
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(
+                list(tools(&conn, "agent")),
+                crate::space_agents::default_tools()
+            );
+            assert_eq!(list(tools(&conn, "none")), ["space_search"]);
+            assert_eq!(
+                list(tools(&conn, "pages")),
+                ["threads", "page_read", "space_search", "future.tool"]
+            );
+            use rusqlite::types::Value;
+            assert_eq!(tools(&conn, "garbage"), Value::Text("not json".into()));
+            assert_eq!(tools(&conn, "blob"), Value::Blob(vec![0xff]));
+            // The owner turns it off; the next start keeps that.
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = 'agent'",
+                [serde_json::to_string(&v070).unwrap()],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(list(tools(&db.lock(), "agent")), v070);
+    }
+
+    #[test]
     fn new_databases_mark_the_agent_tool_migration_done() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("new.sqlite3");
@@ -2962,6 +3115,12 @@ mod tests {
             }),
             compaction: None,
             turn_id: None,
+            refs: Some(vec![crate::refs::Ref {
+                kind: crate::refs::Kind::Room,
+                id: "s-1/lobby".into(),
+                start: 0,
+                end: 6,
+            }]),
         };
         let addressed = Addressed {
             spans: Some(Vec::new()),

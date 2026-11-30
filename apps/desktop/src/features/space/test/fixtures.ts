@@ -112,7 +112,7 @@ export function spaceWorld() {
     if (sub === "prefs") {
       if (req.method === "GET") return ok({ ...prefsOf(sid, user), classifier_available: s.classifier.has(user) });
       if (req.method === "PUT") {
-        if (body.classify_unaddressed && !s.classifier.has(user)) return err(409, "turn on a System One connection you can use in this Space first");
+        if (body.classify_unaddressed && !s.classifier.has(user)) return err(409, "turn on a Decisions connection you can use in this Space first");
         const p: Prefs = { classify_unaddressed: !!body.classify_unaddressed, default_model: body.default_model ?? null, agent_models: body.agent_models ?? {}, routing: body.routing !== false };
         s.prefs.set(`${sid}/${user}`, p);
         return ok({ ...p, classifier_available: s.classifier.has(user) });

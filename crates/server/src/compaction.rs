@@ -1074,15 +1074,22 @@ async fn compact(
         } => (crate::usage::Scope::ChatThread, Some(t.clone())),
         Place::Room { space_id, room_id } => {
             let (sid, rid) = (space_id.clone(), room_id.clone());
-            let thread: bool = crate::api::db(state, move |db| {
-                Ok(db.lock().query_row(
-                    "SELECT parent_room_id IS NOT NULL FROM space_rooms
-                     WHERE space_id = ?1 AND id = ?2",
-                    rusqlite::params![sid, rid],
-                    |r| r.get(0),
-                )?)
+            let thread: Option<bool> = crate::api::db(state, move |db| {
+                Ok(db
+                    .lock()
+                    .query_row(
+                        "SELECT parent_room_id IS NOT NULL FROM space_rooms
+                         WHERE space_id = ?1 AND id = ?2",
+                        rusqlite::params![sid, rid],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
             })
             .await?;
+            // Deleted since it was looked up.
+            let Some(thread) = thread else {
+                return Err(ApiError::not_found("no such room"));
+            };
             let scope = if thread {
                 crate::usage::Scope::Thread
             } else {

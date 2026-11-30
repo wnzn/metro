@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 
 const q = JSON.stringify;
-const { URL, SPACE, SITE, SHOTS = "/shots", TOKEN_FILE, THEME = "dark", REVIEW } = process.env;
+const { URL, SPACE, SITE, CAPTURE_SPACE, CAPTURE_IMAGE, SHOTS = "/shots", TOKEN_FILE, THEME = "dark", REVIEW } = process.env;
 if (THEME !== "dark" && THEME !== "light") throw new Error("THEME must be dark or light");
 const token = () => {
   if (!TOKEN_FILE) throw new Error("TOKEN_FILE is required");
@@ -69,6 +69,7 @@ const settings = (section, ready) => [
   `await app.waitFor(${q(ready)}, { timeout: 10000 })`,
   `await app.wait(700)`,
 ];
+const reviewNarrow = (file) => REVIEW ? [...vp(720, 820), shot(`${file}-720`, THEME), ...vp(1440, 900)] : [];
 
 const scenarios = {
   // The connect screen (before any token), then a refused token.
@@ -134,6 +135,24 @@ const scenarios = {
     ...settings("providers", "id:providers-settings"), shot("settings-providers", "dark"),
     ...settings("profile", "id:profile-settings"), shot("settings-profile", "dark"),
     ...settings("appearance", "id:appearance-settings"), shot("settings-appearance", "light")],
+  "tagged-items": () => [...open, ...connect(),
+    `await app.press(${q(`id:space:${CAPTURE_SPACE}`)})`,
+    `await app.waitFor(${q(`id:${CAPTURE_IMAGE}`)}, { timeout: 10000 })`,
+    `await app.wait(650)`,
+    shot("tagged-image", "dark"), ...reviewNarrow("tagged-image"),
+    `await app.press("id:tag")`, `await app.waitFor("id:tag-options")`,
+    `await app.wait(400)`,
+    shot("tag-picker", "dark"), ...reviewNarrow("tag-picker")],
+  notifications: () => [...open, ...connect(),
+    ...settings("notifications", "id:notification-settings"),
+    shot("settings-notifications", "dark"), ...reviewNarrow("settings-notifications")],
+  "voice-settings": () => [...open, ...connect(),
+    ...settings("speech-to-text", "id:speech-to-text-settings"),
+    `await app.waitFor("text:/Dictation fixture/")`,
+    ...(REVIEW ? [shot("settings-speech-to-text", THEME), ...reviewNarrow("settings-speech-to-text")] : []),
+    ...settings("text-to-speech", "id:text-to-speech-settings"),
+    `await app.waitFor("text:/Read aloud fixture/")`,
+    shot("settings-text-to-speech", "light"), ...reviewNarrow("settings-text-to-speech")],
   // A new on-device connection: its token shown once, masked (never revealed here).
   // It stays on the server, so this runs last.
   onboarding: () => [...open, ...connect(), ...settings("providers", "id:providers-settings"),

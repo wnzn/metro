@@ -155,3 +155,76 @@ connections and server storage. The server operator has access to the
 stored data; a shared model connection's owner can see requests that go
 through it and may pay for them. Metro doesn't send analytics or crash
 reports; desktop monitoring isn't included in update checks.
+
+## The agent browser
+
+*In the source, not released (Metro 0.7.1).*
+
+Agents can use a private tab in the **Metro desktop app of the person who
+asked** for ordinary UI and functional testing on development sites they
+explicitly authorize. It never runs on the server, a runner, the web app
+or anyone else's computer. By default the desktop does not accept agent
+browser jobs. For development, start it with `METRO_BROWSER_DEV_ORIGINS`
+set to a JSON array of exact origins (for example `["http://localhost:3000"]`).
+Only add test sites you control and supervise the run. This is not for
+security testing, exploitation or offensive workflows.
+
+- **Who allows it.** A Space owner adds **Test in the browser** to an agent's
+  tools (off by default). In personal Chat, turn on **Allow the browser in
+  personal Chat** in Settings → Web search → Agent browser (off by
+  default).
+- **Your policy.** The browser is on your computer, so only you choose,
+  in Settings → Web search → Agent browser, with an optional choice per
+  Space:
+  - **Ask me** (default): each exact development origin asks once per
+    run in the Web tab. A legacy Allow choice also asks.
+  - **Off**: agents get no browser.
+- **What it can open.** https pages, or http on a private address (a dev
+  server on your computer or network). Metro decides "private" from the
+  address alone and doesn't resolve names. Other schemes and addresses
+  with a user name or password are refused. Top-level navigations outside
+  approved origins are stopped as the web view reports them. The first
+  request may already be sent, and page scripts, embedded content and
+  other subrequests are not confined to approved origins. The WebView
+  is not a network sandbox. After a refused navigation, reopen an
+  approved address before continuing the test.
+- **Watching and taking over.** The agent's tab is marked and says which
+  agent uses it. Agent actions require the tab in the foreground.
+  **Take over** pauses the agent: its next actions wait up
+  to 20 seconds for **Release**, then fail. Tabs use the platform's
+  private WebView sessions, not your regular browser profile. Metro
+  doesn't offer to save downloads, but the WebView can still fetch and
+  stage a file in Metro's data folder. Metro attempts to remove it when
+  the transfer completes, fails or is cancelled, and sweeps leftovers
+  at startup. Closing a tab doesn't guarantee that a staged file is gone.
+  Native download staging and cleanup haven't been verified.
+  Your manual tabs keep their pages across inspector and conversation
+  changes. Unstyled pages use a light canvas, even when Metro is dark.
+  Metro does not change a page's own theme. If all four slots are in use,
+  close a tab before opening another. Metro never replaces a tab to make
+  room. Signing out closes all tabs.
+- **Supervision limit.** In a Linux GTK/Xvfb fixture, hiding and showing
+  a WebView could leave the displayed page on the old frame even after
+  the URL, title and document changed. Physical Linux sessions and a live
+  agent driving the native browser were not tested. If the displayed page
+  stops matching navigation, stop the run. Don't keep testing or rely on
+  that frame to supervise the agent.
+- **What others see.** People who can read the conversation see the
+  addresses the agent opens, the elements it uses (`e12`) and how many
+  characters it typed, never the text. Click and type results don't
+  include the destination page's address or title. Approvals and their
+  outcome appear in the run's activity.
+- **What the model sees.** Page text, headings, links, form fields (never
+  password values) and buttons, and the current document's console messages, as
+  untrusted data. Nothing becomes conversation history.
+- **What pages see.** An ordinary private browser on your computer and
+  network. Don't let an agent sign in for you: agents never type
+  credentials.
+- Click and type use fixed DOM actions, not native or trusted input.
+  After navigation, reload or Take over, take a fresh snapshot before
+  using element refs again. A requested form submission checks the same
+  document and target and won't submit directly to another origin or
+  frame. Page handlers can still send their own requests. Take over
+  stops new actions; it can't undo work already dispatched to the page.
+  Sites that require trusted input may not work. There is no arbitrary
+  code execution tool or screenshot capture.

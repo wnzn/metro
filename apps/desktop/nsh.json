@@ -1,7 +1,7 @@
 {
   "name": "Metro",
   "id": "dev.metro.desktop",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "build": 2,
   "nsh": ">=0.6, <0.7",
   "theme": "theme/theme.json",
@@ -16,7 +16,7 @@
       "read": ["${dataDir}", "${homeDir}/Downloads"],
       "write": ["${dataDir}", "${homeDir}/Downloads"]
     },
-    "process": { "env": ["METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN", "METRO_PROXY_ROUTE", "METRO_PROXY_DIRECT_FOR"] },
+    "process": { "env": ["METRO_DESKTOP_BRIDGE_URL", "METRO_DESKTOP_BRIDGE_TOKEN", "METRO_PROXY_ROUTE", "METRO_PROXY_DIRECT_FOR", "METRO_BROWSER_DEV_ORIGINS", "METRO_VOICE_SCRATCH"] },
     "openUrl": { "schemes": ["https", "http"] },
     "webview": { "hosts": ["*"] },
     "picker": true,
@@ -24,6 +24,7 @@
     "statusBar": true,
     "homeDir": true,
     "audio": true,
+    "notifications": true,
     "application": true
   }
 }

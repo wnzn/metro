@@ -3,6 +3,271 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
+
+- NSH 0.6.1 `nsh check` passed. The Voice, Notifications, Inspector and
+  ChatView suites passed 21, 8, 39 and 32 tests respectively. Stand-ins
+  verified that the narrow Linux cover cancels delayed automatic speech,
+  never sends covered Chat or Space replies for synthesis, and starts a
+  fresh baseline on uncover. A covered Space message stays unread and
+  eligible for the notification sound until the transcript is revealed;
+  the wide inspector leaves read and suppression behavior unchanged.
+  The three narrow Chat cases sent Escape and retained their drafts.
+- Native GTK/Xvfb with a fake Metro API and launcher bridge: Chat and
+  Space layout checks passed at 720×740 and 1440×900 in both themes.
+  The composer stayed available; the narrow transcript was hidden and
+  the wide transcript remained visible. No physical audio device, real
+  speech provider, OS notification delivery or live agent browser was tested.
+
+## Source only: GTK WebView repaint follow-up (2026-11-30, local)
+
+- Compared the same manual tab on `14962a1` and `a6d0195` in the native
+  NSH 0.6.1 GTK/WebKitGTK Xvfb fixture. Without hiding the inspector,
+  address entry, Back, Forward and Reload all updated the native URL and
+  title, the page's own heading, and the window and X11 pixels at 1440×900
+  in both themes. The merged build also passed at 720×740; the old
+  dialog masked the page there even though navigation completed.
+- After hiding and restoring the same WebView, document and history
+  changes still completed, but both captures showed the first page at
+  1440×900 on either revision and at 720×740 on the merged build.
+  The same symptom reproduced without logging in Metro's handlers and in
+  a standalone NSH WebView with no Metro code. Disabling WebKit's DMA-BUF
+  renderer in the fixture did not resolve it. No production workaround or
+  browser policy change was made. Whether it occurs outside this
+  Xvfb/Linux fixture remains unverified.
+
+## Source only: Archive on Linux without a window manager (2026-11-30, local)
+
+- Reproduced on `ec9e7e7` with both `nsh test App.tsx --target linux`
+  and the packaged GTK UI started by the actual Metro launcher. Bare
+  Xvfb gave Metro X11 keyboard focus, but a scratch-only lifecycle
+  label showed `inactive`. Both clients stayed on **Loading Archive…**
+  and a loopback relay saw zero Archive GETs, even though the fixture
+  server returned HTTP 200 and all three items to a direct authenticated
+  request. With Openbox on the same Xvfb display setup, the unmodified
+  steps and packaged UI loaded normally.
+- The fix does one initial read when the window is visible and inactive,
+  without starting periodic refresh there. With the fix, the packaged
+  UI on bare Xvfb made exactly one `GET /v1/archive` (200, Chat thread,
+  Space and Page) and made no further Archive request over an 11-second
+  inactive interval. The native steps also passed there with one GET.
+- Visually checked the fixed package in dark and light at 1440×900 and
+  720×820: the three rows, **Open** and **Unarchive** remained visible.
+  Under Openbox, minimizing stopped Archive reads during an 11-second
+  wait and restoring triggered another HTTP 200 immediately. Moving
+  X11 focus to a visible `xmessage` window without minimizing still
+  allowed one timed read, before and after the fix; X11 focus is not
+  interchangeable with NSH's lifecycle.
+- `nsh check` and `nsh test src/features/Archive.test.tsx` passed (6
+  tests); with the new test on the unmodified UI, only that test failed,
+  stuck on **Loading Archive…**. The test also checks that the active
+  state starts polling and that the background state stops it.
+- Debian 13 x86-64, GTK 4.18.6, NSH 0.6.1; an offline Xvfb container
+  with a disposable local server database and no model or external
+  network. Only the NSH UI was repackaged; the launcher and `d603c76`
+  server were reused. The launcher connected to the fixture as a
+  server, not through **Use locally**. No release installer was used.
+
+## Source only: Metro 0.7.1 release preparation (2026-11-30, local)
+
+- On `a6d0195` plus the version bump, `packaging/release_policy.py version`
+  reported `version=0.7.1` and `prerelease=false`. Offline Linux
+  `cargo metadata --locked` resolved all 10 workspace packages at 0.7.1.
+  `cargo fmt --all --check`, `nsh check` (NSH 0.6.1), the workflow SHA
+  pin check and `actionlint` 1.7.12 all passed. The packaging unittest
+  suites passed: release policy (27), release workflows (35), asset
+  names (19), package (18; 1 MSI case skipped without `METRO_MSI_TOOLS`),
+  CI change classification (29) and runner routing (10).
+- The earlier M1 run at `d603c76` passed 1,533 Rust tests (4 ignored) and
+  strict Clippy; the unchanged desktop at that tip had passed 1,149 NSH
+  tests at `bc08649`. Those runs are not a test of rebuilt 0.7.1 release
+  binaries. The screenshot runs reused the frozen M1 server and runner
+  with the 0.7.1 client source, local fixture data and throwaway accounts.
+- The [screen captures](next-source.md#screenshots) show the item picker,
+  authenticated inline preview, Notifications and Voice on the native
+  Linux GTK 4 host under Xvfb. Six scenario runs produced 20 captures,
+  visually checked at 1440×900 and 720×820 in light and dark. The image
+  rendered in both themes; some settings extend below the fold at the
+  narrow width. Archive is shown in Chromium from the packaged NSH web
+  build against the real loopback server. All four light/dark captures
+  at 1440×900 and 390×844 displayed the archived Chat thread, Space and
+  Page with no horizontal overflow. The native NSH steps host stayed on
+  “Loading Archive…” despite X11 focus, so no native Archive pass is
+  claimed here.
+- No physical microphone or speaker, voice provider, OS notification
+  delivery, Windows/macOS GUI, installed 0.7.1 desktop package or server
+  image was tested in this lane. The test host has no desktop launcher
+  microphone bridge or notification service. Embedded-browser images
+  are omitted; same-tab repaint is a separate check. No tag, push,
+  signing or publication.
+
+## Source only: Linux WebView and Chat thread focus (2026-11-30, local)
+
+- NSH 0.6.1 native Linux host, Debian 13 x86-64, GTK 4.18.6 and WebKitGTK
+  2.54.0 under Xvfb: four passes, at 720×740 and 1440×900 in both Metro
+  themes. The app used a fake Metro API and launcher bridge; its actual
+  WebViews loaded local HTTP fixture pages. Window captures and independent
+  X11 captures show the unstyled page. Window pixels show `#000000` on
+  `#ffffff` even in dark Metro; an authored page kept `#f1ffe4` on `#15382d`,
+  and a page declaring only dark `color-scheme` showed white on `#1e1e1e`.
+  The inspector checklist hid the view; closing and reopening the inspector
+  showed the same unstyled page without another request. These are first
+  loads in separate manual tabs, not a same-tab history or reload gate.
+- `nsh check` passed. `nsh test src/features/inspector/Inspector.test.tsx`
+  passed 39 tests; `nsh test src/features/Archive.test.tsx` passed 5.
+  The packaged web app, served by the Metro test server in Chromium 1208
+  headless shell, passed `tests/e2e/webapp.browser-test.mjs` (10 tests).
+  At 1280×800 the new regression verifies row → More by Tab with a visible
+  focus stop, then opens Delete confirmation using the keyboard alone.
+  A separate browser matrix at 390×844 and 1440×900 in light and dark
+  passed 12 checks: no pointer and emulated touch skip the quick buttons
+  and reach Delete through More; a fine pointer keeps both quick buttons
+  visible at 24×24 on hover and focus.
+- No native Windows/macOS, Wayland, physical touch, display/GPU matrix,
+  native downloads or agent-run browser workflows were exercised.
+
+## Source only: Incremental embedding dispatch (M1 final review, local)
+
+- `cargo test -p metro-server --lib -- search:: device_relay:: providers::`:
+  151 passed. A mock connector delayed its claim while messages were
+  deleted, tombstoned or changed, or the narrower search scope was revoked.
+  The tests checked the actual claim payload and that the cursor did not
+  skip surviving messages. A loopback HTTP provider received only the
+  reloaded batch after a change during provider preparation.
+- `cargo test -p metro-server --test search --test agent_search --test device_relay`:
+  12 passed. Formatting and diff checks passed.
+- No native WebView download staging or cleanup was tested.
+
+## Source only: Incremental message search (M1 re-review finding 3, local)
+
+- `cargo test -p metro-server --lib search::`: 78 passed. The dispatch
+  regression records the mock provider's inputs after deletion, anchor
+  tombstoning and a text change, and checks cursor advancement when no
+  messages survive.
+- `cargo test -p metro-server --test search --test agent_search`: 5 passed.
+  `rustfmt --edition 2024 --check` on the changed Rust modules and
+  `git diff --check` passed.
+- Preview documentation was checked against the source; no GUI check ran.
+
+## Source only: Browser integration (2026-11-30, local)
+
+- NSH 0.6.1: `nsh check` passed. `nsh test src/features/inspector/Inspector.test.tsx`
+  passed 38 tests, including the manual address bar, new tab and reload
+  controls, minimize and conversation transitions, browser Settings saves,
+  web activity and external browser fallback. Headless NSH tests
+  do not load a native page; `nsh test src/features/inspector/browser.test.ts`
+  passed 15 tests with fake view refs, including foreground and local
+  origin consent.
+- `cargo fmt --all --check` and `cargo check --locked -p metro-server --tests`
+  passed. `cargo test --locked -p metro-server --lib browser` passed 10;
+  `--test browser` passed 1; `--test model_routing space_agents_are_owner_managed_and_member_readable`
+  passed 1 (12 default tools, no browser).
+- Native page state and download behavior, platform-specific input, and
+  a configured desktop with a real development origin were not exercised
+  here. The full milestone suite and review are separate.
+
+### Browser findings 5 and 14 (local follow-up)
+
+- `nsh check` and `nsh test src/features/inspector/browser.test.ts`
+  with NSH 0.6.1: 17 tests passed. The view stand-ins cover local consent,
+  foreground and takeover state, stale refs and navigation, and preserving
+  all existing tabs when no slot is free.
+- `cargo test -p metro-server --lib browser::tests`: 9 passed.
+  `rustfmt --edition 2024 --check` on the changed Rust modules passed.
+- A Node VM check ran the fixed action script against a stand-in form:
+  same-document fill/submit worked; document changes, a detached target and
+  cross-origin submission did not submit.
+- Not verified here: native WebView behavior or the real-app visual gate.
+  Check the four-tab refusal and approval controls for focus, text contrast,
+  spacing and wrapping in light and dark at wide and narrow widths.
+
+## Source only: Space thread deletion (2026-11-30, threaddelete lane, local)
+
+Not a release result. The threaddelete lane ran these on the server
+source, with `CARGO_TARGET_DIR` on the lane's own target and
+`CARGO_BUILD_JOBS=4`:
+
+- `cargo test -p metro-server --lib`: 492 passed, 1 ignored. They include
+  four focused `thread_deletion::` unit tests: nothing reaches a deleted
+  thread and tags of it are refused; only exact links to the thread
+  outside code are unlinked (code keeps them); agents' links to it become
+  labels, both in stored replies and in replies or results appended
+  after deletion; and removing a tag keeps the message's other tags.
+- `cargo test -p metro-server --test thread_deletion`: 4 passed (only the
+  owner deletes, never a top-level room; everything in the thread goes; a
+  tombstoned anchor goes with its thread; a running run stops and writes
+  nothing after).
+- Integration suites, all passed: `api` 24, `archive` 3, `attachments` 10,
+  `chat_threads` 5, `compaction` 9, `device_relay` 7,
+  `message_lifecycle` 28, `message_time` 5, `meta_agent` 18,
+  `notifications` 5, `pages` 30, `providers` 17, `refs` 2, `replies` 11,
+  `schedules` 2, `shell` 9, `steering` 14 and `web_search` 21.
+- `--test model_routing`: 23 passed, 1 failed
+  (`space_agents_are_owner_managed_and_member_readable`). The test still
+  expects 11 default tools, but HEAD already has 12. This lane doesn't
+  change it, and the failure was reproduced independently.
+- `cargo clippy -p metro-server --all-targets -- -D warnings` and
+  `cargo fmt --all --check` passed.
+
+Desktop and web app, in `apps/desktop` with the pinned NSH 0.6.1:
+
+- `nsh check` passed (final run).
+- `nsh test` on each file, all passed:
+  `src/features/space/DeleteThread.test.tsx` 4,
+  `src/features/replies/Replies.test.tsx` 13 (4 new) and
+  `src/features/Conversation.test.tsx` 22. Unchanged neighbouring files
+  also passed: `src/features/Archive.test.tsx` 5,
+  `src/features/Shell.test.tsx` 24,
+  `src/features/chatThreads/ChatThreads.test.tsx` 6 and
+  `Navigation.test.tsx` 2.
+
+The desktop tests ran headless on the Linux and iOS profiles against the
+test fake server. Not run: a native GUI, a real browser, or the desktop
+app against a real server.
+
+## Source only: Archive (2026-11-30, archive lane, local)
+
+Not a release result. The archive lane ran these on the server, API,
+desktop and web app sources. Server, with `CARGO_TARGET_DIR` on the
+lane's own target and `CARGO_BUILD_JOBS=4`:
+
+- `cargo test -p metro-server --lib archive::`: 4 passed (access checks,
+  unarchive on a new `message` or `agent` event in the same write, purges
+  on leaving and deleting, and a 0.7.0 database upgrade that keeps its
+  data and reopens cleanly).
+- `cargo test -p metro-server --test archive`: 3 passed (the HTTP
+  contract, `archived` in the Space, room, Chat thread and Page lists,
+  `404` for outsiders and unknown ids on archive and unarchive, Chat
+  thread message, leave, Page soft delete and Space delete).
+- Touched modules' tests: `--test api` 24 passed and `--test replies` 11
+  passed (three list assertions updated for `archived`),
+  `--test chat_threads` 5 and `--test pages` 30 passed, and
+  `--lib -- db:: chat_threads:: pages:: spaces::` 97 passed, 1 ignored.
+- `cargo fmt --all --check` and
+  `cargo clippy -p metro-server --all-targets -- -D warnings` passed.
+
+Desktop and web app, with the pinned NSH 0.6.1:
+
+- `nsh check` passed.
+- `nsh test` on each file, all passed:
+  `src/features/Archive.test.tsx` 5 (hover, keyboard and the Chat thread
+  Delete confirmation on headless Linux; the touch menu on headless iOS;
+  Space threads, **Open** and **Unarchive**; Pages in the web app; a new
+  message bringing a Chat thread back), `Navigation.test.tsx` 2,
+  `src/features/Shell.test.tsx` 24,
+  `src/features/chatThreads/ChatThreads.test.tsx` 6,
+  `src/features/replies/Replies.test.tsx` 9,
+  `src/features/pages/Pages.test.tsx` 50, `WebApp.test.tsx` 7 and
+  `src/ui/theme.test.tsx` 49.
+- `python3 -B -m unittest discover -s packaging -p test_package.py`: 14
+  passed.
+- `nsh package App.tsx --target web --icon assets/metro-256.png` into a
+  scratch folder, then `python3 -B packaging/package.py web-notices` on
+  it, passed; the staged Lucide notice names the Archive and Archive
+  Restore glyphs.
+
+Not run: a native GUI or a real browser.
+
 ## Source only: Windows test profiles (2026-11-30, local)
 
 `actionlint` 1.7.12 passed, and `python3 -B -m unittest discover -s packaging`
@@ -10,6 +275,107 @@ ran 299 tests with 23 skips. This checks the workflow contract locally:
 `windows-tests` uses debug on non-release runs and keeps uncached release-mode
 tests for official releases. A GitHub PR run is still needed to verify the
 native Windows tests and measure the timing.
+
+## Source only: desktop microphone (2026-11-30, voice-native lane, local)
+
+In the source, not released. The voice-native lane (`lane/071-voice-native`)
+ran, on Linux x64 with ALSA headers:
+
+- `cargo test -p metro-connector --lib desktop::` (37, including 5 new in
+  `desktop::mic`: 48 kHz stereo to 16 kHz mono WAV, the 10-minute cut,
+  refused, missing, silent and failed microphones, and the bridge routes over
+  loopback HTTP with a stand-in capture), `--test desktop_bridge` (7),
+  `--test desktop_web_search` (7) and `cargo test -p metro-desktop` (17 and 8;
+  the real-microphone test is `#[ignore]`d): all passed. Run by hand, that
+  test reported `mic_no_device` on this headless machine.
+- `cargo clippy -p metro-desktop -p metro-connector --all-targets -D
+  warnings` and `cargo fmt --check`: clean. `cargo check --target
+  x86_64-pc-windows-gnu -p metro-desktop --all-targets` in
+  `metro-package-builder:windows-gnu`: clean.
+- `packaging/cargo-notices.py` for `metro-desktop`, `metro-server` and
+  `metro-tui` on Linux, Windows (MSVC) and macOS (arm64) targets: generation
+  ran, but the macOS objc2 entries then carried only the upstream licensing
+  overview, not the MIT grant and copyright notices.
+- `python3 -m unittest` of `packaging/test_release_workflow.py` (35),
+  `test_package.py` (15) and `test_ci_runner_routing.py` (10): passed.
+- `nsh check`, and `nsh test` on `Voice.test.tsx` (7), `device/bridge.test.ts`
+  (3) and `ModelConnections.test.tsx` (18): passed.
+
+**Not demonstrated:** recording from a real microphone on any platform, the
+macOS permission prompt, Windows privacy settings, and a packaged build.
+
+## Source only: voice (2026-11-30, voice lane, local)
+
+In the source, not released. The voice lane (`lane/071-voice`) ran, on
+Linux x64:
+
+- `cargo test -p metro-model-protocol`: 19 unit tests (4 new audio checks:
+  audio types, WAV length, transcription and speech bounds) and its
+  integration tests, all passed.
+- `cargo test -p metro-server --lib providers::`: 36 passed, including the
+  new 0.7.0 upgrade test (`a_070_database_gains_the_voice_capabilities_and_keeps_its_rows`).
+- `cargo test -p metro-server --test voice --test providers --test
+  provider_sharing --test web_app --test connection_models --test
+  media_embeddings --test search`: 2, 17, 21, 3, 4, 8 and 4 passed.
+  `tests/voice.rs` runs against a loopback fake of OpenAI's audio API.
+- `cargo clippy -p metro-model-protocol -p metro-server --all-targets -- -D
+  warnings` and `cargo fmt --all -- --check`: clean.
+- `nsh check` (NSH 0.6.1): clean. `nsh test` on
+  `src/features/voice/Voice.test.tsx` (5, new), `providerGroups.test.ts`
+  (13), `ModelConnections.test.tsx` (18), `SettingsNavigation.test.tsx`
+  (5), `Conversation.test.tsx` (22), `dms/Messaging.test.tsx` (8),
+  `ui/theme.test.tsx` (49), `Shell.test.tsx` (24) and `WebApp.test.tsx`
+  (7): all passed.
+
+**Not demonstrated:** recording in a real browser (the desktop tests use a
+stand-in recorder), playback on any desktop platform or browser, and any
+real OpenAI or self-hosted Whisper or speech endpoint.
+
+### M1 voice review fixes (source only, local)
+
+- NSH 0.6.1 `nsh check` and `nsh test src/features/voice/Voice.test.tsx`
+  (13 passed): pre-record disclosure, cancellation and auto-upload at the
+  time limit; fake browser recorder failures and per-track release; exact
+  scratch-file cleanup with a fake filesystem; scoped automatic speech,
+  late replies, access loss, Settings, opt-out and inactivity.
+- Launcher `cargo check --offline --locked -p metro-desktop --bin
+  metro-desktop` passed with the local ALSA development files.
+- Nine targeted packaging, installer and workflow tests passed. Tested
+  exact renderer sound bytes and launcher-only ALSA policy with fixtures.
+  Runtime package file lists include `libasound.so.2` on
+  [Debian 13](https://packages.debian.org/trixie/amd64/libasound2t64/filelist),
+  [Ubuntu 24.04](https://packages.ubuntu.com/noble/amd64/libasound2t64/filelist),
+  [Arch](https://archlinux.org/packages/extra/x86_64/alsa-lib/files/) and
+  [Fedora](https://packages.fedoraproject.org/pkgs/alsa-lib/alsa-lib/fedora-43.html).
+- Ran offline Cargo notice generation for arm64 macOS against the locked
+  desktop, server and terminal-client dependencies, then ran the package
+  content check on the generated file. The objc2 sections carry the
+  original overviews, the [upstream MIT notice](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt)
+  and the [predecessor's attribution](https://github.com/SSheldon/rust-objc/blob/c8696b0cd1932fdf1b5b22c03af86f32a934f42f/LICENSE.txt).
+  This checked the notice content, not a signed macOS archive.
+
+**For the integrated gate:** check the real Linux artifact, and check the
+dictation notice and recording controls in light and dark at wide and
+narrow widths for keyboard focus, contrast, spacing and wrapping. No real
+microphone or playback was tested in this review.
+
+### M1 voice re-review fixes (source only, local)
+
+- `cargo test --locked -p metro-server --test voice`: 3 passed. Two
+  clients and a held loopback provider response verified that opt-out
+  blocks new automatic provider calls and withholds stale audio even after
+  re-enabling. Manual speech still works with automatic reading off.
+- NSH 0.6.1 `nsh check` and `nsh test src/features/voice/Voice.test.tsx`:
+  19 passed in the final run. Headless coverage includes delayed playback
+  after another client opts out, leaving the Settings microphone test at
+  each stage, picker isolation on sign-out, and no capture on older
+  servers. The tests use stand-ins for the browser recorder and launcher.
+- The real-app visual gate, real microphone permission/capture and audio
+  playback were not exercised in this lane.
+- Windows signing fixture follow-up: `python3 -m unittest discover -s
+  packaging/windows-signing -p 'test_*.py'` passed (35 passed, 6 skipped).
+  The branded inventory fixture uses the checkout's notification sound;
+  production inventory validation is unchanged.
 
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 

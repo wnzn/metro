@@ -64,7 +64,8 @@ const NO_AGENT: &str = "no such agent";
 const FIRST_COLOR: usize = 1;
 
 /// Every entry an agent's tool allowlist may hold. The web tools run on the
-/// computer of whoever asks (`crate::web_tools`).
+/// computer of whoever asks (`crate::web_tools`), the browser in their
+/// desktop app (`crate::browser`; opt-in, never a default).
 pub fn all_tools() -> Vec<String> {
     RunnerTool::ALL
         .iter()
@@ -74,12 +75,15 @@ pub fn all_tools() -> Vec<String> {
         .chain([
             crate::web_tools::WEB_SEARCH.to_owned(),
             crate::web_tools::WEB_FETCH.to_owned(),
+            crate::agent_search::SPACE_SEARCH.to_owned(),
+            crate::browser::BROWSER.to_owned(),
         ])
         .collect()
 }
 
 /// What a new agent gets. Pages tools are opt-in, even for the Space's
-/// built-in agent; web tools are on (0.7.0) and owners can turn them off.
+/// built-in agent; web tools (0.7.0) and Space search (0.7.1) are on and
+/// owners can turn them off.
 pub(crate) fn default_tools() -> Vec<String> {
     RunnerTool::DEFAULT
         .iter()
@@ -88,6 +92,7 @@ pub(crate) fn default_tools() -> Vec<String> {
         .chain([
             crate::web_tools::WEB_SEARCH.to_owned(),
             crate::web_tools::WEB_FETCH.to_owned(),
+            crate::agent_search::SPACE_SEARCH.to_owned(),
         ])
         .collect()
 }
@@ -250,6 +255,24 @@ pub(crate) fn migrate_skill_tool(conn: &Connection) -> anyhow::Result<()> {
         add_to_saved_lists(&tx, &[RunnerTool::SkillRead.runner_name()], |tools| {
             tools.iter().any(|t| t == read)
         })?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.1): Space search is on by default (read-only,
+/// within the Space, as the person who asked), so every readable saved
+/// allowlist gains `space_search` the same way. Unreadable allowlists stay
+/// as saved; owners can turn it off again.
+pub(crate) fn migrate_search_tool(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_space_search_v071', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        add_to_saved_lists(&tx, &[crate::agent_search::SPACE_SEARCH], |_| true)?;
     }
     tx.commit()?;
     Ok(())

@@ -367,6 +367,7 @@ pub fn delete(db: &Db, who: &Human, id: &str) -> anyhow::Result<Option<Deleted>>
         "DELETE FROM chat_threads WHERE user_id = ?1 AND id = ?2",
         params![who.id, id],
     )?;
+    crate::notifications::chat_thread_deleted(&tx, &who.id, id)?;
     // A deleted anchor stayed only for its thread: it goes with it.
     let mut events = Vec::new();
     if let Some(anchor) = anchor {
@@ -466,7 +467,18 @@ impl From<ThreadError> for ApiError {
 }
 
 async fn list_threads(State(state): State<AppState>, who: Human) -> ApiResult<Json<Value>> {
-    let threads = db(&state, move |db| Ok(list(&db.lock(), &who.id)?)).await?;
+    let threads = db(&state, move |db| {
+        let conn = db.lock();
+        let archived =
+            crate::archive::ids_in(&conn, &who.id, crate::archive::Kind::ChatThread, None)?;
+        let mut threads: Vec<Value> = list(&conn, &who.id)?
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut threads, &archived);
+        Ok(threads)
+    })
+    .await?;
     Ok(Json(json!({ "threads": threads })))
 }
 

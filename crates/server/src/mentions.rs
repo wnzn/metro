@@ -399,7 +399,7 @@ fn is_handle(id: &str) -> bool {
 }
 
 /// Characters allowed right before `@` for it to start a mention.
-fn opens_token(prev: Option<char>) -> bool {
+pub(crate) fn opens_token(prev: Option<char>) -> bool {
     match prev {
         None => true,
         Some(c) => {
@@ -428,7 +428,7 @@ fn valid_span_label(label: &str) -> bool {
 }
 
 /// True if `rest` (the text right after a matched handle) ends the token.
-fn closes_token(rest: &str) -> bool {
+pub(crate) fn closes_token(rest: &str) -> bool {
     let trimmed = rest.trim_start_matches(|c: char| {
         matches!(
             c,
@@ -439,7 +439,7 @@ fn closes_token(rest: &str) -> bool {
 }
 
 /// Byte ranges of `text` that are code (fenced blocks and inline spans).
-fn code_ranges(text: &str, spans: &[MentionSpan]) -> Vec<(usize, usize)> {
+pub(crate) fn code_ranges(text: &str, spans: &[MentionSpan]) -> Vec<(usize, usize)> {
     // Typed labels are opaque to Markdown. Replace only their bytes in
     // this private view, preserving offsets, line breaks and every marker
     // outside the spans. Non-whitespace also keeps a label after a fence

@@ -8,7 +8,7 @@ import { effect, Image, signal, Text, untracked, Video, View } from "nsh";
 import type { VideoRef } from "nsh";
 import { Button, Slider } from "nsh/base";
 import { MediaGlyphIcon } from "./library";
-import { cx } from "./tokens";
+import { cx, focusRingClass } from "./tokens";
 
 export * from "./library";
 export * from "./quickMedia";
@@ -28,6 +28,24 @@ export function MediaImage(props: Testable & { src: string; onError?: (message: 
       />
     </View>
   );
+}
+
+/** A tagged image inside a message: bounded, its whole picture fitted; pressing it opens it. */
+export function InlineImage(props: Testable & { src: string; onPress: () => void; onError?: () => void }) {
+  return (
+    <Button class={cx("w-[240px] max-w-full h-[160px] items-center justify-center overflow-hidden rounded-(--radius-sm) border border-border bg-muted hover:opacity-90", focusRingClass)}
+      testID={props.testID} accessibilityLabel={props.accessibilityLabel} onPress={props.onPress}>
+      <Image src={props.src} class="w-full h-full" style={{ objectFit: "contain" }} onError={() => props.onError?.()} />
+    </Button>
+  );
+}
+
+/** Same footprint as the image, without adding a stop to the tab order. */
+export function InlineImageStatus(props: Testable & { text: string }) {
+  return <View class="w-[240px] max-w-full h-[160px] items-center justify-center rounded-(--radius-sm) border border-border bg-muted"
+    testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
+    <Text class="text-sm text-muted-foreground">{props.text}</Text>
+  </View>;
 }
 
 /**

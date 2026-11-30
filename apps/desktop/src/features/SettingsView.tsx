@@ -17,11 +17,13 @@ import type { IconName } from "../ui";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ConnectionBanner } from "./Conversation";
 import { MonitoringSettings } from "./MonitoringSettings";
+import { NotificationSettings } from "./NotificationSettings";
 import { ProfileSettings } from "./profile/ProfileSettings";
 import { ProvidersSettings } from "./ProvidersSettings";
 import { ModelChoicesSettings } from "./ModelChoicesSettings";
 import { MetaSettings } from "./meta/MetaSettings";
 import { RunnersSettings } from "./RunnersSettings";
+import { SpeechToTextSettings, TextToSpeechSettings } from "./voice/VoiceSettings";
 
 type Page = { section: SettingsSection; label: string; icon: IconName; hook?: string };
 type ExtensionPage = { Page: () => JSX.Element; dot?: () => string | undefined };
@@ -38,7 +40,12 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "connections", label: "Model connections", icon: "providers", hook: "providers" },
     { section: "models", label: "Model choices", icon: "routing", hook: "routing" },
     { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
+    { section: "notifications", label: "Notifications", icon: "bell" },
     { section: "runners", label: "Runners", icon: "runner" },
+  ] },
+  { id: "voice", label: "Voice", pages: [
+    { section: "speech-to-text", label: "Speech to text", icon: "mic" },
+    { section: "text-to-speech", label: "Text to speech", icon: "volume" },
   ] },
   { id: "computer", label: "This computer", pages: [
     { section: "websearch", label: "Web search", icon: "search" },
@@ -189,6 +196,15 @@ function SettingsPage() {
       </If>
       <If when={settingsSection() === "metro-chat"}>
         <MetaSettings />
+      </If>
+      <If when={settingsSection() === "notifications"}>
+        <NotificationSettings />
+      </If>
+      <If when={settingsSection() === "speech-to-text"}>
+        <SpeechToTextSettings />
+      </If>
+      <If when={settingsSection() === "text-to-speech"}>
+        <TextToSpeechSettings />
       </If>
       <If when={settingsSection() === "monitoring"}>
         <MonitoringSettings />

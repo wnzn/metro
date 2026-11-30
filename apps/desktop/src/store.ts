@@ -1,5 +1,5 @@
 // App state and the sync loop. Pages read these signals and call these
-// functions; nothing here knows about the UI.
+// functions.
 //
 // Model
 // - A user signs in to a server with a bearer token, sees the Spaces they own
@@ -34,12 +34,13 @@
 //   here with onTransientClear / onSessionEnd).
 
 import { announce, batch, computed, effect, signal, Storage, untracked } from "nsh";
-import { ApiError, createClient, isCanonicalMessageRow, parseDeletion, parseReaction } from "./api/client";
+import { ApiError, createClient, isCanonicalMessageRow, parseDeletion, parseReaction, parseRoomDeleted } from "./api/client";
 import type { ChatDelivery, ChatThread, Client, Deletion, Me, Member, Mention, ReplyAddress, Room, RoomEvent, Run, Space, SpaceMessageBody, TurnModelChoice } from "./api/client";
 export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
 import { plainHttpAccepted } from "./plainHttp";
 import { webOrigin } from "./platform";
+import { inspectorCoversConversation } from "./conversationLayout";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
 import type { CommandPlace } from "./features/commands/registry";
 import { isRoomCompactionMiss } from "./features/activity/group";
@@ -49,6 +50,8 @@ import {
 } from "./features/mentions/draft";
 import type { MentionDirectory, MentionDraft, MentionRecipient, MentionSelection, MentionSend } from "./features/mentions/draft";
 import { confirmChangedAutomaticMentions } from "./features/mentions/preflight";
+import { EMPTY_REF_DRAFT, updateRefDraft, wireRefs } from "./features/refs/draft";
+import type { RefDraft } from "./features/refs/draft";
 import type { PostedSenderNotes, SenderNoticeDetails } from "./features/senderNotices/response";
 import { renderedRecipientsKey } from "./features/senderNotices/response";
 
@@ -80,12 +83,13 @@ export type View = "room";
  * outside every Space), or Settings, which opens as a modal over whichever of
  * those is underneath.
  */
-export type Place = "chat" | "space" | "settings" | "search" | "library" | "pages" | "schedules" | "dm";
+export type Place = "chat" | "space" | "settings" | "search" | "library" | "pages" | "schedules" | "archive" | "dm";
 /** Where the main panel is under any modal: never Settings. */
 export type MainPlace = Exclude<Place, "settings">;
 /** The pages of Settings. Reachable with or without any Space. */
 export type SettingsExtension = "websearch" | "about";
-export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "monitoring" | "appearance" | SettingsExtension;
+export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "notifications" | "monitoring" | "appearance"
+  | "speech-to-text" | "text-to-speech" | SettingsExtension;
 type SettingsAlias = "providers" | "routing";
 const settingsExtensions = signal<readonly SettingsExtension[]>([]);
 export const settingsExtensionAvailable = (section: SettingsExtension) => settingsExtensions().includes(section);
@@ -178,6 +182,7 @@ const activeScope = computed(() => {
 export const activeEvents = computed(() => eventsByScope()[activeScope()] ?? EMPTY_EVENTS);
 /** Events of the open Chat: the main Chat or the open thread. */
 export const chatEvents = computed(() => eventsByScope()[activeChatScope()] ?? EMPTY_EVENTS);
+
 /** Events of the main Chat, wherever the Chat is. */
 export const mainChatEvents = computed(() => eventsByScope()[CHAT] ?? EMPTY_EVENTS);
 /** Chat turns this session started, by id and their message, before their `started` (or `steered`) marker arrives. */
@@ -214,6 +219,13 @@ function dropPendingTurn(id: string) {
   if (pendingChatTurns().some((p) => p.id === id)) pendingChatTurns.set(pendingChatTurns().filter((p) => p.id !== id));
 }
 export const activeLoaded = computed(() => !!loadedScopes()[activeScope()]);
+/** An empty, access-checked refresh is the end of a transcript's catch-up.
+ * A returning reader uses one started after its return as history. */
+let transcriptAttempt = 0;
+export const transcriptAttemptNow = () => transcriptAttempt;
+export const activeTranscriptCheck = signal<{ scope: string; attempt: number } | null>(null);
+const transcriptRefused = signal<string | null>(null);
+export const activeTranscriptRefused = computed(() => transcriptRefused() === activeScope());
 const reactionsByScope = signal<Record<string, Reactions>>({});
 export const activeReactions = computed(() => reactionsByScope()[activeScope()] ?? EMPTY_REACTIONS);
 const roomScope = (roomId: string) => scopeKey(activeSpaceId() ?? "", roomId);
@@ -252,6 +264,34 @@ function forgetReplySelection(scope: string) {
 export const reactionPending = signal<string | null>(null);
 
 export const view = signal<View>("room");
+
+export type OnScreen =
+  | { kind: "room"; spaceId: string; roomId: string; last: number }
+  | { kind: "chat"; threadId: string | null; last: number };
+/**
+ * The Space rooms, threads or Chat conversation shown in the main panel
+ * (under Settings too, but excluding the transcript replaced by the narrow
+ * Linux inspector), each with its newest loaded event (0: none yet).
+ */
+export const onScreen = computed<readonly OnScreen[]>(() => {
+  const last = (scope: string) => (eventsByScope()[scope] ?? EMPTY_EVENTS).at(-1)?.id ?? 0;
+  if (basePlace() === "chat") {
+    if (inspectorCoversConversation()) return [];
+    const thread = activeChatThreadId();
+    return [{ kind: "chat", threadId: thread, last: last(chatScopeOf(thread)) }];
+  }
+  const sid = activeSpaceId(), rid = activeRoomId();
+  if (basePlace() !== "space" || view() !== "room" || !sid || !rid) return [];
+  const pane = replyPane();
+  const visible = inspectorCoversConversation() ? [] : [rid];
+  if (pane) visible.push(pane.roomId); // The separate reply pane is not covered by the inspector.
+  return visible.map(roomId => ({ kind: "room" as const, spaceId: sid, roomId, last: last(scopeKey(sid, roomId)) }));
+});
+/** Whether the transcript for activeEvents (the composer's destination) is shown. */
+export function activeTranscriptOnScreen(): boolean {
+  const scope = activeScope();
+  return onScreen().some(v => scope === (v.kind === "chat" ? chatScopeOf(v.threadId) : scopeKey(v.spaceId, v.roomId)));
+}
 /** Why personal Chat is unavailable, until a newer check can read or post to it. */
 export const chatUnavailable = signal<string | null>(null);
 
@@ -307,6 +347,10 @@ const memberAliasScope = computed(() => aliasVisit() && aliasRoster()
 const EMPTY_DIRECTORY: MentionDirectory = { members: [], agents: [] };
 const EMPTY_MENTION_DRAFT: MentionDraft = { text: "", anchors: [] };
 export const mentionDraft = signal<MentionDraft>(EMPTY_MENTION_DRAFT);
+/** The active place's tagged items (`#`), bound to the draft's text (src/features/refs). */
+export const refDraft = signal<RefDraft>(EMPTY_REF_DRAFT);
+/** `refDraft` for the current draft text: any edit since it was last written keeps only untouched tags. */
+export const currentRefDraft = () => updateRefDraft(refDraft(), draft());
 const editDirectory = signal<MentionDirectory | null>(null);
 type MentionConfirmation = { directory: MentionDirectory; current: () => boolean };
 const mentionConfirmation = signal<MentionConfirmation | null>(null);
@@ -381,6 +425,15 @@ let chatProbeAfter = 0;
 const roomListRequests = new Map<string, number>();
 // A newer complete snapshot also supersedes older discoveries of unknown ids.
 let lastMembershipRequest = 0;
+// An in-flight list is still useful access evidence, but cannot undo a
+// newer acknowledged Archive change.
+const roomArchiveWatermarks = new Map<string, number>();
+let spaceArchiveWatermark = 0;
+
+function keepArchiveFlags<T extends { id: string; archived?: boolean }>(list: readonly T[], previous: readonly T[]) {
+  const flags = new Map(previous.map(item => [item.id, item.archived]));
+  return list.map(item => flags.has(item.id) ? { ...item, archived: flags.get(item.id) } : item);
+}
 
 function trackAccessRead(reads: Map<number, Promise<void>>, request: number) {
   let resolve!: () => void;
@@ -465,6 +518,7 @@ function beginSpaceRead(sid: string, request = nextAccessRequest()) {
       });
     },
     publishRooms(list: readonly Room[], keepActiveOtherThan?: string) {
+      if (request < (roomArchiveWatermarks.get(sid) ?? 0)) list = keepArchiveFlags(list, roomsOf(sid));
       roomsBySpace.set({ ...roomsBySpace(), [sid]: keepNewerRooms(sid, list, request, keepActiveOtherThan) });
     },
     async deny(apply: () => void) {
@@ -777,7 +831,7 @@ export function openChatThread(id: string | null) {
 }
 
 /** Open a destination outside a Space. Explicit sub-route moves also supersede old navigation intents. */
-export function openPlace(where: "search" | "library" | "pages" | "schedules" | "dm", { subrouteChanged = false } = {}) {
+export function openPlace(where: "search" | "library" | "pages" | "schedules" | "archive" | "dm", { subrouteChanged = false } = {}) {
   if (basePlace() === where && !settingsOpen()) {
     if (subrouteChanged) {
       navigationGeneration++;
@@ -800,8 +854,16 @@ export function openPlace(where: "search" | "library" | "pages" | "schedules" | 
 /** Deep links must land on the exact room or stay where they are. Validate
  * with a fresh membership-checked list before changing navigation. */
 export async function openExactRoom(spaceId: string, roomId: string, stillHere: () => boolean, eventId?: number): Promise<boolean> {
+  return openVerifiedRoom(spaceId, roomId, stillHere, eventId);
+}
+
+export function openVerifiedSpace(spaceId: string, stillHere: () => boolean): Promise<boolean> {
+  return openVerifiedRoom(spaceId, null, stillHere);
+}
+
+async function openVerifiedRoom(spaceId: string, target: string | null, stillHere: () => boolean, eventId?: number): Promise<boolean> {
   const c = client;
-  if (!c || switchingSpace() || !roomId || !spaces().some(s => s.id === spaceId)) return false;
+  if (!c || switchingSpace() || target === "" || !spaces().some(s => s.id === spaceId)) return false;
   const generation = navigationGeneration;
   const read = beginSpaceRead(spaceId);
   let result: Room[];
@@ -813,8 +875,9 @@ export async function openExactRoom(spaceId: string, roomId: string, stillHere: 
     throw error;
   }
   const list = read.finishRooms(result);
+  const roomId = target ?? pickRoom(spaceId, list ?? EMPTY_ROOMS);
   const room = list?.find(r => r.id === roomId);
-  if (switchingSpace() || generation !== navigationGeneration || !stillHere() || !room) return false;
+  if (switchingSpace() || generation !== navigationGeneration || !stillHere() || !roomId || !room) return false;
   navigationGeneration++;
   lastRoomBySpace.set(spaceId, room.anchorEventId && room.parentRoomId ? room.parentRoomId : roomId);
   batch(() => {
@@ -832,6 +895,34 @@ export async function openExactRoom(spaceId: string, roomId: string, stillHere: 
   rememberSpace(spaceId);
   kick();
   return true;
+}
+
+/** Check an Archive link against a fresh Chat thread list before navigating. */
+export async function openExactChatThread(id: string, stillHere: () => boolean): Promise<boolean> {
+  const current = startupReadGuard();
+  if (!await refreshChatThreads(true) || !current() || !stillHere() || !chatThreads().some(t => t.id === id)) return false;
+  openChatThread(id);
+  return true;
+}
+
+/** Update visible lists after the server confirms a personal archive change.
+ * The normal polling loop still owns the authoritative snapshots. */
+export function applyArchiveFlag(kind: "space" | "thread" | "chat_thread", id: string, spaceId: string | undefined, archived: boolean) {
+  const flag = <T extends { id: string }>(item: T) => item.id === id ? { ...item, archived } : item;
+  if (kind === "chat_thread") {
+    setChatThreads(chatThreads().map(flag));
+    lastChatThreadsRefresh = 0;
+  } else if (kind === "space") {
+    spaceArchiveWatermark = nextAccessRequest();
+    spaces.set(spaces().map(flag));
+    lastListsRefresh = 0;
+  } else if (spaceId) {
+    roomArchiveWatermarks.set(spaceId, nextAccessRequest());
+    const cached = roomsBySpace();
+    if (cached[spaceId]) roomsBySpace.set({ ...cached, [spaceId]: cached[spaceId].map(flag) });
+    lastListsRefresh = 0;
+  }
+  kick();
 }
 
 /**
@@ -1163,6 +1254,7 @@ function purgeSpace(spaceId: string, unlist: boolean) {
   // Keep denial evidence for the session. A complete list may still be on
   // the wire from before the denial, even if this id was unknown to it.
   roomListRequests.delete(spaceId);
+  roomArchiveWatermarks.delete(spaceId);
   const prefix = scopeKey(spaceId, "");
   for (const key of pendingAccessReads.keys()) if (key.startsWith(prefix)) pendingAccessReads.delete(key);
   for (const key of [...cursors.keys()]) if (key.startsWith(prefix)) cursors.delete(key);
@@ -1304,7 +1396,9 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
       roomDeniedAtOrAfter(scopeKey(sid, thread.id), request)) return false;
     verifyRoomAccess(sid, thread.id, request);
     batch(() => {
-      roomsBySpace.set({ ...roomsBySpace(), [sid]: [...roomsOf(sid).filter(r => r.id !== thread.id), thread] });
+      const rows = roomsOf(sid);
+      const archived = rows.find(r => r.id === thread.id)?.archived;
+      roomsBySpace.set({ ...roomsBySpace(), [sid]: [...rows.filter(r => r.id !== thread.id), { ...thread, archived }] });
       replyAnchor.set(event);
       openedReply.set({ parentId: parent.id, roomId: thread.id, anchorId: event.id });
       focusTarget.set(null);
@@ -1762,7 +1856,7 @@ function upsertChatThread(thread: ChatThread) {
   setChatThreads([thread, ...chatThreads().filter(t => t.id !== thread.id)]);
 }
 
-async function refreshChatThreads() {
+async function refreshChatThreads(reportError = false) {
   const c = client;
   if (!c || !chatThreadsSupported()) return;
   lastChatThreadsRefresh = Date.now();
@@ -1775,9 +1869,11 @@ async function refreshChatThreads() {
     setChatThreads(list);
     // Deleted elsewhere (another device): leave it.
     if (open && !list.some(t => t.id === open)) forgetChatThread(open, true);
+    return true;
   } catch (error) {
     if (!ok()) return;
     if (error instanceof ApiError && error.kind === "not_found") chatThreadsSupported.set(false);
+    if (reportError) throw error;
   }
 }
 
@@ -1882,7 +1978,7 @@ export async function renameChatThread(id: string, title: string): Promise<boole
   if (!name) return false;
   const thread = await chatThreadAction("Could not rename the thread", c => c.renameChatThread(id, name));
   if (!thread) return false;
-  setChatThreads(chatThreads().map(t => (t.id === id ? thread : t)));
+  setChatThreads(chatThreads().map(t => (t.id === id ? { ...thread, archived: t.archived } : t)));
   announce("Thread renamed");
   return true;
 }
@@ -1905,6 +2001,23 @@ export async function deleteChatThread(id: string): Promise<boolean> {
 function tombstoneOf(e: RoomEvent): RoomEvent {
   return { id: e.id, kind: "deleted", actor: e.actor, text: "", ...(e.actorId ? { actorId: e.actorId } : {}),
     ...(e.createdAt ? { createdAt: e.createdAt } : {}), ...(e.replies ? { replies: e.replies } : {}) };
+}
+
+/**
+ * Threads of `scope` were deleted: their anchors lose the reply summary, and
+ * a tombstone kept only for one of them goes too (the server removed it).
+ */
+function detachThreads(scope: string, gone: ReadonlySet<string>, rows: readonly RoomEvent[]): readonly RoomEvent[] {
+  if (!gone.size || !rows.some(row => row.replies && gone.has(row.replies.roomId))) return rows;
+  const next = rows.filter(row => {
+    if (!row.replies || !gone.has(row.replies.roomId)) return true;
+    if (row.kind === "deleted") return false;
+    // Keep the canonical row identity used to bind private sender notices.
+    delete row.replies;
+    return true;
+  });
+  eventsByScope.set({ ...eventsByScope(), [scope]: next });
+  return next;
 }
 
 /** Removes (or tombstones) deleted events of `scope` and drops their reactions; the rows after. */
@@ -1960,6 +2073,9 @@ type DraftSend =
   | { kind: "message"; invokeAgent: boolean; choice?: TurnModelChoice | ModelChoice; agentId?: string; replyAgentId?: string }
   | { kind: "chat-note" };
 
+const TAG_CHANGED = "A tagged item changed while you edited it. Tag it again with #. Nothing was sent.";
+const TAG_REFUSED = "An item you tagged isn't available here any more, or was renamed. Remove it or tag it again with #. Nothing was sent.";
+
 async function sendDraft(intent: DraftSend): Promise<void> {
   const chat = basePlace() === "chat";
   const saveNote = intent.kind === "chat-note";
@@ -1969,7 +2085,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
   const submittedText = draft();
   if (isCommandDraft(submittedText)) return runComposerCommand();
   const escaped = submittedText.startsWith("//");
-  const text = (escaped ? submittedText.slice(1) : submittedText).trim();
+  const unescaped = escaped ? submittedText.slice(1) : submittedText;
+  const text = unescaped.trim();
+  const submittedRefs = currentRefDraft();
+  // Tags of what is sent: Chat sends the trimmed text; a Space the text as typed.
+  const refsFor = (sent: string, from: number) => submittedRefs.anchors.length ? wireRefs(submittedRefs, from, sent) : [];
   const sid = activeSpaceId();
   const rid = composerRoomId();
   const c = client;
@@ -2026,6 +2146,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     }
     address = result.body;
   }
+  const chatRefs = chat ? refsFor(text, (escaped ? 1 : 0) + unescaped.length - unescaped.trimStart().length) : [];
+  if (!chatRefs) {
+    actionError.set(TAG_CHANGED);
+    return;
+  }
   const willAsk = invokeAgent || reply?.askAgent || address?.mentions?.some(m => m.kind === "agent");
   const selected = typeof pickModel === "function" ? (willAsk ? pickModel() : {}) : { choice: pickModel };
   if (selected.error) {
@@ -2056,11 +2181,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     if (chat) {
       origin = captureSendOrigin(c, to);
       if (saveNote) {
-        await c.saveChatNote(text, ids, thread);
+        await c.saveChatNote(text, ids, thread, chatRefs);
         origin.acknowledge(null);
       } else {
         const delivery = chatDelivery();
-        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread);
+        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread, chatRefs);
         origin.acknowledge(sent.notes);
         if (sent.turn && sameSession()) {
           const turn = { ...sent.turn, delivery };
@@ -2099,7 +2224,12 @@ async function sendDraft(intent: DraftSend): Promise<void> {
         ...body, text: body.text.slice(1),
         ...(body.spans ? { spans: body.spans.map(s => ({ ...s, start: s.start - 1, end: s.end - 1 })) } : {}),
       } : body;
-      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply);
+      const spaceRefs = refsFor(outgoing.text, escaped ? 1 : 0);
+      if (!spaceRefs) {
+        if (here()) actionError.set(TAG_CHANGED);
+        return;
+      }
+      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply, spaceRefs);
       origin.acknowledge(sent.notes);
       // Shown already; System One's sender-only notes follow without holding the composer.
       if (sent.decisionsPending !== null) void collectDecisions(c, origin, sid!, rid!, sent.decisionsPending, outgoing, reply);
@@ -2136,6 +2266,8 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     if (origin && isAccessDenial(error)) origin.deny();
     if (!here()) return;
     handleActionError(error, saveNote ? "Could not save the note" : invokeAgent ? (chat ? "Could not ask your agent" : "Could not ask the agent") : "Could not send the message", origin || chat ? undefined : sid!);
+    // The server refused a tag: it changed since it was picked. Never retargeted; the draft stays.
+    if (error instanceof ApiError && error.status === 409 && /item you tagged/.test(error.message)) actionError.set(TAG_REFUSED);
     const shown = actionError();
     if (files && shown) actionError.set(chat
       ? `${shown} Its files are already in the Library; ${retryAction} again won't upload them twice.`
@@ -2904,7 +3036,7 @@ function clearTransient(keepReply = false) {
 // Drafts are per place: each room or thread, and the personal Chat, keeps its
 // own text and range bindings. `draft` and `mentionDraft` are the active place's;
 // switching stashes them under the place left and restores the new one's.
-const stashedDrafts = signal<Record<string, { text: string; mention: MentionDraft; directory: MentionDirectory | null }>>({});
+const stashedDrafts = signal<Record<string, { text: string; mention: MentionDraft; directory: MentionDirectory | null; refs?: RefDraft }>>({});
 /** Some place other than the active one has a draft not sent yet. */
 export const stashedDraftPending = computed(() => Object.values(stashedDrafts()).some((d) => d.text.trim().length > 0));
 // A pending Chat turn is settled only by its own `started` marker or by the
@@ -2924,6 +3056,14 @@ effect(() => {
   const settled = pending.filter((p) => own.has(p.id) || steered.has(p.eventId));
   if (settled.length) untracked(() => pendingChatTurns.set(pending.filter((p) => !settled.includes(p))));
 });
+// Tags follow every edit of the draft, one edit at a time.
+effect(() => {
+  const text = draft();
+  untracked(() => {
+    const refs = refDraft();
+    if (refs.text !== text) refDraft.set(updateRefDraft(refs, text));
+  });
+});
 let mentionScope = "";
 effect(() => {
   const scope = activeScope();
@@ -2933,13 +3073,14 @@ effect(() => {
     mentionScope = scope;
     commandHint.set(null);
     const stash = { ...stashedDrafts() };
-    if (left && draft()) stash[left] = { text: draft(), mention: mentionDraft(), directory: editDirectory() };
+    if (left && draft()) stash[left] = { text: draft(), mention: mentionDraft(), directory: editDirectory(), refs: currentRefDraft() };
     else delete stash[left];
     const back = stash[scope];
     delete stash[scope];
     batch(() => {
       stashedDrafts.set(stash);
       draft.set(back?.text ?? "");
+      refDraft.set(back?.refs && back.refs.text === back.text ? back.refs : EMPTY_REF_DRAFT);
       mentionDraft.set(back?.mention ?? EMPTY_MENTION_DRAFT);
       editDirectory.set(back?.directory ?? null);
       mentionConfirmation.set(null);
@@ -2977,6 +3118,8 @@ function endSession() {
   pendingMembershipReads.clear();
   spaceDenials.clear();
   roomListRequests.clear();
+  roomArchiveWatermarks.clear();
+  spaceArchiveWatermark = 0;
   verifiedAccess.clear();
   lastMembershipRequest = 0;
   noticeEpochs.clear();
@@ -3018,6 +3161,8 @@ function endSession() {
     eventsByScope.set({});
     senderNotices.set({});
     loadedScopes.set({});
+    activeTranscriptCheck.set(null);
+    transcriptRefused.set(null);
     reactionsByScope.set({});
     reactionPending.set(null);
     view.set("room");
@@ -3028,6 +3173,7 @@ function endSession() {
     commandHint.set(null);
     demoPending.set(false);
     creatingRoom.set(false);
+    deletingRoom.set(false);
     creatingSpace.set(false);
     actionError.set(null);
     notice.set(null);
@@ -3194,21 +3340,23 @@ async function recheckRoomAccess(c: Client, to: Extract<SendDestination, { kind:
 function recordRoomDenial(key: string, request: number) {
   if (roomDeniedAtOrAfter(key, request) || newerAccess(key, request)) return false;
   deniedRoomAccess.set(key, request);
+  if (key === activeScope()) transcriptRefused.set(key);
   return true;
 }
 
-function closeDeniedReply(sid: string, roomId: string) {
+function closeDeniedReply(sid: string, roomId: string, say = true) {
   const pane = openedReply();
   if (activeSpaceId() !== sid || !(pane && (pane.roomId === roomId || pane.parentId === roomId) ||
     openingReply() && activeRoomId() === roomId)) return;
   batch(() => {
     if (pane) forgetReplySelection(scopeKey(sid, pane.roomId));
     clearReplyPane();
-    notice.set("That thread is no longer available.");
+    if (say) notice.set("That thread is no longer available.");
   });
 }
 
-async function dropLostRoom(spaceId: string, roomId: string, request: number, show: boolean) {
+/** `deleted`: this app deleted it, so nothing needs explaining. */
+async function dropLostRoom(spaceId: string, roomId: string, request: number, show: boolean, deleted = false) {
   const key = scopeKey(spaceId, roomId);
   if (!recordRoomDenial(key, request)) return;
   const valid = guard(spaceId);
@@ -3220,8 +3368,9 @@ async function dropLostRoom(spaceId: string, roomId: string, request: number, sh
   }
   cursors.delete(key);
   if (lastRoomBySpace.get(spaceId) === roomId) lastRoomBySpace.delete(spaceId);
+  const lost = roomsOf(spaceId).find(r => r.id === roomId);
   batch(() => {
-    closeDeniedReply(spaceId, roomId);
+    closeDeniedReply(spaceId, roomId, !deleted);
     forgetReplySelection(key);
     forgetSenderNotices(key);
     roomsBySpace.set({ ...roomsBySpace(), [spaceId]: roomsOf(spaceId).filter(r => r.id !== roomId) });
@@ -3236,11 +3385,59 @@ async function dropLostRoom(spaceId: string, roomId: string, request: number, sh
     const { [key]: _reactions, ...reactions } = reactionsByScope();
     reactionsByScope.set(reactions);
     if (activeSpaceId() === spaceId && activeRoomId() === roomId) {
-      activeRoomId.set(pickRoom(spaceId, roomsOf(spaceId)));
-      if (show && basePlace() === "space") notice.set("That room is no longer available.");
+      // A thread leaves for the room it came from, if that is still listed.
+      const parent = lost?.parentRoomId && roomsOf(spaceId).find(r => r.id === lost.parentRoomId && r.anchorEventId === undefined);
+      activeRoomId.set(parent ? parent.id : pickRoom(spaceId, roomsOf(spaceId)));
+      if (show && basePlace() === "space") notice.set(lost?.parentRoomId ? "That thread is no longer available." : "That room is no longer available.");
       else if (basePlace() === "space") actionError.set(null);
     }
   });
+}
+
+/** A Space thread is being deleted. */
+export const deletingRoom = signal(false);
+
+/**
+ * Deletes Space thread `rid` of `sid` and everything in it, after the owner
+ * confirmed; leaves it for its parent room if it is open. Resolves false if
+ * the session, Space or thread changed meanwhile (nothing to report); throws
+ * the server's refusal. A 404 means it is already gone: the list is rechecked.
+ */
+export async function deleteSpaceThread(sid: string, rid: string): Promise<boolean> {
+  const c = client;
+  const thread = roomsOf(sid).find(r => r.id === rid);
+  if (!c || deletingRoom() || !thread?.parentRoomId || spaces().find(s => s.id === sid)?.role !== "owner") return false;
+  const valid = guard(sid);
+  const sameSession = guard();
+  deletingRoom.set(true);
+  try {
+    await c.deleteRoom(sid, rid);
+    if (!valid()) return false;
+    // The server's confirmation outranks every read that started before it.
+    await dropLostRoom(sid, rid, nextAccessRequest(), false, true);
+    if (!valid()) return false;
+    // Its anchor stays, without the reply summary; the parent's `room_deleted` says the same later.
+    if (thread.anchorEventId !== undefined) {
+      const parent = scopeKey(sid, thread.parentRoomId);
+      detachThreads(parent, new Set([rid]), eventsByScope()[parent] ?? EMPTY_EVENTS);
+    }
+    announce("Thread deleted");
+    lastListsRefresh = 0;
+    kick();
+    return true;
+  } catch (error) {
+    if (sameSession() && error instanceof ApiError && error.kind === "auth") {
+      disconnect(error.message);
+      return false;
+    }
+    if (!valid()) return false;
+    if (error instanceof ApiError && error.kind === "not_found") void lostAccess(sid, rid);
+    else if (error instanceof ApiError && error.kind === "forbidden") void lostAccess(sid, null);
+    throw error;
+  } finally {
+    // A Space purged meanwhile still frees it; a new session reset it already.
+    if (sameSession()) deletingRoom.set(false);
+  }
 }
 
 /**
@@ -3322,11 +3519,13 @@ async function refreshMembership(c: Client, options?: {
     if (!options?.keepPollCadence) lastListsRefresh = Date.now();
     const listed = new Set(list.map(s => s.id));
     batch(() => {
-      const previous = new Map(spaces().map(s => [s.id, s]));
-      const accepted = list.flatMap(s => {
+      const previous = spaces();
+      const previousById = new Map(previous.map(s => [s.id, s]));
+      const currentFlags = request < spaceArchiveWatermark ? keepArchiveFlags(list, previous) : list;
+      const accepted = currentFlags.flatMap(s => {
         if (!currentSpaceEvidence(s.id, request)) return [];
         verifyAccess(scopeKey(s.id, ""), request);
-        return [mergeSpaceRunnerHint(s, previous.get(s.id), request)];
+        return [mergeSpaceRunnerHint(s, previousById.get(s.id), request)];
       });
       // Include ids published by an earlier list while this one was in
       // flight. Scope evidence still outranks an older complete snapshot.
@@ -3422,6 +3621,7 @@ async function pollRoom(spaceId: string, roomId: string): Promise<void> {
       // Do not park the polling loop behind the recheck; fresh room access
       // must be able to supersede a slow denial.
       if (request && !newerAccess(scope, request)) {
+        if (scope === activeScope()) transcriptRefused.set(scope);
         closeDeniedReply(spaceId, roomId);
         void lostAccess(spaceId, roomId);
       }
@@ -3517,6 +3717,7 @@ function poll(key: string, ok: () => boolean, fetch: (c: Client, after: number) 
     return running;
   }
   const run = (async () => {
+    const attempt = ++transcriptAttempt;
     let pages = 0;
     for (;;) {
       pollAgain.delete(key);
@@ -3525,12 +3726,16 @@ function poll(key: string, ok: () => boolean, fetch: (c: Client, after: number) 
       const firstLoad = !loadedScopes()[key];
       const events = await fetch(c, cursors.get(key) ?? 0);
       if (!events || !ok()) return;
+      if (transcriptRefused() === key) transcriptRefused.set(null);
       const added = merge(key, events);
       pages++;
       // Catch up a long history in a few quick pages on first load; otherwise
       // poll once more only if someone asked for it while we were busy.
       const more = firstLoad && added > 0 && pages < 20;
-      if (!more && !pollAgain.has(key)) return;
+      if (!more && !pollAgain.has(key)) {
+        if (added === 0 && activeScope() === key) activeTranscriptCheck.set({ scope: key, attempt });
+        return;
+      }
     }
   })().finally(() => {
     if (inflight.get(key) === run) inflight.delete(key);
@@ -3553,11 +3758,22 @@ function merge(key: string, events: RoomEvent[]): number {
   const shown: RoomEvent[] = [];
   let reactions: Reactions | null = null;
   const deletions: Deletion[] = [];
+  const goneThreads = new Set<string>();
   for (const event of fresh) {
     if (event.kind === "message_deleted") {
       // Like a reaction: a change to an earlier row, never a line of its own.
       const d = parseDeletion(event);
       if (d) deletions.push(d);
+      continue;
+    }
+    if (event.kind === "room_deleted") {
+      // A thread of this room was deleted: never a line; the room list drops
+      // it (and leaves it if open), its anchors lose their reply summary.
+      const rid = parseRoomDeleted(event);
+      if (rid && !isChatScope(key)) {
+        goneThreads.add(rid);
+        lastListsRefresh = 0;
+      }
       continue;
     }
     if (event.kind !== "reaction") {
@@ -3582,8 +3798,12 @@ function merge(key: string, events: RoomEvent[]): number {
     }
     reactions[change.targetEventId] = byEmoji;
   }
-  // A thread's count and last activity changed: its summary on the anchor too.
-  if (key !== CHAT && isChatScope(key) && shown.some(e => e.kind === "message" || e.kind === "agent")) lastChatThreadsRefresh = 0;
+  if (shown.some(e => e.kind === "message" || e.kind === "agent")) {
+    // A Chat thread's count and last activity changed, and either kind of
+    // thread may have been unarchived. Ask the list; don't infer from old events.
+    if (key !== CHAT && isChatScope(key)) lastChatThreadsRefresh = 0;
+    else if (rooms().some(r => r.archived && key === scopeKey(activeSpaceId() ?? "", r.id))) lastListsRefresh = 0;
+  }
   batch(() => {
     if (!loadedScopes()[key]) loadedScopes.set({ ...loadedScopes(), [key]: true });
     if (fresh.length === 0) return;
@@ -3597,6 +3817,7 @@ function merge(key: string, events: RoomEvent[]): number {
       eventsByScope.set({ ...eventsByScope(), [key]: rows });
     }
     rows = applyDeletions(key, deletions, rows);
+    rows = detachThreads(key, goneThreads, rows);
     reconcileSenderNotices(key, through, rows);
   });
   return fresh.length;

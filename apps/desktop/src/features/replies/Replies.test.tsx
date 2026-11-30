@@ -9,7 +9,7 @@ const thread = "/v1/spaces/acme/rooms/reply-room";
 const date = "2026-11-26T12:00:00.000Z";
 const agent = { id: "coder", handle: "coder", name: "Coder", color: "#4f46e5" };
 
-async function fixture(width = 1300) {
+async function fixture(width = 1300, user: "alice" | "bob" = "alice") {
   const f = world();
   f.addRoom("acme", { id: "delegated", name: "Delegated", parent_room_id: "lobby" });
   const anchor = f.post("acme/lobby", {
@@ -63,7 +63,7 @@ async function fixture(width = 1300) {
   });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
-  await app.type("id:access-token", TOKENS.alice!);
+  await app.type("id:access-token", TOKENS[user]!);
   await app.press("id:connect");
   await app.waitFor("id:space:acme");
   await app.press("id:space:acme");
@@ -171,6 +171,45 @@ test("an access denial closes the narrow thread immediately; resizing chooses th
   expect(app.shows(`id:anchor:${anchor.id}`)).toBe(false);
   expect(app.value("id:composer")).not.toBe("Unsaved thread draft");
   expect(sends.length).toBe(0);
+});
+
+// 440 wide the navigation is hidden too: the confirmation is mounted with it all the same.
+for (const width of [1300, 850, 440]) {
+  const pane = width < 1000 ? "id:thread-dialog" : "id:thread-aside";
+  test(`the owner deletes a reply thread from Thread options (${width} wide): the pane closes, its anchor stays`, async () => {
+    const { app, anchor, f } = await fixture(width);
+    await app.press(`id:reply:${anchor.id}`);
+    await app.waitFor(pane);
+    await app.type("id:composer", "Tell me more");
+    await app.press("id:send");
+    await app.waitFor("text:New agent reply");
+    await app.waitFor(`id:replies:${anchor.id}`);
+    await app.press("id:reply-thread-actions");
+    await app.press("id:reply-thread-delete:reply-room");
+    // The confirmation mounts over the thread, in either layout.
+    await app.waitFor("id:delete-space-thread-confirm");
+    expect(app.shows("id:delete-space-thread >> text:Delete this thread?")).toBe(true);
+    expect(app.shows("id:delete-space-thread >> text:/The message it replies to stays/")).toBe(true);
+    await app.press("id:delete-space-thread-confirm");
+    await app.waitFor(pane, { state: "gone" });
+    await app.waitFor("id:delete-space-thread", { state: "gone" });
+    expect(f.state.events.has("acme/reply-room")).toBe(false);
+    expect(f.state.log.filter(r => r.method === "DELETE").map(r => r.path)).toEqual(["/v1/spaces/acme/rooms/reply-room"]);
+    // The live anchor stays in the room, without its reply summary; deleting here explains nothing.
+    expect(app.shows("text:The anchor response")).toBe(true);
+    expect(app.shows(`id:replies:${anchor.id}`)).toBe(false);
+    expect(app.shows("id:notice")).toBe(false);
+    expect(app.shows("text:New agent reply")).toBe(false);
+  });
+}
+
+test("a member's Thread options keep Archive but have no Delete", async () => {
+  const { app, anchor } = await fixture(1300, "bob");
+  await app.press(`id:reply:${anchor.id}`);
+  await app.waitFor("id:reply-thread-actions");
+  await app.press("id:reply-thread-actions");
+  await app.waitFor("id:reply-thread-archive:reply-room");
+  expect(app.shows("id:reply-thread-delete:reply-room")).toBe(false);
 });
 
 test("legacy messages still render and cancelling Forward sends nothing; modern attribution and no-reply activity are visible", async () => {

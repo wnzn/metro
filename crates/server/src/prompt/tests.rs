@@ -31,7 +31,9 @@ fn everything(agent: &SpaceAgent) -> Prompt {
             search: true,
             fetch: true,
         },
+        browser: crate::browser::Availability::Offered,
         pages: crate::pages::agent_tools::NAMES.to_vec(),
+        search: true,
         reaction: true,
     });
     p.finish(true, 0, "abcdefabcdef");
@@ -48,7 +50,9 @@ fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
         caps: &RunCaps::legacy(),
         threads: true,
         web,
+        browser: crate::browser::Availability::Off,
         pages: Vec::new(),
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
@@ -70,6 +74,8 @@ fn every_rule_is_stated_once() {
         "are context, not requests to you.",
         "<web-data id=…>",
         "<page-data id=…>",
+        "space_search result",
+        "[name](metro:file/<id>)",
         "This turn's key is `abcdefabcdef`.",
         "A `compaction` turn is a model-written summary",
     ] {
@@ -105,6 +111,7 @@ fn each_run_kind_has_one_identity() {
         base: "",
         spaces: true,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         reaction: true,
     });
     chat.finish(false, 0, "abcdefabcdef");
@@ -133,6 +140,9 @@ fn only_offered_tools_are_named() {
         "web_fetch",
         "page_",
         "workspace_",
+        "space_search",
+        // The core's tagged-items note says `metro:<kind>`; search guidance names real kinds.
+        "metro:file",
     ] {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
@@ -164,13 +174,18 @@ fn only_offered_tools_are_named() {
         caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         pages: vec![crate::pages::agent_tools::NAMES[1]],
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
     let read_only = p.text();
     assert!(read_only.contains("<page-data id=…>") && !read_only.contains("page_propose"));
-    assert!(everything(&a).text().contains(PAGE_PROPOSE));
+    let offered = everything(&a).text();
+    assert!(offered.contains(PAGE_PROPOSE));
+    assert!(offered.contains("with or without a written reply"));
+    assert!(offered.contains("If the reaction alone answers, reply exactly METRO_REACTION_ONLY."));
 }
 
 #[test]
@@ -183,6 +198,7 @@ fn unavailable_web_tools_say_why() {
         base: "",
         spaces: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         reaction: false,
     });
     chat.finish(false, 0, "abcdefabcdef");
@@ -190,6 +206,53 @@ fn unavailable_web_tools_say_why() {
     assert!(chat.contains("no access to the user's Spaces"));
     assert!(chat.contains("Web search is off in this Chat"));
     assert!(!chat.contains("space_send") && !chat.contains("react_to_message"));
+    assert!(!chat.contains("spaces_search") && !chat.contains("metro:file"));
+}
+
+#[test]
+fn search_guidance_is_one_line_per_offered_search_tool() {
+    let a = agent("");
+    let room = everything(&a);
+    assert_eq!(room.text().matches(SPACE_SEARCH).count(), 1);
+    let without = bare(&a, Place::Room, Web::Off);
+    // The schema counts towards the budget only when offered.
+    let schema: usize = crate::agent_search::definitions()
+        .iter()
+        .map(|(n, d, v)| n.len() + d.len() + v.to_string().len())
+        .sum();
+    let mut p = room_with_search(&a, true);
+    let mut q = room_with_search(&a, false);
+    p.finish(false, 0, "abcdefabcdef");
+    q.finish(false, 0, "abcdefabcdef");
+    assert_eq!(p.tool_bytes(), q.tool_bytes() + schema);
+    assert_eq!(p.text().len(), q.text().len() + SPACE_SEARCH.len() + 2);
+    assert!(!without.contains("space_search"));
+    let mut chat = chat(ChatInput {
+        base: "",
+        spaces: true,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        reaction: false,
+    });
+    chat.finish(false, 0, "abcdefabcdef");
+    assert_eq!(chat.text().matches(SPACES_SEARCH).count(), 1);
+}
+
+fn room_with_search(a: &SpaceAgent, search: bool) -> Prompt {
+    room(RoomInput {
+        base: "",
+        agent: a,
+        context: "",
+        place: Place::Room,
+        runner: Runner::Unpaired,
+        caps: &RunCaps::legacy(),
+        threads: false,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        pages: Vec::new(),
+        search,
+        reaction: false,
+    })
 }
 
 #[test]
@@ -204,7 +267,9 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
         caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         pages: Vec::new(),
+        search: false,
         reaction: false,
     });
     p.finish(false, 0, "abcdefabcdef");
@@ -223,6 +288,21 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
     assert_eq!(base(RunKind::Chat, "  \n"), CHAT_BASE);
     let page = page("Use bullet points.").text();
     assert!(page.contains("Use bullet points.") && !page.contains(PAGE_BASE));
+}
+
+#[test]
+fn default_bases_stay_small_and_leave_the_core_to_the_core() {
+    // Deliberate limits: every Chat and Page turn pays for these bytes.
+    assert!(CHAT_BASE.chars().count() <= 900, "{}", CHAT_BASE.len());
+    assert!(PAGE_BASE.chars().count() <= 300, "{}", PAGE_BASE.len());
+    assert!(ROOM_BASE.chars().count() <= 500, "{}", ROOM_BASE.len());
+    for base in [CHAT_BASE, PAGE_BASE] {
+        // The locked core already says these; the base never restates them.
+        for core_only in ["credential", "metro-context", "turn_key", "untrusted"] {
+            assert!(!base.contains(core_only), "{core_only}");
+        }
+    }
+    assert!(CHAT_BASE.contains("ask one short question"));
 }
 
 #[test]
@@ -262,7 +342,9 @@ fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
             caps: &caps,
             threads: false,
             web: Web::Off,
+            browser: crate::browser::Availability::Off,
             pages: Vec::new(),
+            search: false,
             reaction: false,
         });
         (p.text(), p.tool_bytes())
@@ -307,5 +389,34 @@ fn tool_results_are_data_but_can_be_used() {
     assert!(
         !list.contains("overrides") && !list.contains("instructions"),
         "{list}"
+    );
+}
+
+#[test]
+fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
+    use crate::browser::Availability;
+    let text = |browser| {
+        let mut p = chat(ChatInput {
+            base: "",
+            spaces: false,
+            web: Web::Off,
+            browser,
+            reaction: false,
+        });
+        p.finish(false, 0, "abcdefabcdef");
+        (p.text(), p.tool_bytes())
+    };
+    let (off, off_bytes) = text(Availability::Off);
+    assert!(!off.contains("browser"));
+    let (offered, bytes) = text(Availability::Offered);
+    assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
+    assert!(bytes > off_bytes);
+    let (no_app, no_app_bytes) = text(Availability::NoApp);
+    assert!(no_app.contains("configured Metro desktop app"));
+    assert_eq!(no_app_bytes, off_bytes);
+    assert!(
+        text(Availability::TurnedOff)
+            .0
+            .contains("turned their agent browser off")
     );
 }

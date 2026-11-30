@@ -174,10 +174,12 @@ impl Db {
             [sid],
         )?;
         tx.execute("DELETE FROM space_member_prefs WHERE space_id = ?1", [sid])?;
+        crate::notifications::space_deleted(&tx, sid)?;
         crate::meta::prefs::space_deleted(&tx, sid)?;
         crate::pages::hooks::space_deleted(&tx, sid)?;
         tx.execute("DELETE FROM space_agents WHERE space_id = ?1", [sid])?;
         crate::shell::space_deleted(&tx, sid)?;
+        crate::browser::space_deleted(&tx, sid)?;
         crate::runner_caps::space_deleted(&tx, sid)?;
         // Explicit, not only by the foreign-key cascade.
         tx.execute("DELETE FROM run_usage WHERE space_id = ?1", [sid])?;

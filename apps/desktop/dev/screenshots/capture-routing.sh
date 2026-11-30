@@ -113,7 +113,7 @@ sid="$(api alice POST /v1/spaces '{"name":"Acme"}' | field id)"
 api alice POST "/v1/spaces/$sid/members" '{"user_id":"bob"}' >/dev/null
 local_qwen="$(connect alice custom local "Local Qwen (self-hosted)")"
 team="$(connect alice custom team "Team endpoint" true)"
-s1="$(connect alice custom-systemone systemone "System One (self-hosted)")"
+s1="$(connect alice custom-systemone systemone "Decisions (self-hosted)")"
 emb="$(connect alice custom-embeddings embeddings "Self-hosted embeddings")"
 bob_gpu="$(connect bob custom local "Bob's GPU box")"
 api alice PUT "/v1/providers/$local_qwen/sharing" "{\"visibility\":\"spaces\",\"space_ids\":[\"$sid\"]}" >/dev/null
@@ -157,4 +157,4 @@ for root in roots:
                 sys.exit(1)
 PY
 echo "== wrote:"; ls -l "$out"/model-routing.png "$out"/model-routing-dataflow.png "$out"/model-sharing.png "$out"/route-attribution.png
-echo "note: System One, embeddings and chat answers come from loopback fixtures (tests/e2e/intelligence.py); the server and app are real."
+echo "note: Decisions, embeddings and chat answers come from loopback fixtures (tests/e2e/intelligence.py); the server and app are real."

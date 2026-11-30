@@ -28,10 +28,12 @@ import { InspectorHost } from "../ui/inspector";
 import { Composer, ConnectionBanner, focusComposer, ThreadAnchor, Transcript } from "./Conversation";
 import { ChatThreadDialogs, threadMenuItems } from "./chatThreads/ChatThreads";
 import { CreateSpaceForm } from "./CreateSpaceForm";
+import { inspectorCoversConversation } from "../conversationLayout";
 import { Inspector, InspectorToggle } from "./inspector/Inspector";
 import { ModelOnboarding, needsChatModel } from "./ModelOnboarding";
 import { ChatNotice } from "./meta/ChatNotice";
 import { chatStopBusy, chatStopError, runningChatTurn, stopChatReply } from "./meta/state";
+import { refPicker } from "./refs/RefPicker";
 
 /** What Send does while Metro replies (the composer shows it only then). */
 const DELIVERY_OPTIONS = [
@@ -68,6 +70,7 @@ export function ChatHeaderActions() {
 }
 
 export function ChatView() {
+  const tags = refPicker({ spaceId: () => null, enabled: () => !chatUnavailable() });
   return (
     <Surface variant="app" testID="chat-view">
       <Surface variant="panel" grow>
@@ -77,10 +80,13 @@ export function ChatView() {
         </If>
         {/* The inspector floats over the conversation, never narrowing it, and never covers the composer (the footer),
             which the keyboard reaches first. */}
-        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />} footer={<>
+        <InspectorHost testID="chat-conversation" layer={<Inspector place="chat" />} coversConversation={inspectorCoversConversation()} footer={<>
           <ChatNotice />
           <If when={runningChatTurn() && chatStopError()}><Banner tone="danger" message={chatStopError()} /></If>
           <Composer placeholder={activeChatThread() ? "Message this thread" : "Message your Chat"} agentHint="No runner or workspace tools here." disabled={!!chatUnavailable()}
+            tools={tags.button()} above={<>{tags.chips()}{tags.popover()}</>}
+            onSubmitIntercept={tags.handlers.intercept} onCaretMove={tags.handlers.onCaretMove}
+            onSelectionChange={tags.handlers.onSelectionChange} onFocusChange={tags.handlers.onFocusChange}
             footnote={activeChatThread() ? "A thread in your Chat. Only you can open it." : "Only you can open this chat in Metro."}
             stopReply={runningChatTurn() ? <>
               <SegmentedControl testID="chat-delivery" compact accessibilityLabel="While Metro replies, Send"

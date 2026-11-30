@@ -125,26 +125,26 @@ test("activity metadata is read strictly", () => {
 });
 
 const route = (over: Partial<import("../../api/client").ActivityRoute>): import("../../api/client").ActivityRoute => ({
-  source: "case", addressedBy: "classifier", caseLabel: "Code review", providerId: null, modelId: null, reason: 'System One matched the use case "Code review" (p 0.91)', ...over,
+  source: "case", addressedBy: "classifier", caseLabel: "Code review", providerId: null, modelId: null, reason: 'Decisions matched the use case "Code review" (p 0.91)', ...over,
 });
 
 test("route attribution: a compact badge, and the full sentence in words, never the raw p", () => {
   expect(routeConfidence(route({}))).toBe(91);
   expect(routeBadge(route({}))).toBe("Routed: Code review · 91%");
-  expect(routeBadge(route({ reason: 'System One matched the use case "Code review" (p 1.00)' }))).toBe("Routed: Code review · 100%");
+  expect(routeBadge(route({ reason: 'Decisions matched the use case "Code review" (p 1.00)' }))).toBe("Routed: Code review · 100%");
   expect(routeBadge(route({ reason: "picked" }))).toBe("Routed: Code review"); // no probability given
   expect(routeBadge(route({ source: "override", caseLabel: null, addressedBy: "explicit" }))).toBe("Routed: chosen model");
-  expect(routeBadge(route({ source: "default", caseLabel: null }))).toBe(null); // never attributed to System One
+  expect(routeBadge(route({ source: "default", caseLabel: null }))).toBe(null); // never attributed to Decisions
   expect(routeBadge(route({ source: "default", caseLabel: null, addressedBy: "schedule" }))).toBe("Scheduled");
   expect(routeBadge(route({ source: "default", caseLabel: null, addressedBy: "explicit" }))).toBe(null);
 
   // Use-case routing's own explanation and failures stay visible.
-  expect(routeText(route({ reason: 'System One matched the use case "Code review" (p 0.91).' })))
-    .toBe('Use case “Code review” answered: System One matched the use case "Code review" with 91% probability.');
-  expect(routeText(route({ source: "routing_default", caseLabel: null, addressedBy: "explicit", reason: "System One found no matching use case; using your default" })))
-    .toBe("The routing fallback model answered: System One found no matching use case; using your default.");
-  expect(routeText(route({ source: "routing_default", caseLabel: null, addressedBy: "explicit", reason: "routing failed: System One took too long" })))
-    .toContain("routing failed: System One took too long");
+  expect(routeText(route({ reason: 'Decisions matched the use case "Code review" (p 0.91).' })))
+    .toBe('Use case “Code review” answered: Decisions matched the use case "Code review" with 91% probability.');
+  expect(routeText(route({ source: "routing_default", caseLabel: null, addressedBy: "explicit", reason: "Decisions found no matching use case; using your default" })))
+    .toBe("The routing fallback model answered: Decisions found no matching use case; using your default.");
+  expect(routeText(route({ source: "routing_default", caseLabel: null, addressedBy: "explicit", reason: "routing failed: Decisions took too long" })))
+    .toContain("routing failed: Decisions took too long");
   // Only classifier attribution is hidden, even in text an older server stored.
   for (const reason of ["Picked by classifier: Coder", "detected by System One", "System One judged that the message asked the agent", "Started by System One",
     "Default agent (the classifier was unsure: best Coder at 0.41)"]) {

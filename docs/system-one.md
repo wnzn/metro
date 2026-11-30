@@ -1,4 +1,4 @@
-# System One, semantic search, shared connections and scheduled prompts
+# Decisions, semantic search, shared connections and scheduled prompts
 
 > **Status: implemented, and every local gate passed. Commercial vendors
 > haven't been validated.** The current final local result is the
@@ -18,7 +18,7 @@
 > - `tests/e2e/intelligence.py` passed against the primary workspace's
 >   locked binaries, with loopback inference fixtures
 >   ([acceptance.md](acceptance.md#demonstrated-classification-routing-sharing-and-search-end-to-end-2026-11-22-integrator-local)).
-> - Each System One request carries exactly one typed question.
+> - Each Decisions request carries exactly one typed question.
 >
 > No part has been tested against a real TypeSafe account, a cloud vendor or
 > production authentication.
@@ -29,7 +29,7 @@
 | [Sharing a connection](settings.md#sharing-a-connection) with Spaces or the organization | yes | Component tests, and `tests/e2e/intelligence.py` across users, on a local endpoint and on a device, including revocation |
 | [Opt-in classification](#opt-in-classification-of-unaddressed-messages) of unaddressed messages | yes | Component tests, and `tests/e2e/intelligence.py`, including the per-Space Choice over a Space's agents plus *No agent* |
 | [Use-case routing](#use-case-routing) to an answering model | yes | Component tests, and `tests/e2e/intelligence.py` |
-| [Semantic search](#semantic-search) with a System One rerank | yes | 14 unit + 4 HTTP tests, `tests/e2e/intelligence.py`, and the native desktop screen ([screenshot](screenshots/semantic-search.png)) |
+| [Semantic search](#semantic-search) with a Decisions rerank | yes | 14 unit + 4 HTTP tests, `tests/e2e/intelligence.py`, and the native desktop screen ([screenshot](screenshots/semantic-search.png)) |
 | [Scheduled prompts](schedules.md) | yes | 30 unit + 2 HTTP tests, `tests/e2e/schedules.py`, a live hourly cron run, and the native desktop screen ([screenshot](screenshots/scheduled-tasks.png)), all with scripted models |
 
 ## What stays the same by default
@@ -53,15 +53,15 @@ Everything below is **opt-in** and adds to these defaults.
 
 Every connection has one fixed capability, `chat`, `system_one` or
 `embeddings`, with one default per capability. A chat model never stands in
-for System One, and an embeddings endpoint never answers a chat turn. The
+for Decisions, and an embeddings endpoint never answers a chat turn. The
 provider ids are `systemone`, `custom-systemone` and `device-systemone` for
-System One, and `openai-embeddings`, `custom-embeddings` and
+Decisions, and `openai-embeddings`, `custom-embeddings` and
 `device-embeddings` for embeddings. Details are in
 [settings.md](settings.md#capabilities).
 
-### System One (TypeSafe)
+### Decisions (TypeSafe)
 
-System One is TypeSafe's typed decision API. Jev is its model family
+Decisions is TypeSafe's typed decision API. Jev is its model family
 (`jev-latest` and dated versions). Metro calls it as documented, and these
 docs describe it no further than TypeSafe's own docs do:
 
@@ -85,8 +85,8 @@ docs describe it no further than TypeSafe's own docs do:
   at most 64 levels of nesting, and finite numbers only. `429` and `529` mean
   back off and retry ([request rules](https://docs.typesafe.ai/api/errors)).
 
-The `systemone` provider uses `https://api.typesafe.ai/v1`. Metro's System
-One calls have only reached a loopback fixture. None has gone to a real
+The `systemone` provider uses `https://api.typesafe.ai/v1`. Metro's Decisions
+calls have only reached a loopback fixture. None has gone to a real
 TypeSafe account.
 
 ## Sharing a connection
@@ -111,7 +111,7 @@ only Spaces classify whom a message is for. Space senders can see
 [private notices](released-0.5.0.md#private-sender-notices) about failed
 decisions. Use-case routing is separate.
 
-Explicit recipients always decide who a message is addressed to. System One
+Explicit recipients always decide who a message is addressed to. Decisions
 makes separate decisions, each behind the sender's own opt-in:
 
 - **Addressing:** whether an unaddressed message is asking an agent, and in
@@ -122,25 +122,25 @@ makes separate decisions, each behind the sender's own opt-in:
 
 | Message | Starts an agent? | Agent decision | Answering model |
 | --- | --- | --- | --- |
-| People only: `@bob`, no agent, not sent with Ask agent | Never | None. It's never sent to System One. | None. There's no run. |
+| People only: `@bob`, no agent, not sent with Ask agent | Never | None. It's never sent to Decisions. | None. There's no run. |
 | An agent's `@handle`, or Ask agent with that agent chosen | Yes, that agent (one run per agent mentioned) | None | See [which model a run uses](settings.md#which-model-a-run-uses) |
 | `@agent`, or Ask agent without an agent, including mixed `@bob @agent` | Yes | The default agent; with the sender's classification on in that Space, a Choice among the agents (no "no agent" option). Unsure: the default agent. Failed: an error, and nothing runs. | Same |
 | Unaddressed, with the sender's classification **off** (the default) | No | None | None. There's no run. |
-| Unaddressed Space message, with the sender's classification **on** | Only if System One clearly picks an agent | A Choice among the agents plus *No agent* | Same |
+| Unaddressed Space message, with the sender's classification **on** | Only if Decisions clearly picks an agent | A Choice among the agents plus *No agent* | Same |
 
 ## Opt-in classification of unaddressed messages
 
 A person can turn on classification for **their own** outgoing messages. In
 Spaces it's a setting **per Space** (`classify_unaddressed` in
 [your preferences for that Space](spaces.md#your-preferences-in-a-space)).
-It can be turned on only while the person has a System One connection
+It can be turned on only while the person has a Decisions connection
 usable in that Space. It is off by default. The rules below are for
 0.5.0; see [source changes](#classification-since-060).
 
 **In a Space room**, it decides two things for the sender's messages:
 
 - **Unaddressed** messages (no mention, and not sent with Ask agent): one
-  System One `choice` over the Space's agents plus *No agent*. Each option
+  Decisions `choice` over the Space's agents plus *No agent*. Each option
   shows the agent's name and description and is keyed internally
   (`agent_1`, `agent_2`, …), so nothing the model returns is ever used as an
   agent id. A pick starts that agent, as the sender, only if the probability
@@ -157,7 +157,7 @@ usable in that Space. It is off by default. The rules below are for
 For these decisions:
 
 - Only that one new message, never the room's history, ids or the agents'
-  instructions, goes to the sender's System One connection (`classifier_id`),
+  instructions, goes to the sender's Decisions connection (`classifier_id`),
   cut to 4,000 characters. (For unaddressed text, the room context below
   is only messages from before it, even when the decision is made later.)
 - The run belongs to the sender and uses the sender's connections.
@@ -175,17 +175,17 @@ For these decisions:
 - It never sees other members' messages because of someone else's opt-in.
 
 When the per-Space setting was introduced, everyone who had
-`infer_addressing` on with a System One connection got
+`infer_addressing` on with a Decisions connection got
 `classify_unaddressed` on in each Space they were a member of then. That
 happened once; Spaces joined later start with it off.
 
 ### Classification since 0.6.0
 
-Classification is still opt-in per Space and still uses one typed System
-One Choice for unaddressed text. The prompt now tells the classifier to
+Classification is still opt-in per Space and still uses one typed Decisions
+Choice for unaddressed text. The prompt now tells the classifier to
 pick a useful agent when unsure and reserve *No agent* for clearly
 human-only conversation. Along with the available agent options and
-the new message, the sender's System One connection receives the Space
+the new message, the sender's Decisions connection receives the Space
 name and up to 300 characters of its description, the room or thread
 name, and excerpts (up to 400 characters each) from up to three recent
 human or agent messages there, with speaker labels but no stable
@@ -195,7 +195,7 @@ doesn't use this room history.
 For unaddressed text, directedness is `1 − P(No agent)` when that score
 is present; otherwise it's the chosen agent's probability, or zero if
 none. At or above `min_directedness`, Metro runs the chosen agent, or
-the highest-scoring agent option if System One picked *No agent*.
+the highest-scoring agent option if Decisions picked *No agent*.
 Below the threshold, nothing starts. A failed decision still starts
 nothing and returns a sender-only `addressing_note`.
 
@@ -211,7 +211,7 @@ a named agent mention.
 
 The classifier gets more of the
 conversation and a narrower reason to stay quiet. For unaddressed text,
-the sender's System One connection receives, along with the agent
+the sender's Decisions connection receives, along with the agent
 options and the new message:
 
 - the Space name, up to 300 characters of its description, and the room
@@ -241,13 +241,13 @@ with them), one that is only conversation about someone with no question
 or request for the room, or one where the sender says an agent shouldn't
 respond (for example "just noting" or "not for the bot"). The threshold and its handling
 above are unchanged. Messages that mention only people (`@bob`) still
-never reach System One.
+never reach Decisions.
 
 ### Decisions after posting
 
 **Since 0.6.1.** A Space message POST with
 `"defer_decisions": true` (the desktop always sends it) stores and
-returns the message at once. If it would otherwise wait on System One
+returns the message at once. If it would otherwise wait on Decisions
 (the sender's opt-in classification, the classifier's pick for `@agent`,
 or use-case routing), the response has `decisions_pending: true`; the
 server then makes those decisions and starts the runs they choose,
@@ -295,18 +295,18 @@ reads).
   down, work it doesn't finish is left as it is, with no note, and the
   next start picks it up.
 - **A deleted message reaches no model.** The message is read again after
-  every wait and before every System One call (the classification, and
+  every wait and before every Decisions call (the classification, and
   each run's use-case routing). Once it's deleted, nothing more is sent
   or started, and deleting it drops what's pending for it. An agent
   deleted meanwhile isn't picked or started either.
-- **Bounded.** At most 8 System One calls for deferred work run at once
+- **Bounded.** At most 8 Decisions calls for deferred work run at once
   on a server, and 2 per person; more wait their turn and none is
   dropped. A slot is held only during the call itself, never while runs
   start, so many messages at once can't block each other.
 - The decision never edits the stored message: a classifier's pick isn't
   added to its recipients. It appears only as the run of that agent; the
   server writes no *Picked by classifier* label and the desktop shows no
-  *detected by System One* pill.
+  *detected by Decisions* pill.
 - `POST /v1/spaces/{sid}/rooms/{rid}/messages/{eid}/decisions` with `{}`
   returns the sender-only `addressing_note` and `routing_note`, as POST
   metadata shaped like the message response. Only the message's
@@ -334,14 +334,14 @@ reads).
   that can't start says why in the Chat; after a restart, a turn whose
   chosen model can no longer be used says so and doesn't run.
 
-In a local test with a scripted System One taking 1,000 ms, the message
+In a local test with a scripted Decisions taking 1,000 ms, the message
 was visible to another member 1–2 ms after the POST, against about
 1,022 ms before ([record](acceptance.md#source-only-metro-061-lanes-2026-11-27-local)).
 
 ## Shell command checks
 
-When a runner's shell mode is **Ask when System One flags it**
-(`classify`), each `workspace.shell` command gets one System One Choice
+When a runner's shell mode is **Ask when Decisions flags it**
+(`classify`), each `workspace.shell` command gets one Decisions Choice
 before it runs. See [Shell policy](runner.md#shell-policy).
 The [0.6.4 agent tool migration](released-0.6.4.md) doesn't change
 this policy.
@@ -349,17 +349,17 @@ this policy.
 - The question is `shell_risk`, with the keyed options `safe` and
   `unsafe`. *Safe* means a low risk of damage or data exposure, not only
   that the command stays in the Space's folder.
-- It uses the runner owner's System One connection; for a dedicated
+- It uses the runner owner's Decisions connection; for a dedicated
   runner, the Space owner's. It never uses the person who started the run.
   Organization runners can't use this mode, because no single person owns
   them.
 - It sends only the command, the Space's name and the text of the message
   that started the run (at most 4,000 characters).
 - The command runs at once only when the answer is `safe` with a
-  probability of at least 0.8. `unsafe`, a weaker `safe`, no usable System
-  One connection, or any failure asks for approval instead, and the
+  probability of at least 0.8. `unsafe`, a weaker `safe`, no usable Decisions
+  connection, or any failure asks for approval instead, and the
   approval card says why.
-- This is a model's judgement, not containment. A command System One
+- This is a model's judgement, not containment. A command Decisions
   calls safe runs with the runner user's full access.
 
 ## Use-case routing
@@ -377,7 +377,7 @@ answers, never whether the agent is addressed.
   Space, it applies only while their `routing` preference for that Space is
   on (the default). See
   [which model a run uses](settings.md#which-model-a-run-uses).
-- System One gets one `choice` over the person's case keys, plus a reserved
+- Decisions gets one `choice` over the person's case keys, plus a reserved
   `no_match` option.
   - A case is used only if it's chosen with probability at or above
     `min_route_probability` (default 0.65, range 0 to 1).
@@ -386,7 +386,7 @@ answers, never whether the agent is addressed.
 - A valid `no_match`, or a weak match, uses the person's fallback chat
   connection: `default_chat_id` if set, otherwise their default chat
   connection.
-- **A failed decision isn't a `no_match`.** If the System One connection
+- **A failed decision isn't a `no_match`.** If the Decisions connection
   errors, times out, answers malformed, or can't be used anymore, the turn
   fails visibly before any chat model is called. A chosen connection that
   can't be used fails the same way. Nothing falls back to another model.
@@ -395,7 +395,7 @@ answers, never whether the agent is addressed.
   marker: where the model came from, the case, the connection and model ids,
   and a short reason. No prompt or credential is recorded.
 
-Every System One request carries one question. A run costs at most two
+Every Decisions request carries one question. A run costs at most two
 calls: one Space addressing `choice` for someone who opted in, then the
 routing `choice`, only when the run
 uses routing. A message that starts several agents makes one routing call
@@ -409,14 +409,14 @@ Each person has their own settings. Use-case routing is off by default.
 | --- | --- |
 | `enabled` | Use-case routing on or off (default `false`) |
 | `infer_addressing` | Legacy field accepted for compatibility and the one-time Space preference migration. It doesn't control Chat dispatch in 0.5.0. Use each Space's `classify_unaddressed` ([preferences](spaces.md#your-preferences-in-a-space)). |
-| `classifier_id` | Your System One connection. Used for routing, per-Space classification and the search rerank. |
+| `classifier_id` | Your Decisions connection. Used for routing, per-Space classification and the search rerank. |
 | `embedding_id` | Your embeddings connection, used for [search](#semantic-search) |
 | `default_chat_id` | The chat connection to use on `no_match`. Leave it out to keep your default. |
 | `min_directedness` | In 0.5.x: 0.5 to 1, default 0.85. Since 0.6.0: 0.2 to 1, default 0.35 (see [migration](#classification-since-060)). |
 | `min_route_probability` | 0 to 1, default 0.65 |
-| `cases` | Up to 16 entries of `{"key", "label", "description", "connection_id"}`. Keys match `[a-z][a-z0-9_]*`, up to 32 characters, are unique, and can't be `no_match`. Labels are up to 64 characters, and descriptions, the criterion System One judges, up to 500. |
+| `cases` | Up to 16 entries of `{"key", "label", "description", "connection_id"}`. Keys match `[a-z][a-z0-9_]*`, up to 32 characters, are unique, and can't be `no_match`. Labels are up to 64 characters, and descriptions, the criterion Decisions judges, up to 500. |
 
-Each System One decision has a 10-second time limit, and at most 8 run at
+Each Decisions decision has a 10-second time limit, and at most 8 run at
 once across the server.
 
 ## Semantic search
@@ -426,13 +426,13 @@ once across the server.
 >
 > - The server code is in `crates/server/src/search.rs` and `search/`. It
 >   passed 14 unit tests and 4 HTTP tests against a **loopback fixture** that
->   speaks the OpenAI embeddings wire and the System One wire
+>   speaks the OpenAI embeddings wire and the Decisions wire
 >   ([acceptance.md](acceptance.md#semantic-search-unit-and-http-tests-2026-11-22-search-lane-local)).
 > - `tests/e2e/intelligence.py` showed the shortlist reordered by pointwise
->   System One calls over the real wire, to a fixture, with shared
+>   Decisions calls over the real wire, to a fixture, with shared
 >   embeddings connections across users.
 > - The desktop **Search** screen was checked natively against the real
->   backend, with keyless embeddings and System One fixtures
+>   backend, with keyless embeddings and Decisions fixtures
 >   ([screenshot](screenshots/semantic-search.png)).
 >
 > No real vendor, cloud account, TypeSafe account or Ollama server has been
@@ -463,8 +463,8 @@ indexed. Uploaded files are a separate corpus with its own search; see
    Vectors are stored in the server's SQLite database, per person, per
    source (your Chat, or one room or thread) and per model fingerprint. New
    messages are indexed incrementally.
-2. **Rerank.** If you've chosen a System One connection, the top shortlist,
-   **at most 10** candidates, is scored with real System One calls. There's
+2. **Rerank.** If you've chosen a Decisions connection, the top shortlist,
+   **at most 10** candidates, is scored with real Decisions calls. There's
    one request per query and candidate pair, with a single `noul` question
    (`relevant`) that uses the same rubric for every pair, following
    TypeSafe's
@@ -472,9 +472,9 @@ indexed. Uploaded files are a separate corpus with its own search; see
    An answer that isn't a well-formed `noul` between 0 and 1 isn't used as a
    score, and nothing is guessed.
 3. **Honest labels.** Each response has a `ranking` field:
-   - `classifier` means System One scored every result.
+   - `classifier` means Decisions scored every result.
    - `embeddings` means nothing was reranked, for example because you have
-     no System One connection or the call failed. `notice` says why.
+     no Decisions connection or the call failed. `notice` says why.
    - `mixed` means the reranked shortlist comes first, and the rest follow
      in retrieval order.
 
@@ -496,9 +496,9 @@ filter doesn't run it. Search opens in
   Pressing the result opens the conversation. Results show no raw score.
   Results with no measurable similarity are folded under **Less relevant**.
 - The badge above the results says how they were ordered:
-  - **Reranked by System One** (`classifier`) appears only when your System
-    One connection actually scored every result.
-  - **Partly reranked** (`mixed`) means System One scored the top results,
+  - **Reranked by Decisions** (`classifier`) appears only when your Decisions
+    connection actually scored every result.
+  - **Partly reranked** (`mixed`) means Decisions scored the top results,
     and the rest follow in similarity order.
   - **Similarity order** (`embeddings`) means nothing was reranked. The
     notice says why.
@@ -567,14 +567,14 @@ checked in native Linux GTK, in dark and light themes, at `95a3d2b`
   you've left are never shown.
 
 Only the full search sends your query to your embeddings connection (and
-a shortlist to System One), as described above. Quick results don't.
+a shortlist to Decisions), as described above. Quick results don't.
 
 The [screenshot](screenshots/semantic-search.png), retaken on 2026-11-30
 from the 0.7.0 source, shows the current page: the query typed in the search box at
 the top, the **Conversations** mode with its scope chips, and seven results
 from Personal Chat and Acme's rooms, with the query's words highlighted.
-Results carry no score label. The *Reranked by System One* badge is there
-because the keyless loopback fixture's System One endpoint did score every
+Results carry no score label. The *Reranked by Decisions* badge is there
+because the keyless loopback fixture's Decisions endpoint did score every
 result (the fixture scores word overlap; it isn't a semantic model). Its
 order proves that the wiring works, and says nothing about how good the
 ranking is with a real model. The API still returns each result's `score`.
@@ -616,17 +616,17 @@ doesn't need `/index`.
 | --- | --- |
 | Query | 1–1,000 characters |
 | Results | `limit` 1–25, default 10 |
-| Candidates reranked by System One | at most 10, with 4 calls in flight |
-| Text sent for embedding / to System One / returned | 4,000 / 2,000 / 1,000 characters |
+| Candidates reranked by Decisions | at most 10, with 4 calls in flight |
+| Text sent for embedding / to Decisions / returned | 4,000 / 2,000 / 1,000 characters |
 | Spaces looked at per request | 20 (your Chat is extra) |
 | Vectors kept per person and source | 20,000 |
 | Vectors scored per request | 100,000 |
 | Embedding calls per search / per `/index` call | 24 / 16 |
-| Time limit per embedding call / per System One call | 30 s / 20 s |
+| Time limit per embedding call / per Decisions call | 30 s / 20 s |
 | Search and index requests at once, per server | 8 |
 
 There are no operator settings for search. Which connections it uses
-(`embedding_id`, and the optional `classifier_id` for System One) comes from
+(`embedding_id`, and the optional `classifier_id` for Decisions) comes from
 each person's own model-routing settings. Those will be documented when that
 lane lands. The fixture spoke OpenAI's `POST /v1/embeddings`
 ([reference](https://platform.openai.com/docs/api-reference/embeddings/create))

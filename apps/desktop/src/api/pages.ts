@@ -7,7 +7,7 @@ export type PageMeta = {
   id: string; scope: "personal" | "space"; space_id: string | null; creator_id: string;
   title: string; icon: string | null; members_edit: boolean; head_version: number;
   created_at: string; updated_at: string; deleted_at: string | null;
-  can_edit: boolean; can_delete: boolean; can_manage: boolean; pinned: boolean; position: number | null;
+  can_edit: boolean; can_delete: boolean; can_manage: boolean; pinned: boolean; position: number | null; archived?: boolean;
 };
 export type VersionMeta = {
   version: number; author_id: string; kind: "create" | "manual" | "prompt" | "restore" | "template" | "rename";

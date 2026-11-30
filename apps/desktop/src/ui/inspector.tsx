@@ -4,7 +4,7 @@
 // searches and workspace files. Feature code passes semantic props only;
 // every class and color decision is here or in theme/theme.json.
 
-import { Image, Scroll, signal, Text, token, View, WebView } from "nsh";
+import { cleanup, effect, Image, Scroll, signal, Text, token, View, WebView, windowSize } from "nsh";
 import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
 import { Button, Menu, MenuItem } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
@@ -20,6 +20,8 @@ import searchIcon from "./icons/search.svg";
 import closeIcon from "./icons/close.svg";
 import chevronRightIcon from "./icons/chevron-right.svg";
 import moreIcon from "./icons/more.svg";
+import plusIcon from "./icons/plus.svg";
+import agentIcon from "./icons/agent.svg";
 import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
@@ -30,7 +32,7 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const GLYPHS = {
   back: backIcon, forward: forwardIcon, refresh: refreshIcon, external: externalIcon, globe: globeIcon,
   folder: folderIcon, file: fileIcon, search: searchIcon, settings: slidersIcon, minimize: minimizeIcon,
-  close: closeIcon, open: chevronRightIcon, more: moreIcon,
+  close: closeIcon, open: chevronRightIcon, more: moreIcon, plus: plusIcon, agent: agentIcon,
 } as const satisfies Record<string, ImageAsset>;
 export type InspectorGlyph = keyof typeof GLYPHS;
 
@@ -56,10 +58,12 @@ const MIN_READING_WIDTH = 360;
  * footer or the aside. `reserve` (points, the open panel's width and its
  * margin) is kept free at the conversation's right so no line runs under
  * the panel, as long as at least 360 stay for reading; narrower, the panel
- * covers the conversation's right edge.
+ * covers the conversation's right edge. `coversConversation` hides the
+ * transcript, including its focus targets, under a full-width panel.
  */
 export function InspectorHost(props: {
-  children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; aside?: JSX.Element; reserve?: number; testID?: string;
+  children?: JSX.Element; footer?: JSX.Element; layer?: JSX.Element; aside?: JSX.Element; reserve?: number;
+  coversConversation?: boolean; testID?: string;
 }) {
   const area = signal<number | null>(null);
   const width = signal<number | null>(null);
@@ -71,7 +75,8 @@ export function InspectorHost(props: {
   return (
     <View class="relative flex-1 min-h-0 min-w-0 flex-row">
       <View class="flex-1 min-h-0 min-w-0 flex-col" onLayout={e => width.set(e.bounds.size.width)}>
-        <View class="relative flex-1 min-h-0 min-w-0 flex-col" testID={props.testID} style={{ paddingRight: reserve() }}
+        <View class={cx("relative flex-1 min-h-0 min-w-0 flex-col", props.coversConversation && "invisible")}
+          accessibilityElementsHidden={props.coversConversation} testID={props.testID} style={{ paddingRight: reserve() }}
           onLayout={e => area.set(e.bounds.size.height)}>
           {props.children}
         </View>
@@ -91,13 +96,14 @@ export function InspectorHost(props: {
  * from its edges, above the transcript. `handle` (a ResizeHandle) sits on
  * its inner edge.
  */
-export function InspectorFloat(props: Testable & { width: number; handle?: JSX.Element; children?: JSX.Element }) {
+export function InspectorFloat(props: Testable & { width: number | "fill"; handle?: JSX.Element; children?: JSX.Element }) {
   return (
-    <View class="absolute top-(--space-2) bottom-(--space-2) right-(--space-2) flex-row z-20">
+    <View class={cx("absolute top-(--space-2) bottom-(--space-2) right-(--space-2) flex-row z-20",
+      props.width === "fill" && "left-(--space-2)")}>
       {props.handle}
       <View
         class="min-h-0 flex-col overflow-hidden rounded-(--radius-lg) border border-border bg-popover shadow-lg"
-        style={{ width: props.width }}
+        style={props.width === "fill" ? { flex: 1 } : { width: props.width }}
         role="region"
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
@@ -463,19 +469,26 @@ export function PreviewText(props: Testable & { text: string }) {
 /**
  * A web page inside the inspector, in a private session of its own
  * (incognito: no cookies or storage kept, apart from the app). What the
- * feature does with its navigations and downloads is its own: this only
- * passes them on.
+ * feature does with its navigations, downloads and page messages is its
+ * own: this only passes them on. A hidden frame keeps its page while
+ * another tab shows.
  */
 export function BrowserFrame(props: Testable & {
   src: string; viewRef?: (node: WebViewRef) => void; onNavigation?: (e: WebViewNavigation) => void;
   onDownload?: (e: WebViewDownload) => void; onError?: (e: { message: string; code?: string }) => void;
+  hidden?: boolean; beforeContent?: string; onMessage?: (data: string) => void;
 }) {
   return (
+    // Use the browser's default light canvas behind transparent documents,
+    // not Metro's theme. Author backgrounds still paint on top; the
+    // fallback does not inject a script or stylesheet.
     <WebView
-      class="flex-1 min-h-0 bg-background"
+      class={cx("flex-1 min-h-0 bg-white", props.hidden && "hidden")}
       src={props.src}
       incognito
       ref={props.viewRef}
+      injectedJavaScriptBeforeContentLoaded={props.beforeContent}
+      onMessage={props.onMessage ? e => props.onMessage!(e.data) : undefined}
       onNavigationStateChange={props.onNavigation}
       onLoad={props.onNavigation}
       onLoadStart={props.onNavigation}
@@ -483,6 +496,91 @@ export function BrowserFrame(props: Testable & {
       onError={props.onError}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityElementsHidden={props.hidden}
     />
+  );
+}
+
+export type BrowserTabItem = { id: string; title: string; agent: boolean; working: boolean };
+
+/** The browser's tabs: an agent's tab carries its mark (and a dot while it works); + opens one. */
+export function BrowserTabStrip(props: Testable & {
+  tabs: readonly BrowserTabItem[]; active: string | null; onSelect: (id: string) => void; onClose: (id: string) => void;
+  onNew: () => void; canAdd: boolean;
+}) {
+  return (
+    <View class="flex-row items-center gap-(--space-1) shrink-0 px-(--space-2) py-(--space-1) border-b border-border" role="tablist"
+      accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
+      <View class="flex-1 min-w-0 flex-row items-center gap-[2px] overflow-hidden">
+        <Each of={[...props.tabs]} key={t => t.id}>
+          {t => {
+            const selected = () => props.active === t().id;
+            return (
+              <View class={cx("flex-row items-center min-w-0 max-w-[160px] shrink rounded-(--radius-sm) pl-(--space-2) pr-[2px] min-h-[26px]",
+                selected() ? "bg-muted" : "hover:bg-muted", transitionClass)}>
+                <View role="tab" focusable accessibilityState={{ selected: selected() }} onPress={() => props.onSelect(t().id)}
+                  accessibilityLabel={`${t().agent ? "Agent tab: " : ""}${t().title}${t().working ? ", agent working" : ""}`}
+                  testID={`browser-tab:${t().id}`}
+                  class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
+                  <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
+                  <Text class={cx(textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
+                  <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
+                </View>
+                <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip={props.canAdd ? "New tab" : "Close a tab first (4 at most)"}
+        disabled={!props.canAdd} onPress={props.onNew} />
+    </View>
+  );
+}
+
+export type LayerRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The place in a tab where something drawn elsewhere shows (the browser's
+ * pages): it reports its rectangle in the window as it lays out, as the
+ * window resizes and every half second while it's on screen (a panel
+ * beside it can move it without resizing it), and null once it's gone.
+ */
+export function LayerSlot(props: Testable & { onRect: (rect: LayerRect | null) => void }) {
+  let node: ViewRef | undefined;
+  let last = "";
+  let live = true;
+  let measurement = 0;
+  const measure = () => {
+    if (!live || !node) return;
+    const seq = ++measurement;
+    void node?.measure().then(m => {
+      if (!live || seq !== measurement) return;
+      const rect = m && m.bounds.size.width > 0 && m.bounds.size.height > 0
+        ? { x: m.pagePosition.x, y: m.pagePosition.y, width: m.bounds.size.width, height: m.bounds.size.height } : null;
+      const key = JSON.stringify(rect);
+      if (key !== last) { last = key; props.onRect(rect); }
+    }).catch(() => {});
+  };
+  effect(() => { void windowSize(); measure(); });
+  const timer = setInterval(measure, 500);
+  cleanup(() => { live = false; clearInterval(timer); props.onRect(null); });
+  return <View ref={n => { node = n; measure(); }} class="flex-1 min-h-0 bg-background" onLayout={measure}
+    testID={props.testID} accessibilityLabel={props.accessibilityLabel} />;
+}
+
+/**
+ * A layer over the whole window, placed exactly on `rect`, that keeps its
+ * children mounted while hidden (no rect): the browser's web views live
+ * here, so their pages survive the Web tab closing or moving.
+ */
+export function FloatingLayer(props: Testable & { rect: LayerRect | null; children?: JSX.Element }) {
+  const r = () => props.rect;
+  return (
+    <View class={cx("flex-col overflow-hidden bg-background", !r() && "hidden")} testID={props.testID} accessibilityElementsHidden={!r()}
+      style={r() ? { position: "fixed", left: r()!.x, top: r()!.y, width: r()!.width, height: r()!.height, zIndex: 20 }
+        : { position: "fixed", left: 0, top: 0, width: 1, height: 1 }}>
+      {props.children}
+    </View>
   );
 }

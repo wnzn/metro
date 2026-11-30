@@ -116,6 +116,10 @@ impl Recorder {
                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM spaces WHERE id=?3))
                AND (?4<>'chat_thread' OR EXISTS (
                    SELECT 1 FROM chat_threads WHERE id=?5 AND user_id=?2
+               ))
+               -- Nor for a Space thread deleted while its run ended.
+               AND (?4<>'thread' OR EXISTS (
+                   SELECT 1 FROM space_rooms WHERE space_id=?3 AND id=?5
                ))",
             params![
                 self.run_id,

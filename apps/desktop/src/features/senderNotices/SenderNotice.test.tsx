@@ -13,7 +13,7 @@ const generic = {
 const routing = {
   kind: "routing_failed",
   reason: "no_classifier",
-  message: "Your model routing could not choose a model: check your System One connection.",
+  message: "Your model routing could not choose a model: check your Decisions connection.",
 };
 const unavailable = {
   kind: "model_unavailable",

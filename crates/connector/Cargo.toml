@@ -3,7 +3,7 @@ name = "metro-connector"
 version.workspace = true
 edition = "2024"
 rust-version.workspace = true
-description = "Metro device connector: runs a person's own model connection (OpenAI sign-in, Claude Code, an OpenAI-compatible endpoint, a System One endpoint or an embeddings endpoint, with their own key) on their own machine, and polls Metro for inference jobs. Outbound only."
+description = "Metro device connector: runs a person's own model connection (OpenAI sign-in, Claude Code, an OpenAI-compatible endpoint, a Decisions endpoint or an embeddings endpoint, with their own key) on their own machine, and polls Metro for inference jobs. Outbound only."
 license = "MIT OR Apache-2.0"
 publish = false
 

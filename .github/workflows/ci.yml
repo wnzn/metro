@@ -83,6 +83,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+      # metro-desktop records the microphone through cpal, which needs the ALSA
+      # headers. Self-hosted hosts have them from ops/ci-hosts/linux/host-setup.sh.
+      - name: ALSA headers (GitHub-hosted only)
+        if: runner.environment != 'self-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libasound2-dev
       # Only main pushes write the cache; pull requests and other pushes only read it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -166,6 +166,13 @@ A Space has one or more **agents**, at most 16. Each has:
   [Web search](web-search.md) and
   [MCP servers and skills](runner.md#mcp-servers-and-skills).
 
+  *Since 0.7.1 (in the source, not released):* `space_search` is in the
+  list and in `default_tools`. It searches this Space's files and messages
+  as the person who started the run, with their own search indexes. On the
+  first startup, one migration adds it to every saved list; an owner can
+  turn it off again. See
+  [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
+
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
 created before agents existed get the same one, so they behave as before.
@@ -202,7 +209,7 @@ leaving or being removed deletes them.
 
 | Field | Meaning |
 | --- | --- |
-| `classify_unaddressed` | Let your System One connection decide whether your unaddressed messages here are for one of the Space's agents, and which. Off by default. It can be turned on only while you have a System One connection usable in this Space (otherwise `409`); `classifier_available` in the answer says whether you do. See [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages). |
+| `classify_unaddressed` | Let your Decisions connection decide whether your unaddressed messages here are for one of the Space's agents, and which. Off by default. It can be turned on only while you have a Decisions connection usable in this Space (otherwise `409`); `classifier_available` in the answer says whether you do. See [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages). |
 | `default_model` | `{"provider_connection_id", "model_id"?, "reasoning_effort"?}`: your chat model for every agent here |
 | `agent_models` | Per agent id, your chat model for that agent here |
 | `routing` | Whether your [use-case routing](system-one.md#use-case-routing), if you turned it on, applies here. Default on. |
@@ -228,7 +235,7 @@ The table and rules below describe 0.5.0. **Since 0.6.0,**
 the [opt-in classifier](system-one.md#classification-since-060)
 uses a lower threshold and brief room context for unaddressed text.
 **Since 0.6.1,** a message is stored and shown before
-[System One decides](system-one.md#decisions-after-posting), and members
+[Decisions decides](system-one.md#decisions-after-posting), and members
 can [delete messages](messages.md#delete).
 
 | You write | Addressed to | Which agent runs |
@@ -244,20 +251,20 @@ can [delete messages](messages.md#delete).
 Explicit recipients always decide who a message is addressed to:
 
 - **People only** (`@bob`, no agent, not sent with Ask agent) never starts
-  an agent and is never sent to System One.
+  an agent and is never sent to Decisions.
 - **An agent's `@handle`** (or Ask agent with that agent chosen) starts that
   agent, with no classification. Several agents mentioned start one run
   each; one agent mentioned twice still runs once.
 - **`@agent` or Ask agent without an agent** starts the default agent. If
   the sender [opted in](#your-preferences-in-a-space) to classification in
-  this Space (which needs a usable System One connection) and the Space has
-  more than one agent, one System One Choice over the agents (with no "no
-  agent" option) picks one instead, on the sender's System One connection.
+  this Space (which needs a usable Decisions connection) and the Space has
+  more than one agent, one Decisions Choice over the agents (with no "no
+  agent" option) picks one instead, on the sender's Decisions connection.
   An unsure answer keeps the default agent. If the decision fails (the
   connection errs, times out, answers malformed or can no longer be used),
   the room shows an error and no agent runs for `@agent`.
 - **Unaddressed** text is ordinary conversation, unless the sender opted in
-  here. Then one System One Choice over the agents plus *No agent* decides;
+  here. Then one Decisions Choice over the agents plus *No agent* decides;
   only a clear pick starts that agent, as the sender. *No agent*, an unsure,
   malformed or failed answer starts nothing. See
   [system-one.md](system-one.md#opt-in-classification-of-unaddressed-messages).
@@ -383,6 +390,97 @@ history and don't mirror answers into the parent room. If an
 agent-created thread completes without a reply, its parent still gets a
 completion note.
 
+### Deleting a thread
+
+*In the source, not released (0.7.1).* The Space owner can delete a
+thread, agent-made or reply thread, after a confirmation: **Delete** on
+the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
+**Thread options › Delete** in an open thread. Top-level rooms can't be
+deleted this way. Deleting is permanent, with no Trash. One transaction
+removes the thread's own data: its messages and other events,
+reactions, attachment links (the Library files stay), search vectors,
+summaries, usage, pending decisions, archive entries, read positions and
+mutes. Tags of the thread go too: people's `#` tags in other messages
+lose their chip, but their text stays exactly as written, and agents'
+links to it (in Space, Chat and Page replies and thread results, outside
+code) become plain text showing their label. Agent runs in the thread
+stop, and shell approvals waiting there are cancelled.
+
+The parent room keeps its own events, the anchor included; an anchor
+that was already deleted, and stayed only as this thread's **Message
+deleted** line, goes with it. Completion notes the thread already posted
+to the parent room, and anything quoted in parent messages, keep their
+text (links to the thread become labels) and remain part of the parent's
+agent history.
+
+A [scheduled prompt](schedules.md) aimed at the deleted thread isn't
+deleted. Its next occurrence finds the room gone, so that occurrence is
+`revoked`, the task pauses, and its owner gets a notice in their
+personal Chat.
+
+`DELETE /v1/spaces/{sid}/rooms/{rid}` deletes thread `rid` and returns
+`{deleted: true, room_id, parent_room_id, events, stopped_runs}`. Only
+the owner may: other members get `403`, outsiders and unknown ids `404`,
+and there's no admin bypass. A top-level room gets `409`. The parent
+room gets a `room_deleted` event naming the thread.
+
+## Archive
+
+*In the source, not released (0.7.1).* You can archive Space threads,
+your Chat threads, Spaces and Pages. Archiving hides the item from **your
+own** lists only: nothing changes for anyone else, and you keep exactly
+the access you had. A new message or agent reply in an archived Space
+thread or Chat thread brings it back for whoever archived it. Archived
+Spaces and Pages stay archived until you unarchive them. Leaving or
+being removed from a Space drops your archive entries for it, its
+threads and its Pages. Deleting a Space, a Space thread, a Chat thread
+or a Page (moving it to **Recently deleted** included) drops every
+archive entry for it;
+a restored Page comes back unarchived.
+
+In the desktop and web app:
+
+- **Archive a thread.** Hover over or focus a thread row in the sidebar
+  to show its **Archive** button: agent-made Space threads under their
+  room, and your Chat threads under **Chat**. Chat thread rows also show
+  **Delete**, which opens the same confirmation as before, and so do Space
+  thread rows for the Space owner ([Deleting a thread](#deleting-a-thread)).
+  On a touch screen these buttons are hidden; use the row's **⋯** menu
+  instead. A Space reply thread has no sidebar row: open it and choose
+  **Thread options › Archive** (or **Delete**, for the owner).
+- **Archive a Space** from its **⋯** menu in the sidebar (or the Space
+  icon's menu in the rail), next to **Space settings**.
+- **Archive a Page** from **Page options › Archive** on the Page.
+- **Find them again** on the **Archive** page, below **Scheduled tasks**
+  in the sidebar (and in the rail). It groups your items under Threads,
+  Spaces and Pages. **Open** goes to the item without unarchiving it; a
+  thread comes back to your sidebar once a new message or reply arrives.
+  **Unarchive** returns it to your lists. An archived Page's
+  **Page options** offers **Unarchive** too.
+
+See [Archive in the web app](screenshots/archive.png).
+
+| Request | Does |
+| --- | --- |
+| `GET /v1/archive` | `{items}`: your archived items you can still read, newest first |
+| `PUT /v1/archive/{kind}/{id}` | Archives it (`204`; archiving again keeps the first time) |
+| `DELETE /v1/archive/{kind}/{id}` | Unarchives it (`204`, also when it wasn't archived) |
+
+`kind` is `space`, `thread` (a Space thread: agent-made or a reply
+thread), `chat_thread` or `page`. Both writes check that you can read the
+item now: outsiders, someone else's Chat thread or personal Page, a
+top-level room and unknown ids all get `404`; another `kind` gets `400`.
+For a `thread`, add `?space_id=` to name its Space; without it, an id
+found in more than one of your Spaces gets `409`. Each item has `kind`,
+`id`, `name` (title for Chat threads and Pages), `archived_at`,
+`space_id`, `space_name` and `parent_room_id` (Space threads), plus
+`icon`, `parent_room_name` and `anchor_event_id` where they apply.
+
+`GET /v1/spaces`, `GET /v1/spaces/{sid}/rooms`, `GET /v1/chat/threads`
+and `GET /v1/pages` give each item an `archived` flag, for you only
+(top-level rooms are always `false`). They still list archived items;
+clients hide them.
+
 ## Personal Chat
 
 - Every user has a private Chat with the agent. Only that user can see it, and
@@ -473,7 +571,7 @@ app it's the inspector's **Usage** tab.
 - Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the
   Space owner and the run's initiator while they're members. Manual
   `/compact` usage is listed as `compact:<id>`.
-- Deleting a Space or a Chat thread deletes its usage.
+- Deleting a Space, a Space thread or a Chat thread deletes its usage.
 
 ## Context
 
@@ -602,6 +700,10 @@ Spaces, members, rooms and dedicated runner tokens are kept, and each paired
 Space keeps its dedicated runner. Registered runners start out empty. No
 Space is attached to one until its owner chooses. Back up the volume first
 anyway.
+
+A 0.7.0 database gains the [archive](#archive) table on its first start
+with the 0.7.1 source; nothing existing changes and nothing starts out
+archived.
 
 ## Upgrading from the single-room build
 

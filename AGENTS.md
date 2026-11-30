@@ -70,6 +70,17 @@ The rules describe the current source. For the published changes, see
 - **Leaving.** Any member except the owner can leave. Leaving is the same as
   being removed, including the purge of that person's index rows and
   preferences for the Space. The owner can't leave.
+- **Archive** (`/v1/archive`) is per person: Space threads, Chat threads,
+  Spaces and Pages, hidden from the archiver's own lists only; access is
+  unchanged and nothing changes for others. Archive, unarchive and the list
+  recheck read access (outsiders and unknown ids 404). Triggers on the same
+  writes unarchive a thread on a new `message` or `agent` event and drop
+  rows on leaving or removal and on deleting the Space, thread or Page
+  (soft delete included).
+  Opening Archive loads its list even in a visible but inactive window;
+  its timed refresh runs only while the app reports that it is active.
+  Chat thread rows show quick actions only with a fine pointer. Archive
+  and Delete are also in the row's More menu, reachable without hovering.
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
   name typed as confirmation. One transaction removes everything of the
   Space (see [docs/spaces.md](docs/spaces.md#spaces-and-members)),
@@ -107,8 +118,8 @@ The rules describe the current source. For the published changes, see
   it never adds one. Every agent stores its list, in catalogue order as the
   API does. `default_tools` (new agents, and agents created without a list)
   holds the runner tools (`workspace.list`, `.read`, `.write`, `.shell`,
-  `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search` and
-  `web_fetch`. One-time startup migrations, each guarded in `metro_meta`,
+  `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search`,
+  `web_fetch` and `space_search`. One-time startup migrations, each guarded in `metro_meta`,
   add tools to saved lists and keep every existing entry:
   - 0.6.4: whichever of `workspace.write` and `workspace.shell` is missing,
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
@@ -116,12 +127,15 @@ The rules describe the current source. For the published changes, see
     five, or unreadable, is left untouched.
   - 0.7.0, in this order: both web tools to every readable list,
     then `skill.read` to every readable list holding `workspace.read`.
+  - 0.7.1 (source): `space_search` to every readable list
+    (`agent_space_search_v071`).
 
-  Shell stays gated by the shell policy below.
+  Shell stays gated by the shell policy below. `browser` (0.7.1, in the
+  source) is opt-in: never in `default_tools`, and no migration adds it.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
-  1. a locked core: identity for the run kind, who spoke, the untrusted-data
-     rule, no credentials, honesty; in rooms the METRO_NO_REPLY rule, never
+  1. a locked core: identity for the run kind, who spoke, tagged items
+     (rooms and Chat), the untrusted-data rule, no credentials, honesty; in rooms the METRO_NO_REPLY rule, never
      used when someone named or replied to the agent with a question or
      request;
   2. the base prompt;
@@ -150,7 +164,7 @@ The rules describe the current source. For the published changes, see
 - **In Spaces, explicit recipients always decide who a message is
   addressed to.** A Space message falls into exactly one case:
   - **People only** (`@bob`, without an agent recipient from any source).
-    It never starts agent work and is never sent to System One for an
+    It never starts agent work and is never sent to Decisions for an
     addressing or routing decision.
   - **To a named agent** (its `@handle`, Ask agent with that agent chosen,
     or a text reply to that agent in a thread unless the sender opts out).
@@ -161,7 +175,7 @@ The rules describe the current source. For the published changes, see
   - **To the generic agent** (`@agent` or Ask agent without an agent,
     including mixed `@bob @agent`). It starts agent work, with no "was this
     for an agent?" decision. The default agent runs, unless the sender
-    opted in to classification in that Space; then one System One Choice
+    opted in to classification in that Space; then one Decisions Choice
     among the agents (with no "no agent" option) picks it. An unsure answer
     runs the default agent. A failed decision shows a visible error, and no
     agent runs for `@agent`.
@@ -195,6 +209,21 @@ The rules describe the current source. For the published changes, see
 - **Forward** copies text, not recipients, attachments, reactions or
   replies; verify both ends and never dispatch an agent from a forward or
   its comment.
+- **Tagged items** (`#`, [docs/messages.md](docs/messages.md#tag-items-with-),
+  in the source, not released): a Space message may tag only that Space's
+  rooms/threads, Pages and files; a personal Chat message its owner's own
+  Pages and files plus Spaces and their items under the Metro in Chat
+  grant; DMs nothing. People send `refs` (kind, id, UTF-8 range of `#` and
+  the item's current name); the server rechecks scope and access on send
+  and refuses (never retargets) a stale one. Agents tag with
+  `[name](metro:<kind>/<id>)`; before storing a reply every link is
+  checked against the run initiator's access and the destination's scope,
+  and an invalid one becomes plain text. Tags are data, never recipients
+  or access: opening one goes through the item's own access-checked route
+  (name only otherwise), and images preview only through the Library's
+  authenticated content route (up to 16 loaded or loading, 4 MiB each,
+  rechecked every 15 seconds while active). Model history shows a person's
+  tags as name, kind and id. A tagged Space in Chat counts as named by the user.
 - **Reactions** never start agent work and never imply that work is
   complete.
 - **Deleting a message** is permanent. Anyone may delete their own
@@ -213,19 +242,56 @@ The rules describe the current source. For the published changes, see
   Agent-created threads keep their original agent and connection. Anchored
   reply threads have their own limit, include the anchor in agent history
   and don't mirror to the parent.
+- **Deleting a Space thread** (agent-made or reply thread, never a
+  top-level room) is permanent and owner-only, after a confirmation; no
+  admin bypass (outsiders and unknown ids 404, members 403, a top-level
+  room 409). One transaction removes the thread's own data (events,
+  reactions, attachment links but not library files, search vectors,
+  summaries, usage, pending decisions, archive and notification rows)
+  and unlinks it elsewhere: people's `#` tags of it lose their metadata
+  (text unchanged), and agents' exact `metro:room` links to it outside
+  code (Space, Chat and Page replies and thread results) become their
+  label; then its runs stop. The parent room's events stay, the anchor
+  included (one already deleted and kept only as this thread's tombstone
+  goes with it), and so do `thread` completions already mirrored there,
+  whose text remains parent history. Never claim deletion keeps the
+  thread's content from the parent's model.
+
+### Unread and notifications
+
+- Read positions, mutes and notification preferences are per person
+  (`notify_state`, `notify_prefs`; DMs keep `dm_state.last_read`). Read
+  positions only move forward and name an event of that conversation.
+  Unread is others' `message` and `agent` events after it (at most 99);
+  in a Space only events since the person joined, and a database upgraded
+  from 0.7.0 counts its earlier history as read (`notify_baseline`, once).
+  Mentions: a structured mention of the person, a reply to their message,
+  or an agent reply in a run they started (`run_usage`).
+- `GET /v1/notifications` serves every count in one read (never one request
+  per conversation) and, after a cursor, at most 20 bounded items. Every
+  read and write rechecks access (membership, DM participant, Chat owner);
+  unreadable is 404. Never notify for the person's own messages, muted
+  conversations (a muted Space mutes its rooms) or a conversation on screen
+  while the app is in use. Leaving, removal, deleting a Space, Space thread
+  or Chat thread, and DM purge delete the rows.
+- The desktop plays its own sound (`assets/sounds/notify.wav`, generated by
+  `dev/notify_sound.py`, Metro's own) and shows system notifications only
+  while the app isn't in use, at most 80-character titles and 140-character
+  bodies. The web app asks for browser permission only from the explicit
+  **Allow notifications** button in Settings → Notifications.
 
 ### Opt-in classification
 
 - It decides only which agent, if any, an outgoing message is for. A person
   turns it on for their own messages **per Space**, only while they have a
-  System One connection usable in that Space. With it off (the default),
+  Decisions connection usable in that Space. With it off (the default),
   unaddressed text is ordinary conversation. Never classify people-only or
   explicitly named recipients.
-- It's one typed System One Choice over the Space's agents plus "No agent"
+- It's one typed Decisions Choice over the Space's agents plus "No agent"
   for an unaddressed message (without "No agent" for the generic `@agent`).
   The options are keyed internally, so model text never becomes an agent
   id. The selected run acts as the sender.
-- **What it sends** for unaddressed text, to the sender's System One
+- **What it sends** for unaddressed text, to the sender's Decisions
   connection: the new text, Space and room names, Space description, the
   display names of the sender and the Space's other members (never ids),
   and up to eight preceding human or agent excerpts (400 characters each,
@@ -246,7 +312,7 @@ The rules describe the current source. For the published changes, see
   message is stored and shown first and the decision follows; the pick is
   run activity and is never written into the stored recipients (in no
   path: the POST says `classified`). Nothing labels it "Picked by
-  classifier" or "detected by System One"; a weak pick's fallback marker
+  classifier" or "detected by Decisions"; a weak pick's fallback marker
   names no guess or score.
 - **Pending work.** The pending decision is a `pending_decisions` row
   written with the message (with any explicit model choice) and claimed by
@@ -255,8 +321,8 @@ The rules describe the current source. For the published changes, see
   its `started` marker, which also checks the message still exists.
   Startup claims everything left (`UPDATE ... RETURNING`) and enqueues it
   before accepting requests; only the claimant dispatches. Work rereads the
-  live message after each wait and before each System One call, so a
-  deleted message reaches no model. Deferred System One calls are bounded
+  live message after each wait and before each Decisions call, so a
+  deleted message reaches no model. Deferred Decisions calls are bounded
   per server and per person and wait rather than drop; a slot is held only
   for the call.
 - **Failures.** Failed pending work (any error path or panic, via a drop
@@ -347,8 +413,8 @@ The rules describe the current source. For the published changes, see
   totals include only the caller's runs in destinations they can still
   read. A Space's owner can see its historical totals and breakdown by
   member; per-run Space usage is visible only to the owner and the
-  initiator while they remain a member. Deleting a Space or Chat thread
-  removes its usage.
+  initiator while they remain a member. Deleting a Space, Space thread or
+  Chat thread removes its usage.
 
 ### Model connections
 
@@ -383,7 +449,8 @@ The rules describe the current source. For the published changes, see
   provider, a vendor sign-in flow or plan limits that nobody has verified,
   and never tell anyone to extract tokens or cookies from a vendor app.
 - Each connection serves one **capability**: `chat` (answers and tool
-  turns), `system_one` (typed System One decisions) or `embeddings`. A
+  turns), `system_one` (typed decisions), `embeddings`,
+  `transcription` (speech to text) or `speech` (text to speech). A
   connection is never used for a capability it wasn't set up for, and each
   capability has its own default. A person's first connection of a
   capability with a model becomes that default automatically, and deleting
@@ -419,18 +486,73 @@ The rules describe the current source. For the published changes, see
   connection answers. It follows the same consent, membership and sharing
   checks.
 
-### System One, search and the library
+### Voice (in the source, not released)
 
-- **System One is the typed TypeSafe API** (`POST /v1/systemone`, models
-  such as `jev-latest`, question types `noul`, `choice`, `score`). Spell it
-  "System One" and "Noul". Never present a chat model's free-text guess as
-  a System One answer.
+- `transcription` and `speech` connections are server-stored only
+  (`openai-*` with the owner's key, `custom-*` on an exact
+  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included); there are
+  no device voice connections. They follow every connection rule above:
+  personal, explicit sharing, rechecked on each use, no fallback.
+- `POST /v1/voice/transcribe` (one recording, at most 20 MiB, a WAV at most
+  10 minutes) answers text to the caller only; `POST /v1/voice/speech`
+  (at most 4,096 characters) answers MP3, `no-store`. `space_id` scopes a
+  Space share and requires membership. The server never stores, logs or
+  indexes voice request audio or text or generated MP3s. The primary desktop
+  window may stage a private MP3 for playback; a crash can leave it for
+  startup cleanup. Docs and UI say the endpoint's operator receives the
+  recording or text. Connection, voice and automatic reading choices are
+  per person in `voice_settings`.
+- Dictation puts text in the draft and never sends. One dictation and one
+  reading at a time; a dictation ends, inserting nothing, when its
+  conversation changes or the Settings test closes. Agent replies are read
+  automatically only with the account opt-in (off by default), only newer
+  than the conversation's newest event when it loaded, only in the
+  conversation on screen and while `lifecycle()` is active. Automatic speech
+  carries the current settings revision, checked with the opt-in before
+  provider dispatch, before returning audio and again before playback.
+  Manual Read aloud does not require the opt-in.
+- Recording needs confirmed server support and a configured transcription
+  connection. The web app needs a secure context and browser microphone
+  APIs; it uses MediaRecorder. The desktop app
+  asks its launcher (NSH 0.6.1 has no microphone API), which records the
+  default input with cpal through the bridge (`/v1/mic/start|stop|cancel`,
+  same token and origin checks) as a 16 kHz mono WAV, in memory only, at most
+  10 minutes, one at a time. Refused, missing and silent microphones are
+  errors the composer shows, never an empty upload. Building `metro-desktop`
+  on Linux needs `libasound2-dev`; the macOS bundle carries
+  `NSMicrophoneUsageDescription`.
+
+### Decisions, search and the library
+
+- **Decisions** is the user-facing name of the typed decision model
+  (TypeSafe's API, models such as `jev-latest`, question types `noul`,
+  `choice`, `score`; spell them "Decisions" and "Noul"). Everything people
+  see says Decisions; the API path `/v1/systemone`, the capability
+  `system_one`, provider ids and other wire names stay. Never present a
+  chat model's free-text guess as a Decisions answer.
 - **Semantic search** covers only what the searcher can already read: their
   own personal Chat, and the rooms and threads of Spaces they're a member
   of now. It retrieves with embeddings, then reranks a bounded shortlist
-  with a real System One call. Results are never labelled reranked unless a
-  System One call ranked them. Chat's Space search also checks the Metro in
-  Chat grant. The Documents & media library is a separate corpus.
+  with a real Decisions call. Results are never labelled reranked unless a
+  Decisions call ranked them. Chat's Space search also checks the Metro in
+  Chat grant. Incremental message embedding reloads the bounded batch's
+  live message/reply text by ID under the same lock as the scope check.
+  Server dispatch and device claim check the same live scope and bounded
+  IDs and text hashes before handing off the request. Stale batches
+  reload once without advancing the cursor; a reloaded batch with no
+  surviving inputs can still advance. The Documents & media library is
+  a separate corpus.
+- **Agent search** (`crate::agent_search`) runs as the run's initiator,
+  with only their own message and library indexes, and never indexes
+  files.
+  `space_search` covers its own Space only; Chat's `spaces_search` adds the
+  personal library and granted Spaces' files (`kinds`). The grant is
+  rechecked before searching and before returning, and each result again
+  (readable, same Space, still allowed). Excerpts and locators only; media
+  as references; each result has a `ref` in the tagged-items form
+  (`metro:file/<id>`, `metro:room/<space_id>/<room_id>`). No index or model: a short note, never anyone
+  else's (Chat's message part keeps its literal-text fallback). The room
+  sees the query and counts, never results.
 - **Documents & media** ([docs/library.md](docs/library.md)) holds only
   files a person **explicitly uploads**, either to their personal library
   (only the uploader sees it, with no admin bypass) or to a Space they're a
@@ -455,8 +577,8 @@ The rules describe the current source. For the published changes, see
   - The model is `google/embeddinggemma-2` (with a hyphen; not first-gen
     EmbeddingGemma, not Gemini Embedding 2). It takes no native PDF input,
     so pages are extracted or rendered first.
-  - A result with no text excerpt is never labelled reranked by System One,
-    because System One is text only. Files are opened only through an
+  - A result with no text excerpt is never labelled reranked by Decisions,
+    because Decisions is text only. Files are opened only through an
     authenticated request that runs the access check again.
 - **Scheduled prompts** run once or on a recurrence, in the creator's
   personal Chat or in a Space room, dispatched by the server in an IANA
@@ -494,6 +616,47 @@ The rules describe the current source. For the published changes, see
   hostnames. Metro doesn't check target DNS or control provider redirects;
   don't describe these checks as proof a URL is public. Warn against
   submitting private or credential-bearing links.
+
+### Agent browser (in the source, not released)
+
+- `browser` in an agent's allowlist (or the person's Chat opt-in, off by
+  default) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
+  `_console`, `_back` and `_forward`. They run only in the **initiator's
+  own desktop app**: it claims jobs with the person's session (`POST
+  /v1/browser/claim`, host id random per start); never the server, a
+  runner, another person's app or the web app. The desktop does not claim
+  work without explicit exact development origins in
+  `METRO_BROWSER_DEV_ORIGINS` (a JSON array). No configured app online at run start:
+  no tools, and the model is told why; gone at call time: a visible failure.
+  Every call, claim and result rechecks membership, the allowlist (or Chat
+  opt-in) and the policy.
+- **Policy is the person's own** (the browser is on their computer, so they
+  alone set and approve it): `off` / `approve` (default; legacy `allow`
+  also requires approval), a
+  personal default plus per-Space overrides (`null` inherits), removed on
+  leaving and with the Space. Every exact origin needs approval per run and
+  host, and ordinary UI/functional testing only while the tab is in the
+  foreground. Approvals are `browser_approval` /
+  `browser_approval_resolved` run activity (never messages, history or
+  indexed), answered in the app's Web tab as a relayed job within 10
+  minutes; pending ones expire at restart.
+- Addresses: https, or http on a private address (literal host only, no
+  DNS); public http, other schemes and userinfo are refused. The app stops
+  top-level navigations outside approved origins when NSH reports them.
+  This is not network isolation: it doesn't prevent the initial request or
+  restrict requests made by the page.
+- The app's Web tab is the browser: up to four private tabs, one per run
+  for agents, shown live with Take over (agent calls then wait up to 20 s,
+  then fail `taken_over`). Full slots refuse new tabs; never evict.
+  Fixed DOM actions check the live origin, document and snapshot in the
+  same evaluation as input and optional submit. No trusted/native input,
+  arbitrary evaluation tool, security testing or screenshots. Click/type
+  results give no destination metadata. Manual views stay mounted across
+  inspector and conversation changes and clear on disconnect.
+- `tool_call` shows the address, ref or the typed text's length, never the
+  text; `tool_result` a summary, never page text. Page content reaches the
+  model only in a `<web-data>` block, never history. Password values are
+  never read.
 
 ### Pages
 
@@ -641,8 +804,8 @@ The rules describe the current source. For the published changes, see
   `classify`. `owner` means the personal runner's owner, any org admin, or
   the dedicated Space's owner; every approver must be a current Space
   member at decision time (no admin bypass).
-- `classify` is one System One Choice (`shell_risk`, keyed `safe` /
-  `unsafe`) on the runner owner's System One connection (dedicated: the
+- `classify` is one Decisions Choice (`shell_risk`, keyed `safe` /
+  `unsafe`) on the runner owner's Decisions connection (dedicated: the
   Space owner's), sent only the command, Space name and the run's trigger
   text (4,000 characters). Only `safe` at probability ≥ 0.8 runs without
   asking; anything else, including no usable connection or a failure, asks
@@ -673,6 +836,11 @@ The rules describe the current source. For the published changes, see
   are a per-device checklist. It describes the conversation the composer
   writes to, and reads nothing for it until the store has loaded (verified)
   that conversation.
+  - On narrow Linux windows the open inspector replaces the transcript
+    in the same window layer as the persistent browser, leaving the
+    composer available. The covered transcript neither acknowledges reads
+    nor suppresses notifications. Covering it stops automatic speech;
+    uncovering takes a fresh baseline without replay.
   - Reads: open tabs refresh on a timer. The strip reads once per
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
@@ -685,14 +853,17 @@ The rules describe the current source. For the published changes, see
     the draft.
   - The Web tab lists searches, fetched pages and https links from loaded
     events, loads nothing until pressed, and opens pages in an incognito
-    web view (nsh.json `webview`), or in a browser tab on the web app and
-    where none is available. The web view stops any navigation that isn't
-    https as soon as it reports it and goes back (its first request may
-    already be sent). It has a download listener, so per NSH's `onDownload`
+    web view (nsh.json `webview`; 0.7.1 source: tabs and an address bar,
+    see Agent browser), or in a browser tab on the web app and where none
+    is available. Transparent pages have a light fallback canvas; the app
+    does not restyle the document. The web view stops any navigation that
+    isn't https (0.7.1 source: or http on a private address) as soon as it reports it and goes
+    back (its first request may already be sent). It has a download listener, so per NSH's `onDownload`
     contract (not verified natively) the platform doesn't save to
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
-    the transfer, so the bytes are fetched; Metro deletes the staged file
-    when it finishes, fails or is cancelled, and sweeps leftovers at start.
+    the transfer, so the bytes are fetched; Metro attempts to delete the
+    staged file when it finishes, fails or is cancelled, and sweeps
+    leftovers at start. Closing a tab doesn't guarantee cleanup.
 - **Web app**: `metro-server` serves the
   desktop app's NSH web build at `/` from `METRO_WEB_DIR` (the server image
   sets it; without it `/` still redirects to `/admin`). Same origin only,

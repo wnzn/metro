@@ -90,7 +90,7 @@ import {
   modalOpen,
   threadPanel,
 } from "../ui";
-import { sidePanelFits } from "../ui/activity";
+import { inspectorCoversConversation, sidePanelFits } from "../conversationLayout";
 import type { AskAgentChoice } from "../ui";
 import type { SpaceAgent } from "../api/spaces";
 import { RESERVED_HANDLE } from "../api/spaces";
@@ -109,6 +109,7 @@ import { mentionIdentityKey, scanMentionDraft } from "./mentions/draft";
 import type { MentionDirectory, MentionRecipient } from "./mentions/draft";
 import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, verifiedMembers } from "./mentions/roster";
 import { mentionSuggestion } from "./mentions/suggestions";
+import { refPicker } from "./refs/RefPicker";
 import { ThreadPane } from "./replies/ThreadPane";
 import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
 import { runnerPresence } from "./inspector/state";
@@ -191,6 +192,7 @@ export function SpaceView() {
         {/* The inspector floats over the room's messages (it describes the conversation the composer writes to).
             A thread pane sits beside them; the keyboard reaches the inspector after the thread's composer. */}
         <InspectorHost testID="room-conversation" layer={<Inspector place="space" />} reserve={inspectorReserve()}
+          coversConversation={inspectorCoversConversation()}
           footer={<If when={!replyPane()}><RoomComposer /></If>}
           aside={
             <If when={replyPane() && sidePanelFits()}>
@@ -381,6 +383,7 @@ function RoomComposer(props: { thread?: boolean }) {
   const fieldFocused = signal(false);
   const commandDraft = () => isCommandDraft(draft());
   let atButton: ViewRef | null = null;
+  const tags = refPicker({ spaceId: () => activeSpaceId(), enabled: () => inSpaceComposer() && !!activeRoom() && !commandDraft() });
   const preview = computed(previewMentionDraft);
   const matches = computed(() => commandDraft() ? [] : previewMentionMatches(preview()));
   const ambiguous = () => matches().find(d => d.kind === "ambiguous");
@@ -574,11 +577,11 @@ function RoomComposer(props: { thread?: boolean }) {
       askPicture={askPicture()}
       askChooser={askChooser()}
       disabled={!activeRoom() || (props.thread && !activeLoaded())}
-      onSubmitIntercept={intercept}
-      onCaretMove={(e) => caret.set(e.pageBounds)}
-      onSelectionChange={selection.set}
-      onFocusChange={(f) => fieldFocused.set(f)}
-      tools={
+      onSubmitIntercept={() => tags.handlers.intercept() || intercept()}
+      onCaretMove={(e) => { caret.set(e.pageBounds); tags.handlers.onCaretMove(e); }}
+      onSelectionChange={(s) => { selection.set(s); tags.handlers.onSelectionChange(s); }}
+      onFocusChange={(f) => { fieldFocused.set(f); tags.handlers.onFocusChange(f); }}
+      tools={<>
         <ToolbarIconButton
           testID="mention"
           icon="at"
@@ -589,7 +592,8 @@ function RoomComposer(props: { thread?: boolean }) {
           ref={(node) => (atButton = node)}
           onPress={toggle}
         />
-      }
+        {tags.button(!activeRoom() || commandDraft())}
+      </>}
       above={
         <>
           <If when={replyTarget()}>
@@ -623,6 +627,8 @@ function RoomComposer(props: { thread?: boolean }) {
               </Each>
             </RecipientBar>
           </If>
+          {tags.chips()}
+          {tags.popover()}
           <If when={ambiguous()}>
             <ComposerHint testID="mention-pick-hint" text="Pick who you mean." />
           </If>
@@ -748,10 +754,10 @@ function askChooser(): JSX.Element | undefined {
       out.push({
         id: CLASSIFIER_CHOICE,
         title: "Let the classifier choose",
-        detail: "Your System One picks per question",
+        detail: "Your Decisions connection picks per question",
         leading: <AuthorGlyph kind="agent" tone="agent" size="sm" />,
         checked: current === CLASSIFIER_CHOICE,
-        accessibilityLabel: "Let the classifier choose: your System One connection picks the agent for each question",
+        accessibilityLabel: "Let the classifier choose: your Decisions connection picks the agent for each question",
         onSelect: () => chooseAskAgent(sid, CLASSIFIER_CHOICE),
         separated: true,
       });

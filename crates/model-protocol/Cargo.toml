@@ -3,7 +3,7 @@ name = "metro-model-protocol"
 version.workspace = true
 edition = "2024"
 rust-version.workspace = true
-description = "Metro's model wire types: connection capabilities and typed System One questions and answers, with strict answer validation, and the System One and embeddings HTTP clients."
+description = "Metro's model wire types: connection capabilities and typed Decisions questions and answers, with strict answer validation, and the Decisions and embeddings HTTP clients."
 license = "MIT OR Apache-2.0"
 publish = false
 

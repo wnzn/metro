@@ -188,6 +188,12 @@ async function press(label) {
   }
 }
 const storage = () => evaluate(`JSON.stringify({ local: Object.entries(localStorage), session: Object.entries(sessionStorage) })`);
+const byId = (id) => `document.querySelector(${JSON.stringify(`[data-testid="${id}"]`)})`;
+async function key(key, windowsVirtualKeyCode) {
+  for (const type of ["keyDown", "keyUp"]) {
+    await page("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
+  }
+}
 
 // ------------------------------------------------------------------ tests
 
@@ -209,6 +215,7 @@ let base;
 try {
   base = await startServer();
   await api(base, "POST", "/v1/spaces", { name: "Web smoke Space" });
+  const chatThread = await api(base, "POST", "/v1/chat/threads", { title: "Keyboard review" });
   await startChrome();
   listen();
   const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
@@ -260,6 +267,32 @@ try {
   await test("a reload in the same tab stays signed in", async () => {
     await open(base + "/");
     await waitFor(bodyHas("Web smoke Space"), "the Space after reload");
+  });
+
+  await test("no-pointer keyboard skips Chat thread hover actions and can use More", async () => {
+    assert(await evaluate("matchMedia('(pointer: none)').matches"), "requires a no-pointer Chromium viewport");
+    const id = chatThread.id;
+    const row = byId(`chat-thread:${id}`);
+    const more = byId(`chat-thread-menu:${id}`);
+    await waitFor(row, "the Chat thread in the sidebar");
+    await evaluate(`(${row}).focus()`);
+    assert(await evaluate(`document.activeElement === (${row})`), "could not focus the thread row");
+    await key("Tab", 9);
+    await waitFor(`document.activeElement === (${more}) && (${more}).matches(':focus-visible')`,
+      "the visible More button immediately after the row", 3000);
+    assert(await evaluate(`(() => {
+      const e = ${more}, r = e.getBoundingClientRect(), css = getComputedStyle(e);
+      return r.width > 0 && r.height > 0 && css.visibility === "visible" && Number(css.opacity) > 0;
+    })()`), "More is not visible");
+    await key("Enter", 13);
+    const archive = byId(`chat-thread-archive:${id}`);
+    const del = byId(`chat-thread-delete:${id}`);
+    await waitFor(`${archive} && ${del}`, "Archive and Delete in More", 3000);
+    await key("End", 35);
+    await waitFor(`document.activeElement === (${del})`, "keyboard focus on Delete", 3000);
+    await key("Enter", 13);
+    await waitFor(byId("delete-chat-thread-confirm"), "the Delete confirmation", 3000);
+    await press("Cancel");
   });
 
   const signOut = async () => {

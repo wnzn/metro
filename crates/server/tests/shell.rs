@@ -821,7 +821,7 @@ async fn classify_uses_the_runner_owners_system_one_and_falls_back_to_approval()
         a["reason"]
             .as_str()
             .unwrap()
-            .contains("no System One connection"),
+            .contains("no Decisions connection"),
         "{a}"
     );
     assert_eq!(

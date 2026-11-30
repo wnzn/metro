@@ -1630,6 +1630,9 @@ pub fn append_page_event(
     let conn = db.lock();
     let at = now_ms();
     let activity_json = activity.map(serde_json::to_string).transpose()?;
+    // An agent's links to a Space thread deleted since they were checked go.
+    let unlinked = crate::refs::live_room_links_in(&conn, kind, text)?;
+    let text = unlinked.as_deref().unwrap_or(text);
     conn.execute(
         "INSERT INTO page_events (page_id, user_id, kind, actor, actor_id, text, activity, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

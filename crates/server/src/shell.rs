@@ -375,6 +375,25 @@ impl Approvals {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// Cancel the approvals waiting in thread `room_id` of `space_id`,
+    /// which is being deleted: nobody can decide them any more, and no
+    /// event records it (the thread's events go with it). Called inside the
+    /// deleting transaction, so a decision can't slip in between.
+    pub(crate) fn room_deleted(&self, space_id: &str, room_id: &str) -> usize {
+        let mut pending = self.lock();
+        let ids: Vec<String> = pending
+            .iter()
+            .filter(|(_, p)| p.space_id == space_id && p.room_id == room_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            if let Some(p) = pending.remove(id) {
+                let _ = p.tx.send(Resolution::Cancelled);
+            }
+        }
+        ids.len()
+    }
 }
 
 /// One `workspace_shell` call, as the agent made it.
@@ -425,15 +444,15 @@ pub async fn authorize(state: &AppState, call: &ShellCall<'_>) -> Result<i64, St
             Verdict::Safe => return Ok(policy.fence),
             Verdict::Unsafe => (
                 "classify_unsafe",
-                "System One rated this command unsafe.".into(),
+                "Decisions rated this command unsafe.".into(),
             ),
             Verdict::Unsure => (
                 "classify_unsure",
-                "System One wasn't sure this command is safe.".into(),
+                "Decisions wasn't sure this command is safe.".into(),
             ),
             Verdict::Failed(why) => (
                 "classify_failed",
-                format!("System One couldn't rate this command: {why}."),
+                format!("Decisions couldn't rate this command: {why}."),
             ),
         },
         Mode::Approve => match policy.downgraded {
@@ -646,12 +665,12 @@ async fn classify(
     let settings = match crate::model_routing::preferences(state, rater).await {
         Ok(s) => s,
         Err(e) => {
-            tracing::warn!(error = %format!("{e:#}"), "reading the runner owner's System One setting");
+            tracing::warn!(error = %format!("{e:#}"), "reading the runner owner's Decisions setting");
             return Verdict::Failed("the runner owner's settings could not be read".into());
         }
     };
     let Some(classifier) = settings.classifier_id.clone() else {
-        return Verdict::Failed("the runner owner has no System One connection".into());
+        return Verdict::Failed("the runner owner has no Decisions connection".into());
     };
     match state
         .routing
@@ -662,12 +681,12 @@ async fn classify(
         Ok(true) => {}
         Ok(false) => {
             return Verdict::Failed(
-                "the runner owner's System One connection can't be used here".into(),
+                "the runner owner's Decisions connection can't be used here".into(),
             );
         }
         Err(e) => {
-            tracing::warn!(error = %format!("{e:#}"), "checking the System One connection");
-            return Verdict::Failed("the System One connection could not be checked".into());
+            tracing::warn!(error = %format!("{e:#}"), "checking the Decisions connection");
+            return Verdict::Failed("the Decisions connection could not be checked".into());
         }
     }
     let request: String = call.request.chars().take(MAX_REQUEST_CHARS).collect();
@@ -700,14 +719,14 @@ fn verdict(answer: Decision<protocol::Answer>) -> Verdict {
         ..
     } = &answer
     else {
-        return Verdict::Failed("System One's answer was malformed".into());
+        return Verdict::Failed("the Decisions answer was malformed".into());
     };
     let p = probabilities.get(choice).copied().unwrap_or(0.0);
     match choice.as_str() {
         "safe" if p + f64::EPSILON >= SAFE_FLOOR => Verdict::Safe,
         "safe" => Verdict::Unsure,
         "unsafe" => Verdict::Unsafe,
-        _ => Verdict::Failed("System One's answer was malformed".into()),
+        _ => Verdict::Failed("the Decisions answer was malformed".into()),
     }
 }
 
@@ -1067,7 +1086,7 @@ async fn runner_view(state: &AppState, rid: &str, who: &Human) -> ApiResult<Valu
 fn refuse_org_classify(org: bool, mode: Option<Mode>) -> ApiResult<()> {
     if org && mode == Some(Mode::Classify) {
         return Err(ApiError::bad_request(
-            "classify needs one owner's System One connection; organization runners can't use it",
+            "classify needs one owner's Decisions connection; organization runners can't use it",
         ));
     }
     Ok(())

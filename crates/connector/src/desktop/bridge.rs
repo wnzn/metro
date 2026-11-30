@@ -48,6 +48,7 @@ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct Ctx {
     desktop: Arc<Desktop>,
+    mic: Arc<super::mic::Mic>,
     log: bool,
     host: String,
     /// `Bearer <token>`, as bytes for the constant-time compare.
@@ -87,13 +88,22 @@ pub fn random_token() -> std::io::Result<Secret> {
     Ok(Secret::new(s))
 }
 
-/// Bind `127.0.0.1:0` and serve the bridge for `desktop`.
+/// Bind `127.0.0.1:0` and serve the bridge for `desktop`, without a microphone.
 pub async fn start(desktop: Arc<Desktop>) -> std::io::Result<Bridge> {
+    start_with_mic(desktop, None).await
+}
+
+/// [`start`], recording dictation with `mic` (the launcher's capture).
+pub async fn start_with_mic(
+    desktop: Arc<Desktop>,
+    mic: Option<Arc<dyn super::mic::MicBackend>>,
+) -> std::io::Result<Bridge> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
     let port = listener.local_addr()?.port();
     let token = random_token()?;
     let ctx = Arc::new(Ctx {
         desktop,
+        mic: Arc::new(super::mic::Mic::new(mic)),
         log: std::env::var(ENV_LOG).is_ok_and(|v| v == "1"),
         host: format!("127.0.0.1:{port}"),
         auth: Secret::new(format!("Bearer {}", token.expose())),
@@ -278,6 +288,9 @@ fn router(ctx: Arc<Ctx>) -> Router {
         .route("/v1/update/apply", post(update_apply))
         .route("/v1/update/cancel", post(update_cancel))
         .route("/v1/update/started", post(update_started))
+        .route("/v1/mic/start", post(mic_start))
+        .route("/v1/mic/stop", post(mic_stop))
+        .route("/v1/mic/cancel", post(mic_cancel))
         .route("/v1/local-tools", any(tools))
         .route("/v1/local-tools/{*rest}", any(tools))
         .fallback(|| async { err(404, "not_found", "No such bridge endpoint").into_response() })
@@ -304,6 +317,64 @@ fn body<T: for<'de> Deserialize<'de>>(b: &Bytes) -> Result<T, BridgeError> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicBody {
+    recording: String,
+}
+
+async fn mic_start(State(ctx): State<Arc<Ctx>>, b: Bytes) -> Response {
+    if let Err(e) = body::<Empty>(&b) {
+        return e.into_response();
+    }
+    let mic = ctx.mic.clone();
+    match tokio::task::spawn_blocking(move || mic.start()).await {
+        Ok(Ok(id)) => ok(json!({
+            "recording": id,
+            "max_seconds": super::mic::MAX_SECONDS,
+            "rate": super::mic::RATE,
+        })),
+        Ok(Err(e)) => e.into_response(),
+        Err(_) => err(500, "local_error", "Cannot start recording").into_response(),
+    }
+}
+
+/// The recording as `audio/wav`; `X-Metro-Truncated: 1` when it hit the limit.
+async fn mic_stop(State(ctx): State<Arc<Ctx>>, b: Bytes) -> Response {
+    let req = match body::<MicBody>(&b) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    let mic = ctx.mic.clone();
+    match tokio::task::spawn_blocking(move || mic.stop(&req.recording)).await {
+        Ok(Ok(rec)) => {
+            let mut resp = (
+                [(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))],
+                rec.wav,
+            )
+                .into_response();
+            if rec.truncated {
+                resp.headers_mut()
+                    .insert("x-metro-truncated", HeaderValue::from_static("1"));
+            }
+            resp
+        }
+        Ok(Err(e)) => e.into_response(),
+        Err(_) => err(500, "local_error", "Cannot stop recording").into_response(),
+    }
+}
+
+async fn mic_cancel(State(ctx): State<Arc<Ctx>>, b: Bytes) -> Response {
+    match body::<MicBody>(&b) {
+        Ok(req) => {
+            let mic = ctx.mic.clone();
+            let _ = tokio::task::spawn_blocking(move || mic.cancel(&req.recording)).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
 
 async fn status(State(ctx): State<Arc<Ctx>>) -> Response {
     ok(ctx.desktop.status().await)

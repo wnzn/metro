@@ -392,7 +392,10 @@ async fn reply_threads_are_get_or_create_for_members_only() {
         .await;
     let rooms = rooms["rooms"].as_array().unwrap();
     assert!(rooms[0].get("anchor_event_id").is_none());
-    assert!(rooms.contains(&created));
+    // Lists add the caller's own `archived` flag.
+    let mut listed = created.clone();
+    listed["archived"] = json!(false);
+    assert!(rooms.contains(&listed));
 
     // Outsiders and unknown ids alike: 404.
     let tid = created["id"].as_str().unwrap();

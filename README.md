@@ -21,7 +21,7 @@
 
 ![A Space room in the dark theme with Metro's activity expanded: the asker's default chat model answered, the List workspace call and its JSON result, then Metro's reply naming the files](docs/screenshots/agent-activity-expanded.png)
 
-<sub>Screenshots were taken from the Metro 0.7.0 source.</sub>
+<sub>This screenshot was taken from the Metro 0.7.0 source.</sub>
 
 Metro is a chat app for you or your team, with an agent built in. You run the
 server yourself, or let the desktop app run one just for you. Each person
@@ -54,8 +54,8 @@ For later changes, see [In the source, not released](docs/next-source.md).
 Opt-in extras:
 
 - **Scheduled prompts:** the agent gets your prompt once or on a recurrence, in Chat or a room.
-- **Classification (per Space) and use-case routing:** System One decides which agent, if any, an unaddressed message is for, and which of your models answers.
-- **Semantic search:** embeddings over what you can already read, reranked by System One.
+- **Classification (per Space) and use-case routing:** Decisions decides which agent, if any, an unaddressed message is for, and which of your models answers.
+- **Semantic search:** embeddings over what you can already read, reranked by Decisions.
 - **Documents & media:** files you upload yourself, indexed on request and searchable by content.
 - **[Web search and fetch](docs/web-search.md):** agent tools that run on your paired computer, with separate opt-ins.
 
@@ -80,12 +80,15 @@ New in 0.7.0 ([details](docs/released-0.7.0.md)):
 | The web app on a phone | Agent prompts in /admin |
 | ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time task that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
 | Model connections | Scheduled prompts |
-| ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by System One, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & media search in similarity order, with no System One connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
+| ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by Decisions, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & media search in similarity order, with no Decisions connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
 | Semantic search | Documents & media search |
 
 Agent replies and model lists in these screenshots come from a local
-scripted model; System One and embeddings use local fixtures. The scripts
+scripted model; Decisions and embeddings use local fixtures. The scripts
 that take them are in [apps/desktop/dev/screenshots](apps/desktop/dev/screenshots).
+
+For Archive, item tags and inline previews, Notifications and Voice, see the
+[0.7.1 screenshots (in the source, not released)](docs/next-source.md#screenshots).
 
 ## Get started
 
@@ -129,7 +132,7 @@ before sending a token over ordinary plain HTTP; see
 | [`crates/connector`](crates/connector) | Device connections, served from a person's own computer |
 | [`crates/runner`](crates/runner) | Runner: per-Space tools, optional Docker sandbox |
 | [`crates/desktop`](crates/desktop) | Desktop launcher and bundled local server |
-| [`crates/model-protocol`](crates/model-protocol) | Model wire types and System One client |
+| [`crates/model-protocol`](crates/model-protocol) | Model wire types and Decisions client |
 | [`crates/tui`](crates/tui) | `metro-tui`, a terminal client |
 | [`apps/desktop`](apps/desktop) | Desktop app in TSX on [Native Shell](https://nsh.dev) |
 | [`services/`](services) | Reference media embedding service |
@@ -149,7 +152,7 @@ before sending a token over ordinary plain HTTP; see
 | [Runners](docs/runners.md) | Dedicated and registered runners |
 | [Runner](docs/runner.md) | Runner settings and the Docker sandbox |
 | [Schedules](docs/schedules.md) | Scheduled prompts |
-| [System One](docs/system-one.md) | Classification, routing, semantic search |
+| [Decisions](docs/system-one.md) | Classification, routing, semantic search |
 | [Library](docs/library.md) | Documents & media |
 | [Pages](docs/pages.md) | Personal and Space dashboards, Daily briefs |
 | [Web search](docs/web-search.md) | Paired web devices and privacy |

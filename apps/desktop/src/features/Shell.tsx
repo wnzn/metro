@@ -3,11 +3,13 @@ import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSet
 import { refreshPages } from "../pagesState";
 import { AppTopBar, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
 import { ChatHeaderActions, ChatHeaderTitle, ChatView } from "./ChatView";
+import { ArchiveView } from "./ArchiveView";
 import { LibraryHome } from "./library/LibraryView";
 import { PagesView } from "./pages/PagesView";
 import { ScheduledTasksView } from "./ScheduledTasksView";
 import { SearchView } from "./SearchView";
 import { SettingsModal } from "./SettingsView";
+import { VoicePlayer } from "./voice/VoiceControls";
 import { SpaceSettingsModal } from "./space/SpaceSettings";
 import { Sidebar } from "./Sidebar";
 import { RoomHeaderActions, RoomHeaderTitle, SpaceView } from "./SpaceView";
@@ -16,7 +18,9 @@ import { ForwardEntry } from "./forward/ForwardEntry";
 import { DmHeader, DmView } from "./dms/DmView";
 import { activeDm, dmDraftPending, watchDmFocus } from "./dms/state";
 import { registerUnsentCheck } from "../savedWorkspaces";
+import { watchNotifications } from "../notifications";
 import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
+import { BrowserLayer } from "./inspector/WebTab";
 
 registerUnsentCheck(dmDraftPending);
 
@@ -31,6 +35,7 @@ registerUnsentCheck(dmDraftPending);
  */
 export function Shell() {
   watchDmFocus();
+  watchNotifications();
   try {
     // Removed with the Shell: signing out and in again never stacks it.
     cleanup(keymap.bind("mod+,", () => openSettings()));
@@ -88,6 +93,9 @@ export function Shell() {
         <If when={mainPlace() === "schedules"}>
           <ScheduledTasksView />
         </If>
+        <If when={mainPlace() === "archive"}>
+          <ArchiveView />
+        </If>
         <If when={mainPlace() === "space"}>
           <SpaceView />
         </If>
@@ -95,8 +103,10 @@ export function Shell() {
           <DmView />
         </If>
       </Column>
+      <BrowserLayer />
       <SettingsModal />
       <SpaceSettingsModal />
+      <VoicePlayer />
       <ForwardEntry />
     </Surface>
   );

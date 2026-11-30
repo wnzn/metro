@@ -1,0 +1,1807 @@
+//! The agent browser: `browser_*` tools that drive a private browser tab in
+//! the Metro desktop app of the person who started the run.
+//!
+//! - **Whose app.** Always the run's initiator's own desktop app, the one
+//!   they signed in to most recently seen (a *browser host*): it claims jobs
+//!   with the person's own session (`POST /v1/browser/claim`), shows the tab
+//!   in its inspector's Web tab and answers each job. Never the server, a
+//!   runner, another person's app or the web app (which never claims). With
+//!   no host online at run start the tools aren't offered and the model is
+//!   told why; a host gone at call time fails the call visibly.
+//! - **Permission.** A Space agent gets the tools only when its allowlist
+//!   names `browser` (opt-in: never a default). In personal Chat, only after
+//!   the person's own opt-in. Every call and every claim rechecks it.
+//! - **Policy (per person).** `off` / `approve` (default; legacy `allow`
+//!   also requires approval), a personal default plus per-Space overrides.
+//!   The desktop requires configured development origins. Each origin
+//!   needs consent for that run and host; `off` offers no tools. Approvals are
+//!   `browser_approval` / `browser_approval_resolved` run activity events
+//!   in the run's conversation; the person decides in their app (the
+//!   request reaches it as a job), within 10 minutes.
+//! - **Visibility.** `tool_call` shows the address, element ref or the
+//!   length of typed text (never the text); `tool_result` a short summary
+//!   (title and address, never page text). Page content reaches the model
+//!   only in a `<web-data>` block and never becomes history.
+//! - **Not SSRF protection.** Private addresses are recognized by their
+//!   literal host (IP ranges, `localhost`, local suffixes, one-label names);
+//!   Metro doesn't resolve DNS. The app stops unapproved top-level
+//!   navigations as it sees them. This isn't network isolation.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{post, put};
+use axum::{Json, Router};
+use rig_core::tool::{DynamicTool, ToolExecutionError, ToolOutput};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use tokio::sync::{Notify, oneshot};
+
+use metro_model_protocol::web_privacy;
+
+use crate::AppState;
+use crate::api::{ApiError, ApiResult, JsonBody, db, member_of};
+use crate::auth::Human;
+use crate::db::{Activity, Addressed, Author, Db, actor, kind, now_ms, short_id};
+use crate::tools::truncate;
+use crate::web_tools::{ToolNote, WebScope, clean, clean_chars};
+
+/// The allowlist entry that turns every browser tool on for an agent.
+pub const BROWSER: &str = "browser";
+pub const OPEN: &str = "browser_open";
+pub const SNAPSHOT: &str = "browser_snapshot";
+pub const CLICK: &str = "browser_click";
+pub const TYPE: &str = "browser_type";
+pub const CONSOLE: &str = "browser_console";
+pub const BACK: &str = "browser_back";
+pub const FORWARD: &str = "browser_forward";
+/// The model-facing tools, in the order they're offered.
+pub const TOOLS: [&str; 7] = [OPEN, SNAPSHOT, CLICK, TYPE, CONSOLE, BACK, FORWARD];
+
+/// How long an approval waits for the person.
+pub const APPROVAL_TTL: Duration = Duration::from_secs(600);
+/// A host that hasn't polled for this long is offline.
+pub const ONLINE_WINDOW: Duration = Duration::from_secs(45);
+/// How long one claim request waits for a job.
+pub const LONG_POLL: Duration = Duration::from_secs(20);
+/// How long a queued job waits for its host to claim it.
+const CLAIM_TIMEOUT: Duration = Duration::from_secs(15);
+/// Jobs waiting for one person's hosts at once.
+const MAX_PENDING: usize = 8;
+const MAX_URL_BYTES: usize = 2048;
+const MAX_TYPE_CHARS: usize = 2_000;
+const MAX_TITLE_CHARS: usize = 300;
+const MAX_ITEM_CHARS: usize = 160;
+const MAX_VALUE_CHARS: usize = 200;
+const MAX_TEXT_BYTES: usize = 16 * 1024;
+const MAX_LINKS: usize = 80;
+const MAX_FIELDS: usize = 40;
+const MAX_BUTTONS: usize = 60;
+const MAX_HEADINGS: usize = 40;
+const MAX_CONSOLE: usize = 100;
+const MAX_CONSOLE_CHARS: usize = 500;
+/// Largest answer a host may send (the route's body limit).
+pub const MAX_RESULT_BYTES: usize = 256 * 1024;
+
+// ---------------------------------------------------------------------------
+// Policy.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Off,
+    Approve,
+    Allow,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Approve => "approve",
+            Mode::Allow => "allow",
+        }
+    }
+    /// Unknown stored text reads as the default.
+    fn parse(s: &str) -> Self {
+        match s {
+            "off" => Mode::Off,
+            "allow" => Mode::Allow,
+            _ => Mode::Approve,
+        }
+    }
+}
+
+/// Create the tables. Called from `Db::init`; additive, so a 0.7.0
+/// database gains them on first start.
+pub fn init(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS browser_prefs (
+             user_id       TEXT PRIMARY KEY,
+             personal_chat INTEGER NOT NULL DEFAULT 0,
+             mode          TEXT NOT NULL DEFAULT 'approve',
+             updated_at    INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS browser_space_policy (
+             space_id   TEXT NOT NULL REFERENCES spaces (id),
+             user_id    TEXT NOT NULL,
+             mode       TEXT NOT NULL,
+             updated_at INTEGER NOT NULL,
+             PRIMARY KEY (space_id, user_id)
+         );",
+    )
+}
+
+/// The person left or was removed: their override there goes too.
+pub(crate) fn member_removed(tx: &Connection, space_id: &str, user: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM browser_space_policy WHERE space_id = ?1 AND user_id = ?2",
+        params![space_id, user],
+    )?;
+    Ok(())
+}
+
+/// The Space is being deleted, in its transaction.
+pub(crate) fn space_deleted(tx: &Connection, space_id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM browser_space_policy WHERE space_id = ?1",
+        [space_id],
+    )?;
+    Ok(())
+}
+
+/// `(personal_chat, default mode)` of `user`.
+pub fn prefs_in(conn: &Connection, user: &str) -> rusqlite::Result<(bool, Mode)> {
+    Ok(conn
+        .query_row(
+            "SELECT personal_chat, mode FROM browser_prefs WHERE user_id = ?1",
+            [user],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? != 0,
+                    Mode::parse(&r.get::<_, String>(1)?),
+                ))
+            },
+        )
+        .optional()?
+        .unwrap_or((false, Mode::Approve)))
+}
+
+/// `user`'s own override in `space`, if any.
+fn override_in(conn: &Connection, user: &str, space: &str) -> rusqlite::Result<Option<Mode>> {
+    conn.query_row(
+        "SELECT mode FROM browser_space_policy WHERE space_id = ?1 AND user_id = ?2",
+        params![space, user],
+        |r| Ok(Mode::parse(&r.get::<_, String>(0)?)),
+    )
+    .optional()
+}
+
+/// What applies to `user`'s runs in `space` (`None`: their personal Chat).
+pub fn mode_in(conn: &Connection, user: &str, space: Option<&str>) -> rusqlite::Result<Mode> {
+    if let Some(space) = space
+        && let Some(m) = override_in(conn, user, space)?
+    {
+        return Ok(m);
+    }
+    Ok(prefs_in(conn, user)?.1)
+}
+
+fn set_prefs(conn: &Connection, user: &str, chat: bool, mode: Mode) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO browser_prefs (user_id, personal_chat, mode, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (user_id) DO UPDATE SET personal_chat = excluded.personal_chat,
+             mode = excluded.mode, updated_at = excluded.updated_at",
+        params![user, chat as i64, mode.as_str(), now_ms()],
+    )?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Who may use it, rechecked on every call and claim.
+
+#[derive(Clone, Debug)]
+pub(crate) struct Grant {
+    pub(crate) user: String,
+    pub(crate) space: Option<String>,
+    pub(crate) agent_id: Option<String>,
+}
+
+impl Grant {
+    /// The mode in force, or why the browser can't be used now.
+    pub(crate) fn check(&self, conn: &Connection) -> anyhow::Result<Result<Mode, String>> {
+        if self.user.is_empty() {
+            return Ok(Err("this run has no person behind it".to_owned()));
+        }
+        match &self.space {
+            Some(space) => {
+                if !crate::providers::store::is_member(conn, space, &self.user)? {
+                    return Ok(Err(
+                        "the person who started this run is no longer a member of the Space"
+                            .to_owned(),
+                    ));
+                }
+                let allows = match &self.agent_id {
+                    Some(agent) => crate::space_agents::get_in(conn, space, agent)?
+                        .is_some_and(|a| a.allows(BROWSER)),
+                    None => false,
+                };
+                if !allows {
+                    return Ok(Err(
+                        "the Space owner no longer lets this agent use the browser".to_owned(),
+                    ));
+                }
+            }
+            None => {
+                if !prefs_in(conn, &self.user)?.0 {
+                    return Ok(Err(
+                        "the browser was turned off for this personal Chat".to_owned()
+                    ));
+                }
+            }
+        }
+        Ok(match mode_in(conn, &self.user, self.space.as_deref())? {
+            Mode::Off => {
+                Err("the person who started this run turned their agent browser off".to_owned())
+            }
+            m => Ok(m),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The relay to people's desktop apps (memory only).
+
+/// Why a relayed browser job failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostError {
+    /// No host of the person polled recently.
+    Offline,
+    QueueFull,
+    NotClaimed,
+    TimedOut,
+    /// The permission went away (fixed text).
+    Revoked(String),
+    /// The app answered with one of its codes (see [`host_error_text`]).
+    App(String),
+    BadResponse,
+}
+
+struct Job {
+    seq: u64,
+    user: String,
+    host: String,
+    op: &'static str,
+    request: Option<Value>,
+    claimed: bool,
+    grant: Grant,
+    tx: Option<oneshot::Sender<Result<Value, HostError>>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    seq: u64,
+    /// user → host → last poll.
+    hosts: HashMap<String, HashMap<String, Instant>>,
+    jobs: HashMap<String, Job>,
+    wake: HashMap<String, Arc<Notify>>,
+}
+
+/// Browser hosts and their jobs.
+#[derive(Clone, Default)]
+pub struct Hosts {
+    inner: Arc<Mutex<Inner>>,
+}
+
+/// The job a host claimed.
+#[derive(Debug, Serialize)]
+pub struct Claimed {
+    pub id: String,
+    pub op: &'static str,
+    pub request: Value,
+}
+
+pub fn is_host_id(id: &str) -> bool {
+    id.strip_prefix("bh_").is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn is_job_id(id: &str) -> bool {
+    id.strip_prefix("bj_").is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// Removes a job that is still pending when its caller goes away.
+struct JobGuard {
+    hosts: Hosts,
+    id: String,
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.hosts.lock().jobs.remove(&self.id);
+    }
+}
+
+impl Hosts {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn wake_of(&self, user: &str) -> Arc<Notify> {
+        self.lock()
+            .wake
+            .entry(user.to_owned())
+            .or_insert_with(|| Arc::new(Notify::new()))
+            .clone()
+    }
+
+    /// `user`'s most recently seen online host.
+    pub fn online_host(&self, user: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .hosts
+            .get(user)?
+            .iter()
+            .filter(|(_, seen)| seen.elapsed() < ONLINE_WINDOW)
+            .max_by_key(|(_, seen)| **seen)
+            .map(|(h, _)| h.clone())
+    }
+
+    fn online(&self, user: &str, host: &str) -> bool {
+        self.lock()
+            .hosts
+            .get(user)
+            .and_then(|h| h.get(host))
+            .is_some_and(|seen| seen.elapsed() < ONLINE_WINDOW)
+    }
+
+    fn seen(&self, user: &str, host: &str) {
+        let mut inner = self.lock();
+        let hosts = inner.hosts.entry(user.to_owned()).or_default();
+        hosts.retain(|_, seen| seen.elapsed() < ONLINE_WINDOW * 4);
+        hosts.insert(host.to_owned(), Instant::now());
+    }
+
+    /// Take the oldest unclaimed job of `(user, host)`, marked claimed.
+    fn take(&self, user: &str, host: &str) -> Option<(String, &'static str, Value, Grant)> {
+        let mut inner = self.lock();
+        let id = inner
+            .jobs
+            .iter()
+            .filter(|(_, j)| !j.claimed && j.user == user && j.host == host)
+            .min_by_key(|(_, j)| j.seq)
+            .map(|(id, _)| id.clone())?;
+        let job = inner.jobs.get_mut(&id)?;
+        job.claimed = true;
+        let request = job.request.take().unwrap_or(Value::Null);
+        Some((id, job.op, request, job.grant.clone()))
+    }
+
+    fn finish(&self, id: &str, outcome: Result<Value, HostError>) -> bool {
+        let tx = self.lock().jobs.get_mut(id).and_then(|j| j.tx.take());
+        match tx {
+            Some(tx) => {
+                let _ = tx.send(outcome);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One claim by `user`'s host `host`: a job whose permission still
+    /// holds, or `None` after `wait`.
+    pub async fn claim(&self, db: &Db, user: &str, host: &str, wait: Duration) -> Option<Claimed> {
+        let wake = self.wake_of(user);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            self.seen(user, host);
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            while let Some((id, op, request, grant)) = self.take(user, host) {
+                let g = grant.clone();
+                match db.call(move |db| g.check(&db.lock())).await {
+                    Ok(Ok(_)) => return Some(Claimed { id, op, request }),
+                    Ok(Err(why)) => {
+                        self.finish(&id, Err(HostError::Revoked(why)));
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %format!("{e:#}"), "checking a browser job");
+                        self.finish(&id, Err(HostError::Revoked("internal error".to_owned())));
+                    }
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                self.seen(user, host);
+                return None;
+            }
+        }
+    }
+
+    /// The host's answer to job `id`. `Err` is the HTTP refusal.
+    pub async fn complete(
+        &self,
+        db: &Db,
+        user: &str,
+        host: &str,
+        id: &str,
+        outcome: Result<Value, String>,
+    ) -> Result<(), StatusCode> {
+        let grant = {
+            let inner = self.lock();
+            match inner.jobs.get(id) {
+                None => return Err(StatusCode::GONE),
+                Some(j) if j.user != user || j.host != host => return Err(StatusCode::NOT_FOUND),
+                Some(j) if !j.claimed => return Err(StatusCode::CONFLICT),
+                Some(j) => j.grant.clone(),
+            }
+        };
+        self.seen(user, host);
+        // The answer reaches the run only while the permission holds.
+        let checked = db.call(move |db| grant.check(&db.lock())).await;
+        let outcome = match checked {
+            Ok(Ok(_)) => outcome.map_err(|code| HostError::App(error_code(&code).to_owned())),
+            Ok(Err(why)) => Err(HostError::Revoked(why)),
+            Err(_) => Err(HostError::Revoked("internal error".to_owned())),
+        };
+        if self.finish(id, outcome) {
+            Ok(())
+        } else {
+            Err(StatusCode::GONE)
+        }
+    }
+
+    /// Queue `op` for `host` and wait for its answer.
+    pub(crate) async fn dispatch(
+        &self,
+        grant: &Grant,
+        host: &str,
+        op: &'static str,
+        request: Value,
+        run_timeout: Duration,
+    ) -> Result<Value, HostError> {
+        if !self.online(&grant.user, host) {
+            return Err(HostError::Offline);
+        }
+        let id = format!("bj_{}", uuid::Uuid::new_v4().simple());
+        let (tx, mut rx) = oneshot::channel();
+        {
+            let mut inner = self.lock();
+            let pending = inner.jobs.values().filter(|j| j.user == grant.user).count();
+            if pending >= MAX_PENDING {
+                return Err(HostError::QueueFull);
+            }
+            inner.seq += 1;
+            let seq = inner.seq;
+            inner.jobs.insert(
+                id.clone(),
+                Job {
+                    seq,
+                    user: grant.user.clone(),
+                    host: host.to_owned(),
+                    op,
+                    request: Some(request),
+                    claimed: false,
+                    grant: grant.clone(),
+                    tx: Some(tx),
+                },
+            );
+        }
+        let _guard = JobGuard {
+            hosts: self.clone(),
+            id: id.clone(),
+        };
+        self.wake_of(&grant.user).notify_waiters();
+        let claimed = tokio::select! {
+            r = &mut rx => return r.unwrap_or(Err(HostError::TimedOut)),
+            () = tokio::time::sleep(CLAIM_TIMEOUT) => {
+                self.lock().jobs.get(&id).is_some_and(|j| j.claimed)
+            }
+        };
+        if !claimed {
+            return Err(HostError::NotClaimed);
+        }
+        match tokio::time::timeout(run_timeout, rx).await {
+            Ok(r) => r.unwrap_or(Err(HostError::TimedOut)),
+            Err(_) => Err(HostError::TimedOut),
+        }
+    }
+}
+
+/// The app's failure codes; anything else reads as `failed`.
+pub const APP_ERRORS: [&str; 12] = [
+    "taken_over",
+    "closed",
+    "no_page",
+    "unknown_ref",
+    "not_editable",
+    "timeout",
+    "script_failed",
+    "unavailable",
+    "navigation_failed",
+    "hidden",
+    "tabs_full",
+    "busy",
+];
+
+fn error_code(code: &str) -> &'static str {
+    APP_ERRORS
+        .iter()
+        .find(|c| **c == code.trim())
+        .copied()
+        .unwrap_or("failed")
+}
+
+// ---------------------------------------------------------------------------
+// Addresses.
+
+/// A checked address: normalized URL, origin and whether its host is
+/// private (loopback, LAN, link-local, local names).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub url: String,
+    pub origin: String,
+    pub private: bool,
+}
+
+/// Check an address the model wants opened: https, or http on a private
+/// address (a local dev server), at most 2048 bytes, no user name or
+/// password.
+pub fn check_address(raw: &str) -> Result<Address, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.chars().any(char::is_control) {
+        return Err(format!("a URL must be 1..={MAX_URL_BYTES} bytes"));
+    }
+    let url = url::Url::parse(raw).map_err(|_| "that is not a valid URL".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("only http and https pages can be opened".to_owned());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("URLs with a user name or password can't be opened".to_owned());
+    }
+    let private = match url.host() {
+        None => return Err("that URL has no host".to_owned()),
+        Some(url::Host::Ipv4(ip)) => web_privacy::private_ipv4(ip),
+        Some(url::Host::Ipv6(ip)) => web_privacy::private_ipv6(ip),
+        Some(url::Host::Domain(d)) => web_privacy::private_name(&d.to_ascii_lowercase()),
+    };
+    if url.scheme() == "http" && !private {
+        return Err("only https pages, or http on a private address, can be opened".to_owned());
+    }
+    let out = url.to_string();
+    if out.len() > MAX_URL_BYTES {
+        return Err(format!("a URL must be 1..={MAX_URL_BYTES} bytes"));
+    }
+    Ok(Address {
+        url: out,
+        origin: url.origin().ascii_serialization(),
+        private,
+    })
+}
+
+/// A URL a host reported: http(s) and bounded, else dropped.
+fn reported_url(v: Option<&Value>) -> Option<String> {
+    let s = v?.as_str()?;
+    let u = url::Url::parse(s).ok()?;
+    (matches!(u.scheme(), "http" | "https") && s.len() <= MAX_URL_BYTES).then(|| u.to_string())
+}
+
+fn is_ref(s: &str) -> bool {
+    s.len() <= 8
+        && s.strip_prefix('e')
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+// ---------------------------------------------------------------------------
+// Model-facing tools.
+
+pub fn definitions() -> Vec<(&'static str, String, Value)> {
+    let none = json!({"type": "object", "additionalProperties": false, "properties": {}});
+    let element = |extra: Value| {
+        let mut props = json!({"ref": {"type": "string", "description": "An element ref from browser_snapshot, like e12."}});
+        if let (Some(p), Some(e)) = (props.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        props
+    };
+    vec![
+        (
+            OPEN,
+            "Open a development page the requester authorized for UI testing. Only configured exact \
+             HTTP(S) origins they approve for this run are available."
+                .to_owned(),
+            json!({"type": "object", "additionalProperties": false, "required": ["url"],
+                   "properties": {"url": {"type": "string"}}}),
+        ),
+        (
+            SNAPSHOT,
+            "Read the open page: title, address, visible text, headings, links, form fields and \
+             buttons, with element refs (like e12) for browser_click and browser_type."
+                .to_owned(),
+            none.clone(),
+        ),
+        (
+            CLICK,
+            "Click an element by its ref from the latest browser_snapshot.".to_owned(),
+            json!({"type": "object", "additionalProperties": false, "required": ["ref"],
+                   "properties": element(json!({}))}),
+        ),
+        (
+            TYPE,
+            "Type text into a form field by ref (replacing its value); submit: true presses Enter \
+             after."
+                .to_owned(),
+            json!({"type": "object", "additionalProperties": false, "required": ["ref", "text"],
+            "properties": element(json!({
+                "text": {"type": "string", "description": "At most 2000 characters."},
+                "submit": {"type": "boolean"}
+            }))}),
+        ),
+        (
+            CONSOLE,
+            "The tab's console messages and uncaught errors since the page opened (newest 100)."
+                .to_owned(),
+            none.clone(),
+        ),
+        (
+            BACK,
+            "Go back in the tab's history.".to_owned(),
+            none.clone(),
+        ),
+        (FORWARD, "Go forward in the tab's history.".to_owned(), none),
+    ]
+}
+
+/// One accepted call: the host operation, its request and the `tool_call`
+/// text, plus the address it opens (for approvals).
+#[derive(Debug, PartialEq)]
+pub struct Call {
+    pub op: &'static str,
+    pub request: Value,
+    pub text: String,
+    pub address: Option<Address>,
+}
+
+fn object(args: &Value) -> Result<&Map<String, Value>, String> {
+    args.as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_owned())
+}
+
+fn only(obj: &Map<String, Value>, known: &[&str]) -> Result<(), String> {
+    match obj.keys().find(|k| !known.contains(&k.as_str())) {
+        Some(_) => Err("an unknown argument was given".to_owned()),
+        None => Ok(()),
+    }
+}
+
+fn element_ref(obj: &Map<String, Value>) -> Result<String, String> {
+    obj.get("ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|r| is_ref(r))
+        .map(str::to_owned)
+        .ok_or_else(|| "`ref` must be an element ref from browser_snapshot, like e12".to_owned())
+}
+
+/// Check the model's arguments for `tool`.
+pub fn parse_call(tool: &str, args: &Value) -> Result<Call, String> {
+    let obj = object(args)?;
+    let simple = |op: &'static str| -> Result<Call, String> {
+        only(obj, &[])?;
+        Ok(Call {
+            op,
+            request: json!({"v": 1}),
+            text: tool.to_owned(),
+            address: None,
+        })
+    };
+    match tool {
+        OPEN => {
+            only(obj, &["url"])?;
+            let url = obj
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "`url` is required and must be a string".to_owned())?;
+            let a = check_address(url)?;
+            Ok(Call {
+                op: "open",
+                request: json!({"v": 1, "url": a.url}),
+                text: format!("{OPEN} {}", a.url),
+                address: Some(a),
+            })
+        }
+        SNAPSHOT => simple("snapshot"),
+        CONSOLE => simple("console"),
+        BACK => simple("back"),
+        FORWARD => simple("forward"),
+        CLICK => {
+            only(obj, &["ref"])?;
+            let r = element_ref(obj)?;
+            Ok(Call {
+                op: "click",
+                request: json!({"v": 1, "ref": r}),
+                text: format!("{CLICK} {r}"),
+                address: None,
+            })
+        }
+        TYPE => {
+            only(obj, &["ref", "text", "submit"])?;
+            let r = element_ref(obj)?;
+            let text = obj
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "`text` is required and must be a string".to_owned())?;
+            let n = text.chars().count();
+            if n > MAX_TYPE_CHARS || text.chars().any(|c| c.is_control() && c != '\n') {
+                return Err(format!(
+                    "`text` must be at most {MAX_TYPE_CHARS} characters without control characters"
+                ));
+            }
+            let submit = match obj.get("submit") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err("`submit` must be true or false".to_owned()),
+            };
+            // The typed text never goes into shared activity.
+            Ok(Call {
+                op: "type",
+                request: json!({"v": 1, "ref": r, "text": text, "submit": submit}),
+                text: format!(
+                    "{TYPE} {r} ({n} character{}{})",
+                    if n == 1 { "" } else { "s" },
+                    if submit { ", then Enter" } else { "" }
+                ),
+                address: None,
+            })
+        }
+        _ => Err("not a browser tool".to_owned()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Answers.
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Item {
+    pub r#ref: Option<String>,
+    pub text: String,
+    pub extra: Option<String>,
+}
+
+/// A host's answer, checked and bounded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub url: Option<String>,
+    pub title: Option<String>,
+    /// A navigation the app stopped: `(url, reason)`, reason `private` or
+    /// `scheme`.
+    pub blocked: Option<(String, String)>,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub headings: Vec<Item>,
+    pub links: Vec<Item>,
+    pub fields: Vec<Item>,
+    pub buttons: Vec<Item>,
+    /// `(level, text)`.
+    pub console: Vec<(String, String)>,
+    pub dropped: u64,
+}
+
+fn items(v: Option<&Value>, max: usize, extra: &str, url: bool) -> Result<Vec<Item>, String> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("a list must be an array".to_owned()),
+    };
+    if list.len() > max {
+        return Err("too many items".to_owned());
+    }
+    let mut out = Vec::new();
+    for i in list {
+        let i = object(i)?;
+        let r = i.get("ref").and_then(Value::as_str).filter(|r| is_ref(r));
+        let text = clean_chars(
+            i.get("text").and_then(Value::as_str).unwrap_or(""),
+            MAX_ITEM_CHARS,
+        );
+        let extra = if url {
+            reported_url(i.get(extra))
+        } else {
+            i.get(extra)
+                .and_then(Value::as_str)
+                .map(|s| clean_chars(s, MAX_VALUE_CHARS))
+                .filter(|s| !s.is_empty())
+        };
+        out.push(Item {
+            r#ref: r.map(str::to_owned),
+            text,
+            extra,
+        });
+    }
+    Ok(out)
+}
+
+/// Check and bound a host's answer to `op`.
+pub fn normalize(op: &str, v: &Value) -> Result<Answer, String> {
+    if metro_model_protocol::json_len(v) > MAX_RESULT_BYTES {
+        return Err("the answer is too large".to_owned());
+    }
+    let obj = object(v)?;
+    if obj.get("v") != Some(&json!(1)) {
+        return Err("unsupported answer version".to_owned());
+    }
+    if matches!(op, "click" | "type") {
+        // An action acknowledges completion, not a read of its destination.
+        return Ok(Answer::default());
+    }
+    let mut a = Answer {
+        url: reported_url(obj.get("url")),
+        title: obj
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|t| clean_chars(t, MAX_TITLE_CHARS))
+            .filter(|t| !t.is_empty()),
+        ..Answer::default()
+    };
+    if let Some(b) = obj.get("blocked").filter(|b| !b.is_null()) {
+        let b = object(b)?;
+        let reason = match b.get("reason").and_then(Value::as_str) {
+            Some("private") => "private", // older hosts
+            Some("origin") => "origin",
+            Some("scheme") => "scheme",
+            _ => return Err("unknown block reason".to_owned()),
+        };
+        let url = b
+            .get("url")
+            .and_then(Value::as_str)
+            .map(|u| clean_chars(u, MAX_URL_BYTES))
+            .unwrap_or_default();
+        a.blocked = Some((url, reason.to_owned()));
+    }
+    match op {
+        "snapshot" => {
+            let (text, cut) = clean(
+                obj.get("text").and_then(Value::as_str).unwrap_or(""),
+                MAX_TEXT_BYTES,
+            );
+            a.text = Some(text);
+            a.truncated = cut || obj.get("truncated") == Some(&Value::Bool(true));
+            a.headings = items(obj.get("headings"), MAX_HEADINGS, "level", false)?;
+            a.links = items(obj.get("links"), MAX_LINKS, "url", true)?;
+            a.fields = items(obj.get("fields"), MAX_FIELDS, "value", false)?;
+            a.buttons = items(obj.get("buttons"), MAX_BUTTONS, "", false)?;
+        }
+        "console" => {
+            let list = match obj.get("entries") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(l)) => l.clone(),
+                Some(_) => return Err("`entries` must be an array".to_owned()),
+            };
+            if list.len() > MAX_CONSOLE {
+                return Err("too many console entries".to_owned());
+            }
+            for e in &list {
+                let e = object(e)?;
+                let level = e
+                    .get("level")
+                    .and_then(Value::as_str)
+                    .filter(|l| ["log", "info", "warn", "error", "debug", "exception"].contains(l))
+                    .unwrap_or("log");
+                let (text, _) = clean(
+                    e.get("text").and_then(Value::as_str).unwrap_or(""),
+                    MAX_CONSOLE_CHARS,
+                );
+                a.console.push((level.to_owned(), text));
+            }
+            a.dropped = obj.get("dropped").and_then(Value::as_u64).unwrap_or(0);
+        }
+        _ => {}
+    }
+    Ok(a)
+}
+
+fn page_line(a: &Answer) -> String {
+    match (&a.title, &a.url) {
+        (Some(t), Some(u)) => format!("{t} — {u}"),
+        (None, Some(u)) => u.clone(),
+        (Some(t), None) => t.clone(),
+        (None, None) => "no page".to_owned(),
+    }
+}
+
+/// The `tool_result` text: never page text, console text or typed text.
+pub fn summary(tool: &str, a: &Answer) -> String {
+    let mut s = match tool {
+        OPEN => format!("{tool}: {}", a.url.as_deref().unwrap_or("no page")),
+        SNAPSHOT => format!(
+            "{tool}: {} ({} link{}, {} field{}, {} button{})",
+            page_line(a),
+            a.links.len(),
+            if a.links.len() == 1 { "" } else { "s" },
+            a.fields.len(),
+            if a.fields.len() == 1 { "" } else { "s" },
+            a.buttons.len(),
+            if a.buttons.len() == 1 { "" } else { "s" },
+        ),
+        CONSOLE => {
+            let errors = a
+                .console
+                .iter()
+                .filter(|(l, _)| l == "error" || l == "exception")
+                .count();
+            format!(
+                "{tool}: {} entr{}, {errors} error{}",
+                a.console.len(),
+                if a.console.len() == 1 { "y" } else { "ies" },
+                if errors == 1 { "" } else { "s" }
+            )
+        }
+        CLICK | TYPE => format!("{tool}: action completed"),
+        _ => format!("{tool}: {}", page_line(a)),
+    };
+    if let Some((u, reason)) = &a.blocked {
+        s.push_str(&format!(
+            "\nStopped {}: {u}",
+            if reason == "origin" {
+                "an unapproved development origin"
+            } else if reason == "private" {
+                "a private address"
+            } else {
+                "an address the browser doesn't open"
+            }
+        ));
+    }
+    s
+}
+
+/// What the model gets, in a `<web-data>` block, capped at `max` bytes.
+pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
+    let mut body = String::new();
+    if matches!(tool, CLICK | TYPE) {
+        body.push_str("Action completed. Use browser_snapshot to check the current page.\n");
+    } else {
+        body.push_str(&format!("Page: {}\n", page_line(a)));
+    }
+    if let Some((u, reason)) = &a.blocked {
+        if reason == "origin" {
+            body.push_str("Stopped: the page left the approved development origins.\n");
+        } else if reason == "private" {
+            body.push_str(&format!(
+                "Stopped: the page tried to go to the private address {u}. Call browser_open with \
+                 it to ask {whose} approval.\n"
+            ));
+        } else {
+            body.push_str(&format!(
+                "Stopped: the page tried to go to {u}; the browser opens only https, or http on a \
+                 private address.\n"
+            ));
+        }
+    }
+    match tool {
+        SNAPSHOT => {
+            let list =
+                |body: &mut String, name: &str, items: &[Item], f: &dyn Fn(&Item) -> String| {
+                    if items.is_empty() {
+                        return;
+                    }
+                    body.push_str(&format!("{name}:\n"));
+                    for i in items {
+                        body.push_str(&format!("  {}\n", f(i)));
+                    }
+                };
+            let r = |i: &Item| {
+                i.r#ref
+                    .as_ref()
+                    .map(|r| format!("[{r}] "))
+                    .unwrap_or_default()
+            };
+            list(&mut body, "Headings", &a.headings, &|i| {
+                format!("{}{} {}", r(i), i.extra.as_deref().unwrap_or("h"), i.text)
+            });
+            list(&mut body, "Links", &a.links, &|i| {
+                format!("{}{} → {}", r(i), i.text, i.extra.as_deref().unwrap_or(""))
+            });
+            list(&mut body, "Fields", &a.fields, &|i| match &i.extra {
+                Some(v) => format!("{}{} = \"{v}\"", r(i), i.text),
+                None => format!("{}{}", r(i), i.text),
+            });
+            list(&mut body, "Buttons", &a.buttons, &|i| {
+                format!("{}{}", r(i), i.text)
+            });
+            body.push_str("Text:\n");
+            body.push_str(a.text.as_deref().unwrap_or(""));
+            if a.truncated {
+                body.push_str("\n[page text truncated]");
+            }
+        }
+        CONSOLE => {
+            if a.console.is_empty() {
+                body.push_str("No console messages.\n");
+            }
+            for (level, text) in &a.console {
+                body.push_str(&format!("[{level}] {text}\n"));
+            }
+            if a.dropped > 0 {
+                body.push_str(&format!("({} older entries dropped)\n", a.dropped));
+            }
+        }
+        _ => {}
+    }
+    let id = crate::web_tools::block_id();
+    let open = format!("<web-data id=\"{id}\" source=\"browser\">\n");
+    let close = format!("\n</web-data id=\"{id}\">");
+    let room = max.saturating_sub(open.len() + close.len() + 64);
+    let body = truncate(&crate::web_tools::defang(&body), room);
+    format!("{open}{body}{close}")
+}
+
+/// Fixed wording for a call that couldn't run, and its failure code.
+pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
+    let t = match e {
+        HostError::Offline => {
+            return (
+                format!(
+                    "The browser couldn't run: {whose} Metro desktop app isn't open and ready for \
+                     development testing. It never runs on the server, web app or anyone else's computer."
+                ),
+                "offline",
+            );
+        }
+        HostError::QueueFull => {
+            return (
+                format!("The browser couldn't run: {whose} browser is busy; try again shortly."),
+                "busy",
+            );
+        }
+        HostError::NotClaimed | HostError::TimedOut => {
+            return (
+                format!("The browser couldn't run: {whose} Metro app didn't answer in time."),
+                "timed_out",
+            );
+        }
+        HostError::Revoked(why) => {
+            return (format!("The browser couldn't run: {why}."), "not_allowed");
+        }
+        HostError::BadResponse => {
+            return (
+                format!(
+                    "The browser couldn't run: {whose} Metro app sent an answer Metro can't use."
+                ),
+                "bad_response",
+            );
+        }
+        HostError::App(code) => code.as_str(),
+    };
+    let text = match t {
+        "taken_over" => format!(
+            "The browser is paused: {whose} took over the tab and hasn't released it. Wait, or ask \
+             them to release it."
+        ),
+        "closed" => format!(
+            "The agent's browser tab was closed in {whose} Metro app; open the page again with \
+             browser_open."
+        ),
+        "no_page" => {
+            "No approved page is ready. Open an approved page or wait for it to load.".to_owned()
+        }
+        "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
+        "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
+        "unknown_ref" => {
+            "That element isn't on the page any more; call browser_snapshot for fresh refs."
+                .to_owned()
+        }
+        "not_editable" => "That element doesn't take text.".to_owned(),
+        "timeout" => "The page didn't finish in time.".to_owned(),
+        "script_failed" => "The page didn't let Metro read or act on it.".to_owned(),
+        "unavailable" => {
+            "The Metro app of the person who asked can't show web pages here.".to_owned()
+        }
+        "navigation_failed" => "The page couldn't load.".to_owned(),
+        "hidden" => format!("The agent tab isn't in the foreground of {whose} Metro app."),
+        _ => "The browser couldn't do that.".to_owned(),
+    };
+    (
+        text,
+        APP_ERRORS
+            .iter()
+            .find(|c| **c == t)
+            .copied()
+            .unwrap_or("failed"),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// A run's browser.
+
+#[derive(Default)]
+struct RunBrowser {
+    host: Option<String>,
+    /// Development origins the person explicitly approved for this run.
+    origins: Vec<String>,
+}
+
+/// Everything a run's browser tools are bound to.
+#[derive(Clone)]
+pub struct BrowserContext {
+    pub state: AppState,
+    pub scope: WebScope,
+    /// The person who started the run (`id` set): their app browses.
+    pub initiator: Author,
+    pub turn: Activity,
+    /// The Space agent working the run (`None` in personal Chat).
+    pub agent_id: Option<String>,
+    /// Shown on approval requests.
+    pub agent_name: String,
+    run: Arc<Mutex<RunBrowser>>,
+}
+
+impl BrowserContext {
+    pub fn new(
+        state: AppState,
+        scope: WebScope,
+        initiator: Author,
+        turn: Activity,
+        agent_id: Option<String>,
+        agent_name: String,
+    ) -> Self {
+        Self {
+            state,
+            scope,
+            initiator,
+            turn,
+            agent_id,
+            agent_name,
+            run: Arc::default(),
+        }
+    }
+
+    fn user(&self) -> &str {
+        self.initiator.id.as_deref().unwrap_or_default()
+    }
+
+    fn run(&self) -> std::sync::MutexGuard<'_, RunBrowser> {
+        self.run.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn grant(&self) -> Grant {
+        Grant {
+            user: self.user().to_owned(),
+            space: match &self.scope {
+                WebScope::Room { space_id, .. } => Some(space_id.clone()),
+                WebScope::PersonalChat { .. } => None,
+            },
+            agent_id: self.agent_id.clone(),
+        }
+    }
+
+    async fn whose(&self) -> String {
+        match self.scope {
+            WebScope::PersonalChat { .. } => "your".to_owned(),
+            WebScope::Room { .. } => {
+                let user = self.user().to_owned();
+                let name = self
+                    .state
+                    .db
+                    .call(move |db| db.profile(&user))
+                    .await
+                    .map(|p| p.display_name)
+                    .unwrap_or_else(|_| self.initiator.name.clone());
+                format!("{name}'s")
+            }
+        }
+    }
+
+    async fn event(&self, kind: &'static str, author: Author, text: &str, note: ToolNote) {
+        crate::web_tools::append_tool_event(
+            &self.state,
+            &self.scope,
+            &self.initiator,
+            &self.turn,
+            kind,
+            author,
+            text,
+            note,
+        )
+        .await;
+    }
+
+    async fn fail(&self, tool: &str, text: String, code: &str) -> ToolExecutionError {
+        self.event(
+            kind::ERROR,
+            Author::server(actor::SYSTEM),
+            &text,
+            ToolNote::failed(tool, code),
+        )
+        .await;
+        if code == "not_allowed" {
+            ToolExecutionError::permission_denied(text)
+        } else {
+            ToolExecutionError::other(text)
+        }
+    }
+
+    /// Pick the person's most recent online host once. Consent never
+    /// transfers to another host.
+    fn host(&self) -> Option<String> {
+        let hosts = &self.state.browser;
+        let mut run = self.run();
+        if let Some(h) = run.host.as_ref() {
+            return hosts.online(self.user(), h).then(|| h.clone());
+        }
+        let h = hosts.online_host(self.user())?;
+        run.host = Some(h.clone());
+        Some(h)
+    }
+
+    async fn call(&self, tool: &'static str, args: Value) -> Result<String, ToolExecutionError> {
+        let grant = self.grant();
+        let g = grant.clone();
+        match self.state.db.call(move |db| g.check(&db.lock())).await {
+            Ok(Ok(_)) => (),
+            Ok(Err(why)) => {
+                let text = format!("{tool} refused: {why}");
+                return Err(self.fail(tool, text, "not_allowed").await);
+            }
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "checking browser permission");
+                let text = "The browser couldn't run because of an internal error.".to_owned();
+                return Err(self.fail(tool, text, "failed").await);
+            }
+        }
+        let call = match parse_call(tool, &args) {
+            Ok(c) => c,
+            Err(why) => {
+                let text = format!("{tool} refused: {why}");
+                self.event(
+                    kind::ERROR,
+                    Author::server(actor::SYSTEM),
+                    &text,
+                    ToolNote::failed(tool, "invalid"),
+                )
+                .await;
+                return Err(ToolExecutionError::invalid_args(text));
+            }
+        };
+        self.event(
+            kind::TOOL_CALL,
+            Author::server(actor::AGENT),
+            &call.text,
+            ToolNote::named(tool),
+        )
+        .await;
+        let whose = self.whose().await;
+        let Some(host) = self.host() else {
+            let (text, code) = host_error_text(&HostError::Offline, &whose);
+            return Err(self.fail(tool, text, code).await);
+        };
+        if let Some(address) = call.address.as_ref() {
+            let approved = self.run().origins.contains(&address.origin);
+            if !approved && let Err(text) = self.approve(&grant, &host, &whose, address).await {
+                return Err(self.fail(tool, text, "denied").await);
+            }
+        } else {
+            let has_origins = !self.run().origins.is_empty();
+            if !has_origins {
+                return Err(self
+                    .fail(
+                        tool,
+                        "Open an approved development page first.".into(),
+                        "no_page",
+                    )
+                    .await);
+            }
+        }
+        let mut request = call.request;
+        request["guard"] = json!({"origins": self.run().origins.clone()});
+        request["run_id"] = json!(self.turn.id);
+        let timeout = match call.op {
+            "open" | "click" | "type" | "back" | "forward" => Duration::from_secs(45),
+            _ => Duration::from_secs(30),
+        };
+        let response = match self
+            .state
+            .browser
+            .dispatch(&grant, &host, call.op, request, timeout)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                let (text, code) = host_error_text(&e, &whose);
+                return Err(self.fail(tool, text, code).await);
+            }
+        };
+        let answer = match normalize(call.op, &response) {
+            Ok(a) => a,
+            Err(_) => {
+                let (text, code) = host_error_text(&HostError::BadResponse, &whose);
+                return Err(self.fail(tool, text, code).await);
+            }
+        };
+        if let Some(url) = &answer.url {
+            let approved = check_address(url)
+                .is_ok_and(|address| self.run().origins.contains(&address.origin));
+            if !approved {
+                return Err(self
+                    .fail(
+                        tool,
+                        "The browser reported a page outside the approved development origins."
+                            .into(),
+                        "blocked",
+                    )
+                    .await);
+            }
+        }
+        let mut note = ToolNote::named(tool);
+        if answer.blocked.is_some() {
+            note.failure = Some("blocked".to_owned());
+        }
+        self.event(
+            kind::TOOL_RESULT,
+            Author::server(actor::AGENT),
+            &summary(tool, &answer),
+            note,
+        )
+        .await;
+        let max = self.state.config.limits.max_tool_output_to_model;
+        Ok(model_output(tool, &answer, &whose, max))
+    }
+
+    /// Ask the person in their app to approve an exact origin for this run.
+    async fn approve(
+        &self,
+        grant: &Grant,
+        host: &str,
+        whose: &str,
+        address: &Address,
+    ) -> Result<(), String> {
+        let id = format!("ba-{}", short_id());
+        let expires = now_ms() + APPROVAL_TTL.as_millis() as i64;
+        let info = json!({
+            "approval_id": id,
+            "run_id": self.turn.id,
+            "kind": "origin",
+            "url": address.url,
+            "origin": address.origin,
+            "agent": self.agent_name,
+            "requested_by": {"id": self.initiator.id, "name": self.initiator.name},
+            "expires_at": crate::db::rfc3339_utc(expires),
+        });
+        self.record(kind::BROWSER_APPROVAL, &info.to_string()).await;
+        let mut guard = Resolved {
+            ctx: self.clone(),
+            id: id.clone(),
+            done: false,
+        };
+        let request = json!({
+            "v": 1,
+            "approval_id": id,
+            "kind": "origin",
+            "url": address.url,
+            "origin": address.origin,
+            "agent": self.agent_name,
+            "run_id": self.turn.id,
+        });
+        let outcome = self
+            .state
+            .browser
+            .dispatch(grant, host, "approve", request, APPROVAL_TTL)
+            .await;
+        let decision = match &outcome {
+            Ok(v) => match v.get("decision").and_then(Value::as_str) {
+                Some("approve") => "approve",
+                Some("deny") => "deny",
+                _ => "cancelled",
+            },
+            Err(HostError::TimedOut) => "expired",
+            Err(_) => "cancelled",
+        };
+        let by = matches!(decision, "approve" | "deny")
+            .then(|| json!({"id": self.initiator.id, "name": self.initiator.name}));
+        guard.done = true;
+        self.record(
+            kind::BROWSER_APPROVAL_RESOLVED,
+            &resolved_text(&id, decision, by),
+        )
+        .await;
+        let who = subject(whose);
+        match decision {
+            "approve" => {
+                let mut run = self.run();
+                if !run.origins.contains(&address.origin) {
+                    run.origins.push(address.origin.clone());
+                }
+                Ok(())
+            }
+            "deny" => Err(format!(
+                "{who} didn't let the agent use that development origin."
+            )),
+            "expired" => Err("nobody approved the browser within 10 minutes.".to_owned()),
+            _ => Err(match outcome {
+                Err(e) => host_error_text(&e, whose).0,
+                Ok(_) => "the approval was cancelled.".to_owned(),
+            }),
+        }
+    }
+
+    async fn record(&self, kind: &'static str, text: &str) {
+        crate::web_tools::append_scoped(
+            &self.state,
+            &self.scope,
+            &self.initiator,
+            kind,
+            Author::server(actor::SYSTEM),
+            text,
+            &self.turn,
+        )
+        .await;
+    }
+}
+
+/// Records `cancelled` for an approval whose run stopped while it waited.
+struct Resolved {
+    ctx: BrowserContext,
+    id: String,
+    done: bool,
+}
+
+impl Drop for Resolved {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        let (ctx, id) = (self.ctx.clone(), self.id.clone());
+        tokio::spawn(async move {
+            ctx.record(
+                kind::BROWSER_APPROVAL_RESOLVED,
+                &resolved_text(&id, "cancelled", None),
+            )
+            .await;
+        });
+    }
+}
+
+/// "You" for "your", "Alice" for "Alice's".
+fn subject(whose: &str) -> String {
+    if whose == "your" {
+        "You".to_owned()
+    } else {
+        whose.strip_suffix("'s").unwrap_or(whose).to_owned()
+    }
+}
+
+fn resolved_text(id: &str, decision: &str, by: Option<Value>) -> String {
+    json!({"approval_id": id, "decision": decision, "by": by}).to_string()
+}
+
+/// The browser tools for one run.
+pub fn tools(ctx: &BrowserContext) -> Vec<DynamicTool> {
+    definitions()
+        .into_iter()
+        .map(|(name, description, parameters)| {
+            let ctx = ctx.clone();
+            let tool = rig_core::message::ToolName::new(name).expect("tool names are non-empty");
+            DynamicTool::new(tool, description, parameters, move |args| {
+                let ctx = ctx.clone();
+                Box::pin(async move { ctx.call(name, args).await.map(ToolOutput::text) })
+            })
+        })
+        .collect()
+}
+
+/// Whether `user`'s browser can be offered at run start in `space`
+/// (`None`: personal Chat), assuming the agent or Chat opt-in allows it.
+pub async fn state_at_start(state: &AppState, user: &str, space: Option<&str>) -> Availability {
+    let (u, s) = (user.to_owned(), space.map(str::to_owned));
+    let mode = state
+        .db
+        .call(move |db| Ok(mode_in(&db.lock(), &u, s.as_deref())?))
+        .await;
+    match mode {
+        Ok(Mode::Off) => Availability::TurnedOff,
+        Ok(_) if state.browser.online_host(user).is_some() => Availability::Offered,
+        Ok(_) => Availability::NoApp,
+        Err(e) => {
+            tracing::error!(error = %format!("{e:#}"), "reading the browser policy");
+            Availability::Unknown
+        }
+    }
+}
+
+/// The browser at the start of a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    /// Not allowed by the agent's allowlist or the Chat opt-in: nothing said.
+    Off,
+    Offered,
+    /// The person's desktop app isn't open (or they use only the web app).
+    NoApp,
+    /// The person turned their agent browser off here.
+    TurnedOff,
+    Unknown,
+}
+
+// ---------------------------------------------------------------------------
+// Startup.
+
+/// `(space or user, room or thread, approval id, activity JSON)`.
+type Orphan = (String, Option<String>, String, Option<String>);
+
+/// Approvals left pending by an earlier process: their runs are gone.
+pub fn expire_orphans(db: &Db) -> anyhow::Result<usize> {
+    let mut conn = db.lock();
+    let tx = conn.transaction()?;
+    let pending = |table: &str| -> rusqlite::Result<Vec<Orphan>> {
+        let (scope, thread) = if table == "space_events" {
+            ("e.space_id", "e.room_id")
+        } else {
+            ("e.user_id", "e.thread_id")
+        };
+        let mut stmt = tx.prepare(&format!(
+            "SELECT {scope}, {thread}, json_extract(e.text, '$.approval_id'), e.activity
+             FROM {table} e
+             WHERE e.kind = 'browser_approval' AND json_valid(e.text)
+               AND NOT EXISTS (
+                 SELECT 1 FROM {table} r
+                 WHERE r.kind = 'browser_approval_resolved' AND json_valid(r.text)
+                   AND json_extract(r.text, '$.approval_id') = json_extract(e.text, '$.approval_id'))"
+        ))?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect()
+    };
+    let rooms = pending("space_events")?;
+    let chats = pending("personal_events")?;
+    let author = Author::server(actor::SYSTEM);
+    for (space, room, id, activity) in &rooms {
+        let activity: Option<Activity> = activity
+            .as_deref()
+            .and_then(|a| serde_json::from_str(a).ok());
+        Db::append_event_in(
+            &tx,
+            space,
+            room.as_deref().unwrap_or_default(),
+            kind::BROWSER_APPROVAL_RESOLVED,
+            &author,
+            &resolved_text(id, "expired", None),
+            &Addressed::room(),
+            activity.as_ref(),
+        )?;
+    }
+    for (user, thread, id, activity) in &chats {
+        // A deleted thread took its approval with it: nothing to write.
+        match crate::db::insert_personal_in(
+            &tx,
+            user,
+            thread.as_deref(),
+            kind::BROWSER_APPROVAL_RESOLVED,
+            &author,
+            &resolved_text(id, "expired", None),
+            &Addressed::room(),
+            now_ms(),
+            activity.clone(),
+        ) {
+            Ok(()) => {}
+            Err(e) if e.is::<crate::db::ThreadGone>() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    tx.commit()?;
+    Ok(rooms.len() + chats.len())
+}
+
+// ---------------------------------------------------------------------------
+// HTTP.
+
+/// `GET|PUT /v1/browser/prefs`, `PUT /v1/browser/spaces/{sid}/policy`,
+/// `POST /v1/browser/claim`, `POST /v1/browser/jobs/{id}/result`.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/v1/browser/prefs",
+            axum::routing::get(get_prefs).put(put_prefs),
+        )
+        .route("/v1/browser/spaces/{sid}/policy", put(put_space))
+        .route("/v1/browser/claim", post(claim))
+        .route(
+            "/v1/browser/jobs/{id}/result",
+            post(result).layer(axum::extract::DefaultBodyLimit::max(
+                MAX_RESULT_BYTES + 4096,
+            )),
+        )
+}
+
+async fn prefs_view(state: &AppState, user: &str) -> ApiResult<Value> {
+    let u = user.to_owned();
+    let (chat, mode, spaces) = db(state, move |db| {
+        let conn = db.lock();
+        let (chat, mode) = prefs_in(&conn, &u)?;
+        let mut stmt = conn.prepare(
+            "SELECT p.space_id, p.mode FROM browser_space_policy p
+             JOIN space_members m ON m.space_id = p.space_id AND m.user_id = p.user_id
+             WHERE p.user_id = ?1 ORDER BY p.space_id",
+        )?;
+        let spaces: Vec<(String, String)> = stmt
+            .query_map([&u], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok((chat, mode, spaces))
+    })
+    .await?;
+    Ok(json!({
+        "personal_chat": chat,
+        "mode": mode.as_str(),
+        "spaces": spaces.into_iter().map(|(sid, m)| json!({"space_id": sid, "mode": Mode::parse(&m).as_str()})).collect::<Vec<_>>(),
+        "online": state.browser.online_host(user).is_some(),
+    }))
+}
+
+async fn get_prefs(State(state): State<AppState>, who: Human) -> ApiResult<Json<Value>> {
+    Ok(Json(prefs_view(&state, &who.id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrefsBody {
+    #[serde(default)]
+    personal_chat: Option<bool>,
+    #[serde(default)]
+    mode: Option<Mode>,
+}
+
+async fn put_prefs(
+    State(state): State<AppState>,
+    who: Human,
+    body: JsonBody<PrefsBody>,
+) -> ApiResult<Json<Value>> {
+    let Json(body) = body?;
+    let u = who.id.clone();
+    db(&state, move |db| {
+        let conn = db.lock();
+        let tx = conn.unchecked_transaction()?;
+        let (chat, mode) = prefs_in(&tx, &u)?;
+        set_prefs(
+            &tx,
+            &u,
+            body.personal_chat.unwrap_or(chat),
+            body.mode.unwrap_or(mode),
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(prefs_view(&state, &who.id).await?))
+}
+
+/// `mode` is required; `null` removes the override.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpaceBody {
+    #[serde(deserialize_with = "required_nullable")]
+    mode: Option<Mode>,
+}
+
+/// Present, and `null` or a mode (`deserialize_with` makes it required).
+fn required_nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Mode>, D::Error> {
+    Option::<Mode>::deserialize(d)
+}
+
+async fn put_space(
+    State(state): State<AppState>,
+    who: Human,
+    Path(sid): Path<String>,
+    body: JsonBody<SpaceBody>,
+) -> ApiResult<Json<Value>> {
+    let space = member_of(&state, &sid, &who).await?;
+    let Json(body) = body?;
+    let (u, s) = (who.id.clone(), space.id.clone());
+    db(&state, move |db| {
+        let conn = db.lock();
+        match body.mode {
+            Some(m) => conn.execute(
+                "INSERT INTO browser_space_policy (space_id, user_id, mode, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (space_id, user_id) DO UPDATE SET mode = excluded.mode,
+                     updated_at = excluded.updated_at",
+                params![s, u, m.as_str(), now_ms()],
+            )?,
+            None => conn.execute(
+                "DELETE FROM browser_space_policy WHERE space_id = ?1 AND user_id = ?2",
+                params![s, u],
+            )?,
+        };
+        Ok(())
+    })
+    .await?;
+    Ok(Json(prefs_view(&state, &who.id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimBody {
+    host: String,
+}
+
+async fn claim(
+    State(state): State<AppState>,
+    who: Human,
+    body: JsonBody<ClaimBody>,
+) -> ApiResult<Response> {
+    let Json(body) = body?;
+    if !is_host_id(&body.host) {
+        return Err(ApiError::bad_request("host must be bh_ and 32 hex digits"));
+    }
+    Ok(
+        match state
+            .browser
+            .claim(&state.db, &who.id, &body.host, LONG_POLL)
+            .await
+        {
+            Some(job) => (StatusCode::OK, Json(job)).into_response(),
+            None => StatusCode::NO_CONTENT.into_response(),
+        },
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResultBody {
+    host: String,
+    ok: bool,
+    #[serde(default)]
+    response: Option<Value>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+async fn result(
+    State(state): State<AppState>,
+    who: Human,
+    Path(id): Path<String>,
+    body: JsonBody<ResultBody>,
+) -> ApiResult<StatusCode> {
+    let Json(body) = body?;
+    if !is_host_id(&body.host) || !is_job_id(&id) {
+        return Err(ApiError::not_found("no such job"));
+    }
+    let outcome = match (body.ok, body.response, body.error) {
+        (true, Some(r), None) if r.is_object() => Ok(r),
+        (false, None, Some(e)) => Err(e),
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "expected {\"ok\":true,\"response\":{..}} or {\"ok\":false,\"error\":\"..\"}",
+            ));
+        }
+    };
+    match state
+        .browser
+        .complete(&state.db, &who.id, &body.host, &id, outcome)
+        .await
+    {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(StatusCode::NOT_FOUND) => Err(ApiError::not_found("no such job")),
+        Err(StatusCode::CONFLICT) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "this job hasn't been claimed",
+        )),
+        Err(_) => Err(ApiError::new(
+            StatusCode::GONE,
+            "the job ended before the result arrived",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

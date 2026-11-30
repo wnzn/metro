@@ -450,7 +450,7 @@ async fn put_prefs(
         {
             return Err(ApiError::new(
                 axum::http::StatusCode::CONFLICT,
-                "classify_unaddressed needs a System One connection you can use in this Space; \
+                "classify_unaddressed needs a Decisions connection you can use in this Space; \
                  choose one as classifier_id in your model routing settings first",
             ));
         }

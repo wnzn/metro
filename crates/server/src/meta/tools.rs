@@ -177,10 +177,15 @@ impl Tool {
                 json!([]),
             ),
             Tool::Search => (
-                "Search messages in the user's Spaces. Semantic when the user has an embeddings \
-                 connection, otherwise literal text.",
+                "Search messages in the user's Spaces (semantic with an embeddings connection, \
+                 otherwise literal text) and, by meaning, files the user indexed in their personal \
+                 library and Spaces. space_ids narrows to those Spaces and skips personal files. \
+                 Images, audio and video come back as references only.",
                 json!({"query": {"type": "string", "maxLength": reads::QUERY_MAX},
                        "space_ids": {"type": "array", "items": id},
+                       "kinds": {"type": "array",
+                                 "items": {"type": "string", "enum": ["files", "messages"]},
+                                 "description": "What to search. Defaults to both."},
                        "limit": {"type": "integer", "minimum": 1, "maximum": reads::SEARCH_MAX}}),
                 json!(["query"]),
             ),
@@ -323,6 +328,39 @@ async fn call(ctx: &Ctx, tool: Tool, args: Value) -> Result<ToolOutput, ToolExec
         Tool::SettingsExplain => settings_explain(ctx, args).await,
     };
     match result {
+        Ok(out) if matches!(tool, Tool::Search) => {
+            let me = ctx.clone();
+            let final_result = on_db(ctx, move |db, grant| {
+                let conn = db.lock();
+                let mut out = match reads::check_search(&conn, grant, out)? {
+                    Ok(out) => out,
+                    Err(why) => return Ok(Err(why)),
+                };
+                let text = render(&me, &mut out.value);
+                out.refresh_search_receipt();
+                let receipt = MetaNote {
+                    tool: Tool::Search.name().to_owned(),
+                    spaces: out.spaces,
+                    count: out.count,
+                };
+                crate::db::Db::append_personal_in(
+                    &conn,
+                    &me.user,
+                    me.thread.as_deref(),
+                    kind::TOOL_RESULT,
+                    &Author::server(actor::AGENT),
+                    &out.summary,
+                    &Addressed::room(),
+                    Some(&me.turn.with_meta(receipt)),
+                )?;
+                Ok(Ok(text))
+            })
+            .await;
+            match final_result {
+                Ok(text) => Ok(ToolOutput::text(text)),
+                Err(why) => Err(refuse(ctx, note(Vec::new(), None), why).await),
+            }
+        }
         Ok(mut out) => {
             let text = render(ctx, &mut out.value);
             record(
@@ -486,7 +524,7 @@ struct CreateArgs {
     schedule: ScheduleIn,
 }
 
-async fn schedule_create(ctx: &Ctx, a: Value) -> R {
+pub(super) async fn schedule_create(ctx: &Ctx, a: Value) -> R {
     let a: CreateArgs = args(a)?;
     if a.prompt.trim().chars().count() > PROMPT_MAX {
         return Err(format!("prompt must be at most {PROMPT_MAX} characters"));
@@ -503,10 +541,9 @@ async fn schedule_create(ctx: &Ctx, a: Value) -> R {
         // may name only Spaces they named: otherwise Space content could
         // launder a post destination through a schedule.
         if let Ok(spaces) = grant.spaces(&db.lock())?
-            && let Some(s) = spaces.iter().find(|s| {
-                send::named_by_user(std::slice::from_ref(&a.prompt), s)
-                    && !send::named_by_user(&own, s)
-            })
+            && let Some(s) = spaces
+                .iter()
+                .find(|s| send::named_by_text(&a.prompt, s) && !send::named_by_user(&own, s))
         {
             return Ok(Err(format!(
                 "the prompt names {:?}, which the user didn't name in their own messages; ask \
@@ -844,7 +881,7 @@ struct ExplainArgs {
 const HELP: [(&str, &str); 7] = [
     (
         "connections",
-        "Settings → Models: add model connections (chat, System One, embeddings), choose defaults, \
+        "Settings → Models: add model connections (chat, Decisions, embeddings), choose defaults, \
          and share your own with Spaces or the organization. Whoever owns a connection sees the \
          requests that go through it and may pay for them.",
     ),
@@ -855,7 +892,7 @@ const HELP: [(&str, &str); 7] = [
     ),
     (
         "classification",
-        "Space settings → Your preferences: let your System One connection decide whether your \
+        "Space settings → Your preferences: let your Decisions connection decide whether your \
          unaddressed messages in that Space are for an agent.",
     ),
     (

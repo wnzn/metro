@@ -135,6 +135,7 @@ import { stagedFor } from "./attachments/attachmentDraft";
 import type { StagedFile } from "./attachments/attachmentDraft";
 import { destinationCue, openMessageFile, pickAttachments, pickNote, picking } from "./attachments/attachmentSend";
 import { unstage } from "./attachments/attachmentDraft";
+import { RefImages } from "./refs/sent";
 import { formatSize } from "./library/libraryState";
 import { mediaKindOf } from "../api/library";
 import { MentionedBody, localMentionIdentity, sentMentionLabel } from "./mentions/MentionedBody";
@@ -144,6 +145,8 @@ import { SenderNotice } from "./senderNotices/SenderNotice";
 import { openForward } from "./forward/state";
 import { ReplySummary } from "./replies/ReplySummary";
 import { commandSuggestions, parseCommand } from "./commands/registry";
+import { DictationBar, DictationButton, ReadAloudButton } from "./voice/VoiceControls";
+import { withDictated } from "./voice/voiceState";
 import { CompactionMarker } from "./commands/CompactionMarker";
 
 /** The user's zone and hour cycle; follows the system's settings as they change. */
@@ -535,9 +538,15 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
     const where = mainPlace() === "chat" ? "It's removed from your Chat" : "It's removed for everyone in this Space";
     return `${where}, with its reactions, and agents won't see it again. Work it already started keeps going. This can't be undone.`;
   };
-  const copy = () => {
+  const copyText = () => {
     const sid = spaceId();
-    const text = sid ? copyMentionText(event().text, pieces(), piece => sentMentionLabel(sid, piece.mention, piece.literal)) : event().text;
+    return sid ? copyMentionText(event().text, pieces(), piece => sentMentionLabel(sid, piece.mention, piece.literal)) : event().text;
+  };
+  // Read aloud: what people and agents wrote, wherever it shows (a key per conversation and message).
+  const speakable = () => (event().kind === "message" || event().kind === "agent") && event().text.trim().length > 0;
+  const readKey = () => `${direct() ? `dm:${direct()!.id}` : roomId() ? roomEventScope(roomId()!) : composerScope()}:${event().id}`;
+  const copy = () => {
+    const text = copyText();
     void Clipboard.writeText(text).then(
       () => {
         copied.set(true);
@@ -556,7 +565,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
       continued={continued()}
       selectable
       toolbar={
-        <If when={reactable() || copyable() || replyable() || forwardable() || deletable()}>
+        <If when={reactable() || copyable() || replyable() || forwardable() || deletable() || speakable()}>
           <MessageToolbar open={palette() || confirming()} testID={`toolbar:${event().id}`}>
             <If when={reactable()}>
               <ToolbarIconButton
@@ -576,6 +585,9 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
             <If when={forwardable()}>
               <ToolbarIconButton testID={`forward:${event().id}`} icon="forward" tooltip="Forward" accessibilityLabel="Forward this message"
                 ref={node => { forwardButton = node; }} onPress={() => forward(forwardButton)} />
+            </If>
+            <If when={speakable()}>
+              <ReadAloudButton testID={`read-aloud:${event().id}`} messageKey={readKey()} text={copyText()} spaceId={spaceId() ?? null} />
             </If>
             <If when={copyable()}>
               <ToolbarIconButton
@@ -731,6 +743,8 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
           </MessageFiles>
         )}
       </If>
+      <RefImages eventId={event().id} pieces={(event().attachments ?? []).flatMap(f => !f.removed && mediaKindOf(f.mimeType) === "image"
+        ? [{ start: 0, end: 0, literal: f.name, kind: "file" as const, id: f.assetId }] : [])} />
       <If when={!direct() && event().kind === "message"}>
         <DeliveryNote eventId={event().id} events={nearby()} />
       </If>
@@ -1055,6 +1069,7 @@ export function Composer(props: {
           placeholder={props.placeholder}
           disabled={props.disabled}
         />
+        <DictationBar scopeKey={composerScope()} />
         <If when={command()}>
           <Column padX={3} gap={1}>
             <If when={commandHint()} else={
@@ -1075,6 +1090,12 @@ export function Composer(props: {
                 active={picking()}
                 disabled={props.disabled || status().phase === "signedOut" || picking()}
                 onPress={() => void pickAttachments()}
+              />
+              <DictationButton
+                scopeKey={composerScope()}
+                spaceId={mainPlace() === "space" ? activeSpace()?.id ?? null : null}
+                disabled={props.disabled || status().phase === "signedOut"}
+                insert={(text) => { setDraft(withDictated(draft(), text)); focusComposer(); }}
               />
               {props.tools}
               <If when={!command()}><ComposerModelControls /></If>

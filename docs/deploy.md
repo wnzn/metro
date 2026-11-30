@@ -230,7 +230,7 @@ listening socket from one process to the next and overlap briefly while
 they do, so a lock would get in their way. Run history, Stop and the
 order of a person's Chat turns live in that one process. Since 0.6.1,
 a message stored by an older process during such an
-overlap whose System One decision or agent run hadn't started yet is
+overlap whose Decisions decision or agent run hadn't started yet is
 picked up at the next restart (or noted as unanswered if that's more
 than an hour later), not by the process that took over.
 
@@ -571,7 +571,7 @@ in the same or a later pull request, because only a version bump releases.
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
   may approve commands, or **Always allow**, decides who effectively has
-  that access. A System One check is a model's judgement, not containment.
+  that access. A Decisions check is a model's judgement, not containment.
   See [runner.md](runner.md#shell-commands).
 - **Model provider:** room, thread and Chat history, with author and
   recipient labels, plus tool output (up to 64 KiB per tool call) go to the
@@ -583,7 +583,7 @@ in the same or a later pull request, because only a version bump releases.
   owner-written instructions go with each of its runs, so they reach every
   member's chosen provider too; every member can read them. A member who
   turned on classification sends only their own new message (no history,
-  ids or instructions) to their System One connection, with the agents'
+  ids or instructions) to their Decisions connection, with the agents'
   names and descriptions.
 - **Secrets on screen:** user tokens, runner tokens and model keys are bearer
   secrets. Follow [spaces.md](spaces.md#keeping-secrets-out-of-screenshots-and-logs)
