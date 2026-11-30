@@ -278,14 +278,17 @@ async fn archiving_needs_read_access() {
         )
         .await;
     let pid = mine["id"].as_str().unwrap();
-    // Outsiders, someone else's Chat thread or personal page, top-level
-    // rooms and unknown ids: all 404.
+    // Outsiders, someone else's Chat thread or personal page, mismatched
+    // room and thread kinds, and unknown ids: all 404.
     for (who, kind, id) in [
         ("carol", "space", sid.as_str()),
         ("carol", "thread", tid.as_str()),
+        ("carol", "room", "lobby"),
         ("bob", "chat_thread", ctid),
         ("bob", "page", pid),
         ("alice", "thread", "lobby"),
+        ("alice", "room", tid.as_str()),
+        ("alice", "room", "no-such-room"),
         ("alice", "space", "s-nope"),
         ("alice", "page", "BAD id"),
     ] {
@@ -295,10 +298,19 @@ async fn archiving_needs_read_access() {
             "{who} {kind} {id}"
         );
     }
+    // Read access is enough: Bob is a member, not the owner.
     assert_eq!(
-        h.archive("alice", "room", "lobby").await,
-        StatusCode::BAD_REQUEST
+        h.archive("bob", "room", "lobby").await,
+        StatusCode::NO_CONTENT
     );
+    let items = h.items("bob").await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["kind"], "room");
+    assert_eq!(items[0]["id"], "lobby");
+    assert_eq!(items[0]["space_id"], sid.as_str());
+    let rooms = format!("/v1/spaces/{sid}/rooms");
+    assert_eq!(h.flag("bob", &rooms, "rooms", "lobby").await, true);
+    assert_eq!(h.flag("alice", &rooms, "rooms", "lobby").await, false);
     // `?space_id=` narrows a thread lookup; a wrong Space is 404.
     let (s, _) = h
         .req(
@@ -321,6 +333,7 @@ async fn archiving_needs_read_access() {
     // Unarchiving rechecks access too: 404 for outsiders and unknown ids.
     for (who, kind, id) in [
         ("carol", "thread", tid.as_str()),
+        ("carol", "room", "lobby"),
         ("carol", "space", sid.as_str()),
         ("bob", "chat_thread", ctid),
         ("alice", "space", "s-nope"),
@@ -335,6 +348,11 @@ async fn archiving_needs_read_access() {
             .await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{who} {kind} {id}");
     }
+    let (s, _) = h
+        .req(Method::DELETE, "bob", "/v1/archive/room/lobby", None)
+        .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(h.flag("bob", &rooms, "rooms", "lobby").await, false);
     let (s, _) = h
         .req(
             Method::DELETE,
