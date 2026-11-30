@@ -22,6 +22,55 @@ test("PageSpec fixture draws native blocks, tables, repeated conditions and deni
   expect(text()).toContain("Preview only");
 });
 
+test("Block pencils and tint appear on hover or Tab, and an edit target keeps its tint", async () => {
+  const app = await open("./test/blockEdit.fixture.tsx", { platform: "linux", reducedMotion: true });
+  const brief = "id:page-edit-block:brief", owners = "id:page-edit-block:owners";
+  const block = "id:page-block:brief";
+  const opacity = (id: string) => app.viewStyle(id)?.effectiveOpacity;
+  const fill = () => app.viewStyle(block)?.backgroundColor;
+  const accent = `${theme.cssVars.dark.accent}ff`;
+  await app.waitFor("text:Release brief");
+  expect(opacity(brief)).toBe(0);
+  expect(opacity(owners)).toBe(0);
+  expect(fill()).not.toBe(accent);
+  await app.hover(block);
+  expect(opacity(brief)).toBe(1);
+  expect(opacity(owners)).toBe(0);
+  expect(fill()).toBe(accent);
+  await app.hover("id:after");
+  expect(opacity(brief)).toBe(0);
+  expect(fill()).not.toBe(accent);
+  await app.keyboard.press("Tab"); // Toggle selection, before the blocks.
+  expect(opacity(brief)).toBe(0);
+  await app.keyboard.press("Tab");
+  expect(opacity(brief)).toBe(1);
+  expect(opacity(owners)).toBe(0);
+  expect(fill()).toBe(accent);
+  await app.keyboard.press("Enter");
+  await app.waitFor("text:brief");
+  await app.keyboard.press("Tab");
+  expect(opacity(brief)).toBe(0);
+  expect(opacity(owners)).toBe(1);
+  expect(fill()).toBe(accent);
+  await app.keyboard.press("Tab");
+  expect(opacity(owners)).toBe(0);
+  await app.keyboard.press("Enter");
+  await app.waitFor("text:continued");
+});
+
+test("Coarse input keeps a tappable pencil; removing edit access removes the controls", async () => {
+  const app = await open("./test/blockEdit.fixture.tsx", { platform: "android" });
+  const brief = "id:page-edit-block:brief", owners = "id:page-edit-block:owners";
+  await app.waitFor("label:Edit block: heading: Release brief");
+  expect(app.viewStyle(brief)?.effectiveOpacity).toBe(1);
+  expect(app.viewStyle(owners)?.effectiveOpacity).toBe(1);
+  await app.press(brief);
+  await app.waitFor("text:brief");
+  await app.press("id:select");
+  expect(app.count(brief)).toBe(0);
+  expect(app.count(owners)).toBe(0);
+});
+
 test("List items render as one divided row per item, keeping each item's blocks together", async () => {
   const spec = { format: 1, data: [{ name: "records" }], blocks: [
     { type: "List", key: "list", props: { items: bind("records"), as: lit("row") }, children: [
