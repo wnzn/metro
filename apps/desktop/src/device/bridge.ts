@@ -199,6 +199,12 @@ export type Bridge = {
   resetWebSearchKeys(): Promise<LocalWebSearch>;
   testWebSearchProvider(id: WebProvider, generation: number): Promise<WebProviderRow>;
   clearWebSearchCooldown(id: WebProvider): Promise<WebProviderRow>;
+  /** Starts recording from this computer's microphone (one at a time); its id. */
+  micStart(): Promise<{ recording: string; maxSeconds: number }>;
+  /** Stops recording `id` and returns it as a 16 kHz mono WAV. */
+  micStop(recording: string): Promise<Uint8Array>;
+  /** Drops recording `id`; nothing is kept. */
+  micCancel(recording: string): Promise<void>;
 };
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -244,6 +250,34 @@ export function createBridge(endpoint: BridgeEndpoint): Bridge {
       throw new BridgeError(code, scrub(message), response.status);
     }
     return data;
+  }
+
+  /** A call whose success answer is bytes (the recording); errors are JSON as usual. */
+  async function bytes(path: string, body: unknown, deadline: number): Promise<Uint8Array> {
+    let response: Response;
+    try {
+      response = await fetch(endpoint.url + path, {
+        method: "POST",
+        headers: { Accept: "audio/wav, application/json", Authorization: endpoint.authorization(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(deadline),
+      });
+    } catch {
+      throw new BridgeError("unreachable", "Metro's device helper on this computer didn't answer.");
+    }
+    if (response.ok) {
+      try {
+        return new Uint8Array(await response.arrayBuffer());
+      } catch {
+        throw new BridgeError("unreachable", "Metro's device helper on this computer stopped answering.");
+      }
+    }
+    let data: unknown = null;
+    try { data = JSON.parse(await response.text()); } catch { /* not JSON */ }
+    const e = isObj(data) && isObj(data.error) ? data.error : null;
+    throw new BridgeError((e && str(e.code)) || "protocol",
+      scrub((e && str(e.message)) || `Metro's device helper refused the request (HTTP ${response.status}).`), response.status);
   }
 
   const seg = (id: string) => `/v1/connections/${encodeURIComponent(id)}`;
@@ -315,5 +349,14 @@ export function createBridge(endpoint: BridgeEndpoint): Bridge {
     resetWebSearchKeys: () => webState(webCall("POST", "/keys/reset", {})),
     testWebSearchProvider: (id, generation) => webProvider(id, "POST", "test", { session_generation: generation }),
     clearWebSearchCooldown: (id) => webProvider(id, "POST", "clear-cooldown", {}),
+    micStart: async () => {
+      const data = await call("POST", "/v1/mic/start", {}, 15_000);
+      if (!isObj(data) || typeof data.recording !== "string" || !data.recording) {
+        throw new BridgeError("protocol", "Metro's device helper didn't start recording.");
+      }
+      return { recording: data.recording, maxSeconds: typeof data.max_seconds === "number" ? data.max_seconds : 600 };
+    },
+    micStop: (recording) => bytes("/v1/mic/stop", { recording }, 30_000),
+    micCancel: async (recording) => { await call("POST", "/v1/mic/cancel", { recording }, 10_000); },
   };
 }

@@ -471,8 +471,14 @@ The rules describe the current source. For the published changes, see
   conversation changes. Agent replies are read automatically only with the
   opt-in, only newer than the conversation's newest event when it loaded,
   only in the conversation on screen, only while `lifecycle()` is active.
-- Recording needs the browser's MediaRecorder (the web app). NSH 0.6.1 has no
-  microphone API, so the desktop app shows no mic and Settings says so.
+- Recording: the web app uses the browser's MediaRecorder; the desktop app
+  asks its launcher (NSH 0.6.1 has no microphone API), which records the
+  default input with cpal through the bridge (`/v1/mic/start|stop|cancel`,
+  same token and origin checks) as a 16 kHz mono WAV, in memory only, at most
+  10 minutes, one at a time. Refused, missing and silent microphones are
+  errors the composer shows, never an empty upload. Building `metro-desktop`
+  on Linux needs `libasound2-dev`; the macOS bundle carries
+  `NSMicrophoneUsageDescription`.
 
 ### System One, search and the library
 

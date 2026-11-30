@@ -52,7 +52,9 @@ connections on your device.
 The mic button sits in the message box of your Chat, Space rooms and direct
 messages.
 
-1. Press the mic. Your browser asks for the microphone the first time.
+1. Press the mic. The first time, your browser (web app) or your system
+   (desktop app; on a Mac, "Metro would like to access the microphone")
+   asks for the microphone.
 2. Speak. The box shows the time; a recording stops by itself after five
    minutes.
 3. Press **Done** (or the mic again). The text goes at the end of your
@@ -62,10 +64,21 @@ messages.
 ends it, and nothing is inserted anywhere. In a Space, a connection shared
 with that Space works for its rooms.
 
-Dictation needs a browser's microphone recording, so it works in the
-[web app](deploy.md). The desktop app can't record yet (NSH, the toolkit it
-is built with, has no microphone API in 0.6.1): it shows no mic button, and
-Settings → Voice → Speech to text says so.
+The [web app](deploy.md) records with your browser. The desktop app records
+with its own helper (the launcher that starts it), on your system's default
+microphone, as 16 kHz mono audio held in memory until you press Done; it
+writes nothing to disk. If the microphone is refused or missing, the message
+box says so:
+
+- **Windows:** Settings → Privacy & security → Microphone, and allow desktop
+  apps to use it.
+- **macOS:** System Settings → Privacy & Security → Microphone, then turn on
+  Metro. A refused Mac app records only silence; Metro tells you instead of
+  sending it.
+- **Linux:** recording goes through ALSA's default device (PipeWire and
+  PulseAudio provide one); choose the input in your sound settings.
+
+A development copy of the app run without its launcher shows no mic button.
 
 ## Read aloud
 
@@ -104,5 +117,13 @@ Without a usable connection both answer `409` with code `voice_not_set_up`.
   draft without sending, Cancel, the not-set-up notice, Read aloud and its
   stop, the opt-in reading only new replies, and Settings
   (`apps/desktop/src/features/voice/Voice.test.tsx`).
-- Not yet verified: recording in a real browser, playback on each desktop
-  platform, and real OpenAI or self-hosted Whisper endpoints.
+- The launcher's recording routes (`/v1/mic/start`, `stop`, `cancel`
+  behind the bridge token, origin and host checks), conversion to 16 kHz
+  mono WAV, the 10-minute cut, and the refused, missing, silent and failed
+  microphone answers, with a stand-in capture
+  (`crates/connector/src/desktop/mic.rs`); the desktop app recording through
+  a fake launcher, and a refused microphone shown in the composer.
+- Not yet verified: recording from a real microphone on Windows, macOS or
+  Linux (the Linux build reported "No microphone was found" on a headless
+  machine, as it should), recording in a real browser, playback on each
+  desktop platform, and real OpenAI or self-hosted Whisper endpoints.

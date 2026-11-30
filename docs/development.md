@@ -16,6 +16,10 @@ Everything below builds from a checkout of
 - [Native Shell](https://nsh.dev) 0.6.x for `apps/desktop` (see
   [the desktop requirements](#requirements)).
 - `python3` and `openssl` for the e2e scripts and the token helpers.
+- On Linux, the ALSA headers (`libasound2-dev` on Debian and Ubuntu,
+  `alsa-lib-devel` on Fedora) to build `metro-desktop`, which records the
+  microphone for dictation through `cpal`. `cargo build --workspace` and
+  `cargo test --workspace` need them; the server, runner and connector don't.
 
 ## Local stack from source
 

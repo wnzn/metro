@@ -116,7 +116,7 @@ export function SpeechToTextSettings() {
           ? "Record a few words and see what comes back. Nothing is sent to a conversation."
           : isWebApp()
             ? "This browser can't record from the microphone."
-            : "This desktop app can't record from the microphone yet. Dictation works in Metro's web app in your browser."} stacked>
+            : "Recording needs the installed Metro app, which records the microphone for this window."} stacked>
           <If when={canRecord()}>
             <Column gap={2}>
               <Row gap={2} align="center" wrap>

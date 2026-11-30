@@ -585,6 +585,9 @@ def stock_renderer(inner_exe, stock, contents, target):
                          f"(package with NSH_RUNTIME set to the pinned runtime): {exc}") from None
 
 
+MICROPHONE_USAGE = "Metro uses the microphone only while you dictate a message."
+
+
 def macos(args, stage):
     """Outer Metro.app (launcher + server) around the stock, signed NSH MetroUI.app."""
     import plistlib
@@ -652,6 +655,8 @@ def macos(args, stage):
         "CFBundleVersion": str(read_json(RENDERER_SOURCE / "nsh.json").get("build", 1)),
         "CFBundleSupportedPlatforms": ["MacOSX"], "LSMinimumSystemVersion": MACOS_MIN,
         "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
+        # The launcher (this bundle's executable) records dictation; macOS asks with this sentence.
+        "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
     }
     icon_helper = runpy.run_path(str(Path(__file__).with_name("macos_icon.py")))
     outer_info["CFBundleIconFile"] = icon_helper["write_outer_icon"](out_contents, app_icon("metro-256.png"))

@@ -26,6 +26,18 @@ VENDORED_LICENSES = {
         "third-party-licenses/sigstore-rust-6ce3f74f93f80cc06538b2d711cdb687c66ba1ae.LICENSE",
         "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     ),
+    # cpal's dependencies (the desktop app's microphone). dasp_sample is MIT
+    # OR Apache-2.0: its MIT text. The objc2 crates (macOS) ship none; the
+    # repository's own LICENSE.md, identical at each packaged commit.
+    ("https://github.com/rustaudio/sample.git", "97c3bb9b2363c0b46ac1633858bf1054fd02a980"): (
+        "third-party-licenses/rustaudio-sample-97c3bb9b2363c0b46ac1633858bf1054fd02a980.LICENSE-MIT",
+        "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0",
+    ),
+    ("https://github.com/madsmtm/objc2", "b4167b582b2f75f9a1be75495c41b765344fd03c"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
+    ("https://github.com/madsmtm/objc2", "8852b424193ca41602281b3d7540d7c8ed51e49a"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
+    ("https://github.com/madsmtm/objc2", "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
+    ("https://github.com/madsmtm/objc2", "8d214f5477365ffcbcbb7de058c86ed9a518efb7"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
+    ("https://github.com/madsmtm/objc2", "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
 }
 
 
