@@ -228,6 +228,7 @@ fn search_guidance_is_one_line_per_offered_search_tool() {
         base: "",
         spaces: true,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         reaction: false,
     });
     chat.finish(false, 0, "abcdefabcdef");
@@ -244,6 +245,7 @@ fn room_with_search(a: &SpaceAgent, search: bool) -> Prompt {
         caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         pages: Vec::new(),
         search,
         reaction: false,
