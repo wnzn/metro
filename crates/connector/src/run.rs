@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::metro::{Claim, ErrorKind, Job, MAX_RESPONSE_BYTES, MetroClient, MetroError};
+use crate::metro::{Claim, ErrorKind, Job, MetroClient, MetroError, max_response_for};
 use crate::policy::{
     Operation, approved_models_named, check_typed, operation_allowed, parse_operation,
     sanitize_complete_for_kind, sanitize_response,
@@ -125,6 +125,8 @@ impl Deadlines {
 pub const DELIVERY_SAFETY_GAP: Duration = Duration::from_secs(5);
 /// One result post never waits longer than this.
 pub const RESULT_POST_TIMEOUT: Duration = Duration::from_secs(20);
+/// A `speech` result carries up to ~10.7 MiB of MP3 as base64: more time.
+pub const SPEECH_RESULT_POST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Receives the device-local diagnostic of each failed ChatGPT catalog or
 /// inference job, once per job, on this device only.
@@ -160,6 +162,9 @@ pub async fn handle_job_observed(
     let allowed = &provider.config.models;
     let work = async {
         match op {
+            // Listing is optional for voice: manual models work without it,
+            // and a failed listing is reported, never replaced by the
+            // approved list (that would hide a wrong base URL).
             Operation::Models => {
                 let available = provider.available_models_named().await?;
                 Ok::<Value, anyhow::Error>(approved_models_named(allowed, &available))
@@ -182,6 +187,14 @@ pub async fn handle_job_observed(
                 let clean = check_typed(&req, allowed)?;
                 provider.media_embed(clean).await
             }
+            Operation::Transcribe(req) => {
+                check_typed(&req, allowed)?;
+                provider.transcribe(req).await
+            }
+            Operation::Speech(req) => {
+                check_typed(&req, allowed)?;
+                provider.speak(req).await
+            }
         }
     };
     let outcome = match tokio::time::timeout_at(deadline.into(), work).await {
@@ -193,7 +206,7 @@ pub async fn handle_job_observed(
             let len = serde_json::to_vec(&response)
                 .map(|b| b.len())
                 .unwrap_or(usize::MAX);
-            if len > MAX_RESPONSE_BYTES {
+            if len > max_response_for(&job.operation) {
                 return json!({"ok": false, "error": "the response is too large to send to Metro"});
             }
             json!({"ok": true, "response": response})
@@ -215,10 +228,16 @@ pub async fn handle_job_observed(
 pub(crate) async fn deliver(
     client: &MetroClient,
     id: &str,
+    operation: &str,
     body: &Value,
     until: Instant,
 ) -> Result<(), Stop> {
     let mut delay = Duration::from_secs(1);
+    let per_post = if operation == "speech" {
+        SPEECH_RESULT_POST_TIMEOUT
+    } else {
+        RESULT_POST_TIMEOUT
+    };
     for attempt in 1..=RESULT_ATTEMPTS {
         let left = until.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(200) {
@@ -228,7 +247,7 @@ pub(crate) async fn deliver(
             return Ok(());
         }
         match client
-            .post_result(id, body, left.min(RESULT_POST_TIMEOUT))
+            .post_result_for(id, operation, body, left.min(per_post))
             .await
         {
             Ok(()) => return Ok(()),
@@ -324,7 +343,7 @@ async fn run_inner(
                 let body = json!({"ok": false, "error": SafeError::new(&reason).as_str()});
                 let until =
                     claim_sent + Duration::from_secs(SERVER_RUN_TIMEOUT_SECS) - DELIVERY_SAFETY_GAP;
-                if let Err(stop) = deliver(client, &id, &body, until).await {
+                if let Err(stop) = deliver(client, &id, "", &body, until).await {
                     return stop;
                 }
                 if opts.once {
@@ -352,7 +371,9 @@ async fn run_inner(
                     if ok { "done" } else { "failed" },
                     started.elapsed().as_secs_f32()
                 ));
-                if let Err(stop) = deliver(client, &job.id, &body, deadlines.deliver).await {
+                if let Err(stop) =
+                    deliver(client, &job.id, &job.operation, &body, deadlines.deliver).await
+                {
                     return stop;
                 }
                 if opts.once {

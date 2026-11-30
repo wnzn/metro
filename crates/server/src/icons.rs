@@ -53,7 +53,7 @@ pub(crate) fn router() -> Router<AppState> {
         "/v1/spaces/{sid}/rooms/{rid}",
         get(get_room)
             .patch(patch_room)
-            .delete(crate::thread_deletion::delete_thread),
+            .delete(crate::thread_deletion::delete_room),
     )
 }
 
@@ -78,6 +78,7 @@ async fn get_room(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Patch {
+    name: Option<String>,
     #[serde(default, deserialize_with = "present_icon")]
     icon: Option<Option<String>>,
 }
@@ -88,6 +89,7 @@ async fn patch_room(
     Path((sid, rid)): Path<(String, String)>,
     body: JsonBody<Patch>,
 ) -> ApiResult<Json<Room>> {
+    let config = state.clone();
     db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -99,18 +101,45 @@ async fn patch_room(
         };
         if space.role != Role::Owner {
             return Ok(Err(ApiError::forbidden(
-                "only the Space owner can set room and thread icons",
+                "only the Space owner can edit rooms and threads",
             )));
         }
         let result = (|| {
             let Json(body) = body?;
             validate(body.icon.as_ref().and_then(|icon| icon.as_deref()))?;
-            Ok(body.icon)
+            let name = body
+                .name
+                .as_deref()
+                .map(|name| crate::api::check_name(&config, name))
+                .transpose()?;
+            if name.as_ref().is_some_and(|name| {
+                name != &room.name && crate::replies::is_reply_thread_name(name)
+            }) {
+                return Err(ApiError::bad_request(
+                    "names like reply-1 are reserved for reply threads",
+                ));
+            }
+            Ok((name, body.icon))
         })();
-        if let Some(icon) = match result {
-            Ok(icon) => icon,
+        let (name, icon) = match result {
+            Ok(patch) => patch,
             Err(err) => return Ok(Err(err)),
-        } {
+        };
+        if let Some(name) = name {
+            match tx.execute(
+                "UPDATE space_rooms SET name = ?3 WHERE space_id = ?1 AND id = ?2",
+                params![sid, rid, name],
+            ) {
+                Ok(_) => room.name = name,
+                Err(e) if crate::db::is_unique_violation(&e) => {
+                    return Ok(Err(ApiError::conflict(
+                        "a room with this name already exists",
+                    )));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if let Some(icon) = icon {
             tx.execute(
                 "UPDATE space_rooms SET icon = ?3 WHERE space_id = ?1 AND id = ?2",
                 params![sid, rid, icon],

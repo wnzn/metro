@@ -180,6 +180,8 @@ fn the_catalog_comes_from_the_compiled_registry() {
         "custom-transcription",
         "openai-speech",
         "custom-speech",
+        "device-transcription",
+        "device-speech",
     ] {
         assert!(unique.contains(want), "{want} missing from {ids:?}");
     }
@@ -248,8 +250,10 @@ fn the_catalog_comes_from_the_compiled_registry() {
             | "device-embeddings"
             | "embeddinggemma-2"
             | "device-embeddinggemma-2" => Capability::Embeddings,
-            "openai-transcription" | "custom-transcription" => Capability::Transcription,
-            "openai-speech" | "custom-speech" => Capability::Speech,
+            "openai-transcription" | "custom-transcription" | "device-transcription" => {
+                Capability::Transcription
+            }
+            "openai-speech" | "custom-speech" | "device-speech" => Capability::Speech,
             _ => Capability::Chat,
         };
         assert_eq!(entry.capability, want, "{}", entry.id);
@@ -285,11 +289,28 @@ fn local_and_custom_endpoints_need_an_operator_allowlist() {
     assert!(none.contains("openai") && none.contains("device-claude-code"));
     for entry in catalog::view(&[]) {
         assert!(!entry.allow_custom_url);
+        // Only the server voice entries are listed without being usable,
+        // so Settings can explain them next to the device ones.
+        assert_eq!(
+            entry.usable,
+            !matches!(entry.id.as_str(), "custom-transcription" | "custom-speech"),
+            "{}",
+            entry.id
+        );
+    }
+    for id in [
+        "custom-transcription",
+        "custom-speech",
+        "device-transcription",
+        "device-speech",
+    ] {
+        assert!(none.contains(id), "{id} hidden without an allowlist");
     }
     let allowed = vec!["http://127.0.0.1:11434/v1".to_owned()];
     let some = shown(&allowed);
     assert!(some.contains("custom") && some.contains("ollama"));
     for entry in catalog::view(&allowed) {
+        assert!(entry.usable, "{}", entry.id);
         assert_eq!(
             entry.allow_custom_url,
             entry.execution == Execution::Server,

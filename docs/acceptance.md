@@ -3,6 +3,105 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Local Metro 0.7.2 integrated gate (2026-12-01)
+
+The clean `5e4e26c` candidate was **blocked locally**, not released. Rust
+formatting, strict workspace Clippy and the five-binary build passed.
+The locked Rust workspace suite finished with 1,550 passed, 4 ignored
+and one failure: `archiving_needs_read_access` expected 400 when a
+readable top-level room was archived, but the server returned 204.
+The isolated rerun reproduced it. The separate Docker runner suite
+passed all 7 tests.
+
+NSH 0.6.1 type checking and the headless suite passed (93 test files,
+1,215 tests). The Windows GNU cross-check passed; it did not run Windows
+natively. Python E2E suites used frozen debug binaries and local
+fixtures. The Meta Agent suite failed its first attempt and passed
+with the same binaries on rerun; the cause wasn't established. The
+library reference suite couldn't start the host-built server in its
+container (`GLIBC_2.38` missing), then passed with a separate Bookworm
+release build and synthetic text and PNG fixtures, without pretrained
+weights. The update suite passed using a separate fixture-enabled build.
+
+Packaging tests reported 297 passed and 8 skipped, release policy 27
+passed, local signature fixtures 18 passed, Windows signing fixtures
+41 passed, and ops fixtures 34 passed. The policy and a compiled
+release-mode server still reported **0.7.1**, even though the Linux
+UI package was explicitly built as 0.7.2. Both the server image's
+`web-notices` stage and Linux desktop archive assembly rejected the
+missing Lucide attributions for `inspector/expand.svg` and
+`inspector/restore.svg`. Neither final artifact was produced. The
+fallback NSH web bundle, without staged notices, passed 9 of 10 browser
+tests; `/licenses/NOTICES.txt` returned 404. Admin browser mocks passed
+all 31 tests, and the fallback real-server admin smoke passed all 4.
+
+The merged native Linux GTK/WebKitGTK app **did drive a real page** in
+a container under Xvfb, using a local controlled site added in Settings,
+an explicit **Allow for this run** approval, and a scripted model. The
+model received results for open, snapshot, type, click, snapshot and
+console. Independent site requests confirmed both input and click;
+the canary didn't appear in room events. Expand and Restore preserved
+the applied state. This used a test-only assembly, not the failed
+release package. Fallback startup and shutdown also passed under Xvfb
+with the browser harness's WebKit container setting; that does not
+verify physical audio or other native platforms.
+
+### Targeted rerun on the release fixes (`740e28a`)
+
+- `cargo test --locked --offline -p metro-server --test archive --test
+  thread_deletion` passed 3 archive and 6 room/thread tests. The corrected
+  fixture confirms a non-owner member can archive and unarchive a readable
+  room privately, while an outsider (even an org admin) gets 404. The
+  filtered `cargo test --locked --offline -p metro-server --lib archive`
+  passed 5 tests, including the archive migrations. The full workspace
+  suite was not rerun.
+- `cargo fmt --all --check` and `git diff --check` passed.
+  `python3 -I packaging/release_policy.py version` returned
+  `version=0.7.2`, `prerelease=false`. After the version bump was committed,
+  all 27 release-policy tests passed and packaging discovery reported
+  297 passed, 8 skipped (MSI tooling and real macOS runtime). An earlier
+  run against the uncommitted bump failed the same-version policy fixture:
+  it compares the working version against `HEAD`.
+- The production Dockerfile's `web-notices` target built with the pinned
+  NSH toolchain. The combined notice included the two verified
+  `lucide-static` 1.84.0 entries. The web browser suite passed all 10
+  checks, including `/licenses/NOTICES.txt`, using the extracted web
+  stage and the freshly built Bookworm 0.7.2 server. The final server
+  image was not rebuilt.
+- Fresh Bookworm release binaries and a fresh NSH 0.6.1 Linux UI build
+  produced `Metro-0.7.2-linux-x64.tar.gz` with the normal desktop
+  packager. The checksum and all 119 `RELEASE.json` file hashes matched;
+  the packaged Lucide notice included both SVGs. The packaged NSH
+  manifest and TUI reported 0.7.2. The packaged server answered
+  `/healthz` and advertised `current=0.7.2`, `channel=release` at
+  `/v1/server/update` with update checks disabled. This was local artifact
+  verification, not a packaged GUI run or publication.
+- The NSH 0.6.1 `PageRenderer.test.tsx` and `Pages.test.tsx` suites
+  passed 13 and 53 tests respectively, including block edit hover,
+  keyboard focus and touch, and responsive gutters.
+
+Raw gate logs are in `~/.cache/metro-071/scratch/gate-072` and the
+targeted rerun logs and artifacts in `~/.cache/metro-071/scratch/fixes-072`.
+
+## Source verification: sidebar menus and room lifecycle (2026-11-30)
+
+Local verification for the 0.7.2 source, not a release result.
+`cargo test -p metro-server --lib --test thread_deletion` passed:
+512 library tests (one benchmark ignored) and six integration tests,
+including the 0.7.1 Archive migration, room archive per member,
+unarchiving on a new message, room and thread cleanup, run cancellation,
+and a deleted room's schedule pausing and notifying its owner.
+`cargo fmt --all -- --check` and
+`cargo clippy -p metro-server --all-targets -- -D warnings` passed.
+
+With NSH 0.6.1, `nsh check` and the targeted headless desktop tests covered
+menu roles and order, keyboard and touch thread actions, archiving and
+opening a room, room rename and cascade confirmation, and Page list and
+sidebar actions. Two native Linux GTK/Xvfb visual checks inspected the
+owner and member room menus, the Pages list menu and the Chat thread
+menu in light and dark, using the local visual-fixes harness and a fake
+server. Native macOS and Windows were not exercised.
+
 ## Published: Metro 0.7.1 (2026-11-30, GitHub release v0.7.1)
 
 The stable [Metro 0.7.1 release](https://github.com/wnzn/metro/releases/tag/v0.7.1)
@@ -143,6 +242,181 @@ packaging/release-signatures` ran 18 (none skipped). Both passed.
 `git diff --check` and the new local link and heading-anchor checks passed.
 GitHub API lookups and the asset download confirmed the new external
 release, `IMAGES.txt`, PR and Actions links.
+
+## Source only: voice on this computer (2026-11-30, local-voice lane, local)
+
+In the source, not released (planned for 0.7.2). Branch `feat/local-voice`
+from `5dcb324` (Metro 0.7.1), on Linux x64, with NSH 0.6.1:
+
+- `cargo fmt --all -- --check` and `cargo clippy --locked -p
+  metro-model-protocol -p metro-server -p metro-connector -p metro-desktop
+  --all-targets -- -D warnings`: clean.
+- `cargo test --locked -p metro-server --no-fail-fast`: every test binary
+  passed (the library 516, 1 ignored). This includes the catalog
+  (`device-transcription`, `device-speech`, and both server custom voice
+  entries listed with `usable: false` when no URL is approved), the relay's
+  voice tests (each kind runs only its own operation, round trips, an
+  offline device failing at once without fallback, the voice bounds not
+  raising any other operation's, the pending-audio budget, and a borrowed
+  connection rechecked when the device claims the job and again when it
+  answers) and `tests/body_limits.rs` (a 3 MiB `complete` result is still
+  refused).
+- `cargo test --locked -p metro-connector -p metro-model-protocol`: all
+  passed (`tests/desktop_local.rs` with `METRO_SERVER_BIN` set to the built
+  server).
+- `python3 -B tests/e2e/local_voice.py`: a real `metro-server` and two real
+  `metro-connector` workers (one per kind) against a loopback stand-in of an
+  OpenAI-compatible audio server: transcription with a key kept on the
+  device and a WAV over 4 MiB; speech with no key and an MP3 over 2 MiB as
+  base64; `/models` listed for one and reported as failed (not replaced)
+  for the other; both answering `503` while the device was offline; Space
+  sharing, refusal outside the Space and after leaving it; no key, URL,
+  token or voice payload in the database or API answers. Passed.
+- `nsh check`: clean. `nsh test` on
+  `src/features/voice/VoiceConnections.test.tsx` (5, new),
+  `src/features/voice/Voice.test.tsx` (21), `providerGroups.test.ts` (14),
+  `ModelConnections.test.tsx` (18), `device/Device.test.tsx` (9),
+  `WebAppCopy.test.tsx` (3) and `RoutingSettings.test.tsx` (13): all
+  passed. The desktop tests use a fake launcher bridge and server.
+- No schema change, so no database upgrade test was needed.
+
+**Not demonstrated:** a real Whisper or text-to-speech server, the desktop
+launcher (rather than the `metro-connector` CLI) serving a voice job end to
+end, pairing in a packaged desktop app, real recording or playback, and any
+platform other than Linux.
+
+## Source only: Agent browser on Linux GTK (2026-11-30, local)
+
+**Result: the agent browser doesn't work on the stock NSH 0.6.1 Linux
+GTK/WebKitGTK runtime.** It stops at browser host registration, before
+`browser_open` or any origin approval.
+
+- **What ran.** A clean detached checkout at `5dcb324` (the 0.7.1
+  release's commit plus docs only), with `metro-server` and
+  `metro-desktop` built locally (`cargo build --locked`). The untouched
+  `apps/desktop` tree was packaged with `nsh 0.6.1 (2f51d86)` and the
+  stock native `ui/Metro` renderer. This is a local build of the released
+  source, not the GitHub archive.
+- **Real and fixture parts.** Real: Metro's server and launcher, the
+  stock native renderer, GTK `4.18.6+ds-2` and WebKitGTK
+  `2.54.0-1~deb13u3`, and X11 mouse and keyboard input through the actual
+  UI (sign-in, open the room, open the Web tab). Fixture: a Debian
+  container with Xvfb and Openbox (not a physical Linux session), a fresh
+  loopback server and account per case, a loopback test site, and a
+  scripted loopback OpenAI Chat Completions model. No fake WebView, fake
+  claim client or capability override.
+- **Agent runs.** The Space agent's allowlist was `["browser"]`. Two
+  cases: `METRO_BROWSER_DEV_ORIGINS` set to the site's exact origin, and
+  unset. In both, `GET /v1/browser/prefs` said `online: false`, the model
+  was offered only `react_to_message` (no `browser_*` tool), there was no
+  approval and no browser activity, and the site got no request. The
+  model's prompt said: "Development browser testing needs the
+  requester's configured Metro desktop app online. No such app is
+  available for this run."
+- **Cause.** A minimal NSH app with the identical renderer (SHA-256
+  `0a382b9e76ae45b5a28afc7d9ba0ea169e8390c8a21b94e74874907907d6d517`)
+  reported `{"available":true,"evaluateAvailable":false}` in the same
+  runtime. 0.7.1's desktop requires both before claiming, so it never
+  claimed. Not a failed approval, navigation error or the stale-frame
+  problem above.
+- **Manual control.** Afterwards, typing the URL in the real Web tab
+  loaded the site in WebKitGTK; typing text and clicking its button
+  changed the page, and the site recorded the request. These were human
+  X11 actions, not browser tools.
+- **Not covered.** macOS, Windows, other NSH runtimes, a physical Linux
+  session, and the published archives.
+
+### NSH message-bridge probe (local, no Metro code)
+
+A standalone NSH probe app, not Metro, in the same container setup
+(GTK 4.18.6, WebKitGTK 2.54, Xvfb and Openbox, a loopback test site).
+It ran the stock NSH 0.6.1 renderer (same SHA-256 as above) and the
+official NSH 0.7.2 archive (`0c29b5e`, checked against its release
+digest).
+
+- On both, `WebView.available()` was true, `evaluateAvailable()` and
+  `inputAvailable()` false, and `evaluate` rejected with
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+- Scripts injected with `ref.injectJavaScript` read the title, changed
+  an input, fired a synthetic input event (the page saw
+  `isTrusted=false`), clicked a button and read console output from a
+  document-start hook. Answers came back through
+  `window.nsh.postMessage` → `onMessage` intact up to 2 MiB in single
+  samples; no maximum was established.
+- It worked with the view visible, hidden under `display:none` and shown
+  again, and after loading another page and going Back. An old
+  document's timer fired after Back (back/forward cache), so a reply
+  can't be matched by URL alone. Unmount and app suspension weren't
+  covered; nor were macOS, Windows or a physical Linux session.
+
+### Agent browser in the source (0.7.2): live native gate on Linux GTK (2026-11-30/12-01, local)
+
+In the source, not released. The desktop reports `supported` on each
+claim, independently of `configured`: the web view shows pages and a
+real off-screen `about:blank` view answered the message-bridge
+handshake. The bridge is the only transport and never uses `evaluate`.
+
+**Result: on stock NSH 0.6.1 Linux GTK/WebKitGTK the agent drives a real
+page.** Final run on `ef6bdc2` (local build of the source; container
+`metro-archive-x11wm:local`, GTK `4.18.6+ds-2`, WebKitGTK
+`2.54.0-1~deb13u3`, Openbox `3.6.1-12+b2`, Xvfb 1440×920; packaged with
+NSH 0.6.1 `2f51d86`, stock renderer SHA-256 `0a382b9e…d907d6d517`; a
+real `metro-server`, a loopback site and a loopback scripted OpenAI
+Chat Completions model; `METRO_BROWSER_DEV_ORIGINS` unset and checked
+absent; X11 input only; the bearer token in no log or evidence file):
+
+- Signed in, the server reported `status: no_sites` (so the app's
+  device check passed, not `unsupported`). Adding the site in
+  **Settings → Web search → Agent browser** turned it **Ready** there and
+  `ready` on the server.
+- A room message to the Space agent (allowlist `["browser"]`) was
+  offered all seven `browser_*` tools. The real relayed approval showed
+  the full origin with **Allow for this run** and **Don't allow** (no
+  Always: the site was listed); it was clicked. The new agent tab
+  mounted and loaded only then.
+- The model received six tool results in order: `browser_open` (page and
+  title), `browser_snapshot` (refs for the field and button, `INITIAL: not
+  clicked`), `browser_type` and `browser_click` ("Action completed."),
+  `browser_snapshot` (the typed value and `APPLIED: …`) and
+  `browser_console` (`fixture-page-loaded`,
+  `fixture-button-clicked: …`), each in a `web-data` block. The site
+  independently logged one WebKit page load, the input event and the
+  click. `verify.py` passed on that agent sequence; the typed canary
+  isn't in the transcript.
+- Manual X11 checks after it, not part of `verify.py`: with three tabs,
+  typing and clicking in the shown tab reached only it (the site logged
+  it; the later-mounted hidden tab stayed `INITIAL`). After resizing the
+  window from 1440 to 860 while the browser was hidden, the shown and a
+  hidden tab both reflowed to the sheet's width. Expand filled the
+  conversation area and Restore returned it; no page reloaded (one load
+  per tab). With the site removed (another listed), a second request
+  showed **Always allow this site**; it approved and that run drove the
+  page the same way.
+
+Earlier runs on this branch (same setup) found and checked fixes:
+`914ce7a`: approved, but `browser_open` loaded nothing (a `load()` on a
+just-attached view never reached the site); new agent tabs now start at
+the URL. `aec6ab9`: the six-step gate passed; **Always allow this site**
+added the origin to the list, approved, and a second run drove the page;
+**Don't allow** gave `deny`, no request, and the model was told to open
+an approved page; the keyboard resize handle took the inspector past
+600 points to the window's limit with the page reflowing (an `xdotool`
+pointer drag of the handle didn't register). `1676eb2` and `c3d77a5`:
+a page resized while `display:none` kept its old viewport; hidden tabs
+and the hidden layer now stay laid out at size. `fefb553`: the gate and
+the three-tab and resize checks passed before the last review fixes.
+
+**Checks on the final tree** (`ef6bdc2`; the server is unchanged since
+`3e22462`): `nsh check`; the full desktop suite (`nsh test`, 1197 passed);
+`cargo fmt --check`, strict `clippy -p metro-server --all-targets` and
+the full `cargo test --locked -p metro-server` (930 passed) on
+`3e22462`.
+
+Reviews: Opus 5.5, then Astra 6.2 (OpenChamber subagents), each
+repeated until both passed.
+
+Not verified: macOS, Windows, a physical Linux session, a pointer drag
+of the resize handle, and screen-reader behaviour of the hidden tabs.
 
 ## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
 

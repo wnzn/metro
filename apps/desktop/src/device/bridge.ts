@@ -21,11 +21,20 @@ export type DeviceKind =
   | "device-openai-compatible"
   | "device-systemone"
   | "device-embeddings"
-  | "device-embeddinggemma-2";
+  | "device-embeddinggemma-2"
+  | "device-transcription"
+  | "device-speech";
 
 /** Endpoint kinds take a base URL and an optional key; the others a sign-in or a key. */
-export const ENDPOINT_KINDS: readonly string[] = ["device-openai-compatible", "device-systemone", "device-embeddings", "device-embeddinggemma-2"];
+export const ENDPOINT_KINDS: readonly string[] = [
+  "device-openai-compatible", "device-systemone", "device-embeddings", "device-embeddinggemma-2", "device-transcription", "device-speech",
+];
 export const isEndpointKind = (kind: string) => ENDPOINT_KINDS.includes(kind);
+/** Voice kinds: an OpenAI-compatible `/audio/transcriptions` or `/audio/speech` server this computer reaches. */
+export const VOICE_KINDS: readonly string[] = ["device-transcription", "device-speech"];
+export const isVoiceKind = (kind: string) => VOICE_KINDS.includes(kind);
+/** The short example URL shown for a voice server on this computer. */
+export const VOICE_EXAMPLE_URL = "http://localhost:8000/v1";
 
 export type Credential = "signed_in" | "signed_out" | "key_saved" | "no_key" | "missing";
 export type Worker = "stopped" | "needs_setup" | "starting" | "online" | "offline" | "unauthorized" | "error";

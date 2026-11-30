@@ -23,7 +23,6 @@ import {
   ActionsMenu,
   Badge,
   Banner,
-  compactWidth,
   Chip,
   Column,
   Disclosure,
@@ -168,7 +167,7 @@ export function LibraryHome() {
   return (
     <Surface variant="panel" grow testID="library-home">
       <ConnectionBanner />
-      <PageLayout width="list" inset={compactWidth() ? 4 : 6} gap={6} testID="library-page">
+      <PageLayout width="list" gap={6} testID="library-page">
         <If when={open()} else={<LibraryFiles />}>
           {(target) => <Viewer target={target()} backLabel="‹ Back to files" />}
         </If>

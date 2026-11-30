@@ -525,13 +525,12 @@ pub async fn list_rooms(
     let space = member_of(&state, &sid, &who).await?;
     let rooms = db(&state, move |db| {
         let rooms = db.list_rooms_filtered(&space.id, query.top_level_only)?;
-        // Only threads can be archived (by this caller); rooms say false.
-        let archived = crate::archive::ids_in(
-            &db.lock(),
-            &who.id,
-            crate::archive::Kind::Thread,
-            Some(&space.id),
-        )?;
+        let conn = db.lock();
+        use crate::archive::{Kind, ids_in};
+        let mut archived = ids_in(&conn, &who.id, Kind::Room, Some(&space.id))?;
+        if !query.top_level_only {
+            archived.extend(ids_in(&conn, &who.id, Kind::Thread, Some(&space.id))?);
+        }
         let mut rooms: Vec<serde_json::Value> = rooms
             .into_iter()
             .map(serde_json::to_value)

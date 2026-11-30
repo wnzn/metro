@@ -20,7 +20,10 @@
 //! `device-embeddinggemma-2`) use the shared
 //! clients of `metro-model-protocol` on the profile's own base URL and key:
 //! `decide` and `embed` validate the request before anything is sent and
-//! rebuild the response from its documented fields.
+//! rebuild the response from its documented fields. The voice kinds
+//! (`device-transcription`, `device-speech`) call `POST {base}/audio/
+//! transcriptions` (multipart) or `POST {base}/audio/speech` the same way;
+//! the recording, text and audio stay in memory and are never logged.
 
 use std::time::Duration;
 
@@ -37,6 +40,11 @@ fn typed_error(e: anyhow::Error) -> anyhow::Error {
         Some(c) => SafeError::new(c.as_str()).into(),
         None => SafeError::new("the model request failed").into(),
     }
+}
+
+/// [`typed_error`] for the shared client's own error type.
+fn typed_error_of(e: metro_model_protocol::ClientError) -> anyhow::Error {
+    SafeError::new(e.as_str()).into()
 }
 
 fn not_for_kind(what: &str) -> anyhow::Error {
@@ -73,9 +81,12 @@ impl Provider<'_> {
         match self.config.kind {
             Kind::OpenAiOAuth => openai_oauth::login(&dir).await,
             Kind::ClaudeCode => claude_code::login(&dir).await,
-            Kind::OpenAiCompatible | Kind::SystemOne | Kind::Embeddings | Kind::MediaEmbeddings => {
-                Ok(())
-            }
+            Kind::OpenAiCompatible
+            | Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => Ok(()),
         }
     }
 
@@ -84,9 +95,12 @@ impl Provider<'_> {
         match self.config.kind {
             Kind::OpenAiOAuth => openai_oauth::logout(&dir).await,
             Kind::ClaudeCode => claude_code::logout(&dir).await,
-            Kind::OpenAiCompatible | Kind::SystemOne | Kind::Embeddings | Kind::MediaEmbeddings => {
-                self.profile.forget_provider_key().map(|_| ())
-            }
+            Kind::OpenAiCompatible
+            | Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => self.profile.forget_provider_key().map(|_| ()),
         }
     }
 
@@ -99,6 +113,8 @@ impl Provider<'_> {
             Kind::OpenAiCompatible => openai_compat::models(&self.endpoint()?).await,
             Kind::SystemOne => self.typed_models("system_one").await,
             Kind::Embeddings | Kind::MediaEmbeddings => self.typed_models("embeddings").await,
+            Kind::Transcription => self.typed_models("transcription").await,
+            Kind::Speech => self.typed_models("speech").await,
         }
     }
 
@@ -173,6 +189,41 @@ impl Provider<'_> {
             .map_err(typed_error)
     }
 
+    /// One recording to text (`transcribe`), only on the speech to text
+    /// kind. `request` must already name an approved model; it is checked
+    /// in full (bounded canonical base64, a supported audio type) before
+    /// anything is sent, and the answer is rebuilt as `{"text"}`.
+    pub async fn transcribe(&self, request: Value) -> Result<Value> {
+        if self.config.kind != Kind::Transcription {
+            return Err(not_for_kind("speech to text"));
+        }
+        let req =
+            metro_model_protocol::parse_device_transcribe(&request).map_err(typed_error_of)?;
+        drop(request);
+        let ep = self.endpoint()?;
+        let key = ep.key.as_ref().map(|k| k.expose());
+        let text = metro_model_protocol::transcribe(&ep.base_url, key, req)
+            .await
+            .map_err(typed_error_of)?;
+        Ok(metro_model_protocol::device_transcription_response(&text))
+    }
+
+    /// One text to MP3 (`speech`), only on the text to speech kind, checked
+    /// like [`Provider::transcribe`]; the answer is the MP3 as base64, at
+    /// most `metro_model_protocol::DEVICE_SPEECH_MAX_AUDIO_BYTES`.
+    pub async fn speak(&self, request: Value) -> Result<Value> {
+        if self.config.kind != Kind::Speech {
+            return Err(not_for_kind("text to speech"));
+        }
+        let req = metro_model_protocol::parse_device_speech(&request).map_err(typed_error_of)?;
+        let ep = self.endpoint()?;
+        let key = ep.key.as_ref().map(|k| k.expose());
+        let audio = metro_model_protocol::speak(&ep.base_url, key, req)
+            .await
+            .map_err(typed_error_of)?;
+        metro_model_protocol::device_speech_response(&audio).map_err(typed_error_of)
+    }
+
     /// Run a sanitized request. Callers must sanitize first (see `run.rs`).
     pub async fn complete(&self, sanitized: Value) -> Result<Value> {
         let dir = self.profile.vendor_dir();
@@ -180,9 +231,11 @@ impl Provider<'_> {
             Kind::OpenAiOAuth => openai_oauth::complete(&dir, sanitized).await,
             Kind::ClaudeCode => claude_code::complete(&dir, sanitized).await,
             Kind::OpenAiCompatible => openai_compat::complete(&self.endpoint()?, sanitized).await,
-            Kind::SystemOne | Kind::Embeddings | Kind::MediaEmbeddings => {
-                Err(not_for_kind("chat completions"))
-            }
+            Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => Err(not_for_kind("chat completions")),
         }
     }
 

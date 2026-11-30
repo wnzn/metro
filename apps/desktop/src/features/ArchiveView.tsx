@@ -3,20 +3,21 @@ import type { ArchiveKind, ArchivedItem } from "../api/archive";
 import { archiveKey } from "../api/archive";
 import { goPages, spaceGrants } from "../pagesState";
 import { apiClient, mainPlace, openExactChatThread, openExactRoom, openVerifiedSpace, readHostedAccess, sessionGuard, spaces, startupReadGuard } from "../store";
-import { Action, Banner, compactWidth, Label, PageHeader, PageLayout, Row, SettingsGroup, SettingsItemRow, Surface } from "../ui";
+import { Action, Banner, Label, PageHeader, PageLayout, Row, SettingsGroup, SettingsItemRow, Surface } from "../ui";
 import { archiveBusy, archiveProblem, changeArchive } from "./archiveState";
 import { ConnectionBanner } from "./Conversation";
 import { visiblePolling } from "./pages/refresh";
 
 const groups: { title: string; kinds: readonly ArchiveKind[] }[] = [
   { title: "Threads", kinds: ["thread", "chat_thread"] },
+  { title: "Rooms", kinds: ["room"] },
   { title: "Spaces", kinds: ["space"] },
   { title: "Pages", kinds: ["page"] },
 ];
 const scope = (item: ArchivedItem) => item.kind === "space" ? item.id : item.spaceId;
 const description = (item: ArchivedItem) => item.kind === "thread"
   ? [item.spaceName, item.parentRoomName ? `# ${item.parentRoomName}` : undefined].filter(Boolean).join(" · ")
-  : item.kind === "chat_thread" ? "Personal Chat" : item.kind === "page" ? item.spaceName ?? "Personal" : undefined;
+  : item.kind === "room" ? item.spaceName : item.kind === "chat_thread" ? "Personal Chat" : item.kind === "page" ? item.spaceName ?? "Personal" : undefined;
 
 export function ArchiveView() {
   const entries = signal<{ item: ArchivedItem; granted: () => boolean }[]>([]);
@@ -76,7 +77,7 @@ export function ArchiveView() {
     try {
       const opened = await readHostedAccess(client, async () => {
         if (item.kind === "space") return openVerifiedSpace(item.id, stillHere);
-        if (item.kind === "thread" && item.spaceId) return openExactRoom(item.spaceId, item.id, stillHere);
+        if ((item.kind === "thread" || item.kind === "room") && item.spaceId) return openExactRoom(item.spaceId, item.id, stillHere);
         if (item.kind === "chat_thread") return openExactChatThread(item.id, stillHere);
         if (item.kind === "page" && stillHere()) {
           // The Page view reads and verifies this exact ID before showing it.
@@ -108,8 +109,8 @@ export function ArchiveView() {
 
   return <Surface variant="panel" grow testID="archive-view">
     <ConnectionBanner />
-    <PageLayout width="list" inset={compactWidth() ? 4 : 6} gap={6} testID="archive-page">
-      <PageHeader title="Archive" subtitle="Items hidden from your lists. New messages bring archived threads back." />
+    <PageLayout width="list" gap={6} testID="archive-page">
+      <PageHeader title="Archive" subtitle="Items hidden from your lists. New messages bring archived rooms and threads back." />
       <If when={listError()}>{message => <Banner tone="danger" variant="inline" message={message()}
         action={<Action compact label="Retry" onPress={() => void refresh(true)} />} />}</If>
       <If when={actionError()}>{message => <Banner tone="danger" variant="inline" message={message()} />}</If>
@@ -120,7 +121,7 @@ export function ArchiveView() {
         return <If when={rows().length}>
           <SettingsGroup flat title={group().title}>
             <Each of={rows()} key={archiveKey}>{item => <SettingsItemRow
-              icon={item().kind === "space" ? "archive" : item().kind === "page" ? "file" : "thread"}
+              icon={item().kind === "space" ? "archive" : item().kind === "page" ? "file" : item().kind === "room" ? "hash" : "thread"}
               mark={item().icon} label={item().name} description={description(item())}>
               <Row gap={1} wrap justify="end">
                 <Action compact label="Open" accessibilityLabel={`Open ${item().name}`} testID={`archive-open:${archiveKey(item())}`}

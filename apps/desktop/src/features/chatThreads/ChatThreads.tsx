@@ -20,6 +20,7 @@ import type { ActionsMenuItem } from "../../ui";
 import type { NavQuickAction } from "../../ui/primitives";
 import { archiveAction } from "../archiveState";
 import { chatThreadUnread, muteItem } from "../../notifications";
+import { sidebarMenu } from "../sidebarMenu";
 
 /** The longest thread title the server takes. */
 export const MAX_THREAD_TITLE = 80;
@@ -37,17 +38,18 @@ export const openDeleteThread = (thread: ChatThread) => deleting.set(thread);
 
 /** A thread's own actions, for its row and the Chat's header. */
 export function threadMenuItems(thread: ChatThread, prefix: string): ActionsMenuItem[] {
-  return [
-    { id: `${prefix}-rename:${thread.id}`, label: "Rename", onPress: () => openRenameThread(thread) },
-    muteItem(`${prefix}-mute:${thread.id}`, { kind: "chat", thread_id: thread.id }, chatThreadUnread(thread.id).muted, "thread"),
-    ...quickActions(thread, prefix),
-  ];
+  const [archive, remove] = quickActions(thread, prefix);
+  return sidebarMenu({ kind: "chat_thread" }, {
+    rename: { id: `${prefix}-rename:${thread.id}`, onPress: () => openRenameThread(thread) },
+    mute: muteItem(`${prefix}-mute:${thread.id}`, { kind: "chat", thread_id: thread.id }, chatThreadUnread(thread.id).muted),
+    archive, delete: remove,
+  });
 }
 
-function quickActions(thread: ChatThread, prefix: string): NavQuickAction[] {
+function quickActions(thread: ChatThread, prefix: string): [ReturnType<typeof archiveAction>, NavQuickAction] {
   return [
     archiveAction({ kind: "chat_thread", id: thread.id }, `${prefix}-archive:${thread.id}`, thread.archived),
-    { id: `${prefix}-delete:${thread.id}`, label: "Delete", icon: "trash", destructive: true, onPress: () => openDeleteThread(thread) },
+    { id: `${prefix}-delete:${thread.id}`, label: "Delete…", icon: "trash", destructive: true, onPress: () => openDeleteThread(thread) },
   ];
 }
 
@@ -76,10 +78,7 @@ export function ChatThreadsNav() {
               selected={activeChatThreadId() === t().id}
               onPress={() => openChatThread(t().id)}
               menu={{ testID: `chat-thread-menu:${t().id}`, accessibilityLabel: `More for ${t().title}`,
-                items: [
-                  { id: `chat-thread-rename:${t().id}`, label: "Rename", onPress: () => openRenameThread(t()) },
-                  muteItem(`chat-thread-mute:${t().id}`, { kind: "chat", thread_id: t().id }, chatThreadUnread(t().id).muted, "thread"),
-                ] }}
+                items: threadMenuItems(t(), "chat-thread") }}
               quickActions={quickActions(t(), "chat-thread")}
             />
           )}

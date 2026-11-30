@@ -163,15 +163,15 @@ pub fn space_deleted(conn: &Connection, space_id: &str) -> rusqlite::Result<()> 
     Ok(())
 }
 
-/// Everyone's read position and mute of thread `thread` of `space_id`.
-pub fn space_thread_deleted(
+/// Everyone's read position and mute of a room or thread.
+pub fn space_room_deleted(
     conn: &Connection,
     space_id: &str,
-    thread: &str,
+    room_id: &str,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM notify_state WHERE scope = ?1 AND conv = ?2",
-        params![space_id, thread],
+        params![space_id, room_id],
     )?;
     Ok(())
 }

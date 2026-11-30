@@ -109,7 +109,7 @@ pub(crate) async fn run_guarded(
                 log(format!("web job {id}: refused ({reason})"));
                 let body = json!({"ok": false, "error": crate::SafeError::new(&reason).as_str()});
                 let (_, until) = deadlines("web_search", claim_sent);
-                if let Err(stop) = deliver(client, &id, &body, until).await {
+                if let Err(stop) = deliver(client, &id, "web_search", &body, until).await {
                     return stop;
                 }
             }
@@ -129,7 +129,7 @@ pub(crate) async fn run_guarded(
                     if ok { "done" } else { "refused" },
                     started.elapsed().as_secs_f32()
                 ));
-                if let Err(stop) = deliver(client, &job.id, &body, until).await {
+                if let Err(stop) = deliver(client, &job.id, &job.operation, &body, until).await {
                     return stop;
                 }
                 if opts.once {

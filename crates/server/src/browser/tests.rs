@@ -274,11 +274,28 @@ fn answers_are_bounded_and_summaries_carry_no_page_text() {
     assert!(!model_output(CLICK, &changed, "Alice", 1000).contains("Destination"));
     assert!(normalize("type", &nav).unwrap().blocked.is_none());
     assert_eq!(error_code("rm -rf"), "failed");
+    // An unconfirmed action is its own code, apart from a plain timeout.
+    assert_eq!(error_code("action_uncertain"), "action_uncertain");
+    let uncertain = HostError::App("action_uncertain".into());
+    let (text, code) = host_error_text(&uncertain, "your");
+    assert_eq!(code, "action_uncertain");
+    assert!(
+        text.contains("didn't confirm whether the action happened")
+            && text.contains("call browser_snapshot to see the page before trying again"),
+        "{text}"
+    );
+    let (text, code) = host_error_text(&HostError::App("timeout".into()), "your");
+    assert_eq!(
+        (text.as_str(), code),
+        ("The page didn't finish in time.", "timeout")
+    );
 }
 
 /// Poll once so `host` counts as online.
 async fn poll(hosts: &Hosts, db: &Db, user: &str, host: &str) -> Option<Claimed> {
-    hosts.claim(db, user, host, Duration::from_millis(1)).await
+    hosts
+        .claim(db, user, host, HostSetup::READY, Duration::from_millis(1))
+        .await
 }
 
 #[tokio::test]
@@ -452,7 +469,13 @@ fn fake_app(
         loop {
             let Some(job) = state
                 .browser
-                .claim(&state.db, user, HOST, Duration::from_millis(200))
+                .claim(
+                    &state.db,
+                    user,
+                    HOST,
+                    HostSetup::READY,
+                    Duration::from_millis(200),
+                )
                 .await
             else {
                 continue;
@@ -604,7 +627,7 @@ async fn legacy_allow_still_asks_and_off_or_no_app_offers_nothing() {
         .call(OPEN, json!({"url": "https://example.com/"}))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("desktop app isn't open"), "{err}");
+    assert!(err.to_string().contains("desktop app is offline"), "{err}");
     let (app, seen) = fake_app(&state, "alice", |_| "deny");
     tokio::time::sleep(Duration::from_millis(50)).await;
     ctx.call(OPEN, json!({"url": "http://192.168.1.1/"}))
@@ -625,6 +648,304 @@ async fn legacy_allow_still_asks_and_off_or_no_app_offers_nothing() {
         err.to_string().contains("turned their agent browser off"),
         "{err}"
     );
+}
+
+/// One claim of `host` with `configured` that waits up to `wait`.
+fn long_poll(
+    hosts: &Hosts,
+    db: &Db,
+    host: &'static str,
+    setup: HostSetup,
+    wait: Duration,
+) -> tokio::task::JoinHandle<Option<Claimed>> {
+    let (hosts, db) = (hosts.clone(), db.clone());
+    tokio::spawn(async move { hosts.claim(&db, "alice", host, setup, wait).await })
+}
+
+const NO_SITES: HostSetup = HostSetup {
+    configured: false,
+    supported: true,
+};
+const UNSUPPORTED: HostSetup = HostSetup {
+    configured: true,
+    supported: false,
+};
+
+fn snapshot_job(hosts: &Hosts, grant: &Grant) -> tokio::task::JoinHandle<Result<Value, HostError>> {
+    let (hosts, grant) = (hosts.clone(), grant.clone());
+    tokio::spawn(async move {
+        hosts
+            .dispatch(
+                &grant,
+                HOST,
+                "snapshot",
+                json!({"v": 1}),
+                Duration::from_secs(5),
+            )
+            .await
+    })
+}
+
+#[tokio::test]
+async fn an_app_without_sites_is_online_but_never_gets_a_job() {
+    let state = state().await;
+    let (hosts, db) = (state.browser.clone(), state.db.clone());
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    assert_eq!(hosts.status("alice"), HostStatus::None);
+    assert_eq!(
+        state_at_start(&state, "alice", None).await,
+        Availability::NoApp
+    );
+    // An app with no sites: online, told apart from no app, never ready.
+    assert!(
+        hosts
+            .claim(&db, "alice", HOST, NO_SITES, Duration::from_millis(1))
+            .await
+            .is_none()
+    );
+    assert_eq!(hosts.status("alice"), HostStatus::NoSites);
+    assert_eq!(hosts.online_host("alice"), None);
+    assert_eq!(
+        state_at_start(&state, "alice", None).await,
+        Availability::NoSites
+    );
+    assert_eq!(
+        hosts
+            .dispatch(
+                &grant,
+                HOST,
+                "snapshot",
+                json!({"v": 1}),
+                Duration::from_secs(5)
+            )
+            .await,
+        Err(HostError::NoSites)
+    );
+    // At call time the model and the room get the same distinction.
+    let ctx = chat_ctx(&state, "alice");
+    let err = ctx
+        .call(OPEN, json!({"url": "https://example.com/"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("online but has no sites"), "{err}");
+    assert!(err.contains(SETTINGS), "{err}");
+    let (text, code) = host_error_text(&HostError::Offline, "your");
+    assert_eq!(code, "offline");
+    assert!(
+        text.contains("is offline") && text.contains(SETTINGS),
+        "{text}"
+    );
+    assert!(
+        chat_events(&state, "alice")
+            .iter()
+            .any(|(k, t)| k == "error" && t.contains("has no sites"))
+    );
+
+    // Sites set up: ready again, and a queued job is claimed.
+    poll(&hosts, &db, "alice", HOST).await;
+    assert_eq!(hosts.status("alice"), HostStatus::Ready(HOST.into()));
+    let pending = snapshot_job(&hosts, &grant);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // Sites removed while it waited: the job fails at once, unclaimed.
+    assert!(
+        hosts
+            .claim(&db, "alice", HOST, NO_SITES, Duration::from_millis(1))
+            .await
+            .is_none()
+    );
+    // The failed job left the queue with that claim: a ready poll right
+    // after (before the dispatch's own cleanup ran) finds nothing to run.
+    assert!(poll(&hosts, &db, "alice", HOST).await.is_none());
+    assert_eq!(pending.await.unwrap(), Err(HostError::NoSites));
+    // Another app of theirs with sites is used even if seen earlier.
+    poll(&hosts, &db, "alice", OTHER_HOST).await;
+    hosts
+        .claim(&db, "alice", HOST, NO_SITES, Duration::from_millis(1))
+        .await;
+    assert_eq!(hosts.status("alice"), HostStatus::Ready(OTHER_HOST.into()));
+}
+
+#[tokio::test]
+async fn an_app_that_cant_browse_is_online_gets_no_job_and_ranks_below_one_without_sites() {
+    let state = state().await;
+    let (hosts, db) = (state.browser.clone(), state.db.clone());
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    // Sites listed, but this computer's WebView can't be driven.
+    hosts
+        .claim(&db, "alice", HOST, UNSUPPORTED, Duration::from_millis(1))
+        .await;
+    assert_eq!(hosts.status("alice"), HostStatus::Unsupported);
+    assert_eq!(hosts.online_host("alice"), None);
+    assert_eq!(
+        state_at_start(&state, "alice", None).await,
+        Availability::Unsupported
+    );
+    assert_eq!(
+        hosts
+            .dispatch(
+                &grant,
+                HOST,
+                "snapshot",
+                json!({"v": 1}),
+                Duration::from_secs(5)
+            )
+            .await,
+        Err(HostError::Unsupported)
+    );
+    let err = chat_ctx(&state, "alice")
+        .call(OPEN, json!({"url": "https://example.com/"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("can't run the agent browser"), "{err}");
+    assert!(!err.contains("add one"), "{err}");
+    // Neither unable nor without sites: unable wins for that host.
+    hosts
+        .claim(
+            &db,
+            "alice",
+            HOST,
+            HostSetup {
+                configured: false,
+                supported: false,
+            },
+            Duration::from_millis(1),
+        )
+        .await;
+    assert_eq!(hosts.status("alice"), HostStatus::Unsupported);
+    // Another app that could browse but has no sites ranks above it...
+    hosts
+        .claim(&db, "alice", OTHER_HOST, NO_SITES, Duration::from_millis(1))
+        .await;
+    assert_eq!(hosts.status("alice"), HostStatus::NoSites);
+    // ...and a ready one above both, even when seen earlier.
+    poll(&hosts, &db, "alice", OTHER_HOST).await;
+    hosts
+        .claim(&db, "alice", HOST, UNSUPPORTED, Duration::from_millis(1))
+        .await;
+    assert_eq!(hosts.status("alice"), HostStatus::Ready(OTHER_HOST.into()));
+    // A job queued for an app that turns out unable fails at once.
+    poll(&hosts, &db, "alice", HOST).await;
+    let pending = snapshot_job(&hosts, &grant);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    hosts
+        .claim(&db, "alice", HOST, UNSUPPORTED, Duration::from_millis(1))
+        .await;
+    assert_eq!(pending.await.unwrap(), Err(HostError::Unsupported));
+}
+
+#[tokio::test]
+async fn only_a_ready_poll_matching_the_latest_setup_takes_a_job() {
+    let db = Db::open_in_memory().unwrap();
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let hosts = Hosts::default();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    poll(&hosts, &db, "alice", HOST).await;
+    let pending = snapshot_job(&hosts, &grant);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // A poll that said it can't browse never takes it, even though the
+    // host's latest setup is ready.
+    assert!(hosts.take("alice", HOST, NO_SITES).is_none());
+    assert!(hosts.take("alice", HOST, UNSUPPORTED).is_none());
+    // A ready poll from before a change can't either.
+    hosts
+        .lock()
+        .hosts
+        .get_mut("alice")
+        .unwrap()
+        .get_mut(HOST)
+        .unwrap()
+        .1 = UNSUPPORTED;
+    assert!(hosts.take("alice", HOST, HostSetup::READY).is_none());
+    hosts
+        .lock()
+        .hosts
+        .get_mut("alice")
+        .unwrap()
+        .get_mut(HOST)
+        .unwrap()
+        .1 = HostSetup::READY;
+    let job = poll(&hosts, &db, "alice", HOST).await.expect("the job");
+    hosts
+        .complete(&db, "alice", HOST, &job.id, Ok(json!({"v": 1})))
+        .await
+        .unwrap();
+    assert!(pending.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn a_stale_poll_never_acts_on_an_older_setting() {
+    let db = Db::open_in_memory().unwrap();
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let hosts = Hosts::default();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    // The app aborts a configured poll and claims again without sites; the
+    // server may still be serving the old one.
+    let old = long_poll(&hosts, &db, HOST, HostSetup::READY, Duration::from_secs(5));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(
+        hosts
+            .claim(&db, "alice", HOST, NO_SITES, Duration::from_millis(1))
+            .await
+            .is_none()
+    );
+    // The old poll ends promptly and takes nothing, nor resets the setting.
+    let ended = tokio::time::timeout(Duration::from_secs(1), old).await;
+    assert!(matches!(ended, Ok(Ok(None))), "the stale poll ended");
+    assert_eq!(hosts.status("alice"), HostStatus::NoSites);
+    assert_eq!(
+        hosts
+            .dispatch(
+                &grant,
+                HOST,
+                "snapshot",
+                json!({"v": 1}),
+                Duration::from_secs(5)
+            )
+            .await,
+        Err(HostError::NoSites)
+    );
+    // The other way round: an old poll without sites ends when sites are
+    // added and doesn't turn the host back off.
+    let old = long_poll(&hosts, &db, HOST, NO_SITES, Duration::from_secs(5));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let current = long_poll(&hosts, &db, HOST, HostSetup::READY, Duration::from_secs(5));
+    let ended = tokio::time::timeout(Duration::from_secs(1), old).await;
+    assert!(matches!(ended, Ok(Ok(None))), "the stale poll ended");
+    assert_eq!(hosts.status("alice"), HostStatus::Ready(HOST.into()));
+    let pending = snapshot_job(&hosts, &grant);
+    let job = tokio::time::timeout(Duration::from_secs(2), current)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the current poll gets the job");
+    assert_eq!(job.op, "snapshot");
+    hosts
+        .complete(&db, "alice", HOST, &job.id, Ok(json!({"v": 1})))
+        .await
+        .unwrap();
+    assert!(pending.await.unwrap().is_ok());
+    // Answering keeps what the latest claim said.
+    assert_eq!(hosts.setup("alice", HOST), Some(HostSetup::READY));
 }
 
 #[tokio::test]
@@ -701,4 +1022,35 @@ async fn pending_approvals_expire_at_startup() {
                 && t.contains("\"expired\"")
                 && t.contains("ba-3"))
     );
+}
+
+#[tokio::test]
+async fn a_claimed_click_without_an_answer_may_have_happened() {
+    let db = Db::open_in_memory().unwrap();
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let hosts = Hosts::default();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    poll(&hosts, &db, "alice", HOST).await;
+    let (h, g) = (hosts.clone(), grant.clone());
+    let click = tokio::spawn(async move {
+        h.dispatch(
+            &g,
+            HOST,
+            "click",
+            json!({"v": 1, "ref": "e1"}),
+            Duration::from_millis(50),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let job = poll(&hosts, &db, "alice", HOST).await.expect("claimed");
+    assert_eq!(job.op, "click");
+    // Never answered: not "couldn't run", but that it may have happened.
+    let err = click.await.unwrap().unwrap_err();
+    assert_eq!(err, HostError::App("action_uncertain".into()));
+    assert_eq!(host_error_text(&err, "your").1, "action_uncertain");
 }

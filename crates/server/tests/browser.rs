@@ -99,7 +99,7 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         prefs,
-        json!({"personal_chat": false, "mode": "approve", "spaces": [], "online": false})
+        json!({"personal_chat": false, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline"})
     );
     let (_, space) = s
         .send(
@@ -231,4 +231,96 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// Claims the long poll of `token`'s app with `body`, in the background.
+fn background_claim(s: &Server, token: &'static str, body: Value) -> tokio::task::JoinHandle<()> {
+    let req = s
+        .http
+        .post(format!("{}/v1/browser/claim", s.base))
+        .bearer_auth(token)
+        .json(&body);
+    tokio::spawn(async move {
+        let _ = req.send().await;
+    })
+}
+
+#[tokio::test]
+async fn claims_say_whether_the_app_has_sites_and_can_browse_and_older_apps_still_claim() {
+    let s = Server::start().await;
+    // Each field is a boolean when present.
+    for bad in [
+        json!({"host": HOST, "configured": null}),
+        json!({"host": HOST, "configured": "yes"}),
+        json!({"host": HOST, "supported": 1}),
+        json!({"host": HOST, "supported": null}),
+        json!({"host": HOST, "configured": true, "extra": true}),
+    ] {
+        let (status, _) = s
+            .send(Method::POST, BOB, "/v1/browser/claim", Some(bad.clone()))
+            .await;
+        assert!(status.is_client_error(), "{bad}: {status}");
+    }
+    let server = &s;
+    let prefs = |token| async move {
+        let (_, p) = server
+            .send(Method::GET, token, "/v1/browser/prefs", None)
+            .await;
+        (
+            p["online"].clone(),
+            p["app_online"].clone(),
+            p["status"].clone(),
+        )
+    };
+    let wait = || tokio::time::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(
+        prefs(BOB).await,
+        (json!(false), json!(false), json!("offline"))
+    );
+    // An app that can't browse there: online, never ready.
+    let poll = background_claim(
+        &s,
+        BOB,
+        json!({"host": HOST, "configured": true, "supported": false}),
+    );
+    wait().await;
+    assert_eq!(
+        prefs(BOB).await,
+        (json!(false), json!(true), json!("unsupported"))
+    );
+    poll.abort();
+    // One without sites.
+    let poll = background_claim(
+        &s,
+        BOB,
+        json!({"host": HOST, "configured": false, "supported": true}),
+    );
+    wait().await;
+    assert_eq!(
+        prefs(BOB).await,
+        (json!(false), json!(true), json!("no_sites"))
+    );
+    poll.abort();
+    // Sites added.
+    let poll = background_claim(
+        &s,
+        BOB,
+        json!({"host": HOST, "configured": true, "supported": true}),
+    );
+    wait().await;
+    assert_eq!(prefs(BOB).await, (json!(true), json!(true), json!("ready")));
+    poll.abort();
+    // An older app that omits both claimed only when it could browse.
+    let poll = background_claim(&s, CAROL, json!({"host": HOST}));
+    wait().await;
+    assert_eq!(
+        prefs(CAROL).await,
+        (json!(true), json!(true), json!("ready"))
+    );
+    poll.abort();
+    // Nobody else's app counts.
+    assert_eq!(
+        prefs(ALICE).await,
+        (json!(false), json!(false), json!("offline"))
+    );
 }

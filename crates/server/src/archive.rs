@@ -1,4 +1,4 @@
-//! A person's own archive of Space threads, Chat threads, Spaces and Pages.
+//! A person's own archive of Space rooms and threads, Chat threads, Spaces and Pages.
 //!
 //! Archiving only hides an item from the archiver's own lists; nothing
 //! changes for anyone else, and access stays exactly what it was. Lists
@@ -9,9 +9,9 @@
 //!   newest first. Rows for something they can no longer read are left out
 //!   (and are purged by the rules below).
 //! - `PUT /v1/archive/{kind}/{id}`: archive (204). `kind` is `space`,
-//!   `thread` (a Space thread, agent-made or reply), `chat_thread` or
+//!   `room`, `thread` (a Space thread, agent-made or reply), `chat_thread` or
 //!   `page`. Access is checked now, as for reading the item: outsiders and
-//!   unknown ids get 404. A `thread` id is looked up in the caller's
+//!   unknown ids get 404. A `room` or `thread` id is looked up in the caller's
 //!   Spaces; `?space_id=` names its Space (the desktop always sends it;
 //!   without it an id found in more than one of them is 409).
 //!   Archiving again keeps the first time.
@@ -22,12 +22,12 @@
 //! Triggers on the same tables keep the rows honest, in the transaction of
 //! the change that causes them (so no write path can miss one):
 //!
-//! - A new `message` or `agent` event in a Space thread unarchives that
-//!   thread for everyone who archived it; one in a Chat thread unarchives
+//! - A new `message` or `agent` event in a Space room or thread unarchives it
+//!   for everyone who archived it; one in a Chat thread unarchives
 //!   it for its owner.
 //! - Leaving or being removed from a Space drops that person's rows for
-//!   the Space, its threads and its Pages. Deleting a Space, a Space
-//!   thread, a Chat thread or a Page (soft delete included) drops every
+//!   the Space, its rooms, threads and Pages. Deleting any archived item
+//!   (including a soft-deleted Page) drops every
 //!   row for it.
 
 use std::collections::HashSet;
@@ -44,14 +44,35 @@ use crate::AppState;
 use crate::api::{ApiError, ApiResult, db};
 use crate::auth::Human;
 
-/// Created by [`crate::db::Db`]'s init: one additive table plus triggers.
-/// A 0.7.0 database gains them on its first start; nothing existing
-/// changes. `space_id` is `''` for Chat threads and personal Pages.
+/// Upgrade the 0.7.1 CHECK constraint and recreate its triggers atomically.
+/// `space_id` is `''` for Chat threads and personal Pages.
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
+    let tx = conn.unchecked_transaction()?;
+    let old: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table'
+          AND name = 'archived_items' AND instr(sql, '''room''') = 0)",
+        [],
+        |r| r.get(0),
+    )?;
+    if old {
+        tx.execute_batch(
+            "DROP TRIGGER IF EXISTS archive_unarchive_space_thread;
+             DROP TRIGGER IF EXISTS archive_thread_deleted;
+             DROP TRIGGER IF EXISTS archive_unarchive_chat_thread;
+             DROP TRIGGER IF EXISTS archive_member_removed;
+             DROP TRIGGER IF EXISTS archive_space_deleted;
+             DROP TRIGGER IF EXISTS archive_chat_thread_deleted;
+             DROP TRIGGER IF EXISTS archive_page_deleted;
+             DROP TRIGGER IF EXISTS archive_page_soft_deleted;
+             ALTER TABLE archived_items RENAME TO archived_items_071;
+             DROP INDEX IF EXISTS archived_items_item;
+             DROP INDEX IF EXISTS archived_items_space;",
+        )?;
+    }
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS archived_items (
              user_id     TEXT NOT NULL,
-             kind        TEXT NOT NULL CHECK (kind IN ('space', 'thread', 'chat_thread', 'page')),
+             kind        TEXT NOT NULL CHECK (kind IN ('space', 'room', 'thread', 'chat_thread', 'page')),
              space_id    TEXT NOT NULL DEFAULT '',
              item_id     TEXT NOT NULL,
              archived_at INTEGER NOT NULL,
@@ -59,11 +80,11 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
          );
          CREATE INDEX IF NOT EXISTS archived_items_item ON archived_items (kind, item_id);
          CREATE INDEX IF NOT EXISTS archived_items_space ON archived_items (space_id, user_id);
-         CREATE TRIGGER IF NOT EXISTS archive_unarchive_space_thread
+         CREATE TRIGGER IF NOT EXISTS archive_unarchive_space_room
          AFTER INSERT ON space_events WHEN NEW.kind IN ('message', 'agent')
          BEGIN
              DELETE FROM archived_items
-              WHERE kind = 'thread' AND space_id = NEW.space_id AND item_id = NEW.room_id;
+               WHERE kind IN ('room', 'thread') AND space_id = NEW.space_id AND item_id = NEW.room_id;
          END;
          CREATE TRIGGER IF NOT EXISTS archive_unarchive_chat_thread
          AFTER INSERT ON personal_events
@@ -82,11 +103,11 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
          BEGIN
              DELETE FROM archived_items WHERE space_id = OLD.id;
          END;
-         CREATE TRIGGER IF NOT EXISTS archive_thread_deleted
+         CREATE TRIGGER IF NOT EXISTS archive_room_deleted
          AFTER DELETE ON space_rooms
          BEGIN
              DELETE FROM archived_items
-              WHERE kind = 'thread' AND space_id = OLD.space_id AND item_id = OLD.id;
+               WHERE kind IN ('room', 'thread') AND space_id = OLD.space_id AND item_id = OLD.id;
          END;
          CREATE TRIGGER IF NOT EXISTS archive_chat_thread_deleted
          AFTER DELETE ON chat_threads
@@ -104,12 +125,20 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
          BEGIN
              DELETE FROM archived_items WHERE kind = 'page' AND item_id = NEW.id;
          END;",
-    )
+    )?;
+    if old {
+        tx.execute_batch(
+            "INSERT INTO archived_items SELECT * FROM archived_items_071;
+             DROP TABLE archived_items_071;",
+        )?;
+    }
+    tx.commit()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Space,
+    Room,
     Thread,
     ChatThread,
     Page,
@@ -119,6 +148,7 @@ impl Kind {
     fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "space" => Self::Space,
+            "room" => Self::Room,
             "thread" => Self::Thread,
             "chat_thread" => Self::ChatThread,
             "page" => Self::Page,
@@ -128,6 +158,7 @@ impl Kind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Space => "space",
+            Self::Room => "room",
             Self::Thread => "thread",
             Self::ChatThread => "chat_thread",
             Self::Page => "page",
@@ -135,7 +166,7 @@ impl Kind {
     }
 }
 
-/// The ids of `user`'s archived items of `kind` (Space threads: of
+/// The ids of `user`'s archived items of `kind` (Space rooms and threads: of
 /// `space`; other kinds ignore it).
 pub fn ids_in(
     conn: &Connection,
@@ -191,15 +222,15 @@ fn target_in(
                 Err(Refused::NotFound)
             }
         }
-        Kind::Thread => {
+        Kind::Room | Kind::Thread => {
             let mut stmt = conn.prepare_cached(
                 "SELECT r.space_id FROM space_rooms r
                  JOIN space_members m ON m.space_id = r.space_id AND m.user_id = ?2
-                 WHERE r.id = ?1 AND r.parent_room_id IS NOT NULL
-                   AND (?3 IS NULL OR r.space_id = ?3)",
+                 WHERE r.id = ?1 AND (?3 IS NULL OR r.space_id = ?3)
+                   AND (r.parent_room_id IS NULL) = ?4",
             )?;
             let found: Vec<String> = stmt
-                .query_map(params![id, user, space], |r| r.get(0))?
+                .query_map(params![id, user, space, kind == Kind::Room], |r| r.get(0))?
                 .collect::<Result<_, _>>()?;
             match found.as_slice() {
                 [] => Err(Refused::NotFound),
@@ -292,9 +323,9 @@ pub fn list_in(conn: &Connection, user: &str) -> rusqlite::Result<Vec<Value>> {
            JOIN space_members m ON m.space_id = a.space_id AND m.user_id = a.user_id
            JOIN spaces s ON s.id = a.space_id
            JOIN space_rooms r ON r.space_id = a.space_id AND r.id = a.item_id
-                             AND r.parent_room_id IS NOT NULL
+                              AND (r.parent_room_id IS NULL) = (a.kind = 'room')
            LEFT JOIN space_rooms p ON p.space_id = r.space_id AND p.id = r.parent_room_id
-          WHERE a.user_id = ?1 AND a.kind = 'thread'
+          WHERE a.user_id = ?1 AND a.kind IN ('room', 'thread')
          UNION ALL
          SELECT a.kind, a.item_id, t.title, a.archived_at, NULL, NULL, NULL, NULL, NULL,
                 t.anchor_event_id
@@ -331,8 +362,9 @@ pub fn list_in(conn: &Connection, user: &str) -> rusqlite::Result<Vec<Value>> {
 }
 
 fn parse(kind: &str, id: &str) -> ApiResult<Kind> {
-    let kind = Kind::parse(kind)
-        .ok_or_else(|| ApiError::bad_request("kind must be space, thread, chat_thread or page"))?;
+    let kind = Kind::parse(kind).ok_or_else(|| {
+        ApiError::bad_request("kind must be space, room, thread, chat_thread or page")
+    })?;
     if crate::config::validate_id(id).is_err() {
         return Err(not_found());
     }
@@ -392,7 +424,7 @@ fn refused(r: Result<(), Refused>) -> ApiResult<StatusCode> {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(Refused::NotFound) => Err(not_found()),
         Err(Refused::Ambiguous) => Err(ApiError::conflict(
-            "more than one of your Spaces has a thread with this id; add ?space_id=",
+            "more than one of your Spaces has a room or thread with this id; add ?space_id=",
         )),
     }
 }
@@ -600,11 +632,11 @@ mod tests {
             db.lock()
                 .execute_batch(
                     "DROP TABLE archived_items;
-                     DROP TRIGGER IF EXISTS archive_unarchive_space_thread;
+                     DROP TRIGGER IF EXISTS archive_unarchive_space_room;
                      DROP TRIGGER IF EXISTS archive_unarchive_chat_thread;
                      DROP TRIGGER IF EXISTS archive_member_removed;
                      DROP TRIGGER IF EXISTS archive_space_deleted;
-                     DROP TRIGGER IF EXISTS archive_thread_deleted;
+                     DROP TRIGGER IF EXISTS archive_room_deleted;
                      DROP TRIGGER IF EXISTS archive_chat_thread_deleted;
                      DROP TRIGGER IF EXISTS archive_page_deleted;
                      DROP TRIGGER IF EXISTS archive_page_soft_deleted;",
@@ -625,5 +657,90 @@ mod tests {
         // Reopening again changes nothing.
         drop(db);
         Db::open(&path).unwrap();
+    }
+
+    #[test]
+    fn upgrade_from_071_keeps_archive_rows_and_makes_room_archive_personal_and_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v071.sqlite3");
+        let (sid, tid) = {
+            let db = Db::open(&path).unwrap();
+            let s = db.create_space("alice", "a", 10).unwrap();
+            db.add_member(&s.id, "bob", 10).unwrap();
+            let tid = thread(&db, &s.id);
+            let conn = db.lock();
+            conn.execute_batch(
+                "DROP TRIGGER archive_unarchive_space_room;
+                 DROP TRIGGER archive_room_deleted;
+                 DROP TABLE archived_items;
+                 CREATE TABLE archived_items (
+                      user_id TEXT NOT NULL,
+                      kind TEXT NOT NULL CHECK (kind IN ('space', 'thread', 'chat_thread', 'page')),
+                      space_id TEXT NOT NULL DEFAULT '',
+                      item_id TEXT NOT NULL,
+                      archived_at INTEGER NOT NULL,
+                      PRIMARY KEY (user_id, kind, space_id, item_id)
+                 );
+                 CREATE INDEX archived_items_item ON archived_items(kind, item_id);
+                 CREATE INDEX archived_items_space ON archived_items(space_id, user_id);
+                 CREATE TRIGGER archive_unarchive_space_thread
+                 AFTER INSERT ON space_events WHEN NEW.kind IN ('message', 'agent')
+                 BEGIN
+                     DELETE FROM archived_items
+                      WHERE kind = 'thread' AND space_id = NEW.space_id AND item_id = NEW.room_id;
+                 END;",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO archived_items VALUES ('alice', 'thread', ?1, ?2, 1234)",
+                params![s.id, tid],
+            )
+            .unwrap();
+            (s.id, tid)
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(
+            list_in(&db.lock(), "alice").unwrap()[0]["archived_at"],
+            json!(crate::db::rfc3339_utc(1234))
+        );
+        assert!(has(&db, "alice", Kind::Thread, &tid));
+        let archive_room =
+            |who| archive(&mut db.lock(), who, Kind::Room, "lobby", Some(&sid)).unwrap();
+        assert_eq!(archive_room("eve"), Err(Refused::NotFound));
+        assert_eq!(archive_room("alice"), Ok(()));
+        assert!(has(&db, "alice", Kind::Room, "lobby"));
+        assert!(!has(&db, "bob", Kind::Room, "lobby"));
+        assert_eq!(archive_room("bob"), Ok(()));
+        db.append_event(
+            &sid,
+            "lobby",
+            ev::STATUS,
+            &alice(),
+            "status",
+            &Addressed::room(),
+        )
+        .unwrap();
+        assert!(has(&db, "alice", Kind::Room, "lobby"));
+        db.append_event(
+            &sid,
+            "lobby",
+            ev::MESSAGE,
+            &alice(),
+            "hi",
+            &Addressed::room(),
+        )
+        .unwrap();
+        assert!(!has(&db, "alice", Kind::Room, "lobby"));
+        assert!(!has(&db, "bob", Kind::Room, "lobby"));
+        assert!(has(&db, "alice", Kind::Thread, &tid));
+        for who in ["alice", "bob"] {
+            assert_eq!(archive_room(who), Ok(()));
+        }
+        db.remove_member(&sid, "bob").unwrap();
+        assert!(!has(&db, "bob", Kind::Room, "lobby"));
+        assert!(has(&db, "alice", Kind::Room, "lobby"));
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(has(&db, "alice", Kind::Room, "lobby"));
     }
 }

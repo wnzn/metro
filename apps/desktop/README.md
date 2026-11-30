@@ -586,7 +586,17 @@ that conversation has loaded.
     already have gone out). A page's downloads are staged in Metro's data
     folder and deleted when they finish, never saved to Downloads. In the
     web app, and where no web view is available, links open in a browser
-    tab. Don't open private or credential-bearing links there.
+    tab. Don't open private or credential-bearing links there. Agents
+    use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
+    in the source (not released, 0.7.2) this desktop's sites for agents
+    are listed in **Settings → Web search → Agent browser**. In 0.7.1,
+    Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
+    0.7.2 uses a message bridge instead on every platform, verified by a
+    handshake; a scripted agent drove a real page with it on Linux
+    GTK/WebKitGTK under Xvfb (macOS and Windows unchecked). A web view that
+    fails the handshake shows *This
+    computer’s browser can’t run agent actions yet.* there. Your own
+    tabs work either way.
   - **Files** (Spaces only): the Space runner's workspace, read only. See
     [Files](../../docs/spaces.md#files).
   - **Usage:** your tokens for this conversation, today and this month,
@@ -595,6 +605,18 @@ that conversation has loaded.
   - **Runs:** this conversation's runs and others in the Space; in the
     Chat, your runs across Spaces with Open, Follow up, Stop and Retry,
     and **New task**, which works as described above.
+- **Width and Expand** (in the source, not released, 0.7.2). Drag the
+  inspector's edge to make it wider than 600 points. While the window
+  still leaves the conversation enough reading width, the conversation
+  stays clear of the inspector; once it can't, the inspector floats over
+  the conversation instead of squeezing it. On a wide window the **Web**
+  tab's **Expand** fills the transcript area with the inspector and
+  **Restore** brings the conversation back; this device remembers which. Open tabs and their pages are kept, and the message
+  box stays available. While covered, the transcript is treated like the
+  covered transcript on a narrow Linux window: it doesn't mark messages
+  read or read replies aloud, its messages can still notify you, and
+  uncovering it doesn't replay replies that arrived meanwhile. See
+  [In the source, not released](../../docs/next-source.md).
 - **More tabs.** When the panel is too narrow for every tab, the ones that
   fit stay in the row, in the checklist's order, and the rest are under
   **⋯ More tabs** at the row's end. The open tab always stays in the row.

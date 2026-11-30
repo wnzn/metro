@@ -907,7 +907,7 @@ export async function openExactChatThread(id: string, stillHere: () => boolean):
 
 /** Update visible lists after the server confirms a personal archive change.
  * The normal polling loop still owns the authoritative snapshots. */
-export function applyArchiveFlag(kind: "space" | "thread" | "chat_thread", id: string, spaceId: string | undefined, archived: boolean) {
+export function applyArchiveFlag(kind: "space" | "room" | "thread" | "chat_thread", id: string, spaceId: string | undefined, archived: boolean) {
   const flag = <T extends { id: string }>(item: T) => item.id === id ? { ...item, archived } : item;
   if (kind === "chat_thread") {
     setChatThreads(chatThreads().map(flag));
@@ -3394,19 +3394,18 @@ async function dropLostRoom(spaceId: string, roomId: string, request: number, sh
   });
 }
 
-/** A Space thread is being deleted. */
+/** A Space room or thread is being deleted. */
 export const deletingRoom = signal(false);
 
 /**
- * Deletes Space thread `rid` of `sid` and everything in it, after the owner
- * confirmed; leaves it for its parent room if it is open. Resolves false if
- * the session, Space or thread changed meanwhile (nothing to report); throws
+ * Deletes a room or thread and its contents after the owner confirmed.
+ * Resolves false if the session or access changed meanwhile; throws
  * the server's refusal. A 404 means it is already gone: the list is rechecked.
  */
-export async function deleteSpaceThread(sid: string, rid: string): Promise<boolean> {
+export async function deleteSpaceRoom(sid: string, rid: string): Promise<boolean> {
   const c = client;
-  const thread = roomsOf(sid).find(r => r.id === rid);
-  if (!c || deletingRoom() || !thread?.parentRoomId || spaces().find(s => s.id === sid)?.role !== "owner") return false;
+  const room = roomsOf(sid).find(r => r.id === rid);
+  if (!c || deletingRoom() || !room || spaces().find(s => s.id === sid)?.role !== "owner") return false;
   const valid = guard(sid);
   const sameSession = guard();
   deletingRoom.set(true);
@@ -3414,14 +3413,16 @@ export async function deleteSpaceThread(sid: string, rid: string): Promise<boole
     await c.deleteRoom(sid, rid);
     if (!valid()) return false;
     // The server's confirmation outranks every read that started before it.
-    await dropLostRoom(sid, rid, nextAccessRequest(), false, true);
+    const request = nextAccessRequest();
+    const children = roomsOf(sid).filter(r => r.parentRoomId === rid);
+    await Promise.all([rid, ...children.map(r => r.id)].map(id => dropLostRoom(sid, id, request, false, true)));
     if (!valid()) return false;
     // Its anchor stays, without the reply summary; the parent's `room_deleted` says the same later.
-    if (thread.anchorEventId !== undefined) {
-      const parent = scopeKey(sid, thread.parentRoomId);
+    if (room.anchorEventId !== undefined && room.parentRoomId) {
+      const parent = scopeKey(sid, room.parentRoomId);
       detachThreads(parent, new Set([rid]), eventsByScope()[parent] ?? EMPTY_EVENTS);
     }
-    announce("Thread deleted");
+    announce(room.parentRoomId ? "Thread deleted" : "Room deleted");
     lastListsRefresh = 0;
     kick();
     return true;
@@ -3476,16 +3477,22 @@ export function updateSpaceMetadata(spaceId: string, meta: Pick<Space, "name" | 
 
 /** Update an existing room or thread, never a newly selected destination. */
 export async function saveRoomIcon(sid: string, rid: string, icon: string | null): Promise<boolean> {
+  return saveRoomMetadata(sid, rid, { icon });
+}
+
+export async function saveRoomMetadata(sid: string, rid: string, patch: { name?: string; icon?: string | null }): Promise<boolean> {
   const c = client;
   if (!c || spaces().find(s => s.id === sid)?.role !== "owner" || !roomsOf(sid).some(r => r.id === rid)) return false;
   const valid = guard(sid);
   const request = nextAccessRequest();
   try {
-    const saved = await c.updateRoomIcon(sid, rid, icon);
+    const saved = await c.updateRoom(sid, rid, patch);
     if (!valid() || newerSpaceDenial(sid, request) || roomDeniedAtOrAfter(scopeKey(sid, rid), request)) return false;
     verifyRoomAccess(sid, rid, request);
     const list = roomsBySpace()[sid];
-    if (list) roomsBySpace.set({ ...roomsBySpace(), [sid]: list.map(r => r.id === rid ? { ...r, icon: saved.icon } : r) });
+    if (list) roomsBySpace.set({ ...roomsBySpace(), [sid]: list.map(r => r.id === rid ? {
+      ...r, ...(patch.name !== undefined ? { name: saved.name } : {}), ...(patch.icon !== undefined ? { icon: saved.icon } : {}),
+    } : r) });
     return true;
   } catch (error) {
     if (valid() && error instanceof ApiError && error.kind === "auth") disconnect(error.message);
@@ -3767,8 +3774,8 @@ function merge(key: string, events: RoomEvent[]): number {
       continue;
     }
     if (event.kind === "room_deleted") {
-      // A thread of this room was deleted: never a line; the room list drops
-      // it (and leaves it if open), its anchors lose their reply summary.
+      // Never a line. Refresh the room list, and detach any reply summaries
+      // pointing to a deleted thread of this room.
       const rid = parseRoomDeleted(event);
       if (rid && !isChatScope(key)) {
         goneThreads.add(rid);
@@ -3799,8 +3806,8 @@ function merge(key: string, events: RoomEvent[]): number {
     reactions[change.targetEventId] = byEmoji;
   }
   if (shown.some(e => e.kind === "message" || e.kind === "agent")) {
-    // A Chat thread's count and last activity changed, and either kind of
-    // thread may have been unarchived. Ask the list; don't infer from old events.
+    // A Chat thread's count and last activity changed, and a room or thread
+    // may have been unarchived. Ask the list; don't infer from old events.
     if (key !== CHAT && isChatScope(key)) lastChatThreadsRefresh = 0;
     else if (rooms().some(r => r.archived && key === scopeKey(activeSpaceId() ?? "", r.id))) lastListsRefresh = 0;
   }

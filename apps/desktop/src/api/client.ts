@@ -211,6 +211,8 @@ export type CatalogProvider = {
   name: string;
   requiresKey: boolean;
   allowCustomUrl: boolean;
+  /** The server can use this adapter with its current endpoint policy. */
+  usable: boolean;
   defaultBaseUrl: string | null;
   execution: ProviderExecution;
   description: string | null;
@@ -902,15 +904,16 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
-    async updateRoomIcon(spaceId: string, roomId: string, icon: string | null): Promise<Room> {
-      const data = await request("PATCH", room(spaceId, roomId), { icon });
-      if (!isRoom(data) || String(data.id) !== roomId || data.icon !== icon) {
-        throw new ApiError("protocol", "The server did not confirm the room icon.");
+    async updateRoom(spaceId: string, roomId: string, patch: { name?: string; icon?: string | null }): Promise<Room> {
+      const data = await request("PATCH", room(spaceId, roomId), patch);
+      if (!isRoom(data) || String(data.id) !== roomId || (patch.name !== undefined && data.name !== patch.name)
+        || (patch.icon !== undefined && data.icon !== patch.icon)) {
+        throw new ApiError("protocol", "The server did not confirm the room update.");
       }
       return toRoom(data);
     },
 
-    /** Deletes a Space thread and everything in it (owner only); `{ deleted: true }` or an empty 204 confirms it. */
+    /** Deletes a Space room or thread (owner only); `{ deleted: true }` or an empty 204 confirms it. */
     async deleteRoom(spaceId: string, roomId: string): Promise<void> {
       const data = await request("DELETE", room(spaceId, roomId));
       if (data !== null && !(isObject(data) && data.deleted === true)) {
@@ -1265,6 +1268,7 @@ function toCatalogProvider(v: Record<string, unknown> & { id: string; name: stri
     name: v.name,
     requiresKey: execution === "server" && v.requires_key === true,
     allowCustomUrl: execution === "server" && v.allow_custom_url === true,
+    usable: v.usable !== false, // older catalogs only listed usable adapters
     defaultBaseUrl: typeof v.default_base_url === "string" && v.default_base_url ? v.default_base_url : null,
     execution,
     description: typeof v.description === "string" && v.description ? v.description : null,
@@ -1845,7 +1849,7 @@ export function parseDeletion(event: RoomEvent): Deletion | null {
   return null;
 }
 
-/** The thread a `room_deleted` event (in its parent room) names: the JSON `{ room_id }` of its text. */
+/** The room or thread a `room_deleted` event names: the JSON `{ room_id }` of its text. */
 export function parseRoomDeleted(event: RoomEvent): string | null {
   if (event.kind !== "room_deleted") return null;
   try {

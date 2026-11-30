@@ -10,6 +10,7 @@ import { PersonAvatar } from "../profile/PersonAvatar";
 import { DirectorySearch } from "./DirectorySearch";
 import { activeDm, dmHiding, dmListError, dms, dmStarting, hideDm, openDm, refreshDmList, startDm } from "./state";
 import { dmMuted, muteItem } from "../../notifications";
+import { sidebarMenu } from "../sidebarMenu";
 
 const noticed = new Set<string>();
 function NewDmPicker(props: { onClose: (opened?: boolean) => void }) {
@@ -101,10 +102,10 @@ function DmItem(props: { dm: DirectMessage; inbox?: boolean; fallback: () => Vie
       selected={activeDm()?.id === id()} onPress={props.onOpen} menu={{
         accessibilityLabel: `More for ${name()}`, testID: `${prefix}-menu:${id()}`,
         ref: node => { menu = node; },
-        items: [
-          muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id()), "conversation"),
-          { id: `${prefix}-hide:${id()}`, label: "Hide conversation", onPress: () => { failure.set(""); confirming.set(true); } },
-        ],
+        items: sidebarMenu({ kind: "dm" }, {
+          mute: muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id())),
+          hide: { id: `${prefix}-hide:${id()}`, onPress: () => { failure.set(""); confirming.set(true); } },
+        }),
       }} />
     <If when={confirming()}>
       <ConfirmInline open={confirming()} onOpenChange={confirming.set} testID={`${prefix}-confirm-hide:${id()}`}

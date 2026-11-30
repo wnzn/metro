@@ -36,9 +36,10 @@ export async function changeArchive(target: ArchiveTarget, archived: boolean): P
   }
 }
 
-export function archiveAction(target: ArchiveTarget, testID: string, archived = false): NavQuickAction {
+export function archiveAction(target: ArchiveTarget, testID: string, archived = false): NavQuickAction & { active: boolean } {
   return {
     id: testID,
+    active: archived,
     label: archived ? "Unarchive" : "Archive",
     icon: archived ? "archive-restore" : "archive",
     disabled: archiveBusy(target),

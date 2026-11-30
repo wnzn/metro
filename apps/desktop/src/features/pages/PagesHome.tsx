@@ -4,10 +4,11 @@ import { isPageStatus, pageFailure } from "../../api/pages";
 import { forgetPageDraft, goPages, hasSpace, pageDrafts, pageDraftsError, pageGuard, pages, pagesError, pagesLoading, pagesProblem, refreshPageDrafts, refreshPages, scopeVisible, spaceGrants, watchPageScope } from "../../pagesState";
 import type { PagesRoute } from "../../pagesState";
 import { apiClient, sessionGuard, spaces } from "../../store";
-import { Action, ActionBar, Badge, Banner, Column, compactWidth, Label, Modal, PageHeader, PageLayout, Picker, Row, SegmentedControl, SettingsGroup, SettingsItemRow, SettingsLinkRow } from "../../ui";
+import { Action, ActionBar, Badge, Banner, Column, compactWidth, Label, Modal, MoreMenu, PageHeader, PageLayout, Picker, Row, SegmentedControl, SettingsGroup, SettingsItemRow, SettingsLinkRow } from "../../ui";
 import { profileName } from "../profile/profileState";
 import { Diagnostics, DraftPrompt, PagesError, scopeAudience, scopeName, showDraft, showPage } from "./controls";
 import { cell } from "./renderPlan";
+import { pageMenu } from "./pageMenu";
 
 type Home = Extract<PagesRoute, { kind: "home" }>;
 type StartMode = "prompt" | "template";
@@ -51,7 +52,7 @@ export function PagesHome(props: { route: Home }) {
       untracked(() => void refreshPageDrafts(valid));
     }
   });
-  return <PageLayout testID="pages-home" width="list" inset={compactWidth() ? 4 : 6} gap={4}>
+  return <PageLayout testID="pages-home" width="list" gap={4}>
     <Column gap={2}>
       <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All pages" onPress={() => goPages()} /></Row></If>
       <PageHeader title={inSpace() ? `${scopeName(scopeId())} pages` : "Pages"}
@@ -168,6 +169,7 @@ function PageGroup(props: { title: string; entries: PageMeta[] }) {
   return <SettingsGroup flat title={props.title}>
     <Each of={props.entries.slice().sort((a, b) => a.title.localeCompare(b.title))} key={p => p.id}>{p =>
       <SettingsLinkRow testID={`open-page:${p().id}`} label={p().title} mark={p().icon ?? undefined}
+        menu={<MoreMenu testID={`pages-row-menu:${p().id}`} accessibilityLabel={`More for ${p().title}`} items={pageMenu(p(), "pages-row")} />}
         accessibilityLabel={p().pinned ? `${p().title}, pinned` : p().title}
         description={`Created by ${profileName(p().creator_id) ?? p().creator_id} · Updated ${cell(p().updated_at, "relative").label.toLowerCase()}`}
         trailing={<If when={p().pinned}><Badge label="Pinned" tone="neutral" /></If>} onPress={() => {

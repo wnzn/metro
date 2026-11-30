@@ -23,10 +23,28 @@ pub const MAX_CLAIM_BODY: usize = 4 * 1024 * 1024;
 /// asset as base64). Only a media profile reads claims this large, and only
 /// a `media_embed` job may use the extra room.
 pub const MAX_MEDIA_CLAIM_BODY: usize = metro_model_protocol::MEDIA_MAX_REQUEST_BYTES + 64 * 1024;
+/// A `transcribe` job may be larger still (`max_transcribe_request_bytes`:
+/// one 20 MiB recording as base64). Only a speech to text profile reads
+/// claims this large, and only a `transcribe` job may use the extra room.
+pub const MAX_TRANSCRIBE_CLAIM_BODY: usize =
+    metro_model_protocol::DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES + 64 * 1024;
 /// Metro accepts at most 2 MiB of `response` (`max_response_bytes`) plus a
 /// small envelope; a larger result is reported as an error instead.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_RESULT_BODY: usize = MAX_RESPONSE_BYTES + 4096;
+/// Only a `speech` result may be larger (`max_speech_response_bytes`: 8 MiB
+/// of MP3 as base64).
+pub const MAX_SPEECH_RESPONSE_BYTES: usize = metro_model_protocol::DEVICE_SPEECH_MAX_RESPONSE_BYTES;
+const RESULT_ENVELOPE: usize = 4096;
+
+/// The largest `response` Metro accepts for `operation`.
+pub fn max_response_for(operation: &str) -> usize {
+    if operation == "speech" {
+        MAX_SPEECH_RESPONSE_BYTES
+    } else {
+        MAX_RESPONSE_BYTES
+    }
+}
 const MAX_ACK_BODY: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +140,14 @@ impl MetroClient {
     /// media profile kind only.
     pub fn with_media_claims(mut self) -> Self {
         self.claim_cap = MAX_MEDIA_CLAIM_BODY;
+        self
+    }
+
+    /// Read claims up to what a profile of `kind` may receive
+    /// ([`crate::profile::Kind::claim_cap`]); [`limit_claim`] still refuses
+    /// a large job of any other operation.
+    pub fn for_kind(mut self, kind: crate::profile::Kind) -> Self {
+        self.claim_cap = kind.claim_cap();
         self
     }
 
@@ -235,6 +261,30 @@ impl MetroClient {
         body: &Value,
         timeout: Duration,
     ) -> Result<(), MetroError> {
+        self.post_result_bounded(id, body, timeout, MAX_RESULT_BODY)
+            .await
+    }
+
+    /// [`Self::post_result`] for a job of `operation`, with its own bound
+    /// ([`max_response_for`]).
+    pub async fn post_result_for(
+        &self,
+        id: &str,
+        operation: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<(), MetroError> {
+        let max = max_response_for(operation) + RESULT_ENVELOPE;
+        self.post_result_bounded(id, body, timeout, max).await
+    }
+
+    async fn post_result_bounded(
+        &self,
+        id: &str,
+        body: &Value,
+        timeout: Duration,
+        max_body: usize,
+    ) -> Result<(), MetroError> {
         if !valid_job_id(id) {
             return Err(e(
                 ErrorKind::Fatal,
@@ -242,7 +292,7 @@ impl MetroClient {
             ));
         }
         let bytes = serde_json::to_vec(body).map_err(|_| e(ErrorKind::Fatal, "result: encode"))?;
-        if bytes.len() > MAX_RESULT_BODY {
+        if bytes.len() > max_body {
             return Err(e(ErrorKind::Fatal, "result is too large"));
         }
         let resp = self
@@ -280,13 +330,24 @@ fn status_error(what: &str, status: u16, is_result: bool) -> MetroError {
     }
 }
 
-/// Only a `media_embed` job may be larger than [`MAX_CLAIM_BODY`].
+/// Only a `media_embed` job may be larger than [`MAX_CLAIM_BODY`] (up to
+/// [`MAX_MEDIA_CLAIM_BODY`]), and only a `transcribe` job larger still (up
+/// to [`MAX_TRANSCRIBE_CLAIM_BODY`]).
 pub fn limit_claim(claim: Claim, body_len: usize) -> Claim {
     match claim {
-        Claim::Job(job) if body_len > MAX_CLAIM_BODY && job.operation != "media_embed" => {
-            Claim::Invalid {
-                id: job.id,
-                reason: "the job is too large for its operation".into(),
+        Claim::Job(job) => {
+            let cap = match job.operation.as_str() {
+                "media_embed" => MAX_MEDIA_CLAIM_BODY,
+                "transcribe" => MAX_TRANSCRIBE_CLAIM_BODY,
+                _ => MAX_CLAIM_BODY,
+            };
+            if body_len > cap {
+                Claim::Invalid {
+                    id: job.id,
+                    reason: "the job is too large for its operation".into(),
+                }
+            } else {
+                Claim::Job(job)
             }
         }
         other => other,
@@ -371,7 +432,19 @@ mod tests {
             limit_claim(job("media_embed"), MAX_CLAIM_BODY + 1),
             Claim::Job(_)
         ));
-        for op in ["embed", "complete", "decide", "models"] {
+        assert!(matches!(
+            limit_claim(job("media_embed"), MAX_MEDIA_CLAIM_BODY + 1),
+            Claim::Invalid { .. }
+        ));
+        assert!(matches!(
+            limit_claim(job("transcribe"), MAX_TRANSCRIBE_CLAIM_BODY),
+            Claim::Job(_)
+        ));
+        assert!(matches!(
+            limit_claim(job("transcribe"), MAX_TRANSCRIBE_CLAIM_BODY + 1),
+            Claim::Invalid { .. }
+        ));
+        for op in ["embed", "complete", "decide", "models", "speech"] {
             assert!(matches!(
                 limit_claim(job(op), MAX_CLAIM_BODY + 1),
                 Claim::Invalid { .. }

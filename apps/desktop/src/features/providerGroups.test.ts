@@ -13,6 +13,7 @@ function entry(id: string, name: string, more: Partial<CatalogProvider> = {}): C
     name,
     requiresKey: !device,
     allowCustomUrl: false,
+    usable: true,
     defaultBaseUrl: device ? null : "https://example.invalid/v1",
     execution: device ? "device" : "server",
     description: null,
@@ -175,7 +176,34 @@ test("voice adapters join their provider and say what they're for", () => {
   expect(vendorOf(voice[0]!).key).toBe("openai");
   expect(vendorOf(voice[2]!).key).toBe("custom");
   expect(wayLabel(voice[0]!)).toBe("Speech to text API key");
-  expect(wayLabel(voice[3]!)).toBe("Approved text to speech endpoint");
+  expect(wayLabel(voice[3]!)).toBe("Custom text to speech endpoint (server)");
   const groups = pickerGroups([...CATALOG, ...voice], { query: "", capability: "transcription", vendor: null });
   expect(groups.flatMap((g) => g.paths.map((p) => p.id))).toEqual(["openai-transcription", "custom-transcription"]);
+});
+
+test("voice on this computer is the third way, named for what it is; the web app lists it as desktop-only", () => {
+  const voice: CatalogProvider[] = [
+    entry("openai-transcription", "OpenAI speech to text", { capability: "transcription" }),
+    entry("custom-transcription", "Speech to text on an approved endpoint", { capability: "transcription", requiresKey: false, allowCustomUrl: true, defaultBaseUrl: null }),
+    entry("device-transcription", "Speech to text (on your device)", { capability: "transcription" }),
+    entry("device-speech", "Text to speech (on your device)", { capability: "speech" }),
+  ];
+  const by = (id: string) => voice.find((p) => p.id === id)!;
+  expect(vendorOf(by("device-transcription")).key).toBe("custom");
+  expect(vendorOf(by("device-speech")).mark.logo).toBeUndefined();
+  expect(wayLabel(by("device-transcription"), { packaged: true })).toBe("Speech to text on this computer");
+  expect(wayLabel(by("device-speech"), { packaged: true })).toBe("Text to speech on this computer");
+  expect(wayLabel(by("device-speech"))).toBe("Your text to speech endpoint, via metro-connector");
+  expect(methodDetail(by("device-transcription"), { packaged: true })).toBe("Such as a local Whisper server · Your key stays on this computer");
+  expect(methodDetail(by("device-transcription"), { packaged: true, devices: false })).toBe("Available in the desktop app");
+  // The three ways of a capability, OpenAI first, then this computer before the server.
+  const all = [...CATALOG, ...voice];
+  const groups = pickerGroups(all, { query: "", capability: "transcription", vendor: null }, { packaged: true });
+  expect(groups.flatMap((g) => g.paths.map((p) => p.id))).toEqual(["openai-transcription", "device-transcription", "custom-transcription"]);
+  // The web app keeps the voice way on this computer (it says it's desktop-only) and drops other device ways.
+  const web = pickerGroups(all, ALL, { packaged: true, devices: false }).flatMap((g) => g.paths.map((p) => p.id));
+  expect(web).toContain("device-transcription");
+  expect(web).toContain("device-speech");
+  expect(web).not.toContain("device-openai-compatible");
+  expect(ids(pickerGroups(all, { ...ALL, query: "whisper" }, { packaged: true }))).toEqual(["device-transcription"]);
 });

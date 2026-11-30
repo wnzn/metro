@@ -4,7 +4,7 @@
 // searches and workspace files. Feature code passes semantic props only;
 // every class and color decision is here or in theme/theme.json.
 
-import { cleanup, effect, Image, Scroll, signal, Text, token, View, WebView, windowSize } from "nsh";
+import { announce, Clipboard, cleanup, effect, Image, Scroll, signal, Text, token, View, WebView, windowSize } from "nsh";
 import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
 import { Button, Menu, MenuItem } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
@@ -13,6 +13,8 @@ import folderIcon from "./icons/inspector/folder.svg";
 import forwardIcon from "./icons/inspector/forward.svg";
 import globeIcon from "./icons/inspector/globe.svg";
 import minimizeIcon from "./icons/inspector/minimize.svg";
+import expandIcon from "./icons/inspector/expand.svg";
+import restoreIcon from "./icons/inspector/restore.svg";
 import refreshIcon from "./icons/inspector/refresh.svg";
 import slidersIcon from "./icons/inspector/sliders.svg";
 import fileIcon from "./icons/file.svg";
@@ -22,6 +24,7 @@ import chevronRightIcon from "./icons/chevron-right.svg";
 import moreIcon from "./icons/more.svg";
 import plusIcon from "./icons/plus.svg";
 import agentIcon from "./icons/agent.svg";
+import copyIcon from "./icons/copy.svg";
 import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
@@ -32,7 +35,7 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const GLYPHS = {
   back: backIcon, forward: forwardIcon, refresh: refreshIcon, external: externalIcon, globe: globeIcon,
   folder: folderIcon, file: fileIcon, search: searchIcon, settings: slidersIcon, minimize: minimizeIcon,
-  close: closeIcon, open: chevronRightIcon, more: moreIcon, plus: plusIcon, agent: agentIcon,
+  close: closeIcon, open: chevronRightIcon, expand: expandIcon, restore: restoreIcon, more: moreIcon, plus: plusIcon, agent: agentIcon, copy: copyIcon,
 } as const satisfies Record<string, ImageAsset>;
 export type InspectorGlyph = keyof typeof GLYPHS;
 
@@ -48,6 +51,12 @@ function Glyph(props: { name: InspectorGlyph; muted?: boolean; size?: 14 | 16 })
 
 /** Narrower than this, the conversation stops making room for the panel and the panel floats over it. */
 const MIN_READING_WIDTH = 360;
+/** Points of the conversation that always show beside the widest floating inspector (the panel's inset included). */
+export const INSPECTOR_REMAINDER = 120;
+
+/** The width of the mounted InspectorHost's conversation column (points); null until laid out or while none is mounted. */
+export const inspectorHostWidth = signal<number | null>(null);
+let hostOwner: object | null = null;
 
 /**
  * The conversation area the inspector floats over: its children fill it,
@@ -67,6 +76,10 @@ export function InspectorHost(props: {
 }) {
   const area = signal<number | null>(null);
   const width = signal<number | null>(null);
+  // One host shows at a time; a host going away after the next one mounted leaves that one's width.
+  const me = {};
+  effect(() => { const w = width(); hostOwner = me; inspectorHostWidth.set(w); });
+  cleanup(() => { if (hostOwner === me) { hostOwner = null; inspectorHostWidth.set(null); } });
   const reserve = () => {
     const r = props.reserve ?? 0;
     const w = width();
@@ -309,6 +322,59 @@ export function InspectorButton(props: Testable & {
 
 // ---------------------------------------------------------------- content
 
+/** Longest run of an origin drawn without a place to wrap (points are tight in a narrow card). */
+const ORIGIN_CHUNK = 14;
+
+/**
+ * An origin split into pieces a line may wrap between: after `://`, `.`,
+ * `:`, `-` and `/`, and inside any longer run. Joined, they are the origin,
+ * character for character.
+ */
+export function originChunks(origin: string): string[] {
+  const out: string[] = [];
+  for (const part of origin.match(/[^.:/-]*(?::\/\/|[.:/-])?/g) ?? []) {
+    for (let i = 0; i < part.length; i += ORIGIN_CHUNK) out.push(part.slice(i, i + ORIGIN_CHUNK));
+  }
+  return out;
+}
+
+/**
+ * An exact web origin, always whole: it wraps onto as many lines as it
+ * needs, never cut short, and a Copy button puts the exact text on the
+ * clipboard (copying the wrapped pieces could pick up line breaks). For a
+ * site a person is asked to trust, in an approval or a list of sites.
+ */
+export function ExactOrigin(props: Testable & { origin: string; copy?: boolean }) {
+  return (
+    <View class="flex-row items-start gap-(--space-1) min-w-0">
+      <View class="flex-1 min-w-0 flex-row flex-wrap" testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.origin}>
+        <Each of={originChunks(props.origin)}>
+          {c => <Text class={cx(textClass.sm, "font-mono text-foreground")}>{c()}</Text>}
+        </Each>
+      </View>
+      <If when={props.copy !== false}>
+        <InspectorButton glyph="copy" accessibilityLabel={`Copy ${props.origin}`} tooltip="Copy the exact address"
+          testID={props.testID ? `${props.testID}-copy` : undefined}
+          onPress={() => {
+            void Clipboard.writeText(props.origin).then(() => announce("Copied."), () => announce("Couldn't copy."));
+          }} />
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Requests pinned above a tab's own content (the browser's approvals): never
+ * more than about half a tall panel, scrolling inside when there are more.
+ */
+export function InspectorPinned(props: { children?: JSX.Element; testID?: string }) {
+  return (
+    <Scroll class="shrink-0 border-b border-border" style={{ maxHeight: Math.max(160, Math.round(windowSize().height * 0.4)) }} testID={props.testID}>
+      <View class="flex-col gap-(--space-2) px-(--space-3) py-(--space-2)">{props.children}</View>
+    </Scroll>
+  );
+}
+
 /** The scrolling body of a tab. */
 export function InspectorBody(props: { children?: JSX.Element; testID?: string }) {
   return (
@@ -482,10 +548,16 @@ export function BrowserFrame(props: Testable & {
     // Use the browser's default light canvas behind transparent documents,
     // not Metro's theme. Author backgrounds still paint on top; the
     // fallback does not inject a script or stylesheet.
+    // Keep the hidden tab laid out at the layer's size, clipped to its left.
+    // Explicit dimensions let it resize without relying on opposing offsets
+    // to size the native view. Never display:none (see FloatingLayer).
     <WebView
-      class={cx("flex-1 min-h-0 bg-white", props.hidden && "hidden")}
+      class={cx("min-h-0 bg-white", props.hidden ? "absolute top-0 w-full h-full opacity-0 pointer-events-none" : "flex-1")}
+      style={props.hidden ? { left: "-100%" } : undefined}
       src={props.src}
       incognito
+      disabled={props.hidden}
+      focusable={props.hidden ? false : undefined}
       ref={props.viewRef}
       injectedJavaScriptBeforeContentLoaded={props.beforeContent}
       onMessage={props.onMessage ? e => props.onMessage!(e.data) : undefined}
@@ -523,7 +595,7 @@ export function BrowserTabStrip(props: Testable & {
                   testID={`browser-tab:${t().id}`}
                   class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
                   <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
-                  <Text class={cx(textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
+                  <Text class={cx("min-w-0 shrink", textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
                   <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
                 </View>
                 <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
@@ -576,10 +648,22 @@ export function LayerSlot(props: Testable & { onRect: (rect: LayerRect | null) =
  */
 export function FloatingLayer(props: Testable & { rect: LayerRect | null; children?: JSX.Element }) {
   const r = () => props.rect;
+  // Hidden, it stays laid out at its last size, off screen and without
+  // input, never display:none: on Linux GTK (WebKitGTK 2.54, NSH 0.6.1) a
+  // page whose view was resized while display:none kept its old viewport
+  // for good, even after later resizes.
+  let last = { width: 1, height: 1 };
+  const style = () => {
+    const rect = r();
+    if (rect) {
+      last = { width: rect.width, height: rect.height };
+      return { position: "fixed" as const, left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: 20 };
+    }
+    return { position: "fixed" as const, left: -(last.width + 64), top: 0, width: last.width, height: last.height };
+  };
   return (
-    <View class={cx("flex-col overflow-hidden bg-background", !r() && "hidden")} testID={props.testID} accessibilityElementsHidden={!r()}
-      style={r() ? { position: "fixed", left: r()!.x, top: r()!.y, width: r()!.width, height: r()!.height, zIndex: 20 }
-        : { position: "fixed", left: 0, top: 0, width: 1, height: 1 }}>
+    <View class={cx("flex-col overflow-hidden bg-background", !r() && "pointer-events-none")} testID={props.testID} accessibilityElementsHidden={!r()}
+      style={style()}>
       {props.children}
     </View>
   );

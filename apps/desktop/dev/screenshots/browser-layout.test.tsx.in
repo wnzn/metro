@@ -1,0 +1,47 @@
+import { expect, open, test } from "nsh/test";
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`GTK WebView keeps its real viewport when hidden in ${scheme}`, async () => {
+    const app = await open("./browser-layout.fixture.tsx", { platform: "linux", width: 1200, height: 800 });
+    await app.setViewport(1200, 800);
+    await app.waitFor("text:Window 1200");
+    await app.press(`id:use-${scheme}`);
+    await app.waitFor(`text:Theme ${scheme}`);
+    const slot = () => app.texts().find(t => /^Slot [1-9]\d+×[1-9]\d+$/.test(t))?.slice(5);
+    await app.waitUntil(() => !!slot());
+    const initial = slot()!;
+    const assertViewports = async (phase: string, size: string) => {
+      const report = (id: string) => app.texts().find(t => t.startsWith(`${id} `)) ?? "";
+      await app.waitUntil(() => [report("First"), report("Second")].every(t => / \d+×\d+ load=\d+$/.test(t)));
+      // Native page reports are asynchronous. The size must converge while
+      // the tab is still hidden; do not show it to take the measurement.
+      try {
+        await app.waitUntil(() => report("First") === `First ${size} load=1` &&
+          report("Second") === `Second ${size} load=1`, { timeout: 3500 });
+      } finally {
+        console.log(`${scheme} ${phase}: expected ${size}; ${report("First")}; ${report("Second")}`);
+      }
+      expect(report("First")).toBe(`First ${size} load=1`);
+      expect(report("Second")).toBe(`Second ${size} load=1`);
+    };
+    await assertViewports("first visible, second hidden", initial);
+    await app.press("id:switch-tab");
+    await assertViewports("first hidden, second visible", initial);
+    await app.setViewport(860, 680);
+    await app.waitFor("text:Window 860");
+    await app.waitUntil(() => !!slot() && slot() !== initial);
+    const resized = slot()!;
+    await assertViewports("resized with first still hidden", resized);
+    await app.press("id:toggle-layer");
+    await assertViewports("whole layer hidden", resized);
+    await app.setViewport(1200, 800);
+    await app.waitFor("text:Window 1200");
+    await app.waitUntil(() => slot() === initial);
+    await app.press("id:clear-samples");
+    await assertViewports("whole layer hidden after window resize; keeps last slot", resized);
+    await app.press("id:toggle-layer");
+    await assertViewports("layer shown again", initial);
+    await app.press("id:switch-tab");
+    await assertViewports("first visible again", initial);
+  }, 35_000);
+}

@@ -412,8 +412,22 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
     assert!(bytes > off_bytes);
     let (no_app, no_app_bytes) = text(Availability::NoApp);
-    assert!(no_app.contains("configured Metro desktop app"));
+    assert!(no_app.contains("desktop app is offline"));
+    assert!(no_app.contains("Settings → Web search → Agent browser"));
+    assert!(!no_app.contains("browser_snapshot"));
     assert_eq!(no_app_bytes, off_bytes);
+    // An app online without sites is told apart from no app at all.
+    let (no_sites, no_sites_bytes) = text(Availability::NoSites);
+    assert!(no_sites.contains("online but has no sites"));
+    assert!(no_sites.contains("Settings → Web search → Agent browser"));
+    assert!(!no_sites.contains("browser_snapshot") && !no_sites.contains("offline"));
+    assert_eq!(no_sites_bytes, off_bytes);
+    // An app that can't browse there: its own reason, not "add sites".
+    let (unsupported, unsupported_bytes) = text(Availability::Unsupported);
+    assert!(unsupported.contains("can't run the agent browser on that computer"));
+    assert!(!unsupported.contains("no sites") && !unsupported.contains("add one"));
+    assert!(!unsupported.contains("browser_snapshot"));
+    assert_eq!(unsupported_bytes, off_bytes);
     assert!(
         text(Availability::TurnedOff)
             .0

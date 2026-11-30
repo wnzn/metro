@@ -279,8 +279,8 @@ export async function setMuted(target: MuteTarget, muted: boolean) {
 }
 
 /** Menu entries to mute or unmute a conversation. */
-export function muteItem(id: string, target: MuteTarget, muted: boolean, what: string) {
-  return { id, label: muted ? `Unmute ${what}` : `Mute ${what}`, onPress: () => void setMuted(target, !muted) };
+export function muteItem(id: string, target: MuteTarget, muted: boolean) {
+  return { id, active: muted, onPress: () => void setMuted(target, !muted) };
 }
 
 /** The system-notification setting's name here. */

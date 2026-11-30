@@ -164,10 +164,65 @@ Agents can use a private tab in the **Metro desktop app of the person who
 asked** for ordinary UI and functional testing on development sites they
 explicitly authorize. It never runs on the server, a runner, the web app
 or anyone else's computer. By default the desktop does not accept agent
-browser jobs. For development, start it with `METRO_BROWSER_DEV_ORIGINS`
+browser jobs. In Metro 0.7.1, start it with `METRO_BROWSER_DEV_ORIGINS`
 set to a JSON array of exact origins (for example `["http://localhost:3000"]`).
 Only add test sites you control and supervise the run. This is not for
 security testing, exploitation or offensive workflows.
+
+**Metro 0.7.1 on Linux.** 0.7.1 runs agent actions only through the web
+view's result-returning script evaluation (`evaluate`). The Linux build's
+GTK/WebKitGTK web view on stock NSH 0.6.1 shows pages and takes your own
+typing and clicks, but doesn't offer `evaluate`, so 0.7.1 never takes
+agent browser jobs there. In a native Linux check of the 0.7.1 source (a
+local build in a GTK/WebKitGTK container under Xvfb with a scripted
+model, not a physical Linux session; see
+[acceptance.md](acceptance.md#source-only-agent-browser-on-linux-gtk-2026-11-30-local)),
+agents were not offered the browser tools, with or without a configured
+origin. Your own tabs in the Web tab still work.
+
+**In the source, not released (0.7.2):** **Settings → Web search → Agent
+browser** shows **Ready** or **Off** for this desktop and lists its
+sites: exact origins, https or http on a private address, at most 32.
+Agent actions use one transport on every platform, a message bridge:
+Metro injects its fixed scripts and the page answers once through the
+web view's message channel. It never uses `evaluate`, even where the
+web view offers it. The app checks the bridge with a harmless handshake
+before it accepts agent work. It runs only Metro's fixed snapshot, click, type
+and console scripts (no arbitrary scripts, and no new or trusted input).
+Each answer is one-shot, bounded and treated as untrusted page data, and
+an action that times out is not retried, because it may already have
+happened. Where the handshake fails, the status is **Off** with *This
+computer’s browser can’t run agent actions yet.*, whatever sites are
+listed. The app still reports itself online, but gets no browser jobs,
+and agents are told that your app is online but can't run the agent
+browser on that computer. Ready needs a web view that can run agent
+actions, at least one site, and **Ask me** as your default or in at
+least one Space. In a native Linux check of the source (the same
+container setup as above, not a physical Linux session; see
+[acceptance.md](acceptance.md)), a scripted agent opened a listed site,
+read it, typed into a field, clicked a button and read the console, and
+the page itself recorded the typing and the click. macOS and Windows
+remain unverified. Against a Metro 0.7.1 server, this app claims jobs the
+0.7.1 way (only while it is ready), because that server doesn't accept
+the new readiness fields.
+Type a site such as `localhost:3000`: without a scheme, a private host
+gets `http://` and any other `https://`; a path, query or fragment is
+refused rather than dropped. The list stays on this device; it isn't
+synced to your other devices, and the server only sees the exact origin
+an agent asks to approve. On a desktop whose web view can run agent
+actions, one site makes the browser ready; with none (and no environment
+origins) it stays off, and agents are told your app is open but has no
+sites set up. Origins from
+`METRO_BROWSER_DEV_ORIGINS` (at most 32; one invalid entry and none
+count) still work and are shown read-only there; change them in the
+environment. When an agent asks for an origin that
+isn't listed, the approval offers to allow it for that run only or
+**Always allow this site**, which adds it to the list and approves it.
+Both keep per-run approval: a later run asks again for the same site.
+Removing a site doesn't withdraw an approval a running run already has;
+emptying the list stops all browser jobs on this computer.
+Everything else below is unchanged, including **Ask me** / **Off**, the
+per-Space choices and the opt-ins.
 
 - **Who allows it.** A Space owner adds **Test in the browser** to an agent's
   tools (off by default). In personal Chat, turn on **Allow the browser in
@@ -177,7 +232,8 @@ security testing, exploitation or offensive workflows.
   in Settings → Web search → Agent browser, with an optional choice per
   Space:
   - **Ask me** (default): each exact development origin asks once per
-    run in the Web tab. A legacy Allow choice also asks.
+    run in the Web tab, with the desktop app in the foreground. A legacy
+    Allow choice also asks.
   - **Off**: agents get no browser.
 - **What it can open.** https pages, or http on a private address (a dev
   server on your computer or network). Metro decides "private" from the
@@ -203,10 +259,12 @@ security testing, exploitation or offensive workflows.
   Metro does not change a page's own theme. If all four slots are in use,
   close a tab before opening another. Metro never replaces a tab to make
   room. Signing out closes all tabs.
-- **Supervision limit.** In a Linux GTK/Xvfb fixture, hiding and showing
-  a WebView could leave the displayed page on the old frame even after
-  the URL, title and document changed. Physical Linux sessions and a live
-  agent driving the native browser were not tested. If the displayed page
+- **Supervision limit.** In a Linux GTK/Xvfb fixture of 0.7.1, hiding and
+  showing a WebView could leave the displayed page on the old frame even
+  after the URL, title and document changed. In the source, hidden tabs
+  stay laid out at size instead, and a live agent drove the page in the
+  same kind of container (above); physical Linux sessions weren't tested.
+  If the displayed page
   stops matching navigation, stop the run. Don't keep testing or rely on
   that frame to supervise the agent.
 - **What others see.** People who can read the conversation see the
