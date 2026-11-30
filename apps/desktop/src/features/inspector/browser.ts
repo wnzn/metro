@@ -13,7 +13,7 @@
 //   script as the action, sent through the message bridge (bridge.ts); no
 //   `evaluate`, and no native or trusted input. A click or type whose
 //   answer is lost is reported as such (`action_uncertain`), never retried.
-// - The agent's tab stays on exact development origins authorized for
+// - The agent's tab stays on exact origins authorized for
 //   the run. Other navigation is stopped when NSH reports it (addresses.ts).
 // - Approvals reach this app as jobs too: the Web tab shows the request and
 //   the person's choice answers it.
@@ -23,10 +23,9 @@
 
 import { batch, signal, untracked } from "nsh";
 import type { WebViewNavigation } from "nsh";
-import { checkPage, exactOrigin } from "./addresses";
+import { checkPage, exactOrigin, privateAgentHost } from "./addresses";
 import { bridgeAbandon, bridgeCall, bridgeMessage } from "./bridge";
 import type { BridgeView } from "./bridge";
-import { isBrowserSite } from "./browserSites";
 
 export const MAX_TABS = 4;
 /** How long an agent job waits for the person to release a tab they took over. */
@@ -68,11 +67,11 @@ export type ApprovalRequest = {
   kind: "origin";
   /** The page the agent asked to open there. */
   url: string;
-  /** The exact development origin proposed for this run (the URL's own). */
+  /** The exact origin proposed for this run (the URL's own). */
   origin: string;
   agent: string;
-  /** The origin was on this device's sites when the request arrived. */
-  listed: boolean;
+  /** Whether this is a private development site. */
+  privateSite: boolean;
 };
 
 export const tabs = signal<BrowserTab[]>([]);
@@ -118,6 +117,7 @@ const decisions = new Map<string, { resolve: (d: "approve" | "deny") => void; ti
 let reveal: () => boolean = () => false;
 
 export function setRevealer(fn: () => boolean) { reveal = fn; }
+export function revealBrowser() { return reveal(); }
 
 const tab = (id: string) => untracked(tabs).find(t => t.id === id) ?? null;
 function patch(id: string, change: Partial<BrowserTab>) {
@@ -285,7 +285,7 @@ export function navigated(id: string, e: WebViewNavigation): boolean {
     patch(id, {
       loading: false,
       notice: check.reason === "origin"
-        ? "Stopped a page outside the development origins approved for this agent."
+        ? "Stopped a page outside the origins authorized for this agent."
         : "Only https pages, or http on this computer or your network, open here, so that page was stopped.",
     });
     wake(navWaiters, id);
@@ -321,8 +321,15 @@ window.addEventListener("unhandledrejection", function(e) { var r = e.reason; po
 
 // ---------------------------------------------------------------- page scripts
 
+// Shared by the fixed read and action scripts. Never infer secrets from
+// arbitrary page text; these are explicit HTML hints for credential fields.
+const CREDENTIAL_FIELD = `var credential = function(el) {
+  return el.type === "password" || /(?:^|\\s)(?:username|current-password|new-password|one-time-code|webauthn)(?:\\s|$)/i.test(el.getAttribute("autocomplete") || "");
+};`;
+
 /** Reads the page and gives each element a ref the next actions use. */
 const SNAPSHOT_SCRIPT = (seed: number, token: string) => `(function(){
+${CREDENTIAL_FIELD}
 var refs = Object.create(null), n = ${seed};
 document.__metroSnapshot = { token: ${JSON.stringify(token)}, refs: refs };
 var shown = function(el) { var r = el.getBoundingClientRect(); if (!r.width && !r.height) return false; var s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none"; };
@@ -341,7 +348,7 @@ document.querySelectorAll("a[href]").forEach(function(a) { if (links.length < 80
 document.querySelectorAll("input,textarea,select,[contenteditable=true],[contenteditable='']").forEach(function(f) {
   var t = (f.getAttribute("type") || (f.isContentEditable ? "editable" : f.tagName)).toLowerCase();
   if (fields.length >= 40 || !shown(f) || ["hidden", "submit", "button", "reset", "image"].indexOf(t) >= 0) return;
-  var v = t === "password" ? null : (t === "checkbox" || t === "radio") ? (f.checked ? "checked" : "unchecked") : f.isContentEditable ? f.innerText : f.value;
+  var v = credential(f) ? null : (t === "checkbox" || t === "radio") ? (f.checked ? "checked" : "unchecked") : f.isContentEditable ? f.innerText : f.value;
   var item = { ref: ref(f), text: clean(t + " " + label(f), 160) };
   if (v !== null && v !== undefined && v !== "") item.value = clean(v, 200);
   fields.push(item);
@@ -355,6 +362,7 @@ return { v: 1, url: location.href, title: document.title, text: text.slice(0, 16
 // Recheck after focus and page handlers, which can change the URL, replace
 // the target, or move it into another form even within one evaluation.
 const TARGET = `(function(r, token, text, submit) {
+  ${CREDENTIAL_FIELD}
   var doc = document, url = location.href, state = doc.__metroSnapshot;
   var el = state && state.refs[r], form = el && el.form;
   var current = function() { return document === doc && location.href === url &&
@@ -373,9 +381,11 @@ const TARGET = `(function(r, token, text, submit) {
       button && el.hasAttribute("formtarget") ? el.formTarget : form.target);
   };
   if (!el || !current()) return { error: "unknown_ref" };
+  if (credential(el)) return { error: text === null ? "no_page" : "not_editable" };
   el.scrollIntoView({ block: "center", inline: "center" });
   if (el.focus) el.focus();
   if (!current()) return { error: "unknown_ref" };
+  if (credential(el)) return { error: text === null ? "no_page" : "not_editable" };
   if (text === null) {
     if (typeof el.click !== "function" || el.disabled) return { error: "unknown_ref" };
     var link = el.closest("a[href]");
@@ -626,7 +636,7 @@ const APPROVAL_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /**
  * An approval request as the Web tab may show it: an exact origin that is
  * the URL's own, on an address the browser may open; null otherwise (then
- * it's denied without being shown). `listed`: on this device's sites now.
+ * it's denied without being shown).
  */
 export function approvalRequest(job: Job): ApprovalRequest | null {
   const r = job.request;
@@ -637,6 +647,7 @@ export function approvalRequest(job: Job): ApprovalRequest | null {
   let url: URL;
   try { url = new URL(r.url); } catch { return null; }
   if (url.origin !== exact.origin) return null;
+  const privateSite = privateAgentHost(url.hostname);
   return {
     jobId: job.id,
     approvalId: r.approval_id,
@@ -644,7 +655,7 @@ export function approvalRequest(job: Job): ApprovalRequest | null {
     url: url.href,
     origin: exact.origin,
     agent: typeof r.agent === "string" && r.agent.trim() ? r.agent.trim().slice(0, 64) : "An agent",
-    listed: isBrowserSite(exact.origin),
+    privateSite,
   };
 }
 

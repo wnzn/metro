@@ -463,19 +463,22 @@ fn fake_app(
     user: &'static str,
     decide: fn(&Value) -> &'static str,
 ) -> (tokio::task::JoinHandle<()>, Seen) {
+    fake_app_with(state, user, decide, HostSetup::READY)
+}
+
+fn fake_app_with(
+    state: &AppState,
+    user: &'static str,
+    decide: fn(&Value) -> &'static str,
+    setup: HostSetup,
+) -> (tokio::task::JoinHandle<()>, Seen) {
     let seen: Seen = Arc::default();
     let (state, log) = (state.clone(), seen.clone());
     let task = tokio::spawn(async move {
         loop {
             let Some(job) = state
                 .browser
-                .claim(
-                    &state.db,
-                    user,
-                    HOST,
-                    HostSetup::READY,
-                    Duration::from_millis(200),
-                )
+                .claim(&state.db, user, HOST, setup, Duration::from_millis(200))
                 .await
             else {
                 continue;
@@ -498,6 +501,113 @@ fn fake_app(
         }
     });
     (task, seen)
+}
+
+const PUBLIC_HOST: HostSetup = HostSetup {
+    public_always: true,
+    ..HostSetup::READY
+};
+
+#[tokio::test]
+async fn public_always_is_explicit_and_never_grants_private_or_later_ask() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let (app, seen) = fake_app_with(&state, "alice", |_| "approve", PUBLIC_HOST);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        state_at_start(&state, "alice", None).await,
+        Availability::Offered
+    );
+    let ctx = chat_ctx(&state, "alice");
+    let url = "https://www.google.com/";
+    ctx.call(OPEN, json!({"url": url})).await.unwrap();
+    ctx.call(OPEN, json!({"url": "https://127.0.0.1:8443/"}))
+        .await
+        .unwrap();
+    for mode in [Mode::Approve, Mode::Allow] {
+        set_prefs(&state.db.lock(), "alice", true, mode).unwrap();
+        // A fresh run tests legacy separately; the first Ask uses the same
+        // run and must not pick up the earlier automatic authorization.
+        let ctx = if mode == Mode::Approve {
+            ctx.clone()
+        } else {
+            chat_ctx(&state, "alice")
+        };
+        ctx.call(OPEN, json!({"url": url})).await.unwrap();
+    }
+    app.abort();
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.iter().map(|(op, _)| op.as_str()).collect::<Vec<_>>(),
+        [
+            "open", "approve", "open", "approve", "open", "approve", "open"
+        ]
+    );
+    assert_eq!(
+        seen[0].1["public_always"],
+        json!({"origins": ["https://www.google.com"], "space_id": null})
+    );
+    assert_eq!(seen[1].1["origin"], "https://127.0.0.1:8443");
+    assert!(
+        seen[1..]
+            .iter()
+            .all(|(_, req)| req.get("public_always").is_none())
+    );
+}
+
+#[tokio::test]
+async fn automatic_jobs_are_revoked_at_claim_and_result_after_mode_changes() {
+    let state = state().await;
+    let db = &state.db;
+    let hosts = &state.browser;
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    hosts
+        .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_millis(1))
+        .await;
+    for claimed in [false, true] {
+        set_prefs(&db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+        let (hosts2, grant2) = (hosts.clone(), grant.clone());
+        let pending = tokio::spawn(async move {
+            hosts2
+                .dispatch(
+                    &grant2,
+                    HOST,
+                    "open",
+                    json!({"public_always": {"space_id": null}}),
+                    Duration::from_secs(2),
+                )
+                .await
+        });
+        let job = if claimed {
+            Some(
+                hosts
+                    .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_secs(1))
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+        if let Some(job) = job {
+            hosts
+                .complete(db, "alice", HOST, &job.id, Ok(json!({"v": 1})))
+                .await
+                .unwrap();
+        } else {
+            assert!(
+                hosts
+                    .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_millis(100))
+                    .await
+                    .is_none()
+            );
+        }
+        assert!(matches!(pending.await.unwrap(), Err(HostError::Revoked(_))));
+    }
 }
 
 fn chat_events(state: &AppState, user: &str) -> Vec<(String, String)> {
@@ -565,7 +675,7 @@ async fn asks_for_each_exact_development_origin_in_a_run() {
         .unwrap_err();
     assert!(
         err.to_string()
-            .contains("You didn't let the agent use that development origin"),
+            .contains("You didn't let the agent use that origin"),
         "{err}"
     );
     app.abort();
@@ -665,10 +775,12 @@ fn long_poll(
 const NO_SITES: HostSetup = HostSetup {
     configured: false,
     supported: true,
+    public_always: false,
 };
 const UNSUPPORTED: HostSetup = HostSetup {
     configured: true,
     supported: false,
+    public_always: false,
 };
 
 fn snapshot_job(hosts: &Hosts, grant: &Grant) -> tokio::task::JoinHandle<Result<Value, HostError>> {
@@ -734,11 +846,11 @@ async fn an_app_without_sites_is_online_but_never_gets_a_job() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("online but has no sites"), "{err}");
-    assert!(err.contains(SETTINGS), "{err}");
+    assert!(err.contains("update that older app"), "{err}");
     let (text, code) = host_error_text(&HostError::Offline, "your");
     assert_eq!(code, "offline");
     assert!(
-        text.contains("is offline") && text.contains(SETTINGS),
+        text.contains("is offline") && text.contains("open the desktop app"),
         "{text}"
     );
     assert!(
@@ -819,6 +931,7 @@ async fn an_app_that_cant_browse_is_online_gets_no_job_and_ranks_below_one_witho
             HostSetup {
                 configured: false,
                 supported: false,
+                public_always: false,
             },
             Duration::from_millis(1),
         )

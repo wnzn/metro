@@ -72,6 +72,11 @@ export function privateHost(hostname: string): boolean {
   return !host.includes(".") || host === "localhost" || LOCAL_SUFFIXES.some(s => host.endsWith(s));
 }
 
+/** Recognized private destinations are never automatically authorized. */
+export function privateAgentHost(hostname: string): boolean {
+  return privateHost(hostname) || hostname.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
+}
+
 export type PageCheck = { ok: true } | { ok: false; reason: "origin" | "scheme" };
 
 /**
@@ -91,13 +96,15 @@ export function checkPage(url: string, guard: readonly string[] | null): PageChe
   return { ok: true };
 }
 
-/** Most development sites one list holds (the device list and the environment's, each). */
-export const MAX_BROWSER_SITES = 32;
+/** Preserve the legacy environment configuration's all-or-nothing limit. */
+export const MAX_ENV_BROWSER_ORIGINS = 32;
+const MAX_ORIGIN_BYTES = 2048;
 
 export type OriginCheck = { ok: true; origin: string } | { ok: false; error: string };
 
 const ORIGIN_ERRORS = {
-  empty: "Enter a site address, such as http://localhost:3000.",
+  empty: "Enter a site address, such as https://example.com.",
+  length: "Use a site address of at most 2,048 bytes.",
   address: "That isn't a web address.",
   scheme: "Use https, or http only for a private address such as localhost or 192.168.x.x.",
   credentials: "Leave out the user name and password.",
@@ -114,6 +121,7 @@ const ORIGIN_ERRORS = {
  */
 export function exactOrigin(text: unknown): OriginCheck {
   if (typeof text !== "string" || !text) return { ok: false, error: ORIGIN_ERRORS.empty };
+  if (new TextEncoder().encode(text).length > MAX_ORIGIN_BYTES) return { ok: false, error: ORIGIN_ERRORS.length };
   let url: URL;
   try { url = new URL(text); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
   if (url.username || url.password) return { ok: false, error: ORIGIN_ERRORS.credentials };
@@ -132,6 +140,7 @@ export function exactOrigin(text: unknown): OriginCheck {
 export function siteFromInput(input: string): OriginCheck {
   const text = input.trim();
   if (!text) return { ok: false, error: ORIGIN_ERRORS.empty };
+  if (new TextEncoder().encode(text).length > MAX_ORIGIN_BYTES) return { ok: false, error: ORIGIN_ERRORS.length };
   // A backslash reads as a path separator in http(s) addresses.
   if (/[\s\\]/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
   const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
@@ -156,7 +165,7 @@ export function siteFromInput(input: string): OriginCheck {
 
 /**
  * The exact origins `METRO_BROWSER_DEV_ORIGINS` (a JSON array) names. All
- * or nothing: one invalid entry, or more than MAX_BROWSER_SITES, and the
+ * or nothing: one invalid entry, or more than MAX_ENV_BROWSER_ORIGINS, and the
  * environment adds none.
  */
 export function developmentOrigins(value: string | undefined): ReadonlySet<string> {
@@ -164,7 +173,7 @@ export function developmentOrigins(value: string | undefined): ReadonlySet<strin
   if (!value) return origins;
   try {
     const values: unknown = JSON.parse(value);
-    if (!Array.isArray(values) || values.length > MAX_BROWSER_SITES) return origins;
+    if (!Array.isArray(values) || values.length > MAX_ENV_BROWSER_ORIGINS) return origins;
     for (const text of values) {
       const check = exactOrigin(text);
       if (!check.ok) return new Set();

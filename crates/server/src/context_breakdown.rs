@@ -201,7 +201,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             let browser = if agent.allows(crate::browser::BROWSER) {
                 crate::browser::state_at_start(state, user, Some(&space_id)).await
             } else {
-                crate::browser::Availability::Off
+                crate::browser::Availability::AgentOptOut
             };
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
@@ -236,7 +236,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             let browser = if browser {
                 crate::browser::state_at_start(state, user, None).await
             } else {
-                crate::browser::Availability::Off
+                crate::browser::Availability::ChatOptOut
             };
             let web = if web {
                 crate::prompt::web_state(

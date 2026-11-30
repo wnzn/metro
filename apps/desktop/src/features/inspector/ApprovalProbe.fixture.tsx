@@ -6,10 +6,8 @@ import { setWebViewForTests } from "./state";
 // The headless host cannot load a native page. Once the Web tab shows (after
 // sign-in, whose session change clears pending approvals), three
 // agent approvals arrive as relayed jobs would (each person's answer is
-// written to `probe.decision.<approval id>` in Storage; a fourth, for public
-// http, is denied without a card), plus one for an
-// origin already on this device's sites (`listed`, shown only: it has no
-// job waiting on it).
+// written to `probe.decision.<approval id>` in Storage; public http is
+// denied without a card).
 setWebViewForTests(true);
 
 const LONG = "https://preview-1234567890.feature-branch-with-a-long-name.staging.example-company.test:8443";
@@ -29,7 +27,7 @@ effect(() => {
     // Public http is never an origin agents may open: denied, no card.
     ask("e", "http://public.example.org/");
     approvals.set([...approvals(), {
-      jobId: `bj_${"d".repeat(32)}`, approvalId: "ba-d", kind: "origin", url: "http://127.0.0.1:3000/", origin: "http://127.0.0.1:3000", agent: "Scout", listed: true,
+      jobId: `bj_${"d".repeat(32)}`, approvalId: "ba-d", kind: "origin", url: "http://127.0.0.1:3000/", origin: "http://127.0.0.1:3000", agent: "Scout", privateSite: true,
     }]);
   });
 });

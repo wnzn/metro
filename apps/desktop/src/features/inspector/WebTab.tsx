@@ -11,9 +11,7 @@
 //   drives a tab here, live. It's marked, says which agent is using it, and
 //   Take over pauses the agent until Release. Its approvals show above the
 //   tabs with the full origin, and the person's choice answers them: Allow
-//   for this run, Always allow this site (adds the origin to this device's
-//   sites, then allows this run; later runs still ask), or Don't allow. An
-//   origin already listed offers only Allow for this run and Don't allow.
+//   for this run, or Don't allow. Neither choice saves the site.
 // - Expand and Restore (a floating inspector only, saved on this device):
 //   Expand fills the conversation's transcript area with the inspector
 //   while the Web tab shows; the composer stays. The pages are native views
@@ -43,7 +41,6 @@ import {
   loadFailed, MAX_TABS, navigated, openTab, pageMessage, release, reload, takeOver, tabs,
 } from "./browser";
 import type { ApprovalRequest, BrowserTab } from "./browser";
-import { addBrowserSite } from "./browserSites";
 import { askWebView, webViewAvailable } from "./state";
 import { stagedDownload, webItems } from "./web";
 import type { WebPageItem } from "./web";
@@ -187,42 +184,23 @@ export function approvalOrigin(r: ApprovalRequest): string | null {
   } catch { return null; }
 }
 
-/** Whether the origin is already on this device's sites (the host says so per request). */
-const approvalListed = (r: ApprovalRequest) => r.listed === true;
-
 function ApprovalCard(props: { request: ApprovalRequest }) {
   const r = () => props.request;
   const id = () => r().approvalId;
   const origin = () => approvalOrigin(r());
-  const listed = () => approvalListed(r());
-  const error = signal<string | null>(null);
-  const message = () => listed()
-    ? `${r().agent} wants to test this site in this run. It's on your sites; allow it only for controlled testing. The agent works while its tab is open in the foreground.`
-    : `${r().agent} wants to test this site in this run. Allow it only if it's a site you control for testing. The agent works while its tab is open in the foreground.`;
-  const always = () => {
-    const o = origin();
-    if (!o) return;
-    const failed = addBrowserSite(o);
-    if (failed) { error.set(failed); announce(failed); return; }
-    decide(r().jobId, "approve");
-  };
+  const message = () => r().privateSite
+    ? `${r().agent} wants to open and interact with this private development site while you watch. Allow it only if you control the site. This approval ends with the run.`
+    : `${r().agent} wants to open and interact with pages at this exact address while you watch. This approval ends with the run and does not save the site.`;
   return (
-    <Banner tone="warning" variant="inline" testID={`browser-approval:${id()}`} title="Let the agent test this site?">
+    <Banner tone="warning" variant="inline" testID={`browser-approval:${id()}`} title="Let the agent browse this site?">
       <Column gap={2}>
-        <If when={origin()} else={<Label variant="caption" testID={`browser-approval-origin:${id()}`}>A configured development page</Label>}>
+        <If when={origin()} else={<Label variant="caption" testID={`browser-approval-origin:${id()}`}>Site address unavailable</Label>}>
           {o => <ExactOrigin origin={o()} testID={`browser-approval-origin:${id()}`} />}
         </If>
         <Label variant="caption" color="muted">{message()}</Label>
-        <If when={error()}>
-          {m => <Label variant="caption" color="danger" testID={`browser-approval-error:${id()}`}>{m()}</Label>}
-        </If>
         <ActionBar justify="start">
-          <Action label="Allow for this run" variant="primary" compact testID={`browser-approval-allow:${id()}`}
+          <Action label="Allow for this run" variant="primary" compact disabled={!origin()} testID={`browser-approval-allow:${id()}`}
             onPress={() => decide(r().jobId, "approve")} />
-          <If when={!listed() && origin()}>
-            <Action label="Always allow this site" variant="secondary" compact testID={`browser-approval-always:${id()}`}
-              tooltip="Adds it to this computer's sites and allows this run. Later runs still ask." onPress={always} />
-          </If>
           <Action label="Don't allow" variant="ghost" compact testID={`browser-approval-deny:${id()}`} onPress={() => decide(r().jobId, "deny")} />
         </ActionBar>
       </Column>

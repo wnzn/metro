@@ -1463,7 +1463,7 @@ async fn execute_room_run(
                 let user = initiator.id.clone().unwrap_or_default();
                 crate::browser::state_at_start(state, &user, Some(space_id)).await
             } else {
-                crate::browser::Availability::Off
+                crate::browser::Availability::AgentOptOut
             };
             let threads = !is_thread && agent.allows(crate::space_agents::THREADS_TOOL);
             let scope = ReactionScope::Space {
@@ -2629,7 +2629,7 @@ async fn execute_personal_run(
     let browser = if browser {
         crate::browser::state_at_start(&state, &user_id, None).await
     } else {
-        crate::browser::Availability::Off
+        crate::browser::Availability::ChatOptOut
     };
     let web = if web {
         crate::prompt::web_state(

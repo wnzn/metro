@@ -3,22 +3,20 @@
 //
 // - `GET|PUT /v1/browser/prefs`: `{personal_chat, mode, spaces, online}`;
 //   the personal Chat opt-in (off by default) and the default policy
-//   (`off` / `approve` / `allow`, default `approve`).
+//   (`off` / `approve` / `public_always`, default `approve`; legacy `allow` asks).
 // - `PUT /v1/browser/spaces/{sid}/policy` `{mode}`: the person's own override
 //   in a Space they're in; `null` inherits.
 // - `POST /v1/browser/claim` `{host, configured, supported}` waits up to
-//   20 s for a job. `configured`: this app has development sites (never
-//   which); `supported`: its web view can run agent actions. Either false
-//   and the app counts as online but is given no job. Servers before 0.7.2
-//   refuse both fields; then the app sends `{host}` only, and only while
-//   both hold (browserHost.ts).
+//   20 s for a job. `configured` is true on new apps regardless of saved
+//   sites; `supported` means the web view can run actions. `public_always`
+//   advertises support for public-only automatic authorization.
 //   `POST /v1/browser/jobs/{id}/result` answers it. Only the person's own
 //   session claims and answers their jobs; the web app never claims.
 
 import type { RequestFn } from "./client";
 
-export type BrowserMode = "off" | "approve" | "allow";
-export const BROWSER_MODES: readonly BrowserMode[] = ["off", "approve", "allow"];
+export type BrowserMode = "off" | "approve" | "allow" | "public_always";
+export const BROWSER_MODES: readonly BrowserMode[] = ["off", "approve", "allow", "public_always"];
 export type BrowserPrefs = {
   personalChat: boolean;
   mode: BrowserMode;
@@ -26,9 +24,10 @@ export type BrowserPrefs = {
   spaces: Record<string, BrowserMode>;
   /** This app (or another of theirs) is ready to run the browser now. */
   online: boolean;
+  publicAlwaysSupported?: boolean;
 };
 /** What a claim says about this app; never its sites. */
-export type BrowserCapability = { configured: boolean; supported: boolean };
+export type BrowserCapability = { configured: boolean; supported: boolean; publicAlways?: boolean };
 export type BrowserJob = { id: string; op: string; request: Record<string, unknown> };
 
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -37,11 +36,12 @@ const OPS = ["open", "snapshot", "click", "type", "console", "back", "forward", 
 
 export function parseBrowserPrefs(v: unknown): BrowserPrefs | null {
   if (!record(v) || typeof v.personal_chat !== "boolean" || !isMode(v.mode)) return null;
-  const spaces: Record<string, BrowserMode> = {};
+  const spaces: Record<string, BrowserMode> = Object.create(null);
   for (const s of Array.isArray(v.spaces) ? v.spaces : []) {
     if (record(s) && typeof s.space_id === "string" && isMode(s.mode)) spaces[s.space_id] = s.mode;
   }
-  return { personalChat: v.personal_chat, mode: v.mode, spaces, online: v.online === true };
+  return { personalChat: v.personal_chat, mode: v.mode, spaces, online: v.online === true,
+    ...(v.public_always_supported === true ? { publicAlwaysSupported: true } : {}) };
 }
 
 export function parseBrowserJob(v: unknown): BrowserJob | null {
@@ -67,7 +67,8 @@ export function browserApi(request: RequestFn) {
     /** One long poll: a job, or null after about 20 s. */
     browserClaim: async (host: string, capability: BrowserCapability | null, signal?: AbortSignal) =>
       parseBrowserJob(await request("POST", "/v1/browser/claim",
-        capability ? { host, configured: capability.configured, supported: capability.supported } : { host }, signal, 35_000)),
+        capability ? { host, configured: capability.configured, supported: capability.supported,
+          ...(capability.publicAlways ? { public_always: true } : {}) } : { host }, signal, 35_000)),
     browserResult: (id: string, host: string, answer: { ok: true; response: Record<string, unknown> } | { ok: false; error: string }) =>
       request("POST", `/v1/browser/jobs/${encodeURIComponent(id)}/result`, { host, ...answer }),
   };

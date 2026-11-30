@@ -651,19 +651,16 @@ The rules describe the current source. For the published changes, see
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
-  runner, another person's app or the web app. The desktop claims work
-  only while it has at least one exact origin (shown **Ready**; else
-  **Off**) in Settings → Web search → Agent browser: a device-only list
-  (never synced; at most 32; https or http on a private address; the
-  server sees only origins relayed for approval), plus legacy
-  `METRO_BROWSER_DEV_ORIGINS` (a JSON array, at most 32, all or nothing),
-  shown read-only. Each claim says whether the app has sites
-  (`configured`) and, independently, whether its web view can run agent
-  actions (`supported`: shows pages and passed a harmless message-bridge
-  handshake). The bridge is the one transport on every platform; it
-  never uses or depends on `evaluate`, even where advertised.
-  Either false: the app counts as online but gets no job. Ready needs
-  both (and a policy not Off everywhere); unsupported shows Off with
+  runner, another person's app or the web app. For unreleased public
+  HTTPS browsing, the desktop needs a working WebView, not a saved site.
+  Saved sites are device-only and byte-bounded, with no count ceiling;
+  legacy `METRO_BROWSER_DEV_ORIGINS` is read-only (at most 32, all or
+  nothing). A private development origin needs explicit local
+  configuration before asking for approval. New hosts send `configured:
+  true` for old servers, `supported` after a harmless message-bridge
+  handshake, and `public_always` to advertise the new job support. The
+  bridge never uses `evaluate`, even where advertised. Unsupported hosts
+  count as online but get no job, showing Off with
   "This computer’s browser can’t run agent actions yet." The bridge
   injects only Metro's fixed snapshot/click/type/console scripts, adds no
   arbitrary or trusted input, takes one bounded untrusted answer per
@@ -672,30 +669,31 @@ The rules describe the current source. For the published changes, see
   0.7.1 needed `evaluate`, so it can't automate stock NSH 0.6.1 Linux
   GTK/WebKitGTK; a local build of the 0.7.2 bridge drove a real page there in the
   recorded live gate (`docs/acceptance.md`); macOS and Windows stay
-  unverified. A 0.7.1 server refuses the claim's new fields (422, unknown
-  field): the app then sends `{host}` only, and only while ready; other
-  refusals still stop the host. No ready app online at run start:
-  no tools, and the model gets a distinct note (offline, no sites, or
-  unsupported); the same reasons fail a call visibly.
+  unverified. An unknown-field 422 falls back to the 0.7.2 claim, then to
+  `{host}` only while ready for 0.7.1; permission refusals never fall back.
+  If the tool is unoffered, the model gets the reason (agent or Chat
+  opt-in, policy off, offline, unsupported or older host without sites).
   Every call, claim and result rechecks membership, the allowlist (or Chat
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
-  alone set and approve it): `off` / `approve` (default; legacy `allow`
-  also requires approval), a
-  personal default plus per-Space overrides (`null` inherits), removed on
-  leaving and with the Space. Every exact origin needs approval per run and
-  host, and ordinary UI/functional testing only while the tab is in the
-  foreground; approving and every action need the desktop app in the
-  foreground. An unlisted origin may be allowed for that run only, or with
-  **Always allow this site** (adds it to the device list, then approves);
-  neither skips later runs' approval, and adding a site in Settings
-  approves no run. Use only on controlled test sites; no security
-  testing. Approvals are `browser_approval` /
+  alone set and approve it): `off` / `approve` (default, **Ask every
+  time**; legacy `allow` also asks) / `public_always` (**Allow always**,
+  a new explicit option). A personal default plus per-Space overrides
+  (`null` inherits), removed on leaving and with the Space. Ordinary
+  public HTTPS browsing only on request, while the requester supervises
+  the foreground tab. New exact origins need approval per run and host
+  unless the requester enabled `public_always` and the origin is public
+  HTTPS. Private origins always ask. **Allow for this run** does not
+  save a site. Automatic grants are separate from approvals; recheck the
+  policy at delivery, before the desktop's automatic action and at its
+  result. No security testing or unattended browsing. The per-run origin
+  budget is independent of saved sites and fails closed. Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart.
-- Addresses: https, or http on a private address (literal host only, no
-  DNS); public http, other schemes and userinfo are refused. The app stops
+- Addresses: public HTTPS, or HTTP(S) on a configured private address
+  (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
+  userinfo are refused. The app stops
   top-level navigations outside approved origins when NSH reports them.
   This is not network isolation: it doesn't prevent the initial request or
   restrict requests made by the page.

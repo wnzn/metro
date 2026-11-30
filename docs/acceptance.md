@@ -3,6 +3,29 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: public HTTPS agent browser (2026-12-01, local)
+
+- Targeted Metro server browser unit tests and HTTP tests exercised opt-ins,
+  legacy `allow`, explicit `public_always`, rechecks at claim and result
+  after switching back to Ask, and the legacy claim shapes.
+- NSH typecheck and targeted browser, bridge, settings and inspector tests
+  used fake page or server jobs. They cover approval once for the exact
+  origin without saving, no approval for a new origin by default, public
+  automatic authorization only under the new policy, unsupported and Off
+  states, and reloading 50 saved sites without dropping valid entries.
+- `apps/desktop/dev/screenshots/check-browser-layout.sh` ran three native
+  Xvfb checks with stock NSH 0.6.1, GTK 4.18.6 and WebKitGTK 2.54.0 in
+  a network-isolated Linux container. With no sites, the real WebView
+  handshake passed. The fixture refused automatic private browsing and
+  refused an unconfigured loopback origin. After local configuration and
+  approval, it opened the loopback page, read it and clicked its button;
+  the next read confirmed the click. It refused to read the value of or
+  type into the fixture's marked credential field. The other two checks
+  verified the hidden viewport in light and dark.
+
+No live public site, physical Linux session, macOS or Windows was tested
+for this change.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)

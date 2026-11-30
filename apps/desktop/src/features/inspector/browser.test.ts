@@ -4,15 +4,15 @@
 
 import { expect, test } from "nsh/test";
 import type { WebViewNavigation } from "nsh";
-import { addressFromInput, checkPage, developmentOrigins, exactOrigin, MAX_BROWSER_SITES, privateHost, siteFromInput } from "./addresses";
+import { addressFromInput, checkPage, developmentOrigins, exactOrigin, MAX_ENV_BROWSER_ORIGINS, privateHost, siteFromInput } from "./addresses";
 import {
   activeTabId, approvals, attachView, browserSlot, closeTab, decide, go, loadFailed, MAX_TABS, navigated, openTab,
   pageMessage, release, reload, resetBrowser, runJob, setRevealer, takeOver, tabs,
 } from "./browser";
 import type { PageView } from "./browser";
-import { developmentJobs, MAX_APPROVED_RUNS, serveBrowser } from "./browserHost";
-import { createBrowserSites, parseSavedSites, SITES_KEY } from "./browserSites";
-import type { BrowserJob } from "../../api/browser";
+import { browserJobs, MAX_APPROVED_RUNS, MAX_RUN_ORIGINS, serveBrowser } from "./browserHost";
+import { createBrowserSites, MAX_SAVED_SITE_BYTES, parseSavedSites, SITES_KEY } from "./browserSites";
+import type { BrowserJob, BrowserMode } from "../../api/browser";
 import { fakeBridgePage } from "../../../test/fakePage";
 import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 
@@ -138,8 +138,8 @@ test("one origin rule for the environment, the device list and approvals: exact,
   expect(siteFromInput("ftp://dev.example.com").ok).toBe(false);
   expect(siteFromInput("").ok).toBe(false);
   // The environment: at most 32, all or nothing.
-  const many = Array.from({ length: MAX_BROWSER_SITES + 1 }, (_, i) => `http://localhost:${3000 + i}`);
-  expect(developmentOrigins(JSON.stringify(many.slice(0, MAX_BROWSER_SITES))).size).toBe(MAX_BROWSER_SITES);
+  const many = Array.from({ length: MAX_ENV_BROWSER_ORIGINS + 1 }, (_, i) => `http://localhost:${3000 + i}`);
+  expect(developmentOrigins(JSON.stringify(many.slice(0, MAX_ENV_BROWSER_ORIGINS))).size).toBe(MAX_ENV_BROWSER_ORIGINS);
   expect(developmentOrigins(JSON.stringify(many)).size).toBe(0);
   expect(developmentOrigins('["http://localhost:3000", "http://example.com"]').size).toBe(0);
 });
@@ -156,18 +156,13 @@ function memoryStorage(initial: Record<string, string> = {}) {
   };
 }
 
-test("device sites: add normalizes and is idempotent, at most 32, environment read-only, saved only on this device", async () => {
+test("device sites: serialized saves and reload beyond 32 without dropping origins", async () => {
   const storage = memoryStorage({ [SITES_KEY]: JSON.stringify(["http://localhost:3000", "http://example.com", "http://localhost:3000", 5]) });
   const sites = createBrowserSites(storage as any, '["https://env.example.com"]');
-  let changes = 0;
-  sites.watch(() => changes++);
-  // The environment counts before Storage answers; changes made then are kept.
-  expect(sites.configured()).toBe(true);
-  expect(sites.add("localhost:4000")).toBe(null);
-  expect(sites.has("http://localhost:4000")).toBe(true);
+  const early = sites.add("localhost:4000");
   storage.release();
   await sites.ready;
-  await sites.flushed();
+  expect(await early).toBe(null);
   expect(sites.sites()).toEqual([
     { origin: "https://env.example.com", source: "environment" },
     { origin: "http://localhost:3000", source: "device" },
@@ -175,27 +170,36 @@ test("device sites: add normalizes and is idempotent, at most 32, environment re
   ]);
   expect(JSON.parse(storage.data[SITES_KEY]!)).toEqual(["http://localhost:3000", "http://localhost:4000"]);
   // Already listed (either source): success, nothing changes.
-  expect(sites.add("http://localhost:3000")).toBe(null);
-  expect(sites.add("https://env.example.com")).toBe(null);
+  expect(await sites.add("http://localhost:3000")).toBe(null);
+  expect(await sites.add("https://env.example.com")).toBe(null);
   expect(sites.deviceCount()).toBe(2);
-  expect(sites.add("http://localhost:3000/path")).toBe("Enter only the site’s origin: no path, query or #fragment.");
+  expect(await sites.add("http://localhost:3000/path")).toBe("Enter only the site’s origin: no path, query or #fragment.");
   // Environment sites can't be removed here.
-  sites.remove("https://env.example.com");
+  await sites.remove("https://env.example.com");
   expect(sites.has("https://env.example.com")).toBe(true);
-  sites.remove("http://localhost:3000");
-  await sites.flushed();
+  await sites.remove("http://localhost:3000");
   expect(JSON.parse(storage.data[SITES_KEY]!)).toEqual(["http://localhost:4000"]);
-  for (let i = 0; sites.deviceCount() < MAX_BROWSER_SITES; i++) expect(sites.add(`http://localhost:${5000 + i}`)).toBe(null);
-  expect(sites.add("http://localhost:9999")).toBe(`You can add at most ${MAX_BROWSER_SITES} sites. Remove one first.`);
-  expect(changes).toBeGreaterThan(3);
-  // Without the environment, an empty device list is not configured.
-  const empty = memoryStorage();
-  const none = createBrowserSites(empty as any, undefined);
-  empty.release();
-  await none.ready;
-  expect(none.configured()).toBe(false);
+  const many = Array.from({ length: 49 }, (_, i) => `https://site-${i}.example.com`);
+  expect((await Promise.all(many.map(o => sites.add(o)))).every(r => r === null)).toBe(true);
+  const reloaded = createBrowserSites(storage as any, undefined);
+  await reloaded.ready;
+  expect(reloaded.deviceCount()).toBe(50);
+  expect(reloaded.sites().map(s => s.origin)).toEqual(["http://localhost:4000", ...many]);
   expect(parseSavedSites("not json")).toEqual([]);
   expect(parseSavedSites('["https://a.example/"]')).toEqual([]);
+});
+
+test("saved-site byte budget refuses a write without truncating the loaded list", async () => {
+  const many = Array.from({ length: 250 }, (_, i) => `https://${"a".repeat(250)}.${"b".repeat(50)}.${i}.example.com`);
+  const initial = JSON.stringify(many);
+  expect(initial.length).toBeGreaterThan(MAX_SAVED_SITE_BYTES);
+  const storage = memoryStorage({ [SITES_KEY]: initial });
+  const sites = createBrowserSites(storage as any, undefined);
+  storage.release();
+  await sites.ready;
+  expect(sites.deviceCount()).toBe(250);
+  expect(await sites.add("https://example.org")).toContain("available storage");
+  expect(storage.data[SITES_KEY]).toBe(initial);
 });
 
 test("a run's first job opens its own tab and shows it; open waits for the page and reports it", async () => {
@@ -229,7 +233,7 @@ test("a private address needs the run's approval; the tab stops a navigation it 
   // A page that redirects the agent's tab to another private origin is stopped and goes back.
   const id = tabs()[0]!.id;
   expect(navigated(id, { url: "http://10.0.0.9/", title: "", loading: true, canGoBack: true, canGoForward: false })).toBe(false);
-  expect(tabs()[0]!.notice).toContain("development origins");
+  expect(tabs()[0]!.notice).toContain("origins authorized");
   navigated(id, { url: "http://localhost:3000/", title: "Back", loading: false, canGoBack: false, canGoForward: false });
   expect(await run(job("snapshot", { guard: { origins: ["http://localhost:3000"] } }))).toEqual({ ok: false, error: "no_page" });
   // A person's tab may go there, but never to public http.
@@ -352,7 +356,7 @@ test("approvals show until the person answers; the answer is the job's", async (
   setRevealer(() => true);
   const pending = runJob({ id: "bj_" + "a".repeat(32), op: "approve", request: { approval_id: "ba-1", kind: "origin", url: "http://localhost:3000/", origin: "http://localhost:3000", agent: "Scout" } });
   await new Promise(r => setTimeout(r, 0));
-  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "origin", url: "http://localhost:3000/", origin: "http://localhost:3000", agent: "Scout", listed: false }]);
+  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "origin", url: "http://localhost:3000/", origin: "http://localhost:3000", agent: "Scout", privateSite: true }]);
   decide("bj_" + "a".repeat(32), "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
   expect(approvals()).toEqual([]);
@@ -380,12 +384,12 @@ test("manual address and reload use the same native ref across slot changes; res
   expect(browserSlot()).toBe(null);
 });
 
-test("desktop development jobs require explicit local approval and the foreground", async () => {
+test("desktop Ask jobs require explicit local approval and the foreground", async () => {
   resetBrowser();
   setRevealer(() => true);
   const origin = "https://example.com", url = `${origin}/smoke`;
   let active = true, visible = true, able = true;
-  const serve = developmentJobs(() => able, () => active, () => visible);
+  const serve = browserJobs(() => able, () => active, () => visible);
   const deny = { ok: true, response: { v: 1, decision: "deny" } };
   expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "no_page" });
   // Malformed, non-canonical or mismatched origins are denied without asking.
@@ -436,7 +440,7 @@ test("desktop development jobs require explicit local approval and the foregroun
   active = false;
   expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "hidden" });
   active = true;
-  // No sites (or no capable web view): nothing runs, and nothing is asked.
+  // An incapable web view never runs or asks, independent of saved sites.
   able = false;
   expect(await serve(job("snapshot"))).toEqual({ ok: false, error: "unavailable" });
   expect(await serve(job("approve", { kind: "origin", url: "https://example.org/", origin: "https://example.org" }))).toEqual(deny);
@@ -449,8 +453,8 @@ test("desktop development jobs require explicit local approval and the foregroun
 test("approvals are remembered for a bounded number of runs, oldest forgotten first", async () => {
   resetBrowser();
   setRevealer(() => true);
-  const origin = "http://localhost:3000";
-  const serve = developmentJobs(() => true, () => true, () => true);
+  const origin = "https://example.com";
+  const serve = browserJobs(() => true, () => true, () => true);
   const approve = async (run: string) => {
     const a = job("approve", { kind: "origin", url: `${origin}/`, origin, run_id: run, approval_id: `ba-${run}` });
     const p = serve(a);
@@ -468,6 +472,68 @@ test("approvals are remembered for a bounded number of runs, oldest forgotten fi
   const id = tabs()[0]!.id;
   attachView(id, fakeView(id).view);
   expect((await open).ok).toBe(true);
+  resetBrowser();
+});
+
+test("automatic jobs require a live public-always choice, and cannot authorize private addresses", async () => {
+  resetBrowser();
+  let visible = false, revealed = 0;
+  setRevealer(() => { visible = true; revealed++; return true; });
+  let mode: BrowserMode = "public_always";
+  const origin = "https://www.google.com";
+  const local = "https://127.0.0.1:8443";
+  const serve = browserJobs(() => true, () => true, () => visible, () => true,
+    async () => ({ mode, personalChat: true, spaces: {}, online: true }), o => o === local);
+  const automatic = (o: string) => job("open", { url: `${o}/`, guard: { origins: [o] },
+    public_always: { origins: [o], space_id: null } });
+  expect(await serve(automatic(local))).toEqual({ ok: false, error: "policy_changed" });
+  expect(await serve(automatic("https://host.tailnet.ts.net"))).toEqual({ ok: false, error: "policy_changed" });
+  expect(approvals()).toEqual([]);
+  const opened = serve(automatic(origin));
+  await Promise.resolve();
+  await Promise.resolve();
+  const id = tabs()[0]!.id;
+  attachView(id, fakeView(id).view);
+  expect((await opened).ok).toBe(true);
+  expect(revealed).toBe(1);
+  visible = false;
+  expect(await serve(automatic(origin))).toEqual({ ok: false, error: "hidden" });
+  expect(revealed).toBe(1);
+  visible = true;
+  expect(approvals()).toEqual([]);
+  mode = "approve";
+  expect(await serve(automatic(origin))).toEqual({ ok: false, error: "policy_changed" });
+  mode = "allow";
+  expect(await serve(automatic(origin))).toEqual({ ok: false, error: "policy_changed" });
+  // Private remains an explicit, configured, per-run approval even in Always.
+  mode = "public_always";
+  const approval = (o: string) => job("approve", { kind: "origin", origin: o, url: `${o}/`, approval_id: "ba-private" });
+  expect(await serve(approval("https://192.168.0.1"))).toEqual({ ok: false, error: "private_not_configured" });
+  const a = approval(local);
+  const pending = serve(a);
+  await Promise.resolve();
+  expect(approvals()[0]?.privateSite).toBe(true);
+  decide(a.id, "approve");
+  expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+  resetBrowser();
+});
+
+test("explicit approval state stops at the run budget rather than granting another origin", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const serve = browserJobs(() => true, () => true, () => true);
+  const ask = (i: number) => {
+    const origin = `https://s${i}.example.com`;
+    return job("approve", { kind: "origin", origin, url: `${origin}/`, approval_id: `ba-site-${i}` });
+  };
+  for (let i = 0; i < MAX_RUN_ORIGINS; i++) {
+    const a = ask(i);
+    const pending = serve(a);
+    decide(a.id, "approve");
+    expect((await pending).ok).toBe(true);
+  }
+  expect(await serve(ask(MAX_RUN_ORIGINS))).toEqual({ ok: false, error: "approval_limit" });
+  expect(approvals()).toEqual([]);
   resetBrowser();
 });
 
@@ -518,9 +584,9 @@ test("the host loop claims, runs and answers; it stops on a refusal and never an
   expect(answered).toEqual([{ id: "bj_" + "1".repeat(32), host: "bh_" + "f".repeat(32), answer: { ok: true, response: { v: 1 } } }]);
 });
 
-test("every claim says what the app can do now; an unable app gets no job run, and adding a site ends a waiting claim", async () => {
+test("every claim says what the app can do now; an unsupported app gets no job run", async () => {
   const controller = new AbortController();
-  let cap = { configured: false, supported: true };
+  let cap = { configured: true, supported: false };
   const listeners = new Set<() => void>();
   const watch = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
   const sent: { configured: boolean; supported: boolean }[] = [];
@@ -540,8 +606,8 @@ test("every claim says what the app can do now; an unable app gets no job run, a
   const done = serveBrowser(client, () => true, controller.signal,
     async j => { ran.push(j.id); return { ok: true, response: { v: 1 } }; }, "bh_" + "e".repeat(32), () => cap, watch);
   await new Promise(r => setTimeout(r, 5));
-  expect(sent).toEqual([{ configured: false, supported: true }]);
-  // A list change that leaves it unable doesn't cut the claim short.
+  expect(sent).toEqual([{ configured: true, supported: false }]);
+  // No change in capability: leave the poll in place.
   for (const l of [...listeners]) l();
   await new Promise(r => setTimeout(r, 5));
   expect(sent.length).toBe(1);
@@ -551,14 +617,14 @@ test("every claim says what the app can do now; an unable app gets no job run, a
   expect(ran).toEqual([]);
   expect(answered).toEqual([{ id: "bj_" + "2".repeat(32), answer: { ok: false, error: "unavailable" } }]);
   expect(sent.length).toBe(2);
-  // Adding a site ends that claim at once; the next says configured.
+  // A working bridge ends that claim at once; the next says supported.
   cap = { configured: true, supported: true };
   for (const l of [...listeners]) l();
   await new Promise(r => setTimeout(r, 5));
   expect(sent.at(-1)).toEqual({ configured: true, supported: true });
-  // The list empties during a configured long poll: the job it brings is refused.
+  // A claim is already waiting when support goes away: refuse its job.
   const pollsBefore = sent.length;
-  cap = { configured: false, supported: true };
+  cap = { configured: true, supported: false };
   for (const l of [...listeners]) l();
   await new Promise(r => setTimeout(r, 5));
   expect(sent.length).toBe(pollsBefore);
@@ -566,7 +632,7 @@ test("every claim says what the app can do now; an unable app gets no job run, a
   await new Promise(r => setTimeout(r, 5));
   expect(ran).toEqual([]);
   expect(answered.at(-1)).toEqual({ id: "bj_" + "3".repeat(32), answer: { ok: false, error: "unavailable" } });
-  expect(sent.at(-1)).toEqual({ configured: false, supported: true });
+  expect(sent.at(-1)).toEqual({ configured: true, supported: false });
   controller.abort();
   expect(await done).toBe("stopped");
   expect(listeners.size).toBe(0);
@@ -619,7 +685,7 @@ test("an older server refusing the new claim fields gets {host} only, and only w
   expect(sent[0]).toEqual({ configured: true, supported: true });
   expect(sent.slice(1).every(c => c === null)).toBe(true);
   expect(sent.length >= 2).toBe(true);
-  // Unable (the list emptied): no claim at all, so that server sees it offline.
+  // Unable: no claim at all, so that server sees it offline.
   cap = { configured: false, supported: true };
   await new Promise(r => setTimeout(r, 1_100));
   const quiet = sent.length;
@@ -633,6 +699,24 @@ test("an older server refusing the new claim fields gets {host} only, and only w
   expect(sent.at(-1)).toBe(null);
   controller.abort();
   expect(await done).toBe("stopped");
+});
+
+test("a 0.7.2 server keeps readiness reporting but does not receive public-always capability", async () => {
+  const { ApiError } = await import("../../api/client");
+  const sent: unknown[] = [];
+  const ctrl = new AbortController();
+  const client = {
+    browserClaim: async (_: string, capability: unknown) => {
+      sent.push(capability);
+      if (sent.length === 1) throw new ApiError("http", "unknown field `public_always`", 422);
+      ctrl.abort();
+      return null;
+    },
+    browserResult: async () => {},
+  };
+  expect(await serveBrowser(client, () => true, ctrl.signal, async () => ({ ok: false, error: "failed" }),
+    "bh_" + "d".repeat(32), () => ({ configured: true, supported: false, publicAlways: true }))).toBe("stopped");
+  expect(sent).toEqual([{ configured: true, supported: false, publicAlways: true }, { configured: true, supported: false }]);
 });
 
 test("a permission refusal (403) stops the host and never switches to the older claim", async () => {

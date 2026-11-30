@@ -160,90 +160,73 @@ reports; desktop monitoring isn't included in update checks.
 
 *Since Metro 0.7.1.*
 
-Agents can use a private tab in the **Metro desktop app of the person who
-asked** for ordinary UI and functional testing on development sites they
-explicitly authorize. It never runs on the server, a runner, the web app
-or anyone else's computer. By default the desktop does not accept agent
-browser jobs. In Metro 0.7.1, start it with `METRO_BROWSER_DEV_ORIGINS`
-set to a JSON array of exact origins (for example `["http://localhost:3000"]`).
-Only add test sites you control and supervise the run. This is not for
-security testing, exploitation or offensive workflows.
+**In the source, not released:** When you ask an agent to open a public
+HTTPS page (for example, “Open `https://www.google.com` in Metro’s Web
+tab”), it can navigate, read and interact in a private tab in **your
+Metro desktop app** while you watch. You don't need to save the site
+first. It never runs on the server, a runner, the web app or another
+person's computer. Don't use it for sign-ins, security testing,
+exploitation or unattended browsing.
 
-**Metro 0.7.1 on Linux.** 0.7.1 runs agent actions only through the web
-view's result-returning script evaluation (`evaluate`). The Linux build's
-GTK/WebKitGTK web view on stock NSH 0.6.1 shows pages and takes your own
-typing and clicks, but doesn't offer `evaluate`, so 0.7.1 never takes
-agent browser jobs there. In a native Linux check of the 0.7.1 source (a
-local build in a GTK/WebKitGTK container under Xvfb with a scripted
-model, not a physical Linux session; see
-[acceptance.md](acceptance.md#source-only-agent-browser-on-linux-gtk-2026-11-30-local)),
-agents were not offered the browser tools, with or without a configured
-origin. Your own tabs in the Web tab still work.
+**Who allows it.** A Space owner enables **Browse in Web** on an agent
+(off by default). In Personal Chat, turn on **Allow the browser in
+personal Chat** in **Settings → Web search → Agent browser** (also off by
+default). Neither choice overrides the requester's own browser policy.
 
-**Since Metro 0.7.2:** **Settings → Web search → Agent
-browser** shows **Ready** or **Off** for this desktop and lists its
-sites: exact origins, https or http on a private address, at most 32.
-Agent actions use one transport on every platform, a message bridge:
-Metro injects its fixed scripts and the page answers once through the
-web view's message channel. It never uses `evaluate`, even where the
-web view offers it. The app checks the bridge with a harmless handshake
-before it accepts agent work. It runs only Metro's fixed snapshot, click, type
-and console scripts (no arbitrary scripts, and no new or trusted input).
-Each answer is one-shot, bounded and treated as untrusted page data, and
-an action that times out is not retried, because it may already have
-happened. Where the handshake fails, the status is **Off** with *This
-computer’s browser can’t run agent actions yet.*, whatever sites are
-listed. The app still reports itself online, but gets no browser jobs,
-and agents are told that your app is online but can't run the agent
-browser on that computer. Ready needs a web view that can run agent
-actions, at least one site, and **Ask me** as your default or in at
-least one Space. In a native Linux check of the source (the same
-container setup as above, not a physical Linux session; see
-[acceptance.md](acceptance.md)), a scripted agent opened a listed site,
-read it, typed into a field, clicked a button and read the console, and
-the page itself recorded the typing and the click. macOS and Windows
-remain unverified. Against a Metro 0.7.1 server, this app claims jobs the
-0.7.1 way (only while it is ready), because that server doesn't accept
-the new readiness fields.
-Type a site such as `localhost:3000`: without a scheme, a private host
-gets `http://` and any other `https://`; a path, query or fragment is
-refused rather than dropped. The list stays on this device; it isn't
-synced to your other devices, and the server only sees the exact origin
-an agent asks to approve. On a desktop whose web view can run agent
-actions, one site makes the browser ready; with none (and no environment
-origins) it stays off, and agents are told your app is open but has no
-sites set up. Origins from
-`METRO_BROWSER_DEV_ORIGINS` (at most 32; one invalid entry and none
-count) still work and are shown read-only there; change them in the
-environment. When an agent asks for an origin that
-isn't listed, the approval offers to allow it for that run only or
-**Always allow this site**, which adds it to the list and approves it.
-Both keep per-run approval: a later run asks again for the same site.
-Removing a site doesn't withdraw an approval a running run already has;
-emptying the list stops all browser jobs on this computer.
-Everything else below is unchanged, including **Ask me** / **Off**, the
-per-Space choices and the opt-ins.
+**Your policy.** Choose a default and, optionally, a different policy
+for each Space:
 
-- **Who allows it.** A Space owner adds **Test in the browser** to an agent's
-  tools (off by default). In personal Chat, turn on **Allow the browser in
-  personal Chat** in Settings → Web search → Agent browser (off by
-  default).
-- **Your policy.** The browser is on your computer, so only you choose,
-  in Settings → Web search → Agent browser, with an optional choice per
-  Space:
-  - **Ask me** (default): each exact development origin asks once per
-    run in the Web tab, with the desktop app in the foreground. A legacy
-    Allow choice also asks.
-  - **Off**: agents get no browser.
-- **What it can open.** https pages, or http on a private address (a dev
-  server on your computer or network). Metro decides "private" from the
-  address alone and doesn't resolve names. Other schemes and addresses
-  with a user name or password are refused. Top-level navigations outside
-  approved origins are stopped as the web view reports them. The first
-  request may already be sent, and page scripts, embedded content and
-  other subrequests are not confined to approved origins. The WebView
-  is not a network sandbox. After a refused navigation, reopen an
-  approved address before continuing the test.
+- **Off:** No browser tools in that Chat or Space.
+- **Ask every time** (default): Each exact origin (scheme, host and port)
+  asks once per run in Web. **Allow for this run** does not save the
+  site or cover a different origin or a later run. A stored legacy
+  `allow` choice still asks.
+- **Allow always:** Authorized agents can open and interact with public
+  HTTPS pages you ask them to browse without approval prompts. Only an
+  explicit choice of this setting changes that. Configured private sites
+  still ask. Switching back to **Ask every time** does not carry automatic
+  grants forward as approvals. Settings changes are checked before a
+  subsequent action; an action already sent to the page can't be undone.
+
+**Saved sites.** The list stays on this computer. Public sites do not
+need to be on it. For a private development site you control, save its
+exact origin (such as `http://localhost:3000`) or configure it in
+`METRO_BROWSER_DEV_ORIGINS`, then approve it in Web for the run. If you
+omit the scheme, Metro chooses HTTP for a recognized private host or
+HTTPS otherwise. A path, query or fragment is refused. The optional
+device list has a storage size limit, not a fixed number of sites.
+The legacy environment list is read-only in Settings and retains its
+32-entry, all-or-nothing validation. Saving a site never approves a run.
+Removing a private site prevents new approval requests for it on this
+desktop; it doesn't revoke approval already granted to a running run.
+
+**Desktop support.** **Ready** doesn't require a saved site. The app
+checks that the WebView can answer its message bridge; where it can't,
+Settings shows **Off** and explains why. The bridge runs only Metro's
+fixed scripts; answers are bounded and untrusted. A click or type that
+may already have happened is not retried automatically.
+
+**Released versions:** Metro 0.7.2 requires at least one configured
+site and asks per run. Its message bridge was tested on GTK/WebKitGTK
+under Xvfb, not on a physical Linux session; macOS and Windows remain
+unverified. Metro 0.7.1 requires `METRO_BROWSER_DEV_ORIGINS` and can't
+automate the stock NSH 0.6.1 Linux WebView; your own tabs still work.
+See [the 0.7.2 notes](released-0.7.2.md). Older servers don't offer the
+new **Allow always** policy; the newer desktop uses their approval
+protocols.
+
+- **Where it can go.** Public browsing requires HTTPS; a configured
+  private development site can use HTTP or HTTPS. Metro classifies
+  private hosts from their literal IP or recognizable name, not DNS.
+  Other schemes and URLs with user info are refused. Top-level
+  navigations outside authorized origins are stopped when the WebView
+  reports them, but the first request may already have gone out. Scripts,
+  embedded content and other subrequests aren't confined to authorized
+  origins. The WebView isn't a network sandbox. Don't ask an agent to
+  open private links even if their names look public. To visit a new
+  origin, the agent must open it explicitly under your policy. A
+  separate per-run limit on origin state can refuse a new origin; it
+  never skips a required approval.
 - **Watching and taking over.** The agent's tab is marked and says which
   agent uses it. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
@@ -265,7 +248,7 @@ per-Space choices and the opt-ins.
   stay laid out at size instead, and a live agent drove the page in the
   same kind of container (above); physical Linux sessions weren't tested.
   If the displayed page
-  stops matching navigation, stop the run. Don't keep testing or rely on
+   stops matching navigation, stop the run. Don't keep browsing or rely on
   that frame to supervise the agent.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
@@ -273,7 +256,7 @@ per-Space choices and the opt-ins.
   include the destination page's address or title. Approvals and their
   outcome appear in the run's activity.
 - **What the model sees.** Page text, headings, links, form fields (never
-  password values) and buttons, and the current document's console messages, as
+   recognized credential field values) and buttons, and the current document's console messages, as
   untrusted data. Nothing becomes conversation history.
 - **What pages see.** An ordinary private browser on your computer and
   network. Don't let an agent sign in for you: agents never type

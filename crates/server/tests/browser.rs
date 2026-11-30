@@ -99,7 +99,7 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         prefs,
-        json!({"personal_chat": false, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline"})
+        json!({"personal_chat": false, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline", "public_always_supported": true})
     );
     let (_, space) = s
         .send(
@@ -161,6 +161,20 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(prefs["spaces"], json!([{"space_id": sid, "mode": "off"}]));
+    let (status, prefs) = s
+        .send(
+            Method::PUT,
+            BOB,
+            &path,
+            Some(json!({"mode": "public_always"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prefs["mode"], "allow");
+    assert_eq!(
+        prefs["spaces"],
+        json!([{"space_id": sid, "mode": "public_always"}])
+    );
     // Nobody else sees or sets it; an outsider can't name the Space.
     let (_, alice) = s.send(Method::GET, ALICE, "/v1/browser/prefs", None).await;
     assert_eq!(alice["spaces"], json!([]));
@@ -254,6 +268,7 @@ async fn claims_say_whether_the_app_has_sites_and_can_browse_and_older_apps_stil
         json!({"host": HOST, "configured": "yes"}),
         json!({"host": HOST, "supported": 1}),
         json!({"host": HOST, "supported": null}),
+        json!({"host": HOST, "public_always": null}),
         json!({"host": HOST, "configured": true, "extra": true}),
     ] {
         let (status, _) = s
@@ -301,11 +316,11 @@ async fn claims_say_whether_the_app_has_sites_and_can_browse_and_older_apps_stil
         (json!(false), json!(true), json!("no_sites"))
     );
     poll.abort();
-    // Sites added.
+    // A new desktop does not require or report saved sites.
     let poll = background_claim(
         &s,
         BOB,
-        json!({"host": HOST, "configured": true, "supported": true}),
+        json!({"host": HOST, "configured": true, "supported": true, "public_always": true}),
     );
     wait().await;
     assert_eq!(prefs(BOB).await, (json!(true), json!(true), json!("ready")));

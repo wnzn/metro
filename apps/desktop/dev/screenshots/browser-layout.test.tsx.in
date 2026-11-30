@@ -45,3 +45,12 @@ for (const scheme of ["light", "dark"] as const) {
     await assertViewports("first visible again", initial);
   }, 35_000);
 }
+
+test("GTK agent bridge is ready without sites; private page needs configuration and approval", async () => {
+  const app = await open("./browser-agent.fixture.tsx", { platform: "linux", width: 1200, height: 800 });
+  await app.waitFor("text:Bridge ready");
+  await app.press("id:start-agent");
+  await app.waitFor("id:approve-agent");
+  await app.press("id:approve-agent");
+  await app.waitFor("text:Private page opened, read and clicked", { timeout: 20_000 });
+}, 35_000);
