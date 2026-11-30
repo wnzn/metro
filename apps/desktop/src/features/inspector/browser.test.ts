@@ -26,7 +26,7 @@ function fullSnapshot(v: unknown) {
 }
 
 /** A web view that "loads" synchronously and answers scripts with `answer`. */
-function fakeView(id: string, answer?: (script: string, url: string) => unknown) {
+function fakeView(id: string, answer?: (script: string, url: string) => unknown, firstLoadMs = 10) {
   const calls: Call[] = [];
   let url = "about:blank";
   const nav = (url: string, loading: boolean): WebViewNavigation => ({ url, title: loading ? "" : `Title of ${url}`, loading, canGoBack: true, canGoForward: false });
@@ -60,7 +60,7 @@ function fakeView(id: string, answer?: (script: string, url: string) => unknown)
       navigated(id, nav(url, true));
       navigated(id, nav(url, false));
     }
-  }, 10);
+  }, firstLoadMs);
   return { view, calls };
 }
 
@@ -219,6 +219,34 @@ test("a run's first job opens its own tab and shows it; open waits for the page 
   await run(job("open", { url: "https://example.org/", run_id: "run-2" }));
   expect(tabs().length).toBe(2);
   expect(tabs().map(t => t.agent?.runId)).toEqual(["run-1", "run-2"]);
+  resetBrowser();
+});
+
+test("open waits through a completed about:blank before the real page loads", async () => {
+  resetBrowser();
+  const url = "https://example.com/";
+  const open = runJob(job("open", { url }), () => true);
+  const id = tabs()[0]!.id;
+  attachView(id, fakeView(id, undefined, 550).view);
+  navigated(id, { url: "about:blank", title: "", loading: false, canGoBack: false, canGoForward: false });
+  expect(await open).toEqual({ ok: true, response: { v: 1, url, title: `Title of ${url}` } });
+  resetBrowser();
+});
+
+test("open confirms the same approved page after a trailing navigation notice without loading again", async () => {
+  resetBrowser();
+  const url = "https://example.com/";
+  const open = runJob(job("open", { url }), () => true);
+  const id = tabs()[0]!.id;
+  let reads = 0;
+  const { view, calls } = fakeView(id, (_script, here) => {
+    if (++reads === 1) navigated(id, { url: here, title: "Ready", loading: false, canGoBack: false, canGoForward: false });
+    return { url: here, title: "Ready" };
+  });
+  attachView(id, view);
+  expect(await open).toEqual({ ok: true, response: { v: 1, url, title: "Ready" } });
+  expect(reads).toBe(2);
+  expect(calls.some(c => c.kind === "load")).toBe(false);
   resetBrowser();
 });
 

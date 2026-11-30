@@ -77,6 +77,42 @@ the old `HEAD`. After the bump was committed,
 passed all 81 tests (assets, policy and workflows). These are local
 checks, not a publication record.
 
+### Source only: Google in the native Web tab (local)
+
+Reused the real Linux GTK/WebKitGTK app harness under Xvfb (NSH 0.6.1,
+GTK 4.18.6, WebKitGTK 2.54.0) with a fresh server and desktop profile,
+no saved sites and no `METRO_BROWSER_DEV_ORIGINS`. The container had
+outbound HTTPS for this check. A local scripted agent received
+`can you open google.com on the browser` via the normal Space-room
+message route. Its only calls were `browser_open("https://www.google.com")`
+and `browser_snapshot`; there was no typing, click or form submission on
+Google.
+
+- **Ask every time** (default): the inspector's Web tab asked for
+  `https://www.google.com`. The operator clicked **Allow for this run**.
+  The Web tab showed Google and both tools returned the Google page.
+- **Allow always**: after changing the default in Settings, still with zero
+  saved sites, the operator minimized the inspector before sending the
+  same message. The agent's first page opened the Web tab and showed
+  Google. Both tools succeeded; the run asked for no approval.
+
+Both snapshots returned `Page: Google — https://www.google.com/` and
+page text including `Sign in` and `Philippines`. The event log shows one
+approval and one approval resolution (both for Ask), four successful
+tool results and no errors. Earlier Ask attempts showed Google and returned
+its snapshot, but `browser_open` reported `no_page`, even after waiting
+past an initial blank page. The final fix also confirms an already
+loaded page again if a trailing navigation notice interrupts the read.
+It does not navigate twice. The final screenshots and sanitized tool
+results are under `~/.cache/metro-071/scratch/google-live-073.psXXXD/`:
+`default-zero-sites.png`, `ask-approval.png`, `ask-google.png`,
+`always-zero-sites.png`, `always-before.png`, `always-google.png`,
+`tool-results.jsonl` and `events.json`. This was a source build under
+Xvfb with a scripted model, not a release or physical desktop check.
+NSH typecheck, 31 browser tests, 24 bridge tests, 3 browser-settings
+tests, 5 inspector layout tests and all 3 native GTK fixture checks
+passed after the fix.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)

@@ -48,6 +48,13 @@ The rules describe the current source. For the published changes, see
 
 ### Working on Metro
 
+- Build what the owner asked for. Don't invent limits, caps, prerequisites
+  or narrower scopes, and don't remove or merge requested choices. Write
+  the request as concrete scenarios (for example, "open google.com in the
+  browser") and check the design against them. If a safety limit seems
+  necessary, raise it with the owner before building it and make it a
+  setting with a sensible default. Reviews check that the literal
+  scenarios work.
 - Stay inside the files you were assigned. Don't edit another lane's files;
   report what needs to change instead.
 - Never commit secrets. Generate tokens locally, and keep `.env` out of git.
@@ -714,8 +721,8 @@ The rules describe the current source. For the published changes, see
   inspector and conversation changes and clear on disconnect.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
-  model only in a `<web-data>` block, never history. Recognized credential
-  fields are unreadable and refuse click and type with `credential_field`.
+  model only in a `<web-data>` block, never history. Metro omits recognized
+  credential field values and refuses click and type with `credential_field`.
 
 ### Pages
 

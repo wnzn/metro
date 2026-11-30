@@ -448,12 +448,18 @@ async function viewOf(id: string): Promise<PageView | null> {
 }
 
 /** Waits for the page to settle: any navigation the action started has loaded. */
-async function settle(id: string, before: number) {
+async function settle(id: string, before: number, opening = false) {
   await sleep(SETTLE_MS);
   const t = tab(id);
   if (!t) return;
-  if (t.loading || (navSeq.get(id) ?? 0) !== before) {
-    await waitOn(navWaiters, id, LOAD_WAIT_MS, () => !tab(id)?.loading);
+  if (opening || t.loading || (navSeq.get(id) ?? 0) !== before) {
+    await waitOn(navWaiters, id, LOAD_WAIT_MS, () => {
+      const current = tab(id);
+      // GTK can report a finished about:blank before committing a new
+      // WebView's first real page. It isn't the end of browser_open.
+      return !current || !!current.error || blocked.has(id)
+        || (!current.loading && (!opening || !!current.url));
+    });
   }
 }
 
@@ -584,14 +590,26 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
     if (job.op === "open") { if (!fresh) go(id, openUrl); }
     else if (job.op === "back") back(id);
     else forward(id);
-    await settle(id, before);
-    if (!tab(id)) return fail("closed");
-    if (!ready()) return fail("hidden");
-    const landed = tab(id)!;
-    if (landed.error) return fail("navigation_failed");
-    if (landed.loading) return fail("timeout");
-    if (blocked.has(id) || approvedOrigin(landed.url, origins) !== expected) return fail("no_page");
-    return read(PAGE, landed.url, {});
+    const landedPage = async () => {
+      await settle(id, before, job.op === "open");
+      const landed = tab(id);
+      if (!landed) return fail("closed");
+      if (!ready()) return fail("hidden");
+      if (landed.error) return fail("navigation_failed");
+      if (landed.loading || (job.op === "open" && !landed.url && !blocked.has(id))) return fail("timeout");
+      if (blocked.has(id) || approvedOrigin(landed.url, origins) !== expected) return fail("no_page");
+      return read(PAGE, landed.url, {});
+    };
+    const answer = await landedPage();
+    // A trailing navigation notice can invalidate the page read after it
+    // loaded. Read again if it is still the approved page; never load or
+    // replay an action a second time.
+    const landed = tab(id);
+    if (job.op === "open" && !answer.ok && answer.error === "no_page" &&
+        ready() && landed && !blocked.has(id) && approvedOrigin(landed.url, origins) === expected) {
+      return landedPage();
+    }
+    return answer;
   }
   if (!origin || t.loading || t.error || blocked.has(id)) return fail("no_page");
   switch (job.op) {
