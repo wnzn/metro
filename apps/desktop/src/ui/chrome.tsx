@@ -13,6 +13,7 @@
 import { Image, Overlay, Scroll, Text, View, cleanup, colorScheme, effect, keymap, reduceMotion, signal, token, untracked, windowSize } from "nsh";
 import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
+import type { ActionsMenuItem } from "./primitives";
 import agentIcon from "./icons/agent.svg";
 import appearanceIcon from "./icons/appearance.svg";
 import archiveIcon from "./icons/archive.svg";
@@ -273,7 +274,7 @@ export function RailButton(props: {
   dot?: string;
   dotTestID?: string;
   /** Its own actions on a secondary click (a Space's settings); the tooltip says so. */
-  menu?: readonly { id: string; label: string; onPress: () => void }[];
+  menu?: readonly ActionsMenuItem[];
 }) {
   const tooltip = () => [props.label, props.dot, props.menu?.length ? "right-click for more" : undefined].filter(Boolean).join(" · ");
   const button = (
@@ -319,9 +320,12 @@ export function RailButton(props: {
         <ContextMenu popupClass={cx(popoverClass, "min-w-[180px]")} popupStartingClass={popoverMotion.starting} popupEndingClass={popoverMotion.ending} trigger={button}>
           <Each of={[...items()]} key={(item) => item.id}>
             {(item) => (
-              <MenuItem class={popoverItemClass} onSelect={() => item().onPress()} testID={item().id}>
-                <Text class={cx(textClass.sm, popoverLabelClass)}>{item().label}</Text>
+              <>
+              <If when={item().destructive && items()[0]?.id !== item().id}><MenuSeparator class="my-[4px] h-px bg-border" /></If>
+              <MenuItem class={popoverItemClass} disabled={item().disabled} onSelect={() => item().onPress()} testID={item().id}>
+                <Text class={cx(textClass.sm, item().destructive ? popoverDangerLabelClass : popoverLabelClass)}>{item().label}</Text>
               </MenuItem>
+              </>
             )}
           </Each>
         </ContextMenu>

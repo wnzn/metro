@@ -117,8 +117,8 @@ impl Recorder {
                AND (?4<>'chat_thread' OR EXISTS (
                    SELECT 1 FROM chat_threads WHERE id=?5 AND user_id=?2
                ))
-               -- Nor for a Space thread deleted while its run ended.
-               AND (?4<>'thread' OR EXISTS (
+               -- Nor for a Space room or thread deleted while its run ended.
+               AND (?4 NOT IN ('room', 'thread') OR EXISTS (
                    SELECT 1 FROM space_rooms WHERE space_id=?3 AND id=?5
                ))",
             params![

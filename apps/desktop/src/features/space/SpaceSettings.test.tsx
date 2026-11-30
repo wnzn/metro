@@ -187,6 +187,16 @@ test("deleting needs the exact name typed, says what goes, and forgets the Space
   await app.waitUntil(() => !app.shows("id:space:acme"));
 });
 
+test("the Space row opens the existing typed-name confirmation directly", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await app.press("id:space-menu:acme");
+  await app.press("id:space-delete:acme");
+  await app.waitFor("id:delete-space-confirm-panel");
+  expect(app.enabled("id:delete-confirm")).toBe(false);
+  expect(calls(w, "DELETE", "/v1/spaces/acme")).toEqual([]);
+});
+
 test("a member reads General and the agents, can't edit them, and can leave", async () => {
   const w = spaceWorld();
   const app = await signIn(w, "bob");

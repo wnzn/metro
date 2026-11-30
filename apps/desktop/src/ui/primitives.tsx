@@ -537,12 +537,14 @@ export function NavItem(
     </Button>
   );
   const items = (onSelect: (item: ActionsMenuItem) => void) => (
-    <Each of={[...(props.menu?.items ?? []), ...(props.quickActions ?? [])]} key={(item) => item.id}>
-      {(item) => (
-        <MenuItem class={popoverItemClass} disabled={item().disabled} onSelect={() => onSelect(item())} testID={item().id}>
-          <Text class={cx(textClass.sm, item().destructive ? popoverDangerLabelClass : popoverLabelClass)}>{item().label}</Text>
+    <Each of={(props.menu?.items ?? []).map((item, i, all) => ({ item, separated: !!item.destructive && i > 0 && !all[i - 1].destructive }))}
+      key={row => row.item.id}>
+      {row => <>
+        <If when={row().separated}><MenuSeparator class="my-[4px] h-px bg-border" /></If>
+        <MenuItem class={popoverItemClass} disabled={row().item.disabled} onSelect={() => onSelect(row().item)} testID={row().item.id}>
+          <Text class={cx(textClass.sm, row().item.destructive ? popoverDangerLabelClass : popoverLabelClass)}>{row().item.label}</Text>
         </MenuItem>
-      )}
+      </>}
     </Each>
   );
   return (
@@ -1677,13 +1679,16 @@ export function SettingsGroup(props: Testable & { title?: string; description?: 
 }
 
 /** The name and the whole row are a single navigation target. */
-export function SettingsLinkRow(props: Testable & { label: string; description?: string; mark?: string; icon?: IconName; onPress: () => void; trailing?: JSX.Element }) {
-  return <Button class={cx("group", itemRowClass, "hover:bg-muted", focusRing)} onPress={props.onPress} testID={props.testID}
+export function SettingsLinkRow(props: Testable & { label: string; description?: string; mark?: string; icon?: IconName; onPress: () => void; trailing?: JSX.Element; menu?: JSX.Element }) {
+  const link = <Button class={cx("group", itemRowClass, !!props.menu && "flex-1 border-t-0 min-w-0", "hover:bg-muted", focusRing)} onPress={props.onPress} testID={props.testID}
     accessibilityLabel={props.accessibilityLabel ?? props.label}>
     <ItemRowBody label={props.label} description={props.description} mark={props.mark} icon={props.icon} />
     {props.trailing}
     <Icon name="chevron-right" size={14} color="muted" />
   </Button>;
+  return <If when={props.menu} else={link}><View class="flex-row items-center border-t border-border pr-(--space-3)">
+    {link}{props.menu}
+  </View></If>;
 }
 
 /** A non-navigating row aligned with `SettingsLinkRow`; its controls sit on the right. */

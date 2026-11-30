@@ -346,6 +346,36 @@ async fn space_scope_requires_membership_and_room_in_that_space() {
 const LOBBY: &str = crate::db::LOBBY_ID;
 
 #[tokio::test]
+async fn a_deleted_room_revokes_its_next_occurrence_and_notifies_the_owner() {
+    let st = state().await;
+    let fake = Fake::new(Mode::Ok);
+    let sid = space(&st, "alice");
+    let room = st.db.create_room(&sid, "Temporary", None, 10, 10).unwrap();
+    let mut input = body(cron("0 9 * * *", "Asia/Manila"));
+    input.space_id = Some(sid.clone());
+    input.room_id = Some(room.id.clone());
+    let task = create(&st, "alice", input, t(NOW)).unwrap();
+    let alice = crate::auth::Human {
+        id: "alice".into(),
+        name: "Alice".into(),
+    };
+    crate::thread_deletion::delete_in(&st.db, &sid, &room.id, &alice, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(tick(&st, task.next_run_at.unwrap(), &fake).await.revoked, 1);
+    assert!(fake.calls().is_empty());
+    assert!(!get(&st, &task.id).enabled);
+    assert_eq!(runs(&st, "alice", &task.id)[0].status, status::REVOKED);
+    assert!(
+        st.db
+            .personal_after("alice", 0, 10)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == kind::ERROR)
+    );
+}
+
+#[tokio::test]
 async fn revoked_membership_fails_visibly_and_pauses() {
     let st = state().await;
     let fake = Fake::new(Mode::Ok);

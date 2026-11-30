@@ -44,11 +44,51 @@ async function chooseTeamScope(app: App) {
   await app.press("id:new-page-scope:space:acme");
 }
 
+test("the Pages list can rename and delete an editable page without opening it", async () => {
+  const f = pagesFixture(), app = await start(f);
+  await app.press("id:nav-pages");
+  await app.press(`id:pages-row-menu:${TEAM}`);
+  await app.press(`id:pages-row-rename:${TEAM}`);
+  await app.clear("id:sidebar-rename-name");
+  await app.type("id:sidebar-rename-name", "Release brief");
+  await app.press("id:sidebar-rename-confirm");
+  await app.waitFor(`id:open-page:${TEAM} >> text:Release brief`);
+  await app.press(`id:pages-row-menu:${TEAM}`);
+  await app.press(`id:pages-row-delete:${TEAM}`);
+  await app.waitFor("id:sidebar-delete-dialog");
+  await app.press("id:sidebar-delete-confirm");
+  await app.waitFor(`id:open-page:${TEAM}`, { state: "gone" });
+  await app.waitFor("id:page-deleted-recovery");
+});
+
 async function pickFilesTemplate(app: App) {
   await app.press("id:new-page-templates");
   await app.press("id:page-template");
   await app.press("id:page-template:files");
 }
+
+test("the Pages list and pinned sidebar offer the same Page actions; list deletion is recoverable", async () => {
+  const f = pagesFixture();
+  const app = await start(f);
+  await app.press("id:nav-pages");
+  await app.press(`id:pinned-page-menu:${PERSONAL}`);
+  for (const action of ["rename", "icon", "archive", "delete"]) {
+    await app.waitFor(`id:pinned-page-${action}:${PERSONAL}`);
+  }
+  await app.keyboard.press("escape");
+  await app.press(`id:pages-row-menu:${PERSONAL}`);
+  for (const action of ["rename", "icon", "archive", "delete"]) {
+    await app.waitFor(`id:pages-row-${action}:${PERSONAL}`);
+  }
+  await app.press(`id:pages-row-delete:${PERSONAL}`);
+  await app.waitFor("id:sidebar-delete-dialog");
+  expect(f.calls(`/${PERSONAL}`, "DELETE").length).toBe(0);
+  await app.press("id:sidebar-delete-confirm");
+  await app.waitFor(`id:open-page:${PERSONAL}`, { state: "gone" });
+  await app.press("id:page-deleted-recovery");
+  await app.waitFor(`id:undelete-page:${PERSONAL}`);
+  expect(f.calls(`/${PERSONAL}`, "DELETE").length).toBe(1);
+});
 
 test("Page sheet content and footer share the same responsive gutter", async () => {
   const app = await open("./test/pageLayout.fixture.tsx", { width: 1280, height: 800, platform: "linux" });

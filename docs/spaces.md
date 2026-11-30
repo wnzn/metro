@@ -113,7 +113,7 @@ The live dev service's profile read endpoints were also checked.
 | `POST /v1/spaces` `{"name"}` | anyone | `201` with the Space, `role: "owner"` |
 | `GET /v1/spaces/{sid}` | members | The Space, in the same shape |
 | `PATCH /v1/spaces/{sid}` `{"name"?, "description"?}` (since 0.7.0: also `"icon"?`) | owner | The changed Space |
-| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"icon"}` (since 0.7.0) | members read, owner changes | The room or thread |
+| `GET` / `PATCH /v1/spaces/{sid}/rooms/{rid}` `{"name"?, "icon"?}` | members read, owner changes | The room or thread. Renaming from this endpoint is in the 0.7.2 source; the `icon` field dates to 0.7.0. |
 | `DELETE /v1/spaces/{sid}` `{"confirm_name"}` | owner | `204`. A name that doesn't match exactly gets `400`, and nothing is deleted. |
 | `POST /v1/spaces/{sid}/leave` `{}` | members except the owner | `{"left": true, "stopped_runs": n}`. The owner gets `409`. |
 | `GET /v1/spaces/{sid}/members` | members | `{"members": [{"user_id", "role"}]}` |
@@ -395,8 +395,9 @@ completion note.
 *Since 0.7.1,* the Space owner can delete a
 thread, agent-made or reply thread, after a confirmation: **Delete** on
 the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
-**Thread options › Delete** in an open thread. Top-level rooms can't be
-deleted this way. Deleting is permanent, with no Trash. One transaction
+**Thread options › Delete** in an open thread. In the 0.7.2 source,
+**⋯ › Delete…** is available for Space threads and eligible rooms.
+Deleting is permanent, with no Trash. One transaction
 removes the thread's own data: its messages and other events,
 reactions, attachment links (the Library files stay), search vectors,
 summaries, usage, pending decisions, archive entries, read positions and
@@ -421,19 +422,36 @@ personal Chat.
 `DELETE /v1/spaces/{sid}/rooms/{rid}` deletes thread `rid` and returns
 `{deleted: true, room_id, parent_room_id, events, stopped_runs}`. Only
 the owner may: other members get `403`, outsiders and unknown ids `404`,
-and there's no admin bypass. A top-level room gets `409`. The parent
-room gets a `room_deleted` event naming the thread.
+and there's no admin bypass. The parent room gets a `room_deleted` event
+naming the thread.
+
+### Deleting a room
+
+*In the 0.7.2 source, not released:* The Space owner can choose **⋯ ›
+Delete…** on a room's row. The confirmation names the room and explains
+that deleting it also deletes all its threads. A Space must keep at
+least one top-level room.
+
+The same `DELETE /v1/spaces/{sid}/rooms/{rid}` endpoint handles rooms.
+The response has `parent_room_id: null`; the last top-level room gets
+`409`. One transaction applies the same cleanup as thread deletion to
+the room and all its threads. References to them become plain text,
+and surviving top-level rooms get a `room_deleted` marker. Agent runs
+stop and waiting approvals are cancelled. At the next occurrence of a
+schedule aimed at any deleted conversation, the occurrence is revoked,
+the schedule pauses, and its owner gets a notice in personal Chat.
 
 ## Archive
 
 *Since 0.7.1,* you can archive Space threads,
-your Chat threads, Spaces and Pages. Archiving hides the item from **your
+your Chat threads, Spaces and Pages. The 0.7.2 source adds top-level
+Space rooms. Archiving hides the item from **your
 own** lists only: nothing changes for anyone else, and you keep exactly
 the access you had. A new message or agent reply in an archived Space
-thread or Chat thread brings it back for whoever archived it. Archived
+room, Space thread or Chat thread brings it back for whoever archived it. Archived
 Spaces and Pages stay archived until you unarchive them. Leaving or
 being removed from a Space drops your archive entries for it, its
-threads and its Pages. Deleting a Space, a Space thread, a Chat thread
+rooms, threads and Pages. Deleting a Space, a Space room or thread, a Chat thread
 or a Page (moving it to **Recently deleted** included) drops every
 archive entry for it;
 a restored Page comes back unarchived.
@@ -450,11 +468,16 @@ In the desktop and web app:
   **Thread options › Archive** (or **Delete**, for the owner).
 - **Archive a Space** from its **⋯** menu in the sidebar (or the Space
   icon's menu in the rail), next to **Space settings**.
-- **Archive a Page** from **Page options › Archive** on the Page.
+- **Archive a Page** from **Page options › Archive** on the Page. In
+  the 0.7.2 source, Page rows in the sidebar and Pages list also have
+  **⋯ › Archive**; the same menu offers **Rename…**, **Change icon…**
+  and **Delete…** when allowed. **⋯ › Archive** on a room works the
+  same way.
 - **Find them again** on the **Archive** page, below **Scheduled tasks**
   in the sidebar (and in the rail). It groups your items under Threads,
-  Spaces and Pages. **Open** goes to the item without unarchiving it; a
-  thread comes back to your sidebar once a new message or reply arrives.
+   Spaces, Pages and (in the 0.7.2 source) Rooms. **Open** goes to the
+   item without unarchiving it; a room or thread comes back to your sidebar
+   once a new message or reply arrives.
   **Unarchive** returns it to your lists. An archived Page's
   **Page options** offers **Unarchive** too.
 
@@ -467,10 +490,11 @@ See [Archive in the web app](screenshots/archive.png).
 | `DELETE /v1/archive/{kind}/{id}` | Unarchives it (`204`, also when it wasn't archived) |
 
 `kind` is `space`, `thread` (a Space thread: agent-made or a reply
-thread), `chat_thread` or `page`. Both writes check that you can read the
+thread), `chat_thread`, `page`, or (in the 0.7.2 source) `room` for a
+top-level room. Both writes check that you can read the
 item now: outsiders, someone else's Chat thread or personal Page, a
-top-level room and unknown ids all get `404`; another `kind` gets `400`.
-For a `thread`, add `?space_id=` to name its Space; without it, an id
+wrong item type and unknown ids all get `404`; another `kind` gets `400`.
+For a `room` or `thread`, add `?space_id=` to name its Space; without it, an id
 found in more than one of your Spaces gets `409`. Each item has `kind`,
 `id`, `name` (title for Chat threads and Pages), `archived_at`,
 `space_id`, `space_name` and `parent_room_id` (Space threads), plus
@@ -478,7 +502,7 @@ found in more than one of your Spaces gets `409`. Each item has `kind`,
 
 `GET /v1/spaces`, `GET /v1/spaces/{sid}/rooms`, `GET /v1/chat/threads`
 and `GET /v1/pages` give each item an `archived` flag, for you only
-(top-level rooms are always `false`). They still list archived items;
+(top-level rooms are always `false` on 0.7.1). They still list archived items;
 clients hide them.
 
 ## Personal Chat
@@ -703,7 +727,8 @@ anyway.
 
 A 0.7.0 database gains the [archive](#archive) table on its first start
 with Metro 0.7.1; nothing existing changes and nothing starts out
-archived.
+archived. The 0.7.2 source upgrades a 0.7.1 database's Archive on startup
+to support rooms. Existing entries and dates are kept.
 
 ## Upgrading from the single-room build
 
