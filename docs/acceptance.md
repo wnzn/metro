@@ -3,6 +3,49 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Archive (2026-11-30, archive lane, local)
+
+Not a release result. The archive lane ran these on the server, API,
+desktop and web app sources. Server, with `CARGO_TARGET_DIR` on the
+lane's own target and `CARGO_BUILD_JOBS=4`:
+
+- `cargo test -p metro-server --lib archive::`: 4 passed (access checks,
+  unarchive on a new `message` or `agent` event in the same write, purges
+  on leaving and deleting, and a 0.7.0 database upgrade that keeps its
+  data and reopens cleanly).
+- `cargo test -p metro-server --test archive`: 3 passed (the HTTP
+  contract, `archived` in the Space, room, Chat thread and Page lists,
+  `404` for outsiders and unknown ids on archive and unarchive, Chat
+  thread message, leave, Page soft delete and Space delete).
+- Touched modules' tests: `--test api` 24 passed and `--test replies` 11
+  passed (three list assertions updated for `archived`),
+  `--test chat_threads` 5 and `--test pages` 30 passed, and
+  `--lib -- db:: chat_threads:: pages:: spaces::` 97 passed, 1 ignored.
+- `cargo fmt --all --check` and
+  `cargo clippy -p metro-server --all-targets -- -D warnings` passed.
+
+Desktop and web app, with the pinned NSH 0.6.1:
+
+- `nsh check` passed.
+- `nsh test` on each file, all passed:
+  `src/features/Archive.test.tsx` 5 (hover, keyboard and the Chat thread
+  Delete confirmation on headless Linux; the touch menu on headless iOS;
+  Space threads, **Open** and **Unarchive**; Pages in the web app; a new
+  message bringing a Chat thread back), `Navigation.test.tsx` 2,
+  `src/features/Shell.test.tsx` 24,
+  `src/features/chatThreads/ChatThreads.test.tsx` 6,
+  `src/features/replies/Replies.test.tsx` 9,
+  `src/features/pages/Pages.test.tsx` 50, `WebApp.test.tsx` 7 and
+  `src/ui/theme.test.tsx` 49.
+- `python3 -B -m unittest discover -s packaging -p test_package.py`: 14
+  passed.
+- `nsh package App.tsx --target web --icon assets/metro-256.png` into a
+  scratch folder, then `python3 -B packaging/package.py web-notices` on
+  it, passed; the staged Lucide notice names the Archive and Archive
+  Restore glyphs.
+
+Not run: a native GUI or a real browser.
+
 ## Source only: Windows test profiles (2026-11-30, local)
 
 `actionlint` 1.7.12 passed, and `python3 -B -m unittest discover -s packaging`

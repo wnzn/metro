@@ -17,6 +17,8 @@ import {
 import type { ChatThread } from "../../store";
 import { Action, ActionBar, Column, Field, Label, Modal, NavGroup, NavItem, Row } from "../../ui";
 import type { ActionsMenuItem } from "../../ui";
+import type { NavQuickAction } from "../../ui/primitives";
+import { archiveAction } from "../archiveState";
 
 /** The longest thread title the server takes. */
 export const MAX_THREAD_TITLE = 80;
@@ -36,7 +38,14 @@ export const openDeleteThread = (thread: ChatThread) => deleting.set(thread);
 export function threadMenuItems(thread: ChatThread, prefix: string): ActionsMenuItem[] {
   return [
     { id: `${prefix}-rename:${thread.id}`, label: "Rename", onPress: () => openRenameThread(thread) },
-    { id: `${prefix}-delete:${thread.id}`, label: "Delete", destructive: true, onPress: () => openDeleteThread(thread) },
+    ...quickActions(thread, prefix),
+  ];
+}
+
+function quickActions(thread: ChatThread, prefix: string): NavQuickAction[] {
+  return [
+    archiveAction({ kind: "chat_thread", id: thread.id }, `${prefix}-archive:${thread.id}`, thread.archived),
+    { id: `${prefix}-delete:${thread.id}`, label: "Delete", icon: "trash", destructive: true, onPress: () => openDeleteThread(thread) },
   ];
 }
 
@@ -53,7 +62,7 @@ export function ChatThreadsNav() {
   return (
     <If when={mainPlace() === "chat" && chatThreadsSupported()}>
       <NavGroup testID="chat-threads">
-        <Each of={chatThreads()} key={(t) => t.id}>
+        <Each of={chatThreads().filter(t => !t.archived)} key={(t) => t.id}>
           {(t) => (
             <NavItem
               testID={`chat-thread:${t().id}`}
@@ -62,7 +71,9 @@ export function ChatThreadsNav() {
               depth={1}
               selected={activeChatThreadId() === t().id}
               onPress={() => openChatThread(t().id)}
-              menu={{ testID: `chat-thread-menu:${t().id}`, accessibilityLabel: `More for ${t().title}`, items: threadMenuItems(t(), "chat-thread") }}
+              menu={{ testID: `chat-thread-menu:${t().id}`, accessibilityLabel: `More for ${t().title}`,
+                items: [{ id: `chat-thread-rename:${t().id}`, label: "Rename", onPress: () => openRenameThread(t()) }] }}
+              quickActions={quickActions(t(), "chat-thread")}
             />
           )}
         </Each>

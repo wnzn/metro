@@ -9,6 +9,7 @@ pub mod admin_users;
 pub mod agent;
 pub mod agent_dispatch;
 pub mod api;
+pub mod archive;
 pub mod attachments;
 pub mod auth;
 pub mod chat_threads;
@@ -404,6 +405,7 @@ pub fn router(state: AppState) -> Router {
         // Deleting a message: Space rooms and threads, personal Chat, DMs.
         .merge(crate::deletion::router())
         .merge(crate::chat_threads::router())
+        .merge(crate::archive::router())
         // Shell policy and approvals for `workspace.shell`.
         .merge(crate::shell::router())
         .layer(DefaultBodyLimit::max(HUMAN_BODY_LIMIT));

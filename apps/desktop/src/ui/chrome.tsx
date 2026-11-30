@@ -15,6 +15,8 @@ import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
 import agentIcon from "./icons/agent.svg";
 import appearanceIcon from "./icons/appearance.svg";
+import archiveIcon from "./icons/archive.svg";
+import archiveRestoreIcon from "./icons/archive-restore.svg";
 import chatIcon from "./icons/chat.svg";
 import fileIcon from "./icons/file.svg";
 import libraryIcon from "./icons/library.svg";
@@ -43,6 +45,7 @@ import searchIcon from "./icons/search.svg";
 import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
 import threadIcon from "./icons/thread.svg";
+import trashIcon from "./icons/trash.svg";
 import brandOpenai from "./icons/brand-openai.svg";
 import brandAnthropic from "./icons/brand-anthropic.svg";
 import brandGemini from "./icons/brand-gemini.svg";
@@ -99,6 +102,8 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const ICONS = {
   agent: agentIcon,
   appearance: appearanceIcon,
+  archive: archiveIcon,
+  "archive-restore": archiveRestoreIcon,
   chat: chatIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
@@ -127,6 +132,7 @@ const ICONS = {
   server: serverIcon,
   settings: settingsIcon,
   thread: threadIcon,
+  trash: trashIcon,
 } as const;
 
 export type IconName = keyof typeof ICONS;

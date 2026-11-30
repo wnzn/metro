@@ -383,6 +383,59 @@ history and don't mirror answers into the parent room. If an
 agent-created thread completes without a reply, its parent still gets a
 completion note.
 
+## Archive
+
+*In the source, not released (0.7.1).* You can archive Space threads,
+your Chat threads, Spaces and Pages. Archiving hides the item from **your
+own** lists only: nothing changes for anyone else, and you keep exactly
+the access you had. A new message or agent reply in an archived Space
+thread or Chat thread brings it back for whoever archived it. Archived
+Spaces and Pages stay archived until you unarchive them. Leaving or
+being removed from a Space drops your archive entries for it, its
+threads and its Pages. Deleting a Space, a Chat thread or a Page (moving
+it to **Recently deleted** included) drops every archive entry for it;
+a restored Page comes back unarchived.
+
+In the desktop and web app:
+
+- **Archive a thread.** Hover over or focus a thread row in the sidebar
+  to show its **Archive** button: agent-made Space threads under their
+  room, and your Chat threads under **Chat**. Chat thread rows also show
+  **Delete**, which opens the same confirmation as before. On a touch
+  screen these buttons are hidden; use the row's **⋯** menu instead. A
+  Space reply thread has no sidebar row: open it and choose **Thread
+  options › Archive**. There's no way to delete a Space thread.
+- **Archive a Space** from its **⋯** menu in the sidebar (or the Space
+  icon's menu in the rail), next to **Space settings**.
+- **Archive a Page** from **Page options › Archive** on the Page.
+- **Find them again** on the **Archive** page, below **Scheduled tasks**
+  in the sidebar (and in the rail). It groups your items under Threads,
+  Spaces and Pages. **Open** goes to the item without unarchiving it; a
+  thread comes back to your sidebar once a new message or reply arrives.
+  **Unarchive** returns it to your lists. An archived Page's
+  **Page options** offers **Unarchive** too.
+
+| Request | Does |
+| --- | --- |
+| `GET /v1/archive` | `{items}`: your archived items you can still read, newest first |
+| `PUT /v1/archive/{kind}/{id}` | Archives it (`204`; archiving again keeps the first time) |
+| `DELETE /v1/archive/{kind}/{id}` | Unarchives it (`204`, also when it wasn't archived) |
+
+`kind` is `space`, `thread` (a Space thread: agent-made or a reply
+thread), `chat_thread` or `page`. Both writes check that you can read the
+item now: outsiders, someone else's Chat thread or personal Page, a
+top-level room and unknown ids all get `404`; another `kind` gets `400`.
+For a `thread`, add `?space_id=` to name its Space; without it, an id
+found in more than one of your Spaces gets `409`. Each item has `kind`,
+`id`, `name` (title for Chat threads and Pages), `archived_at`,
+`space_id`, `space_name` and `parent_room_id` (Space threads), plus
+`icon`, `parent_room_name` and `anchor_event_id` where they apply.
+
+`GET /v1/spaces`, `GET /v1/spaces/{sid}/rooms`, `GET /v1/chat/threads`
+and `GET /v1/pages` give each item an `archived` flag, for you only
+(top-level rooms are always `false`). They still list archived items;
+clients hide them.
+
 ## Personal Chat
 
 - Every user has a private Chat with the agent. Only that user can see it, and
@@ -602,6 +655,10 @@ Spaces, members, rooms and dedicated runner tokens are kept, and each paired
 Space keeps its dedicated runner. Registered runners start out empty. No
 Space is attached to one until its owner chooses. Back up the volume first
 anyway.
+
+A 0.7.0 database gains the [archive](#archive) table on its first start
+with the 0.7.1 source; nothing existing changes and nothing starts out
+archived.
 
 ## Upgrading from the single-room build
 

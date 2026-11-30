@@ -23,7 +23,14 @@ export function rememberPageDraftModel(id: string, choice?: TurnModelChoice) {
   if (choice) draftModels.set(id, choice);
 }
 export const pagesRoute = computed(route);
-export const pages = computed(() => entries().filter(e => scopeVisible(e.page) && (e.valid?.() ?? true)).map(e => e.page));
+const visiblePages = computed(() => entries().filter(e => scopeVisible(e.page) && (e.valid?.() ?? true)).map(e => e.page));
+export const pages = computed(() => visiblePages().filter(page => !page.archived));
+export const pageIsArchived = (id: string) => visiblePages().find(p => p.id === id)?.archived;
+
+export function applyPageArchiveFlag(id: string, archived: boolean) {
+  entries.set(entries().map(e => e.page.id === id ? { ...e, page: { ...e.page, archived } } : e));
+  void refreshPages();
+}
 /** Metadata only. Review always loads the draft again by ID. */
 export const pageDrafts = computed(() => draftEntries()
   .filter(e => !pageDraftUnavailable(e.draft.id) && scopeVisible(e.draft) && e.valid()).map(e => e.draft));

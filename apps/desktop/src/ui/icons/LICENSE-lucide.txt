@@ -16,6 +16,8 @@ Source
 Files (Metro file <- upstream icons/<name>.svg)
   agent.svg                    <- sparkles.svg
   appearance.svg               <- contrast.svg
+  archive.svg                  <- archive.svg
+  archive-restore.svg          <- archive-restore.svg
   at.svg                       <- at-sign.svg
   attach.svg                   <- paperclip.svg
   chat.svg                     <- message-square.svg

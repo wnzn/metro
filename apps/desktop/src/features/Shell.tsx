@@ -3,6 +3,7 @@ import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSet
 import { refreshPages } from "../pagesState";
 import { AppTopBar, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
 import { ChatHeaderActions, ChatHeaderTitle, ChatView } from "./ChatView";
+import { ArchiveView } from "./ArchiveView";
 import { LibraryHome } from "./library/LibraryView";
 import { PagesView } from "./pages/PagesView";
 import { ScheduledTasksView } from "./ScheduledTasksView";
@@ -87,6 +88,9 @@ export function Shell() {
         {pagesPane}
         <If when={mainPlace() === "schedules"}>
           <ScheduledTasksView />
+        </If>
+        <If when={mainPlace() === "archive"}>
+          <ArchiveView />
         </If>
         <If when={mainPlace() === "space"}>
           <SpaceView />

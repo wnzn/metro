@@ -721,6 +721,8 @@ impl Db {
         crate::decisions::init(&conn)?;
         // After spaces (Space pages reference them).
         crate::pages::init(&conn)?;
+        // 0.7.1, additive: after Spaces, rooms, Chat threads and pages.
+        crate::archive::init(&conn)?;
         let version: Option<String> = conn
             .query_row(
                 "SELECT value FROM metro_meta WHERE key = 'schema_version'",

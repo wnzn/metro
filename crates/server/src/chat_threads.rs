@@ -466,7 +466,18 @@ impl From<ThreadError> for ApiError {
 }
 
 async fn list_threads(State(state): State<AppState>, who: Human) -> ApiResult<Json<Value>> {
-    let threads = db(&state, move |db| Ok(list(&db.lock(), &who.id)?)).await?;
+    let threads = db(&state, move |db| {
+        let conn = db.lock();
+        let archived =
+            crate::archive::ids_in(&conn, &who.id, crate::archive::Kind::ChatThread, None)?;
+        let mut threads: Vec<Value> = list(&conn, &who.id)?
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut threads, &archived);
+        Ok(threads)
+    })
+    .await?;
     Ok(Json(json!({ "threads": threads })))
 }
 

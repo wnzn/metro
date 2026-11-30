@@ -1,0 +1,169 @@
+import { expect, open, test } from "nsh/test";
+import { BASE, TOKENS } from "../../test/fakeServer";
+import { launched } from "../../test/launched";
+import { pagesFixture, PERSONAL } from "./pages/test/fixtureServer";
+
+type Fixture = ReturnType<typeof pagesFixture>;
+type Request = Parameters<Fixture["network"][string]>[0];
+type Entry = { kind: string; id: string; name: string; space_id?: string; space_name?: string; parent_room_name?: string };
+
+function fixture() {
+  const f = pagesFixture();
+  f.f.state.chatThreads.set("alice", [{ id: "ct-trip", title: "Trip plans" }]);
+  f.f.state.events.set("chat:alice:ct-trip", []);
+  f.f.addRoom("acme", { id: "work", name: "Work notes", parent_room_id: "lobby" });
+  const candidates = new Map<string, Entry>([
+    ["chat_thread/ct-trip", { kind: "chat_thread", id: "ct-trip", name: "Trip plans" }],
+    ["space/acme", { kind: "space", id: "acme", name: "Acme", space_id: "acme" }],
+    ["thread/work", { kind: "thread", id: "work", name: "Work notes", space_id: "acme", space_name: "Acme", parent_room_name: "lobby" }],
+    [`page/${PERSONAL}`, { kind: "page", id: PERSONAL, name: "Alice’s dashboard" }],
+  ]);
+  const archived = new Map<string, Entry>();
+  const calls: [string, string][] = [];
+  const stampList = (entries: { id: string }[], kind: string) => entries.map(entry => ({
+    ...entry, archived: archived.has(`${kind}/${entry.id}`),
+  }));
+  const network = Object.fromEntries(Object.keys(f.network).map(route => [route, (req: Request) => {
+    const url = new URL(req.url);
+    if (url.pathname === "/v1/archive") return { status: 200, body: { items: [...archived.values()] } };
+    if (url.pathname.startsWith("/v1/archive/")) {
+      const key = url.pathname.slice("/v1/archive/".length);
+      calls.push([req.method, `${key}${url.search}`]);
+      const item = candidates.get(key);
+      if (!item || (item.kind === "thread" && url.searchParams.get("space_id") !== item.space_id)) return { status: 404 };
+      if (req.method === "PUT") archived.set(key, item);
+      else archived.delete(key);
+      return { status: 204 };
+    }
+    const response = f.network[route]!(req) as { status: number; body?: any };
+    if (response.status === 200 && req.method === "GET") {
+      const body = response.body;
+      if (url.pathname === "/v1/chat/threads") response.body = { threads: stampList(body.threads, "chat_thread") };
+      else if (url.pathname === "/v1/spaces") response.body = { spaces: stampList(body.spaces, "space") };
+      else if (url.pathname === "/v1/spaces/acme/rooms") response.body = { rooms: stampList(body.rooms, "thread") };
+      else if (url.pathname === "/v1/pages") response.body = { pages: stampList(body.pages, "page") };
+    }
+    if (req.method === "POST" && url.pathname === "/v1/chat/messages" && response.status < 300) {
+      archived.delete(`chat_thread/${url.searchParams.get("thread")}`);
+    }
+    return response;
+  }]));
+  return { network, calls };
+}
+
+async function start(f: ReturnType<typeof fixture>, platform: "linux" | "ios" | "web" = "linux") {
+  const modules = platform === "web" ? { process: { "default.env": { METRO_TEST_WEB_ORIGIN: BASE } } } as any : launched();
+  const app = await open("../../App.tsx", { modules, network: f.network as any, platform, width: 1200, height: 800 });
+  if (platform !== "web") {
+    await app.clear("id:server-url");
+    await app.type("id:server-url", BASE);
+  }
+  await app.type("id:access-token", TOKENS.alice!);
+  await app.press("id:connect");
+  await app.waitFor("id:nav-archive");
+  return app;
+}
+
+test("Chat thread quick actions preserve delete confirmation; opening from Archive keeps it archived until a message", async () => {
+  const f = fixture(), app = await start(f);
+  await app.waitFor("id:chat-thread:ct-trip");
+  expect(app.viewStyle("id:chat-thread-archive:ct-trip:quick")?.opacity).toBe(0);
+  await app.hover("id:chat-thread:ct-trip");
+  expect(app.viewStyle("id:chat-thread-archive:ct-trip:quick")?.opacity).toBe(1);
+  await app.press("id:chat-thread-delete:ct-trip:quick");
+  await app.waitFor("id:delete-chat-thread-confirm");
+  await app.press("id:delete-chat-thread-cancel");
+  await app.hover("id:chat-thread:ct-trip");
+  await app.press("id:chat-thread-archive:ct-trip:quick");
+  await app.waitFor("id:chat-thread:ct-trip", { state: "gone" });
+  expect(f.calls).toEqual([["PUT", "chat_thread/ct-trip"]]);
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-page >> text:Threads");
+  await app.press("id:archive-open:chat_thread:ct-trip");
+  await app.waitFor("id:top-bar >> text:Trip plans");
+  expect(app.shows("id:chat-thread:ct-trip")).toBe(false);
+  await app.type("id:composer", "A new message");
+  await app.press("id:send");
+  await app.waitFor("id:chat-thread:ct-trip");
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-empty");
+});
+
+test("Chat thread archive and delete are keyboard reachable from the row", async () => {
+  const f = fixture(), app = await start(f);
+  await app.waitFor("id:chat-thread:ct-trip");
+  const archive = "id:chat-thread-archive:ct-trip:quick";
+  // Tab into the thread's row from outside its focus group, without a pointer.
+  for (let i = 0; i < 35 && app.viewStyle(archive)?.opacity !== 1; i++) await app.keyboard.press("tab");
+  expect(app.viewStyle(archive)?.opacity).toBe(1);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:delete-chat-thread-confirm");
+});
+
+test("touch puts Chat thread archive and delete in the row menu", async () => {
+  const f = fixture(), app = await start(f, "ios");
+  await app.waitFor("id:chat-thread:ct-trip");
+  expect(app.shows("id:chat-thread-archive:ct-trip:quick")).toBe(false);
+  await app.press("id:chat-thread-menu:ct-trip");
+  await app.waitFor("id:chat-thread-delete:ct-trip");
+  await app.press("id:chat-thread-archive:ct-trip");
+  await app.waitFor("id:chat-thread:ct-trip", { state: "gone" });
+});
+
+test("an archived Space can be opened without restoring it; its threads can be restored independently", async () => {
+  const f = fixture(), app = await start(f);
+  await app.press("id:space:acme");
+  await app.waitFor("id:room:work");
+  await app.hover("id:room:work");
+  await app.press("id:space-thread-menu:work");
+  await app.press("id:space-thread-archive:work");
+  await app.waitFor("id:room:work", { state: "gone" });
+  await app.hover("id:space:acme");
+  await app.press("id:space-menu:acme");
+  await app.press("id:space-archive:acme");
+  await app.waitFor("id:space:acme", { state: "gone" });
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-page >> text:Spaces");
+  await app.waitFor("id:archive-page >> text:Threads");
+  await app.press("id:archive-open:space:acme");
+  await app.waitFor("id:room-title");
+  expect(app.shows("id:space:acme")).toBe(false);
+  await app.press("id:nav-archive");
+  await app.press("id:archive-open:thread:acme:work");
+  await app.waitFor("id:room-header >> text:Work notes");
+  await app.press("id:nav-archive");
+  await app.press("id:archive-restore:thread:acme:work");
+  await app.waitFor("id:archive-restore:thread:acme:work", { state: "gone" });
+  await app.press("id:archive-restore:space:acme");
+  await app.waitFor("id:archive-empty");
+  await app.press("id:space:acme");
+  await app.waitFor("id:room:work");
+  expect(f.calls).toEqual([
+    ["PUT", "thread/work?space_id=acme"], ["PUT", "space/acme"],
+    ["DELETE", "thread/work?space_id=acme"], ["DELETE", "space/acme"],
+  ]);
+});
+
+test("on web an archived Page is hidden from pinned navigation and the Pages list; restore does not unpin it", async () => {
+  const f = fixture(), app = await start(f, "web");
+  await app.press(`id:pinned-page:${PERSONAL}`);
+  await app.waitFor("id:page-renderer");
+  await app.press("id:page-menu");
+  await app.press("id:page-archive");
+  await app.waitFor(`id:pinned-page:${PERSONAL}`, { state: "gone" });
+  expect(app.shows("id:page-renderer")).toBe(true);
+  await app.press("id:nav-pages");
+  await app.waitFor("id:pages-home");
+  expect(app.shows(`id:open-page:${PERSONAL}`)).toBe(false);
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-page >> text:Pages");
+  await app.press(`id:archive-open:page:${PERSONAL}`);
+  await app.waitFor("id:page-renderer");
+  await app.press("id:nav-archive");
+  await app.press(`id:archive-restore:page:${PERSONAL}`);
+  await app.waitFor(`id:pinned-page:${PERSONAL}`);
+  await app.waitFor("id:archive-empty");
+  expect(f.calls).toEqual([["PUT", `page/${PERSONAL}`], ["DELETE", `page/${PERSONAL}`]]);
+});
