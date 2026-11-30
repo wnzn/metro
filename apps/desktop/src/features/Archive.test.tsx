@@ -20,12 +20,16 @@ function fixture() {
   ]);
   const archived = new Map<string, Entry>();
   const calls: [string, string][] = [];
+  let reads = 0;
   const stampList = (entries: { id: string }[], kind: string) => entries.map(entry => ({
     ...entry, archived: archived.has(`${kind}/${entry.id}`),
   }));
   const network = Object.fromEntries(Object.keys(f.network).map(route => [route, (req: Request) => {
     const url = new URL(req.url);
-    if (url.pathname === "/v1/archive") return { status: 200, body: { items: [...archived.values()] } };
+    if (url.pathname === "/v1/archive") {
+      reads++;
+      return { status: 200, body: { items: [...archived.values()] } };
+    }
     if (url.pathname.startsWith("/v1/archive/")) {
       const key = url.pathname.slice("/v1/archive/".length);
       calls.push([req.method, `${key}${url.search}`]);
@@ -48,12 +52,14 @@ function fixture() {
     }
     return response;
   }]));
-  return { network, calls };
+  return { network, calls, reads: () => reads };
 }
 
-async function start(f: ReturnType<typeof fixture>, platform: "linux" | "ios" | "web" = "linux") {
+async function start(f: ReturnType<typeof fixture>, platform: "linux" | "ios" | "web" = "linux", manualClock = false) {
   const modules = platform === "web" ? { process: { "default.env": { METRO_TEST_WEB_ORIGIN: BASE } } } as any : launched();
-  const app = await open("../../App.tsx", { modules, network: f.network as any, platform, width: 1200, height: 800 });
+  const app = await open("../../App.tsx", {
+    modules, network: f.network as any, platform, width: 1200, height: 800, ...(manualClock ? { clock: {} } : {}),
+  });
   if (platform !== "web") {
     await app.clear("id:server-url");
     await app.type("id:server-url", BASE);
@@ -63,6 +69,23 @@ async function start(f: ReturnType<typeof fixture>, platform: "linux" | "ios" | 
   await app.waitFor("id:nav-archive");
   return app;
 }
+
+test("Archive loads on entry in a visible inactive window but only polls in the foreground", async () => {
+  const f = fixture(), app = await start(f, "linux", true);
+  await app.setLifecycle("inactive");
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-empty");
+  expect(f.reads()).toBe(1);
+  await app.clock!.fastForward(11_000);
+  expect(f.reads()).toBe(1);
+  await app.setLifecycle("active");
+  await app.waitUntil(() => f.reads() === 2);
+  await app.clock!.fastForward(11_000);
+  await app.waitUntil(() => f.reads() === 3);
+  await app.setLifecycle("background");
+  await app.clock!.fastForward(11_000);
+  expect(f.reads()).toBe(3);
+});
 
 test("Chat thread quick actions preserve delete confirmation; opening from Archive keeps it archived until a message", async () => {
   const f = fixture(), app = await start(f);

@@ -1,4 +1,4 @@
-import { cleanup, signal } from "nsh";
+import { cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import type { ArchiveKind, ArchivedItem } from "../api/archive";
 import { archiveKey } from "../api/archive";
 import { goPages, spaceGrants } from "../pagesState";
@@ -59,6 +59,11 @@ export function ArchiveView() {
       }
     }
   }
+  // A visible window can open Archive before the host reports it as active.
+  // Load the list once on entry; only the foreground starts periodic refresh.
+  effect(() => {
+    if (lifecycle() === "inactive" && visible() && loading()) untracked(() => void refresh());
+  });
   visiblePolling(visible, () => 10_000, () => void refresh(), true);
 
   async function open(item: ArchivedItem) {

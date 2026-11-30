@@ -77,6 +77,8 @@ The rules describe the current source. For the published changes, see
   writes unarchive a thread on a new `message` or `agent` event and drop
   rows on leaving or removal and on deleting the Space, thread or Page
   (soft delete included).
+  Opening Archive loads its list even in a visible but inactive window;
+  its timed refresh runs only while the app reports that it is active.
   Chat thread rows show quick actions only with a fine pointer. Archive
   and Delete are also in the row's More menu, reachable without hovering.
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
