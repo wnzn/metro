@@ -548,8 +548,11 @@ export function BrowserFrame(props: Testable & {
     // Use the browser's default light canvas behind transparent documents,
     // not Metro's theme. Author backgrounds still paint on top; the
     // fallback does not inject a script or stylesheet.
+    // A hidden tab stays laid out at the same size, under the shown one,
+    // transparent and without input (not display:none; see FloatingLayer).
     <WebView
-      class={cx("flex-1 min-h-0 bg-white", props.hidden && "hidden")}
+      class={cx("flex-1 min-h-0 bg-white", props.hidden && "pointer-events-none")}
+      style={props.hidden ? { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, opacity: 0, zIndex: -1 } : undefined}
       src={props.src}
       incognito
       ref={props.viewRef}
@@ -642,9 +645,10 @@ export function LayerSlot(props: Testable & { onRect: (rect: LayerRect | null) =
  */
 export function FloatingLayer(props: Testable & { rect: LayerRect | null; children?: JSX.Element }) {
   const r = () => props.rect;
-  // Hidden, it keeps its last size (off screen) rather than shrinking:
-  // on Linux GTK (WebKitGTK 2.54, NSH 0.6.1) a page whose view was resized
-  // while hidden kept its old viewport width after it showed again.
+  // Hidden, it stays laid out at its last size, off screen and without
+  // input, never display:none: on Linux GTK (WebKitGTK 2.54, NSH 0.6.1) a
+  // page whose view was resized while display:none kept its old viewport
+  // for good, even after later resizes.
   let last = { width: 1, height: 1 };
   const style = () => {
     const rect = r();
@@ -655,7 +659,7 @@ export function FloatingLayer(props: Testable & { rect: LayerRect | null; childr
     return { position: "fixed" as const, left: -(last.width + 64), top: 0, width: last.width, height: last.height };
   };
   return (
-    <View class={cx("flex-col overflow-hidden bg-background", !r() && "hidden")} testID={props.testID} accessibilityElementsHidden={!r()}
+    <View class={cx("flex-col overflow-hidden bg-background", !r() && "pointer-events-none")} testID={props.testID} accessibilityElementsHidden={!r()}
       style={style()}>
       {props.children}
     </View>
