@@ -138,7 +138,8 @@ fn only_offered_tools_are_named() {
         "page_",
         "workspace_",
         "space_search",
-        "metro:",
+        // The core's tagged-items note says `metro:<kind>`; search guidance names real kinds.
+        "metro:file",
     ] {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
@@ -197,7 +198,7 @@ fn unavailable_web_tools_say_why() {
     assert!(chat.contains("no access to the user's Spaces"));
     assert!(chat.contains("Web search is off in this Chat"));
     assert!(!chat.contains("space_send") && !chat.contains("react_to_message"));
-    assert!(!chat.contains("spaces_search") && !chat.contains("metro:"));
+    assert!(!chat.contains("spaces_search") && !chat.contains("metro:file"));
 }
 
 #[test]
