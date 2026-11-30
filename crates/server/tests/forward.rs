@@ -295,13 +295,12 @@ async fn same_space_forward_and_comment_copy_only_text_without_dispatch() {
             .unwrap();
     let rooms_url = format!("/v1/spaces/{sid}/rooms");
     let rooms = s.get(ALICE, &rooms_url).await;
+    let mut thread = thread;
+    thread["archived"] = json!(false);
+    let mut agent_thread = json!(agent_thread);
+    agent_thread["archived"] = json!(false);
     assert!(rooms["rooms"].as_array().unwrap().contains(&thread));
-    assert!(
-        rooms["rooms"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(agent_thread))
-    );
+    assert!(rooms["rooms"].as_array().unwrap().contains(&agent_thread));
     assert_eq!(
         s.get(BOB, &format!("{rooms_url}?top_level_only=true"))
             .await["rooms"],

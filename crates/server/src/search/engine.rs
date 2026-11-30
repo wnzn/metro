@@ -74,6 +74,7 @@ pub struct Engine<'a> {
     user: &'a str,
     models: &'a dyn Models,
     routing: Routing,
+    scope: Option<crate::agent_search::Scope>,
 }
 
 /// Request-wide bounds.
@@ -156,7 +157,13 @@ impl<'a> Engine<'a> {
             user,
             models,
             routing,
+            scope: None,
         }
+    }
+
+    pub(super) fn bind_scope(mut self, scope: crate::agent_search::Scope) -> Self {
+        self.scope = Some(scope);
+        self
     }
 
     fn embedding(&self) -> Result<&str, SearchError> {
@@ -181,6 +188,9 @@ impl<'a> Engine<'a> {
         let mut ready = Vec::with_capacity(sources.len());
         let mut skipped_spaces = 0usize;
         for source in sources {
+            if self.scope.is_some() && !self.still_readable(source).await? {
+                continue;
+            }
             match self.models.fingerprint(source.destination(), conn).await {
                 Ok(fp) => ready.push(Ready {
                     source: source.clone(),
@@ -345,9 +355,17 @@ impl<'a> Engine<'a> {
 
     async fn still_readable(&self, source: &Source) -> Result<bool, SearchError> {
         let (user, src) = (self.user.to_owned(), source.clone());
+        let scope = self.scope.clone();
         Ok(self
             .db
-            .call(move |db| Ok(store::can_read(&db.lock(), &user, &src)?))
+            .call(move |db| {
+                let conn = db.lock();
+                Ok(store::can_read(&conn, &user, &src)?
+                    && match scope {
+                        Some(check) => check(&conn, src.destination())?,
+                        None => true,
+                    })
+            })
             .await?)
     }
 
@@ -595,29 +613,42 @@ impl<'a> Engine<'a> {
             return Ok(0);
         }
         // Re-check access right before any text leaves for System One.
-        let mut readable: HashMap<Source, bool> = HashMap::new();
-        for f in &found[..n] {
-            let src = &f.candidate.source;
-            if !readable.contains_key(src) {
-                let ok = self.still_readable(src).await?;
-                readable.insert(src.clone(), ok);
-            }
-        }
-        let models = self.models;
         let mut calls = Vec::with_capacity(n);
         for (i, f) in found[..n].iter().enumerate() {
-            if !readable[&f.candidate.source] {
-                continue;
-            }
-            let dest = f.candidate.source.destination().map(str::to_owned);
-            let state = rerank::state(query, &clip(f.text.trim(), MAX_RERANK_CHARS, ""));
             calls.push(Box::pin(async move {
+                let (user, source, id, scope) = (
+                    self.user.to_owned(),
+                    f.candidate.source.clone(),
+                    f.candidate.event_id,
+                    self.scope.clone(),
+                );
+                let live = self
+                    .db
+                    .call(move |db| {
+                        let conn = db.lock();
+                        if let Some(scope) = scope
+                            && !scope(&conn, source.destination())?
+                        {
+                            return Ok(false);
+                        }
+                        Ok(!store::current_events(&conn, &user, &source, &[id])?.is_empty())
+                    })
+                    .await?;
+                if !live {
+                    return Ok::<_, SearchError>(None);
+                }
+                let state = rerank::state(query, &clip(f.text.trim(), MAX_RERANK_CHARS, ""));
                 let out = tokio::time::timeout(
                     DECIDE_TIMEOUT,
-                    models.decide(dest.as_deref(), classifier, state, rerank::questions()),
+                    self.models.decide(
+                        f.candidate.source.destination(),
+                        classifier,
+                        state,
+                        rerank::questions(),
+                    ),
                 )
                 .await;
-                (i, out)
+                Ok(Some((i, out)))
             }));
         }
         let answers: Vec<_> = futures::stream::iter(calls)
@@ -626,7 +657,8 @@ impl<'a> Engine<'a> {
             .await;
         let mut scored = 0;
         let mut failed = 0;
-        for (i, out) in answers {
+        for answer in answers {
+            let Some((i, out)) = answer? else { continue };
             match out {
                 Ok(Ok(value)) => match rerank::read_noul(&value) {
                     Some(noul) => {
@@ -681,6 +713,9 @@ impl<'a> Engine<'a> {
                 continue;
             }
             self.waiting(r, &mut report).await?;
+            if self.scope.is_some() && !self.still_readable(&r.source).await? {
+                continue;
+            }
             let q = match self.query_vector(r, &query, &mut budget).await {
                 Ok(q) => q,
                 Err(e) => {

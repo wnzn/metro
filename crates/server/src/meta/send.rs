@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::tools::{Out, R, args, denied, internal, on_db};
-use super::{Ctx, PostedAgent, SpacePost};
+use super::{Ctx, OwnWords, PostedAgent, SpacePost};
 use crate::auth::Human;
 use crate::db::{Activity, Addressed, Author, SpaceView, Via, actor, kind};
 use crate::mentions::Mention;
@@ -50,9 +50,12 @@ fn has_words(text: &str, needle: &str) -> bool {
 }
 
 /// Whether the person named `space` (by name or id) in `own` text.
-pub(super) fn named_by_user(own: &[String], space: &SpaceView) -> bool {
-    own.iter()
-        .any(|t| has_words(t, &space.name) || has_words(t, &space.id))
+pub(super) fn named_by_text(text: &str, space: &SpaceView) -> bool {
+    has_words(text, &space.name) || has_words(text, &space.id)
+}
+
+pub(super) fn named_by_user(own: &OwnWords, space: &SpaceView) -> bool {
+    own.spaces.contains(&space.id) || own.text.iter().any(|t| named_by_text(t, space))
 }
 
 #[derive(Deserialize)]
@@ -312,19 +315,15 @@ mod tests {
 
     #[test]
     fn a_destination_must_be_named_in_whole_words() {
-        let own = |t: &str| vec![t.to_owned()];
-        assert!(named_by_user(
-            &own("post this in design please"),
+        assert!(named_by_text(
+            "post this in design please",
             &space("Design")
         ));
-        assert!(named_by_user(
-            &own("Ask DESIGN TEAM."),
-            &space("Design team")
-        ));
-        assert!(named_by_user(&own("use s-abc123"), &space("Other")));
-        assert!(!named_by_user(&own("redesign it"), &space("Design")));
-        assert!(!named_by_user(&own("designers"), &space("Design")));
-        assert!(!named_by_user(&own("post it there"), &space("Design")));
-        assert!(!named_by_user(&[], &space("Design")));
+        assert!(named_by_text("Ask DESIGN TEAM.", &space("Design team")));
+        assert!(named_by_text("use s-abc123", &space("Other")));
+        assert!(!named_by_text("redesign it", &space("Design")));
+        assert!(!named_by_text("designers", &space("Design")));
+        assert!(!named_by_text("post it there", &space("Design")));
+        assert!(!named_by_text("", &space("Design")));
     }
 }

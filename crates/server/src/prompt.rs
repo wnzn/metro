@@ -342,8 +342,8 @@ const SPACE_SEARCH: &str = "To point at a space_search result in your reply, lin
 const SPACES_SEARCH: &str = "To point at a spaces_search result, link its `ref`, such as \
 [name](metro:file/<id>).";
 
-const REACTION: &str = "react_to_message: use it rarely, when a reaction is the best answer (such as \
-to thanks). If it alone answers, reply exactly METRO_REACTION_ONLY.";
+const REACTION: &str = "Use react_to_message to react to the user's message when appropriate, with \
+or without a written reply. If the reaction alone answers, reply exactly METRO_REACTION_ONLY.";
 
 const WEB_OFF_SPACE: &str = "Web search is off for you here; the Space owner can turn it on in Space \
 settings → Agents → Tools.";

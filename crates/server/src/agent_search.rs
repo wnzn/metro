@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::auth::Human;
-use crate::db::{Activity, Author, Db, Room, actor, kind, rfc3339_utc};
+use crate::db::{Activity, Addressed, Author, Db, Room, actor, kind, rfc3339_utc};
 use crate::search::clip;
 use crate::space_agents::SpaceAgent;
 
@@ -116,7 +116,8 @@ fn notice(text: Option<String>) -> Option<String> {
 
 /// A synchronous scope check run on the database for each file result,
 /// with the file's Space (`None`: the personal library).
-pub type Scope = Box<dyn Fn(&Connection, Option<&str>) -> anyhow::Result<bool> + Send>;
+pub type Scope =
+    std::sync::Arc<dyn Fn(&Connection, Option<&str>) -> anyhow::Result<bool> + Send + Sync>;
 
 /// Library search as `who` over `sources`, each result checked again
 /// (readable now, same Space, and `scope` allows it). `whose` names the
@@ -131,30 +132,33 @@ pub async fn files(
     scope: Scope,
 ) -> Section {
     use crate::library_search::LibrarySearchError as E;
-    let found = match crate::library_search::search_as(state, who, query, sources, limit).await {
-        Ok(r) => r,
-        Err(e) => {
-            let note = match e {
-                E::NoMediaModel => format!(
-                    "Files weren't searched: {whose} hasn't chosen a media embedding model in \
+    let found =
+        match crate::library_search::search_as(state, who, query, sources, limit, scope.clone())
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                let note = match e {
+                    E::NoMediaModel => format!(
+                        "Files weren't searched: {whose} hasn't chosen a media embedding model in \
                      Settings."
-                ),
-                E::Busy => "File search is busy; try again shortly.".to_owned(),
-                E::Upstream(m) | E::Unusable(m) => {
-                    format!("Files weren't searched: {}", clip(&m, 200, "…"))
-                }
-                E::Internal(m) => {
-                    tracing::error!(error = %m, "agent file search");
-                    "Files couldn't be searched.".to_owned()
-                }
-                other => format!("Files weren't searched: {}", other.message()),
-            };
-            return Section {
-                note: Some(note),
-                ..Section::default()
-            };
-        }
-    };
+                    ),
+                    E::Busy => "File search is busy; try again shortly.".to_owned(),
+                    E::Upstream(m) | E::Unusable(m) => {
+                        format!("Files weren't searched: {}", clip(&m, 200, "…"))
+                    }
+                    E::Internal(m) => {
+                        tracing::error!(error = %m, "agent file search");
+                        "Files couldn't be searched.".to_owned()
+                    }
+                    other => format!("Files weren't searched: {}", other.message()),
+                };
+                return Section {
+                    note: Some(note),
+                    ..Section::default()
+                };
+            }
+        };
     let reranked = found.ranking == crate::library_search::Ranking::Classifier;
     let note = notice(found.notice);
     let user = who.id.clone();
@@ -186,12 +190,13 @@ pub(crate) fn checked_files(
     results: &[crate::library_search::SearchResult],
     scope: &Scope,
 ) -> anyhow::Result<Vec<Value>> {
+    let conn = db.lock();
     let mut items = Vec::new();
     for r in results {
-        let Some(asset) = crate::library::visible(db, user, &r.asset_id)? else {
+        let Some(asset) = crate::library::visible_in(&conn, user, &r.asset_id)? else {
             continue;
         };
-        if asset.space_id != r.space_id || !scope(&db.lock(), asset.space_id.as_deref())? {
+        if asset.space_id != r.space_id || !scope(&conn, asset.space_id.as_deref())? {
             continue;
         }
         items.push(file_item(r));
@@ -212,6 +217,54 @@ pub fn file_item(r: &crate::library_search::SearchResult) -> Value {
         v["excerpt"] = json!(clip(e, EXCERPT, "…"));
     }
     v
+}
+
+/// Keep only live results, checking both corpora against the same DB snapshot.
+/// A missing, unrelated or deleted message cannot authorize an old excerpt.
+pub(crate) fn live_item(
+    conn: &Connection,
+    user: &str,
+    item: &Value,
+    scope: &Scope,
+) -> anyhow::Result<bool> {
+    let space = item["space_id"].as_str();
+    if !scope(conn, space)? {
+        return Ok(false);
+    }
+    match item["kind"].as_str() {
+        Some("file") => {
+            let Some(id) = item["asset_id"].as_str() else {
+                return Ok(false);
+            };
+            Ok(crate::library::visible_in(conn, user, id)?
+                .is_some_and(|a| a.space_id.as_deref() == space))
+        }
+        Some("message") => {
+            let (Some(sid), Some(rid), Some(eid)) =
+                (space, item["room_id"].as_str(), item["event_id"].as_i64())
+            else {
+                return Ok(false);
+            };
+            Ok(Db::room_member_in(conn, sid, rid, user)?
+                && live_message(conn, sid, rid, eid)?.is_some())
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(crate) fn live_message(
+    conn: &Connection,
+    space: &str,
+    room: &str,
+    event: i64,
+) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT created_at FROM space_events
+         WHERE space_id = ?1 AND room_id = ?2 AND id = ?3 AND kind IN ('message', 'agent')",
+        params![space, room, event],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 /// `a` and `b` taking turns, so cutting from the end drops from both.
@@ -299,6 +352,13 @@ impl Ctx {
         }
     }
 
+    fn scope(&self) -> Scope {
+        let me = self.clone();
+        std::sync::Arc::new(move |conn, sid| {
+            Ok(sid == Some(me.space.as_str()) && me.allowed_in(conn)?)
+        })
+    }
+
     async fn note(&self, event_kind: &str, author: &str, text: &str) {
         self.state
             .append_with(
@@ -367,29 +427,69 @@ impl Ctx {
                 if !kinds.files {
                     return None;
                 }
-                let (me, space) = (self.clone(), self.space.clone());
-                let scope: Scope = Box::new(move |conn, sid| {
-                    Ok(sid == Some(space.as_str()) && me.allowed_in(conn)?)
-                });
                 let sources = [crate::library_search::Source::Space(self.space.clone())];
-                Some(files(&self.state, &who, whose, &query, &sources, limit, scope).await)
+                Some(
+                    files(
+                        &self.state,
+                        &who,
+                        whose,
+                        &query,
+                        &sources,
+                        limit,
+                        self.scope(),
+                    )
+                    .await,
+                )
             }
         );
-        // The grant again, after the searches and before anything returns.
-        if !self.allowed().await {
-            return Err(self.refuse(REVOKED).await);
+        let me = self.clone();
+        match self
+            .state
+            .db
+            .call(move |db| me.finish(&db.lock(), files, messages))
+            .await
+        {
+            Ok(Some(text)) => Ok(ToolOutput::text(text)),
+            Ok(None) => Err(self.refuse(REVOKED).await),
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "finishing space_search");
+                Err(self.refuse("couldn't check search results").await)
+            }
         }
+    }
+
+    fn finish(
+        &self,
+        conn: &Connection,
+        files: Option<Section>,
+        messages: Option<Section>,
+    ) -> anyhow::Result<Option<String>> {
+        if !self.allowed_in(conn)? {
+            return Ok(None);
+        }
+        let scope = self.scope();
+        let check = |mut section: Section| -> anyhow::Result<Section> {
+            let mut live = Vec::new();
+            for item in section.items {
+                if live_item(conn, &self.user, &item, &scope)? {
+                    live.push(item);
+                }
+            }
+            section.reranked &= !live.is_empty();
+            section.items = live;
+            Ok(section)
+        };
         let mut value = json!({"space_id": self.space});
         let mut notes = Vec::new();
         let mut counts = Vec::new();
         let (mut file_items, mut message_items) = (Vec::new(), Vec::new());
-        if let Some(s) = files {
+        if let Some(s) = files.map(check).transpose()? {
             counts.push(plural(s.items.len(), "file"));
             value["files_reranked"] = json!(s.reranked);
             notes.extend(s.note);
             file_items = s.items;
         }
-        if let Some(s) = messages {
+        if let Some(s) = messages.map(check).transpose()? {
             counts.push(plural(s.items.len(), "message"));
             value["messages_reranked"] = json!(s.reranked);
             notes.extend(s.note);
@@ -399,13 +499,17 @@ impl Ctx {
             value["notes"] = json!(notes);
         }
         value["items"] = Value::Array(interleave(file_items, message_items));
-        self.note(
+        Db::append_event_in(
+            conn,
+            &self.space,
+            &self.room,
             kind::TOOL_RESULT,
-            actor::AGENT,
+            &Author::server(actor::AGENT),
             &format!("{SPACE_SEARCH}: {}", counts.join(", ")),
-        )
-        .await;
-        Ok(ToolOutput::text(bounded(
+            &Addressed::room(),
+            Some(&self.turn),
+        )?;
+        Ok(Some(bounded(
             value,
             self.state.config.limits.max_tool_output_to_model,
         )))
@@ -416,7 +520,16 @@ impl Ctx {
     async fn messages(&self, who: &Human, whose: &str, query: &str, limit: usize) -> Section {
         use crate::search::SearchError as E;
         let sources = [crate::search::Source::Space(self.space.clone())];
-        let found = match crate::search::search_as(&self.state, who, query, &sources, limit).await {
+        let found = match crate::search::search_as(
+            &self.state,
+            who,
+            query,
+            &sources,
+            limit,
+            self.scope(),
+        )
+        .await
+        {
             Ok(r) => r,
             Err(e) => {
                 let note = match e {
@@ -490,19 +603,12 @@ fn message_item(
     room_id: &str,
     r: &crate::search::SearchResult,
 ) -> anyhow::Result<Option<Value>> {
-    let sent: Option<i64> = conn
-        .query_row(
-            "SELECT created_at FROM space_events
-             WHERE space_id = ?1 AND room_id = ?2 AND id = ?3 AND kind IN ('message', 'agent')",
-            params![space, room_id, r.event_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let sent = live_message(conn, space, room_id, r.event_id)?;
     let (Some(sent), Some(room)) = (sent, Db::room_in(conn, space, room_id)?) else {
         return Ok(None);
     };
     Ok(Some(json!({
-        "kind": "message", "ref": room_ref(space, room_id), "room_id": room_id,
+        "kind": "message", "ref": room_ref(space, room_id), "space_id": space, "room_id": room_id,
         "room_name": room_name(&room), "event_id": r.event_id, "author": r.actor,
         "excerpt": clip(&r.text, EXCERPT, "…"),
         "sent_at": crate::db::event_time(sent).and_then(rfc3339_utc), "score": r.score,

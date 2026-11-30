@@ -50,7 +50,7 @@ fn ctx(state: &AppState, user: &str) -> Ctx {
         name: user.to_owned(),
         turn: Activity::chat(),
         budget: budget::Budget::default(),
-        own_text: Arc::new(Vec::new()),
+        own_text: Arc::new(super::OwnWords::default()),
         previous_message_at: None,
         deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(60),
     }
@@ -321,8 +321,88 @@ async fn spaces_search_kinds_are_checked_and_missing_models_are_named() {
 }
 
 #[tokio::test]
+async fn mixed_search_rechecks_both_corpora_after_the_other_branch_finishes() {
+    let st = state().await;
+    let db = &st.db;
+    let design = space(db, "Design");
+    let ops = space(db, "Ops");
+    shown(db, "bob");
+    upload(db, "f-design", "alice", Some(&design));
+    upload(db, "f-ops", "alice", Some(&ops));
+    let msg = db
+        .append_event(
+            &ops,
+            "lobby",
+            crate::db::kind::MESSAGE,
+            &crate::db::Author::server("Alice"),
+            "notes",
+            &crate::db::Addressed::room(),
+        )
+        .unwrap();
+    let files = [&design, &ops]
+        .into_iter()
+        .zip(["f-design", "f-ops"])
+        .map(|(sid, id)| crate::agent_search::file_item(&file_hit(id, Some(sid))))
+        .collect::<Vec<_>>();
+    let grant = super::grant::Grant::new("bob");
+    let message =
+        json!({"kind": "message", "space_id": ops, "room_id": "lobby", "event_id": msg.id});
+    let out = |files: Vec<Value>, message: Value| {
+        super::tools::Out::list(
+            files.into_iter().chain([message]).collect(),
+            json!({"reranked": true, "files_reranked": true}),
+            "Searched",
+        )
+    };
+    let original =
+        super::reads::check_search(&db.lock(), &grant, out(files.clone(), message.clone()))
+            .unwrap()
+            .unwrap();
+    assert_eq!(original.count, Some(3));
+    assert_eq!(original.spaces, ["Design", "Ops"]);
+    // Model the second corpus held by an upstream request while access
+    // changes after the first corpus has already returned.
+    let (release, later) = tokio::sync::oneshot::channel();
+    let pending = tokio::spawn(async move {
+        later.await.unwrap();
+        out(files, message)
+    });
+    {
+        let mut conn = db.lock();
+        prefs::put(
+            &mut conn,
+            "bob",
+            &AccessBody {
+                excluded_space_ids: Some(vec![design]),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        conn.execute(
+            "UPDATE space_events SET kind = 'deleted', text = '' WHERE id = ?1",
+            [msg.id],
+        )
+        .unwrap();
+    }
+    release.send(()).unwrap();
+    let finished = pending.await.unwrap();
+    let current = super::reads::check_search(&db.lock(), &grant, finished)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.count, Some(1));
+    assert_eq!(current.spaces, ["Ops"]);
+    assert_eq!(current.value["items"][0]["asset_id"], "f-ops");
+    assert_eq!(current.value["reranked"], false);
+}
+
+#[tokio::test]
 async fn a_tagged_space_counts_as_named_by_the_user() {
     let st = state().await;
+    let tagged_space = space(&st.db, "Design");
+    let other = space(&st.db, "Design");
+    let studio = space(&st.db, "Studio");
+    shown(&st.db, "bob");
     let message = |text: &str, refs| crate::db::Event {
         id: 1,
         kind: crate::db::kind::MESSAGE.to_owned(),
@@ -351,9 +431,9 @@ async fn a_tagged_space_counts_as_named_by_the_user() {
     };
     let tagged = Some(vec![crate::refs::Ref {
         kind: crate::refs::Kind::Space,
-        id: "s-abc".to_owned(),
+        id: tagged_space.clone(),
         start: 0,
-        end: 4,
+        end: 7,
     }]);
     let turn = Activity::chat();
     let ctx = Ctx::new(
@@ -361,10 +441,23 @@ async fn a_tagged_space_counts_as_named_by_the_user() {
         "bob",
         None,
         &turn,
-        &message("#Des post it there", tagged),
+        &message("#Design post it in Studio", tagged),
         &[],
     );
-    assert!(super::send::named_by_user(&ctx.own_text, &space("s-abc")));
+    assert!(super::send::named_by_user(
+        &ctx.own_text,
+        &space(&tagged_space)
+    ));
+    assert!(!super::send::named_by_user(&ctx.own_text, &space(&other)));
+    let mut renamed = space(&tagged_space);
+    renamed.name = "New name".to_owned();
+    assert!(super::send::named_by_user(&ctx.own_text, &renamed));
+    let mut independently_named = space(&studio);
+    independently_named.name = "Studio".to_owned();
+    assert!(super::send::named_by_user(
+        &ctx.own_text,
+        &independently_named
+    ));
     let plain = Ctx::new(
         &st,
         "bob",
@@ -375,6 +468,61 @@ async fn a_tagged_space_counts_as_named_by_the_user() {
     );
     assert!(!super::send::named_by_user(
         &plain.own_text,
-        &space("s-abc")
+        &space(&tagged_space)
     ));
+    let file = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message(
+            "Review #Design brief.txt",
+            Some(vec![crate::refs::Ref {
+                kind: crate::refs::Kind::File,
+                id: "brief-id".to_owned(),
+                start: 7,
+                end: "Review #Design brief.txt".len(),
+            }]),
+        ),
+        &[],
+    );
+    assert!(!super::send::named_by_user(
+        &file.own_text,
+        &space(&tagged_space)
+    ));
+    let post = |sid: &str| json!({"space_id": sid, "room_id": "lobby", "text": "Please review our notes."});
+    let schedule = |sid: &str, prompt: &str| {
+        json!({
+            "name": "Review notes", "prompt": prompt,
+            "destination": {"space_id": sid, "room_id": "lobby"},
+            "schedule": {"kind": "once", "at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()},
+        })
+    };
+    assert!(
+        matches!(super::send::space_send(&ctx, post(&other)).await, Err(e) if e == super::send::NOT_NAMED)
+    );
+    assert!(
+        matches!(tools::schedule_create(&ctx, schedule(&other, "Review notes")).await, Err(e) if e == super::send::NOT_NAMED)
+    );
+    // A prompt using the ambiguous label is also refused; use the exact id.
+    assert!(
+        tools::schedule_create(&ctx, schedule(&tagged_space, "Review notes in Design"))
+            .await
+            .is_err()
+    );
+    st.db
+        .lock()
+        .execute(
+            "UPDATE spaces SET name = 'Design team' WHERE id = ?1",
+            [&tagged_space],
+        )
+        .unwrap();
+    for sid in [&tagged_space, &studio] {
+        assert!(super::send::space_send(&ctx, post(sid)).await.is_ok());
+        assert!(
+            tools::schedule_create(&ctx, schedule(sid, "Review notes"))
+                .await
+                .is_ok()
+        );
+    }
 }

@@ -70,7 +70,10 @@ fn row_asset(r: &Row<'_>) -> rusqlite::Result<Asset> {
 }
 
 pub fn visible(db: &Db, user: &str, id: &str) -> anyhow::Result<Option<Asset>> {
-    let conn = db.lock();
+    visible_in(&db.lock(), user, id)
+}
+
+pub(crate) fn visible_in(conn: &Connection, user: &str, id: &str) -> anyhow::Result<Option<Asset>> {
     let sql = format!("SELECT {COLUMNS} FROM library_assets a WHERE a.id = ?2 AND {VISIBLE}");
     Ok(conn
         .prepare_cached(&sql)?

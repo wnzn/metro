@@ -65,8 +65,8 @@ test("stored refs and agent links read as chips, never from code or malformed da
   expect(refPieces({ ...agent, kind: "message" })).toEqual([]);
 });
 
-async function signedIn(f: ReturnType<typeof world>): Promise<App> {
-  const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width: 1200, height: 800 });
+async function signedIn(f: ReturnType<typeof world>, network = f.network): Promise<App> {
+  const app = await open("../../../App.tsx", { modules: launched(), network: network as any, platform: "linux", width: 1200, height: 800 });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS.alice!);
@@ -140,7 +140,7 @@ test("an agent's tagged image (and an attached image) is a chip and an inline pr
   await app.waitFor("id:space:acme");
   await app.press("id:space:acme");
   await app.waitFor(`label:the spec, File. Open.`);
-  await app.waitFor(`label:bob's, File`);
+  await app.waitFor(`label:bob's, File. Unavailable.`);
   expect(app.shows(`label:bob's, File. Open.`)).toBe(false);
   // The raw link never shows.
   expect(app.texts().join(" ")).not.toContain("metro:");
@@ -150,4 +150,22 @@ test("an agent's tagged image (and an attached image) is a chip and an inline pr
   expect(w.l.log.some((r: { path: string }) => r.path === `/v1/library/assets/${hidden.id}/content`)).toBe(false);
   // An attached image previews the same way.
   await app.waitFor(`id:ref-images:${attached.id}`);
+});
+
+test("Chat keeps a tagged image's name, not its preview, after Space access ends during loading", async () => {
+  const w = libraryWorld();
+  const app = await signedIn(w.f, w.network);
+  const file = w.addAsset("bob", "acme", "shot.png", "PNG-BYTES");
+  // The fake answers the authorized request late, even after a newer
+  // membership read says the Space is gone.
+  w.delayContent(12_000);
+  const event = w.f.post("chat:alice", {
+    kind: "agent", actor: "agent", text: `See [the screenshot](metro:file/${file.id}).`,
+  });
+  await app.waitUntil(() => w.l.log.some(r => r.path === `/v1/library/assets/${file.id}/content`));
+  expect(app.shows("label:shot.png. Loading preview.")).toBe(true);
+  w.f.state.spaces.get("acme")!.members.delete("alice");
+  await app.waitFor("label:the screenshot, File. Unavailable.", { timeout: 15_000 });
+  await app.wait(3_000);
+  expect(app.shows(`id:ref-images:${event.id}`)).toBe(false);
 });

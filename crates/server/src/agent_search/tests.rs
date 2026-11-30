@@ -241,7 +241,9 @@ async fn each_file_result_is_checked_again_for_this_space_and_reader() {
     let c = ctx(&st, &a, "bob");
     let scope: Scope = {
         let (me, space) = (c.clone(), a.clone());
-        Box::new(move |conn, sid| Ok(sid == Some(space.as_str()) && me.allowed_in(conn)?))
+        std::sync::Arc::new(
+            move |conn, sid| Ok(sid == Some(space.as_str()) && me.allowed_in(conn)?),
+        )
     };
     assert_eq!(
         ids(checked_files(db, "bob", &results, &scope).unwrap()),
@@ -249,7 +251,8 @@ async fn each_file_result_is_checked_again_for_this_space_and_reader() {
     );
     // An outsider gets nothing.
     let carol = ctx(&st, &a, "carol");
-    let scope: Scope = Box::new(move |conn, sid| Ok(sid.is_some() && carol.allowed_in(conn)?));
+    let scope: Scope =
+        std::sync::Arc::new(move |conn, sid| Ok(sid.is_some() && carol.allowed_in(conn)?));
     assert!(
         checked_files(db, "carol", &results, &scope)
             .unwrap()
@@ -259,12 +262,66 @@ async fn each_file_result_is_checked_again_for_this_space_and_reader() {
     db.remove_member(&a, "bob").unwrap();
     let scope: Scope = {
         let (me, space) = (c.clone(), a.clone());
-        Box::new(move |conn, sid| Ok(sid == Some(space.as_str()) && me.allowed_in(conn)?))
+        std::sync::Arc::new(
+            move |conn, sid| Ok(sid == Some(space.as_str()) && me.allowed_in(conn)?),
+        )
     };
     assert!(
         checked_files(db, "bob", &results, &scope)
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn merged_space_results_drop_removed_items_before_recording_counts() {
+    let st = state().await;
+    let db = &st.db;
+    let sid = space(db, "Planning");
+    upload(db, "notes", "alice", Some(&sid));
+    let eid = say(db, &sid, "alice", "Review notes");
+    let c = ctx(&st, &sid, "bob");
+    let files = || Section {
+        items: vec![file_item(&hit(
+            "notes",
+            Some(&sid),
+            Kind::Document,
+            Some("Review notes"),
+        ))],
+        reranked: true,
+        ..Section::default()
+    };
+    let messages = || Section {
+        items: vec![
+            json!({"kind": "message", "space_id": sid, "room_id": "lobby", "event_id": eid}),
+        ],
+        reranked: true,
+        ..Section::default()
+    };
+    let conn = db.lock();
+    let before = c
+        .finish(&conn, Some(files()), Some(messages()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(data(&before)["items"].as_array().unwrap().len(), 2);
+    assert_eq!(data(&before)["files_reranked"], true);
+    conn.execute("DELETE FROM library_assets WHERE id = 'notes'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE space_events SET kind = 'deleted', text = '' WHERE id = ?1",
+        [eid],
+    )
+    .unwrap();
+    let after = c
+        .finish(&conn, Some(files()), Some(messages()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(data(&after)["items"], json!([]));
+    assert_eq!(data(&after)["files_reranked"], false);
+    drop(conn);
+    assert_eq!(
+        events(db, &sid, eid).last().unwrap().1,
+        "space_search: 0 files, 0 messages"
     );
 }
 

@@ -3,7 +3,7 @@
 //! connection hold that reads, and returns only `message`, `agent` and
 //! `thread` events (never activity, tool, compaction or other kinds).
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -333,27 +333,21 @@ pub(super) async fn search(ctx: &Ctx, a: Value) -> R {
     } else {
         None
     };
-    let (mut out, file_names) = match files {
-        Some((section, names)) => {
+    let mut out = match files {
+        Some(section) => {
             let mut extra = json!({"files_reranked": section.reranked});
             if let Some(n) = section.note {
                 extra["files_notice"] = json!(n);
             }
-            (Some((section.items, extra)), names)
+            Some((section.items, extra))
         }
-        None => (None, Vec::new()),
+        None => None,
     };
     if !kinds.messages {
         let (items, extra) = out.take().unwrap_or_default();
-        return Ok(Out::list(items, extra, "Searched your files").spaces(file_names));
+        return Ok(Out::list(items, extra, "Searched your files"));
     }
     let messages = search_messages(ctx, query, &spaces, limit).await?;
-    let mut names = messages.spaces.clone();
-    for n in file_names {
-        if !names.contains(&n) {
-            names.push(n);
-        }
-    }
     let Some((file_items, extra)) = out else {
         return Ok(messages);
     };
@@ -369,8 +363,57 @@ pub(super) async fn search(ctx: &Ctx, a: Value) -> R {
         crate::agent_search::interleave(items, file_items),
         value,
         "Searched your Spaces and files",
-    )
-    .spaces(names))
+    ))
+}
+
+/// Last read of both sections, under the same DB lock as the receipt.
+pub(super) fn check_search(conn: &Connection, grant: &Grant, mut out: Out) -> anyhow::Result<R> {
+    if let Err(d) = grant.on(conn)? {
+        return Ok(Err(denied(d)));
+    }
+    let scope = file_scope(&grant.user);
+    let mut items = Vec::new();
+    if let Value::Array(candidates) = out.value["items"].take() {
+        for mut item in candidates {
+            if !crate::agent_search::live_item(conn, &grant.user, &item, &scope)? {
+                continue;
+            }
+            if let Some(sid) = item["space_id"].as_str() {
+                let Ok(space) = grant.check(conn, sid)? else {
+                    continue;
+                };
+                item["space_name"] = json!(space.name);
+            }
+            items.push(item);
+        }
+    }
+    out.value["items"] = json!(items);
+    out.refresh_search_receipt();
+    Ok(Ok(out))
+}
+
+impl Out {
+    pub(super) fn refresh_search_receipt(&mut self) {
+        let items = self.value["items"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        self.count = Some(items.len());
+        self.spaces.clear();
+        for name in items.iter().filter_map(|i| i["space_name"].as_str()) {
+            if !self.spaces.iter().any(|s| s == name) {
+                self.spaces.push(name.to_owned());
+            }
+        }
+        let no_files = !items.iter().any(|i| i["kind"] == "file");
+        let no_messages = !items.iter().any(|i| i["kind"] == "message");
+        if no_files && self.value.get("files_reranked").is_some() {
+            self.value["files_reranked"] = json!(false);
+        }
+        if no_messages && self.value.get("reranked").is_some() {
+            self.value["reranked"] = json!(false);
+        }
+    }
 }
 
 /// Files in the person's own library index: their personal library (when
@@ -382,7 +425,7 @@ async fn search_files(
     spaces: &[SpaceView],
     personal: bool,
     limit: usize,
-) -> (crate::agent_search::Section, Vec<String>) {
+) -> crate::agent_search::Section {
     use crate::library_search::Source;
     let sources: Vec<Source> = personal
         .then_some(Source::Personal)
@@ -399,25 +442,14 @@ async fn search_files(
         name: ctx.name.clone(),
     };
     let scope = file_scope(&ctx.user);
-    let section =
-        crate::agent_search::files(&ctx.state, &who, "the user", query, &sources, limit, scope)
-            .await;
-    let mut names: Vec<String> = Vec::new();
-    for item in &section.items {
-        if let Some(s) = spaces.iter().find(|s| item["space_id"] == s.id.as_str())
-            && !names.contains(&s.name)
-        {
-            names.push(s.name.clone());
-        }
-    }
-    (section, names)
+    crate::agent_search::files(&ctx.state, &who, "the user", query, &sources, limit, scope).await
 }
 
 /// Which file results Metro in Chat may return: personal files while the
 /// grant is on, Space files while the grant covers that Space.
 pub(super) fn file_scope(user: &str) -> crate::agent_search::Scope {
     let grant = Grant::new(user);
-    Box::new(move |conn, space| {
+    std::sync::Arc::new(move |conn, space| {
         Ok(match space {
             None => grant.on(conn)?.is_ok(),
             Some(sid) => grant.check(conn, sid)?.is_ok(),
@@ -443,7 +475,16 @@ async fn search_messages(ctx: &Ctx, query: String, spaces: &[SpaceView], limit: 
     let mut notice = None;
     let mut semantic = None;
     if prefs.embedding_id.is_some() && !sources.is_empty() {
-        match crate::search::search_as(&ctx.state, &who, &query, &sources, limit).await {
+        match crate::search::search_as(
+            &ctx.state,
+            &who,
+            &query,
+            &sources,
+            limit,
+            file_scope(&ctx.user),
+        )
+        .await
+        {
             Ok(r) => semantic = Some(r),
             Err(crate::search::SearchError::Busy) => {
                 return Err("search is busy; try again shortly".to_owned());
@@ -478,13 +519,16 @@ async fn search_messages(ctx: &Ctx, query: String, spaces: &[SpaceView], limit: 
                 clip(&query, crate::quick_search::MAX_QUERY_CHARS, ""),
                 ctx.user.clone(),
             );
-            let hits = on_db(ctx, move |db, _| {
+            let hits = on_db(ctx, move |db, grant| {
                 let conn = db.lock();
                 let mut hits = Vec::new();
                 for src in &ids {
                     let crate::search::Source::Space(sid) = src else {
                         continue;
                     };
+                    if grant.check(&conn, sid)?.is_err() {
+                        continue;
+                    }
                     let found = crate::quick_search::lookup(
                         &conn,
                         &user,
@@ -524,13 +568,7 @@ async fn search_messages(ctx: &Ctx, query: String, spaces: &[SpaceView], limit: 
             let Some(space) = allowed.iter().find(|s| s.id == sid) else {
                 continue;
             };
-            let sent: Option<i64> = conn
-                .query_row(
-                    "SELECT created_at FROM space_events WHERE space_id = ?1 AND room_id = ?2 AND id = ?3",
-                    params![sid, rid, eid],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let sent = crate::agent_search::live_message(&conn, &sid, &rid, eid)?;
             let Some(sent) = sent else { continue };
             if !names.contains(&space.name) {
                 names.push(space.name.clone());

@@ -1604,12 +1604,28 @@ impl Db {
         activity: Option<&Activity>,
     ) -> anyhow::Result<Event> {
         let conn = self.lock();
+        Self::append_personal_in(
+            &conn, user_id, thread, kind, author, text, addressed, activity,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_personal_in(
+        conn: &Connection,
+        user_id: &str,
+        thread: Option<&str>,
+        kind: &str,
+        author: &Author,
+        text: &str,
+        addressed: &Addressed,
+        activity: Option<&Activity>,
+    ) -> anyhow::Result<Event> {
         let at = now_ms();
         // An agent's links to a Space thread deleted since they were checked go.
-        let unlinked = crate::refs::live_room_links_in(&conn, kind, text)?;
+        let unlinked = crate::refs::live_room_links_in(conn, kind, text)?;
         let text = unlinked.as_deref().unwrap_or(text);
         insert_personal_in(
-            &conn,
+            conn,
             user_id,
             thread,
             kind,

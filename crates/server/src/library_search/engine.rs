@@ -28,6 +28,7 @@ pub struct Engine<'a> {
     models: &'a dyn MediaModels,
     routing: Routing,
     selection: Option<SelectionBinding>,
+    scope: Option<crate::agent_search::Scope>,
 }
 
 #[derive(Default)]
@@ -105,12 +106,29 @@ impl<'a> Engine<'a> {
             models,
             routing,
             selection: None,
+            scope: None,
         }
     }
 
     pub(super) fn bind_selection(mut self, selection: SelectionBinding) -> Self {
         self.selection = Some(selection);
         self
+    }
+
+    pub(super) fn bind_scope(mut self, scope: crate::agent_search::Scope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    async fn in_scope(&self, source: &Source) -> Result<bool, LibrarySearchError> {
+        let Some(scope) = self.scope.clone() else {
+            return Ok(true);
+        };
+        let source = source.clone();
+        Ok(self
+            .db
+            .call(move |db| scope(&db.lock(), source.destination()))
+            .await?)
     }
 
     fn revision(&self) -> Option<i64> {
@@ -748,35 +766,59 @@ impl<'a> Engine<'a> {
         let mut calls = Vec::with_capacity(eligible.len());
         for i in eligible {
             let f = &found[i];
-            match self.readable(&f.info.id).await? {
-                Some(now) if same_file(&f.info, &now) => {}
-                _ => continue,
-            }
-            let dest = f.candidate.source.destination().map(str::to_owned);
             let text = crate::search::clip(
                 f.indexed.excerpt.as_deref().unwrap_or_default(),
                 MAX_RERANK_CHARS,
                 "",
             );
-            let state = rerank_state(query, &text);
-            let models = self.models;
             let selection = self
                 .revision()
                 .zip(self.routing.embedding.as_deref())
                 .map(|(rev, id)| (id, rev));
             calls.push(Box::pin(async move {
+                // Check as this queued call starts, not before waiting for an
+                // upstream slot. An agent's narrower grant is not a reason to
+                // delete the person's underlying library index.
+                let readable = self.readable(&f.info.id).await?;
+                if !readable.is_some_and(|now| same_file(&f.info, &now)) {
+                    return Ok::<_, LibrarySearchError>(None);
+                }
+                if let Some(scope) = self.scope.clone() {
+                    let (user, id, hash, source) = (
+                        self.user.to_owned(),
+                        f.info.id.clone(),
+                        f.info.sha256.clone(),
+                        f.candidate.source.clone(),
+                    );
+                    let live = self
+                        .db
+                        .call(move |db| {
+                            let conn = db.lock();
+                            Ok(scope(&conn, source.destination())?
+                                && crate::library::visible_in(&conn, &user, &id)?.is_some_and(
+                                    |a| {
+                                        a.space_id.as_deref() == source.destination()
+                                            && a.sha256 == hash
+                                    },
+                                ))
+                        })
+                        .await?;
+                    if !live {
+                        return Ok(None);
+                    }
+                }
                 let out = tokio::time::timeout(
                     DECIDE_TIMEOUT,
-                    models.decide(
-                        dest.as_deref(),
+                    self.models.decide(
+                        f.candidate.source.destination(),
                         classifier,
-                        state,
+                        rerank_state(query, &text),
                         rerank_questions(),
                         selection,
                     ),
                 )
                 .await;
-                (i, out)
+                Ok(Some((i, out)))
             }));
         }
         let answers: Vec<_> = futures::stream::iter(calls)
@@ -784,7 +826,8 @@ impl<'a> Engine<'a> {
             .collect()
             .await;
         let (mut scored, mut failed) = (0, 0);
-        for (i, out) in answers {
+        for answer in answers {
+            let Some((i, out)) = answer? else { continue };
             match out.ok().and_then(Result::ok).as_ref().and_then(read_noul) {
                 Some(n) => {
                     found[i].classifier = Some(n);
@@ -825,6 +868,9 @@ impl<'a> Engine<'a> {
         let (mut served, mut searchable, mut stale, mut skipped_spaces, mut removed) =
             (0, 0, 0, 0, 0);
         for source in sources {
+            if !self.in_scope(source).await? {
+                continue;
+            }
             self.check_selection().await?;
             // Nothing is sent anywhere for a library with no indexed files.
             if self.indexed_count(source).await? == 0 {
@@ -856,6 +902,9 @@ impl<'a> Engine<'a> {
             self.check_fingerprint(&fp).await?;
             stale += self.purge_stale(source, &fp, None, snapshot).await?;
             if self.indexed_count(source).await? == 0 {
+                continue;
+            }
+            if !self.in_scope(source).await? {
                 continue;
             }
             let q = match self.query_vector(source, &fp, &query).await {

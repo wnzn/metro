@@ -182,7 +182,10 @@ fn only_offered_tools_are_named() {
     p.finish(false, 0, "abcdefabcdef");
     let read_only = p.text();
     assert!(read_only.contains("<page-data id=…>") && !read_only.contains("page_propose"));
-    assert!(everything(&a).text().contains(PAGE_PROPOSE));
+    let offered = everything(&a).text();
+    assert!(offered.contains(PAGE_PROPOSE));
+    assert!(offered.contains("with or without a written reply"));
+    assert!(offered.contains("If the reaction alone answers, reply exactly METRO_REACTION_ONLY."));
 }
 
 #[test]

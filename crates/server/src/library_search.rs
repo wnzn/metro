@@ -748,6 +748,7 @@ pub(crate) async fn search_as(
     query: &str,
     sources: &[Source],
     limit: usize,
+    scope: crate::agent_search::Scope,
 ) -> Result<SearchResponse, LibrarySearchError> {
     let _permit = permits()
         .try_acquire_owned()
@@ -756,6 +757,7 @@ pub(crate) async fn search_as(
     let (library, models) = upstream::seams(state, who);
     Engine::new(&state.db, &who.id, &library, &models, routing)
         .bind_selection(selection)
+        .bind_scope(scope)
         .search(query, sources, 0, limit, None)
         .await
 }

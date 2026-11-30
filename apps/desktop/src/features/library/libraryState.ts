@@ -638,8 +638,14 @@ export async function confirmDelete(asset: LibraryAsset): Promise<void> {
   }
 }
 
+const assetRemovalListeners: ((id: string) => void)[] = [];
+export function onAssetRemoved(listener: (id: string) => void) {
+  assetRemovalListeners.push(listener);
+}
+
 function forgetAsset(id: string) {
   batch(() => {
+    for (const notify of assetRemovalListeners) notify(id);
     assets.set(assets().filter((a) => a.id !== id));
     const next = new Set(deletedIds());
     next.add(id);
