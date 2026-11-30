@@ -19,6 +19,7 @@ import { Action, ActionBar, Column, Field, Label, Modal, NavGroup, NavItem, Row 
 import type { ActionsMenuItem } from "../../ui";
 import type { NavQuickAction } from "../../ui/primitives";
 import { archiveAction } from "../archiveState";
+import { chatThreadUnread, muteItem } from "../../notifications";
 
 /** The longest thread title the server takes. */
 export const MAX_THREAD_TITLE = 80;
@@ -38,6 +39,7 @@ export const openDeleteThread = (thread: ChatThread) => deleting.set(thread);
 export function threadMenuItems(thread: ChatThread, prefix: string): ActionsMenuItem[] {
   return [
     { id: `${prefix}-rename:${thread.id}`, label: "Rename", onPress: () => openRenameThread(thread) },
+    muteItem(`${prefix}-mute:${thread.id}`, { kind: "chat", thread_id: thread.id }, chatThreadUnread(thread.id).muted, "thread"),
     ...quickActions(thread, prefix),
   ];
 }
@@ -69,10 +71,15 @@ export function ChatThreadsNav() {
               label={t().title}
               icon="thread"
               depth={1}
+              unread={chatThreadUnread(t().id)}
+              muted={chatThreadUnread(t().id).muted}
               selected={activeChatThreadId() === t().id}
               onPress={() => openChatThread(t().id)}
               menu={{ testID: `chat-thread-menu:${t().id}`, accessibilityLabel: `More for ${t().title}`,
-                items: [{ id: `chat-thread-rename:${t().id}`, label: "Rename", onPress: () => openRenameThread(t()) }] }}
+                items: [
+                  { id: `chat-thread-rename:${t().id}`, label: "Rename", onPress: () => openRenameThread(t()) },
+                  muteItem(`chat-thread-mute:${t().id}`, { kind: "chat", thread_id: t().id }, chatThreadUnread(t().id).muted, "thread"),
+                ] }}
               quickActions={quickActions(t(), "chat-thread")}
             />
           )}

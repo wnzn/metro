@@ -17,6 +17,7 @@ import type { IconName } from "../ui";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { ConnectionBanner } from "./Conversation";
 import { MonitoringSettings } from "./MonitoringSettings";
+import { NotificationSettings } from "./NotificationSettings";
 import { ProfileSettings } from "./profile/ProfileSettings";
 import { ProvidersSettings } from "./ProvidersSettings";
 import { ModelChoicesSettings } from "./ModelChoicesSettings";
@@ -38,6 +39,7 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "connections", label: "Model connections", icon: "providers", hook: "providers" },
     { section: "models", label: "Model choices", icon: "routing", hook: "routing" },
     { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
+    { section: "notifications", label: "Notifications", icon: "bell" },
     { section: "runners", label: "Runners", icon: "runner" },
   ] },
   { id: "computer", label: "This computer", pages: [
@@ -189,6 +191,9 @@ function SettingsPage() {
       </If>
       <If when={settingsSection() === "metro-chat"}>
         <MetaSettings />
+      </If>
+      <If when={settingsSection() === "notifications"}>
+        <NotificationSettings />
       </If>
       <If when={settingsSection() === "monitoring"}>
         <MonitoringSettings />

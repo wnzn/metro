@@ -24,6 +24,7 @@
     "statusBar": true,
     "homeDir": true,
     "audio": true,
+    "notifications": true,
     "application": true
   }
 }

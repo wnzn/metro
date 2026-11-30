@@ -40,8 +40,9 @@ import { openSpaceSettings } from "./space/spaceSettingsState";
 import { CreateSpaceForm } from "./CreateSpaceForm";
 import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
-import { activeDm, dmUnread, openMessages } from "./dms/state";
+import { activeDm, openMessages } from "./dms/state";
 import { archiveAction, archiveError } from "./archiveState";
+import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
 
 /**
  * The app's navigation: Chat, Library, Scheduled tasks, the Spaces and their
@@ -73,6 +74,8 @@ export function Sidebar(props: { mode: NavigationMode }) {
           icon="chat"
           emphasis
           trailing={activeRunCount() ? `${activeRunCount()} running` : undefined}
+          unread={chatRow()}
+          muted={chatRow().muted}
           selected={mainPlace() === "chat" && !activeChatThreadId()}
           onPress={openChat}
         />
@@ -118,6 +121,10 @@ export function Sidebar(props: { mode: NavigationMode }) {
   );
 }
 
+/** The Chat row: its threads' counts too while they aren't listed under it. */
+const chatRow = () => chatUnread(mainPlace() !== "chat");
+const unreadDot = (n: number) => n ? `${n >= 99 ? "99 or more" : n} unread` : undefined;
+
 /** The collapsed navigation: the same places as icons, each with its name as tooltip and accessible name. */
 function SidebarRail() {
   const runs = () => activeRunCount();
@@ -126,13 +133,14 @@ function SidebarRail() {
       <RailBrand>
         <MetroMark symbolOnly size="sm" />
       </RailBrand>
-      <RailButton testID="rail-chat" label={runs() ? `Chat, ${runs()} running` : "Chat"} icon="chat" selected={mainPlace() === "chat"} onPress={openChat} />
+      <RailButton testID="rail-chat" label={runs() ? `Chat, ${runs()} running` : "Chat"} icon="chat" selected={mainPlace() === "chat"}
+        dot={unreadDot(chatUnread(true).count)} onPress={openChat} />
       <RailButton testID="rail-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
       <RailButton testID="rail-pages" label="Pages" icon="file" selected={mainPlace() === "pages"} onPress={() => goPages()} />
       <RailButton testID="rail-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
       <RailButton testID="rail-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
       <RailButton testID="rail-messages" label="Messages" icon="chat" selected={mainPlace() === "dm"}
-        dot={dmUnread() ? `${dmUnread()} unread` : undefined}
+        dot={unreadDot(dmUnreadUnmuted())}
         onPress={() => { if (mainPlace() !== "dm" || activeDm()) openMessages(); }} />
       <ScrollArea gap={1} align="center" padY={2}>
         <Each of={listedSpaces()} key={(space) => space.id}>
@@ -144,6 +152,7 @@ function SidebarRail() {
               seed={space().id}
               mark={space().icon}
               selected={space().id === activeSpaceId() && mainPlace() === "space"}
+              dot={unreadDot(spaceUnread(space().id).muted ? 0 : spaceUnread(space().id).count)}
               onPress={() => void selectSpace(space().id)}
               menu={[
                 { id: `rail-space-settings:${space().id}`, label: "Space settings", onPress: () => openSpaceSettings(space().id) },
@@ -239,6 +248,8 @@ function SpacesSection(props: { visible: boolean }) {
               tile={{ initial: spaceInitial(space().name), seed: space().id, mark: space().icon }}
               expanded={spaceExpanded(space().id)}
               dot={spaceRunning(space().id) ? "the agent is working here" : undefined}
+              unread={spaceUnread(space().id)}
+              muted={spaceUnread(space().id).muted}
               tooltip={space().role === "owner" ? `${space().name} · you own this Space` : undefined}
               emphasis={space().id === activeSpaceId()}
               selected={false}
@@ -251,6 +262,7 @@ function SpacesSection(props: { visible: boolean }) {
                   { id: `space-agents:${space().id}`, label: "Agents", onPress: () => openSpaceSettings(space().id, "agents") },
                   { id: `space-prefs:${space().id}`, label: "Your preferences", onPress: () => openSpaceSettings(space().id, "preferences") },
                   { id: `space-menu-pages:${space().id}`, label: "Pages", onPress: () => goPages({ kind: "home", spaceId: space().id }) },
+                  muteItem(`space-mute:${space().id}`, { kind: "space", space_id: space().id }, spaceUnread(space().id).muted, "Space"),
                   archiveAction({ kind: "space", id: space().id }, `space-archive:${space().id}`),
                 ],
               }}
@@ -341,6 +353,11 @@ export function roomTree(list: readonly Room[]): TreeRow[] {
   return out;
 }
 
+const roomCount = (rid: string) => roomUnread(activeSpaceId() ?? "", rid);
+const roomMuted = (rid: string) => roomCount(rid).muted;
+const roomMuteItem = (rid: string, what: string) =>
+  muteItem(`room-mute:${rid}`, { kind: "room", space_id: activeSpaceId() ?? "", room_id: rid }, roomMuted(rid), what);
+
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
@@ -361,9 +378,15 @@ function RoomTree() {
             icon={row().depth > 1 ? "thread" : "hash"}
             mark={row().room.icon}
             depth={row().depth}
+            unread={roomCount(row().room.id)}
+            muted={roomMuted(row().room.id)}
             selected={row().room.id === activeRoomId() && view() === "room" && mainPlace() === "space"}
             onPress={() => selectRoom(row().room.id)}
-            menu={row().room.parentRoomId ? { testID: `space-thread-menu:${row().room.id}`, accessibilityLabel: `More for ${row().room.name}`, items: [] } : undefined}
+            menu={{
+              testID: row().room.parentRoomId ? `space-thread-menu:${row().room.id}` : `room-menu:${row().room.id}`,
+              accessibilityLabel: `More for ${row().room.name}`,
+              items: [roomMuteItem(row().room.id, row().depth > 1 ? "thread" : "room")],
+            }}
             quickActions={row().room.parentRoomId ? threadActions(row().room) : undefined}
           />
         )}

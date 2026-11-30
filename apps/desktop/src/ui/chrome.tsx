@@ -17,6 +17,8 @@ import agentIcon from "./icons/agent.svg";
 import appearanceIcon from "./icons/appearance.svg";
 import archiveIcon from "./icons/archive.svg";
 import archiveRestoreIcon from "./icons/archive-restore.svg";
+import bellIcon from "./icons/bell.svg";
+import bellOffIcon from "./icons/bell-off.svg";
 import chatIcon from "./icons/chat.svg";
 import fileIcon from "./icons/file.svg";
 import libraryIcon from "./icons/library.svg";
@@ -104,6 +106,8 @@ const ICONS = {
   appearance: appearanceIcon,
   archive: archiveIcon,
   "archive-restore": archiveRestoreIcon,
+  bell: bellIcon,
+  "bell-off": bellOffIcon,
   chat: chatIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,

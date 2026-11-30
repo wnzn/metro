@@ -85,7 +85,7 @@ export type Place = "chat" | "space" | "settings" | "search" | "library" | "page
 export type MainPlace = Exclude<Place, "settings">;
 /** The pages of Settings. Reachable with or without any Space. */
 export type SettingsExtension = "websearch" | "about";
-export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "monitoring" | "appearance" | SettingsExtension;
+export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "notifications" | "monitoring" | "appearance" | SettingsExtension;
 type SettingsAlias = "providers" | "routing";
 const settingsExtensions = signal<readonly SettingsExtension[]>([]);
 export const settingsExtensionAvailable = (section: SettingsExtension) => settingsExtensions().includes(section);
@@ -178,6 +178,7 @@ const activeScope = computed(() => {
 export const activeEvents = computed(() => eventsByScope()[activeScope()] ?? EMPTY_EVENTS);
 /** Events of the open Chat: the main Chat or the open thread. */
 export const chatEvents = computed(() => eventsByScope()[activeChatScope()] ?? EMPTY_EVENTS);
+
 /** Events of the main Chat, wherever the Chat is. */
 export const mainChatEvents = computed(() => eventsByScope()[CHAT] ?? EMPTY_EVENTS);
 /** Chat turns this session started, by id and their message, before their `started` (or `steered`) marker arrives. */
@@ -252,6 +253,26 @@ function forgetReplySelection(scope: string) {
 export const reactionPending = signal<string | null>(null);
 
 export const view = signal<View>("room");
+
+export type OnScreen =
+  | { kind: "room"; spaceId: string; roomId: string; last: number }
+  | { kind: "chat"; threadId: string | null; last: number };
+/**
+ * The Space rooms, threads or Chat conversation shown in the main panel
+ * (under Settings too), each with the newest event loaded there (0: none
+ * yet). src/notifications.ts marks them read and doesn't notify for them.
+ */
+export const onScreen = computed<readonly OnScreen[]>(() => {
+  const last = (scope: string) => (eventsByScope()[scope] ?? EMPTY_EVENTS).at(-1)?.id ?? 0;
+  if (basePlace() === "chat") {
+    const thread = activeChatThreadId();
+    return [{ kind: "chat", threadId: thread, last: last(chatScopeOf(thread)) }];
+  }
+  const sid = activeSpaceId(), rid = activeRoomId();
+  if (basePlace() !== "space" || view() !== "room" || !sid || !rid) return [];
+  const pane = replyPane();
+  return [rid, ...(pane ? [pane.roomId] : [])].map(roomId => ({ kind: "room" as const, spaceId: sid, roomId, last: last(scopeKey(sid, roomId)) }));
+});
 /** Why personal Chat is unavailable, until a newer check can read or post to it. */
 export const chatUnavailable = signal<string | null>(null);
 

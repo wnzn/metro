@@ -20,6 +20,8 @@ Files (Metro file <- upstream icons/<name>.svg)
   archive-restore.svg          <- archive-restore.svg
   at.svg                       <- at-sign.svg
   attach.svg                   <- paperclip.svg
+  bell.svg                     <- bell.svg
+  bell-off.svg                 <- bell-off.svg
   chat.svg                     <- message-square.svg
   check.svg                    <- check.svg
   chevron-down.svg             <- chevron-down.svg
