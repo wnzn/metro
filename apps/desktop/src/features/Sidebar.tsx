@@ -42,6 +42,7 @@ import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
 import { activeDm, openMessages } from "./dms/state";
 import { archiveAction, archiveError } from "./archiveState";
+import { DeleteThreadDialog, deleteThreadAction } from "./space/DeleteThreadDialog";
 import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
 
 /**
@@ -117,6 +118,7 @@ export function Sidebar(props: { mode: NavigationMode }) {
       </If>
       {/* Once, whichever form the navigation has: the account menu in either opens them. */}
       <WorkspaceDialogs />
+      <DeleteThreadDialog />
     </>
   );
 }
@@ -361,7 +363,10 @@ const roomMuteItem = (rid: string, what: string) =>
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
-  const threadActions = (room: Room) => [archiveAction({ kind: "thread", id: room.id, spaceId: activeSpaceId() ?? undefined }, `space-thread-archive:${room.id}`)];
+  const threadActions = (room: Room) => [
+    archiveAction({ kind: "thread", id: room.id, spaceId: activeSpaceId() ?? undefined }, `space-thread-archive:${room.id}`),
+    ...deleteThreadAction(activeSpaceId(), room),
+  ];
   const submit = async () => {
     if (await createRoom(name())) {
       name.set("");

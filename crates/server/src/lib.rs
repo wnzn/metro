@@ -55,6 +55,7 @@ mod space_context;
 pub mod space_prefs;
 pub mod spaces;
 pub mod steering;
+pub mod thread_deletion;
 pub mod tools;
 pub mod updates;
 pub mod usage;
@@ -273,7 +274,8 @@ impl AppState {
         {
             Ok(event) => Some(event),
             Err(e) => {
-                tracing::error!(error = %format!("{e:#}"), "appending room event");
+                // A deleted thread drops its late events quietly.
+                crate::db::log_append_error(&e, "appending room event");
                 None
             }
         }

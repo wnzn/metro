@@ -729,6 +729,21 @@ export function fakeServer() {
         addRoom(space.id, room);
         return ok(room, 201);
       }
+      // Deleting a thread: owner only, never a top-level room; a durable
+      // `room_deleted` event in the parent room names it.
+      const del = /^\/rooms\/([^/]+)$/.exec(rest);
+      if (del && req.method === "DELETE") {
+        const rid = decodeURIComponent(del[1]);
+        const list = state.rooms.get(space.id)!;
+        const room = list.find((x) => x.id === rid);
+        if (!room) return err(404, "no such room");
+        if (!owner) return err(403, "only the Space owner deletes threads");
+        if (!room.parent_room_id) return err(409, "only threads can be deleted");
+        state.rooms.set(space.id, list.filter((x) => x.id !== rid));
+        state.events.delete(`${space.id}/${rid}`);
+        post(`${space.id}/${room.parent_room_id}`, { kind: "room_deleted", actor: user, actor_id: user, text: JSON.stringify({ room_id: rid }) });
+        return ok({ deleted: true });
+      }
       const one = /^\/rooms\/([^/]+)\/(events|messages)\/(\d+)(\/decisions)?$/.exec(rest);
       if (one) {
         const key = `${space.id}/${decodeURIComponent(one[1])}`;

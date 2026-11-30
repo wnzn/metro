@@ -51,7 +51,9 @@ pub(crate) fn validate(icon: Option<&str>) -> ApiResult<()> {
 pub(crate) fn router() -> Router<AppState> {
     Router::new().route(
         "/v1/spaces/{sid}/rooms/{rid}",
-        get(get_room).patch(patch_room),
+        get(get_room)
+            .patch(patch_room)
+            .delete(crate::thread_deletion::delete_thread),
     )
 }
 

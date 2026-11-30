@@ -390,6 +390,40 @@ history and don't mirror answers into the parent room. If an
 agent-created thread completes without a reply, its parent still gets a
 completion note.
 
+### Deleting a thread
+
+*In the source, not released (0.7.1).* The Space owner can delete a
+thread, agent-made or reply thread, after a confirmation: **Delete** on
+the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
+**Thread options › Delete** in an open thread. Top-level rooms can't be
+deleted this way. Deleting is permanent, with no Trash. One transaction
+removes the thread's own data: its messages and other events,
+reactions, attachment links (the Library files stay), search vectors,
+summaries, usage, pending decisions, archive entries, read positions and
+mutes. Tags of the thread go too: people's `#` tags in other messages
+lose their chip, but their text stays exactly as written, and agents'
+links to it (in Space, Chat and Page replies and thread results, outside
+code) become plain text showing their label. Agent runs in the thread
+stop, and shell approvals waiting there are cancelled.
+
+The parent room keeps its own events, the anchor included; an anchor
+that was already deleted, and stayed only as this thread's **Message
+deleted** line, goes with it. Completion notes the thread already posted
+to the parent room, and anything quoted in parent messages, keep their
+text (links to the thread become labels) and remain part of the parent's
+agent history.
+
+A [scheduled prompt](schedules.md) aimed at the deleted thread isn't
+deleted. Its next occurrence finds the room gone, so that occurrence is
+`revoked`, the task pauses, and its owner gets a notice in their
+personal Chat.
+
+`DELETE /v1/spaces/{sid}/rooms/{rid}` deletes thread `rid` and returns
+`{deleted: true, room_id, parent_room_id, events, stopped_runs}`. Only
+the owner may: other members get `403`, outsiders and unknown ids `404`,
+and there's no admin bypass. A top-level room gets `409`. The parent
+room gets a `room_deleted` event naming the thread.
+
 ## Archive
 
 *In the source, not released (0.7.1).* You can archive Space threads,
@@ -399,8 +433,9 @@ the access you had. A new message or agent reply in an archived Space
 thread or Chat thread brings it back for whoever archived it. Archived
 Spaces and Pages stay archived until you unarchive them. Leaving or
 being removed from a Space drops your archive entries for it, its
-threads and its Pages. Deleting a Space, a Chat thread or a Page (moving
-it to **Recently deleted** included) drops every archive entry for it;
+threads and its Pages. Deleting a Space, a Space thread, a Chat thread
+or a Page (moving it to **Recently deleted** included) drops every
+archive entry for it;
 a restored Page comes back unarchived.
 
 In the desktop and web app:
@@ -408,10 +443,11 @@ In the desktop and web app:
 - **Archive a thread.** Hover over or focus a thread row in the sidebar
   to show its **Archive** button: agent-made Space threads under their
   room, and your Chat threads under **Chat**. Chat thread rows also show
-  **Delete**, which opens the same confirmation as before. On a touch
-  screen these buttons are hidden; use the row's **⋯** menu instead. A
-  Space reply thread has no sidebar row: open it and choose **Thread
-  options › Archive**. There's no way to delete a Space thread.
+  **Delete**, which opens the same confirmation as before, and so do Space
+  thread rows for the Space owner ([Deleting a thread](#deleting-a-thread)).
+  On a touch screen these buttons are hidden; use the row's **⋯** menu
+  instead. A Space reply thread has no sidebar row: open it and choose
+  **Thread options › Archive** (or **Delete**, for the owner).
 - **Archive a Space** from its **⋯** menu in the sidebar (or the Space
   icon's menu in the rail), next to **Space settings**.
 - **Archive a Page** from **Page options › Archive** on the Page.
@@ -533,7 +569,7 @@ app it's the inspector's **Usage** tab.
 - Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the
   Space owner and the run's initiator while they're members. Manual
   `/compact` usage is listed as `compact:<id>`.
-- Deleting a Space or a Chat thread deletes its usage.
+- Deleting a Space, a Space thread or a Chat thread deletes its usage.
 
 ## Context
 

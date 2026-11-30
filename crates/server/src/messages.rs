@@ -360,6 +360,7 @@ pub async fn post_room_message(
         Append::NoRoom => return Err(ApiError::not_found("no such room")),
         Append::NoRecipient => return Err(ApiError::bad_request("unknown recipient")),
         Append::NoAsset => return Err(no_attachment()),
+        Append::StaleRef => return Err(crate::refs::Refused::Stale.error()),
         Append::NoReplyTarget => {
             return Err(ApiError::bad_request(
                 "reply_to must be a message in this thread or the message it replies to",

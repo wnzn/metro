@@ -841,10 +841,20 @@ pub async fn demo(
     let event = {
         let (sid, rid, author) = (space.id.clone(), room.id.clone(), who.author());
         let text = "Demo: workspace.list on the paired runner".to_owned();
-        db(&state, move |db| {
-            db.append_event(&sid, &rid, kind::DEMO, &author, &text, &Addressed::room())
-        })
-        .await?
+        let appended = state
+            .db
+            .call(move |db| {
+                db.append_event(&sid, &rid, kind::DEMO, &author, &text, &Addressed::room())
+            })
+            .await;
+        match appended {
+            Ok(event) => event,
+            // The thread was deleted since it was looked up.
+            Err(e) if e.is::<crate::db::ThreadGone>() => {
+                return Err(ApiError::not_found("no such room"));
+            }
+            Err(e) => return Err(ApiError::internal(e)),
+        }
     };
     let task_state = state.clone();
     tokio::spawn(async move {
@@ -1177,6 +1187,7 @@ pub async fn chat_message(
         Append::Posted(event) => *event,
         // The thread was deleted meanwhile.
         Append::NoRoom => return Err(ApiError::not_found("no such Chat thread")),
+        Append::StaleRef => return Err(crate::refs::Refused::Stale.error()),
         Append::NoAsset | Append::NoRecipient | Append::NoReplyTarget => {
             return Err(no_attachment());
         }

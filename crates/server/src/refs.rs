@@ -602,6 +602,68 @@ pub fn sanitize_reply_in(
     Ok(out)
 }
 
+/// `text` with each room link (outside code) whose `<space_id>/<room_id>`
+/// `keep` rejects made its plain label; everything else stays as it is.
+/// `None` when nothing changed.
+fn unlink_rooms(
+    text: &str,
+    mut keep: impl FnMut(&str) -> anyhow::Result<bool>,
+) -> anyhow::Result<Option<String>> {
+    if !text.contains("](metro:room/") {
+        return Ok(None);
+    }
+    let mut out = String::with_capacity(text.len());
+    let (mut cursor, mut changed) = (0, false);
+    for (start, end, label, kind, id) in links(text) {
+        if kind != Kind::Room.as_str() || keep(id)? {
+            continue;
+        }
+        out.push_str(&text[cursor..start]);
+        out.push_str(label);
+        cursor = end;
+        changed = true;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    out.push_str(&text[cursor..]);
+    Ok(Some(out))
+}
+
+/// `text` (an agent's reply or a thread result) with its links to thread
+/// `room_id` of `space_id`, exactly `[label](metro:room/<space>/<room>)`
+/// outside code, made their plain label. `None` when it has none.
+pub fn unlink_room(text: &str, space_id: &str, room_id: &str) -> Option<String> {
+    let target = format!("{space_id}/{room_id}");
+    unlink_rooms(text, |id| Ok(id != target)).ok().flatten()
+}
+
+/// An agent reply or thread result about to be written (`kind`), checked
+/// once more in the writer's own lock or transaction: a room link stays
+/// only while that room or thread exists, so one checked before a thread
+/// was deleted isn't written after it. Other links and kinds are left as
+/// they are. `None` when nothing changed.
+pub fn live_room_links_in(
+    conn: &Connection,
+    kind: &str,
+    text: &str,
+) -> anyhow::Result<Option<String>> {
+    if kind != crate::db::kind::AGENT && kind != crate::db::kind::THREAD {
+        return Ok(None);
+    }
+    unlink_rooms(text, |id| {
+        // Anything else was made plain text when the reply was checked.
+        let Some((sid, rid)) = id.split_once('/') else {
+            return Ok(true);
+        };
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM space_rooms WHERE space_id = ?1 AND id = ?2)",
+            params![sid, rid],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 /// [`sanitize_reply_in`] on the database; on a read failure every link
 /// becomes plain text.
 pub async fn sanitize_reply(

@@ -520,6 +520,10 @@ pub mod kind {
     /// What remains of a deleted message that anchors a reply thread with
     /// replies: no text, recipients or metadata. Never model history.
     pub const DELETED: &str = "deleted";
+    /// A thread of this room was deleted ([`crate::thread_deletion`]). In
+    /// the parent room; its text is `{"room_id": "<thread id>"}` in JSON.
+    /// Never a message, never model history, never indexed or unread.
+    pub const ROOM_DELETED: &str = "room_deleted";
     /// A person's message was delivered into a running agent turn
     /// (`activity.steered` names it; [`crate::steering`]). Empty text.
     /// Never a message, never model history, never indexed.
@@ -1400,9 +1404,15 @@ impl Db {
         meta: &MessageMeta,
     ) -> anyhow::Result<Event> {
         let at = now_ms();
-        conn.execute(
+        // An agent's links to a thread deleted since they were checked go.
+        let unlinked = crate::refs::live_room_links_in(conn, kind, text)?;
+        let text = unlinked.as_deref().unwrap_or(text);
+        // Only into a room or thread that exists: a deleted thread's late
+        // events (a stopped run's end) have nowhere to go.
+        let n = conn.execute(
             "INSERT INTO space_events (space_id, room_id, kind, actor, actor_id, text, mentions, audience, created_at, activity)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             WHERE EXISTS (SELECT 1 FROM space_rooms WHERE space_id = ?1 AND id = ?2)",
             params![
                 space_id,
                 room_id,
@@ -1416,6 +1426,9 @@ impl Db {
                 event_metadata_json(activity, addressed.spans.as_deref(), meta)?,
             ],
         )?;
+        if n != 1 {
+            return Err(ThreadGone.into());
+        }
         let mut event = new_event(
             conn.last_insert_rowid(),
             kind,
@@ -1583,6 +1596,9 @@ impl Db {
     ) -> anyhow::Result<Event> {
         let conn = self.lock();
         let at = now_ms();
+        // An agent's links to a Space thread deleted since they were checked go.
+        let unlinked = crate::refs::live_room_links_in(&conn, kind, text)?;
+        let text = unlinked.as_deref().unwrap_or(text);
         insert_personal_in(
             &conn,
             user_id,
@@ -1855,24 +1871,25 @@ pub(crate) fn insert_personal_in(
     Ok(())
 }
 
-/// Nothing was written: the Chat thread was deleted (a turn still running
-/// there when it was is stopped; its last events have nowhere to go).
+/// Nothing was written: the Chat thread or Space thread was deleted (a run
+/// or turn still running there when it was is stopped; its last events have
+/// nowhere to go).
 #[derive(Debug)]
 pub struct ThreadGone;
 
 impl std::fmt::Display for ThreadGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this Chat thread was deleted")
+        f.write_str("this thread was deleted")
     }
 }
 
 impl std::error::Error for ThreadGone {}
 
-/// Log a failed Chat append as an error, except one refused because its
-/// thread was deleted: that is expected and logged at debug level.
+/// Log a failed append as an error, except one refused because its thread
+/// was deleted: that is expected and logged at debug level.
 pub fn log_append_error(e: &anyhow::Error, what: &'static str) {
     if e.is::<ThreadGone>() {
-        tracing::debug!(what, "Chat thread deleted; event dropped");
+        tracing::debug!(what, "thread deleted; event dropped");
     } else {
         tracing::error!(error = %format!("{e:#}"), "{what}");
     }
