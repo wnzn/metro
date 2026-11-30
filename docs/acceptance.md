@@ -271,7 +271,7 @@ the three-tab and resize checks passed before the last review fixes.
 the full `cargo test --locked -p metro-server` (930 passed) on
 `3e22462`.
 
-Reviews: Opus 5.5, then GPT-6.2 Astra (OpenChamber subagents), each
+Reviews: Opus 5.5, then Astra 6.2 (OpenChamber subagents), each
 repeated until both passed.
 
 Not verified: macOS, Windows, a physical Linux session, a pointer drag
