@@ -3,6 +3,86 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Local Metro 0.7.2 integrated gate (2026-12-01)
+
+The clean `5e4e26c` candidate was **blocked locally**, not released. Rust
+formatting, strict workspace Clippy and the five-binary build passed.
+The locked Rust workspace suite finished with 1,550 passed, 4 ignored
+and one failure: `archiving_needs_read_access` expected 400 when a
+readable top-level room was archived, but the server returned 204.
+The isolated rerun reproduced it. The separate Docker runner suite
+passed all 7 tests.
+
+NSH 0.6.1 type checking and the headless suite passed (93 test files,
+1,215 tests). The Windows GNU cross-check passed; it did not run Windows
+natively. Python E2E suites used frozen debug binaries and local
+fixtures. The Meta Agent suite failed its first attempt and passed
+with the same binaries on rerun; the cause wasn't established. The
+library reference suite couldn't start the host-built server in its
+container (`GLIBC_2.38` missing), then passed with a separate Bookworm
+release build and synthetic text and PNG fixtures, without pretrained
+weights. The update suite passed using a separate fixture-enabled build.
+
+Packaging tests reported 297 passed and 8 skipped, release policy 27
+passed, local signature fixtures 18 passed, Windows signing fixtures
+41 passed, and ops fixtures 34 passed. The policy and a compiled
+release-mode server still reported **0.7.1**, even though the Linux
+UI package was explicitly built as 0.7.2. Both the server image's
+`web-notices` stage and Linux desktop archive assembly rejected the
+missing Lucide attributions for `inspector/expand.svg` and
+`inspector/restore.svg`. Neither final artifact was produced. The
+fallback NSH web bundle, without staged notices, passed 9 of 10 browser
+tests; `/licenses/NOTICES.txt` returned 404. Admin browser mocks passed
+all 31 tests, and the fallback real-server admin smoke passed all 4.
+
+The merged native Linux GTK/WebKitGTK app **did drive a real page** in
+a container under Xvfb, using a local controlled site added in Settings,
+an explicit **Allow for this run** approval, and a scripted model. The
+model received results for open, snapshot, type, click, snapshot and
+console. Independent site requests confirmed both input and click;
+the canary didn't appear in room events. Expand and Restore preserved
+the applied state. This used a test-only assembly, not the failed
+release package. Fallback startup and shutdown also passed under Xvfb
+with the browser harness's WebKit container setting; that does not
+verify physical audio or other native platforms.
+
+### Targeted rerun on the release fixes (`740e28a`)
+
+- `cargo test --locked --offline -p metro-server --test archive --test
+  thread_deletion` passed 3 archive and 6 room/thread tests. The corrected
+  fixture confirms a non-owner member can archive and unarchive a readable
+  room privately, while an outsider (even an org admin) gets 404. The
+  filtered `cargo test --locked --offline -p metro-server --lib archive`
+  passed 5 tests, including the archive migrations. The full workspace
+  suite was not rerun.
+- `cargo fmt --all --check` and `git diff --check` passed.
+  `python3 -I packaging/release_policy.py version` returned
+  `version=0.7.2`, `prerelease=false`. After the version bump was committed,
+  all 27 release-policy tests passed and packaging discovery reported
+  297 passed, 8 skipped (MSI tooling and real macOS runtime). An earlier
+  run against the uncommitted bump failed the same-version policy fixture:
+  it compares the working version against `HEAD`.
+- The production Dockerfile's `web-notices` target built with the pinned
+  NSH toolchain. The combined notice included the two verified
+  `lucide-static` 1.84.0 entries. The web browser suite passed all 10
+  checks, including `/licenses/NOTICES.txt`, using the extracted web
+  stage and the freshly built Bookworm 0.7.2 server. The final server
+  image was not rebuilt.
+- Fresh Bookworm release binaries and a fresh NSH 0.6.1 Linux UI build
+  produced `Metro-0.7.2-linux-x64.tar.gz` with the normal desktop
+  packager. The checksum and all 119 `RELEASE.json` file hashes matched;
+  the packaged Lucide notice included both SVGs. The packaged NSH
+  manifest and TUI reported 0.7.2. The packaged server answered
+  `/healthz` and advertised `current=0.7.2`, `channel=release` at
+  `/v1/server/update` with update checks disabled. This was local artifact
+  verification, not a packaged GUI run or publication.
+- The NSH 0.6.1 `PageRenderer.test.tsx` and `Pages.test.tsx` suites
+  passed 13 and 53 tests respectively, including block edit hover,
+  keyboard focus and touch, and responsive gutters.
+
+Raw gate logs are in `~/.cache/metro-071/scratch/gate-072` and the
+targeted rerun logs and artifacts in `~/.cache/metro-071/scratch/fixes-072`.
+
 ## Source verification: sidebar menus and room lifecycle (2026-11-30)
 
 Local verification for the 0.7.2 source, not a release result.

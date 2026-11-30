@@ -15,6 +15,14 @@ new message or agent reply brings it back. Space owners can also
 [delete a room](spaces.md#deleting-a-room) and its threads permanently.
 A Space must keep at least one room.
 
+## Pages
+
+The Pages list and open Pages now share the same width and responsive
+side margins, aligned with Library, Archive and Scheduled tasks. When
+you choose to edit a block, its pencil appears on hover or keyboard
+focus and stays visible on touch. The selected block stays highlighted
+while you write the edit prompt.
+
 ## Voice on this computer
 
 Dictation and Read aloud can use a speech server on your own computer
