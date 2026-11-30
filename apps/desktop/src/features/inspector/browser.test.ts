@@ -4,6 +4,7 @@
 
 import { expect, test } from "nsh/test";
 import type { WebViewNavigation } from "nsh";
+import vectors from "../../../../../crates/url-policy/testdata/host_vectors.json";
 import { addressFromInput, checkPage, developmentOrigins, exactOrigin, MAX_ENV_BROWSER_ORIGINS, privateHost, siteFromInput } from "./addresses";
 import {
   activeTabId, approvals, attachView, browserSlot, closeTab, decide, go, loadFailed, MAX_TABS, navigated, openTab,
@@ -84,6 +85,12 @@ function autoView(answer?: (script: string, url: string) => unknown, sendInput?:
 
 const job = (op: string, request: Record<string, unknown> = {}): BrowserJob =>
   ({ id: `bj_${"0".repeat(31)}${op.length}`, op, request: { v: 1, run_id: "run-1", agent: "Scout", guard: { origins: ["https://example.com", "https://example.org"] }, ...request } });
+
+test("the address field matches the server's browser_open normalization", () => {
+  for (const [input, url] of vectors.browser_addresses) {
+    expect(addressFromInput(input!)).toBe(url);
+  }
+});
 
 test("addresses: https anywhere, http only on a private address, nothing else", () => {
   for (const h of ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "172.20.1.1", "169.254.169.254", "100.100.1.1", "[::1]", "[fd7a:115c:a1e0::1]", "[fe80::1]", "[::ffff:a00:1]", "printer.local", "intranet", "nas.home.arpa"]) {

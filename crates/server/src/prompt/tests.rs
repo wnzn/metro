@@ -438,24 +438,27 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(!unsupported.contains("no sites") && !unsupported.contains("add one"));
     assert!(!unsupported.contains("browser_snapshot"));
     assert_eq!(unsupported_bytes, off_bytes);
-    assert!(
-        text(Availability::AgentOptOut)
-            .0
-            .contains("Space owner hasn't enabled Browse in Web")
-    );
-    assert!(
-        text(Availability::ChatOptOut)
-            .0
-            .contains("hasn't turned on Allow the browser in personal Chat")
-    );
-    assert!(
-        text(Availability::ChatOptOut)
-            .0
-            .contains("Web search settings")
-    );
-    assert!(
-        text(Availability::TurnedOff)
-            .0
-            .contains("turned their agent browser off")
-    );
+    for (availability, fix) in [
+        (
+            Availability::AgentOptOut,
+            "Space owner: enable it in Space settings → Agents",
+        ),
+        (
+            Availability::ChatOptOut,
+            "Requester: enable Allow the browser in personal Chat",
+        ),
+        (
+            Availability::TurnedOff,
+            "They can choose Ask every time or Allow always",
+        ),
+        (Availability::Unknown, "then try again"),
+        (Availability::Offered, "Off, Ask every time or Allow always"),
+        (Availability::NoApp, "need to open theirs"),
+        (Availability::NoSites, "update that older app"),
+        (Availability::Unsupported, "check its status"),
+    ] {
+        let (note, _) = text(availability);
+        assert!(note.contains(crate::browser::SETTINGS), "{note}");
+        assert!(note.contains(fix), "{note}");
+    }
 }

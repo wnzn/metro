@@ -113,6 +113,11 @@ NSH typecheck, 31 browser tests, 24 bridge tests, 3 browser-settings
 tests, 5 inspector layout tests and all 3 native GTK fixture checks
 passed after the fix.
 
+The settings-link and bare-host follow-up passed NSH typecheck, 32
+desktop browser tests and 5 inspector layout tests. The prompt guard
+passed at `(4095, 3876, 8)` for Space and `(2893, 1547, 3)` for Chat.
+Shared address vectors exercise both the address field and `browser_open`.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)

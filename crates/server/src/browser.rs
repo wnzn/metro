@@ -224,9 +224,9 @@ impl Grant {
         public_always: bool,
     ) -> anyhow::Result<Result<Mode, String>> {
         Ok(match self.check(conn)? {
-            Ok(mode) if public_always && mode != Mode::PublicAlways => {
-                Err("the requester no longer allows public HTTPS browsing without asking".into())
-            }
+            Ok(mode) if public_always && mode != Mode::PublicAlways => Err(format!(
+                "the requester no longer allows public HTTPS browsing without asking in {SETTINGS}"
+            )),
             result => result,
         })
     }
@@ -250,23 +250,23 @@ impl Grant {
                     None => false,
                 };
                 if !allows {
-                    return Ok(Err(
-                        "the Space owner no longer lets this agent use the browser".to_owned(),
-                    ));
+                    return Ok(Err(format!(
+                        "the Space owner no longer lets this agent use the browser. Ask the owner to enable Browse in Web in Space settings → Agents. Browser policy: {SETTINGS}"
+                    )));
                 }
             }
             None => {
                 if !prefs_in(conn, &self.user)?.0 {
-                    return Ok(Err(
-                        "the browser was turned off for this personal Chat".to_owned()
-                    ));
+                    return Ok(Err(format!(
+                        "the browser was turned off for this personal Chat. The requester can enable it in {SETTINGS}"
+                    )));
                 }
             }
         }
         Ok(match mode_in(conn, &self.user, self.space.as_deref())? {
-            Mode::Off => {
-                Err("the person who started this run turned their agent browser off".to_owned())
-            }
+            Mode::Off => Err(format!(
+                "the requester turned their browser off. They can choose Ask every time or Allow always in {SETTINGS}, including any Space override"
+            )),
             m => Ok(m),
         })
     }
@@ -783,12 +783,7 @@ pub fn check_address(raw: &str) -> Result<Address, String> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err("URLs with a user name or password can't be opened".to_owned());
     }
-    let private = match url.host() {
-        None => return Err("that URL has no host".to_owned()),
-        Some(url::Host::Ipv4(ip)) => web_privacy::private_ipv4(ip),
-        Some(url::Host::Ipv6(ip)) => web_privacy::private_ipv6(ip),
-        Some(url::Host::Domain(d)) => web_privacy::private_name(&d.to_ascii_lowercase()),
-    };
+    let private = private_address_host(&url).ok_or_else(|| "that URL has no host".to_owned())?;
     if url.scheme() == "http" && !private {
         return Err("only https pages, or http on a private address, can be opened".to_owned());
     }
@@ -804,6 +799,41 @@ pub fn check_address(raw: &str) -> Result<Address, String> {
                 .domain()
                 .is_some_and(|d| d.trim_end_matches('.').ends_with(".ts.net")),
     })
+}
+
+fn private_address_host(url: &url::Url) -> Option<bool> {
+    Some(match url.host()? {
+        url::Host::Ipv4(ip) => web_privacy::private_ipv4(ip),
+        url::Host::Ipv6(ip) => web_privacy::private_ipv6(ip),
+        url::Host::Domain(d) => web_privacy::private_name(&d.to_ascii_lowercase()),
+    })
+}
+
+/// Same typed-address normalization as the Web tab, with the server's
+/// existing bounds and URL checks. Never applied to reported page URLs.
+fn address_from_input(text: &str) -> Result<Address, String> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > MAX_URL_BYTES {
+        return check_address(text);
+    }
+    if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("that is not a valid URL".to_owned());
+    }
+    let explicit = text.split_once("://").is_some_and(|(scheme, _)| {
+        let mut bytes = scheme.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    if explicit {
+        return check_address(text);
+    }
+    let https = format!("https://{text}");
+    let url = url::Url::parse(&https).map_err(|_| "that is not a valid URL".to_owned())?;
+    if private_address_host(&url) == Some(true) {
+        check_address(&format!("http://{text}"))
+    } else {
+        check_address(&https)
+    }
 }
 
 /// A URL a host reported: http(s) and bounded, else dropped.
@@ -927,7 +957,7 @@ pub fn parse_call(tool: &str, args: &Value) -> Result<Call, String> {
                 .get("url")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "`url` is required and must be a string".to_owned())?;
-            let a = check_address(url)?;
+            let a = address_from_input(url)?;
             Ok(Call {
                 op: "open",
                 request: json!({"v": 1, "url": a.url}),
@@ -1270,7 +1300,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             return (
                 format!(
                     "The browser couldn't run: {whose} Metro desktop app is offline; it never runs \
-                     on the server, web app or anyone else's computer, so open the desktop app."
+                     on the server, web app or anyone else's computer. Open the desktop app and check {SETTINGS}."
                 ),
                 "offline",
             );
@@ -1279,7 +1309,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             return (
                 format!(
                     "The browser couldn't run: {whose} Metro desktop app is online but has no \
-                     sites; update that older app to browse public HTTPS without setting up sites."
+                     sites. Update that older app and check {SETTINGS}."
                 ),
                 "no_sites",
             );
@@ -1332,8 +1362,8 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
         }
         "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
         "private_not_configured" => format!("A private development origin must be configured in {whose} desktop's {SETTINGS} before it can ask for approval."),
-        "policy_changed" => "The requester no longer allows this browser action without asking, or the app couldn't verify their policy.".to_owned(),
-        "policy_unverified" => "The app couldn't verify automatic browser permission. Use browser_open to ask for approval before continuing.".to_owned(),
+        "policy_changed" => format!("The requester no longer allows this action without asking, or the app couldn't verify their policy. Check {SETTINGS}."),
+        "policy_unverified" => format!("The app couldn't verify automatic permission in {SETTINGS}. Use browser_open to ask for approval before continuing."),
         "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
         "action_uncertain" => "The browser didn't confirm whether the action happened (the page \
                                may have changed); call browser_snapshot to see the page before \
@@ -1347,9 +1377,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
         "credential_field" => "That field takes a password or other credential; the agent can't use it. Ask the requester to take over if needed.".to_owned(),
         "timeout" => "The page didn't finish in time.".to_owned(),
         "script_failed" => "The page didn't let Metro read or act on it.".to_owned(),
-        "unavailable" => {
-            "The Metro app of the person who asked can't show web pages here.".to_owned()
-        }
+        "unavailable" => format!("The requester's Metro app can't show web pages here. Ask them to check {SETTINGS}."),
         "navigation_failed" => "The page couldn't load.".to_owned(),
         "hidden" => format!("The agent tab isn't in the foreground of {whose} Metro app."),
         _ => "The browser couldn't do that.".to_owned(),
@@ -1785,16 +1813,21 @@ impl BrowserContext {
                 Ok(())
             }
             "deny" => Err((
-                format!("{who} didn't let the agent use that origin."),
+                format!("{who} didn't let the agent use that origin. Browser policy: {SETTINGS}."),
                 "denied",
             )),
             "expired" => Err((
-                "nobody approved the browser within 10 minutes.".to_owned(),
+                format!(
+                    "Nobody approved the browser within 10 minutes. Browser policy: {SETTINGS}."
+                ),
                 "denied",
             )),
             _ => Err(match outcome {
                 Err(e) => host_error_text(&e, whose),
-                Ok(_) => ("the approval was cancelled.".to_owned(), "denied"),
+                Ok(_) => (
+                    format!("The approval was cancelled. Browser policy: {SETTINGS}."),
+                    "denied",
+                ),
             }),
         }
     }

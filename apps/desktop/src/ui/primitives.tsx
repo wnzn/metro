@@ -1662,7 +1662,7 @@ export function SettingsGroup(props: Testable & { title?: string; description?: 
         <View class="flex-col gap-px">
           <If when={props.title}>
             <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header"
-              ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
+              ref={titleRef} focusable={props.focusTitle}>
               {props.title}
             </Text>
           </If>

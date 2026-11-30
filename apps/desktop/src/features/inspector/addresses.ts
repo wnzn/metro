@@ -99,6 +99,15 @@ export function checkPage(url: string, guard: readonly string[] | null): PageChe
 /** Preserve the legacy environment configuration's all-or-nothing limit. */
 export const MAX_ENV_BROWSER_ORIGINS = 32;
 const MAX_ORIGIN_BYTES = 2048;
+const EXPLICIT_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+// Same input rules as the server's browser_open. Parse with the final
+// scheme so a port like localhost:443 is not lost as HTTPS's default.
+function urlFromInput(text: string): URL {
+  if (EXPLICIT_SCHEME.test(text)) return new URL(text);
+  const url = new URL(`https://${text}`);
+  return privateHost(url.hostname) ? new URL(`http://${text}`) : url;
+}
 
 export type OriginCheck = { ok: true; origin: string } | { ok: false; error: string };
 
@@ -143,22 +152,16 @@ export function siteFromInput(input: string): OriginCheck {
   if (new TextEncoder().encode(text).length > MAX_ORIGIN_BYTES) return { ok: false, error: ORIGIN_ERRORS.length };
   // A backslash reads as a path separator in http(s) addresses.
   if (/[\s\\]/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
-  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
   // Only an authority and at most one trailing slash, checked on the raw
   // text: a URL parser would drop a path such as "/.." on its own.
-  const rest = hasScheme ? text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "") : text;
+  const rest = text.replace(EXPLICIT_SCHEME, "");
   const authority = rest.replace(/[/?#].*$/s, "");
   if (rest !== authority && rest !== `${authority}/`) return { ok: false, error: ORIGIN_ERRORS.exact };
   if (!authority) return { ok: false, error: ORIGIN_ERRORS.address };
   let url: URL;
-  try { url = new URL(hasScheme ? text : `https://${text}`); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
+  try { url = urlFromInput(text); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
   if (!url.hostname) return { ok: false, error: ORIGIN_ERRORS.address };
   if (url.username || url.password) return { ok: false, error: ORIGIN_ERRORS.credentials };
-  // Choose the scheme first, then parse with it, so an explicit port (say
-  // localhost:443) is kept rather than dropped as the other scheme's default.
-  if (!hasScheme && privateHost(url.hostname)) {
-    try { url = new URL(`http://${text}`); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
-  }
   if (url.pathname !== "/" || url.search || url.hash) return { ok: false, error: ORIGIN_ERRORS.exact };
   return exactOrigin(url.origin);
 }
@@ -194,11 +197,10 @@ export function addressFromInput(input: string): string | null {
   if (!text || /\s/.test(text)) return null;
   let url: URL;
   try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    url = urlFromInput(text);
   } catch {
     return null;
   }
   if (!url.hostname) return null;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && privateHost(url.hostname)) url.protocol = "http:";
   return checkPage(url.href, null).ok ? url.href : null;
 }

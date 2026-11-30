@@ -135,8 +135,7 @@ impl Prompt {
 
 // ---- Core (locked) ----
 
-const ROOM_IDENTITY: &str = "You are a Metro agent in a shared room of a private Space, where people talk with \
-each other and with you.";
+const ROOM_IDENTITY: &str = "You are a Metro agent in a shared room of a private Space.";
 
 const CHAT_IDENTITY: &str = "You are Metro, the user's own assistant in their private personal Chat. Only \
 this user sees it.";
@@ -439,39 +438,47 @@ Allow always for public HTTPS; private origins always ask. Refresh browser_snaps
 reload or Take over; use refs only on that document. No security testing, exploitation, offensive or \
 unattended browsing. Conversation readers see URLs and element refs, not typed text. Never type credentials.";
 
-const BROWSER_NO_APP: &str =
-    "No Metro desktop app is online for the requester. They need to open theirs.";
-
-const BROWSER_NO_SITES: &str = "The requester's desktop is online but has no sites; update that older \
-app to browse public HTTPS without saving a site.";
-
-const BROWSER_UNSUPPORTED: &str = "The requester's Metro desktop app is online but can't run the agent \
-browser on that computer (Settings → Web search → Agent browser shows why).";
-
-const BROWSER_OFF: &str = "The requester turned their agent browser off here.";
-
-const BROWSER_UNKNOWN: &str = "Metro couldn't check if the requester's agent browser is available.";
-
 /// The browser's tools or the reason they aren't offered.
 fn browser(p: &mut Prompt, b: crate::browser::Availability) {
-    use crate::browser::Availability;
-    match b {
+    use crate::browser::{Availability, SETTINGS};
+    let note = match b {
         #[cfg(test)]
-        Availability::Off => {}
-        Availability::AgentOptOut => {
-            p.push(Label::Tools, "The Space owner hasn't enabled Browse in Web for this agent.")
-        }
-        Availability::ChatOptOut => p.push(Label::Tools, "The requester hasn't turned on Allow the browser in personal Chat (Web search settings)."),
+        Availability::Off => return,
         Availability::Offered => {
-            p.push(Label::Tools, BROWSER);
+            p.push(Label::Tools, format!("{BROWSER} Browser policy: {SETTINGS} (Off, Ask every time or Allow always; each Space can differ)."));
             p.offer(&crate::browser::definitions());
+            return;
         }
-        Availability::NoApp => p.push(Label::Tools, BROWSER_NO_APP),
-        Availability::NoSites => p.push(Label::Tools, BROWSER_NO_SITES),
-        Availability::Unsupported => p.push(Label::Tools, BROWSER_UNSUPPORTED),
-        Availability::TurnedOff => p.push(Label::Tools, BROWSER_OFF),
-        Availability::Unknown => p.push(Label::Tools, BROWSER_UNKNOWN),
-    }
+        Availability::AgentOptOut => {
+            "Browse in Web is off. Space owner: enable it in Space settings → Agents."
+        }
+        Availability::ChatOptOut => {
+            p.push(
+                Label::Tools,
+                format!("Requester: enable Allow the browser in personal Chat ({SETTINGS})."),
+            );
+            return;
+        }
+        Availability::NoApp => {
+            "No Metro desktop app is online for the requester. They need to open theirs."
+        }
+        Availability::NoSites => {
+            "The requester's desktop is online but has no sites. Ask them to update that older app to browse public HTTPS without saving a site."
+        }
+        Availability::Unsupported => {
+            p.push(Label::Tools, format!("The requester's desktop can't run the agent browser on that computer. Ask them to check its status in {SETTINGS}."));
+            return;
+        }
+        Availability::TurnedOff => {
+            p.push(Label::Tools, format!("The requester turned the browser off here. They can choose Ask every time or Allow always in {SETTINGS}, including this Space's override."));
+            return;
+        }
+        Availability::Unknown => {
+            p.push(Label::Tools, format!("Metro couldn't check browser availability. Ask the requester to check {SETTINGS}, then try again."));
+            return;
+        }
+    };
+    p.push(Label::Tools, format!("{note} Browser policy: {SETTINGS}."));
 }
 
 fn reaction_tool() -> Vec<(&'static str, String, Value)> {

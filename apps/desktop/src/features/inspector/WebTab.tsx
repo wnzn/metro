@@ -32,6 +32,7 @@ import { rmdir, unlink } from "fs/promises";
 import proc from "process";
 import type { RoomEvent } from "../../api/client";
 import { isWebApp, DESKTOP_ONLY } from "../../platform";
+import { openSettings } from "../../store";
 import { Action, ActionBar, Banner, Column, Field, Label, Row } from "../../ui";
 import { BrowserFrame, BrowserTabStrip, EntryRow, ExactOrigin, InspectorPinned, FloatingLayer, InspectorBody, InspectorButton, InspectorHeader, InspectorNote, InspectorSection, LayerSlot } from "../../ui/inspector";
 import { httpsLink } from "../../ui/pageMarkdown";
@@ -203,6 +204,10 @@ function ApprovalCard(props: { request: ApprovalRequest }) {
             onPress={() => decide(r().jobId, "approve")} />
           <Action label="Don't allow" variant="ghost" compact testID={`browser-approval-deny:${id()}`} onPress={() => decide(r().jobId, "deny")} />
         </ActionBar>
+        <Row>
+          <Action label="Browser settings…" variant="ghost" compact edgeAligned testID={`browser-approval-settings:${id()}`}
+            onPress={() => openSettings("websearch-browser")} />
+        </Row>
       </Column>
     </Banner>
   );

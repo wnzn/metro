@@ -21,7 +21,7 @@ const TERMS: Record<WebProvider, string> = {
   tinyfish: "https://www.tinyfish.ai/terms-of-service",
 };
 
-type Props = { onOpenAbout?: () => void; onOpenPrivacy?: () => void };
+type Props = { onOpenAbout?: () => void; onOpenPrivacy?: () => void; focusBrowser?: boolean };
 
 /** Register as the `websearch` Settings page. Unmount when it isn't shown. */
 export function WebSearchSettings(props: Props) {
@@ -39,7 +39,7 @@ export function WebSearchSettings(props: Props) {
       <If when={targets().length} else={<Unavailable text="Sign in to Metro to set up web search." />}>
         <Each of={targets()} key={(t) => JSON.stringify([t.server, t.account])}>
           {(t) => <WebSearchAccount server={t().server} account={t().account}
-            onOpenAbout={props.onOpenAbout} onOpenPrivacy={props.onOpenPrivacy} />}
+            onOpenAbout={props.onOpenAbout} onOpenPrivacy={props.onOpenPrivacy} focusBrowser={props.focusBrowser} />}
         </Each>
       </If>
     </PageLayout>
@@ -89,7 +89,9 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
       </If>
       <If when={local()}>{(state) => <Computer model={model} state={state()} />}</If>
       <PersonalChat model={model} server={props.server} />
-      <AgentBrowserSettings />
+      {/* The provider list and Chat row above can move this heading as
+          they load. Reveal it after those sections have their contents. */}
+      <AgentBrowserSettings focusTitle={props.focusBrowser && model.phase() !== "loading" && model.chat().phase !== "loading"} />
       <SettingsGroup title="Privacy">
         <SettingRow label="What providers see" description={webProviderDisclosure} />
         <SettingRow label="What Metro relays and keeps" description={webActivityDisclosure} />

@@ -112,7 +112,7 @@ function SiteRow(props: { site: BrowserSite; onRemove: (origin: string) => void 
   );
 }
 
-export function AgentBrowserSettings() {
+export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
   const prefs = signal<BrowserPrefs | null>(null);
   const error = signal<string | null>(null);
   const loadFailed = signal(false);
@@ -136,7 +136,7 @@ export function AgentBrowserSettings() {
   };
   void load();
   return (
-    <SettingsGroup title="Agent browser" testID="browser-settings"
+    <SettingsGroup title="Agent browser" testID="browser-settings" focusTitle={props.focusTitle}
       description={isWebApp()
         ? `Agents can use a private browser tab in your Metro desktop app, which you watch live. ${DESKTOP_ONLY}.`
         : "Agents can browse in a private tab in the Web tab. Keep it in view while they work, or choose Take over to pause them."}>

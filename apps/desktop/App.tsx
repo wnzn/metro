@@ -21,6 +21,7 @@ registerSettingsPage("about", {
 });
 registerSettingsPage("websearch", {
   Page: () => <WebSearchSettings
+    focusBrowser={settingsAnchor() === "agent-browser"}
     onOpenAbout={() => openSettings("about")}
     onOpenPrivacy={() => openSettings("about-privacy")} />,
 });

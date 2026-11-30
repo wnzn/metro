@@ -31,6 +31,47 @@ async fn state() -> AppState {
 const HOST: &str = "bh_0123456789abcdef0123456789abcdef";
 const OTHER_HOST: &str = "bh_fedcba9876543210fedcba9876543210";
 
+#[test]
+fn browser_open_matches_the_desktop_address_field() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../url-policy/testdata/host_vectors.json"
+    ))
+    .unwrap();
+    for vector in vectors["browser_addresses"].as_array().unwrap() {
+        let input = vector[0].as_str().unwrap();
+        let open = parse_call(OPEN, &json!({"url": input}));
+        assert_eq!(
+            open.ok().and_then(|c| c.address.map(|a| a.url)).as_deref(),
+            vector[1].as_str(),
+            "{input}"
+        );
+    }
+    assert!(address_from_input("localhost:443").unwrap().private);
+    assert!(address_from_input("host.tailnet.ts.net").unwrap().private);
+    assert!(
+        check_address("google.com").is_err(),
+        "reported pages still require a URL"
+    );
+}
+
+#[test]
+fn unavailable_and_policy_errors_point_to_browser_settings() {
+    for error in [
+        HostError::Offline,
+        HostError::NoSites,
+        HostError::Unsupported,
+        HostError::App("unavailable".into()),
+        HostError::App("policy_changed".into()),
+        HostError::App("policy_unverified".into()),
+        HostError::App("private_not_configured".into()),
+    ] {
+        assert!(
+            host_error_text(&error, "your").0.contains(SETTINGS),
+            "{error:?}"
+        );
+    }
+}
+
 /// alice's Space with bob in it, and the id of its agent.
 fn space(db: &Db) -> (String, String) {
     let Ok(s) = db.create_space("alice", "Lab", 10) else {
@@ -829,7 +870,7 @@ async fn legacy_allow_still_asks_and_off_or_no_app_offers_nothing() {
     );
     let err = ctx.call(SNAPSHOT, json!({})).await.unwrap_err();
     assert!(
-        err.to_string().contains("turned their agent browser off"),
+        err.to_string().contains("turned their browser off") && err.to_string().contains(SETTINGS),
         "{err}"
     );
 }
@@ -920,11 +961,14 @@ async fn an_app_without_sites_is_online_but_never_gets_a_job() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("online but has no sites"), "{err}");
-    assert!(err.contains("update that older app"), "{err}");
+    assert!(
+        err.contains("Update that older app") && err.contains(SETTINGS),
+        "{err}"
+    );
     let (text, code) = host_error_text(&HostError::Offline, "your");
     assert_eq!(code, "offline");
     assert!(
-        text.contains("is offline") && text.contains("open the desktop app"),
+        text.contains("is offline") && text.contains("Open the desktop app"),
         "{text}"
     );
     assert!(
