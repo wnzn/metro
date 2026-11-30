@@ -631,7 +631,8 @@ test("a permission refusal (403) stops the host and never switches to the older 
   // A 422 for another reason isn't the older server either.
   const { olderClaimRefused } = await import("./browserHost");
   expect(olderClaimRefused(new ApiError("http", "host must be bh_ and 32 hex digits", 422))).toBe(false);
-  expect(olderClaimRefused(new ApiError("http", "unknown field `supported`", 400))).toBe(true);
+  expect(olderClaimRefused(new ApiError("http", "unknown field `supported`", 422))).toBe(true);
+  expect(olderClaimRefused(new ApiError("http", "unknown field `supported`", 400))).toBe(false);
 });
 
 test("a page message counts only from the web view the tab has now", async () => {

@@ -13,7 +13,7 @@
 // poll) is refused as `unavailable`.
 //
 // A server from before these fields (Metro 0.7.1) refuses them as unknown
-// (HTTP 422, or 400). The app then claims as older apps did: `{host}` only,
+// (HTTP 422, "unknown field"). The app then claims as older apps did: `{host}` only,
 // and only while it is configured and supported; while it isn't, it doesn't
 // claim at all, so that server counts it offline. Other refusals (401, 403,
 // 404) still stop the host; they never switch it to the older claim.
@@ -61,7 +61,7 @@ export const browserSupported = signal<boolean | null>(null);
 
 /** A 0.7.1 server refusing the claim's newer fields (not a permission refusal). */
 export const olderClaimRefused = (e: unknown) =>
-  e instanceof ApiError && e.kind === "http" && (e.status === 422 || e.status === 400) && /unknown field/i.test(e.message);
+  e instanceof ApiError && e.kind === "http" && e.status === 422 && /unknown field/i.test(e.message);
 
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
 

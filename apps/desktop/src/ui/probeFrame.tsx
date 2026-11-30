@@ -13,7 +13,7 @@ export function ProbeFrame(props: {
 }) {
   return (
     <View class="pointer-events-none" accessibilityElementsHidden testID={props.testID}
-      style={{ position: "fixed", left: 0, top: 0, width: 1, height: 1, opacity: 0, zIndex: -1 }}>
+      style={{ position: "fixed", left: -64, top: 0, width: 1, height: 1, opacity: 0, zIndex: -1 }}>
       <WebView class="flex-1" src="about:blank" incognito scrollable={false} ref={props.viewRef}
         onLoad={props.onLoad} onMessage={e => props.onMessage(e.data)} accessibilityElementsHidden />
     </View>

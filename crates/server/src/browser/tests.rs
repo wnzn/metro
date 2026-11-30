@@ -281,7 +281,7 @@ fn answers_are_bounded_and_summaries_carry_no_page_text() {
     assert_eq!(code, "action_uncertain");
     assert!(
         text.contains("didn't confirm whether the action happened")
-            && text.contains("check the page before trying again"),
+            && text.contains("call browser_snapshot to see the page before trying again"),
         "{text}"
     );
     let (text, code) = host_error_text(&HostError::App("timeout".into()), "your");

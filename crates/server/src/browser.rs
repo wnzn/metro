@@ -1286,8 +1286,9 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
         }
         "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
         "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
-        "action_uncertain" => "The browser didn't confirm whether the action happened; check the \
-                               page before trying again."
+        "action_uncertain" => "The browser didn't confirm whether the action happened (the page \
+                               may have changed); call browser_snapshot to see the page before \
+                               trying again."
             .to_owned(),
         "unknown_ref" => {
             "That element isn't on the page any more; call browser_snapshot for fresh refs."

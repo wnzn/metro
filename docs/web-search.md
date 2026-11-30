@@ -219,6 +219,8 @@ environment. When an agent asks for an origin that
 isn't listed, the approval offers to allow it for that run only or
 **Always allow this site**, which adds it to the list and approves it.
 Both keep per-run approval: a later run asks again for the same site.
+Removing a site doesn't withdraw an approval a running run already has;
+emptying the list stops all browser jobs on this computer.
 Everything else below is unchanged, including **Ask me** / **Off**, the
 per-Space choices and the opt-ins.
 
