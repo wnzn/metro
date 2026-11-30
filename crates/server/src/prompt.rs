@@ -281,6 +281,8 @@ pub struct RoomInput<'a> {
     pub web: Web,
     /// The Pages tools the agent allows.
     pub pages: Vec<&'static str>,
+    /// `space_search` ([`crate::agent_search`]).
+    pub search: bool,
     pub reaction: bool,
 }
 
@@ -310,6 +312,12 @@ task they asked for, and return room-safe data in <page-data id=…> blocks.";
 
 const PAGE_PROPOSE: &str = "page_propose only makes a draft: the room sees its card and only that person \
 can preview and apply it, so never say a page changed.";
+
+const SPACE_SEARCH: &str = "To point at a space_search result in your reply, link its `ref`: \
+[name](metro:asset/<id>) or [room](metro:room/<id>).";
+
+const SPACES_SEARCH: &str = "To point at a spaces_search result, link its `ref`, such as \
+[name](metro:asset/<id>).";
 
 const REACTION: &str = "react_to_message: use it rarely, when a reaction is the best answer (such as \
 to thanks). If it alone answers, reply exactly METRO_REACTION_ONLY.";
@@ -464,6 +472,10 @@ pub fn room(input: RoomInput<'_>) -> Prompt {
         }
         p.offer(&crate::pages::agent_tools::definitions(&input.pages));
     }
+    if input.search {
+        p.push(Label::Tools, SPACE_SEARCH);
+        p.offer(&crate::agent_search::definitions());
+    }
     if let Some(note) = web_note(input.web, WEB_OFF_SPACE) {
         p.push(Label::Tools, note);
     }
@@ -482,6 +494,7 @@ pub fn chat(input: ChatInput<'_>) -> Prompt {
     p.push(Label::Base, base(RunKind::Chat, input.base));
     if input.spaces {
         p.push(Label::Tools, SPACES);
+        p.push(Label::Tools, SPACES_SEARCH);
         p.offer(&crate::meta::tool_definitions());
     } else {
         p.push(Label::Tools, NO_SPACES);

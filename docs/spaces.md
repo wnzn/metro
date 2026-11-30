@@ -166,6 +166,13 @@ A Space has one or more **agents**, at most 16. Each has:
   [Web search](web-search.md) and
   [MCP servers and skills](runner.md#mcp-servers-and-skills).
 
+  *Since 0.7.1 (in the source, not released):* `space_search` is in the
+  list and in `default_tools`. It searches this Space's files and messages
+  as the person who started the run, with their own search indexes. On the
+  first startup, one migration adds it to every saved list; an owner can
+  turn it off again. See
+  [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
+
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
 created before agents existed get the same one, so they behave as before.

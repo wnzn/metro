@@ -203,3 +203,119 @@ async fn output_fits_the_turn_budget_by_dropping_list_items() {
     assert!(text.len() <= budget::MAX_OUTPUT_BYTES - st.config.limits.max_tool_output_to_model + 1);
     assert!(c.budget.admit(budget::Kind::Read).is_err());
 }
+
+fn upload(db: &Db, id: &str, owner: &str, space: Option<&str>) {
+    let c = db.lock();
+    c.execute(
+        "INSERT INTO library_assets
+             (id, uploader_id, space_id, name, kind, mime_type, size_bytes, sha256, created_at)
+         VALUES (?1, ?2, ?3, ?1, 'text', 'text/plain', 1, 'aa', 0)",
+        rusqlite::params![id, owner, space],
+    )
+    .unwrap();
+}
+
+fn file_hit(id: &str, space: Option<&str>) -> crate::library_search::SearchResult {
+    use crate::library_search::{Kind, Locator, LocatorKind, ScoreKind};
+    crate::library_search::SearchResult {
+        asset_id: id.to_owned(),
+        name: id.to_owned(),
+        mime_type: "text/plain".to_owned(),
+        kind: Kind::Document,
+        space_id: space.map(str::to_owned),
+        locator: Locator {
+            kind: LocatorKind::Text,
+            start: None,
+            end: None,
+            page: None,
+            start_ms: None,
+            end_ms: None,
+        },
+        excerpt: Some("x".to_owned()),
+        score: 0.5,
+        score_kind: ScoreKind::Cosine,
+    }
+}
+
+#[tokio::test]
+async fn chat_file_results_follow_the_grant() {
+    let st = state().await;
+    let db = &st.db;
+    let design = space(db, "Design");
+    let ops = space(db, "Ops");
+    let elsewhere = db.create_space("carol", "Carol's", 10).ok().unwrap().id;
+    upload(db, "f-design", "alice", Some(&design));
+    upload(db, "f-ops", "alice", Some(&ops));
+    upload(db, "f-carol", "carol", Some(&elsewhere));
+    upload(db, "bob-own", "bob", None);
+    upload(db, "alice-own", "alice", None);
+    let results = [
+        file_hit("f-design", Some(&design)),
+        file_hit("f-ops", Some(&ops)),
+        file_hit("f-carol", Some(&elsewhere)),
+        file_hit("bob-own", None),
+        file_hit("alice-own", None),
+    ];
+    let ids = || -> Vec<String> {
+        crate::agent_search::checked_files(db, "bob", &results, &super::reads::file_scope("bob"))
+            .unwrap()
+            .iter()
+            .map(|v| v["asset_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Before the notice: nothing, not even personal files.
+    assert!(ids().is_empty());
+    shown(db, "bob");
+    // Never another person's file or a Space bob isn't in.
+    assert_eq!(ids(), ["f-design", "f-ops", "bob-own"]);
+    let exclude = AccessBody {
+        excluded_space_ids: Some(vec![ops.clone()]),
+        ..Default::default()
+    };
+    prefs::put(&mut db.lock(), "bob", &exclude)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ids(), ["f-design", "bob-own"]);
+    db.remove_member(&design, "bob").unwrap();
+    assert_eq!(ids(), ["bob-own"]);
+    let off = AccessBody {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    prefs::put(&mut db.lock(), "bob", &off).unwrap().unwrap();
+    assert!(ids().is_empty());
+}
+
+#[tokio::test]
+async fn spaces_search_kinds_are_checked_and_missing_models_are_named() {
+    let st = state().await;
+    let db = &st.db;
+    space(db, "Design");
+    shown(db, "bob");
+    let c = ctx(&st, "bob");
+    for bad in [
+        json!({"query": "q", "kinds": []}),
+        json!({"query": "q", "kinds": ["pages"]}),
+    ] {
+        assert!(super::reads::search(&c, bad).await.is_err());
+    }
+    let out = super::reads::search(&c, json!({"query": "invoice", "kinds": ["files"]}))
+        .await
+        .unwrap();
+    assert_eq!(out.value["items"], json!([]));
+    assert!(
+        out.value["files_notice"]
+            .as_str()
+            .unwrap()
+            .contains("the user hasn't chosen a media embedding model"),
+        "{}",
+        out.value
+    );
+    assert!(out.value.get("mode").is_none());
+    // Both kinds: messages fall back to literal text, files say why.
+    let out = super::reads::search(&c, json!({"query": "invoice"}))
+        .await
+        .unwrap();
+    assert_eq!(out.value["mode"], "text");
+    assert!(out.value["files_notice"].is_string());
+}

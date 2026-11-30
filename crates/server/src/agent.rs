@@ -1434,6 +1434,9 @@ async fn execute_room_run(
                 agent,
             );
             let offers_pages = !page_tools.is_empty();
+            // Space search, as the person who started the run.
+            let search_tool =
+                crate::agent_search::tool(state, space_id, room, initiator, turn, agent);
             // Web tools: only when the agent may use them, and only on the
             // computer of the person who started the run, while it is online.
             let (search, fetch) = (
@@ -1480,6 +1483,7 @@ async fn execute_room_run(
                 } else {
                     Vec::new()
                 },
+                search: search_tool.is_some(),
                 reaction: reaction.is_some(),
             });
             let key = TurnKey::new();
@@ -1507,6 +1511,9 @@ async fn execute_room_run(
             let mut builder = model.builder().add_hook(usage).preamble(prompt.text());
             if offers_pages {
                 builder = builder.dynamic_tools(page_tools);
+            }
+            if let Some(tool) = search_tool {
+                builder = builder.dynamic_tools(vec![tool]);
             }
             if paired && !allowed.is_empty() {
                 let bound = RunnerBinding {

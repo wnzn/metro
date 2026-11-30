@@ -52,7 +52,7 @@ export type SpaceAgents = { agents: SpaceAgent[]; tools: string[]; defaultTools:
 // server's catalogue; don't guess defaults for other tools.
 const LEGACY_AGENT_DEFAULTS = new Set([
   "workspace.list", "workspace.read", "workspace.check", "workspace.mcp_list", "workspace.mcp", "threads",
-  "skill.read", "web_search", "web_fetch",
+  "skill.read", "web_search", "web_fetch", "space_search",
 ]);
 
 export type NewAgent = {

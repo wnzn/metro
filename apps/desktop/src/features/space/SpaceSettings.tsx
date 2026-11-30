@@ -680,6 +680,7 @@ function AgentEditor() {
 
 const TOOL_GROUPS = [
   { key: "workspace", title: "Workspace and threads", description: "Workspace tools need a runner that offers them. Threads stay in this Space." },
+  { key: "search", title: "Search", description: "Only this Space. Finds only files the person who started the run indexed, using their own search models." },
   { key: "web", title: "Web", description: "Uses only the computer, internet address and providers of the person who started the run. If that computer is offline, no web data is fetched." },
   { key: "pages", title: "Pages", description: "Works only in this Space and with the starter's access. The room sees the draft card; only the starter can preview and apply it." },
   { key: "other", title: "Other tools", description: "Additional tools reported by this server." },

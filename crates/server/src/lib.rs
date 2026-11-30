@@ -8,6 +8,7 @@ pub mod admin_settings;
 pub mod admin_users;
 pub mod agent;
 pub mod agent_dispatch;
+pub mod agent_search;
 pub mod api;
 pub mod attachments;
 pub mod auth;

@@ -18,7 +18,7 @@ import { apiClient, describe, disconnect, isAborted, onSessionEnd, sessionGuard 
 /** How long a loaded list is trusted before `ensureSpaceAgents` asks again. */
 export const AGENTS_RECHECK_MS = 60_000;
 
-export const TOOL_LABELS: Readonly<Record<string, { label: string; description: string; group: "workspace" | "web" | "pages" }>> = {
+export const TOOL_LABELS: Readonly<Record<string, { label: string; description: string; group: "workspace" | "search" | "web" | "pages" }>> = {
   "workspace.list": { label: "List files", description: "List files in this Space's folder.", group: "workspace" },
   "workspace.read": { label: "Read files", description: "Read files in this Space's folder.", group: "workspace" },
   "workspace.write": { label: "Write files", description: "Create or replace files in this Space's folder.", group: "workspace" },
@@ -28,6 +28,7 @@ export const TOOL_LABELS: Readonly<Record<string, { label: string; description: 
   "workspace.mcp": { label: "Use MCP tools", description: "Call the operator's MCP tools.", group: "workspace" },
   "skill.read": { label: "Read skills", description: "Read enabled skills from the runner's skills folder. On by default.", group: "workspace" },
   threads: { label: "Threads", description: "Start and reply in threads in this Space.", group: "workspace" },
+  space_search: { label: "Search this Space", description: "Find this Space's files and messages by meaning, with the starter's access and search index. On by default.", group: "search" },
   web_search: { label: "Search the web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
   web_fetch: { label: "Read web pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
   pages_list: { label: "List Pages", description: "List Pages the starter can see in this Space. Off by default.", group: "pages" },

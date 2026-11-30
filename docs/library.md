@@ -728,6 +728,32 @@ guessable file links.
 - **Nothing is clawed back.** None of these steps recalls what an endpoint
   already received. See [What leaves the server](#what-leaves-the-server-and-when).
 
+### Agents search as the person who asked
+
+*In the source, not released (0.7.1).*
+
+- **Space agents** have a `space_search` tool. It searches **that Space
+  only**: its files through the index of the person who started the run,
+  and its rooms' and threads' messages through that person's own [message
+  search](system-one.md#semantic-search) index. It's on by default; the
+  Space owner can turn it off per agent in **Space settings → Agents →
+  Tools → Search**.
+- **Metro in Chat**'s `spaces_search` also finds files: your personal
+  library and the Spaces Metro in Chat may use (not excluded ones). Naming
+  Spaces skips personal files.
+- Nobody else's index is used. The tools never index files: a file you
+  haven't indexed isn't found. Message search keeps your own message index
+  up to date, as your own search does. If you haven't chosen a media embedding
+  model (or an embeddings model, for messages), the tool returns no results
+  and a short note saying so.
+- Access is checked before each search and again on every result. Results
+  carry text excerpts and locators (page, text range, time); images, audio
+  and video come back only as references. Each result has a `ref`
+  (`metro:asset/<id>`, `metro:room/<id>`) the agent can link in its reply.
+- Excerpts in results go to the model answering the run, like any tool
+  output, and a Space agent's reply is visible to the room. The room's
+  activity shows the query and how many results came back, not the results.
+
 ### Example queries
 
 These show what cross-modal search is for. They aren't recorded results.

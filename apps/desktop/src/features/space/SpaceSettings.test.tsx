@@ -33,8 +33,8 @@ const calls = (w: W, method: string, path: string) => w.s.log.filter((r) => r.me
 for (const defaults of ["legacy", "empty", "current"] as const) {
   test(`new agents use the server's tool defaults (${defaults})`, async () => {
     const w = spaceWorld();
-    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read"];
-    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "web_search", "web_fetch", "skill.read"];
+    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read", "space_search"];
+    const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "web_search", "web_fetch", "skill.read", "space_search"];
     w.s.defaultTools = defaults === "legacy" ? undefined : defaults === "empty" ? [] : current;
     const app = await signIn(w);
     await openSettingsFor(app);
@@ -46,6 +46,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     expect(app.shows("id:agent-tools:workspace >> text:Write files")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Run shell commands")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Read skills")).toBe(true);
+    expect(app.shows("id:agent-tools:search >> text:Search this Space")).toBe(true);
     if (defaults === "empty") {
       await app.press("id:agent-tool:page_read");
       await app.press("id:agent-tool:web_search");
@@ -55,7 +56,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.press("id:agent-save");
     await app.waitUntil(() => !app.shows("id:agent-editor"));
     expect(calls(w, "POST", "/v1/spaces/acme/agents")[0]!.body.tools).toEqual(
-      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads", "web_search", "web_fetch", "skill.read"] :
+      defaults === "legacy" ? ["workspace.list", "workspace.read", "threads", "web_search", "web_fetch", "skill.read", "space_search"] :
         defaults === "empty" ? ["page_read", "web_search", "workspace.write", "workspace.shell"] : current,
     );
     if (defaults === "current") {
