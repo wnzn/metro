@@ -7,7 +7,7 @@
 //!   [`metro_model_protocol::TRANSCRIBE_MAX_AUDIO_BYTES`]; answers
 //!   `{"text"}`. The text goes back to the person only: it is never posted,
 //!   stored or sent anywhere else by this endpoint.
-//! - `POST /v1/voice/speech` with `{"text", "space_id"?}`: answers MP3
+//! - `POST /v1/voice/speech` with `{"text", "space_id"?, "automatic_revision"?}`: answers MP3
 //!   bytes (`Cache-Control: no-store`).
 //! - `GET|PUT /v1/voice/settings`: the person's choices: which connection
 //!   (null: their own default of that capability), the voice, and whether
@@ -73,12 +73,13 @@ struct Settings {
     speech: Option<String>,
     voice: Option<String>,
     read_replies_aloud: bool,
+    revision: i64,
 }
 
 fn read(conn: &Connection, user: &str) -> rusqlite::Result<Settings> {
     Ok(conn
         .query_row(
-            "SELECT transcription_connection, speech_connection, voice, read_replies_aloud
+            "SELECT transcription_connection, speech_connection, voice, read_replies_aloud, updated_at
              FROM voice_settings WHERE user_id = ?1",
             [user],
             |r| {
@@ -87,6 +88,7 @@ fn read(conn: &Connection, user: &str) -> rusqlite::Result<Settings> {
                     speech: r.get(1)?,
                     voice: r.get(2)?,
                     read_replies_aloud: r.get(3)?,
+                    revision: r.get(4)?,
                 })
             },
         )
@@ -95,6 +97,8 @@ fn read(conn: &Connection, user: &str) -> rusqlite::Result<Settings> {
 }
 
 fn write(conn: &Connection, user: &str, s: &Settings) -> rusqlite::Result<()> {
+    // Also serves as the consent revision: an off/on cycle in the same
+    // millisecond must not make a pending automatic request current again.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -109,7 +113,7 @@ fn write(conn: &Connection, user: &str, s: &Settings) -> rusqlite::Result<()> {
              speech_connection = excluded.speech_connection,
              voice = excluded.voice,
              read_replies_aloud = excluded.read_replies_aloud,
-             updated_at = excluded.updated_at",
+             updated_at = max(voice_settings.updated_at + 1, excluded.updated_at)",
         params![
             user,
             s.transcription,
@@ -184,13 +188,14 @@ fn view(conn: &Connection, caller: &str, s: &Settings) -> rusqlite::Result<Value
         "voice": s.voice,
         "default_voice": DEFAULT_VOICE,
         "read_replies_aloud": s.read_replies_aloud,
+        "automatic_revision": s.revision,
         "max_recording_seconds": MAX_RECORDING_SECONDS,
         "max_audio_bytes": metro_model_protocol::TRANSCRIBE_MAX_AUDIO_BYTES,
         "max_speech_chars": metro_model_protocol::SPEECH_MAX_CHARS,
     }))
 }
 
-async fn get_settings(State(state): State<AppState>, who: Human) -> ApiResult<Json<Value>> {
+async fn get_settings(State(state): State<AppState>, who: Human) -> ApiResult<Response> {
     let user = who.id.clone();
     state
         .db
@@ -200,7 +205,7 @@ async fn get_settings(State(state): State<AppState>, who: Human) -> ApiResult<Js
             Ok(view(&conn, &user, &s)?)
         })
         .await
-        .map(Json)
+        .map(|v| ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response())
         .map_err(ApiError::internal)
 }
 
@@ -289,7 +294,7 @@ async fn put_settings(
                 s.read_replies_aloud = flag;
             }
             write(&conn, &user, &s)?;
-            Ok(Ok(view(&conn, &user, &s)?))
+            Ok(Ok(view(&conn, &user, &read(&conn, &user)?)?))
         })
         .await
         .map_err(ApiError::internal)?;
@@ -357,7 +362,7 @@ async fn connection_for(
     })
 }
 
-fn provider_error(e: ProviderError) -> ApiError {
+pub(crate) fn provider_error(e: ProviderError) -> ApiError {
     // A choice that stopped being usable reads as "not set up", not as a
     // missing resource.
     match &e {
@@ -403,6 +408,37 @@ struct SpeechBody {
     text: String,
     #[serde(default)]
     space_id: Option<String>,
+    #[serde(default, deserialize_with = "automatic_revision")]
+    automatic_revision: Option<i64>,
+}
+
+// An explicit null must not turn automatic speech into manual speech.
+fn automatic_revision<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(d).map(Some)
+}
+
+pub(crate) async fn check_automatic(
+    state: &AppState,
+    caller: &str,
+    revision: i64,
+) -> ApiResult<()> {
+    let user = caller.to_owned();
+    let allowed = state
+        .db
+        .call(move |db| {
+            let s = read(&db.lock(), &user)?;
+            Ok(s.read_replies_aloud && s.revision == revision)
+        })
+        .await
+        .map_err(ApiError::internal)?;
+    if !allowed {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Automatic reading is off or its settings have changed",
+        )
+        .with_code("voice_automatic_stale"));
+    }
+    Ok(())
 }
 
 async fn speech(
@@ -426,9 +462,16 @@ async fn speech(
         .await
         .map_err(ApiError::internal)?
         .unwrap_or_else(|| DEFAULT_VOICE.to_owned());
-    let audio = crate::providers::speak(&state, &who.id, space, &id, &body.text, &voice)
-        .await
-        .map_err(provider_error)?;
+    let audio = crate::providers::speak(
+        &state,
+        &who.id,
+        space,
+        &id,
+        &body.text,
+        &voice,
+        body.automatic_revision,
+    )
+    .await?;
     Ok((
         [
             (header::CONTENT_TYPE, "audio/mpeg"),

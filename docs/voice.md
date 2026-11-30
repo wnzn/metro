@@ -1,7 +1,8 @@
 # Voice: dictation and Read aloud
 
 > In the source, not released. This describes Metro 0.7.1 source; it isn't
-> part of Metro 0.6.5 or any published release.
+> part of Metro 0.7.0 or any earlier release. Voice needs a Metro server
+> that supports it; updating the desktop app alone isn't enough.
 
 Metro can turn what you say into text in a message box (**dictation**) and
 read messages aloud (**Read aloud**). Both use model connections, like
@@ -64,13 +65,17 @@ messages.
 **Cancel** before upload discards the recording. Cancel after upload can
 prevent text from being inserted, but cannot take back audio already sent.
 Switching conversations ends dictation without inserting text. In a Space,
-a connection shared with that Space works for its rooms.
+a connection shared with that Space works for its rooms. Closing the
+Settings test also cancels it, including while permission or a transcript
+is pending.
 
-The [web app](deploy.md) records with your browser. The desktop app records
-with its own helper (the launcher that starts it), on your system's default
-microphone, as 16 kHz mono audio held in memory until upload; it
-writes nothing to disk. If the microphone is refused or missing, the message
-box says so:
+The [web app](deploy.md) needs a browser with microphone recording APIs in
+a secure context (normally HTTPS or localhost). The web app can still run
+over ordinary remote HTTP, but dictation won't be available there. The
+desktop app records with its own helper (the launcher that starts it), on
+your system's default microphone, as 16 kHz mono audio held in memory until
+upload; it writes nothing to disk. If the microphone is refused or missing,
+the message box says so:
 
 - **Windows:** Settings → Privacy & security → Microphone, and allow desktop
   apps to use it.
@@ -91,10 +96,12 @@ code blocks and link addresses are skipped.
 **Read agent replies aloud** (Settings → Voice → Text to speech, off by
 default) reads new agent replies in the conversation you're viewing,
 while Metro is in use. Leaving the conversation, opening Settings, losing
-access, making Metro inactive or turning the option off cancels automatic
-speech, including audio still being fetched. Replies already there when
-you return are history and are not read. Cancelling cannot recall text
-already sent to the speech endpoint.
+access or making Metro inactive cancels automatic speech in that window.
+Turning the option off stops it in that window and prevents new automatic
+provider calls and pending playback on other signed-in clients; it doesn't
+remotely stop audio that already started playing. Manual **Read aloud**
+still works. Replies already there when you return are history and are not
+read. Cancelling cannot recall text already sent to the speech endpoint.
 
 If the desktop player in the primary Metro window needs a local file,
 Metro writes the generated MP3 to a private folder and removes it when
@@ -105,10 +112,10 @@ again and can safely clean the folder.
 
 | Request | What it does |
 | --- | --- |
-| `GET /v1/voice/settings` | Your choices: `transcription` and `speech` (`connection_id`, null for your default, and the `effective` connection), `voice`, `read_replies_aloud` and the limits |
+| `GET /v1/voice/settings` | Your choices: `transcription` and `speech` (`connection_id`, null for your default, and the `effective` connection), `voice`, `read_replies_aloud`, `automatic_revision` and the limits |
 | `PUT /v1/voice/settings` | Change `transcription_connection_id`, `speech_connection_id` (null: your default), `voice` (null: the default) or `read_replies_aloud`. A connection must be one you can use, of that capability |
 | `POST /v1/voice/transcribe[?space_id=SID]` | The body is one recording (`Content-Type` WebM, Ogg, WAV, MP3, M4A or FLAC; at most 20 MiB; a WAV at most 10 minutes). Answers `{"text"}` |
-| `POST /v1/voice/speech` | `{"text", "space_id"?}`, at most 4,096 characters. Answers MP3 (`audio/mpeg`, `Cache-Control: no-store`) |
+| `POST /v1/voice/speech` | `{"text", "space_id"?, "automatic_revision"?}`, at most 4,096 characters. Answers MP3 (`audio/mpeg`, `Cache-Control: no-store`). Only automatic requests include the current `automatic_revision`; if the opt-in is off or the revision is stale, the server refuses with `403` (`voice_automatic_stale`) |
 
 Without a usable connection both answer `409` with code `voice_not_set_up`.
 `space_id` must name a Space you're a member of (else `404`).

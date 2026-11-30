@@ -16,17 +16,21 @@ import { cleanVoiceFiles, voiceScratchDir } from "./voiceFiles";
 type F = ReturnType<typeof world>;
 type Req = { method: string; url: string; headers: unknown; body?: string | null };
 
-function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean } = {}) {
+function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean; unsupported?: boolean } = {}) {
   const f = world();
   const calls: { path: string; query: string; body: string | null; type: string | undefined }[] = [];
   const settings = {
     transcription: { connection_id: null, effective: opts.stt === false ? null : { connection_id: "pc-stt", name: "Whisper", model: "whisper-1", owned: true } },
     speech: { connection_id: null, effective: opts.tts === false ? null : { connection_id: "pc-tts", name: "Voice", model: "tts-1", owned: true } },
     voice: null, default_voice: "alloy", read_replies_aloud: opts.auto === true,
+    automatic_revision: 1,
     max_recording_seconds: 300, max_audio_bytes: 20971520, max_speech_chars: 4096,
   };
   const heldSpeech: (() => void)[] = [];
   let holdSpeech = false;
+  const heldTranscription: (() => void)[] = [];
+  let holdTranscription = false;
+  const providerSpeech: string[] = [];
   const network = { ...f.network } as Record<string, (req: Req) => unknown>;
   for (const method of ["GET", "POST", "PUT"]) {
     const next = network[`${method} ${BASE}/v1/*`]!;
@@ -35,11 +39,24 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean } = {})
       if (!u.pathname.startsWith("/v1/voice/")) return next(req);
       calls.push({ path: u.pathname, query: u.search, body: req.body ?? null, type: header(req as never, "content-type") });
       if (u.pathname === "/v1/voice/settings") {
-        if (method === "PUT") Object.assign(settings, { read_replies_aloud: JSON.parse(req.body!).read_replies_aloud ?? settings.read_replies_aloud });
-        return { status: 200, body: settings };
+        if (opts.unsupported) return { status: 404, body: { error: "not found" } };
+        if (method === "PUT") Object.assign(settings, {
+          read_replies_aloud: JSON.parse(req.body!).read_replies_aloud ?? settings.read_replies_aloud,
+          automatic_revision: settings.automatic_revision + 1,
+        });
+        return { status: 200, body: { ...settings } };
       }
-      if (u.pathname === "/v1/voice/transcribe") return { status: 200, body: { text: "dictated words" } };
+      if (u.pathname === "/v1/voice/transcribe") {
+        const answer = { status: 200, body: { text: "dictated words" } };
+        if (holdTranscription) return new Promise((resolve) => heldTranscription.push(() => resolve(answer)));
+        return answer;
+      }
       if (u.pathname === "/v1/voice/speech") {
+        const r = JSON.parse(req.body!);
+        if (r.automatic_revision !== undefined && (!settings.read_replies_aloud || r.automatic_revision !== settings.automatic_revision)) {
+          return { status: 403, body: { error: "Automatic reading is off or its settings have changed", code: "voice_automatic_stale" } };
+        }
+        providerSpeech.push(r.text);
         const answer = { status: 200, headers: { "content-type": "audio/mpeg" }, body: "ID3fake" };
         if (holdSpeech) return new Promise((resolve) => heldSpeech.push(() => resolve(answer)));
         return answer;
@@ -47,7 +64,8 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean } = {})
       return { status: 404, body: { error: "no" } };
     };
   }
-  return { f, network, calls, settings, heldSpeech, hold: () => { holdSpeech = true; } };
+  return { f, network, calls, settings, heldSpeech, providerSpeech, heldTranscription,
+    hold: (on = true) => { holdSpeech = on; }, holdTranscription: () => { holdTranscription = true; } };
 }
 
 async function inChat(w: ReturnType<typeof voiceWorld>) {
@@ -110,6 +128,22 @@ test("without a speech to text connection the mic says so and records nothing", 
   expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);
   await app.press("id:dictation-setup");
   await app.waitFor("id:speech-to-text-settings");
+});
+
+test("an older server does not offer capture in the composer or Settings", async () => {
+  const w = voiceWorld({ unsupported: true });
+  const l = withLauncher(w);
+  const app = await signedIn(l.network);
+  await app.press("id:dictate");
+  await app.waitFor("id:dictation-error");
+  await app.waitUntil(() => voiceCalls(w, "/v1/voice/settings").length > 0);
+  await app.press("id:dictate");
+  expect(app.texts().join(" ")).toContain("A server with voice support is required.");
+  expect(app.shows("id:dictation-record")).toBe(false);
+  await voiceSettingsPage(app, "speech-to-text");
+  await expect(app.press("id:stt-test")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  expect(l.mic).toHaveLength(0);
+  expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);
 });
 
 test("dictation discloses and uses automatic upload at the recording limit", async () => {
@@ -205,6 +239,43 @@ test("opening Settings cancels delayed automatic speech and hidden replies stay 
   expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(2);
 });
 
+async function voiceSettingsPage(app: Awaited<ReturnType<typeof inChat>>, page: "speech-to-text" | "text-to-speech") {
+  if (!app.shows(`id:nav-settings:${page}`)) await app.press("id:nav-settings");
+  await app.press(`id:nav-settings:${page}`);
+  await app.waitFor(`id:${page}-settings`);
+}
+
+test("another client can turn off automatic speech without disabling manual Read aloud", async () => {
+  const w = voiceWorld({ auto: true });
+  const reader = await inChat(w);
+  const settings = await inChat(w);
+  await voiceSettingsPage(settings, "text-to-speech");
+  await reader.wait(1800);
+  w.hold();
+  seedChat(w, "Pending reply");
+  const waiting = reader.wait(3000);
+  await pollDriver(() => w.heldSpeech.length === 1);
+  const optOut = settings.press("id:tts-auto");
+  await pollDriver(() => !w.settings.read_replies_aloud);
+  // A successful response already on its way to the reader must be checked again.
+  w.hold(false);
+  w.heldSpeech[0]!();
+  await Promise.all([waiting, optOut]);
+  expect(reader.shows("label:Stop reading aloud")).toBe(false);
+  expect(reader.shows("label:Preparing audio. Stop")).toBe(false);
+  expect(w.providerSpeech).toEqual(["Pending reply"]);
+
+  seedChat(w, "After opt-out");
+  await reader.waitFor("text:After opt-out");
+  await reader.wait(1600);
+  expect(w.providerSpeech).toEqual(["Pending reply"]);
+  const id = w.f.state.events.get("chat:alice")!.at(-1)!.id;
+  await reader.press(`id:read-aloud:${id}`);
+  await reader.waitFor("label:Stop reading aloud");
+  expect(w.providerSpeech).toEqual(["Pending reply", "After opt-out"]);
+  expect(JSON.parse(voiceCalls(w, "/v1/voice/speech").at(-1)!.body!)).toEqual({ text: "After opt-out" });
+});
+
 // A pending fake response can hold up a driver step; poll its mirrored state
 // while the wait and the action that invalidates the request are both running.
 async function pollDriver(predicate: () => boolean) {
@@ -239,7 +310,7 @@ test("Space speech has the exact room's scope and stops on access loss", async (
   await app.waitFor("label:Stop reading aloud");
   const calls = voiceCalls(w, "/v1/voice/speech");
   expect(calls).toHaveLength(1);
-  expect(JSON.parse(calls[0]!.body!)).toEqual({ text: "Room reply", space_id: "acme" });
+  expect(JSON.parse(calls[0]!.body!)).toEqual({ text: "Room reply", space_id: "acme", automatic_revision: 1 });
   w.f.state.spaces.get("acme")!.members.delete("alice");
   await app.waitFor("id:chat-view");
   expect(app.shows("label:Stop reading aloud")).toBe(false);
@@ -287,6 +358,34 @@ test("MediaRecorder releases every track once on start, runtime and stop failure
     }
     expect(stopped).toEqual([1, 1]);
   }
+});
+
+test("cancelled browser microphone permission releases tracks without starting capture", async () => {
+  const controller = new AbortController();
+  let releasePermission!: () => void;
+  let released = 0;
+  let constructed = false;
+  class FakeRecorder {
+    state = "inactive";
+    mimeType = "audio/webm";
+    ondataavailable = null;
+    onstop = null;
+    onerror = null;
+    constructor() { constructed = true; }
+    start() {}
+    stop() {}
+  }
+  const recording = browserRecorder({
+    MediaRecorder: FakeRecorder,
+    navigator: { mediaDevices: { getUserMedia: () => new Promise((resolve) => {
+      releasePermission = () => resolve({ getTracks: () => [{ stop: () => { released++; } }] });
+    }) } },
+  }, controller.signal);
+  controller.abort();
+  releasePermission();
+  await expect(recording).rejects.toMatchObject({ message: "Recording cancelled." });
+  expect(released).toBe(1);
+  expect(constructed).toBe(false);
 });
 
 test("voice cleanup checks its directory and removes only old generated regular MP3 files", async () => {
@@ -344,21 +443,65 @@ test("Settings › Voice: the desktop app says where recording works, and the re
   expect(JSON.parse(put.body!)).toEqual({ read_replies_aloud: true });
 });
 
+test("Voice Settings does not show another account's picker names or errors after sign-out", async () => {
+  const w = voiceWorld();
+  const lookup = w.network[`GET ${BASE}/v1/*`]!;
+  let failAlice = false;
+  w.network[`GET ${BASE}/v1/*`] = (req) => {
+    const url = new URL(req.url);
+    if (url.pathname !== "/v1/models/available" || url.search !== "?scope=any") return lookup(req);
+    if (header(req as never, "authorization") !== `Bearer ${TOKENS.alice}`) {
+      return { status: 503, body: { error: "New account list unavailable" } };
+    }
+    if (failAlice) return { status: 503, body: { error: "Previous account list error" } };
+    return { status: 200, body: { models: [{
+      connection_id: "alice-voice", name: "Previous account voice",
+      model: "previous-account-model", capability: "transcription", owned: false,
+    }] } };
+  };
+  const app = await inChat(w);
+  await voiceSettingsPage(app, "speech-to-text");
+  await app.press("id:stt-connection");
+  await app.waitFor("id:stt-connection:alice-voice");
+  await app.keyboard.press("escape");
+  failAlice = true;
+  await voiceSettingsPage(app, "text-to-speech");
+  await app.waitUntil(() => app.texts().join(" ").includes("Previous account list error"));
+  await app.press("id:settings-close");
+  await app.press("id:account-menu");
+  await app.press("id:disconnect");
+  await app.waitFor("id:connect-screen");
+  await app.type("id:access-token", TOKENS.bob!);
+  await app.press("id:connect");
+  await app.waitFor("id:chat-view");
+  await voiceSettingsPage(app, "speech-to-text");
+  await app.waitUntil(() => app.texts().join(" ").includes("New account list unavailable"));
+  expect(app.texts().join(" ")).not.toContain("Previous account list error");
+  await app.press("id:stt-connection");
+  await app.waitFor("text:Your default");
+  expect(app.shows("id:stt-connection:alice-voice")).toBe(false);
+});
+
 /** The app as installed: the launcher's bridge records; `refuse` makes it say why it can't. */
-function withLauncher(w: ReturnType<typeof voiceWorld>, refuse?: { status: number; code: string; message: string }) {
+function withLauncher(w: ReturnType<typeof voiceWorld>, refuse?: { status: number; code: string; message: string }, holdStart = false) {
   const b = fakeBridge(w.f);
   const mic: { path: string; body: unknown; auth: string | undefined }[] = [];
+  const permission: (() => void)[] = [];
   const base = b.network[`POST ${BRIDGE}/v1/*`]!;
   b.network[`POST ${BRIDGE}/v1/*`] = (req: Req) => {
     const path = new URL(req.url).pathname;
     if (!path.startsWith("/v1/mic/")) return base(req as never);
     mic.push({ path, body: req.body ? JSON.parse(req.body) : null, auth: header(req as never, "authorization") });
     if (refuse) return { status: refuse.status, body: { error: { code: refuse.code, message: refuse.message } } };
-    if (path === "/v1/mic/start") return { status: 200, body: { recording: "rec-1", max_seconds: 600, rate: 16000 } };
+    if (path === "/v1/mic/start") {
+      const answer = { status: 200, body: { recording: "rec-1", max_seconds: 600, rate: 16000 } };
+      if (holdStart) return new Promise((resolve) => permission.push(() => resolve(answer)));
+      return answer;
+    }
     if (path === "/v1/mic/stop") return { status: 200, headers: { "content-type": "audio/wav" }, body: "RIFF$fakeWAVEfmt " };
     return { status: 204, body: "" };
   };
-  return { network: { ...w.network, ...b.network } as any, mic };
+  return { network: { ...w.network, ...b.network } as any, mic, permission };
 }
 
 async function signedIn(network: unknown) {
@@ -394,6 +537,53 @@ test("the installed desktop app records through its launcher and uploads a WAV",
   const sent = voiceCalls(w, "/v1/voice/transcribe");
   expect(sent).toHaveLength(1);
   expect(sent[0]!.type).toBe("audio/wav");
+});
+
+test("leaving the Settings test releases a pending or recording mic without uploading", async () => {
+  for (const pending of [true, false]) {
+    const w = voiceWorld();
+    w.settings.max_recording_seconds = 1;
+    const l = withLauncher(w, undefined, pending);
+    const app = await signedIn(l.network);
+    await voiceSettingsPage(app, "speech-to-text");
+    const starting = app.press("id:stt-test");
+    if (pending) {
+      await pollDriver(() => l.permission.length === 1);
+      const leaving = app.press("id:nav-settings:text-to-speech");
+      await pollDriver(() => app.shows("id:text-to-speech-settings"));
+      l.permission[0]!();
+      await Promise.all([starting, leaving]);
+    } else {
+      await starting;
+      await app.waitFor("id:stt-test-stop");
+      await app.press("id:settings-close");
+    }
+    await app.waitUntil(() => l.mic.some((m) => m.path === "/v1/mic/cancel"));
+    await app.wait(1250);
+    expect(l.mic.some((m) => m.path === "/v1/mic/stop")).toBe(false);
+    expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);
+  }
+});
+
+test("leaving the Settings test during transcription drops the result", async () => {
+  const w = voiceWorld();
+  w.holdTranscription();
+  const l = withLauncher(w);
+  const app = await signedIn(l.network);
+  await voiceSettingsPage(app, "speech-to-text");
+  await app.press("id:stt-test");
+  await app.waitFor("id:stt-test-stop");
+  const transcribing = app.press("id:stt-test-stop");
+  await pollDriver(() => w.heldTranscription.length === 1);
+  const leaving = app.press("id:settings-close");
+  await pollDriver(() => !app.shows("id:speech-to-text-settings"));
+  await pollDriver(() => l.mic.some((m) => m.path === "/v1/mic/cancel"));
+  w.heldTranscription[0]!();
+  await Promise.all([transcribing, leaving]);
+  await voiceSettingsPage(app, "speech-to-text");
+  expect(app.shows("id:stt-test-result")).toBe(false);
+  expect(app.shows("id:stt-test-cancel")).toBe(false);
+  expect(app.value("id:composer")).toBe("");
 });
 
 test("a refused or missing microphone says so in the composer, and nothing is uploaded", async () => {
