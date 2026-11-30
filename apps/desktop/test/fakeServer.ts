@@ -15,7 +15,7 @@ type Activity = { id: string; name: string; source: "agent" | "demo"; phase?: st
 type Ev = { id: number; kind: string; actor: string; actor_id?: string; text: string; mentions?: unknown[]; spans?: unknown; audience?: string; activity?: Activity; refs?: unknown };
 type Req = { method: string; url: string; headers: unknown; body?: string | null };
 type Space = { id: string; name: string; owner: string; members: Set<string>; runnerToken: string | null };
-type Room = { id: string; name: string; parent_room_id?: string };
+type Room = { id: string; name: string; parent_room_id?: string; icon?: string | null };
 type Run = { id: string; space_id: string; room_id: string; status: string; actor: string; task: string };
 type Runner = { id: string; name: string; visibility: "personal" | "organization"; owner: string; token: string };
 type Capability = "chat" | "system_one" | "embeddings";
@@ -729,19 +729,26 @@ export function fakeServer() {
         addRoom(space.id, room);
         return ok(room, 201);
       }
-      // Deleting a thread: owner only, never a top-level room; a durable
-      // `room_deleted` event in the parent room names it.
-      const del = /^\/rooms\/([^/]+)$/.exec(rest);
-      if (del && req.method === "DELETE") {
-        const rid = decodeURIComponent(del[1]);
+      const item = /^\/rooms\/([^/]+)$/.exec(rest);
+      if (item && (req.method === "DELETE" || req.method === "PATCH")) {
+        const rid = decodeURIComponent(item[1]);
         const list = state.rooms.get(space.id)!;
         const room = list.find((x) => x.id === rid);
         if (!room) return err(404, "no such room");
-        if (!owner) return err(403, "only the Space owner deletes threads");
-        if (!room.parent_room_id) return err(409, "only threads can be deleted");
-        state.rooms.set(space.id, list.filter((x) => x.id !== rid));
-        state.events.delete(`${space.id}/${rid}`);
-        post(`${space.id}/${room.parent_room_id}`, { kind: "room_deleted", actor: user, actor_id: user, text: JSON.stringify({ room_id: rid }) });
+        if (!owner) return err(403, "only the Space owner manages rooms");
+        if (req.method === "PATCH") {
+          if (typeof body.name === "string") room.name = body.name;
+          if ("icon" in body) room.icon = body.icon;
+          return ok(room);
+        }
+        const remainingRooms = list.filter(x => !x.parent_room_id && x.id !== rid);
+        if (!room.parent_room_id && !remainingRooms.length) return err(409, "the Space must keep at least one room");
+        const removed = list.filter(x => x.id === rid || x.parent_room_id === rid);
+        state.rooms.set(space.id, list.filter(x => !removed.includes(x)));
+        for (const x of removed) state.events.delete(`${space.id}/${x.id}`);
+        for (const recipient of room.parent_room_id ? [room.parent_room_id] : remainingRooms.map(x => x.id)) {
+          post(`${space.id}/${recipient}`, { kind: "room_deleted", actor: user, actor_id: user, text: JSON.stringify({ room_id: rid }) });
+        }
         return ok({ deleted: true });
       }
       const one = /^\/rooms\/([^/]+)\/(events|messages)\/(\d+)(\/decisions)?$/.exec(rest);

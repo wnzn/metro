@@ -110,7 +110,7 @@ test("Spaces and rooms show unread counts; what's on screen is marked read; muti
   expect(app.shows("id:space:side:unread")).toBe(false);
   expect(app.shows("label:Side project, muted")).toBe(true);
   await app.press("id:space-menu:side");
-  await app.waitFor("text:Unmute Space");
+  await app.waitFor("text:Unmute");
 });
 
 test("reading the visible watermark leaves unread events beyond it and preserves sibling counts", async () => {

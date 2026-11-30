@@ -19,6 +19,7 @@ import { capabilityOf, cell, MAX_DEPTH, otherApprovalButtons, own, str } from ".
 import { intervalFor, pageReadLane, visiblePolling } from "./refresh";
 import { answerScheduling } from "./scheduleAnswer";
 import { archiveProblem, changeArchive } from "../archiveState";
+import { pageMenu } from "./pageMenu";
 
 type ViewRoute = Extract<PagesRoute, { kind: "page" }>;
 type Sheet = "source" | "history" | "settings" | "delete" | null;
@@ -382,17 +383,9 @@ export function PageView(props: { route: ViewRoute }) {
             }} />
           </If>
           <Action compact label="Refresh data" testID="page-refresh" variant="ghost" disabled={refreshing() || busy()} onPress={() => void refresh(true)} />
-          <ActionsMenu testID="page-menu" label="Page options" disabled={busy()} items={[
-            { id: "page-pin", label: head().pinned ? "Unpin" : "Pin", onPress: () => {
-              const current = head();
-              if (!client || !live() || busy()) return;
-              busy.set(true);
-              void client.pinPage(current.id, !current.pinned).then(prefs => {
-                if (valid() && page() === current) page.set({ ...current, ...prefs });
-                if (valid()) void refreshPages();
-              }, e => { if (valid()) error.set(pagesProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
-            } },
-            { id: "page-archive", label: (pageIsArchived(head().id) ?? head().archived) ? "Unarchive" : "Archive", onPress: () => {
+          <ActionsMenu testID="page-menu" label="Page options" disabled={busy()} items={pageMenu(head(), "", {
+            remove: () => sheet.set("delete"),
+            archive: () => {
               const current = head();
               if (!live() || busy()) return;
               const archived = !(pageIsArchived(current.id) ?? current.archived);
@@ -401,12 +394,21 @@ export function PageView(props: { route: ViewRoute }) {
               void changeArchive({ kind: "page", id: current.id, spaceId: current.space_id ?? undefined }, archived).then(done => {
                 if (done && valid() && page()?.id === current.id) page.set({ ...page()!, archived });
               }, e => { if (valid()) actionError.set(archiveProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
+            },
+            extra: [{ id: "page-pin", label: head().pinned ? "Unpin" : "Pin", onPress: () => {
+              const current = head();
+              if (!client || !live() || busy()) return;
+              busy.set(true);
+              void client.pinPage(current.id, !current.pinned).then(prefs => {
+                if (valid() && page() === current) page.set({ ...current, ...prefs });
+                if (valid()) void refreshPages();
+              }, e => { if (valid()) error.set(pagesProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
             } },
             ...(head().can_edit ? [{ id: "page-source", label: "Edit source", onPress: () => sheet.set("source") }] : []),
             { id: "page-history", label: "History", onPress: () => sheet.set("history") },
             ...(head().can_edit || head().can_manage ? [{ id: "page-settings", label: "Page settings", onPress: () => sheet.set("settings") }] : []),
-            ...(head().can_delete ? [{ id: "page-delete", label: "Delete…", destructive: true, onPress: () => sheet.set("delete") }] : []),
-          ]} />
+            ],
+          })} />
         </Row>
       </Column>
       <If when={editing()}>

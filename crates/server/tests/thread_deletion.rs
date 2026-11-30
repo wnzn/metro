@@ -244,7 +244,7 @@ fn id(v: &Value) -> i64 {
 }
 
 #[tokio::test]
-async fn only_the_owner_deletes_a_thread_and_never_a_room() {
+async fn only_the_owner_deletes_a_thread_and_must_keep_the_last_room() {
     let h = H::start().await;
     let sid = h.space().await;
     let anchor = h.say("bob", &sid, "lobby", json!({"text": "anchor"})).await;
@@ -267,9 +267,10 @@ async fn only_the_owner_deletes_a_thread_and_never_a_room() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(h.delete("bob", &sid, &tid).await.0, StatusCode::FORBIDDEN);
-    // A top-level room is never deleted this way.
+    // A Space must keep one top-level room, even if it has threads.
     let (s, v) = h.delete("alice", &sid, "lobby").await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("at least one room"));
     assert_eq!(h.events("alice", &sid, &tid).await.len(), 1);
 
     let (s, v) = h.delete("alice", &sid, &tid).await;
@@ -327,6 +328,156 @@ async fn only_the_owner_deletes_a_thread_and_never_a_room() {
     // The anchor may get a new thread.
     let (again, _) = h.reply_thread("bob", &sid, id(&anchor)).await;
     assert_ne!(again, tid);
+}
+
+#[tokio::test]
+async fn archived_rooms_are_marked_for_the_caller_only_and_a_message_brings_them_back() {
+    let h = H::start().await;
+    let sid = h.space().await;
+    let archive = format!("/v1/archive/room/lobby?space_id={sid}");
+    let rooms = format!("/v1/spaces/{sid}/rooms?top_level_only=true");
+    assert_eq!(
+        h.req(Method::PUT, "carol", &archive, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.req(Method::PUT, "bob", &archive, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.req(Method::GET, "alice", &rooms, None).await.1["rooms"][0]["archived"],
+        false
+    );
+    assert_eq!(
+        h.req(Method::GET, "bob", &rooms, None).await.1["rooms"][0]["archived"],
+        true
+    );
+    let listed = h.req(Method::GET, "bob", "/v1/archive", None).await.1;
+    assert_eq!(listed["items"][0]["kind"], "room");
+    assert_eq!(listed["items"][0]["space_id"], sid);
+    h.say("alice", &sid, "lobby", json!({"text": "New room message"}))
+        .await;
+    assert_eq!(
+        h.req(Method::GET, "bob", &rooms, None).await.1["rooms"][0]["archived"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_room_also_removes_both_kinds_of_threads_and_stops_their_runs() {
+    let h = H::start().await;
+    let sid = h.space().await;
+    // Delete the original lobby, not just a newly made room.
+    let other = h
+        .state
+        .db
+        .create_room(&sid, "Keep", None, 100, 100)
+        .unwrap()
+        .id;
+    let delegated = h
+        .state
+        .db
+        .create_room(&sid, "Delegate", Some("lobby"), 100, 100)
+        .unwrap()
+        .id;
+    let anchor = h.say("bob", &sid, "lobby", json!({"text": "anchor"})).await;
+    let (reply, _) = h.reply_thread("bob", &sid, id(&anchor)).await;
+    assert_eq!(
+        h.delete("carol", &sid, "lobby").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        h.delete("bob", &sid, "lobby").await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    h.say(
+        "alice",
+        &sid,
+        "lobby",
+        json!({"text": "@agent [hang] room"}),
+    )
+    .await;
+    h.say(
+        "alice",
+        &sid,
+        &delegated,
+        json!({"text": "@agent [hang] thread"}),
+    )
+    .await;
+    h.say("bob", &sid, &reply, json!({"text": "reply"})).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while h.calls.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    for (kind, room) in [
+        ("room", "lobby"),
+        ("thread", delegated.as_str()),
+        ("thread", reply.as_str()),
+    ] {
+        assert_eq!(
+            h.req(
+                Method::PUT,
+                "bob",
+                &format!("/v1/archive/{kind}/{room}?space_id={sid}"),
+                None
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let reference = format!("{sid}/lobby");
+    let tagged = h
+        .say(
+            "bob",
+            &sid,
+            &other,
+            json!({"text": "see #lobby", "refs": [
+                {"kind": "room", "id": reference, "start": 4, "end": 10}
+            ]}),
+        )
+        .await;
+    assert_eq!(tagged["refs"][0]["id"], reference);
+    let (status, result) = h.delete("alice", &sid, "lobby").await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert!(result["parent_room_id"].is_null());
+    assert_eq!(result["stopped_runs"], 2);
+    assert!(
+        h.state
+            .runs
+            .list()
+            .iter()
+            .all(|run| run.status == RunStatus::Cancelled)
+    );
+    h.release.send_replace(true);
+    for gone in ["lobby", &delegated, &reply] {
+        assert!(h.state.db.get_room(&sid, gone).unwrap().is_none());
+        for sql in [
+            "SELECT COUNT(*) FROM space_events WHERE space_id=?1 AND room_id=?2",
+            "SELECT COUNT(*) FROM run_usage WHERE space_id=?1 AND scope_id=?2",
+            "SELECT COUNT(*) FROM archived_items WHERE space_id=?1 AND item_id=?2",
+        ] {
+            assert_eq!(h.count(sql, [&sid, gone]), 0, "{sql}");
+        }
+    }
+    let events = h.events("bob", &sid, &other).await;
+    assert!(
+        events
+            .iter()
+            .any(|e| e["kind"] == "room_deleted" && e["text"] == r#"{"room_id":"lobby"}"#)
+    );
+    let former_tag = events.iter().find(|e| id(e) == id(&tagged)).unwrap();
+    assert_eq!(former_tag["text"], "see #lobby");
+    assert!(former_tag["refs"].is_null());
+    assert_eq!(
+        h.delete("alice", &sid, &other).await.0,
+        StatusCode::CONFLICT
+    );
 }
 
 #[tokio::test]

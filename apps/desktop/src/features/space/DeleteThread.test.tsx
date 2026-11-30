@@ -30,6 +30,30 @@ async function inAcme(f: F, user: "alice" | "bob", platform: "linux" | "ios" = "
 
 const deletes = (f: F) => f.state.log.filter(r => r.method === "DELETE" && r.path.startsWith("/v1/spaces/"));
 
+test("owner can rename production and delete its room and threads from the same menu", async () => {
+  const f = withThread();
+  f.addRoom("acme", { id: "production", name: "Production" });
+  f.addRoom("acme", { id: "release", name: "Release", parent_room_id: "production" });
+  const app = await inAcme(f, "alice");
+  await app.press("id:room-menu:production");
+  await app.press("id:room-rename:production");
+  await app.clear("id:sidebar-rename-name");
+  await app.type("id:sidebar-rename-name", "Production notes");
+  await app.press("id:sidebar-rename-confirm");
+  await app.waitFor("id:room:production >> text:Production notes");
+  await app.press("id:room-menu:production");
+  await app.press("id:room-delete:production");
+  await app.waitFor("id:delete-space-room-confirm");
+  expect(app.shows('id:delete-space-room >> text:Delete "Production notes"?')).toBe(true);
+  expect(app.texts().some(text => text.includes("This room and all its threads"))).toBe(true);
+  expect(deletes(f)).toEqual([]);
+  await app.press("id:delete-space-room-confirm");
+  await app.waitFor("id:room:production", { state: "gone" });
+  await app.waitFor("id:room:release", { state: "gone" });
+  expect(app.shows("id:room:lobby")).toBe(true);
+  expect(deletes(f).map(r => r.path)).toEqual(["/v1/spaces/acme/rooms/production"]);
+});
+
 test("the owner deletes a thread from its row after confirming, and leaves it for its parent room", async () => {
   const f = withThread();
   const app = await inAcme(f, "alice");

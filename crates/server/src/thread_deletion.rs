@@ -1,11 +1,12 @@
-//! Deleting a Space thread.
+//! Deleting a Space room or thread.
 //!
 //! `DELETE /v1/spaces/{sid}/rooms/{rid}`: the Space owner permanently
-//! deletes a thread, agent-made or a reply thread; never a top-level room
-//! (409). No admin bypass: outsiders and unknown ids get 404, members who
+//! deletes a room and its threads, or just one thread. The last top-level
+//! room cannot be deleted (409). No admin bypass: outsiders and unknown ids get 404, members who
 //! don't own the Space 403.
 //!
-//! One transaction removes only the thread's own data: its events,
+//! One transaction removes the room or thread's own data (and the same
+//! data for each child of a top-level room): events,
 //! reactions, attachment links (the library files stay), everyone's search
 //! vectors, its summaries, usage, pending decisions and planned runs,
 //! everyone's read positions and mutes, archive rows (by trigger) and the
@@ -19,8 +20,8 @@
 //! only as this thread's tombstone goes with it, and a `message_deleted`
 //! event says so) and `thread` results an agent-made thread already
 //! mirrored there, which stay parent history (minus links to the thread).
-//! A [`kind::ROOM_DELETED`] event in the parent room, `{"room_id": "<thread
-//! id>"}`, tells every reader.
+//! A [`kind::ROOM_DELETED`] event in the parent room (when deleting a
+//! thread) or the surviving top-level rooms tells readers.
 //!
 //! Right after the commit, under the same database lock, its runs are
 //! stopped and its waiting shell approvals cancelled. What the runs write
@@ -47,7 +48,7 @@ use crate::orchestration::{RunRegistry, RunStatus};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoomDeletedPayload {
-    /// The deleted thread.
+    /// The deleted room or thread.
     pub room_id: String,
 }
 
@@ -58,27 +59,29 @@ pub enum Refused {
     NotFound,
     /// A member, but not the Space's owner.
     Forbidden,
-    /// A top-level room, not a thread.
-    TopLevel,
+    /// The last top-level room in this Space.
+    LastRoom,
 }
 
 impl From<Refused> for ApiError {
     fn from(r: Refused) -> Self {
         match r {
             Refused::NotFound => ApiError::not_found("no such room"),
-            Refused::Forbidden => ApiError::forbidden("only the Space owner can delete a thread"),
-            Refused::TopLevel => ApiError::new(
+            Refused::Forbidden => {
+                ApiError::forbidden("only the Space owner can delete rooms and threads")
+            }
+            Refused::LastRoom => ApiError::new(
                 StatusCode::CONFLICT,
-                "only threads can be deleted; a room goes only with its Space",
+                "the Space must keep at least one room",
             ),
         }
     }
 }
 
-/// What deleting a thread wrote and left.
+/// What deleting a room or thread wrote and left.
 #[derive(Debug)]
 pub struct Deleted {
-    pub parent_room_id: String,
+    pub parent_room_id: Option<String>,
     /// In the parent room, in order: the `message_deleted` event of a
     /// tombstoned anchor (if any), then the `room_deleted` event.
     pub events: Vec<Event>,
@@ -94,7 +97,7 @@ pub struct Live<'a> {
     pub approvals: &'a crate::shell::Approvals,
 }
 
-/// Delete thread `rid` of Space `sid` as `who`, in one transaction. Once it
+/// Delete room or thread `rid` of Space `sid` as `who`, in one transaction. Once it
 /// is committed, still under the database lock (and in the same blocking
 /// call, so a dropped request can't skip it), `live` runs are stopped and
 /// approvals cancelled: a run registers and an approval is decided under
@@ -124,9 +127,99 @@ pub fn delete_in(
     if role != "owner" {
         return Ok(Err(Refused::Forbidden));
     }
-    let Some(parent) = room.parent_room_id.clone() else {
-        return Ok(Err(Refused::TopLevel));
+    let parent = room.parent_room_id;
+    let mut targets = Vec::new();
+    let mut recipients = Vec::new();
+    if parent.is_none() {
+        let mut query = tx.prepare(
+            "SELECT id FROM space_rooms WHERE space_id = ?1 AND parent_room_id IS NULL AND id != ?2",
+        )?;
+        recipients = query
+            .query_map(params![sid, rid], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        if recipients.is_empty() {
+            return Ok(Err(Refused::LastRoom));
+        }
+        let mut query =
+            tx.prepare("SELECT id FROM space_rooms WHERE space_id = ?1 AND parent_room_id = ?2")?;
+        targets = query
+            .query_map(params![sid, rid], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+    }
+    targets.push(rid.to_owned());
+    for id in &targets {
+        purge_in(&tx, sid, id)?;
+    }
+    let at = now_ms();
+    let mut events = Vec::new();
+    if let Some(ref parent) = parent {
+        // A deleted anchor stayed only for its thread: it goes with it.
+        if let Some(anchor) = room.anchor_event_id {
+            let gone = tx.execute(
+                "DELETE FROM space_events
+                 WHERE id = ?1 AND space_id = ?2 AND room_id = ?3 AND kind = ?4",
+                params![anchor, sid, parent, kind::DELETED],
+            )?;
+            if gone == 1 {
+                let payload = DeletionPayload {
+                    target_event_id: anchor,
+                    tombstone: false,
+                };
+                events.push(note_in(
+                    &tx,
+                    sid,
+                    parent,
+                    who,
+                    kind::MESSAGE_DELETED,
+                    &serde_json::to_string(&payload)?,
+                    at,
+                )?);
+            }
+        }
+        recipients.push(parent.clone());
+    }
+    let text = serde_json::to_string(&RoomDeletedPayload {
+        room_id: rid.to_owned(),
+    })?;
+    for recipient in recipients {
+        events.push(note_in(
+            &tx,
+            sid,
+            &recipient,
+            who,
+            kind::ROOM_DELETED,
+            &text,
+            at,
+        )?);
+    }
+    tx.commit()?;
+    // Committed; `conn` is still held.
+    let (stopped_runs, cancelled_approvals) = match live {
+        Some(live) => (
+            live.runs
+                .list()
+                .iter()
+                .filter(|run| run.space_id == sid && targets.contains(&run.room_id))
+                .filter(|run| run.status == RunStatus::Running)
+                .filter(|run| live.runs.stop(&run.id).is_some())
+                .count(),
+            targets
+                .iter()
+                .map(|id| live.approvals.room_deleted(sid, id))
+                .sum(),
+        ),
+        None => (0, 0),
     };
+    drop(conn);
+    Ok(Ok(Deleted {
+        parent_room_id: parent,
+        events,
+        stopped_runs,
+        cancelled_approvals,
+    }))
+}
+
+fn purge_in(tx: &Connection, sid: &str, rid: &str) -> anyhow::Result<()> {
     let ids: Vec<i64> = {
         let mut stmt =
             tx.prepare("SELECT id FROM space_events WHERE space_id = ?1 AND room_id = ?2")?;
@@ -159,11 +252,11 @@ pub fn delete_in(
         params![sid, rid, json_ids],
     )?;
     tx.execute(
-        "DELETE FROM run_usage WHERE space_id = ?1 AND scope = 'thread' AND scope_id = ?2",
+        "DELETE FROM run_usage WHERE space_id = ?1 AND scope IN ('room', 'thread') AND scope_id = ?2",
         params![sid, rid],
     )?;
-    crate::notifications::space_thread_deleted(&tx, sid, rid)?;
-    untag_in(&tx, sid, rid)?;
+    crate::notifications::space_room_deleted(tx, sid, rid)?;
+    untag_in(tx, sid, rid)?;
     tx.execute(
         "DELETE FROM space_events WHERE space_id = ?1 AND room_id = ?2",
         params![sid, rid],
@@ -173,65 +266,7 @@ pub fn delete_in(
         "DELETE FROM space_rooms WHERE space_id = ?1 AND id = ?2",
         params![sid, rid],
     )?;
-    let at = now_ms();
-    let mut events = Vec::with_capacity(2);
-    // A deleted anchor stayed only for its thread: it goes with it.
-    if let Some(anchor) = room.anchor_event_id {
-        let gone = tx.execute(
-            "DELETE FROM space_events
-             WHERE id = ?1 AND space_id = ?2 AND room_id = ?3 AND kind = ?4",
-            params![anchor, sid, parent, kind::DELETED],
-        )?;
-        if gone == 1 {
-            let payload = DeletionPayload {
-                target_event_id: anchor,
-                tombstone: false,
-            };
-            events.push(note_in(
-                &tx,
-                sid,
-                &parent,
-                who,
-                kind::MESSAGE_DELETED,
-                &serde_json::to_string(&payload)?,
-                at,
-            )?);
-        }
-    }
-    let payload = RoomDeletedPayload {
-        room_id: rid.to_owned(),
-    };
-    events.push(note_in(
-        &tx,
-        sid,
-        &parent,
-        who,
-        kind::ROOM_DELETED,
-        &serde_json::to_string(&payload)?,
-        at,
-    )?);
-    tx.commit()?;
-    // Committed; `conn` is still held.
-    let (stopped_runs, cancelled_approvals) = match live {
-        Some(live) => (
-            live.runs
-                .list()
-                .iter()
-                .filter(|run| run.space_id == sid && run.room_id == rid)
-                .filter(|run| run.status == RunStatus::Running)
-                .filter(|run| live.runs.stop(&run.id).is_some())
-                .count(),
-            live.approvals.room_deleted(sid, rid),
-        ),
-        None => (0, 0),
-    };
-    drop(conn);
-    Ok(Ok(Deleted {
-        parent_room_id: parent,
-        events,
-        stopped_runs,
-        cancelled_approvals,
-    }))
+    Ok(())
 }
 
 /// Write a deletion marker by `who` into `room`.
@@ -346,7 +381,7 @@ fn untag(raw: &str, target: &str) -> Option<String> {
     serde_json::to_string(&meta).ok()
 }
 
-pub(crate) async fn delete_thread(
+pub(crate) async fn delete_room(
     State(state): State<AppState>,
     who: Human,
     Path((sid, rid)): Path<(String, String)>,
@@ -366,10 +401,10 @@ pub(crate) async fn delete_thread(
     .await??;
     tracing::info!(
         space = %sid,
-        thread = %rid,
+        room = %rid,
         stopped = deleted.stopped_runs,
         approvals = deleted.cancelled_approvals,
-        "Space thread deleted"
+        "Space room or thread deleted"
     );
     Ok(Json(json!({
         "deleted": true,
@@ -434,12 +469,12 @@ mod tests {
             .unwrap()
         };
         assert!(matches!(post(&db), Append::Posted(_)));
-        // A top-level room isn't deleted; a stranger learns nothing.
+        // The last top-level room isn't deleted; a stranger learns nothing.
         assert_eq!(
             delete_in(&db, &space.id, "lobby", &human("alice"), None)
                 .unwrap()
                 .unwrap_err(),
-            Refused::TopLevel
+            Refused::LastRoom
         );
         assert_eq!(
             delete_in(&db, &space.id, &t.id, &human("bob"), None)

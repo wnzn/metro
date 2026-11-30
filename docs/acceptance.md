@@ -3,6 +3,25 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source verification: sidebar menus and room lifecycle (2026-11-30)
+
+Local verification for the 0.7.2 source, not a release result.
+`cargo test -p metro-server --lib --test thread_deletion` passed:
+512 library tests (one benchmark ignored) and six integration tests,
+including the 0.7.1 Archive migration, room archive per member,
+unarchiving on a new message, room and thread cleanup, run cancellation,
+and a deleted room's schedule pausing and notifying its owner.
+`cargo fmt --all -- --check` and
+`cargo clippy -p metro-server --all-targets -- -D warnings` passed.
+
+With NSH 0.6.1, `nsh check` and the targeted headless desktop tests covered
+menu roles and order, keyboard and touch thread actions, archiving and
+opening a room, room rename and cascade confirmation, and Page list and
+sidebar actions. Two native Linux GTK/Xvfb visual checks inspected the
+owner and member room menus, the Pages list menu and the Chat thread
+menu in light and dark, using the local visual-fixes harness and a fake
+server. Native macOS and Windows were not exercised.
+
 ## Published: Metro 0.7.1 (2026-11-30, GitHub release v0.7.1)
 
 The stable [Metro 0.7.1 release](https://github.com/wnzn/metro/releases/tag/v0.7.1)

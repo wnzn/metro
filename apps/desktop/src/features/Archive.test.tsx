@@ -12,10 +12,12 @@ function fixture() {
   f.f.state.chatThreads.set("alice", [{ id: "ct-trip", title: "Trip plans" }]);
   f.f.state.events.set("chat:alice:ct-trip", []);
   f.f.addRoom("acme", { id: "work", name: "Work notes", parent_room_id: "lobby" });
+  f.f.addRoom("acme", { id: "design", name: "Design" });
   const candidates = new Map<string, Entry>([
     ["chat_thread/ct-trip", { kind: "chat_thread", id: "ct-trip", name: "Trip plans" }],
     ["space/acme", { kind: "space", id: "acme", name: "Acme", space_id: "acme" }],
     ["thread/work", { kind: "thread", id: "work", name: "Work notes", space_id: "acme", space_name: "Acme", parent_room_name: "lobby" }],
+    ["room/design", { kind: "room", id: "design", name: "Design", space_id: "acme", space_name: "Acme" }],
     [`page/${PERSONAL}`, { kind: "page", id: PERSONAL, name: "Alice’s dashboard" }],
   ]);
   const archived = new Map<string, Entry>();
@@ -34,7 +36,7 @@ function fixture() {
       const key = url.pathname.slice("/v1/archive/".length);
       calls.push([req.method, `${key}${url.search}`]);
       const item = candidates.get(key);
-      if (!item || (item.kind === "thread" && url.searchParams.get("space_id") !== item.space_id)) return { status: 404 };
+      if (!item || (["thread", "room"].includes(item.kind) && url.searchParams.get("space_id") !== item.space_id)) return { status: 404 };
       if (req.method === "PUT") archived.set(key, item);
       else archived.delete(key);
       return { status: 204 };
@@ -44,7 +46,8 @@ function fixture() {
       const body = response.body;
       if (url.pathname === "/v1/chat/threads") response.body = { threads: stampList(body.threads, "chat_thread") };
       else if (url.pathname === "/v1/spaces") response.body = { spaces: stampList(body.spaces, "space") };
-      else if (url.pathname === "/v1/spaces/acme/rooms") response.body = { rooms: stampList(body.rooms, "thread") };
+      else if (url.pathname === "/v1/spaces/acme/rooms") response.body = { rooms: body.rooms.map((room: { id: string; parent_room_id?: string }) =>
+        ({ ...room, archived: archived.has(`${room.parent_room_id ? "thread" : "room"}/${room.id}`) })) };
       else if (url.pathname === "/v1/pages") response.body = { pages: stampList(body.pages, "page") };
     }
     if (req.method === "POST" && url.pathname === "/v1/chat/messages" && response.status < 300) {
@@ -54,6 +57,22 @@ function fixture() {
   }]));
   return { network, calls, reads: () => reads };
 }
+
+test("a room can be archived from its menu and opened and unarchived from Archive", async () => {
+  const f = fixture(), app = await start(f);
+  await app.press("id:space:acme");
+  await app.press("id:room-menu:design");
+  await app.press("id:room-archive:design");
+  await app.waitFor("id:room:design", { state: "gone" });
+  await app.press("id:nav-archive");
+  await app.press("id:archive-open:room:acme:design");
+  await app.waitFor("text:# Design");
+  expect(app.shows("id:room:design")).toBe(false);
+  await app.press("id:nav-archive");
+  await app.press("id:archive-restore:room:acme:design");
+  await app.waitFor("id:archive-empty");
+  expect(f.calls).toEqual([["PUT", "room/design?space_id=acme"], ["DELETE", "room/design?space_id=acme"]]);
+});
 
 async function start(f: ReturnType<typeof fixture>, platform: "linux" | "ios" | "web" = "linux", manualClock = false) {
   const modules = platform === "web" ? { process: { "default.env": { METRO_TEST_WEB_ORIGIN: BASE } } } as any : launched();

@@ -5,6 +5,7 @@ import {
   activeChatThreadId,
   activeRoomId,
   activeSpaceId,
+  apiClient,
   connectedTo,
   createRoom,
   creatingRoom,
@@ -17,14 +18,18 @@ import {
   openSettings as openSettingsNow,
   rooms,
   runs,
+  roomsOf,
+  saveRoomMetadata,
   selectRoom as selectRoomNow,
   selectSpace as selectSpaceNow,
   settingsOpen,
+  sessionGuard,
   spaces,
   status,
+  updateSpaceMetadata,
   view,
 } from "../store";
-import type { Room } from "../store";
+import type { Room, Space } from "../store";
 import { goPages as goPagesNow, pages, pagesRoute } from "../pagesState";
 import { dismissRunnerOffer, runnerOfferCount, watchInstalledRunner } from "../runnersState";
 import { AccountMenu, Action, Banner, Column, Drawer, Field, Label, MetroMark, NavGroup, NavItem, navigationPanel, RailBrand, RailButton, ResizeHandle, Row, ScrollArea, SectionHeader, SidebarBrand, spaceInitial, Surface } from "../ui";
@@ -36,7 +41,7 @@ import { settingsPageDot } from "./SettingsView";
 import { WorkspaceDialogs, workspaceItems, WorkspaceNotice } from "./WorkspaceSwitcher";
 import { PersonAvatar } from "./profile/PersonAvatar";
 import { profileName } from "./profile/profileState";
-import { openSpaceSettings } from "./space/spaceSettingsState";
+import { askDanger, openSpaceSettings } from "./space/spaceSettingsState";
 import { CreateSpaceForm } from "./CreateSpaceForm";
 import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
@@ -44,6 +49,9 @@ import { activeDm, openMessages } from "./dms/state";
 import { archiveAction, archiveError } from "./archiveState";
 import { DeleteThreadDialog, deleteThreadAction } from "./space/DeleteThreadDialog";
 import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
+import { editSidebarItem, SidebarDialogs } from "./SidebarDialogs";
+import { sidebarMenu } from "./sidebarMenu";
+import { pageMenu } from "./pages/pageMenu";
 
 /**
  * The app's navigation: Chat, Library, Scheduled tasks, the Spaces and their
@@ -119,6 +127,7 @@ export function Sidebar(props: { mode: NavigationMode }) {
       {/* Once, whichever form the navigation has: the account menu in either opens them. */}
       <WorkspaceDialogs />
       <DeleteThreadDialog />
+      <SidebarDialogs />
     </>
   );
 }
@@ -156,11 +165,7 @@ function SidebarRail() {
               selected={space().id === activeSpaceId() && mainPlace() === "space"}
               dot={unreadDot(spaceUnread(space().id).muted ? 0 : spaceUnread(space().id).count)}
               onPress={() => void selectSpace(space().id)}
-              menu={[
-                { id: `rail-space-settings:${space().id}`, label: "Space settings", onPress: () => openSpaceSettings(space().id) },
-                { id: `rail-space-pages:${space().id}`, label: "Pages", onPress: () => goPages({ kind: "home", spaceId: space().id }) },
-                archiveAction({ kind: "space", id: space().id }, `rail-space-archive:${space().id}`),
-              ]}
+              menu={spaceMenu(space(), "rail-space")}
             />
           )}
         </Each>
@@ -202,6 +207,39 @@ const activeRunCount = () => runs().filter(isActiveRun).length;
 const listedSpaces = () => spaces().filter(space => !space.archived);
 /** An agent run is going on in this Space (from the runs the app already loaded). */
 const spaceRunning = (sid: string) => runs().some((r) => r.spaceId === sid && isActiveRun(r));
+
+function spaceMenu(space: Space, prefix: "space" | "rail-space") {
+  const sid = space.id;
+  const id = (action: string) => `${prefix}-${action}:${sid}`;
+  const settings = () => { closeNavigationDrawer(); openSpaceSettings(sid); };
+  const danger = (action: "delete" | "leave") => { settings(); askDanger(action); };
+  const edit = (operation: "rename" | "icon") => {
+    const grant = sessionGuard(sid);
+    const valid = () => grant() && spaces().some(s => s.id === sid && s.role === "owner");
+    closeNavigationDrawer();
+    editSidebarItem({ operation, kind: "Space", name: space.name, icon: space.icon, valid, save: async patch => {
+      const client = apiClient();
+      if (!client || !valid()) return false;
+      const saved = await client.updateSpace(sid, patch);
+      if (!valid()) return false;
+      updateSpaceMetadata(sid, { name: saved.name, ...(saved.icon !== undefined && { icon: saved.icon }) });
+      return true;
+    } });
+  };
+  return sidebarMenu({ kind: "space", owner: space.role === "owner" }, {
+    rename: { id: id("rename"), onPress: () => edit("rename") },
+    icon: { id: id("icon"), onPress: () => edit("icon") },
+    mute: muteItem(id("mute"), { kind: "space", space_id: sid }, spaceUnread(sid).muted),
+    archive: archiveAction({ kind: "space", id: sid }, id("archive"), space.archived),
+    settings: { id: id("settings"), onPress: settings },
+    extra: [...(prefix === "space" ? [
+      { id: id("agents"), label: "Agents", onPress: () => openSpaceSettings(sid, "agents") },
+      { id: id("prefs"), label: "Your preferences", onPress: () => openSpaceSettings(sid, "preferences") },
+    ] : []), { id: prefix === "space" ? id("menu-pages") : id("pages"), label: "Pages", onPress: () => goPages({ kind: "home", spaceId: sid }) }],
+    delete: { id: id("delete"), onPress: () => danger("delete") },
+    leave: { id: id("leave"), onPress: () => danger("leave") },
+  });
+}
 
 function SpacesSection(props: { visible: boolean }) {
   const adding = addingSpace;
@@ -259,14 +297,7 @@ function SpacesSection(props: { visible: boolean }) {
               menu={{
                 testID: `space-menu:${space().id}`,
                 accessibilityLabel: `More for ${space().name}`,
-                items: [
-                  { id: `space-settings:${space().id}`, label: "Space settings", onPress: () => openSpaceSettings(space().id) },
-                  { id: `space-agents:${space().id}`, label: "Agents", onPress: () => openSpaceSettings(space().id, "agents") },
-                  { id: `space-prefs:${space().id}`, label: "Your preferences", onPress: () => openSpaceSettings(space().id, "preferences") },
-                  { id: `space-menu-pages:${space().id}`, label: "Pages", onPress: () => goPages({ kind: "home", spaceId: space().id }) },
-                  muteItem(`space-mute:${space().id}`, { kind: "space", space_id: space().id }, spaceUnread(space().id).muted, "Space"),
-                  archiveAction({ kind: "space", id: space().id }, `space-archive:${space().id}`),
-                ],
+                items: spaceMenu(space(), "space"),
               }}
             />
             <If when={spaceExpanded(space().id)}>
@@ -279,6 +310,7 @@ function SpacesSection(props: { visible: boolean }) {
                   <Each of={pages().filter(page => page.space_id === space().id)} key={page => page.id}>
                     {page => <NavItem testID={`space-page:${page().id}`} label={page().title} mark={page().icon}
                       icon="file" depth={2} selected={selectedPage(page().id)}
+                      menu={{ testID: `space-page-menu:${page().id}`, accessibilityLabel: `More for ${page().title}`, items: pageMenu(page(), "space-page") }}
                       onPress={() => goPages({ kind: "page", id: page().id, spaceId: space().id })} />}
                   </Each>
                 </If>
@@ -323,6 +355,7 @@ function PinnedPages() {
       <Each of={pinned()} key={p => p.id}>{p =>
         <NavItem depth={1} icon="file" label={p().title} mark={p().icon}
           testID={`pinned-page:${p().id}`} selected={selectedPage(p().id)}
+          menu={{ testID: `pinned-page-menu:${p().id}`, accessibilityLabel: `More for ${p().title}`, items: pageMenu(p(), "pinned-page") }}
           onPress={() => goPages({ kind: "page", id: p().id, spaceId: p().space_id ?? undefined })} />
       }</Each>
     </NavGroup>
@@ -357,16 +390,35 @@ export function roomTree(list: readonly Room[]): TreeRow[] {
 
 const roomCount = (rid: string) => roomUnread(activeSpaceId() ?? "", rid);
 const roomMuted = (rid: string) => roomCount(rid).muted;
-const roomMuteItem = (rid: string, what: string) =>
-  muteItem(`room-mute:${rid}`, { kind: "room", space_id: activeSpaceId() ?? "", room_id: rid }, roomMuted(rid), what);
+function roomActions(sid: string, room: Room) {
+  const kind = room.parentRoomId ? "thread" : "room";
+  const prefix = kind === "thread" ? "space-thread" : "room";
+  const id = (verb: string) => `${prefix}-${verb}:${room.id}`;
+  const owner = spaces().find(s => s.id === sid)?.role === "owner";
+  const edit = (operation: "rename" | "icon") => {
+    const grant = sessionGuard(sid);
+    const valid = () => grant() && spaces().some(s => s.id === sid && s.role === "owner")
+      && roomsOf(sid).some(r => r.id === room.id);
+    closeNavigationDrawer();
+    editSidebarItem({ operation, kind, name: room.name, icon: room.icon, valid,
+      save: patch => saveRoomMetadata(sid, room.id, patch) });
+  };
+  const archive = archiveAction({ kind, id: room.id, spaceId: sid }, id("archive"), room.archived);
+  const [remove] = deleteThreadAction(sid, room, id("delete"));
+  return {
+    menu: sidebarMenu({ kind, owner, lastRoom: !remove }, {
+      rename: { id: id("rename"), onPress: () => edit("rename") },
+      icon: { id: id("icon"), onPress: () => edit("icon") },
+      mute: muteItem(`room-mute:${room.id}`, { kind: "room", space_id: sid, room_id: room.id }, roomMuted(room.id)),
+      archive, delete: remove,
+    }),
+    quick: kind === "thread" ? [archive, ...(remove ? [remove] : [])] : undefined,
+  };
+}
 
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
-  const threadActions = (room: Room) => [
-    archiveAction({ kind: "thread", id: room.id, spaceId: activeSpaceId() ?? undefined }, `space-thread-archive:${room.id}`),
-    ...deleteThreadAction(activeSpaceId(), room),
-  ];
   const submit = async () => {
     if (await createRoom(name())) {
       name.set("");
@@ -376,11 +428,12 @@ function RoomTree() {
   return (
     <NavGroup testID="room-list">
       <Each of={roomTree(rooms())} key={(row) => row.room.id}>
-        {(row) => (
-          <NavItem
+        {(row) => {
+          const actions = () => roomActions(activeSpaceId() ?? "", row().room);
+          return <NavItem
             testID={`room:${row().room.id}`}
             label={row().room.name}
-            icon={row().depth > 1 ? "thread" : "hash"}
+            icon={row().room.parentRoomId ? "thread" : "hash"}
             mark={row().room.icon}
             depth={row().depth}
             unread={roomCount(row().room.id)}
@@ -390,11 +443,11 @@ function RoomTree() {
             menu={{
               testID: row().room.parentRoomId ? `space-thread-menu:${row().room.id}` : `room-menu:${row().room.id}`,
               accessibilityLabel: `More for ${row().room.name}`,
-              items: [roomMuteItem(row().room.id, row().depth > 1 ? "thread" : "room")],
+              items: actions().menu,
             }}
-            quickActions={row().room.parentRoomId ? threadActions(row().room) : undefined}
-          />
-        )}
+            quickActions={actions().quick}
+          />;
+        }}
       </Each>
       <If
         when={adding()}

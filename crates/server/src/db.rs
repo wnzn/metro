@@ -520,8 +520,8 @@ pub mod kind {
     /// What remains of a deleted message that anchors a reply thread with
     /// replies: no text, recipients or metadata. Never model history.
     pub const DELETED: &str = "deleted";
-    /// A thread of this room was deleted ([`crate::thread_deletion`]). In
-    /// the parent room; its text is `{"room_id": "<thread id>"}` in JSON.
+    /// A room or thread was deleted ([`crate::thread_deletion`]). Sent to
+    /// the parent or the surviving top-level rooms; JSON text names `room_id`.
     /// Never a message, never model history, never indexed or unread.
     pub const ROOM_DELETED: &str = "room_deleted";
     /// A person's message was delivered into a running agent turn
@@ -739,7 +739,8 @@ impl Db {
         crate::decisions::init(&conn)?;
         // After spaces (Space pages reference them).
         crate::pages::init(&conn)?;
-        // 0.7.1, additive: after Spaces, rooms, Chat threads and pages.
+        // Archive (added in 0.7.1; supports rooms in 0.7.2).
+        // After Spaces, rooms, Chat threads and pages.
         crate::archive::init(&conn)?;
         // After every conversation table (its baseline reads them).
         crate::notifications::init(&conn)?;
@@ -1898,7 +1899,7 @@ pub(crate) fn insert_personal_in(
     Ok(())
 }
 
-/// Nothing was written: the Chat thread or Space thread was deleted (a run
+/// Nothing was written: the Chat thread or Space room/thread was deleted (a run
 /// or turn still running there when it was is stopped; its last events have
 /// nowhere to go).
 #[derive(Debug)]
@@ -1906,17 +1907,17 @@ pub struct ThreadGone;
 
 impl std::fmt::Display for ThreadGone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this thread was deleted")
+        f.write_str("this conversation was deleted")
     }
 }
 
 impl std::error::Error for ThreadGone {}
 
-/// Log a failed append as an error, except one refused because its thread
+/// Log a failed append as an error, except one refused because its conversation
 /// was deleted: that is expected and logged at debug level.
 pub fn log_append_error(e: &anyhow::Error, what: &'static str) {
     if e.is::<ThreadGone>() {
-        tracing::debug!(what, "thread deleted; event dropped");
+        tracing::debug!(what, "conversation deleted; event dropped");
     } else {
         tracing::error!(error = %format!("{e:#}"), "{what}");
     }
