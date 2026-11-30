@@ -150,7 +150,9 @@ test("a custom endpoint with nothing approved explains operator approval and poi
   await app.waitFor("id:server-form");
   await app.waitFor("id:provider-no-approved-endpoint");
   expect(text(app)).toContain("your server operator has to approve its exact URL first");
+  expect(app.shows("id:provider-base-url")).toBe(false);
   expect(app.enabled("id:provider-save")).toBe(false);
+  expect(w.f.posts().filter((p) => p.path === "/v1/providers")).toHaveLength(0);
 
   // Use this computer instead: the device way's form, of the same capability.
   await app.press("id:provider-use-device");
@@ -192,11 +194,16 @@ test("OpenAI and an approved custom endpoint are added from Voice and tested the
   await app.press("id:stt-add-custom");
   await app.waitFor("id:server-form");
   expect(app.shows("id:provider-no-approved-endpoint")).toBe(false);
+  expect(app.shows("id:provider-base-url")).toBe(true);
+  expect(app.enabled("id:provider-save")).toBe(false);
+  await app.type("id:provider-base-url", "http://10.0.0.5:8000/v1/other");
+  expect(app.enabled("id:provider-save")).toBe(false);
   await app.press("id:provider-url:http://10.0.0.5:8000/v1");
   await app.clear("id:provider-name");
   await app.type("id:provider-name", "Lab Whisper");
   await app.type("id:provider-model-id", "large-v3");
   await app.press("id:provider-model-save");
+  expect(app.enabled("id:provider-save")).toBe(true);
   await app.press("id:provider-save");
   await app.waitUntil(() => [...w.f.state.connections.values()].some((x) => x.name === "Lab Whisper"));
   const custom = connectionNamed(w.f, "Lab Whisper");

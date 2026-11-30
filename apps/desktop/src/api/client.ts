@@ -211,6 +211,8 @@ export type CatalogProvider = {
   name: string;
   requiresKey: boolean;
   allowCustomUrl: boolean;
+  /** The server can use this adapter with its current endpoint policy. */
+  usable: boolean;
   defaultBaseUrl: string | null;
   execution: ProviderExecution;
   description: string | null;
@@ -1266,6 +1268,7 @@ function toCatalogProvider(v: Record<string, unknown> & { id: string; name: stri
     name: v.name,
     requiresKey: execution === "server" && v.requires_key === true,
     allowCustomUrl: execution === "server" && v.allow_custom_url === true,
+    usable: v.usable !== false, // older catalogs only listed usable adapters
     defaultBaseUrl: typeof v.default_base_url === "string" && v.default_base_url ? v.default_base_url : null,
     execution,
     description: typeof v.description === "string" && v.description ? v.description : null,

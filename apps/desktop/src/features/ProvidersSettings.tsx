@@ -1678,14 +1678,17 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
   const formError = signal<string | null>(null);
   /** Self-hosted endpoints: models are added here, with names and thinking options. */
   const custom = p.allowCustomUrl || !p.listsModels;
+  const customVoice = isVoiceCapability(p.capability) && p.id === VOICE_WAYS[p.capability].custom;
   const thinking = p.allowCustomUrl && p.capability === "chat";
   const urlOptions = () => {
     const allowed = catalog()?.allowedBaseUrls ?? [];
     return p.defaultBaseUrl && !allowed.includes(p.defaultBaseUrl) ? [p.defaultBaseUrl, ...allowed] : allowed;
   };
   /** A custom-endpoint adapter with nothing approved can't work: nothing to save. */
-  const noEndpoint = () => p.allowCustomUrl && !p.defaultBaseUrl && urlOptions().length === 0;
+  const noEndpoint = () => !p.usable || ((p.allowCustomUrl || customVoice) && urlOptions().length === 0);
+  const canSave = () => !noEndpoint() && (!customVoice || urlOptions().includes(baseUrl().trim()));
   const submit = async () => {
+    if (!canSave()) return;
     formError.set(null);
     const url = baseUrl().trim();
     if (p.allowCustomUrl) {
@@ -1737,7 +1740,12 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
       <SettingRow label="Name" stacked>
         <Field testID="provider-name" accessibilityLabel="Connection name" value={name()} onChange={name.set} maxLength={80} />
       </SettingRow>
-      <If when={p.allowCustomUrl}>
+      <If when={customVoice && noEndpoint()}>
+        <Column padX={4} padY={2}>
+          <NoApprovedVoiceEndpoint provider={p} />
+        </Column>
+      </If>
+      <If when={p.allowCustomUrl && !(customVoice && noEndpoint())}>
         <SettingRow label="Endpoint" description="Only endpoints the operator approved." stacked>
           <Column gap={2}>
             <Row gap={1} wrap testID="provider-url-options">
@@ -1746,13 +1754,9 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
               </Each>
             </Row>
             <If when={urlOptions().length === 0}>
-              <If when={isVoiceCapability(p.capability)} else={
-                <Label variant="caption" color="muted">
-                  The operator hasn't approved any custom endpoints yet.
-                </Label>
-              }>
-                <NoApprovedVoiceEndpoint provider={p} />
-              </If>
+              <Label variant="caption" color="muted">
+                The operator hasn't approved any custom endpoints yet.
+              </Label>
             </If>
             <Field testID="provider-base-url" accessibilityLabel="Endpoint URL" value={baseUrl()} onChange={baseUrl.set} placeholder={p.defaultBaseUrl ?? "https://…/v1"} />
           </Column>
@@ -1817,7 +1821,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
           label={p.listsModels ? "Save and list models" : "Save"}
           busyLabel="Saving…"
           busy={providerBusy() === "create"}
-          disabled={noEndpoint()}
+          disabled={!canSave()}
           variant="primary"
           onPress={() => void submit()}
         />

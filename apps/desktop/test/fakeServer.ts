@@ -29,7 +29,7 @@ type Routing = { enabled: boolean; infer_addressing: boolean; classifier_id: str
 const DEFAULT_ROUTING: Routing = { enabled: false, infer_addressing: false, classifier_id: null, embedding_id: null, default_chat_id: null, min_directedness: 0.35, min_route_probability: 0.65, cases: [] };
 
 /** The catalog this double offers: chat, System One and embeddings adapters, on devices and on the server. */
-export const CATALOG: { providers: { id: string; name: string; requires_key: boolean; allow_custom_url: boolean; default_base_url?: string; execution: string; capability: Capability; lists_models: boolean }[]; allowed_base_urls: string[] } = {
+export const CATALOG: { providers: { id: string; name: string; requires_key: boolean; allow_custom_url: boolean; default_base_url?: string; execution: string; capability: Capability; lists_models: boolean; usable?: boolean }[]; allowed_base_urls: string[] } = {
   providers: [
     { id: "device-openai-oauth", name: "Sign in with ChatGPT (eligible local integrations)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
     { id: "device-claude-code", name: "Claude (local CLI)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
@@ -204,7 +204,13 @@ export function fakeServer() {
       ...(m.context_tokens !== undefined ? { context_tokens: m.context_tokens } : {}),
     }));
   /** A catalog entry of this world: CATALOG's, or one it added. */
-  const providerOf = (id: string) => [...CATALOG.providers, ...state.extraProviders].find((p) => p.id === id);
+  const providers = () => [...CATALOG.providers, ...state.extraProviders.map(p => {
+    if (!VOICE_PROVIDERS.some(v => v.id === p.id)) return p;
+    const device = p.execution === "device";
+    const approved = state.allowedBaseUrls.length > 0;
+    return { ...p, allow_custom_url: !device && approved, usable: device || !!p.default_base_url || approved };
+  })];
+  const providerOf = (id: string) => providers().find((p) => p.id === id);
   const endpointRev = (c: Conn) => state.endpointRevisions.get(c.id) ?? 0;
   const bumpEndpointRev = (c: Conn) => state.endpointRevisions.set(c.id, endpointRev(c) + 1);
   const connJson = (c: Conn) => ({ id: c.id, name: c.name, provider_id: c.provider_id, base_url: c.base_url,
@@ -362,7 +368,7 @@ export function fakeServer() {
         return ok(undefined, 204);
       }
     }
-    if (path === "/v1/provider-catalog" && req.method === "GET") return ok({ providers: [...CATALOG.providers, ...state.extraProviders], allowed_base_urls: state.allowedBaseUrls });
+    if (path === "/v1/provider-catalog" && req.method === "GET") return ok({ providers: providers(), allowed_base_urls: state.allowedBaseUrls });
     if (path === "/v1/providers" && req.method === "GET") {
       if (state.providersReadStatus !== 200) return err(state.providersReadStatus, "could not load connections");
       return ok({ connections: [...state.connections.values()].filter((c) => c.owner === user).map(connJson) });
@@ -370,6 +376,9 @@ export function fakeServer() {
     if (path === "/v1/providers" && req.method === "POST") {
       const provider = providerOf(body?.provider_id);
       if (!provider) return err(400, "unknown provider");
+      if (provider.usable === false) return err(400, "provider is not usable on this server");
+      if (VOICE_PROVIDERS.some(v => v.id === provider.id) && provider.execution === "server" &&
+          !provider.default_base_url && !body.base_url) return err(400, "base_url is required");
       if (body.base_url && !state.allowedBaseUrls.includes(body.base_url)) return err(400, "base_url is not allowed");
       if (provider.requires_key && !body.api_key) return err(400, "api_key is required");
       const first = ![...state.connections.values()].some((x) => x.owner === user && x.capability === provider.capability);

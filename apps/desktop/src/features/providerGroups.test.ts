@@ -13,6 +13,7 @@ function entry(id: string, name: string, more: Partial<CatalogProvider> = {}): C
     name,
     requiresKey: !device,
     allowCustomUrl: false,
+    usable: true,
     defaultBaseUrl: device ? null : "https://example.invalid/v1",
     execution: device ? "device" : "server",
     description: null,

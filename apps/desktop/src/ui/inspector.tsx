@@ -548,15 +548,16 @@ export function BrowserFrame(props: Testable & {
     // Use the browser's default light canvas behind transparent documents,
     // not Metro's theme. Author backgrounds still paint on top; the
     // fallback does not inject a script or stylesheet.
-    // A hidden tab stays laid out at the layer's size but off to its left,
-    // clipped, transparent and without input or accessibility (not
-    // display:none; see FloatingLayer). left/right keep its width equal to
-    // the layer's.
+    // Keep the hidden tab laid out at the layer's size, clipped to its left.
+    // Explicit dimensions let it resize without relying on opposing offsets
+    // to size the native view. Never display:none (see FloatingLayer).
     <WebView
-      class={cx("flex-1 min-h-0 bg-white", props.hidden && "pointer-events-none")}
-      style={props.hidden ? { position: "absolute", left: -100_000, right: 100_000, top: 0, bottom: 0, opacity: 0 } : undefined}
+      class={cx("min-h-0 bg-white", props.hidden ? "absolute top-0 w-full h-full opacity-0 pointer-events-none" : "flex-1")}
+      style={props.hidden ? { left: "-100%" } : undefined}
       src={props.src}
       incognito
+      disabled={props.hidden}
+      focusable={props.hidden ? false : undefined}
       ref={props.viewRef}
       injectedJavaScriptBeforeContentLoaded={props.beforeContent}
       onMessage={props.onMessage ? e => props.onMessage!(e.data) : undefined}
