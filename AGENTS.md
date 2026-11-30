@@ -217,8 +217,9 @@ The rules describe the current source. For the published changes, see
   and an invalid one becomes plain text. Tags are data, never recipients
   or access: opening one goes through the item's own access-checked route
   (name only otherwise), and images preview only through the Library's
-  authenticated content route. Model history shows a person's tags as
-  name, kind and id. A tagged Space in Chat counts as named by the user.
+  authenticated content route (up to 16 loaded or loading, 4 MiB each,
+  rechecked every 15 seconds while active). Model history shows a person's
+  tags as name, kind and id. A tagged Space in Chat counts as named by the user.
 - **Reactions** never start agent work and never imply that work is
   complete.
 - **Deleting a message** is permanent. Anyone may delete their own
@@ -522,7 +523,11 @@ The rules describe the current source. For the published changes, see
   of now. It retrieves with embeddings, then reranks a bounded shortlist
   with a real Decisions call. Results are never labelled reranked unless a
   Decisions call ranked them. Chat's Space search also checks the Metro in
-  Chat grant. The Documents & media library is a separate corpus.
+  Chat grant. Incremental message embedding reloads the bounded batch's
+  live message/reply text by ID under the same lock as the scope check.
+  Deleted rows and anchor tombstones are not sent; an empty surviving
+  batch still advances its cursor. The Documents & media library is a
+  separate corpus.
 - **Agent search** (`crate::agent_search`) runs as the run's initiator,
   with only their own message and library indexes, and never indexes
   files.

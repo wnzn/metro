@@ -235,27 +235,52 @@ impl<'a> Engine<'a> {
                 source.clone(),
                 ready.fingerprint.clone(),
             );
-            let (state, rows) = self
+            let (state, ids) = self
                 .db
                 .call(move |db| {
                     let mut c = db.lock();
                     let state = store::ensure_source(&mut c, &user, &src, &fp)?;
-                    let rows = store::events_after(&c, &user, &src, state.cursor, INDEX_BATCH)?;
-                    Ok((state, rows))
+                    let ids = store::event_ids_after(&c, &user, &src, state.cursor, INDEX_BATCH)?;
+                    Ok((state, ids))
                 })
                 .await?;
-            let Some(last) = rows.last().map(|r| r.id) else {
+            let Some(&last) = ids.last() else {
                 return Ok(true);
             };
-            let mut keep: Vec<(EventRow, String)> = Vec::with_capacity(rows.len());
-            for row in rows {
-                if indexable(&row.text) {
-                    let text = embed_text(&row.text);
-                    keep.push((row, text));
-                } else {
-                    report.skipped += 1;
-                }
-            }
+            let (user, src, scope) = (self.user.to_owned(), source.clone(), self.scope.clone());
+            let Some((keep, skipped)) = self
+                .db
+                .call(move |db| {
+                    let c = db.lock();
+                    if !store::can_read(&c, &user, &src)? {
+                        return Ok(None);
+                    }
+                    if let Some(check) = scope
+                        && !check(&c, src.destination())?
+                    {
+                        return Ok(None);
+                    }
+                    // Check scope and reload the exact pending IDs under the same
+                    // lock. A deleted anchor is still an event, but not an input.
+                    let mut keep = Vec::with_capacity(ids.len());
+                    let mut skipped = 0;
+                    for id in ids {
+                        let Some(row) = store::live_event(&c, &user, &src, id)? else {
+                            continue;
+                        };
+                        if indexable(&row.text) {
+                            keep.push((row.id, row.room_id, embed_text(&row.text)));
+                        } else {
+                            skipped += 1;
+                        }
+                    }
+                    Ok(Some((keep, skipped)))
+                })
+                .await?
+            else {
+                return Ok(false);
+            };
+            report.skipped += skipped;
             let mut vectors = Vec::new();
             let mut dims = state.dims;
             if !keep.is_empty() {
@@ -263,11 +288,8 @@ impl<'a> Engine<'a> {
                     report.budget_hit = true;
                     return Ok(true);
                 }
-                if !self.still_readable(source).await? {
-                    return Ok(false);
-                }
                 budget.embed_calls -= 1;
-                let inputs: Vec<String> = keep.iter().map(|(_, t)| t.clone()).collect();
+                let inputs: Vec<String> = keep.iter().map(|(_, _, t)| t.clone()).collect();
                 let n = inputs.len();
                 let out = match tokio::time::timeout(
                     EMBED_TIMEOUT,
@@ -306,16 +328,18 @@ impl<'a> Engine<'a> {
                 };
                 dims = out.first().map(Vec::len).or(dims);
                 vectors = keep
-                    .iter()
+                    .into_iter()
                     .zip(out)
-                    .map(|((row, text), v)| NewVector {
-                        event_id: row.id,
-                        room_id: row.room_id.clone(),
-                        text_hash: store::text_hash(text),
+                    .map(|((event_id, room_id, text), v)| NewVector {
+                        event_id,
+                        room_id,
+                        text_hash: store::text_hash(&text),
                         vector: vector::encode(&v),
                     })
                     .collect();
             }
+            // Even if all pending IDs disappeared, advance to the original
+            // batch end rather than to the last surviving input.
             let (user, src, fp) = (
                 self.user.to_owned(),
                 source.clone(),

@@ -30,8 +30,10 @@
   notify. See [Unread and notifications](messages.md#unread-and-notifications).
 - **Agents can search.** Space agents get `space_search`, on by default:
   it searches that Space's files and messages as the person who asked,
-  with that person's own search indexes, and returns excerpts with
-  locators. Existing agents gain it once at startup; owners can turn it
+   with that person's own search indexes, and returns excerpts with
+   locators. Before sending a batch for embedding, Metro checks access and
+   reloads the pending messages so deleted messages are left out.
+   Existing agents gain it once at startup; owners can turn it
   off in Space settings → Agents → Tools. Metro in Chat's
   `spaces_search` also finds files in your personal library and the
   Spaces it may use. See
@@ -67,7 +69,8 @@
 - **Tag items with #** in Space rooms and threads and in your Chat: files,
   Pages, rooms and threads, and in Chat also Spaces. Tags are checked on
   send, show as chips that open the item with access checked again, and
-  tagged images preview inline. Agents can tag items too; Metro checks
+   eligible tagged images can preview inline, subject to the preview limit.
+   Agents can tag items too; Metro checks
   their links before storing the reply
   ([messages.md](messages.md#tag-items-with-)).
 - **Fuller default Chat and Page prompts:** concise guidance on answering,
