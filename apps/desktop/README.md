@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.7.1](../../docs/released-0.7.1.md) for the latest published
+See [New in Metro 0.7.2](../../docs/released-0.7.2.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,7 +11,7 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.7.1](https://github.com/wnzn/metro/releases/tag/v0.7.1)
+[Metro 0.7.2](https://github.com/wnzn/metro/releases/tag/v0.7.2)
 ([what was checked](../../docs/acceptance.md#published-metro-071-2026-11-30-github-release-v071)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
@@ -588,7 +588,7 @@ that conversation has loaded.
     web app, and where no web view is available, links open in a browser
     tab. Don't open private or credential-bearing links there. Agents
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
-    in the source (not released, 0.7.2) this desktop's sites for agents
+    since 0.7.2 this desktop's sites for agents
     are listed in **Settings → Web search → Agent browser**. In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
     0.7.2 uses a message bridge instead on every platform, verified by a
@@ -605,7 +605,7 @@ that conversation has loaded.
   - **Runs:** this conversation's runs and others in the Space; in the
     Chat, your runs across Spaces with Open, Follow up, Stop and Retry,
     and **New task**, which works as described above.
-- **Width and Expand** (in the source, not released, 0.7.2). Drag the
+- **Width and Expand** (since 0.7.2). Drag the
   inspector's edge to make it wider than 600 points. While the window
   still leaves the conversation enough reading width, the conversation
   stays clear of the inspector; once it can't, the inspector floats over
@@ -616,7 +616,7 @@ that conversation has loaded.
   covered transcript on a narrow Linux window: it doesn't mark messages
   read or read replies aloud, its messages can still notify you, and
   uncovering it doesn't replay replies that arrived meanwhile. See
-  [In the source, not released](../../docs/next-source.md).
+  [New in Metro 0.7.2](../../docs/released-0.7.2.md#agent-browser-and-a-larger-inspector).
 - **More tabs.** When the panel is too narrow for every tab, the ones that
   fit stay in the row, in the checklist's order, and the rest are under
   **⋯ More tabs** at the row's end. The open tab always stays in the row.
@@ -752,7 +752,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.7.1-windows-x64.zip`, a portable build with
+The release file is `Metro-0.7.2-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows

@@ -38,7 +38,7 @@ connection when the one you chose can't be used.
 | --- | --- | --- | --- |
 | **OpenAI** | OpenAI's API, called by the Metro server | OpenAI's own endpoint | Your OpenAI API key, stored encrypted on the server |
 | **Custom endpoint** | An OpenAI-compatible server, called by the Metro server | Exactly one of the URLs your operator approved; plain HTTP is allowed if the operator listed it | Optional, stored encrypted on the server |
-| **On this computer** (in the source, not released) | An OpenAI-compatible server your computer can reach, called by the Metro desktop app on your computer | `https://`, or plain `http://` only to this computer (`localhost`, `127.0.0.1`, `::1`) | Optional, stored only on your computer |
+| **On this computer** (since 0.7.2) | An OpenAI-compatible server your computer can reach, called by the Metro desktop app on your computer | `https://`, or plain `http://` only to this computer (`localhost`, `127.0.0.1`, `::1`) | Optional, stored only on your computer |
 
 ### OpenAI
 
@@ -67,9 +67,7 @@ runs on your own computer and you just want to use a local speech server,
 
 ### On this computer
 
-> **In the source, not released.** This option is in Metro's source after
-> 0.7.1 and isn't in any published release yet. See
-> [In the source, not released](next-source.md).
+> **Since Metro 0.7.2.** See [what has been tested](#what-has-been-tested).
 
 The `device-transcription` (speech to text) and `device-speech` (text to
 speech) connections run on your own computer, like the other
@@ -247,7 +245,7 @@ Without a usable connection both answer `409` with code `voice_not_set_up`.
   Linux (the Linux build reported "No microphone was found" on a headless
   machine, as it should), recording in a real browser, playback on each
   desktop platform, and real OpenAI or self-hosted Whisper endpoints.
-- **On this computer** (in the source, not released): verified locally
+- **On this computer**: verified locally
   with automated tests only ([acceptance.md](acceptance.md#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local)):
   the relay's per-operation bounds and its access checks when the device
   claims a job and when it answers, and a real `metro-server` with a real

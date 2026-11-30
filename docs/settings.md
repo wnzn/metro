@@ -160,8 +160,8 @@ Every connection has one fixed **capability**, set by its provider. You get
 | `chat` | The chat adapters above, `custom`, `device-openai-oauth`, `device-claude-code`, `device-openai-compatible` | Agent replies and tool turns |
 | `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
-| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional), `device-transcription` (an OpenAI-compatible speech to text endpoint reached from your own computer; in the source, not released) | [Dictation](voice.md) (since 0.7.1) |
-| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; in the source, not released) | [Read aloud](voice.md) (since 0.7.1) |
+| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional), `device-transcription` (an OpenAI-compatible speech to text endpoint reached from your own computer; since 0.7.2) | [Dictation](voice.md) (since 0.7.1) |
+| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; since 0.7.2) | [Read aloud](voice.md) (since 0.7.1) |
 
 - A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
@@ -254,7 +254,7 @@ differently.
 
 | | Device connection | Server-stored API profile |
 | --- | --- | --- |
-| Provider ids | `device-openai-oauth`, `device-claude-code`, `device-openai-compatible`, `device-systemone`, `device-embeddings`, `device-embeddinggemma-2`, and, in the source after 0.7.1 (not released), `device-transcription` and `device-speech` | The adapters in this server's build, from `GET /v1/provider-catalog` |
+| Provider ids | `device-openai-oauth`, `device-claude-code`, `device-openai-compatible`, `device-systemone`, `device-embeddings`, `device-embeddinggemma-2`, and, since 0.7.2, `device-transcription` and `device-speech` | The adapters in this server's build, from `GET /v1/provider-catalog` |
 | Who calls the model | The on-device integration on **your** computer (in this build, the separate `metro-connector` process) | The Metro server |
 | Where the vendor credential lives | Your computer only. Metro never receives it. | The server's database, encrypted with the operator's master key |
 | What the server stores | The connection's id and name, the chosen model, and a hash of its device token | The same, plus the encrypted key and the base URL |
@@ -492,10 +492,8 @@ refuse both.
 
 ### Kinds: `device-transcription` and `device-speech` (voice on this computer)
 
-> **In the source, not released.** These kinds are in Metro's source after
-> 0.7.1, not in a published release
-> ([In the source, not released](next-source.md)). Only local automated
-> checks are recorded ([acceptance.md](acceptance.md)).
+> **Since Metro 0.7.2.** Only local automated checks of device voice are
+> recorded ([acceptance.md](acceptance.md#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local)).
 
 Speech to text (`transcription` capability) and text to speech (`speech`
 capability) on an OpenAI-compatible endpoint that your computer reaches,

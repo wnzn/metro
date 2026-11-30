@@ -180,7 +180,7 @@ model, not a physical Linux session; see
 agents were not offered the browser tools, with or without a configured
 origin. Your own tabs in the Web tab still work.
 
-**In the source, not released (0.7.2):** **Settings → Web search → Agent
+**Since Metro 0.7.2:** **Settings → Web search → Agent
 browser** shows **Ready** or **Off** for this desktop and lists its
 sites: exact origins, https or http on a private address, at most 32.
 Agent actions use one transport on every platform, a message bridge:

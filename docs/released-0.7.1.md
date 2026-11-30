@@ -171,3 +171,5 @@ published installer.
   choose how Metro notifies you and which messages trigger a notification.
 - [Voice settings: Text to speech](screenshots/settings-text-to-speech.png):
   choose a connection and a voice.
+
+The [0.7.2 changes](released-0.7.2.md) came in the next release.

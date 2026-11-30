@@ -44,8 +44,8 @@ away. Sysbox would need FUSE and Proxmox config changes.
 with `nesting=1,keyctl=1`. Until then, only same-repo pull requests and
 pushes by verified writers run here (see `docs/deploy.md`).
 
-**Landlock:** the 0.6.5, 0.7.0 and 0.7.1 releases' `containers` jobs verified ABI 8 on
-`services-2`. Metro's sandboxed embeddinggemma2 service fails closed
+**Landlock:** the 0.6.5, 0.7.0, 0.7.1 and 0.7.2 releases' `containers`
+jobs verified ABI 8 on `services-2`. Metro's sandboxed embeddinggemma2 service fails closed
 without it, so the job fails if Landlock is not enabled in the Proxmox
 kernel's `lsm=` list. `host-setup.sh` refuses a kernel without Landlock.
 `METRO_CI_TEST_SKIP_LANDLOCK=1` skips that check and is only for testing
