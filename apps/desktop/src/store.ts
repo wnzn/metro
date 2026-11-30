@@ -218,6 +218,13 @@ function dropPendingTurn(id: string) {
   if (pendingChatTurns().some((p) => p.id === id)) pendingChatTurns.set(pendingChatTurns().filter((p) => p.id !== id));
 }
 export const activeLoaded = computed(() => !!loadedScopes()[activeScope()]);
+/** An empty, access-checked refresh is the end of a transcript's catch-up.
+ * A returning reader uses one started after its return as history. */
+let transcriptAttempt = 0;
+export const transcriptAttemptNow = () => transcriptAttempt;
+export const activeTranscriptCheck = signal<{ scope: string; attempt: number } | null>(null);
+const transcriptRefused = signal<string | null>(null);
+export const activeTranscriptRefused = computed(() => transcriptRefused() === activeScope());
 const reactionsByScope = signal<Record<string, Reactions>>({});
 export const activeReactions = computed(() => reactionsByScope()[activeScope()] ?? EMPTY_REACTIONS);
 const roomScope = (roomId: string) => scopeKey(activeSpaceId() ?? "", roomId);
@@ -3145,6 +3152,8 @@ function endSession() {
     eventsByScope.set({});
     senderNotices.set({});
     loadedScopes.set({});
+    activeTranscriptCheck.set(null);
+    transcriptRefused.set(null);
     reactionsByScope.set({});
     reactionPending.set(null);
     view.set("room");
@@ -3322,6 +3331,7 @@ async function recheckRoomAccess(c: Client, to: Extract<SendDestination, { kind:
 function recordRoomDenial(key: string, request: number) {
   if (roomDeniedAtOrAfter(key, request) || newerAccess(key, request)) return false;
   deniedRoomAccess.set(key, request);
+  if (key === activeScope()) transcriptRefused.set(key);
   return true;
 }
 
@@ -3602,6 +3612,7 @@ async function pollRoom(spaceId: string, roomId: string): Promise<void> {
       // Do not park the polling loop behind the recheck; fresh room access
       // must be able to supersede a slow denial.
       if (request && !newerAccess(scope, request)) {
+        if (scope === activeScope()) transcriptRefused.set(scope);
         closeDeniedReply(spaceId, roomId);
         void lostAccess(spaceId, roomId);
       }
@@ -3697,6 +3708,7 @@ function poll(key: string, ok: () => boolean, fetch: (c: Client, after: number) 
     return running;
   }
   const run = (async () => {
+    const attempt = ++transcriptAttempt;
     let pages = 0;
     for (;;) {
       pollAgain.delete(key);
@@ -3705,12 +3717,16 @@ function poll(key: string, ok: () => boolean, fetch: (c: Client, after: number) 
       const firstLoad = !loadedScopes()[key];
       const events = await fetch(c, cursors.get(key) ?? 0);
       if (!events || !ok()) return;
+      if (transcriptRefused() === key) transcriptRefused.set(null);
       const added = merge(key, events);
       pages++;
       // Catch up a long history in a few quick pages on first load; otherwise
       // poll once more only if someone asked for it while we were busy.
       const more = firstLoad && added > 0 && pages < 20;
-      if (!more && !pollAgain.has(key)) return;
+      if (!more && !pollAgain.has(key)) {
+        if (added === 0 && activeScope() === key) activeTranscriptCheck.set({ scope: key, attempt });
+        return;
+      }
     }
   })().finally(() => {
     if (inflight.get(key) === run) inflight.delete(key);

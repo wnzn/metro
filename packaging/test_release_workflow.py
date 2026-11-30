@@ -508,7 +508,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         run = step["run"]
         # The real refusal on this runner: the exact command, and nothing installed.
         self.assertIn("grep -F 'sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 "
-                      "gstreamer1.0-plugins-base' \"$RUNNER_TEMP/deps.err\"", run)
+                      "gstreamer1.0-plugins-base libasound2t64' \"$RUNNER_TEMP/deps.err\"", run)
         self.assertIn('test ! -e "$app" && test ! -e "$entry"', run)
         # --install-deps and apt only in what it checks, never run (packaging/test_installers.py covers them).
         commands = [line.strip() for line in run.splitlines() if line.strip().startswith(("sh ", "yes ", "sudo "))]

@@ -26,19 +26,39 @@ VENDORED_LICENSES = {
         "third-party-licenses/sigstore-rust-6ce3f74f93f80cc06538b2d711cdb687c66ba1ae.LICENSE",
         "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     ),
-    # cpal's dependencies (the desktop app's microphone). dasp_sample is MIT
-    # OR Apache-2.0: its MIT text. The objc2 crates (macOS) ship none; the
-    # repository's own LICENSE.md, identical at each packaged commit.
+    # cpal's dasp_sample dependency is MIT OR Apache-2.0: use its MIT text.
     ("https://github.com/rustaudio/sample.git", "97c3bb9b2363c0b46ac1633858bf1054fd02a980"): (
         "third-party-licenses/rustaudio-sample-97c3bb9b2363c0b46ac1633858bf1054fd02a980.LICENSE-MIT",
         "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0",
     ),
-    ("https://github.com/madsmtm/objc2", "b4167b582b2f75f9a1be75495c41b765344fd03c"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
-    ("https://github.com/madsmtm/objc2", "8852b424193ca41602281b3d7540d7c8ed51e49a"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
-    ("https://github.com/madsmtm/objc2", "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
-    ("https://github.com/madsmtm/objc2", "8d214f5477365ffcbcbb7de058c86ed9a518efb7"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
-    ("https://github.com/madsmtm/objc2", "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df"): ("third-party-licenses/objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"),
 }
+
+# The packaged snapshots carried only a licensing overview. All these crates
+# declare MIT (some as one option). Retain the overview, the MIT notice added
+# upstream in ee9a7ada2131f5944b8750428e265c15632f2a19 (objc2 issue #826),
+# and the original rust-objc notice (SSheldon/rust-objc at c8696b0) for its
+# incorporated code. This does not assert a relicensing or settle SDK terms.
+OBJC2_REPO = "https://github.com/madsmtm/objc2"
+OBJC2_SNAPSHOTS = {
+    "b4167b582b2f75f9a1be75495c41b765344fd03c", "8852b424193ca41602281b3d7540d7c8ed51e49a",
+    "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b", "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+    "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df",
+}
+OBJC2_NOTICES = (
+    ("objc2-LICENSE.md", "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+     "upstream overview at the packaged commit"),
+    ("objc2-LICENSE-MIT.txt", "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070",
+     "objc2 upstream MIT notice, ee9a7ada"),
+    ("rust-objc-LICENSE.txt", "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+     "rust-objc incorporated code, c8696b0"),
+)
+
+
+def vendored_text(filename, digest):
+    path = Path(__file__).resolve().parent / filename
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"{path.name}: vendored license text changed")
+    return path.read_text(encoding="utf-8").rstrip()
 
 
 def git_snapshot(directory):
@@ -69,13 +89,17 @@ def cargo_licenses(source, name, version):
                 paths.update(p for p in candidate.iterdir() if p.is_file() and NOTICE_NAME.match(p.name))
                 break
     vcs = source / ".cargo_vcs_info.json"
+    if manifest.get("repository") == OBJC2_REPO and vcs.is_file() and git_snapshot(source) in OBJC2_SNAPSHOTS:
+        if "MIT" not in manifest.get("license", "").split(" OR "):
+            raise ValueError(f"{name} {version}: reviewed upstream MIT option no longer applies")
+        for file, digest, origin in OBJC2_NOTICES:
+            yield f"{name}-{version}/{file} ({origin})", vendored_text(f"third-party-licenses/{file}", digest)
+        if not paths:
+            return
     if not paths and vcs.is_file():
         vendored = VENDORED_LICENSES.get((manifest.get("repository", ""), git_snapshot(source)))
         if vendored:
-            path = Path(__file__).resolve().parent / vendored[0]
-            if hashlib.sha256(path.read_bytes()).hexdigest() != vendored[1]:
-                raise ValueError(f"{path.name}: vendored license text changed")
-            yield f"{name}-{version}/LICENSE (repository copy at its packaged commit)", path.read_text(encoding="utf-8").rstrip()
+            yield f"{name}-{version}/LICENSE (repository copy at its packaged commit)", vendored_text(*vendored)
             return
     if name == "aws-lc-sys":
         paths.add(source / "aws-lc/LICENSE")

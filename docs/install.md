@@ -66,6 +66,10 @@ sh install-metro-linux.sh check-deps [--install-deps]
   | Debian, Ubuntu, Mint, Pop!_OS | `sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base` |
   | Fedora | `sudo dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base` |
 
+  Metro 0.7.1 source (not released) also links to ALSA (`libasound.so.2`)
+  for microphone capture. Its installer adds `libasound2t64` on supported
+  Debian- and Ubuntu-based systems, or `alsa-lib` on Arch and Fedora.
+
 - **`--install-deps` is opt-in.** Only with it does the installer run that
   fixed command through `sudo`. Your password prompt and the package
   manager's own confirmation are the authorization. Afterwards it checks the

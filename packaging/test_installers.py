@@ -443,25 +443,25 @@ class DesktopInstallerTests(unittest.TestCase):
 
     def test_missing_runtime_explains_then_install_deps_runs_fixed_list(self):
         a = self.archive()
-        self.box.missing.write_text("libwebkitgtk-6.0.so.4\nlibgtk-4.so.1\n")
+        self.box.missing.write_text("libasound.so.2\n")
         r = self.box.run(DESKTOP, "install", "--archive", a)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("libwebkitgtk-6.0.so.4", r.stderr)
+        self.assertIn("libasound.so.2", r.stderr)
         self.assertIn("sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 "
-                      "gstreamer1.0-plugins-base", r.stderr)
+                      "gstreamer1.0-plugins-base libasound2t64", r.stderr)
         self.assertIn("--install-deps", r.stderr)
         self.assertEqual(self.box.calls(), [])
         self.assertFalse(self.app_root.exists())
 
         self.box.os_release.write_text('ID=cachyos\nID_LIKE=arch\n')
         r = self.box.run(DESKTOP, "install", "--archive", a)
-        self.assertIn("sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base", r.stderr)
+        self.assertIn("sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base alsa-lib", r.stderr)
         self.assertEqual(self.box.calls(), [])
 
         self.box.run(DESKTOP, "install", "--archive", a, "--install-deps", check=True)
         self.assertEqual(self.box.calls(), [
-            "sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base",
-            "pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base",
+            "sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base alsa-lib",
+            "pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base alsa-lib",
         ])
         self.assertTrue((self.app_root / "current/Metro").is_file())
 
@@ -473,7 +473,7 @@ class DesktopInstallerTests(unittest.TestCase):
         r = self.box.run(DESKTOP, "install", "--archive", a, "--install-deps")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("still missing", r.stderr)
-        self.assertIn("dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base", self.box.calls())
+        self.assertIn("dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base alsa-lib", self.box.calls())
         self.assertFalse(self.app_root.exists())
         self.box.os_release.write_text("ID=gentoo\n")
         r = self.box.run(DESKTOP, "install", "--archive", a, "--install-deps")

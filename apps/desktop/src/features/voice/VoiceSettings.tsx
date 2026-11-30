@@ -98,8 +98,8 @@ function Problems() {
   );
 }
 
-const PRIVACY_STT = "Your recording goes to the connection's endpoint and only its text comes back to you. Metro doesn't keep the recording. Whoever runs the endpoint hears it: the provider, your operator, or, for a shared connection, its owner's endpoint.";
-const PRIVACY_TTS = "The text being read goes to the connection's endpoint and the audio comes back to you. Metro doesn't keep either. Whoever runs the endpoint receives the text: the provider, your operator, or, for a shared connection, its owner's endpoint.";
+const PRIVACY_STT = "Metro sends your recording to the speech-to-text endpoint when you stop and transcribe or reach the time limit. Cancel before upload to discard it. Whoever runs the endpoint receives the audio; a shared connection's owner may pay for it.";
+const PRIVACY_TTS = "Whoever runs the text-to-speech endpoint receives the message text. Metro may use a temporary audio file on this device if the desktop player needs it.";
 
 export function SpeechToTextSettings() {
   useVoicePage();
@@ -113,7 +113,7 @@ export function SpeechToTextSettings() {
       <SettingsGroup title="Dictation" description={PRIVACY_STT}>
         <ConnectionChoice kind="transcription" testID="stt" />
         <SettingRow label="Test" description={canRecord()
-          ? "Record a few words and see what comes back. Nothing is sent to a conversation."
+          ? "Record a few words to see the transcript. Metro won't post it to a conversation."
           : isWebApp()
             ? "This browser can't record from the microphone."
             : "Recording needs the installed Metro app, which records the microphone for this window."} stacked>
