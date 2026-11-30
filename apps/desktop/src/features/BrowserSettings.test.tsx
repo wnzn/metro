@@ -67,8 +67,10 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   const f = world();
   const claims = serve(f);
   const app = await settings(f);
-  // The headless host's web view can't run agent actions: Off, with why, and still claiming.
-  await app.waitUntil(() => app.texts().includes("This computer’s browser can’t run agent actions yet."));
+  // The headless host's web view runs no page scripts, so the device check's
+  // about:blank probe never answers the bridge handshake (up to 8 s): Off,
+  // with why, and still claiming.
+  await app.waitUntil(() => app.texts().includes("This computer’s browser can’t run agent actions yet."), { timeout: 15_000 });
   expect(app.shows("id:browser-status")).toBe(true);
   expect(app.texts()).toContain("Off");
   expect(app.shows("id:browser-sites-empty")).toBe(true);

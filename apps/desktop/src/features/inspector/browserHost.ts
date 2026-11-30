@@ -6,21 +6,29 @@
 //
 // Every claim, re-read each time, says whether this app has development
 // sites (`configured`; never the list) and whether its web view can run
-// agent actions (`supported`, from browserSupport). The desktop claims even
-// when either is false, so the server sees it online, but it's given no job
+// agent actions (`supported`: a real web view answered the message bridge's
+// handshake, bridgeSupport in bridge.ts). The desktop claims even when
+// either is false, so the server sees it online, but it's given no job
 // then, and a job that still arrives (say the list emptied during a long
 // poll) is refused as `unavailable`.
+//
+// A server from before these fields (Metro 0.7.1) refuses them as unknown
+// (HTTP 422, or 400). The app then claims as older apps did: `{host}` only,
+// and only while it is configured and supported; while it isn't, it doesn't
+// claim at all, so that server counts it offline. Other refusals (401, 403,
+// 404) still stop the host; they never switch it to the older claim.
 //
 // The host id is random per app start and never stored; jobs for a run
 // stick to the host that started serving them while it stays online.
 
-import { lifecycle, signal, untracked, WebView } from "nsh";
+import { lifecycle, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { BrowserCapability, BrowserJob } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
 import { checkPage, exactOrigin, MAX_BROWSER_SITES } from "./addresses";
 import { browserVisible, jobGone, resetBrowser, runJob } from "./browser";
+import { bridgeSupport } from "./bridge";
 import { browserSitesConfigured, browserSitesReady, watchBrowserSites } from "./browserSites";
 
 /** Jobs run at once (approvals wait for the person, so they mustn't block the rest). */
@@ -31,7 +39,8 @@ const MIN_POLL_MS = 1_000;
 export const MAX_APPROVED_RUNS = 64;
 
 export type HostClient = {
-  browserClaim(host: string, capability: BrowserCapability, signal?: AbortSignal): Promise<BrowserJob | null>;
+  /** `capability` null: the older claim, `{host}` only (servers before 0.7.2). */
+  browserClaim(host: string, capability: BrowserCapability | null, signal?: AbortSignal): Promise<BrowserJob | null>;
   browserResult(id: string, host: string, answer: Awaited<ReturnType<typeof runJob>>): Promise<unknown>;
 };
 
@@ -44,22 +53,15 @@ export const browserHostStatus = signal<HostStatus>("off");
 
 /**
  * Whether this app's web view can run agent actions: null until known. One
- * answer for Settings and every claim; set by browserSupport.
+ * answer for Settings and every claim; set from bridgeSupport (a real web
+ * view answered the bridge handshake). A person's own tabs don't depend on
+ * it.
  */
 export const browserSupported = signal<boolean | null>(null);
 
-/**
- * The one capability check for agent actions: a web view that shows pages
- * and evaluates scripts in them. (Stock NSH 0.6.1 on Linux shows pages but
- * can't evaluate; a fallback, if one comes, belongs here.) A person's own
- * tabs don't depend on it.
- */
-export async function browserSupport(): Promise<boolean> {
-  try {
-    const [shows, scripts] = await Promise.all([WebView.available(), WebView.evaluateAvailable()]);
-    return shows === true && scripts === true;
-  } catch { return false; }
-}
+/** A 0.7.1 server refusing the claim's newer fields (not a permission refusal). */
+export const olderClaimRefused = (e: unknown) =>
+  e instanceof ApiError && e.kind === "http" && (e.status === 422 || e.status === 400) && /unknown field/i.test(e.message);
 
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
 
@@ -84,6 +86,7 @@ export async function serveBrowser(
 ): Promise<"stopped" | "refused"> {
   let running = 0;
   let backoff = 1_000;
+  let older = false;
   let freed: (() => void) | null = null;
   const sleep = (ms: number) => new Promise<void>(r => { const t = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
   const answer = (id: string, a: Awaited<ReturnType<typeof runJob>>) =>
@@ -95,6 +98,16 @@ export async function serveBrowser(
     }
     const sent = capability();
     const able = sent.configured && sent.supported;
+    if (older && !able) {
+      // The older server can't be told: don't claim until this app is able.
+      await new Promise<void>(r => {
+        const unwatch = watch ? watch(() => { if (canServe(capability())) done(); }) : () => {};
+        const t = setTimeout(() => done(), 2_000);
+        function done() { clearTimeout(t); unwatch(); signal.removeEventListener("abort", done); r(); }
+        signal.addEventListener("abort", done, { once: true });
+      });
+      continue;
+    }
     const claim = new AbortController();
     const abort = () => claim.abort();
     signal.addEventListener("abort", abort, { once: true });
@@ -102,11 +115,12 @@ export async function serveBrowser(
     let job: BrowserJob | null;
     const began = Date.now();
     try {
-      job = await client.browserClaim(host, sent, claim.signal);
+      job = await client.browserClaim(host, older ? null : sent, claim.signal);
       backoff = 1_000;
     } catch (e) {
       if (signal.aborted || !live()) return "stopped";
       if (claim.signal.aborted) continue; // it became able: claim again, saying so
+      if (!older && olderClaimRefused(e)) { older = true; continue; }
       // 401/403/404: this server can't serve the browser for this session.
       if (e instanceof ApiError && e.kind !== "network" && e.kind !== "timeout" && !e.transient) return "refused";
       await sleep(backoff);
@@ -161,7 +175,7 @@ onSessionStart(() => {
   const unwatchSites = watchBrowserSites(() => { for (const f of [...changes]) f(); });
   controller.signal.addEventListener("abort", unwatchSites, { once: true });
   const watch = (f: () => void) => { changes.add(f); return () => { changes.delete(f); }; };
-  void Promise.all([browserSupport(), browserSitesReady]).then(async ([supported]) => {
+  void Promise.all([bridgeSupport(), browserSitesReady]).then(async ([supported]) => {
     const client = apiClient();
     if (!client || !current()) return;
     browserSupported.set(supported);

@@ -141,9 +141,14 @@ test("a saved Expand comes back; a window too narrow to float the inspector has 
 // ---------------------------------------------------------------- approvals
 
 test("an approval shows the whole origin and asks: Allow for this run, Always allow this site, or Don't allow", async () => {
-  const app = await signIn("./ApprovalProbe.fixture.tsx");
+  // 31 sites saved on this device (127.0.0.1:3000 among them): one more fits.
+  const saved = ["http://127.0.0.1:3000", ...Array.from({ length: 30 }, (_, i) => `http://localhost:${4000 + i}`)];
+  const app = await signIn("./ApprovalProbe.fixture.tsx", { storage: { "metro.browser.sites.v1": JSON.stringify(saved) } });
   await webTab(app);
   await app.waitFor("id:browser-approval:ba-a");
+  // Public http: denied at once, never shown.
+  await app.waitUntil(() => app.storage()["probe.decision.ba-e"] === "deny");
+  expect(app.shows("id:browser-approval:ba-e")).toBe(false);
   await app.waitFor("id:browser-approval:ba-d");
   // Never cut short: every character, and a copy of the exact text.
   expect(app.shows(`label:${LONG}`)).toBe(true);
@@ -171,11 +176,11 @@ test("an approval shows the whole origin and asks: Allow for this run, Always al
   await app.waitUntil(() => app.storage()["probe.decision.ba-b"] === "approve");
   await app.waitUntil(() => JSON.parse(app.storage()["metro.browser.sites.v1"] ?? "[]").includes("http://localhost:5173"));
 
-  // A site the list can't take says why and approves nothing; Don't allow still answers.
+  // The list is full now (32): Always says why and approves nothing; Don't allow still answers.
   await app.press("id:browser-approval-always:ba-c");
   await app.waitFor("id:browser-approval-error:ba-c");
   expect(app.storage()["probe.decision.ba-c"]).toBeUndefined();
-  expect(app.storage()["metro.browser.sites.v1"] ?? "").not.toContain("public.example.org");
+  expect(app.storage()["metro.browser.sites.v1"] ?? "").not.toContain("localhost:5174");
   await app.press("id:browser-approval-deny:ba-c");
   await app.waitUntil(() => app.storage()["probe.decision.ba-c"] === "deny");
   await app.waitFor("id:browser-approval:ba-c", { state: "gone" });

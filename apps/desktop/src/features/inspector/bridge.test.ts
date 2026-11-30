@@ -201,7 +201,7 @@ async function agentTab(opts: Opts = {}) {
   const nav = (u: string, loading: boolean): WebViewNavigation => ({ url: u, title: loading ? "" : "T", loading, canGoBack: true, canGoForward: false });
   const fake = fakeBridgePage({
     url: () => url,
-    post: data => pageMessage(id, data),
+    post: data => pageMessage(id, view, data),
     answer: (body, here) => {
       calls.push(body);
       return opts.onBody ? opts.onBody(body, here, { id }) : { url: here, title: "T" };
@@ -255,7 +255,7 @@ test("browser: a click whose answer is lost is outcome-unknown, sent once, never
   } });
   await t.run("snapshot");
   const clicks = () => t.calls.filter(b => b.includes("el.click()")).length;
-  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "timeout" });
+  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "action_uncertain" });
   expect(clicks()).toBe(1);
 });
 
@@ -272,7 +272,7 @@ test("browser: a navigation report (same address too) while a click is out aband
     return { url, title: "T" };
   } });
   await t.run("snapshot");
-  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "timeout" });
+  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "action_uncertain" });
   expect(t.calls.filter(b => b.includes("el.click()")).length).toBe(1);
 });
 
@@ -285,7 +285,7 @@ test("browser: Take over while a type is out abandons it as outcome-unknown", as
     return { url, title: "T" };
   } });
   await t.run("snapshot");
-  expect(await t.run("type", { ref, text: "hi" })).toEqual({ ok: false, error: "timeout" });
+  expect(await t.run("type", { ref, text: "hi" })).toEqual({ ok: false, error: "action_uncertain" });
 });
 
 test("browser: action answers must match their schema; page errors pass only from the fixed set", async () => {
@@ -293,9 +293,9 @@ test("browser: action answers must match their schema; page errors pass only fro
     [{ error: "not_editable" }, { ok: false, error: "not_editable" }],
     [{ error: "unknown_ref" }, { ok: false, error: "unknown_ref" }],
     [{ error: "no_page" }, { ok: false, error: "no_page" }],
-    [{ error: "hidden" }, { ok: false, error: "timeout" }],
-    [{ ok: true, url: "https://elsewhere.example/" }, { ok: false, error: "timeout" }],
-    [{ ok: 1 }, { ok: false, error: "timeout" }],
+    [{ error: "hidden" }, { ok: false, error: "action_uncertain" }],
+    [{ ok: true, url: "https://elsewhere.example/" }, { ok: false, error: "action_uncertain" }],
+    [{ ok: 1 }, { ok: false, error: "action_uncertain" }],
   ] as const) {
     let ref = "";
     const t = await agentTab({ onBody: (body, url) => {
@@ -355,4 +355,54 @@ test("approvals: a malformed request is denied without showing a card", async ()
   expect(approvals().map(a => [a.origin, a.listed])).toEqual([["http://localhost:5173", false]]);
   decide(`bj_${"a".repeat(32)}`, "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+});
+
+// ---------------------------------------------------------------- the device check
+
+import { bridgeSupport, PROBE_MS, probeAttached, probeLoad, probeMessage, probing, resetBridgeSupport } from "./bridge";
+
+test("device check: passes once a real probe view answers the handshake, with no address guard", async () => {
+  resetBridgeSupport();
+  const seen: string[] = [];
+  const view: BridgeView = { injectJavaScript: s => {
+    seen.push(s);
+    const c = parseInjected(s)!;
+    setTimeout(() => probeMessage(env(c.id, { ok: true, value: { metro: "hello" } })), 1);
+  } };
+  const result = bridgeSupport(async () => true);
+  await tick();
+  expect(probing()).toBe(true);
+  probeAttached(view);
+  probeLoad();
+  expect(await result).toBe(true);
+  expect(probing()).toBe(false);
+  expect(seen.length).toBe(1);
+  expect(parseInjected(seen[0]!)!.hello).toBe(true);
+  expect(parseInjected(seen[0]!)!.scope).toBe(null);
+  // Kept for the app's run: no second probe.
+  expect(await bridgeSupport(async () => true)).toBe(true);
+  expect(seen.length).toBe(1);
+  resetBridgeSupport();
+});
+
+test("device check: fails without a web view, or when the probe never answers (a forged or other view's answer doesn't count)", async () => {
+  resetBridgeSupport();
+  expect(await bridgeSupport(async () => false)).toBe(false);
+  expect(probing()).toBe(false);
+  const other = manual();
+  const view: BridgeView = { injectJavaScript: s => {
+    const c = parseInjected(s)!;
+    // Wrong shape, then the right one from another view: neither passes.
+    probeMessage(env(c.id, { ok: true, value: { metro: "hello", x: 1 } }));
+    bridgeMessage(other.view, env(c.id, { ok: true, value: { metro: "hello" } }));
+  } };
+  const started = Date.now();
+  const result = bridgeSupport(async () => true);
+  await tick();
+  probeAttached(view);
+  expect(await result).toBe(false);
+  expect(Date.now() - started >= PROBE_MS - 100).toBe(true);
+  expect(probing()).toBe(false);
+  expect(bridgePending()).toBe(0);
+  resetBridgeSupport();
 });

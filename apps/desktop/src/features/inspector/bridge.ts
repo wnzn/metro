@@ -222,11 +222,11 @@ const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
  * independent (no agent tab needed) and without network. A pass is kept
  * for the app's run; a failure is checked again on the next call.
  */
-export function bridgeSupport(): Promise<boolean> {
+export function bridgeSupport(available: () => Promise<boolean> = () => WebView.available()): Promise<boolean> {
   if (probeResult) return Promise.resolve(true);
   probeRun ??= (async () => {
     try {
-      if (await WebView.available() !== true) return false;
+      if (await available() !== true) return false;
       const deadline = Date.now() + PROBE_MS;
       const loaded = new Promise<void>(r => { probeLoaded = r; });
       probing.set(true);
@@ -239,6 +239,8 @@ export function bridgeSupport(): Promise<boolean> {
         if (greetedBack(await send(view, HELLO, null, Math.min(1_000, Math.max(1, deadline - Date.now()))))) {
           return probeResult = true;
         }
+        // A wrong or instant answer mustn't spin: pause before trying again.
+        await delay(250);
       }
       return false;
     } catch {

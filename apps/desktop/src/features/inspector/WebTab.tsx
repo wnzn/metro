@@ -29,7 +29,7 @@
 //   browser.
 
 import { announce, cleanup, effect, openUrl, signal } from "nsh";
-import type { WebViewDownload } from "nsh";
+import type { WebViewDownload, WebViewRef } from "nsh";
 import { rmdir, unlink } from "fs/promises";
 import proc from "process";
 import type { RoomEvent } from "../../api/client";
@@ -317,7 +317,9 @@ export function BrowserLayer() {
 function TabFrame(props: { tab: BrowserTab; shown: boolean }) {
   const id = props.tab.id;
   const src = props.tab.src; // Later address-bar loads use the existing native ref.
-  cleanup(() => attachView(id, null));
+  // The web view this frame mounted: page messages count only from it.
+  let view: WebViewRef | null = null;
+  cleanup(() => { view = null; attachView(id, null); });
   const onDownload = (e: WebViewDownload) => {
     if (e.state === "started") {
       announce("Downloads aren't available here. Open the page in your browser to download files.");
@@ -331,9 +333,9 @@ function TabFrame(props: { tab: BrowserTab; shown: boolean }) {
   return (
       <BrowserFrame src={src} hidden={!props.shown} testID={props.shown ? "web-browser-view" : `web-browser-view:${id}`}
         accessibilityLabel={`Web page ${props.tab.url || "blank"}`} beforeContent={props.tab.agent ? CONSOLE_SCRIPT : undefined}
-        viewRef={node => attachView(id, node)}
+        viewRef={node => { view = node; attachView(id, node); }}
         onNavigation={e => { navigated(id, e); }}
-        onMessage={data => pageMessage(id, data)}
+        onMessage={data => pageMessage(id, view, data)}
         onDownload={onDownload}
         onError={() => loadFailed(id, "This page couldn't load here. Try Reload, or open it in your browser.")} />
   );

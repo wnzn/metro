@@ -9,7 +9,9 @@
 // - `POST /v1/browser/claim` `{host, configured, supported}` waits up to
 //   20 s for a job. `configured`: this app has development sites (never
 //   which); `supported`: its web view can run agent actions. Either false
-//   and the app counts as online but is given no job.
+//   and the app counts as online but is given no job. Servers before 0.7.2
+//   refuse both fields; then the app sends `{host}` only, and only while
+//   both hold (browserHost.ts).
 //   `POST /v1/browser/jobs/{id}/result` answers it. Only the person's own
 //   session claims and answers their jobs; the web app never claims.
 
@@ -63,9 +65,9 @@ export function browserApi(request: RequestFn) {
     setBrowserSpaceMode: (spaceId: string, mode: BrowserMode | null) =>
       prefs(request("PUT", `/v1/browser/spaces/${encodeURIComponent(spaceId)}/policy`, { mode })),
     /** One long poll: a job, or null after about 20 s. */
-    browserClaim: async (host: string, capability: BrowserCapability, signal?: AbortSignal) =>
+    browserClaim: async (host: string, capability: BrowserCapability | null, signal?: AbortSignal) =>
       parseBrowserJob(await request("POST", "/v1/browser/claim",
-        { host, configured: capability.configured, supported: capability.supported }, signal, 35_000)),
+        capability ? { host, configured: capability.configured, supported: capability.supported } : { host }, signal, 35_000)),
     browserResult: (id: string, host: string, answer: { ok: true; response: Record<string, unknown> } | { ok: false; error: string }) =>
       request("POST", `/v1/browser/jobs/${encodeURIComponent(id)}/result`, { host, ...answer }),
   };

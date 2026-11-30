@@ -12,7 +12,7 @@
 // - Fixed DOM actions check the live page and its snapshot in the same
 //   script as the action, sent through the message bridge (bridge.ts); no
 //   `evaluate`, and no native or trusted input. A click or type whose
-//   answer is lost is reported as such (`timeout`), never retried.
+//   answer is lost is reported as such (`action_uncertain`), never retried.
 // - The agent's tab stays on exact development origins authorized for
 //   the run. Other navigation is stopped when NSH reports it (addresses.ts).
 // - Approvals reach this app as jobs too: the Web tab shows the request and
@@ -255,10 +255,13 @@ export function attachView(id: string, view: PageView | null) {
   }
 }
 
-/** A message the page in tab `id` posted (its web view's `onMessage`). Untrusted. */
-export function pageMessage(id: string, data: unknown) {
-  const view = views.get(id);
-  if (view) bridgeMessage(view, data);
+/**
+ * A message the page in web view `from` posted (its `onMessage`), shown in
+ * tab `id`. Untrusted. It counts only while `from` is still that tab's
+ * view: the sender is the view that emitted it, never looked up by tab.
+ */
+export function pageMessage(id: string, from: PageView | null, data: unknown) {
+  if (from && views.get(id) === from) bridgeMessage(from, data);
 }
 
 /**
@@ -437,7 +440,7 @@ const LOG = `(function() {
 })()`;
 
 /** What a click or type answers when its outcome is unknown: it may have happened. */
-const OUTCOME_UNKNOWN = "timeout";
+export const OUTCOME_UNKNOWN = "action_uncertain";
 const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable"];
 
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;

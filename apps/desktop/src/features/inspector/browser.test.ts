@@ -16,7 +16,7 @@ import type { BrowserJob } from "../../api/browser";
 import { fakeBridgePage } from "../../../test/fakePage";
 import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 
-type Call = { kind: string; arg?: unknown };
+type Call = { kind: string; arg?: unknown; script?: string };
 
 /** A web view that "loads" synchronously and answers scripts with `answer`. */
 function fakeView(id: string, answer?: (script: string, url: string) => unknown) {
@@ -27,9 +27,9 @@ function fakeView(id: string, answer?: (script: string, url: string) => unknown)
   // "evaluate" (the handshake isn't), and answers come back as page messages.
   const page = fakeBridgePage({
     url: () => url,
-    post: data => pageMessage(id, data),
-    answer: async (body, here) => {
-      calls.push({ kind: "evaluate", arg: body });
+    post: data => pageMessage(id, view, data),
+    answer: async (body, here, call) => {
+      calls.push({ kind: "evaluate", arg: body, script: call.script });
       return { value: answer ? await answer(body, here) : { url: here, title: `Title of ${here}` } };
     },
   });
@@ -216,7 +216,8 @@ test("snapshot, click and type use fixed document-scoped scripts, even with nati
   const { made, run } = autoView((script, url) => {
     const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
     if (seed) return { url, title: "Ex", text: "Hello", buttons: [{ ref: `e${Number(seed[1]) + 1}` }], fields: [{ ref: `e${Number(seed[1]) + 2}` }] };
-    return { ok: true, url, title: "Ex" };
+    // A click or type answers exactly { ok: true }; a read, its address and title.
+    return script.includes("__metroSnapshot === state") ? { ok: true } : { url, title: "Ex" };
   }, () => { nativeCalls++; });
   await run(job("open", { url: "https://example.com/" }));
   const snap = await run(job("snapshot")) as any;
@@ -230,7 +231,9 @@ test("snapshot, click and type use fixed document-scoped scripts, even with nati
   expect(scripts[2]).toContain(`("${clickRef}",`);
   expect(scripts[3]).toContain(JSON.stringify("a \"quoted\" </script>"));
   expect(scripts[3]).toContain("HTMLFormElement.prototype.requestSubmit.call(form)");
-  expect(scripts[3]).toContain('location.href === "https://example.com/"');
+  // The exact top-frame address guard is the bridge wrapper's, around the body.
+  const wrapped = made[tabs()[0]!.id]!.filter(c => c.kind === "evaluate").map(c => String(c.script));
+  expect(wrapped[3]).toContain('window !== window.top || location.origin !== "https://example.com" || location.href !== "https://example.com/"');
   expect(nativeCalls).toBe(0);
   expect(await run(job("click", { ref: "document.body" }))).toEqual({ ok: false, error: "unknown_ref" });
   resetBrowser();
@@ -240,12 +243,13 @@ test("a form action reports no destination metadata after a navigation", async (
   resetBrowser();
   const { run } = autoView((script, url) => {
     const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
-    if (seed) return { url, fields: [{ ref: `e${Number(seed[1]) + 1}` }] };
+    if (seed) return { url, title: "Ex", fields: [{ ref: `e${Number(seed[1]) + 1}` }] };
     if (script.includes("requestSubmit.call(form)")) {
-      navigated(tabs()[0]!.id, { url: "https://example.org/", title: "New page", loading: false, canGoBack: true, canGoForward: false });
-      return { ok: true, url: "https://example.org/", title: "New page" };
+      // The page navigates as the form submits; the answer was already posted.
+      setTimeout(() => navigated(tabs()[0]!.id, { url: "https://example.org/", title: "New page", loading: false, canGoBack: true, canGoForward: false }), 0);
+      return { ok: true };
     }
-    return { url };
+    return { url, title: "Ex" };
   });
   await run(job("open", { url: "https://example.com/" }));
   const field = (await run(job("snapshot")) as any).response.fields[0].ref;
@@ -258,7 +262,7 @@ test("a same-URL reload invalidates refs and a later snapshot never reuses them"
   resetBrowser();
   const { run, made } = autoView((script, url) => {
     const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
-    return { url, buttons: seed ? [{ ref: `e${Number(seed[1]) + 1}` }] : [] };
+    return { url, title: "Ex", buttons: seed ? [{ ref: `e${Number(seed[1]) + 1}` }] : [] };
   });
   const url = "https://example.com/";
   await run(job("open", { url }));
@@ -305,7 +309,7 @@ test("console reads only from a live document and drops results if navigation cr
   let change = false;
   const { run } = autoView((script, url) => {
     if (change) navigated(tabs()[0]!.id, { url: "https://example.org/", title: "Elsewhere", loading: false, canGoBack: true, canGoForward: false });
-    return script.includes("document.__metroConsole") ? { url, entries: [{ level: "log", text: "Rendered" }], dropped: 0 } : { url };
+    return script.includes("document.__metroConsole") ? { url, title: "Ex", entries: [{ level: "log", text: "Rendered" }], dropped: 0 } : { url, title: "Ex" };
   });
   await run(job("open", { url: "https://example.com/" }));
   expect((await run(job("console")) as any).response.entries).toEqual([{ level: "log", text: "Rendered" }]);
@@ -317,9 +321,9 @@ test("console reads only from a live document and drops results if navigation cr
 test("approvals show until the person answers; the answer is the job's", async () => {
   resetBrowser();
   setRevealer(() => true);
-  const pending = runJob({ id: "bj_" + "a".repeat(32), op: "approve", request: { approval_id: "ba-1", kind: "origin", url: "http://localhost:3000/", agent: "Scout" } });
+  const pending = runJob({ id: "bj_" + "a".repeat(32), op: "approve", request: { approval_id: "ba-1", kind: "origin", url: "http://localhost:3000/", origin: "http://localhost:3000", agent: "Scout" } });
   await new Promise(r => setTimeout(r, 0));
-  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "origin", url: "http://localhost:3000/", agent: "Scout" }]);
+  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "origin", url: "http://localhost:3000/", origin: "http://localhost:3000", agent: "Scout", listed: false }]);
   decide("bj_" + "a".repeat(32), "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
   expect(approvals()).toEqual([]);
@@ -366,7 +370,7 @@ test("desktop development jobs require explicit local approval and the foregroun
     expect(await serve(job("approve", bad))).toEqual(deny);
     expect(approvals()).toEqual([]);
   }
-  const approval = job("approve", { kind: "origin", url, origin });
+  const approval = job("approve", { kind: "origin", url, origin, approval_id: "ba-1" });
   const unobserved = serve(approval);
   visible = false;
   decide(approval.id, "approve");
@@ -396,7 +400,7 @@ test("desktop development jobs require explicit local approval and the foregroun
   expect(activeTabId()).toBe(manualTab);
   activeTabId.set(agentTab);
   expect((await serve(job("snapshot"))).ok).toBe(true);
-  expect(String(f.calls.at(-1)?.arg)).toContain('location.origin === "https://example.com"');
+  expect(String(f.calls.at(-1)?.script)).toContain('location.origin !== "https://example.com"');
   visible = false;
   expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "hidden" });
   visible = true;
@@ -419,7 +423,7 @@ test("approvals are remembered for a bounded number of runs, oldest forgotten fi
   const origin = "http://localhost:3000";
   const serve = developmentJobs(() => true, () => true, () => true);
   const approve = async (run: string) => {
-    const a = job("approve", { kind: "origin", url: `${origin}/`, origin, run_id: run });
+    const a = job("approve", { kind: "origin", url: `${origin}/`, origin, run_id: run, approval_id: `ba-${run}` });
     const p = serve(a);
     decide(a.id, "approve");
     return p;
@@ -561,4 +565,88 @@ test("approval records read as browser activity; anyone else's event of that kin
     .toBe("Tool · Open browser page · complete");
   expect(activityOf({ kind: "tool_result", text: "browser_open: no page\nStopped an unapproved development origin" })?.tone)
     .toBe("danger");
+});
+
+test("an older server refusing the new claim fields gets {host} only, and only while the app is able", async () => {
+  const { ApiError } = await import("../../api/client");
+  const controller = new AbortController();
+  let cap = { configured: true, supported: true };
+  const listeners = new Set<() => void>();
+  const watch = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+  const sent: unknown[] = [];
+  const client = {
+    // Metro 0.7.1: deny_unknown_fields on {host}, so the new fields are 422.
+    browserClaim: async (_host: string, capability: unknown) => {
+      sent.push(capability);
+      if (capability !== null) throw new ApiError("http", "POST /v1/browser/claim failed with HTTP 422: Failed to deserialize the JSON body into the target type: unknown field `configured`, expected `host` at line 1 column 52", 422);
+      await new Promise(r => setTimeout(r, 2));
+      return null;
+    },
+    browserResult: async () => {},
+  };
+  const done = serveBrowser(client, () => true, controller.signal, async () => ({ ok: true, response: { v: 1 } }),
+    "bh_" + "d".repeat(32), () => cap, watch);
+  await new Promise(r => setTimeout(r, 30));
+  expect(sent[0]).toEqual({ configured: true, supported: true });
+  expect(sent.slice(1).every(c => c === null)).toBe(true);
+  expect(sent.length >= 2).toBe(true);
+  // Unable (the list emptied): no claim at all, so that server sees it offline.
+  cap = { configured: false, supported: true };
+  await new Promise(r => setTimeout(r, 1_100));
+  const quiet = sent.length;
+  await new Promise(r => setTimeout(r, 300));
+  expect(sent.length).toBe(quiet);
+  // Able again: the change wakes it and it claims {host} at once.
+  cap = { configured: true, supported: true };
+  for (const l of [...listeners]) l();
+  await new Promise(r => setTimeout(r, 20));
+  expect(sent.length > quiet).toBe(true);
+  expect(sent.at(-1)).toBe(null);
+  controller.abort();
+  expect(await done).toBe("stopped");
+});
+
+test("a permission refusal (403) stops the host and never switches to the older claim", async () => {
+  const { ApiError } = await import("../../api/client");
+  const sent: unknown[] = [];
+  const client = {
+    browserClaim: async (_host: string, capability: unknown) => { sent.push(capability); throw new ApiError("forbidden", "unknown field", 403); },
+    browserResult: async () => {},
+  };
+  expect(await serveBrowser(client, () => true, new AbortController().signal, async () => ({ ok: true, response: { v: 1 } }), "bh_" + "c".repeat(32)))
+    .toBe("refused");
+  expect(sent).toEqual([{ configured: true, supported: true }]);
+  // A 422 for another reason isn't the older server either.
+  const { olderClaimRefused } = await import("./browserHost");
+  expect(olderClaimRefused(new ApiError("http", "host must be bh_ and 32 hex digits", 422))).toBe(false);
+  expect(olderClaimRefused(new ApiError("http", "unknown field `supported`", 400))).toBe(true);
+});
+
+test("a page message counts only from the web view the tab has now", async () => {
+  resetBrowser();
+  const id = openTab("https://dev.example.com/a")!;
+  const injected: string[] = [];
+  const view: PageView = { injectJavaScript: s => { injected.push(s); }, load() {}, goBack() {}, goForward() {}, reload() {}, stopLoading() {} };
+  const old: PageView = { ...view, injectJavaScript: () => {} };
+  attachView(id, old);
+  attachView(id, view);
+  const { bridgeCall, bridgePending } = await import("./bridge");
+  const call = bridgeCall(view, "({})", "https://dev.example.com/a");
+  const hid = /id = "([0-9a-f]{32})"/.exec(injected[0]!)![1]!;
+  const hello = JSON.stringify({ metro_bridge: 1, id: hid, ok: true, value: { metro: "hello" } });
+  // From the tab's previous view, or with no sender: ignored.
+  pageMessage(id, old, hello);
+  pageMessage(id, null, hello);
+  await new Promise(r => setTimeout(r, 0));
+  expect(injected.length).toBe(1);
+  pageMessage(id, view, hello);
+  await new Promise(r => setTimeout(r, 0));
+  expect(injected.length).toBe(2);
+  // The tab drops its view: the body's answer from it counts no more.
+  const bid = /id = "([0-9a-f]{32})"/.exec(injected[1]!)![1]!;
+  attachView(id, null);
+  pageMessage(id, view, JSON.stringify({ metro_bridge: 1, id: bid, ok: true, value: {} }));
+  expect(await call).toEqual({ ok: false, error: "abandoned", sent: true });
+  expect(bridgePending()).toBe(0);
+  resetBrowser();
 });

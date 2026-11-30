@@ -13,7 +13,7 @@ export function parseInjected(script: string): Injected | null {
   if (!id || body === undefined) return null;
   const guard = /location\.origin !== ("(?:[^"\\]|\\.)*") \|\| location\.href !== ("(?:[^"\\]|\\.)*")\)/.exec(script);
   const scope = guard ? { origin: JSON.parse(guard[1]!) as string, url: JSON.parse(guard[2]!) as string } : null;
-  return { id, hello: body === `{ metro: "hello" }`, scope, body, script };
+  return { id, hello: body === `({ metro: "hello" })`, scope, body, script };
 }
 
 export type FakeAnswer =
