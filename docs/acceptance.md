@@ -151,6 +151,15 @@ Server Clippy with warnings denied, Cargo formatting, and NSH typecheck
 passed. Affected desktop suites passed: browser (32), inspector layout
 (5), inspector (40), browser settings (4), and web search settings (18).
 
+The final source cleanup restored the 0.7.2 Room identity verbatim. The
+unchanged prompt guard passed at `(4094, 3876, 8)` for Space and
+`(2878, 1547, 3)` for Chat. The Rust prompt and browser tests, server
+Clippy, formatting, NSH typecheck, browser settings and inspector layout
+tests passed. A native GTK/WebKitGTK check with outbound networking
+disabled confirmed that **Browser settings…** shows the Agent browser
+heading, Status and policy controls without answering the pending
+approval. Screenshot: `~/.cache/metro-071/scratch/browser-settings-heading.3TqVmD/heading-visible.png`.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)

@@ -177,6 +177,9 @@ switch overrides the requester's browser policy. On upgrade, Metro adds
 switch once for existing accounts: older versions couldn't distinguish a
 saved Off from the old default. Changes you make after upgrading stick.
 The upgrade does not change your browser policy or Space overrides.
+The upgrade adds **Browse in Web** to every existing agent with a readable
+tool list, even an empty one; Space owners who want it off should review
+their agents' tools in **Space settings → Agents**.
 
 **Your policy.** Choose a default and, optionally, a different policy
 for each Space:

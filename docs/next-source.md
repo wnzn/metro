@@ -8,6 +8,9 @@ An enabled agent can browse public HTTPS in the foreground desktop app
 without a saved site. Browse in Web and the Personal Chat browser switch
 are on by default, including a one-time upgrade for existing agents and
 accounts. Later opt-outs stick; saved browser policies don't change.
+The upgrade adds **Browse in Web** to every existing agent with a readable
+tool list, even an empty one; Space owners who want it off should review
+their agents' tools in **Space settings → Agents**.
 Agents and the address field accept bare hosts like `google.com`.
 **Ask every time** is the default and asks once per
 exact site per run. **Allow always** lets the agent open any public HTTPS

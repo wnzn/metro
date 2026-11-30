@@ -13,6 +13,9 @@ Personal Chat. On upgrade, Metro adds the tool once to readable saved
 agent lists and turns the Chat switch on once for existing accounts:
 older versions couldn't distinguish a saved Off from the old default.
 Later choices stick. Your browser policy and Space overrides don't change.
+The upgrade adds **Browse in Web** to every existing agent with a readable
+tool list, even an empty one; Space owners who want it off should review
+their agents' tools in **Space settings → Agents**.
 The address field and agent both accept bare hosts like `google.com`.
 
 Choose a default policy in **Settings → Web search → Agent browser**,

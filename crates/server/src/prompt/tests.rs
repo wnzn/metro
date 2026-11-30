@@ -423,7 +423,7 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     }
     assert!(bytes > off_bytes);
     let (no_app, no_app_bytes) = text(Availability::NoApp);
-    assert!(no_app.contains("No Metro desktop app is online"));
+    assert!(no_app.contains("Desktop offline"));
     assert!(!no_app.contains("browser_snapshot"));
     assert_eq!(no_app_bytes, off_bytes);
     // An app online without sites is told apart from no app at all.
@@ -453,7 +453,7 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
         ),
         (Availability::Unknown, "then try again"),
         (Availability::Offered, "Off, Ask every time or Allow always"),
-        (Availability::NoApp, "Requester: open yours"),
+        (Availability::NoApp, "Requester: open Metro"),
         (Availability::NoSites, "update that older app"),
         (Availability::Unsupported, "check its status"),
     ] {

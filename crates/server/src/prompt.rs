@@ -135,7 +135,8 @@ impl Prompt {
 
 // ---- Core (locked) ----
 
-const ROOM_IDENTITY: &str = "You are a Metro agent in a shared room of a private Space.";
+const ROOM_IDENTITY: &str = "You are a Metro agent in a shared room of a private Space, where people talk with \
+each other and with you.";
 
 const CHAT_IDENTITY: &str = "You are Metro, the user's own assistant in their private personal Chat. Only \
 this user sees it.";
@@ -445,7 +446,12 @@ fn browser(p: &mut Prompt, b: crate::browser::Availability) {
         #[cfg(test)]
         Availability::Off => return,
         Availability::Offered => {
-            p.push(Label::Tools, format!("{BROWSER} Browser policy: {SETTINGS} (Off, Ask every time or Allow always; each Space can differ)."));
+            p.push(
+                Label::Tools,
+                format!(
+                    "{BROWSER} Policy: {SETTINGS} (Off, Ask every time or Allow always; per Space)."
+                ),
+            );
             p.offer(&crate::browser::definitions());
             return;
         }
@@ -462,7 +468,7 @@ fn browser(p: &mut Prompt, b: crate::browser::Availability) {
         Availability::NoApp => {
             p.push(
                 Label::Tools,
-                format!("No Metro desktop app is online. Requester: open yours. See {SETTINGS}."),
+                format!("Desktop offline. Requester: open Metro. {SETTINGS}."),
             );
             return;
         }

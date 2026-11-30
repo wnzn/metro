@@ -136,7 +136,7 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
   };
   void load();
   return (
-    <SettingsGroup title="Agent browser" testID="browser-settings" focusTitle={props.focusTitle}
+    <SettingsGroup title="Agent browser" testID="browser-settings" focusTitle={props.focusTitle} titleAlignment="center"
       description={isWebApp()
         ? `Agents can use a private browser tab in your Metro desktop app, which you watch live. ${DESKTOP_ONLY}.`
         : "Agents can browse in a private tab in the Web tab. Keep it in view while they work, or choose Take over to pause them."}>
