@@ -213,6 +213,20 @@ dictation notice and recording controls in light and dark at wide and
 narrow widths for keyboard focus, contrast, spacing and wrapping. No real
 microphone or playback was tested in this review.
 
+### M1 voice re-review fixes (source only, local)
+
+- `cargo test --locked -p metro-server --test voice`: 3 passed. Two
+  clients and a held loopback provider response verified that opt-out
+  blocks new automatic provider calls and withholds stale audio even after
+  re-enabling. Manual speech still works with automatic reading off.
+- NSH 0.6.1 `nsh check` and `nsh test src/features/voice/Voice.test.tsx`:
+  19 passed in the final run. Headless coverage includes delayed playback
+  after another client opts out, leaving the Settings microphone test at
+  each stage, picker isolation on sign-out, and no capture on older
+  servers. The tests use stand-ins for the browser recorder and launcher.
+- The real-app visual gate, real microphone permission/capture and audio
+  playback were not exercised in this lane.
+
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 
 **What was published.** The stable

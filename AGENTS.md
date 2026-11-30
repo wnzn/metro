@@ -491,16 +491,24 @@ The rules describe the current source. For the published changes, see
 - `POST /v1/voice/transcribe` (one recording, at most 20 MiB, a WAV at most
   10 minutes) answers text to the caller only; `POST /v1/voice/speech`
   (at most 4,096 characters) answers MP3, `no-store`. `space_id` scopes a
-  Space share and requires membership. Metro never stores, logs or indexes
-  the audio or text; docs and UI say the endpoint's owner hears or receives
-  it. Choices (connection, voice, read replies aloud, off by default) are
+  Space share and requires membership. The server never stores, logs or
+  indexes voice request audio or text or generated MP3s. The primary desktop
+  window may stage a private MP3 for playback; a crash can leave it for
+  startup cleanup. Docs and UI say the endpoint's operator receives the
+  recording or text. Connection, voice and automatic reading choices are
   per person in `voice_settings`.
 - Dictation puts text in the draft and never sends. One dictation and one
   reading at a time; a dictation ends, inserting nothing, when its
-  conversation changes. Agent replies are read automatically only with the
-  opt-in, only newer than the conversation's newest event when it loaded,
-  only in the conversation on screen, only while `lifecycle()` is active.
-- Recording: the web app uses the browser's MediaRecorder; the desktop app
+  conversation changes or the Settings test closes. Agent replies are read
+  automatically only with the account opt-in (off by default), only newer
+  than the conversation's newest event when it loaded, only in the
+  conversation on screen and while `lifecycle()` is active. Automatic speech
+  carries the current settings revision, checked with the opt-in before
+  provider dispatch, before returning audio and again before playback.
+  Manual Read aloud does not require the opt-in.
+- Recording needs confirmed server support and a configured transcription
+  connection. The web app needs a secure context and browser microphone
+  APIs; it uses MediaRecorder. The desktop app
   asks its launcher (NSH 0.6.1 has no microphone API), which records the
   default input with cpal through the bridge (`/v1/mic/start|stop|cancel`,
   same token and origin checks) as a 16 kHz mono WAV, in memory only, at most
