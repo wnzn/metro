@@ -38,6 +38,7 @@ pub mod profiles;
 pub mod prompt;
 pub mod providers;
 pub mod quick_search;
+pub mod refs;
 pub mod replies;
 pub mod run_retry;
 pub mod runner_caps;
@@ -399,6 +400,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::pages::router())
         // Metro in Chat: Spaces access and stopping a Chat turn.
         .merge(crate::meta::router())
+        .merge(crate::refs::router())
         // Conversation compaction: the auto setting and `/compact`.
         .merge(crate::compaction::router())
         // Deleting a message: Space rooms and threads, personal Chat, DMs.

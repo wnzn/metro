@@ -55,6 +55,8 @@ pub struct Outgoing {
     /// runs it starts afterwards, in the background. The sender collects
     /// the sender-only notes with [`crate::decisions`].
     pub defer_decisions: bool,
+    /// Items of this Space tagged with `#` ([`crate::refs`]).
+    pub refs: Vec<crate::refs::Ref>,
 }
 
 impl Outgoing {
@@ -74,6 +76,7 @@ impl Outgoing {
             reply_to_agent: true,
             via: None,
             defer_decisions: false,
+            refs: Vec::new(),
         }
     }
 }
@@ -169,6 +172,20 @@ pub async fn post_room_message(
         spans,
     )
     .map_err(ApiError::bad_request)?;
+    let refs = crate::refs::checked(
+        state,
+        &who.id,
+        crate::refs::Scope::Space(space.id.clone()),
+        &msg.text,
+        &text,
+        &msg.refs,
+    )
+    .await?;
+    if let Some(refs) = &refs
+        && crate::refs::overlaps(refs, spans.iter().map(|s| (s.start, s.end)))
+    {
+        return Err(ApiError::bad_request("a tagged item overlaps a mention"));
+    }
     // A reply to an agent's reply asks that agent, unless the sender opted
     // out. The agent doesn't read attachments, so a reply needs words.
     let mut reply_note = None;
@@ -270,6 +287,7 @@ pub async fn post_room_message(
     let meta = MessageMeta {
         reply_to: msg.reply_to,
         via: msg.via,
+        refs,
         ..MessageMeta::default()
     };
     let (writer, ids, stored_text) = (author.clone(), msg.asset_ids, text.clone());

@@ -128,8 +128,17 @@ impl Ctx {
             e.kind == crate::db::kind::MESSAGE && e.actor_id.as_deref() == Some(user)
         };
         let previous: Vec<&crate::db::Event> = earlier.iter().rev().filter(mine).collect();
-        let mut own = vec![trigger.text.clone()];
-        own.extend(previous.iter().take(OWN_MESSAGES).map(|e| e.text.clone()));
+        // A Space the person tagged with `#` counts as named by them: its id
+        // is among their words ([`crate::refs`]).
+        fn words(e: &crate::db::Event) -> Vec<String> {
+            let mut out = vec![e.text.clone()];
+            out.extend(crate::refs::space_ids(
+                e.meta.refs.as_deref().unwrap_or_default(),
+            ));
+            out
+        }
+        let mut own = words(trigger);
+        own.extend(previous.iter().take(OWN_MESSAGES).flat_map(|e| words(e)));
         Self {
             state: state.clone(),
             user: user.to_owned(),

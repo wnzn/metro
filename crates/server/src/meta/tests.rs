@@ -203,3 +203,62 @@ async fn output_fits_the_turn_budget_by_dropping_list_items() {
     assert!(text.len() <= budget::MAX_OUTPUT_BYTES - st.config.limits.max_tool_output_to_model + 1);
     assert!(c.budget.admit(budget::Kind::Read).is_err());
 }
+
+#[tokio::test]
+async fn a_tagged_space_counts_as_named_by_the_user() {
+    let st = state().await;
+    let message = |text: &str, refs| crate::db::Event {
+        id: 1,
+        kind: crate::db::kind::MESSAGE.to_owned(),
+        actor: "bob".to_owned(),
+        actor_id: Some("bob".to_owned()),
+        text: text.to_owned(),
+        mentions: json!([]),
+        spans: None,
+        audience: "agent".to_owned(),
+        activity: None,
+        created_at: None,
+        attachments: Vec::new(),
+        meta: crate::db::MessageMeta {
+            refs,
+            ..Default::default()
+        },
+        replies: None,
+    };
+    let space = |id: &str| crate::db::SpaceView {
+        id: id.to_owned(),
+        name: "Design".to_owned(),
+        description: String::new(),
+        icon: None,
+        role: crate::db::Role::Member,
+        runner_paired: false,
+    };
+    let tagged = Some(vec![crate::refs::Ref {
+        kind: crate::refs::Kind::Space,
+        id: "s-abc".to_owned(),
+        start: 0,
+        end: 4,
+    }]);
+    let turn = Activity::chat();
+    let ctx = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message("#Des post it there", tagged),
+        &[],
+    );
+    assert!(super::send::named_by_user(&ctx.own_text, &space("s-abc")));
+    let plain = Ctx::new(
+        &st,
+        "bob",
+        None,
+        &turn,
+        &message("post it there", None),
+        &[],
+    );
+    assert!(!super::send::named_by_user(
+        &plain.own_text,
+        &space("s-abc")
+    ));
+}

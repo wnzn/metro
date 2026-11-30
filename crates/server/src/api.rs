@@ -654,6 +654,9 @@ pub struct PostMessage {
     /// (see [`crate::decisions`]).
     #[serde(default)]
     defer_decisions: bool,
+    /// Items of this Space tagged with `#` ([`crate::refs`]).
+    #[serde(default)]
+    refs: Vec<crate::refs::Ref>,
 }
 
 fn default_true() -> bool {
@@ -770,6 +773,7 @@ pub async fn post_message(
             reply_to: body.reply_to,
             reply_to_agent: body.reply_to_agent,
             defer_decisions: body.defer_decisions,
+            refs: body.refs,
             ..crate::messages::Outgoing::new(body.text)
         },
     )
@@ -1007,6 +1011,10 @@ pub struct ChatMessage {
     /// waits for it to end, `steer` joins it ([`crate::steering`]).
     #[serde(default)]
     delivery: Delivery,
+    /// Items tagged with `#`: kind, id and the byte range of the label in
+    /// `text` ([`crate::refs`]). Never recipients.
+    #[serde(default)]
+    refs: Vec<crate::refs::Ref>,
 }
 
 /// How a Chat message sent while a turn runs is handled.
@@ -1047,6 +1055,15 @@ pub async fn chat_message(
     let Json(body) = body?;
     let thread = crate::chat_threads::checked(&state, &who, query.thread).await?;
     let text = check_message(&state, &who.id, None, &body.text, &body.asset_ids).await?;
+    let refs = crate::refs::checked(
+        &state,
+        &who.id,
+        crate::refs::Scope::Chat,
+        &body.text,
+        &text,
+        &body.refs,
+    )
+    .await?;
     let resolved = body.recipients(&text)?;
     let addressing = Addressing::of(&resolved);
     let chosen = if body.save_note {
@@ -1102,6 +1119,10 @@ pub async fn chat_message(
     let addressed = addressed(&resolved);
     let (uid, author, stored) = (who.id.clone(), who.author(), text.clone());
     let (ids, delivery) = (body.asset_ids, body.delivery);
+    let meta = MessageMeta {
+        refs,
+        ..MessageMeta::default()
+    };
     let place = Place::Personal {
         user_id: uid.clone(),
         thread: thread.clone(),
@@ -1120,7 +1141,7 @@ pub async fn chat_message(
                 &addressed,
                 &ids,
                 &[],
-                &MessageMeta::default(),
+                &meta,
                 pending.as_ref(),
                 None,
             )
