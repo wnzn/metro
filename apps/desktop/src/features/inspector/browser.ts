@@ -9,9 +9,8 @@
 // - Take over pauses the agent: its jobs wait up to 20 s for Release, then
 //   fail with `taken_over`. While the person browses, nothing of theirs is
 //   sent anywhere.
-// - Every action runs through the web view's `evaluate` (scripts in the
-//   page); where the platform gives trusted input (`sendInput`, macOS), clicks
-//   and typing use it instead.
+// - Fixed DOM actions check the live page and its snapshot in the same
+//   evaluation as the action. No native or trusted input is sent.
 // - The agent's tab stays on exact development origins authorized for
 //   the run. Other navigation is stopped when NSH reports it (addresses.ts).
 // - Approvals reach this app as jobs too: the Web tab shows the request and
@@ -87,26 +86,26 @@ export type PageView = {
   goForward(): void;
   reload(): void;
   stopLoading(): void;
-  /** Trusted input, where the platform has it. */
-  sendInput?: (input: { type: "click"; x: number; y: number } | { type: "text"; text: string } | { type: "key"; key: "Enter" }) => void;
 };
 
 let nextTab = 1;
+let nextRef = 0;
 const views = new Map<string, PageView>();
 const viewWaiters = new Map<string, (() => void)[]>();
 const navWaiters = new Map<string, (() => void)[]>();
 const releaseWaiters = new Map<string, (() => void)[]>();
 const navSeq = new Map<string, number>();
-const consoles = new Map<string, { entries: { level: string; text: string }[]; dropped: number }>();
+const controlSeq = new Map<string, number>();
+const snapshots = new Map<string, { seed: number; token: string }>();
 const guards = new Map<string, readonly string[]>();
-const blocked = new Map<string, { url: string; reason: "origin" | "scheme" }>();
+// Stay blocked even if NSH goes back after a refused navigation. Only an
+// explicit address load starts over; a late history event cannot unblock.
+const blocked = new Set<string>();
 const decisions = new Map<string, { resolve: (d: "approve" | "deny") => void; timer: ReturnType<typeof setTimeout> }>();
-let trustedInput = false;
 /** Shows the inspector's Web tab; false when no conversation is on screen (Inspector.tsx sets it). */
 let reveal: () => boolean = () => false;
 
 export function setRevealer(fn: () => boolean) { reveal = fn; }
-export function setTrustedInput(on: boolean) { trustedInput = on; }
 
 const tab = (id: string) => untracked(tabs).find(t => t.id === id) ?? null;
 function patch(id: string, change: Partial<BrowserTab>) {
@@ -135,19 +134,16 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the person's tabs
 
-/** Opens a tab (the person's, unless `agent`), closing the oldest when four are open; its id. */
-export function openTab(src = "", agent: BrowserTab["agent"] = null): string {
+export const CLOSE_A_TAB = "All four browser tabs are open. Close a tab first.";
+
+/** Opens a tab without replacing anyone's existing tab. */
+export function openTab(src = "", agent: BrowserTab["agent"] = null): string | null {
+  const list = untracked(tabs);
+  if (list.length >= MAX_TABS) return null;
   const id = `t${nextTab++}`;
   src ||= "about:blank";
   const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null, error: null };
   batch(() => {
-    let list = untracked(tabs);
-    if (list.length >= MAX_TABS) {
-      // The oldest tab nobody is using goes first.
-      const drop = list.find(x => !x.busy && x.id !== untracked(activeTabId)) ?? list[0]!;
-      list = list.filter(x => x.id !== drop.id);
-      forget(drop.id);
-    }
     tabs.set([...list, t]);
     activeTabId.set(id);
   });
@@ -168,37 +164,50 @@ export function closeTab(id: string) {
 
 function forget(id: string) {
   views.delete(id);
-  consoles.delete(id);
+  snapshots.delete(id);
   guards.delete(id);
   blocked.delete(id);
   navSeq.delete(id);
+  controlSeq.delete(id);
   wake(viewWaiters, id);
   wake(navWaiters, id);
   wake(releaseWaiters, id);
+}
+
+function invalidateDocument(id: string) {
+  snapshots.delete(id);
+  navSeq.set(id, (navSeq.get(id) ?? 0) + 1);
 }
 
 /** Loads `url` in tab `id` (the address bar). */
 export function go(id: string, url: string) {
   const t = tab(id);
   if (!t || !checkPage(url, t.agent ? guards.get(id) ?? [] : null).ok) return;
+  invalidateDocument(id);
+  blocked.delete(id);
   patch(id, { src: url, url, title: "", loading: true, notice: null, error: null });
   views.get(id)?.load({ src: url });
 }
 
-export function back(id: string) { views.get(id)?.goBack(); }
-export function forward(id: string) { views.get(id)?.goForward(); }
+export function back(id: string) { if (tab(id)) invalidateDocument(id); views.get(id)?.goBack(); }
+export function forward(id: string) { if (tab(id)) invalidateDocument(id); views.get(id)?.goForward(); }
 export function reload(id: string) {
+  if (tab(id)) invalidateDocument(id);
   patch(id, { error: null });
   views.get(id)?.reload();
 }
 /** The tab's page failed to load (null: it loaded again). */
 export function loadFailed(id: string, message: string | null) {
   if (!tab(id)) return;
+  invalidateDocument(id);
   patch(id, { error: message, loading: false });
   wake(navWaiters, id);
 }
 
-export function takeOver(id: string) { patch(id, { takenOver: true }); }
+export function takeOver(id: string) {
+  if (tab(id)) invalidateControl(id);
+  patch(id, { takenOver: true });
+}
 export function release(id: string) {
   patch(id, { takenOver: false });
   wake(releaseWaiters, id);
@@ -219,7 +228,13 @@ export function resetBrowser() {
 
 // ---------------------------------------------------------------- what the web view reports
 
+function invalidateControl(id: string) {
+  controlSeq.set(id, (controlSeq.get(id) ?? 0) + 1);
+  invalidateDocument(id);
+}
+
 export function attachView(id: string, view: PageView | null) {
+  if (tab(id) && views.get(id) !== (view ?? undefined)) invalidateControl(id);
   if (view && tab(id)) {
     views.set(id, view);
     wake(viewWaiters, id);
@@ -235,12 +250,13 @@ export function attachView(id: string, view: PageView | null) {
 export function navigated(id: string, e: WebViewNavigation): boolean {
   const t = tab(id);
   if (!t) return true;
+  invalidateDocument(id);
   const check = checkPage(e.url, t.agent ? guards.get(id) ?? [] : null);
   if (!check.ok) {
+    blocked.add(id);
     const view = views.get(id);
     view?.stopLoading();
     if (e.canGoBack) view?.goBack();
-    blocked.set(id, { url: e.url.slice(0, 2048), reason: check.reason });
     patch(id, {
       loading: false,
       notice: check.reason === "origin"
@@ -250,39 +266,28 @@ export function navigated(id: string, e: WebViewNavigation): boolean {
     wake(navWaiters, id);
     return false;
   }
-  navSeq.set(id, (navSeq.get(id) ?? 0) + 1);
   patch(id, { url: e.url === "about:blank" ? "" : e.url, title: e.title, loading: e.loading, canGoBack: e.canGoBack, canGoForward: e.canGoForward, ...(e.loading ? { notice: null, error: null } : {}) });
   wake(navWaiters, id);
   return true;
 }
 
-/** A message the page's console script posted (`{"metroConsole":{level,text}}`); anything else is ignored. */
-export function pageMessage(id: string, data: string) {
-  if (!tab(id)?.agent) return;
-  let entry: { level: string; text: string } | null = null;
-  try {
-    const v = JSON.parse(data) as { origin?: unknown; metroConsole?: { level?: unknown; text?: unknown } };
-    if (typeof v.origin !== "string" || !guards.get(id)?.includes(v.origin)) return;
-    const c = v?.metroConsole;
-    if (c && typeof c.text === "string") entry = { level: typeof c.level === "string" ? c.level.slice(0, 16) : "log", text: c.text.slice(0, MAX_CONSOLE_TEXT) };
-  } catch { /* not ours */ }
-  if (!entry) return;
-  const log = consoles.get(id) ?? { entries: [], dropped: 0 };
-  log.entries.push(entry);
-  if (log.entries.length > MAX_CONSOLE) { log.entries.shift(); log.dropped++; }
-  consoles.set(id, log);
-}
-
 /**
- * Runs before each page's own scripts in every tab: forwards console calls
- * and uncaught errors to the app (bounded there). Pages can post the same
- * messages themselves; they're page data either way.
+ * Keeps a bounded console buffer in this document, not on the host.
+ * Only a guarded read returns it; the page content is untrusted.
  */
 export const CONSOLE_SCRIPT = `(function(){
-if (window.__metroConsole) return; window.__metroConsole = 1;
+if (window !== window.top || document.__metroConsole) return;
+var log = document.__metroConsole = { entries: [], dropped: 0 };
+["pagehide", "popstate", "hashchange"].forEach(function(event) {
+  window.addEventListener(event, function() {
+    delete document.__metroSnapshot;
+    log.entries.length = 0; log.dropped = 0;
+  });
+});
 var post = function(level, args) { try {
   var text = Array.prototype.map.call(args, function(a) { try { return typeof a === "string" ? a : (a instanceof Error ? (a.stack || String(a)) : JSON.stringify(a)); } catch (e) { return String(a); } }).join(" ").slice(0, ${MAX_CONSOLE_TEXT});
-  if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify({ origin: location.origin, metroConsole: { level: level, text: text } }));
+  log.entries.push({ level: level, text: text });
+  if (log.entries.length > ${MAX_CONSOLE}) { log.entries.shift(); log.dropped++; }
 } catch (e) {} };
 ["log", "info", "warn", "error", "debug"].forEach(function(l) { var o = console[l]; console[l] = function() { post(l, arguments); return o && o.apply(console, arguments); }; });
 window.addEventListener("error", function(e) { post("exception", [e.message + (e.filename ? " (" + e.filename + ":" + e.lineno + ")" : "")]); });
@@ -292,8 +297,9 @@ window.addEventListener("unhandledrejection", function(e) { var r = e.reason; po
 // ---------------------------------------------------------------- page scripts
 
 /** Reads the page and gives each element a ref the next actions use. */
-export const SNAPSHOT_SCRIPT = `(function(){
-var refs = {}, n = 0; window.__metroRefs = refs;
+const SNAPSHOT_SCRIPT = (seed: number, token: string) => `(function(){
+var refs = Object.create(null), n = ${seed};
+document.__metroSnapshot = { token: ${JSON.stringify(token)}, refs: refs };
 var shown = function(el) { var r = el.getBoundingClientRect(); if (!r.width && !r.height) return false; var s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none"; };
 var ref = function(el) { n++; refs["e" + n] = el; return "e" + n; };
 var clean = function(s, max) { return String(s || "").replace(/\\s+/g, " ").trim().slice(0, max); };
@@ -321,34 +327,67 @@ text = text.replace(/\\n{3,}/g, "\\n\\n");
 return { v: 1, url: location.href, title: document.title, text: text.slice(0, 16000), truncated: text.length > 16000, headings: headings, links: links, fields: fields, buttons: buttons };
 })()`;
 
-const call = (body: string, ...args: unknown[]) =>
-  `(function(){ var refs = window.__metroRefs || {}; return (${body})(${args.map(a => JSON.stringify(a)).join(", ")}); })()`;
-
-/** The element's centre after scrolling it into view, or why there isn't one. */
-const POINT = `function(r) { var el = refs[r]; if (!el || !el.isConnected) return { error: "unknown_ref" };
-  el.scrollIntoView({ block: "center", inline: "center" }); var b = el.getBoundingClientRect();
-  return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }`;
-
-const CLICK = `function(r) { var el = refs[r]; if (!el || !el.isConnected) return { error: "unknown_ref" };
-  el.scrollIntoView({ block: "center", inline: "center" }); if (el.focus) el.focus(); el.click(); return { ok: true }; }`;
-
-/** Sets a field's value as a person's typing would (React and others listen to `input`). */
-const FILL = `function(r, text, focusOnly) { var el = refs[r]; if (!el || !el.isConnected) return { error: "unknown_ref" };
-  el.scrollIntoView({ block: "center" });
-  if (el.isContentEditable) { el.focus(); if (!focusOnly) { el.innerText = text; el.dispatchEvent(new InputEvent("input", { bubbles: true })); } return { ok: true }; }
-var tag = el.tagName; if ((tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") || el.disabled || el.readOnly) return { error: "not_editable" };
-  if (tag === "INPUT" && ["password", "file"].includes(el.type)) return { error: "not_editable" };
-  el.focus();
-  var proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-  Object.getOwnPropertyDescriptor(proto, "value").set.call(el, focusOnly ? "" : text);
-  el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true }; }`;
-
-const SUBMIT = `function(r) { var el = refs[r]; if (!el || !el.isConnected) return { error: "unknown_ref" };
-  var opts = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-  var go = el.dispatchEvent(new KeyboardEvent("keydown", opts)); el.dispatchEvent(new KeyboardEvent("keyup", opts));
-  if (go && el.form) { if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit(); }
-  return { ok: true }; }`;
+// Recheck after focus and page handlers, which can change the URL, replace
+// the target, or move it into another form even within one evaluation.
+const TARGET = `(function(r, token, text, submit) {
+  var doc = document, url = location.href, state = doc.__metroSnapshot;
+  var el = state && state.refs[r], form = el && el.form;
+  var current = function() { return document === doc && location.href === url &&
+    doc.__metroSnapshot === state && state.token === token && el.isConnected &&
+    el.ownerDocument === doc && el.form === form; };
+  var samePageDestination = function(address, target) {
+    var base = doc.querySelector("base[target]");
+    target = target || (base && base.target);
+    var dest = new URL(address || url, doc.baseURI);
+    return (!target || target.toLowerCase() === "_self") && dest.origin === location.origin &&
+      (dest.protocol === "http:" || dest.protocol === "https:") && !dest.username && !dest.password;
+  };
+  var localForm = function(button) {
+    return !form || samePageDestination(
+      button && el.hasAttribute("formaction") ? el.formAction : form.action,
+      button && el.hasAttribute("formtarget") ? el.formTarget : form.target);
+  };
+  if (!el || !current()) return { error: "unknown_ref" };
+  el.scrollIntoView({ block: "center", inline: "center" });
+  if (el.focus) el.focus();
+  if (!current()) return { error: "unknown_ref" };
+  if (text === null) {
+    if (typeof el.click !== "function" || el.disabled) return { error: "unknown_ref" };
+    var link = el.closest("a[href]");
+    if ((link && (link.hasAttribute("download") || !samePageDestination(link.href, link.target))) ||
+        (form && (el.type === "submit" || el.type === "image") && !localForm(true)) ||
+        (el.tagName === "INPUT" && el.type === "file")) return { error: "no_page" };
+    el.click();
+    return { ok: true };
+  }
+  var tag = el.tagName;
+  if (submit && !localForm(false)) return { error: "no_page" };
+  if (el.isContentEditable) {
+    el.innerText = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  } else {
+    if ((tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") || el.disabled || el.readOnly ||
+        (tag === "INPUT" && ["password", "file"].includes(el.type))) return { error: "not_editable" };
+    var proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    if (!current()) return submit ? { error: "unknown_ref" } : { ok: true };
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  if (!submit) return { ok: true };
+  if (!current()) return { error: "unknown_ref" };
+  if (!localForm(false)) return { error: "no_page" };
+  var opts = { key: "Enter", code: "Enter", bubbles: true, cancelable: true };
+  var go = el.dispatchEvent(new KeyboardEvent("keydown", opts));
+  if (!current()) return { error: "unknown_ref" };
+  el.dispatchEvent(new KeyboardEvent("keyup", opts));
+  if (!current()) return { error: "unknown_ref" };
+  if (go && form) {
+    if (!localForm(false)) return { error: "no_page" };
+    HTMLFormElement.prototype.requestSubmit.call(form);
+  }
+  return { ok: true };
+})`;
 
 // ---------------------------------------------------------------- agent jobs
 
@@ -356,17 +395,6 @@ export type Job = { id: string; op: string; request: Record<string, unknown> };
 export type JobAnswer = { ok: true; response: Record<string, unknown> } | { ok: false; error: string };
 
 const fail = (error: string): JobAnswer => ({ ok: false, error });
-
-/** The agent tab of `runId`, opened (and shown) when it has none. */
-function agentTab(runId: string, name: string, foreground: boolean): string {
-  const existing = untracked(tabs).find(t => t.agent?.runId === runId);
-  if (existing) {
-    if (!foreground) { listShown.set(false); activeTabId.set(existing.id); }
-    return existing.id;
-  }
-  listShown.set(false);
-  return openTab("", { runId, name });
-}
 
 async function viewOf(id: string): Promise<PageView | null> {
   await waitOn(viewWaiters, id, VIEW_WAIT_MS, () => views.has(id) || !tab(id));
@@ -383,20 +411,17 @@ async function settle(id: string, before: number) {
   }
 }
 
-function page(id: string): Record<string, unknown> {
-  const t = tab(id);
-  const out: Record<string, unknown> = { v: 1, url: t?.url ?? "", title: t?.title ?? "" };
-  const b = blocked.get(id);
-  if (b) {
-    out.blocked = b;
-    blocked.delete(id);
-  }
-  return out;
-}
+const PAGE = `({ url: location.href, title: document.title })`;
+const LOG = `(function() {
+  var log = document.__metroConsole;
+  return { url: location.href, title: document.title,
+    entries: log ? log.entries.slice(-${MAX_CONSOLE}) : [], dropped: log ? log.dropped : 0 };
+})()`;
 
-async function evaluate(view: PageView, script: string, origins: readonly string[] | undefined): Promise<Record<string, unknown> | null> {
+async function evaluate(view: PageView, script: string, url: string): Promise<Record<string, unknown> | null> {
   try {
-    const scoped = origins ? `(${JSON.stringify(origins)}.includes(location.origin) ? (${script}) : null)` : script;
+    const origin = new URL(url).origin;
+    const scoped = `(window === window.top && location.origin === ${JSON.stringify(origin)} && location.href === ${JSON.stringify(url)} ? (${script}) : null)`;
     const { value } = await view.evaluate(scoped, { timeout: 15_000 });
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch {
@@ -412,116 +437,107 @@ export async function runJob(job: Job, watching?: () => boolean): Promise<JobAns
   if (job.op === "approve") return askApproval(job);
   const runId = typeof req.run_id === "string" ? req.run_id : "";
   if (!runId) return fail("failed");
-  if (watching && !watching()) return fail("hidden");
-  if (watching && job.op !== "open" && !untracked(tabs).some(t => t.agent?.runId === runId)) return fail("no_page");
-  const id = agentTab(runId, typeof req.agent === "string" ? req.agent : "Agent", !!watching);
-  if (!watching && !reveal()) {
-    // Not in a conversation: the tab can't be on screen until they are.
-    if (!(await viewOf(id))) return fail("hidden");
-  }
-  const t0 = tab(id);
-  if (t0?.takenOver) {
-    const released = await waitOn(releaseWaiters, id, TAKE_OVER_WAIT_MS, () => !tab(id)?.takenOver);
-    if (!released) return fail(tab(id) ? "taken_over" : "closed");
-  }
+  if (!watching?.()) return fail("hidden");
   const g = (req.guard as { origins?: unknown } | undefined)?.origins;
-  guards.set(id, Array.isArray(g) ? g.filter((o): o is string => typeof o === "string") : []);
+  const origins = Array.isArray(g) ? g.filter((o): o is string => typeof o === "string") : [];
+  const url = typeof req.url === "string" ? req.url : "";
+  if (!origins.length || job.op === "open" && !approvedOrigin(url, origins)) return fail("no_page");
+  const existing = untracked(tabs).find(t => t.agent?.runId === runId);
+  if (!existing && job.op !== "open") return fail("no_page");
+  if (existing?.busy) return fail("busy");
+  const id = existing?.id ?? openTab("", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" });
+  if (!id) return fail("tabs_full");
+  if (!existing) listShown.set(false);
   patch(id, { busy: true });
   try {
-    return await act(id, job, watching);
+    if (existing?.takenOver) {
+      const released = await waitOn(releaseWaiters, id, TAKE_OVER_WAIT_MS, () => !tab(id)?.takenOver);
+      if (!released) return fail("taken_over");
+      if (!tab(id)) return fail("closed");
+    }
+    guards.set(id, origins);
+    return await act(id, job, watching, origins, url);
   } finally {
     if (tab(id)) patch(id, { busy: false });
   }
 }
 
-async function act(id: string, job: Job, watching?: () => boolean): Promise<JobAnswer> {
+function approvedOrigin(url: string, origins: readonly string[]): string | null {
+  if (!url || url === "about:blank" || !checkPage(url, origins).ok) return null;
+  return new URL(url).origin;
+}
+
+async function act(id: string, job: Job, watching: () => boolean, origins: readonly string[], openUrl: string): Promise<JobAnswer> {
   const req = job.request;
-  const visible = () => !watching || watching() && !untracked(listShown) && untracked(activeTabId) === id;
-  const ready = () => visible() && !!tab(id) && !tab(id)?.takenOver;
-  const origins = watching ? guards.get(id) ?? [] : undefined;
-  if (job.op === "open") {
-    const url = typeof req.url === "string" ? req.url : "";
-    const check = checkPage(url, guards.get(id) ?? []);
-    if (!check.ok) return { ok: true, response: { ...page(id), blocked: { url, reason: check.reason } } };
-    consoles.delete(id);
-    const view = await viewOf(id);
-    if (!view) return fail(tab(id) ? "hidden" : "closed");
-    if (!ready()) return fail(visible() ? "taken_over" : "hidden");
-    const before = navSeq.get(id) ?? 0;
-    go(id, url);
-    await settle(id, before);
-    const t = tab(id);
-    if (!t) return fail("closed");
-    if (t.error) return fail("navigation_failed");
-    if (t.loading) return fail("timeout");
-    return { ok: true, response: page(id) };
-  }
+  const visible = () => watching() && !untracked(listShown) && untracked(activeTabId) === id;
+  if (!visible()) return fail("hidden");
   const view = await viewOf(id);
   if (!view) return fail(tab(id) ? "hidden" : "closed");
+  const control = controlSeq.get(id);
+  const ready = () => visible() && views.get(id) === view && controlSeq.get(id) === control &&
+    !!tab(id) && !tab(id)?.takenOver;
   const t = tab(id);
   if (!t) return fail("closed");
   if (!ready()) return fail(visible() ? "taken_over" : "hidden");
-  if (origins && !checkPage(t.url, origins).ok) return fail("no_page");
-  if ((!t.url || t.url === "about:blank") && job.op !== "back" && job.op !== "forward") {
-    if (job.op !== "console") return fail("no_page");
+  const origin = approvedOrigin(t.url, origins);
+  const seq = () => navSeq.get(id) ?? 0;
+  const before = seq();
+  const current = () => ready() && seq() === before;
+  const read = async (script: string, url: string) => {
+    const n = seq();
+    const result = await evaluate(view, script, url);
+    if (!ready()) return fail("hidden");
+    if (seq() !== n) return fail("no_page");
+    return result && result.url === url ? { ok: true as const, response: { ...result, v: 1 } } : fail("script_failed");
+  };
+  if (job.op === "open" || job.op === "back" || job.op === "forward") {
+    const expected = job.op === "open" ? approvedOrigin(openUrl, origins) : origin;
+    if (!expected || job.op !== "open" && blocked.has(id)) return fail("no_page");
+    if (job.op === "open") go(id, openUrl);
+    else if (job.op === "back") back(id);
+    else forward(id);
+    await settle(id, before);
+    if (!tab(id)) return fail("closed");
+    if (!ready()) return fail("hidden");
+    const landed = tab(id)!;
+    if (landed.error) return fail("navigation_failed");
+    if (landed.loading) return fail("timeout");
+    if (blocked.has(id) || approvedOrigin(landed.url, origins) !== expected) return fail("no_page");
+    return read(PAGE, landed.url);
   }
-  const before = navSeq.get(id) ?? 0;
+  if (!origin || t.loading || t.error || blocked.has(id)) return fail("no_page");
   switch (job.op) {
     case "snapshot": {
-      const v = await evaluate(view, SNAPSHOT_SCRIPT, origins);
-      return !ready() ? fail("hidden") : v ? { ok: true, response: { ...v, v: 1 } } : fail("script_failed");
+      snapshots.delete(id);
+      const seed = nextRef;
+      // Each snapshot emits at most 220 refs. Never recycle stale ref names.
+      if (seed + 256 >= 10_000_000) return fail("unavailable");
+      nextRef += 256;
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+      const answer = await read(SNAPSHOT_SCRIPT(seed, token), t.url);
+      if (answer.ok && !current()) return fail("no_page");
+      if (answer.ok) snapshots.set(id, { seed, token });
+      return answer;
     }
-    case "console": {
-      const log = consoles.get(id) ?? { entries: [], dropped: 0 };
-      return { ok: true, response: { ...page(id), entries: log.entries, dropped: log.dropped } };
-    }
-    case "back":
-    case "forward": {
-      if (job.op === "back") view.goBack(); else view.goForward();
-      await settle(id, before);
-      return { ok: true, response: page(id) };
-    }
-    case "click": {
-      const r = ref(req.ref);
-      if (!r) return fail("unknown_ref");
-      if (trustedInput && view.sendInput) {
-        const p = await evaluate(view, call(POINT, r), origins);
-        if (!p) return fail("script_failed");
-        if (typeof p.error === "string") return fail(p.error);
-        if (!ready()) return fail("hidden");
-        view.sendInput({ type: "click", x: Number(p.x), y: Number(p.y) });
-      } else {
-        const v = await evaluate(view, call(CLICK, r), origins);
-        if (!v) return fail("script_failed");
-        if (typeof v.error === "string") return fail(v.error);
-      }
-      await settle(id, before);
-      return { ok: true, response: page(id) };
-    }
+    case "console": return read(LOG, t.url);
+    case "click":
     case "type": {
       const r = ref(req.ref);
-      const text = typeof req.text === "string" ? req.text : "";
-      if (!r) return fail("unknown_ref");
-      const trusted = trustedInput && !!view.sendInput;
-      const v = await evaluate(view, call(FILL, r, text, trusted), origins);
-      if (!v) return fail("script_failed");
+      const snapshot = snapshots.get(id);
+      const n = r ? Number(r.slice(1)) : 0;
+      if (!r || !snapshot || n <= snapshot.seed || n > snapshot.seed + 220) return fail("unknown_ref");
+      const text = job.op === "click" ? null : typeof req.text === "string" ? req.text : "";
+      const args = [r, snapshot.token, text, req.submit === true].map(a => JSON.stringify(a)).join(", ");
+      const v = await evaluate(view, `${TARGET}(${args})`, t.url);
+      if (!ready()) return fail("hidden");
+      if (!v) return fail("unknown_ref");
       if (typeof v.error === "string") return fail(v.error);
-      if (trusted) {
-        const p = await evaluate(view, call(POINT, r), origins);
-        if (!p || typeof p.x !== "number") return fail("script_failed");
-        if (!ready()) return fail("hidden");
-        view.sendInput!({ type: "click", x: p.x, y: Number(p.y) });
-        await sleep(50);
-        if (!ready()) return fail("hidden");
-        if (text) view.sendInput!({ type: "text", text });
-        if (req.submit === true) view.sendInput!({ type: "key", key: "Enter" });
-      } else if (req.submit === true) {
-        if (!ready()) return fail("hidden");
-        const s = await evaluate(view, call(SUBMIT, r), origins);
-        if (!s) return fail("script_failed");
-      }
+      if (v.ok !== true) return fail("script_failed");
       await settle(id, before);
-      return { ok: true, response: page(id) };
+      if (!ready()) return fail("hidden");
+      // A resulting page (even another approved origin) is not the target
+      // of this action. Never return its title or URL with the action.
+      return { ok: true, response: { v: 1 } };
     }
     default:
       return fail("failed");

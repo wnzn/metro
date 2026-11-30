@@ -628,10 +628,12 @@ The rules describe the current source. For the published changes, see
   restrict requests made by the page.
 - The app's Web tab is the browser: up to four private tabs, one per run
   for agents, shown live with Take over (agent calls then wait up to 20 s,
-  then fail `taken_over`). Actions use `evaluate`; `sendInput` (nsh.json
-  `webview.input`) where it works (macOS). No arbitrary evaluation tool or
-  screenshots. Manual views stay mounted across inspector and conversation
-  changes and clear on disconnect.
+  then fail `taken_over`). Full slots refuse new tabs; never evict.
+  Fixed DOM actions check the live origin, document and snapshot in the
+  same evaluation as input and optional submit. No trusted/native input,
+  arbitrary evaluation tool, security testing or screenshots. Click/type
+  results give no destination metadata. Manual views stay mounted across
+  inspector and conversation changes and clear on disconnect.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
   model only in a `<web-data>` block, never history. Password values are

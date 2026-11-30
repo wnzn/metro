@@ -20,6 +20,21 @@ hasn't been demonstrated.
   a configured desktop with a real development origin were not exercised
   here. The full milestone suite and review are separate.
 
+### Browser findings 5 and 14 (local follow-up)
+
+- `nsh check` and `nsh test src/features/inspector/browser.test.ts`
+  with NSH 0.6.1: 17 tests passed. The view stand-ins cover local consent,
+  foreground and takeover state, stale refs and navigation, and preserving
+  all existing tabs when no slot is free.
+- `cargo test -p metro-server --lib browser::tests`: 9 passed.
+  `rustfmt --edition 2024 --check` on the changed Rust modules passed.
+- A Node VM check ran the fixed action script against a stand-in form:
+  same-document fill/submit worked; document changes, a detached target and
+  cross-origin submission did not submit.
+- Not verified here: native WebView behavior or the real-app visual gate.
+  Check the four-tab refusal and approval controls for focus, text contrast,
+  spacing and wrapping in light and dark at wide and narrow widths.
+
 ## Source only: Space thread deletion (2026-11-30, threaddelete lane, local)
 
 Not a release result. The threaddelete lane ran these on the server

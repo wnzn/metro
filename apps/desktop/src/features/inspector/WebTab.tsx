@@ -32,8 +32,8 @@ import { BrowserFrame, BrowserTabStrip, EntryRow, FloatingLayer, InspectorBody, 
 import { httpsLink } from "../../ui/pageMarkdown";
 import { addressFromInput } from "./addresses";
 import {
-  activeTabId, approvals, attachView, back, browserSlot, browserVisible, closeTab, CONSOLE_SCRIPT, decide, forward, go, listShown,
-  loadFailed, MAX_TABS, navigated, openTab, pageMessage, release, reload, takeOver, tabs,
+  activeTabId, approvals, attachView, back, browserSlot, browserVisible, CLOSE_A_TAB, closeTab, CONSOLE_SCRIPT, decide, forward, go, listShown,
+  loadFailed, MAX_TABS, navigated, openTab, release, reload, takeOver, tabs,
 } from "./browser";
 import type { ApprovalRequest, BrowserTab } from "./browser";
 import { askWebView, webViewAvailable } from "./state";
@@ -60,8 +60,8 @@ export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean }
   const showTabs = () => browsing() && tabs().length > 0 && !listShown();
   const open = (url: string) => {
     if (!browsing()) { void openInBrowser(url); return; }
+    if (!openTab(url)) { announce(CLOSE_A_TAB); return; }
     listShown.set(false);
-    openTab(url);
   };
   return (
     <Column grow testID="inspector-web">
@@ -178,7 +178,7 @@ function Browser(props: { covered: boolean }) {
     <Column grow testID="web-browser">
       <BrowserTabStrip testID="browser-tabs" accessibilityLabel="Browser tabs" active={active()?.id ?? null} canAdd={tabs().length < MAX_TABS}
         tabs={tabs().map(t => ({ id: t.id, title: tabTitle(t), agent: !!t.agent, working: t.busy }))}
-        onSelect={activeTabId.set} onClose={closeTab} onNew={() => openTab()} />
+        onSelect={activeTabId.set} onClose={closeTab} onNew={() => { if (!openTab()) announce(CLOSE_A_TAB); }} />
       <If when={active()}>
         {t => {
           const locked = () => !!t().agent && !t().takenOver;
@@ -263,7 +263,6 @@ function TabFrame(props: { tab: BrowserTab; shown: boolean }) {
         accessibilityLabel={`Web page ${props.tab.url || "blank"}`} beforeContent={props.tab.agent ? CONSOLE_SCRIPT : undefined}
         viewRef={node => attachView(id, node)}
         onNavigation={e => { navigated(id, e); }}
-        onMessage={props.tab.agent ? data => pageMessage(id, data) : undefined}
         onDownload={onDownload}
         onError={() => loadFailed(id, "This page couldn't load here. Try Reload, or open it in your browser.")} />
   );

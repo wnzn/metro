@@ -166,7 +166,8 @@ explicitly authorize. It never runs on the server, a runner, the web app
 or anyone else's computer. By default the desktop does not accept agent
 browser jobs. For development, start it with `METRO_BROWSER_DEV_ORIGINS`
 set to a JSON array of exact origins (for example `["http://localhost:3000"]`).
-Only add test sites you control. This is not for security testing.
+Only add test sites you control and supervise the run. This is not for
+security testing, exploitation or offensive workflows.
 
 - **Who allows it.** A Space owner adds **Test in the browser** to an agent's
   tools (off by default). In personal Chat, turn on **Allow the browser in
@@ -185,7 +186,8 @@ Only add test sites you control. This is not for security testing.
   approved origins are stopped as the web view reports them. The first
   request may already be sent, and page scripts, embedded content and
   other subrequests are not confined to approved origins. The WebView
-  is not a network sandbox.
+  is not a network sandbox. After a refused navigation, reopen an
+  approved address before continuing the test.
 - **Watching and taking over.** The agent's tab is marked and says which
   agent uses it. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
@@ -193,17 +195,25 @@ Only add test sites you control. This is not for security testing.
   that keeps nothing after it closes. Downloads aren't offered: the file
   is fetched into Metro's data folder and deleted at once.
   Your manual tabs keep their pages across inspector and conversation
-  changes. Signing out closes all tabs.
+  changes. If all four slots are in use, close a tab before opening
+  another. Metro never replaces a tab to make room. Signing out closes
+  all tabs.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
-  characters it typed, never the text, and a short summary of each page
-  (title and address). Approvals and their outcome appear in the run's
-  activity.
+  characters it typed, never the text. Click and type results don't
+  include the destination page's address or title. Approvals and their
+  outcome appear in the run's activity.
 - **What the model sees.** Page text, headings, links, form fields (never
-  password values) and buttons, and the tab's console messages, as
+  password values) and buttons, and the current document's console messages, as
   untrusted data. Nothing becomes conversation history.
 - **What pages see.** An ordinary private browser on your computer and
   network. Don't let an agent sign in for you: agents never type
   credentials.
-- Clicks and typing are page scripts; on macOS they're trusted input. There
-  are no screenshots.
+- Click and type use fixed DOM actions, not native or trusted input.
+  After navigation, reload or Take over, take a fresh snapshot before
+  using element refs again. A requested form submission checks the same
+  document and target and won't submit directly to another origin or
+  frame. Page handlers can still send their own requests. Take over
+  stops new actions; it can't undo work already dispatched to the page.
+  Sites that require trusted input may not work. There is no arbitrary
+  code execution tool or screenshot capture.
