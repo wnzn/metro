@@ -589,7 +589,7 @@ export function BrowserTabStrip(props: Testable & {
                   testID={`browser-tab:${t().id}`}
                   class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
                   <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
-                  <Text class={cx(textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
+                  <Text class={cx("min-w-0 shrink", textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
                   <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
                 </View>
                 <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
@@ -642,10 +642,21 @@ export function LayerSlot(props: Testable & { onRect: (rect: LayerRect | null) =
  */
 export function FloatingLayer(props: Testable & { rect: LayerRect | null; children?: JSX.Element }) {
   const r = () => props.rect;
+  // Hidden, it keeps its last size (off screen) rather than shrinking:
+  // on Linux GTK (WebKitGTK 2.54, NSH 0.6.1) a page whose view was resized
+  // while hidden kept its old viewport width after it showed again.
+  let last = { width: 1, height: 1 };
+  const style = () => {
+    const rect = r();
+    if (rect) {
+      last = { width: rect.width, height: rect.height };
+      return { position: "fixed" as const, left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex: 20 };
+    }
+    return { position: "fixed" as const, left: -(last.width + 64), top: 0, width: last.width, height: last.height };
+  };
   return (
     <View class={cx("flex-col overflow-hidden bg-background", !r() && "hidden")} testID={props.testID} accessibilityElementsHidden={!r()}
-      style={r() ? { position: "fixed", left: r()!.x, top: r()!.y, width: r()!.width, height: r()!.height, zIndex: 20 }
-        : { position: "fixed", left: 0, top: 0, width: 1, height: 1 }}>
+      style={style()}>
       {props.children}
     </View>
   );
