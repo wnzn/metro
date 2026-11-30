@@ -1,7 +1,8 @@
 # New in Metro 0.7.1
 
-> **Unreleased draft.** These notes describe Metro 0.7.1 in the source.
-> [Metro 0.7.0](released-0.7.0.md) is the current published release.
+Published November 30, 2026. Get the
+[Metro 0.7.1 release](https://github.com/wnzn/metro/releases/tag/v0.7.1)
+or see [what was verified](acceptance.md#published-metro-071-2026-11-30-github-release-v071).
 
 ## Supervised browser testing on desktop
 
@@ -33,6 +34,10 @@
   though the URL, title and document changed. Physical Linux sessions and
   a live agent driving the native browser were not tested. If the page you
   see doesn't match navigation, stop the run; don't rely on that frame.
+- **Narrow Linux windows.** Opening the inspector covers the transcript
+  but leaves the composer available. Covered messages aren't marked read
+  or spoken automatically; they can still notify. Revealing the
+  transcript doesn't replay replies received while it was covered.
 
 See [The agent browser](web-search.md#the-agent-browser).
 
@@ -102,6 +107,7 @@ the recorded checks.
   them under **Archive**, next to **Scheduled tasks**, and open or
   unarchive them there. A new message or agent reply brings an archived
   thread back; it doesn't unarchive its Space. See [Archive](spaces.md#archive).
+  Opening Archive loads the list even when a visible window is inactive.
 - **Delete a Space thread.** Space owners can permanently delete an
   agent-made or reply thread after confirmation, but not a top-level room.
   The thread's runs stop and links to it lose their targets. Library files
@@ -150,3 +156,18 @@ and earlier history counts as read for unread counts. The one-time
 `space_search` migration preserves the tools already in readable saved
 lists and does not enable the browser. Use matching desktop and server
 versions; updating the desktop alone does not add voice support.
+
+## Screenshots
+
+These were captured from 0.7.1 source with fixture data, not from the
+published installer.
+
+- [Archive in the web app](screenshots/archive.png): archived threads,
+  Spaces and Pages, with **Open** and **Unarchive**.
+- [Item picker](screenshots/tag-picker.png) and
+  [inline image preview](screenshots/tagged-image.png): tag an item with
+  **#** in the composer.
+- [Notifications settings](screenshots/settings-notifications.png):
+  choose how Metro notifies you and which messages trigger a notification.
+- [Voice settings: Text to speech](screenshots/settings-text-to-speech.png):
+  choose a connection and a voice.

@@ -158,7 +158,7 @@ reports; desktop monitoring isn't included in update checks.
 
 ## The agent browser
 
-*In the source, not released (Metro 0.7.1).*
+*Since Metro 0.7.1.*
 
 Agents can use a private tab in the **Metro desktop app of the person who
 asked** for ordinary UI and functional testing on development sites they

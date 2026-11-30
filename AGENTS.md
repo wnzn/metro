@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.0](docs/released-0.7.0.md); for later changes, see
+[New in Metro 0.7.1](docs/released-0.7.1.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -127,11 +127,11 @@ The rules describe the current source. For the published changes, see
     five, or unreadable, is left untouched.
   - 0.7.0, in this order: both web tools to every readable list,
     then `skill.read` to every readable list holding `workspace.read`.
-  - 0.7.1 (source): `space_search` to every readable list
+  - 0.7.1: `space_search` to every readable list
     (`agent_space_search_v071`).
 
-  Shell stays gated by the shell policy below. `browser` (0.7.1, in the
-  source) is opt-in: never in `default_tools`, and no migration adds it.
+  Shell stays gated by the shell policy below. `browser` (since 0.7.1)
+  is opt-in: never in `default_tools`, and no migration adds it.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items
@@ -209,8 +209,8 @@ The rules describe the current source. For the published changes, see
 - **Forward** copies text, not recipients, attachments, reactions or
   replies; verify both ends and never dispatch an agent from a forward or
   its comment.
-- **Tagged items** (`#`, [docs/messages.md](docs/messages.md#tag-items-with-),
-  in the source, not released): a Space message may tag only that Space's
+- **Tagged items** (`#`, [docs/messages.md](docs/messages.md#tag-items-with-)):
+   a Space message may tag only that Space's
   rooms/threads, Pages and files; a personal Chat message its owner's own
   Pages and files plus Spaces and their items under the Metro in Chat
   grant; DMs nothing. People send `refs` (kind, id, UTF-8 range of `#` and
@@ -486,7 +486,7 @@ The rules describe the current source. For the published changes, see
   connection answers. It follows the same consent, membership and sharing
   checks.
 
-### Voice (in the source, not released)
+### Voice
 
 - `transcription` and `speech` connections are server-stored only
   (`openai-*` with the owner's key, `custom-*` on an exact
@@ -617,7 +617,7 @@ The rules describe the current source. For the published changes, see
   don't describe these checks as proof a URL is public. Warn against
   submitting private or credential-bearing links.
 
-### Agent browser (in the source, not released)
+### Agent browser
 
 - `browser` in an agent's allowlist (or the person's Chat opt-in, off by
   default) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
@@ -853,11 +853,11 @@ The rules describe the current source. For the published changes, see
     the draft.
   - The Web tab lists searches, fetched pages and https links from loaded
     events, loads nothing until pressed, and opens pages in an incognito
-    web view (nsh.json `webview`; 0.7.1 source: tabs and an address bar,
+    web view (nsh.json `webview`; tabs and an address bar since 0.7.1,
     see Agent browser), or in a browser tab on the web app and where none
     is available. Transparent pages have a light fallback canvas; the app
     does not restyle the document. The web view stops any navigation that
-    isn't https (0.7.1 source: or http on a private address) as soon as it reports it and goes
+    isn't https or http on a private address as soon as it reports it and goes
     back (its first request may already be sent). It has a download listener, so per NSH's `onDownload`
     contract (not verified natively) the platform doesn't save to
     Downloads: NSH stages the file in Metro's data folder. NSH can't cancel
@@ -923,22 +923,21 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.0**, stable GitHub release `v0.7.0`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.0, 2026-11-29T22:10:14Z),
-  tag on `e048916` (PR #30), made by CI run 46313114047, with 22 assets,
+- **Current release: Metro 0.7.1**, stable GitHub release `v0.7.1`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.1, 2026-11-30T13:52:25Z),
+  tag on `f2922a4` (PR #33), made by CI run 46426721245, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070)):
-  `Metro-0.7.0-linux-x64.tar.gz`, `Metro-0.7.0-windows-x64.zip`,
-  `Metro-0.7.0-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.0-macos-arm64.tar.gz`, `Metro-runner-0.7.0-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-071-2026-11-30-github-release-v071)):
+  `Metro-0.7.1-linux-x64.tar.gz`, `Metro-0.7.1-windows-x64.zip`,
+  `Metro-0.7.1-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.1-macos-arm64.tar.gz`, `Metro-runner-0.7.1-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.0`, `ghcr.io/wnzn/metro-runner:v0.7.0`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.1`, `ghcr.io/wnzn/metro-runner:v0.7.1`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.1` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
-  archive is ad hoc signed. [0.7.0 work](docs/released-0.7.0.md) is
-  released; [0.7.1](docs/next-source.md) is not.
-- Earlier releases (0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
+  archive is ad hoc signed.
+- Earlier releases (0.7.0 on `e048916`, 0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
   0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and
   their CI runs are recorded in `docs/acceptance.md`, as are the historical local gates
@@ -951,8 +950,8 @@ The rules describe the current source. For the published changes, see
   accounts and sign-ins, a real commercial provider, production auth,
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
   video playback and seeking, the native file picker for library uploads,
-  and the web view's download staging on each platform, until a run is
-  recorded.
+  physical microphone capture and voice playback, live agent driving of
+  a native WebView, and native WebView download staging on each platform.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.
