@@ -7,7 +7,7 @@ import type { WebViewNavigation } from "nsh";
 import { addressFromInput, checkPage, developmentOrigins, privateHost } from "./addresses";
 import {
   activeTabId, approvals, attachView, browserSlot, closeTab, decide, go, loadFailed, MAX_TABS, navigated, openTab,
-  pageMessage, release, reload, resetBrowser, runJob, setRevealer, setTrustedInput, takeOver, tabs,
+  release, reload, resetBrowser, runJob, setRevealer, takeOver, tabs,
 } from "./browser";
 import type { PageView } from "./browser";
 import { developmentJobs, serveBrowser } from "./browserHost";
@@ -17,14 +17,18 @@ import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 type Call = { kind: string; arg?: unknown };
 
 /** A web view that "loads" synchronously and answers scripts with `answer`. */
-function fakeView(id: string, answer: (script: string) => unknown = () => ({ ok: true })) {
+function fakeView(id: string, answer?: (script: string, url: string) => unknown) {
   const calls: Call[] = [];
+  let url = "about:blank";
   const nav = (url: string, loading: boolean): WebViewNavigation => ({ url, title: loading ? "" : `Title of ${url}`, loading, canGoBack: true, canGoForward: false });
   const view: PageView = {
-    evaluate: async (script) => { calls.push({ kind: "evaluate", arg: script }); return { value: answer(script) }; },
+    evaluate: async (script) => {
+      calls.push({ kind: "evaluate", arg: script });
+      return { value: answer ? await answer(script, url) : { url, title: `Title of ${url}` } };
+    },
     load: ({ src }) => {
       calls.push({ kind: "load", arg: src });
-      setTimeout(() => { navigated(id, nav(src, true)); navigated(id, nav(src, false)); }, 10);
+      setTimeout(() => { url = new URL(src).href; navigated(id, nav(url, true)); navigated(id, nav(url, false)); }, 10);
     },
     goBack: () => calls.push({ kind: "back" }),
     goForward: () => calls.push({ kind: "forward" }),
@@ -35,19 +39,21 @@ function fakeView(id: string, answer: (script: string) => unknown = () => ({ ok:
 }
 
 /** The tab a run's first job opens gets a fake view as soon as it exists. */
-function autoView(answer?: (script: string) => unknown) {
+function autoView(answer?: (script: string, url: string) => unknown, sendInput?: () => void) {
   const made: Record<string, Call[]> = {};
-  setRevealer(() => {
+  const run = (j: BrowserJob) => {
+    const result = runJob(j, () => true);
     for (const t of tabs()) {
       if (!made[t.id]) {
         const f = fakeView(t.id, answer);
+        if (sendInput) Object.assign(f.view, { sendInput });
         made[t.id] = f.calls;
         attachView(t.id, f.view);
       }
     }
-    return true;
-  });
-  return made;
+    return result;
+  };
+  return { run, made };
 }
 
 const job = (op: string, request: Record<string, unknown> = {}): BrowserJob =>
@@ -79,16 +85,16 @@ test("addresses: https anywhere, http only on a private address, nothing else", 
 
 test("a run's first job opens its own tab and shows it; open waits for the page and reports it", async () => {
   resetBrowser();
-  const made = autoView();
-  const answer = await runJob(job("open", { url: "https://example.com/a" }));
+  const { run, made } = autoView();
+  const answer = await run(job("open", { url: "https://example.com/a" }));
   expect(answer).toEqual({ ok: true, response: { v: 1, url: "https://example.com/a", title: "Title of https://example.com/a" } });
   expect(tabs().length).toBe(1);
   expect(tabs()[0]!.agent).toEqual({ runId: "run-1", name: "Scout" });
   expect(activeTabId()).toBe(tabs()[0]!.id);
-  expect(made[tabs()[0]!.id]!.map(c => c.kind)).toEqual(["load"]);
+  expect(made[tabs()[0]!.id]!.map(c => c.kind)).toEqual(["load", "evaluate"]);
   // The same run keeps its tab; another run gets its own.
-  await runJob(job("open", { url: "https://example.com/b" }));
-  await runJob(job("open", { url: "https://example.org/", run_id: "run-2" }));
+  await run(job("open", { url: "https://example.com/b" }));
+  await run(job("open", { url: "https://example.org/", run_id: "run-2" }));
   expect(tabs().length).toBe(2);
   expect(tabs().map(t => t.agent?.runId)).toEqual(["run-1", "run-2"]);
   resetBrowser();
@@ -96,94 +102,126 @@ test("a run's first job opens its own tab and shows it; open waits for the page 
 
 test("a private address needs the run's approval; the tab stops a navigation it wasn't allowed", async () => {
   resetBrowser();
-  autoView();
-  const refused = await runJob(job("open", { url: "http://localhost:3000/" }));
-  expect(refused).toEqual({ ok: true, response: { v: 1, url: "", title: "", blocked: { url: "http://localhost:3000/", reason: "origin" } } });
-  const ok = await runJob(job("open", { url: "http://localhost:3000/", guard: { origins: ["http://localhost:3000"] } }));
+  const { run } = autoView();
+  const refused = await run(job("open", { url: "http://localhost:3000/" }));
+  expect(refused).toEqual({ ok: false, error: "no_page" });
+  expect(tabs()).toEqual([]);
+  const ok = await run(job("open", { url: "http://localhost:3000/", guard: { origins: ["http://localhost:3000"] } }));
   expect((ok as any).response.url).toBe("http://localhost:3000/");
   // A page that redirects the agent's tab to another private origin is stopped and goes back.
   const id = tabs()[0]!.id;
   expect(navigated(id, { url: "http://10.0.0.9/", title: "", loading: true, canGoBack: true, canGoForward: false })).toBe(false);
   expect(tabs()[0]!.notice).toContain("development origins");
+  navigated(id, { url: "http://localhost:3000/", title: "Back", loading: false, canGoBack: false, canGoForward: false });
+  expect(await run(job("snapshot", { guard: { origins: ["http://localhost:3000"] } }))).toEqual({ ok: false, error: "no_page" });
   // A person's tab may go there, but never to public http.
-  const mine = openTab("https://example.com/");
+  const mine = openTab("https://example.com/")!;
   expect(navigated(mine, { url: "http://10.0.0.9/", title: "", loading: true, canGoBack: false, canGoForward: false })).toBe(true);
   expect(navigated(mine, { url: "http://example.com/", title: "", loading: true, canGoBack: false, canGoForward: false })).toBe(false);
   resetBrowser();
 });
 
-test("snapshot, click and type run page scripts; typed text and refs go only into the script", async () => {
+test("snapshot, click and type use fixed document-scoped scripts, even with native input available", async () => {
   resetBrowser();
-  const made = autoView(script => script.includes("__metroRefs = refs")
-    ? { v: 1, url: "https://example.com/", title: "Ex", text: "Hello", headings: [], links: [], fields: [], buttons: [] }
-    : { ok: true });
-  await runJob(job("open", { url: "https://example.com/" }));
-  const snap = await runJob(job("snapshot"));
+  let nativeCalls = 0;
+  const { made, run } = autoView((script, url) => {
+    const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
+    if (seed) return { url, title: "Ex", text: "Hello", buttons: [{ ref: `e${Number(seed[1]) + 1}` }], fields: [{ ref: `e${Number(seed[1]) + 2}` }] };
+    return { ok: true, url, title: "Ex" };
+  }, () => { nativeCalls++; });
+  await run(job("open", { url: "https://example.com/" }));
+  const snap = await run(job("snapshot")) as any;
   expect((snap as any).response.text).toBe("Hello");
-  await runJob(job("click", { ref: "e3" }));
-  await runJob(job("type", { ref: "e4", text: "a \"quoted\" </script>", submit: true }));
+  const clickRef = snap.response.buttons[0].ref, typeRef = snap.response.fields[0].ref;
+  expect(await run(job("click", { ref: clickRef }))).toEqual({ ok: true, response: { v: 1 } });
+  expect(await run(job("type", { ref: typeRef, text: "a \"quoted\" </script>", submit: true })))
+    .toEqual({ ok: true, response: { v: 1 } });
   const scripts = made[tabs()[0]!.id]!.filter(c => c.kind === "evaluate").map(c => String(c.arg));
-  expect(scripts.length).toBe(4); // snapshot, click, fill, submit
-  expect(scripts[1]).toContain('("e3")');
-  expect(scripts[2]).toContain(JSON.stringify("a \"quoted\" </script>"));
-  // A ref that isn't one is refused before any script runs.
-  expect(await runJob(job("click", { ref: "document.body" }))).toEqual({ ok: false, error: "unknown_ref" });
+  expect(scripts.length).toBe(4); // open, snapshot, click, one evaluation for fill and submit
+  expect(scripts[2]).toContain(`("${clickRef}",`);
+  expect(scripts[3]).toContain(JSON.stringify("a \"quoted\" </script>"));
+  expect(scripts[3]).toContain("HTMLFormElement.prototype.requestSubmit.call(form)");
+  expect(scripts[3]).toContain('location.href === "https://example.com/"');
+  expect(nativeCalls).toBe(0);
+  expect(await run(job("click", { ref: "document.body" }))).toEqual({ ok: false, error: "unknown_ref" });
   resetBrowser();
 });
 
-test("where trusted input exists, clicks and typing use it", async () => {
+test("a form action reports no destination metadata after a navigation", async () => {
   resetBrowser();
-  const inputs: unknown[] = [];
-  setRevealer(() => {
-    for (const t of tabs()) {
-      const f = fakeView(t.id, s => s.includes("return { x:") ? { x: 10, y: 20 } : { ok: true });
-      f.view.sendInput = i => inputs.push(i);
-      attachView(t.id, f.view);
+  const { run } = autoView((script, url) => {
+    const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
+    if (seed) return { url, fields: [{ ref: `e${Number(seed[1]) + 1}` }] };
+    if (script.includes("requestSubmit.call(form)")) {
+      navigated(tabs()[0]!.id, { url: "https://example.org/", title: "New page", loading: false, canGoBack: true, canGoForward: false });
+      return { ok: true, url: "https://example.org/", title: "New page" };
     }
-    return true;
+    return { url };
   });
-  setTrustedInput(true);
-  await runJob(job("open", { url: "https://example.com/" }));
-  await runJob(job("click", { ref: "e1" }));
-  await runJob(job("type", { ref: "e2", text: "hi", submit: true }));
-  expect(inputs).toEqual([
-    { type: "click", x: 10, y: 20 },
-    { type: "click", x: 10, y: 20 }, { type: "text", text: "hi" }, { type: "key", key: "Enter" },
-  ]);
-  setTrustedInput(false);
+  await run(job("open", { url: "https://example.com/" }));
+  const field = (await run(job("snapshot")) as any).response.fields[0].ref;
+  expect(await run(job("type", { ref: field, text: "Example", submit: true }))).toEqual({ ok: true, response: { v: 1 } });
+  expect(await run(job("type", { ref: field, text: "Try again", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
+  resetBrowser();
+});
+
+test("a same-URL reload invalidates refs and a later snapshot never reuses them", async () => {
+  resetBrowser();
+  const { run, made } = autoView((script, url) => {
+    const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
+    return { url, buttons: seed ? [{ ref: `e${Number(seed[1]) + 1}` }] : [] };
+  });
+  const url = "https://example.com/";
+  await run(job("open", { url }));
+  const id = tabs()[0]!.id;
+  const first = (await run(job("snapshot")) as any).response.buttons[0].ref;
+  navigated(id, { url, title: "Reloaded", loading: false, canGoBack: true, canGoForward: false });
+  expect(await run(job("type", { ref: first, text: "test", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
+  const second = (await run(job("snapshot")) as any).response.buttons[0].ref;
+  expect(first === second).toBe(false);
+  expect(await run(job("click", { ref: first }))).toEqual({ ok: false, error: "unknown_ref" });
+  expect(made[id]!.map(c => c.kind)).toEqual(["load", "evaluate", "evaluate", "evaluate"]);
   resetBrowser();
 });
 
 test("Take over pauses the agent until Release; jobs then go on", async () => {
   resetBrowser();
-  autoView();
-  await runJob(job("open", { url: "https://example.com/" }));
+  const { run } = autoView();
+  await run(job("open", { url: "https://example.com/" }));
   const id = tabs()[0]!.id;
   takeOver(id);
-  const waiting = runJob(job("back"));
+  const waiting = run(job("back"));
   await new Promise(r => setTimeout(r, 30));
   release(id);
   expect((await waiting as any).ok).toBe(true);
   resetBrowser();
 });
 
-test("console lines are kept per tab, bounded, and only from the console script's messages", async () => {
+test("Take over and Release cannot make an in-flight open report a manual page", async () => {
   resetBrowser();
-  autoView();
-  await runJob(job("open", { url: "https://example.com/" }));
+  const { run } = autoView();
+  const open = run(job("open", { url: "https://example.com/" }));
+  await new Promise(r => setTimeout(r, 25));
   const id = tabs()[0]!.id;
-  const origin = "https://example.com";
-  pageMessage(id, JSON.stringify({ origin, metroConsole: { level: "error", text: "boom" } }));
-  pageMessage(id, JSON.stringify({ origin: "https://unapproved.test", metroConsole: { text: "ignore" } }));
-  pageMessage(id, "not json");
-  pageMessage(id, JSON.stringify({ other: 1 }));
-  for (let i = 0; i < 120; i++) pageMessage(id, JSON.stringify({ origin, metroConsole: { level: "log", text: `line ${i}` } }));
-  const answer = await runJob(job("console")) as any;
-  expect(answer.response.entries.length).toBe(100);
-  expect(answer.response.dropped).toBe(21);
-  // browser_open starts a fresh log.
-  await runJob(job("open", { url: "https://example.com/next" }));
-  expect((await runJob(job("console")) as any).response.entries).toEqual([]);
+  takeOver(id);
+  go(id, "https://example.com/manual");
+  release(id);
+  expect(await open).toEqual({ ok: false, error: "hidden" });
+  expect(tabs()[0]!.url).toBe("https://example.com/manual");
+  resetBrowser();
+});
+
+test("console reads only from a live document and drops results if navigation crosses origins", async () => {
+  resetBrowser();
+  let change = false;
+  const { run } = autoView((script, url) => {
+    if (change) navigated(tabs()[0]!.id, { url: "https://example.org/", title: "Elsewhere", loading: false, canGoBack: true, canGoForward: false });
+    return script.includes("document.__metroConsole") ? { url, entries: [{ level: "log", text: "Rendered" }], dropped: 0 } : { url };
+  });
+  await run(job("open", { url: "https://example.com/" }));
+  expect((await run(job("console")) as any).response.entries).toEqual([{ level: "log", text: "Rendered" }]);
+  change = true;
+  expect(await run(job("console"))).toEqual({ ok: false, error: "no_page" });
   resetBrowser();
 });
 
@@ -200,7 +238,7 @@ test("approvals show until the person answers; the answer is the job's", async (
 
 test("manual address and reload use the same native ref across slot changes; reset invalidates it", async () => {
   resetBrowser();
-  const id = openTab();
+  const id = openTab()!;
   const { view, calls } = fakeView(id);
   attachView(id, view);
   const rect = { x: 1, y: 20, width: 300, height: 300 };
@@ -230,6 +268,12 @@ test("desktop development jobs require explicit local approval and the foregroun
   expect(await serve(job("approve", { kind: "origin", url: "https://example.org/", origin: "https://example.org" })))
     .toEqual({ ok: true, response: { v: 1, decision: "deny" } });
   const approval = job("approve", { kind: "origin", url, origin });
+  const unobserved = serve(approval);
+  visible = false;
+  decide(approval.id, "approve");
+  expect(await unobserved).toEqual({ ok: true, response: { v: 1, decision: "deny" } });
+  visible = true;
+  expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "no_page" });
   const pending = serve(approval);
   decide(approval.id, "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
@@ -244,7 +288,7 @@ test("desktop development jobs require explicit local approval and the foregroun
   expect(activeTabId()).toBe(manualTab);
   activeTabId.set(agentTab);
   expect((await serve(job("snapshot"))).ok).toBe(true);
-  expect(String(f.calls.at(-1)?.arg)).toContain('["https://example.com"].includes(location.origin)');
+  expect(String(f.calls.at(-1)?.arg)).toContain('location.origin === "https://example.com"');
   visible = false;
   expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "hidden" });
   visible = true;
@@ -253,25 +297,27 @@ test("desktop development jobs require explicit local approval and the foregroun
   resetBrowser();
 });
 
-test("tabs: four at most, the oldest idle one makes room; closing picks a neighbour", () => {
+test("full tabs refuse manual and approved agent opens without changing selection or existing tabs", async () => {
   resetBrowser();
-  const ids = Array.from({ length: MAX_TABS }, (_, i) => openTab(`https://example.com/${i}`));
+  const ids = Array.from({ length: MAX_TABS }, (_, i) => openTab(`https://example.com/${i}`)!);
   expect(tabs().length).toBe(MAX_TABS);
-  const fifth = openTab("https://example.com/5");
-  expect(tabs().length).toBe(MAX_TABS);
-  expect(tabs().some(t => t.id === ids[0])).toBe(false);
-  closeTab(fifth);
-  expect(activeTabId()).toBe(ids[3]);
+  const before = tabs();
+  expect(openTab("https://example.com/5")).toBe(null);
+  const { run } = autoView();
+  expect(await run(job("open", { url: "https://example.com/5" }))).toEqual({ ok: false, error: "tabs_full" });
+  expect(tabs()).toEqual(before);
+  expect(activeTabId()).toBe(ids[3]!);
+  closeTab(ids[3]!);
+  expect(activeTabId()).toBe(ids[2]!);
+  expect((await run(job("open", { url: "https://example.com/5" }))).ok).toBe(true);
   resetBrowser();
   expect(tabs()).toEqual([]);
 });
 
-test("a job whose tab can't show (no conversation on screen) fails as hidden", async () => {
+test("execution without a foreground predicate fails closed", async () => {
   resetBrowser();
-  setRevealer(() => false);
-  // Shortened: the real wait is 10 s.
-  const answer = await Promise.race([runJob(job("snapshot")), new Promise(r => setTimeout(() => r("waiting"), 50))]);
-  expect(answer).toBe("waiting");
+  expect(await runJob(job("open", { url: "https://example.com/" }))).toEqual({ ok: false, error: "hidden" });
+  expect(tabs()).toEqual([]);
   resetBrowser();
 });
 

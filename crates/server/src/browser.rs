@@ -523,7 +523,7 @@ impl Hosts {
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 10] = [
+pub const APP_ERRORS: [&str; 12] = [
     "taken_over",
     "closed",
     "no_page",
@@ -534,6 +534,8 @@ pub const APP_ERRORS: [&str; 10] = [
     "unavailable",
     "navigation_failed",
     "hidden",
+    "tabs_full",
+    "busy",
 ];
 
 fn error_code(code: &str) -> &'static str {
@@ -842,6 +844,10 @@ pub fn normalize(op: &str, v: &Value) -> Result<Answer, String> {
     if obj.get("v") != Some(&json!(1)) {
         return Err("unsupported answer version".to_owned());
     }
+    if matches!(op, "click" | "type") {
+        // An action acknowledges completion, not a read of its destination.
+        return Ok(Answer::default());
+    }
     let mut a = Answer {
         url: reported_url(obj.get("url")),
         title: obj
@@ -944,6 +950,7 @@ pub fn summary(tool: &str, a: &Answer) -> String {
                 if errors == 1 { "" } else { "s" }
             )
         }
+        CLICK | TYPE => format!("{tool}: action completed"),
         _ => format!("{tool}: {}", page_line(a)),
     };
     if let Some((u, reason)) = &a.blocked {
@@ -964,7 +971,11 @@ pub fn summary(tool: &str, a: &Answer) -> String {
 /// What the model gets, in a `<web-data>` block, capped at `max` bytes.
 pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
     let mut body = String::new();
-    body.push_str(&format!("Page: {}\n", page_line(a)));
+    if matches!(tool, CLICK | TYPE) {
+        body.push_str("Action completed. Use browser_snapshot to check the current page.\n");
+    } else {
+        body.push_str(&format!("Page: {}\n", page_line(a)));
+    }
     if let Some((u, reason)) = &a.blocked {
         if reason == "origin" {
             body.push_str("Stopped: the page left the approved development origins.\n");
@@ -1084,7 +1095,11 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             "The agent's browser tab was closed in {whose} Metro app; open the page again with \
              browser_open."
         ),
-        "no_page" => "No page is open; call browser_open first.".to_owned(),
+        "no_page" => {
+            "No approved page is ready. Open an approved page or wait for it to load.".to_owned()
+        }
+        "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
+        "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
         "unknown_ref" => {
             "That element isn't on the page any more; call browser_snapshot for fresh refs."
                 .to_owned()

@@ -242,12 +242,12 @@ fn answers_are_bounded_and_summaries_carry_no_page_text() {
     assert!(a.truncated && a.text.unwrap().len() <= MAX_TEXT_BYTES);
     // A stopped navigation tells the model how to ask.
     let nav = json!({"v": 1, "url": "https://e.com/", "blocked": {"url": "http://10.0.0.5/", "reason": "private"}});
-    let a = normalize("click", &nav).unwrap();
-    assert!(summary(CLICK, &a).contains("Stopped a private address: http://10.0.0.5/"));
-    assert!(model_output(CLICK, &a, "Alice's", 4096).contains("ask Alice's approval"));
+    let a = normalize("back", &nav).unwrap();
+    assert!(summary(BACK, &a).contains("Stopped a private address: http://10.0.0.5/"));
+    assert!(model_output(BACK, &a, "Alice's", 4096).contains("ask Alice's approval"));
     assert!(
         normalize(
-            "click",
+            "back",
             &json!({"v": 1, "blocked": {"url": "x", "reason": "?"}})
         )
         .is_err()
@@ -258,6 +258,21 @@ fn answers_are_bounded_and_summaries_carry_no_page_text() {
     assert_eq!(summary(CONSOLE, &a), "browser_console: 2 entries, 1 error");
     // Unknown app codes read as a generic failure.
     assert_eq!(error_code("taken_over"), "taken_over");
+    assert_eq!(
+        host_error_text(&HostError::App("tabs_full".into()), "Alice"),
+        (
+            "All four browser tabs are open. Close a tab first.".into(),
+            "tabs_full"
+        )
+    );
+    let changed = normalize(
+        "click",
+        &json!({"v": 1, "url": "https://example.test/new", "title": "Destination"}),
+    )
+    .unwrap();
+    assert_eq!(summary(CLICK, &changed), "browser_click: action completed");
+    assert!(!model_output(CLICK, &changed, "Alice", 1000).contains("Destination"));
+    assert!(normalize("type", &nav).unwrap().blocked.is_none());
     assert_eq!(error_code("rm -rf"), "failed");
 }
 
