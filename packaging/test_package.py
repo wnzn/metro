@@ -51,6 +51,35 @@ def bundle_font(source, assets):
 
 
 class PackageTests(unittest.TestCase):
+    def test_mmdevapi_is_a_launcher_only_windows_runtime_dependency(self):
+        def image(*dlls):
+            data = bytearray(0x400)
+            data[:2] = b"MZ"
+            struct.pack_into("<I", data, 0x3c, 0x80)
+            struct.pack_into("<4sHH12xHH", data, 0x80, b"PE\0\0", 0x8664, 1, 0xf0, 0)
+            opt = 0x98
+            struct.pack_into("<H", data, opt, 0x20b)
+            struct.pack_into("<H", data, opt + 68, 2)
+            struct.pack_into("<I", data, opt + 108, 16)
+            struct.pack_into("<II", data, opt + 120, 0x1000, 20 * (len(dlls) + 1))
+            struct.pack_into("<IIII", data, opt + 0xf0 + 8, 0x200, 0x1000, 0x200, 0x200)
+            for i, dll in enumerate(dlls):
+                name = 0x280 + i * 32
+                struct.pack_into("<I", data, 0x200 + i * 20 + 12, 0x1000 + name - 0x200)
+                data[name:name + len(dll)] = dll
+            return data
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Metro.exe"
+            path.write_bytes(image(b"KERNEL32.dll", b"MMDevAPI.dll"))
+            self.assertEqual(package.pe(path, gui=True, launcher=True), ["kernel32.dll", "mmdevapi.dll"])
+            for gui in (False, True):
+                with self.assertRaisesRegex(ValueError, r"unhandled DLL dependencies: mmdevapi\.dll"):
+                    package.pe(path, gui=gui)
+            path.write_bytes(image(b"KERNEL32.dll", b"MMDevAPI.dll", b"mmdevapi-extra.dll"))
+            with self.assertRaisesRegex(ValueError, r"unhandled DLL dependencies: mmdevapi-extra\.dll"):
+                package.pe(path, gui=True, launcher=True)
+
     def test_alsa_is_a_launcher_only_linux_runtime_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "launcher"

@@ -53,6 +53,8 @@ synchronization ucrtbase uiautomationcore user32 userenv version windowscodecs w
 winmm ws2_32 wtsapi32 xaudio2_8
 """.split())
 WINDOWS_REDIST = {"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"}
+# cpal's WASAPI backend imports ActivateAudioInterfaceAsync (Windows 8+).
+WINDOWS_LAUNCHER = {"mmdevapi.dll"}
 LINUX_BASE = {"ld-linux-x86-64.so.2", "libc.so.6", "libgcc_s.so.1", "libm.so.6",
               "libdl.so.2", "libpthread.so.0", "librt.so.1", "libutil.so.1"}
 LINUX_LAUNCHER = {"libasound.so.2"}  # cpal microphone capture; installed by the distro
@@ -190,7 +192,7 @@ def pe_icon(resources, resource_rva, path, images):
         require(actual == expected, invalid(f"PE RT_ICON {id} does not match the Metro ICO"))
 
 
-def pe(path, gui=False, icon=None):
+def pe(path, gui=False, icon=None, *, launcher=False):
     """Inspect PE32+ header, imports and optional icon without host binutils."""
     data = regular(path).read_bytes()
 
@@ -242,6 +244,8 @@ def pe(path, gui=False, icon=None):
         else:
             raise ValueError(f"{path}: unterminated PE import table")
     unknown = imports - WINDOWS_REDIST - {f"{name}.dll" for name in WINDOWS_SYSTEM}
+    if launcher:
+        unknown -= WINDOWS_LAUNCHER
     unknown = {name for name in unknown if not name.startswith(("api-ms-win-", "ext-ms-win-"))}
     require(not unknown, f"{path}: unhandled DLL dependencies: {', '.join(sorted(unknown))}")
     require("kernel32.dll" in imports, f"{path}: no standard Windows import table found")
@@ -484,11 +488,11 @@ def linux_icon_assets():
 
 
 def verify_desktop_icons(root, windows):
-    """Check extracted archives against the same source icons as the build."""
+    """Check extracted icons; on Windows also return the launcher's verified imports."""
     if windows:
         ico = app_icon("metro.ico")
         require(sha256(root / WINDOWS_ICON) == sha256(ico), "packaged NSH ICO differs from Metro's source")
-        pe(root / "Metro.exe", gui=True, icon=ico)
+        return pe(root / "Metro.exe", gui=True, icon=ico, launcher=True)
     else:
         for dest, path in linux_icon_assets().items():
             require(sha256(root / dest) == sha256(path), f"packaged icon differs from source: {dest}")
@@ -514,7 +518,8 @@ def desktop(args, stage):
             "launcher, server, terminal client and NSH renderer must be separate executables")
     if windows:
         ico = app_icon("metro.ico")
-        deps = {executable: pe(args.launcher, gui=True, icon=ico), f"ui/{executable}": pe(renderer, gui=True)}
+        deps = {executable: pe(args.launcher, gui=True, icon=ico, launcher=True),
+                f"ui/{executable}": pe(renderer, gui=True)}
         # The stock Windows runner loads this external icon for its windows.
         # Do not let NSH's native Windows packager rewrite the pinned EXE.
         copy(ico, stage / WINDOWS_ICON)

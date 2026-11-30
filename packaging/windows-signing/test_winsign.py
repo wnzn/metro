@@ -509,10 +509,15 @@ class SeedSources(unittest.TestCase):
             def verify():
                 # Rehash even altered inputs: RELEASE.json is not a trusted license or asset pin.
                 files = {rel: winsign.sha256_file(path) for rel, path in winsign.tree_files(root).items()}
-                manifest = {"version": version, "files": files, "dependencies": dict.fromkeys(exes, ["kernel32.dll"])}
+                deps = {**dict.fromkeys(exes, ["kernel32.dll"]), "Metro.exe": ["kernel32.dll", "mmdevapi.dll"]}
+                manifest = {"version": version, "files": files, "dependencies": deps}
                 winsign.check_sources(root, manifest, exes)
 
-            with patch.object(package, "pe", return_value=["kernel32.dll"]), \
+            def imports(path, *, gui=False, icon=None, launcher=False):
+                self.assertEqual(launcher, path == root / "Metro.exe")
+                return ["kernel32.dll", "mmdevapi.dll"] if launcher else ["kernel32.dll"]
+
+            with patch.object(package, "pe", side_effect=imports), \
                     patch.object(package, "NSH_LICENSE_SHA", winsign.sha256_bytes(apache)), \
                     patch.object(winsign, "STOCK_RENDERER_SHA256", winsign.sha256_file(root / "ui/Metro.exe")):
                 verify()
