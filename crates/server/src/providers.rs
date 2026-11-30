@@ -241,7 +241,10 @@ impl ProviderService {
         entry: &Entry,
         row: &Row,
     ) -> Result<(String, Option<String>), UseError> {
-        if !matches!(entry.adapter, Adapter::SystemOne | Adapter::Embeddings) {
+        if !matches!(
+            entry.adapter,
+            Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio
+        ) {
             return Err(UseError::Unsupported);
         }
         let key = self.open_key(row)?;
@@ -285,7 +288,7 @@ impl ProviderService {
             Adapter::Custom => {
                 ProviderConfig::OpenAi(OpenAIConfig::with_key(&catalog::CUSTOM_DIALECT, key))
             }
-            Adapter::Device | Adapter::SystemOne | Adapter::Embeddings => {
+            Adapter::Device | Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
                 return Err(UseError::Unsupported);
             }
         };
@@ -867,7 +870,7 @@ fn build_model_for_turn(
             let config = state.providers.server_config(entry, &row)?;
             config.completion_model(&row.model, http(), ModelFacts::default())
         }
-        Adapter::SystemOne | Adapter::Embeddings => {
+        Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
             return Err(UseError::WrongCapability {
                 expected: Capability::Chat,
                 actual: entry.capability,
@@ -1149,7 +1152,7 @@ enum TypedTarget {
 
 fn typed_target(state: &AppState, u: &TypedUse) -> Result<TypedTarget, ProviderError> {
     match u.entry.adapter {
-        Adapter::SystemOne | Adapter::Embeddings => {
+        Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
             let (base, key) = state.providers.typed_endpoint(u.entry, &u.row)?;
             Ok(TypedTarget::Server { base, key })
         }
@@ -1352,6 +1355,68 @@ pub(crate) async fn media_embed_bound(
     .inspect_err(|e| log_typed_failure(&u, e))?;
     recheck_typed_answer(state, &u).await?;
     Ok(answer)
+}
+
+/// The text of one recording on speech to text connection `id`, which
+/// `caller` may use in `space` (`None`: personal Chat and DMs), always with
+/// the connection's saved model and endpoint. The recording lives in memory
+/// for this call only: it is never stored, logged or retried.
+pub async fn transcribe(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    mime: &str,
+    audio: Vec<u8>,
+    language: Option<&str>,
+) -> Result<String, ProviderError> {
+    let u = typed_use(state, caller, space, id, Capability::Transcription).await?;
+    // Recordings are large: they share the media calls' caps.
+    let _slot = state.providers.media_slot(caller, &u.row.id)?;
+    let request =
+        metro_model_protocol::check_transcribe_request(&u.row.model, mime, audio, language)
+            .map_err(|e| ProviderError::InvalidInput(e.to_string()))?;
+    still_current(state, &u).await?;
+    let text = match typed_target(state, &u)? {
+        TypedTarget::Server { base, key } => {
+            metro_model_protocol::transcribe(&base, key.as_deref(), request)
+                .await
+                .map_err(|e| ProviderError::Endpoint(e.to_string()))
+        }
+        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+    }
+    .inspect_err(|e| log_typed_failure(&u, e))?;
+    recheck_typed_answer(state, &u).await?;
+    Ok(text)
+}
+
+/// MP3 audio of `text` read with `voice` on text to speech connection `id`,
+/// which `caller` may use in `space`, always with the connection's saved
+/// model and endpoint. Nothing is stored.
+pub async fn speak(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    text: &str,
+    voice: &str,
+) -> Result<Vec<u8>, ProviderError> {
+    let u = typed_use(state, caller, space, id, Capability::Speech).await?;
+    let _slot = state.providers.media_slot(caller, &u.row.id)?;
+    let request = metro_model_protocol::check_speech_request(&u.row.model, text, voice)
+        .map_err(|e| ProviderError::InvalidInput(e.to_string()))?;
+    still_current(state, &u).await?;
+    let audio = match typed_target(state, &u)? {
+        TypedTarget::Server { base, key } => {
+            metro_model_protocol::speak(&base, key.as_deref(), request)
+                .await
+                .map_err(|e| ProviderError::Endpoint(e.to_string()))
+        }
+        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+    }
+    .inspect_err(|e| log_typed_failure(&u, e))?;
+    recheck_typed_answer(state, &u).await?;
+    Ok(audio)
 }
 
 /// Whether connection `id` is a media embeddings connection `caller` may

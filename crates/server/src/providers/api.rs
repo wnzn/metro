@@ -722,7 +722,7 @@ async fn test_endpoint(state: &AppState, entry: &Entry, row: &Row) -> ApiResult<
 async fn probe(state: &AppState, entry: &Entry, row: &Row, deadline: Duration) -> ApiResult<()> {
     if entry.lists_models {
         let result = match entry.adapter {
-            Adapter::SystemOne | Adapter::Embeddings => {
+            Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
                 list_typed_models_within(state, entry, row, deadline, ListingPurpose::EndpointProbe)
                     .await
                     .map(|_| ())
@@ -832,6 +832,8 @@ async fn probe(state: &AppState, entry: &Entry, row: &Row, deadline: Duration) -
                 Err(_) => Err(timed_out("chat completion")),
             }
         }
+        // Audio adapters list models, so they are tested above.
+        Adapter::Audio => Err(failed("model listing")),
         Adapter::Device => Err(device_has_no_key()),
     }
 }
@@ -1231,11 +1233,13 @@ pub async fn models(
             .models_named(&state.db, &who.id, &row.id)
             .await
             .map_err(device_error)?,
-        Adapter::SystemOne | Adapter::Embeddings => list_typed_models(&state, entry, &row)
-            .await?
-            .into_iter()
-            .map(|id| (id, None))
-            .collect(),
+        Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
+            list_typed_models(&state, entry, &row)
+                .await?
+                .into_iter()
+                .map(|id| (id, None))
+                .collect()
+        }
         Adapter::Registered(_) | Adapter::Custom => list_server_models(&state, entry, &row).await?,
     };
     let listed = clean_listed(listed);
@@ -1426,6 +1430,14 @@ async fn list_typed_models_within(
             .into_iter()
             .filter(|m| m.contains("embedding"))
             .collect()),
+        // Likewise its speech to text and text to speech models.
+        Ok(models) if entry.id == catalog::OPENAI_TRANSCRIPTION => Ok(models
+            .into_iter()
+            .filter(|m| m.contains("whisper") || m.contains("transcribe"))
+            .collect()),
+        Ok(models) if entry.id == catalog::OPENAI_SPEECH => {
+            Ok(models.into_iter().filter(|m| m.contains("tts")).collect())
+        }
         Ok(models) => Ok(models),
         Err(e) => {
             tracing::warn!(connection = %row.id, provider = %row.provider_id,

@@ -125,7 +125,7 @@ pub fn custom_thinking(entry: &Entry) -> bool {
             Adapter::Custom => true,
             Adapter::Device => entry.id == catalog::DEVICE_OPENAI_COMPATIBLE,
             Adapter::Registered(_) => entry.format == "openai" && entry.id != "openai",
-            Adapter::SystemOne | Adapter::Embeddings => false,
+            Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => false,
         }
 }
 
