@@ -8,7 +8,7 @@ import { isWebApp } from "../platform";
 import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
 import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
-import { Icon, IconMark, scrimClass, SpaceTile } from "./chrome";
+import { compactWidth, Icon, IconMark, scrimClass, SpaceTile } from "./chrome";
 import type { IconColor, IconName } from "./chrome";
 import {
   actionDisabledClass,
@@ -1304,23 +1304,25 @@ export function ScrollArea(props: StackProps) {
  * (720, forms and settings) by default, `width="list"` (960: Pages, Library,
  * Schedules, Runs) for lists, or the whole pane when `wide`. The title, its
  * actions and the content share the same left and right lines.
- * `inset` adds an outer gutter around the content column, and gives the
- * footer that same horizontal gutter. `pad` is inside the content column.
+ * `width="list"` uses the shared list/detail width and responsive outer
+ * gutter. `inset` can set a different outer gutter, also used by the
+ * footer. `pad` is inside the content column.
  * The scrolling region takes `testID`; the footer `${testID}:footer`.
  */
 export function PageLayout(props: StackProps & { footer?: JSX.Element; wide?: boolean; inset?: Space; width?: "content" | "list" }) {
   const frame = () => props.wide ? "" : cx("w-full self-center", props.width === "list" ? "max-w-(--list-width)" : "max-w-(--content-width)");
+  const inset = () => props.inset ?? (props.width === "list" ? (compactWidth() ? 4 : 6) : undefined);
   const content = <View class={cx(stackClass(props, "col", false), frame())}>{props.children}</View>;
   return (
     <View class="flex-1 min-h-0 flex-col">
       <Scroll class="flex-1 min-h-0" testID={props.testID}>
-        <If when={props.inset !== undefined} else={content}>
-          <View class={cx("flex-col", padClass[props.inset ?? 0])}>{content}</View>
+        <If when={inset() !== undefined} else={content}>
+          <View class={cx("flex-col", padClass[inset() ?? 0])}>{content}</View>
         </If>
       </Scroll>
       <If when={props.footer}>
-        <View class={cx("border-t border-border bg-background py-(--space-3)", props.inset === undefined
-          ? "px-(--space-8) max-md:px-(--space-4)" : padXClass[props.inset])} testID={props.testID ? `${props.testID}:footer` : undefined}>
+        <View class={cx("border-t border-border bg-background py-(--space-3)", inset() === undefined
+          ? "px-(--space-8) max-md:px-(--space-4)" : padXClass[inset()!])} testID={props.testID ? `${props.testID}:footer` : undefined}>
           <View class={cx("w-full", frame())}>{props.footer}</View>
         </View>
       </If>

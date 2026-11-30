@@ -1,10 +1,11 @@
-import { Action, Badge, Column, Label, Row } from "./primitives";
-import { DiffView, Editor, Progress, TextView } from "nsh/base";
+import { Badge, Column, Label, Row } from "./primitives";
+import { Button, DiffView, Editor, Progress, TextView } from "nsh/base";
 import type { EditorDiagnostic, TextViewDocument } from "nsh/base";
 import { Bar, Line, Plot, PlotAxis } from "nsh/base/plot";
 import { effect, keymap, Scroll, signal, Text, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
-import { cx, textClass, toneSolidClass } from "./tokens";
+import { Icon } from "./chrome";
+import { cx, focusRingClass, textClass, toneSolidClass, tooltipClass } from "./tokens";
 import type { Tone } from "./tokens";
 import { httpsLink } from "./pageMarkdown";
 export { httpsLink } from "./pageMarkdown";
@@ -13,17 +14,31 @@ export function PageEditPanel(props: { testID?: string; children?: JSX.Element }
   return <View class="flex-col gap-(--space-2) rounded-(--radius-md) bg-muted p-(--space-3)" testID={props.testID}>{props.children}</View>;
 }
 
-export function PageBlockFrame(props: { children?: JSX.Element; blockKey?: string; blockLabel?: string; highlight?: "Added" | "Changed"; onEdit?: () => void }) {
+export function PageBlockFrame(props: {
+  children?: JSX.Element; blockKey?: string; blockLabel?: string;
+  highlight?: "Added" | "Changed"; editTarget?: boolean; onEdit?: () => void;
+}) {
   return (
-    <View class={cx("group min-w-0 flex-col gap-(--space-1)", props.highlight && "rounded-(--radius-sm) bg-accent/50 p-(--space-2)")}
+    <View class={cx("group/page-block relative min-w-0 flex-col gap-(--space-1)",
+      props.highlight && "rounded-(--radius-sm) bg-accent/50 p-(--space-2)",
+      (props.onEdit || props.editTarget) && "rounded-(--radius-sm) min-h-[32px] pointer-coarse:min-h-[40px] pl-(--space-2) pr-[40px] py-[4px]",
+      props.onEdit && "pointer-fine:hover:bg-accent focus-within:bg-accent",
+      props.editTarget && "bg-accent")}
       testID={props.blockKey ? `page-block:${props.blockKey}` : undefined}>
       <If when={props.highlight}><Label variant="meta" color="accent">{props.highlight}</Label></If>
       {props.children}
       <If when={props.onEdit}>
-        <Row justify="end">
-          <Action compact variant="ghost" icon="pencil" label="Edit block…" accessibilityLabel={`Edit ${props.blockLabel || "block"} with prompt`}
-            testID={`page-edit-block:${props.blockKey}`} onPress={() => props.onEdit?.()} />
-        </Row>
+        {/* Unlike optional row shortcuts, this is the only way to edit the
+            block. Keep a real target in tab order that paints on focus; on
+            coarse/no pointer the muted icon is visible without hovering. */}
+        <Button class={cx("absolute right-[4px] top-[4px] size-[24px] items-center justify-center rounded-(--radius-sm) hover:bg-muted active:bg-muted",
+          "pointer-coarse:size-[32px]", focusRingClass,
+          "pointer-fine:opacity-0 pointer-fine:group-hover/page-block:opacity-100 pointer-fine:group-focus-within/page-block:opacity-100 pointer-fine:focus-visible:opacity-100")}
+          accessibilityLabel={`Edit block: ${props.blockLabel || "Untitled block"}`}
+          tooltip={<Text class={tooltipClass}>Edit block</Text>}
+          testID={`page-edit-block:${props.blockKey}`} onPress={() => props.onEdit?.()}>
+          <Icon name="pencil" size={14} />
+        </Button>
       </If>
     </View>
   );

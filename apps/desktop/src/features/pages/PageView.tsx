@@ -349,7 +349,7 @@ export function PageView(props: { route: ViewRoute }) {
     editing.set(true);
   }
   const shownPage = () => valid() ? page() : null;
-  return <PageLayout inset={6} gap={4} testID="page-view">
+  return <PageLayout width="list" gap={4} testID="page-view">
     <Column gap={2}>
       <Row gap={2} wrap>
         <Action compact label={unavailableSpace() ? "‹ All pages" : "‹ Pages"} testID="page-back" variant="ghost" onPress={() => {
@@ -417,7 +417,7 @@ export function PageView(props: { route: ViewRoute }) {
               editTicket++; block.set(undefined); promptField?.focus();
             }} /></If>
           </Row>
-          <If when={select() && !block()}><Label variant="meta">Choose an Edit block… button below to target part of the page.</Label></If>
+          <If when={select() && !block()}><Label variant="meta">Choose the pencil beside the block you want to edit.</Label></If>
           <If when={editVersion() !== head().head_version}>
             <Banner tone="warning" variant="inline" title="New version published" message={reselect()
               ? "Your prompt is still here. The selected block is gone. Select a block to continue."
@@ -430,7 +430,7 @@ export function PageView(props: { route: ViewRoute }) {
         </PageEditPanel>
       </If>
       <PageRenderer spec={head().spec} data={data()?.version === head().head_version ? data() : null} pending={refreshing()} busy={busy()} onAction={(key, kind) => void run(key, kind)}
-        waitingForAgent={!!waiting()}
+        waitingForAgent={!!waiting()} editTarget={editing() && head().can_edit && !reselect() ? block() : undefined}
         onLink={url => { if (live()) external.set(httpsLink(url)); }} onFile={id => void file(id)}
         scheduling={key => {
           const match = head().space_id ? answerScheduling(head().spec, key) : undefined;

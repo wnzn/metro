@@ -3,7 +3,7 @@ import type { ArchiveKind, ArchivedItem } from "../api/archive";
 import { archiveKey } from "../api/archive";
 import { goPages, spaceGrants } from "../pagesState";
 import { apiClient, mainPlace, openExactChatThread, openExactRoom, openVerifiedSpace, readHostedAccess, sessionGuard, spaces, startupReadGuard } from "../store";
-import { Action, Banner, compactWidth, Label, PageHeader, PageLayout, Row, SettingsGroup, SettingsItemRow, Surface } from "../ui";
+import { Action, Banner, Label, PageHeader, PageLayout, Row, SettingsGroup, SettingsItemRow, Surface } from "../ui";
 import { archiveBusy, archiveProblem, changeArchive } from "./archiveState";
 import { ConnectionBanner } from "./Conversation";
 import { visiblePolling } from "./pages/refresh";
@@ -108,7 +108,7 @@ export function ArchiveView() {
 
   return <Surface variant="panel" grow testID="archive-view">
     <ConnectionBanner />
-    <PageLayout width="list" inset={compactWidth() ? 4 : 6} gap={6} testID="archive-page">
+    <PageLayout width="list" gap={6} testID="archive-page">
       <PageHeader title="Archive" subtitle="Items hidden from your lists. New messages bring archived threads back." />
       <If when={listError()}>{message => <Banner tone="danger" variant="inline" message={message()}
         action={<Action compact label="Retry" onPress={() => void refresh(true)} />} />}</If>

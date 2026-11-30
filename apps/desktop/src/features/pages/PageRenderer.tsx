@@ -13,6 +13,7 @@ type Interactions = {
   waitingForAgent?: boolean;
   changed?: ReadonlySet<string>;
   highlights?: ReadonlyMap<string, "Added" | "Changed">;
+  editTarget?: string;
   onAction?: (key: string, kind: ActionKind) => void;
   onEdit?: (key: string, label: string) => void;
   onLink?: (url: string) => void;
@@ -42,7 +43,7 @@ function Block(props: { node: PlanBlock; interactions: Interactions }) {
   const key = () => props.node.key;
   const name = () => blockLabel(props.node);
   return <If when={props.node.type !== "Show" || props.node.issue || props.node.children.length || (!!key() && props.interactions.onEdit)}>
-    <PageBlockFrame blockKey={key()} blockLabel={name()} highlight={key()
+    <PageBlockFrame blockKey={key()} blockLabel={name()} editTarget={!!key() && key() === props.interactions.editTarget} highlight={key()
       ? props.interactions.highlights?.get(key()!) ?? (props.interactions.changed?.has(key()!) ? "Changed" : undefined) : undefined}
       onEdit={key() && props.interactions.onEdit ? () => props.interactions.onEdit?.(key()!, name()) : undefined}>
       <If when={props.node.issue !== undefined} else={<BlockBody node={props.node} interactions={props.interactions} />}>

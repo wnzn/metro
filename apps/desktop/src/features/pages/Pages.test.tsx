@@ -61,6 +61,18 @@ test("Page sheet content and footer share the same responsive gutter", async () 
   expect(app.shows("text:Section gap: 16")).toBe(true);
 });
 
+test("The shared list layout caps content and uses the responsive outer gutter", async () => {
+  const app = await open("./test/pageLayout.fixture.tsx", { width: 1440, height: 800, platform: "linux" });
+  await app.press("id:list-layout");
+  await app.waitFor("text:Content width: 960");
+  await app.waitFor("text:Footer width: 960");
+  for (const [viewport, content] of [[960, 912], [860, 828]]) {
+    await app.setViewport(viewport!, 800);
+    await app.waitFor(`text:Content width: ${content}`);
+    await app.waitFor(`text:Footer width: ${content}`);
+  }
+});
+
 test("Empty Pages shows what templates do and opens either start mode at a compact viewport", async () => {
   const f = pagesFixture();
   f.entries.clear();
@@ -561,7 +573,7 @@ test("A republished page keeps the prompt and requires reselecting a removed blo
   const app = await start(f);
   await jump(app);
   await app.press("id:page-select-block");
-  await app.press("label:Edit stat: Active runs with prompt");
+  await app.press("label:Edit block: stat: Active runs");
   await app.keyboard.press("x");
   expect(app.value("id:page-prompt")).toBe("x");
   const textBefore = "Keep this prompt";

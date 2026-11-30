@@ -10,7 +10,7 @@
 
 import { cleanup, effect, untracked } from "nsh";
 import { spaces } from "../store";
-import { Action, Banner, Column, compactWidth, Field, Label, PageHeader, PageLayout, Picker, Row, SegmentedControl, SettingRow, SettingsGroup, Surface, Toggle } from "../ui";
+import { Action, Banner, Column, Field, Label, PageHeader, PageLayout, Picker, Row, SegmentedControl, SettingRow, SettingsGroup, Surface, Toggle } from "../ui";
 import type { PickerItem } from "../ui";
 import { ConnectionBanner } from "./Conversation";
 import { TaskList } from "./ScheduledTaskList";
@@ -70,7 +70,7 @@ export function ScheduledTasksView() {
   return (
     <Surface variant="panel" grow testID="schedules-view">
       <ConnectionBanner />
-      <PageLayout width="list" inset={compactWidth() ? 4 : 6} gap={6} testID="schedules-page">
+      <PageLayout width="list" gap={6} testID="schedules-page">
         <PageHeader title="Scheduled tasks" subtitle="Prompts Metro sends for you, once or on a repeat.">
           <If when={!formOpen()}>
             <Action testID="schedule-new" label="New task" variant="primary" disabled={atTaskLimit()} onPress={openNewTask} />

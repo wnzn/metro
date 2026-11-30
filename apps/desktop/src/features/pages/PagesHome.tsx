@@ -51,7 +51,7 @@ export function PagesHome(props: { route: Home }) {
       untracked(() => void refreshPageDrafts(valid));
     }
   });
-  return <PageLayout testID="pages-home" width="list" inset={compactWidth() ? 4 : 6} gap={4}>
+  return <PageLayout testID="pages-home" width="list" gap={4}>
     <Column gap={2}>
       <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All pages" onPress={() => goPages()} /></Row></If>
       <PageHeader title={inSpace() ? `${scopeName(scopeId())} pages` : "Pages"}
