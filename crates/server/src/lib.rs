@@ -32,6 +32,7 @@ pub mod messages;
 pub mod meta;
 pub mod model_routing;
 pub mod monitoring;
+pub mod notifications;
 pub mod orchestration;
 pub mod pages;
 pub mod profiles;
@@ -393,6 +394,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::usage::router())
         .merge(crate::space_agents::router())
         .merge(crate::space_prefs::router())
+        // Unread counts, read positions, mutes and notification preferences.
+        .merge(crate::notifications::router())
         // Release check notice and runner update requests.
         .merge(crate::updates::router())
         // Pages; routes that carry page source set their own limit.

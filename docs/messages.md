@@ -162,6 +162,43 @@ message brings back the conversation, not the history you hid. Once both
 people have hidden all its messages, the conversation and history are
 purged. Hiding doesn't block a person from contacting you.
 
+## Unread and notifications
+
+Metro keeps your own read position in each conversation: Space rooms and
+threads, your Chat and its threads, and DMs. The navigation shows how many
+messages and agent replies you haven't seen (up to 99+) on each Space,
+room, thread, Chat thread and DM. A Space's or room's count is accented when someone
+named you, replied to your message, or an agent answered a run you started.
+Your own messages never count. Opening a conversation marks it read while
+Metro is in front. In a Space, only messages from after you joined count;
+after upgrading from 0.7.0, earlier history counts as read.
+
+**Mute** a Space, room, thread, Chat thread or DM from its ⋯ menu. A muted
+conversation shows no count and never plays a sound or shows a
+notification; muting a Space mutes all its rooms and threads.
+
+**Settings → Notifications** is saved to your account:
+
+- **Sound**: Metro's short chime when a new message arrives in a
+  conversation you aren't looking at.
+- **System notifications** (in the web app, **Browser notifications**):
+  while Metro (or its tab) isn't in front. Each shows who wrote, where, and
+  the start of the message (at most 140 characters), and opens the
+  conversation when you press it. The web app asks the browser for
+  permission only when you press **Allow notifications**; the desktop app
+  shows the same button while your system hasn't decided.
+- **In Spaces**: all messages, or only mentions and replies. Direct
+  messages and Chat replies always count.
+- **Spaces**, **Direct messages**, **Chat replies**: turn each kind off.
+  Unread counts stay.
+
+Notifications include only what you can read now: the server rechecks your
+Space membership, DM participation and Chat ownership on every read.
+Leaving or being removed from a Space, deleting a Space or a Chat thread,
+and a purged DM remove your read positions and mutes there. On macOS, the
+ad hoc signed app may be unable to show system notifications; Settings
+says so.
+
 ## Messaging API
 
 All routes take a signed-in person's bearer token. Missing or out-of-scope
@@ -293,3 +330,15 @@ callers who aren't the person or a current Space or DM peer.
 | `PUT /v1/dms/{id}/read` with `{last_read}` | `204`. Advances the caller's read point to a visible event ID; older positions don't move it back. |
 | `DELETE /v1/dms/{id}` | `204`; hides existing history for the caller, purging the conversation when both have hidden all events. |
 | `PUT` or `DELETE /v1/dms/{id}/events/{eid}/reactions` with `{emoji}` | Adds or removes the caller's reaction on a visible event and returns `{changed}`. |
+
+### Unread, mutes and notifications
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/notifications[?after=cursor]` | `{cursor, spaces, chat, dms, items, prefs}` in one read. `spaces`: every Space you're a member of with `unread`, `mentions` and `muted` (counts exclude muted rooms; `0` while the Space is muted) and `rooms` holding only rooms and threads with something unread or muted. `chat`: the main Chat's `unread` and `muted`, `total` with unmuted threads, and `threads`. `dms`: DMs with something unread or muted. Counts stop at 99. `items` is empty without `after`; with the `cursor` of an earlier read it holds up to 20 new messages worth a notification, oldest first: `{event_id, place, author, context, preview, mention}`, never your own, muted or already read, filtered by your preferences. |
+| `PUT /v1/spaces/{sid}/rooms/{rid}/read` with `{last_read}` | `204`. `last_read` must be an event of that room or thread; older positions don't move it back. Non-members get `404`. |
+| `PUT /v1/chat/read` with `{last_read, thread_id?}` | `204`, the same for your main Chat or one of your Chat threads. |
+| `PUT /v1/notifications/mute` with `{target, muted}` | `204`. `target` is `{kind: "space", space_id}`, `{kind: "room", space_id, room_id}`, `{kind: "dm", dm_id}` or `{kind: "chat", thread_id}` (`null`: the main Chat). Only what you can read; anything else is `404`. |
+| `GET` or `PUT /v1/notifications/prefs` | `{sound, system, mode, spaces, dms, chat}`; `mode` is `all` or `mentions`. Missing fields take their defaults (everything on, `all`). |
+
+DM read positions stay on `PUT /v1/dms/{id}/read`.

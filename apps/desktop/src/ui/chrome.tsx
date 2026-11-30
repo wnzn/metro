@@ -15,6 +15,8 @@ import type { ImageAsset, InputRef, JSX, ViewRef } from "nsh";
 import { Button, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Select } from "nsh/base";
 import agentIcon from "./icons/agent.svg";
 import appearanceIcon from "./icons/appearance.svg";
+import bellIcon from "./icons/bell.svg";
+import bellOffIcon from "./icons/bell-off.svg";
 import chatIcon from "./icons/chat.svg";
 import fileIcon from "./icons/file.svg";
 import libraryIcon from "./icons/library.svg";
@@ -99,6 +101,8 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const ICONS = {
   agent: agentIcon,
   appearance: appearanceIcon,
+  bell: bellIcon,
+  "bell-off": bellOffIcon,
   chat: chatIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,

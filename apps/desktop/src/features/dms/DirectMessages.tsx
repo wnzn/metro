@@ -9,6 +9,7 @@ import {
 import { PersonAvatar } from "../profile/PersonAvatar";
 import { DirectorySearch } from "./DirectorySearch";
 import { activeDm, dmHiding, dmListError, dms, dmStarting, hideDm, openDm, refreshDmList, startDm } from "./state";
+import { dmMuted, muteItem } from "../../notifications";
 
 const noticed = new Set<string>();
 function NewDmPicker(props: { onClose: (opened?: boolean) => void }) {
@@ -96,12 +97,14 @@ function DmItem(props: { dm: DirectMessage; inbox?: boolean; fallback: () => Vie
   return <Column gap={1}>
     <NavItem testID={`${prefix}:${id()}`} label={name()}
       avatar={<PersonAvatar userId={props.dm.peer.id} name={name()} verifiedName size="sm" />}
-      accessibilityLabel={props.dm.unread ? `${name()}, ${props.dm.unread} unread` : name()}
-      trailing={props.dm.unread ? String(props.dm.unread) : undefined}
+      unread={{ count: props.dm.unread }} muted={dmMuted(id())}
       selected={activeDm()?.id === id()} onPress={props.onOpen} menu={{
         accessibilityLabel: `More for ${name()}`, testID: `${prefix}-menu:${id()}`,
         ref: node => { menu = node; },
-        items: [{ id: `${prefix}-hide:${id()}`, label: "Hide conversation", onPress: () => { failure.set(""); confirming.set(true); } }],
+        items: [
+          muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id()), "conversation"),
+          { id: `${prefix}-hide:${id()}`, label: "Hide conversation", onPress: () => { failure.set(""); confirming.set(true); } },
+        ],
       }} />
     <If when={confirming()}>
       <ConfirmInline open={confirming()} onOpenChange={confirming.set} testID={`${prefix}-confirm-hide:${id()}`}

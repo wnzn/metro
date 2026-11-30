@@ -441,6 +441,10 @@ export function NavItem(
     trailing?: string;
     /** A small accent dot at the end (something is working there); its words for screen readers. */
     dot?: string;
+    /** Unread messages: a count at the end and a bolder label; `mention` (someone named or replied to you) is accented. */
+    unread?: { count: number; mention?: boolean };
+    /** Muted: a quiet bell-off mark at the end, no count. */
+    muted?: boolean;
     /** Nesting level (threads under their parent room). */
     depth?: number;
     emphasis?: boolean;
@@ -470,7 +474,7 @@ export function NavItem(
       disabled={props.disabled}
       onPress={props.onPress}
       testID={props.testID}
-      accessibilityLabel={(props.accessibilityLabel ?? props.label) + (props.dot ? `, ${props.dot}` : "")}
+      accessibilityLabel={(props.accessibilityLabel ?? props.label) + unreadWords(props.unread, props.muted) + (props.dot ? `, ${props.dot}` : "")}
       tooltip={props.tooltip ? <Text class={tooltipClass}>{props.tooltip}</Text> : undefined}
     >
       <If when={props.selected}>
@@ -499,7 +503,8 @@ export function NavItem(
         class={cx(
           "flex-1",
           textClass.sm,
-          props.selected ? "font-medium text-sidebar-accent-foreground" : props.emphasis ? "font-semibold text-sidebar-foreground" : "text-sidebar-foreground",
+          props.selected ? "font-medium text-sidebar-accent-foreground"
+            : props.emphasis || unreadCount(props.unread, props.muted) ? "font-semibold text-sidebar-foreground" : "text-sidebar-foreground",
         )}
         style={{ numberOfLines: 1 }}
       >
@@ -507,6 +512,12 @@ export function NavItem(
       </Text>
       <If when={props.trailing}>
         <Text class={cx(textClass.xs, "text-muted-foreground")}>{props.trailing}</Text>
+      </If>
+      <If when={props.muted}>
+        <Icon name="bell-off" color="muted" size={12} testID={props.testID ? `${props.testID}:muted` : undefined} />
+      </If>
+      <If when={unreadCount(props.unread, props.muted)}>
+        {(n) => <UnreadCount count={n()} mention={!!props.unread?.mention} testID={props.testID ? `${props.testID}:unread` : undefined} />}
       </If>
       <If when={props.dot}>
         <View class="size-[8px] rounded-full bg-sidebar-indicator" accessibilityElementsHidden />
@@ -780,6 +791,26 @@ export function FormRow(props: { label: string; hint?: string; children?: JSX.El
 }
 
 // ---------------------------------------------------------------- status
+
+/** The count a row shows: none while muted or when nothing is unread. */
+const unreadCount = (unread: { count: number } | undefined, muted?: boolean) => !muted && unread && unread.count > 0 ? unread.count : 0;
+/** What screen readers add to a row's name for its unread count and mute. */
+export function unreadWords(unread: { count: number; mention?: boolean } | undefined, muted?: boolean): string {
+  const n = unreadCount(unread, muted);
+  return (n ? `, ${n >= 99 ? "99 or more" : n} unread${unread?.mention ? ", mentions you" : ""}` : "") + (muted ? ", muted" : "");
+}
+
+/** A small rounded count (99+ at most): accented for mentions, quiet otherwise. */
+export function UnreadCount(props: { count: number; mention?: boolean; testID?: string }) {
+  return (
+    <View class={cx("min-w-[18px] h-[18px] px-[5px] rounded-full items-center justify-center shrink-0",
+      props.mention ? "bg-sidebar-indicator" : "bg-sidebar-hover")} testID={props.testID} accessibilityElementsHidden>
+      <Text class={cx(textClass.xs, "font-semibold", props.mention ? "text-primary-foreground" : "text-sidebar-foreground")}>
+        {props.count >= 99 ? "99+" : String(props.count)}
+      </Text>
+    </View>
+  );
+}
 
 /**
  * A quiet status badge, 20 high. `soft` (the default) is tinted by its

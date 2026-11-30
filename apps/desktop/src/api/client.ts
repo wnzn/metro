@@ -7,6 +7,7 @@ import { inspectorApi, parseTotals } from "./inspector";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
+import { notificationsApi } from "./notifications";
 import { libraryApi } from "./library";
 import { metaApi, readMetaNote, readSpacePost } from "./meta";
 import type { MetaNote, SpacePost } from "./meta";
@@ -596,6 +597,7 @@ export function createClient(options: ClientOptions) {
     baseUrl: options.baseUrl,
     ...directoryApi(request),
     ...dmsApi(request),
+    ...notificationsApi(request),
     // Search and scheduled prompts (src/api/discovery.ts), on the same transport.
     ...discoveryApi(request),
     // Documents & media (src/api/library.ts): JSON on `request`, bytes on `binary`.

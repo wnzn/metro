@@ -721,6 +721,8 @@ impl Db {
         crate::decisions::init(&conn)?;
         // After spaces (Space pages reference them).
         crate::pages::init(&conn)?;
+        // After every conversation table (its baseline reads them).
+        crate::notifications::init(&conn)?;
         let version: Option<String> = conn
             .query_row(
                 "SELECT value FROM metro_meta WHERE key = 'schema_version'",
@@ -968,6 +970,8 @@ impl Db {
                 crate::meta::prefs::member_removed(&tx, space_id, user_id)?;
                 // Their page preferences, confirmations and drafts there too.
                 crate::pages::hooks::member_removed(&tx, space_id, user_id)?;
+                // Their read positions and mutes there too.
+                crate::notifications::member_removed(&tx, space_id, user_id)?;
                 RemoveMember::Removed
             }
         };

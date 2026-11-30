@@ -16,6 +16,7 @@ import { ForwardEntry } from "./forward/ForwardEntry";
 import { DmHeader, DmView } from "./dms/DmView";
 import { activeDm, dmDraftPending, watchDmFocus } from "./dms/state";
 import { registerUnsentCheck } from "../savedWorkspaces";
+import { watchNotifications } from "../notifications";
 import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
 
 registerUnsentCheck(dmDraftPending);
@@ -31,6 +32,7 @@ registerUnsentCheck(dmDraftPending);
  */
 export function Shell() {
   watchDmFocus();
+  watchNotifications();
   try {
     // Removed with the Shell: signing out and in again never stacks it.
     cleanup(keymap.bind("mod+,", () => openSettings()));

@@ -329,12 +329,15 @@ fn hide(tx: &Transaction<'_>, id: &str, user: &str) -> rusqlite::Result<()> {
     )?;
     // State rows are participant-only. The cascade purges state, transcript
     // and reactions without touching the global event id sequence.
-    tx.execute(
+    let purged = tx.execute(
         "DELETE FROM dms WHERE id = ?1 AND (
              SELECT count(*) FROM dm_state WHERE dm_id = ?1 AND hidden_before >= ?2
          ) = 2",
         params![id, last],
     )?;
+    if purged > 0 {
+        crate::notifications::dm_deleted(tx, id)?;
+    }
     Ok(())
 }
 

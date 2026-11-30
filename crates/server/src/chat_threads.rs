@@ -367,6 +367,7 @@ pub fn delete(db: &Db, who: &Human, id: &str) -> anyhow::Result<Option<Deleted>>
         "DELETE FROM chat_threads WHERE user_id = ?1 AND id = ?2",
         params![who.id, id],
     )?;
+    crate::notifications::chat_thread_deleted(&tx, &who.id, id)?;
     // A deleted anchor stayed only for its thread: it goes with it.
     let mut events = Vec::new();
     if let Some(anchor) = anchor {
