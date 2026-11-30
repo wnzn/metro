@@ -13,9 +13,9 @@ chat: your own, or one someone shared with you.
   endpoint. Only the text comes back, to you.
 - **Read aloud** sends the message's text to the text to speech
   connection's endpoint. The audio comes back to you.
-- Metro doesn't keep either. The recording, the text being read and the
-  audio pass through the server's memory for that one request and are never
-  stored, logged, indexed or shown to anyone else.
+- The Metro server does not store, log or index the recording, speech
+  request text or generated audio. This does not change how Metro stores
+  the original message or a dictated draft you later send.
 - Whoever runs the endpoint hears the recording or receives the text:
   OpenAI, your operator's server, or, for a connection someone shared with
   you, that person's endpoint. The owner of a shared connection may also pay
@@ -52,29 +52,31 @@ connections on your device.
 The mic button sits in the message box of your Chat, Space rooms and direct
 messages.
 
-1. Press the mic. The first time, your browser (web app) or your system
-   (desktop app; on a Mac, "Metro would like to access the microphone")
-   asks for the microphone.
-2. Speak. The box shows the time; a recording stops by itself after five
-   minutes.
-3. Press **Done** (or the mic again). The text goes at the end of your
-   draft. Check it, edit it, and send it yourself: dictation never sends.
+1. Press the mic, review the notice, then press **Start recording**.
+   Your browser or operating system may ask for microphone access,
+   depending on its permissions. ALSA on Linux has no general consent prompt.
+2. Speak. The box shows the time. **Transcribe** (or the mic again) uploads
+   the recording to Metro and the speech-to-text endpoint. At the time
+   limit (five minutes by default), Metro stops and uploads automatically.
+3. The text goes at the end of your draft. Check it, edit it, and send it
+   yourself: dictation never sends the message.
 
-**Cancel** drops the recording. Switching to another conversation also
-ends it, and nothing is inserted anywhere. In a Space, a connection shared
-with that Space works for its rooms.
+**Cancel** before upload discards the recording. Cancel after upload can
+prevent text from being inserted, but cannot take back audio already sent.
+Switching conversations ends dictation without inserting text. In a Space,
+a connection shared with that Space works for its rooms.
 
 The [web app](deploy.md) records with your browser. The desktop app records
 with its own helper (the launcher that starts it), on your system's default
-microphone, as 16 kHz mono audio held in memory until you press Done; it
+microphone, as 16 kHz mono audio held in memory until upload; it
 writes nothing to disk. If the microphone is refused or missing, the message
 box says so:
 
 - **Windows:** Settings → Privacy & security → Microphone, and allow desktop
   apps to use it.
 - **macOS:** System Settings → Privacy & Security → Microphone, then turn on
-  Metro. A refused Mac app records only silence; Metro tells you instead of
-  sending it.
+  Metro if it appears there. Permission prompts and real capture have not
+  been verified on macOS.
 - **Linux:** recording goes through ALSA's default device (PipeWire and
   PulseAudio provide one); choose the input in your sound settings.
 
@@ -87,10 +89,17 @@ another message's, to stop. Long messages are read up to 4,096 characters;
 code blocks and link addresses are skipped.
 
 **Read agent replies aloud** (Settings → Voice → Text to speech, off by
-default) reads each new agent reply in the conversation you're viewing,
-while Metro is in use. Messages that were already there when you opened the
-conversation are never read by themselves, and leaving the app stops a
-reply it started reading.
+default) reads new agent replies in the conversation you're viewing,
+while Metro is in use. Leaving the conversation, opening Settings, losing
+access, making Metro inactive or turning the option off cancels automatic
+speech, including audio still being fetched. Replies already there when
+you return are history and are not read. Cancelling cannot recall text
+already sent to the speech endpoint.
+
+If the desktop player in the primary Metro window needs a local file,
+Metro writes the generated MP3 to a private folder and removes it when
+playback stops. A crash can leave a copy until the primary window starts
+again and can safely clean the folder.
 
 ## API
 

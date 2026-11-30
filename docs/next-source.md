@@ -49,13 +49,17 @@
   and a Test; Text to speech adds the voice and an opt-in to read new agent
   replies aloud. Messages get **Read aloud**. Composers in Chat, Spaces and
   direct messages get a mic button that records, transcribes and puts the
-  text in the draft; it never sends. The web app records with the browser;
+  text in the draft; it never sends a message. Transcribing (including at
+  the recording limit) uploads the audio to Metro and the speech-to-text
+  endpoint. The web app records with the browser;
   the desktop app's launcher records the microphone itself (cpal), since NSH
-  0.6.1 has no microphone API, and macOS asks for permission once. Metro
-  keeps no audio; whoever runs the endpoint hears the recording or
-  receives the text.
+  0.6.1 has no microphone API. Permission behavior depends on the system or
+  browser. The Metro server does not store the audio; whoever runs the
+  endpoint receives the recording or text. Desktop playback can use a
+  temporary private MP3 that may remain after a crash.
 - The web app's content security policy allows `media-src 'self' blob:`, so
-  audio Metro fetched (Read aloud, Library previews) plays in the browser.
+  the browser is permitted to load audio for Read aloud and Library
+  previews. Playback has not been verified in a real browser.
 - **Decisions:** the typed decision model is called **Decisions**
   everywhere people see it (the app, `/admin`, server messages and the
   docs). The API path `/v1/systemone`, the `system_one` capability and

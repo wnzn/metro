@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import runpy
 import shutil
 import stat
 import struct
@@ -40,14 +41,79 @@ def renderer_source(source):
             (icons / name).parent.mkdir(parents=True, exist_ok=True)
             (icons / name).write_text(f"<svg id='{name}'/>")
     package.copy(package.RENDERER_SOURCE / package.INTER_FONT, source / package.INTER_FONT)
+    package.copy(package.RENDERER_SOURCE / package.NOTIFY_SOUND, source / package.NOTIFY_SOUND)
     return icons
 
 
 def bundle_font(source, assets):
     package.copy(source / package.INTER_FONT, assets / package.INTER_FONT)
+    package.copy(source / package.NOTIFY_SOUND, assets / package.NOTIFY_SOUND)
 
 
 class PackageTests(unittest.TestCase):
+    def test_alsa_is_a_launcher_only_linux_runtime_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "launcher"
+            header = bytearray(64)
+            header[:6], header[16:20] = b"\x7fELF\x02\x01", b"\x03\0\x3e\0"
+            path.write_bytes(header)
+            info = ("Requesting program interpreter: /lib64/ld-linux-x86-64.so.2\n"
+                    "Name: GLIBC_2.39\nShared library: [libasound.so.2]\n")
+            with patch.object(package.subprocess, "check_output", return_value=info):
+                self.assertEqual(package.elf(path, (2, 39), launcher=True)["needed"], ["libasound.so.2"])
+                for ui in (False, True):
+                    with self.assertRaisesRegex(ValueError, r"unhandled shared libraries: libasound\.so\.2"):
+                        package.elf(path, (2, 39), ui=ui)
+                with self.assertRaisesRegex(ValueError, "needs glibc"):
+                    package.elf(path, (2, 38), launcher=True)
+            with patch.object(package.subprocess, "check_output", return_value=info + "Shared library: [libunknown.so.1]\n"):
+                with self.assertRaisesRegex(ValueError, r"unhandled shared libraries: libunknown\.so\.1"):
+                    package.elf(path, (2, 39), launcher=True)
+
+    def test_renderer_accepts_only_metros_exact_notification_sound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, actual = root / "source", root / "assets"
+            icons = renderer_source(source)
+            shutil.copytree(icons, actual / "src/ui/icons")
+            bundle_font(source, actual)
+            sound = actual / package.NOTIFY_SOUND
+            self.assertEqual(package.nsh_assets(actual, source)[package.NOTIFY_SOUND], sound)
+            extra = sound.with_name("other.wav")
+            package.copy(sound, extra)
+            with self.assertRaisesRegex(ValueError, r"unapproved renderer asset: assets/sounds/other\.wav"):
+                package.nsh_assets(actual, source)
+            extra.unlink()
+            sound.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "exact non-executable copy"):
+                package.nsh_assets(actual, source)
+
+    def test_macos_package_rejects_incomplete_objc2_license_sections(self):
+        notices = runpy.run_path(str(Path(package.__file__).with_name("cargo-notices.py")))
+        names = ("block2", "objc2", "objc2-encode", "objc2-audio-toolbox", "objc2-core-audio",
+                 "objc2-core-audio-types", "objc2-core-foundation", "objc2-foundation")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "objc2-packaged"
+            source.mkdir()
+            (source / "Cargo.toml").write_text('[package]\nrepository = "https://github.com/madsmtm/objc2"\nlicense = "MIT"\n')
+            (source / ".cargo_vcs_info.json").write_text(json.dumps({"git": {"sha1": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df"}}))
+            sections = {}
+            for name in names:
+                lines = ["=" * 72, f"{name} 1.0 — MIT"]
+                for path, text in notices["cargo_licenses"](source, name, "1.0"):
+                    lines.extend(["", f"-- {path} --", text, ""])
+                sections[name] = "\n".join(lines) + "\n"
+            stage = root / "licenses/THIRD-PARTY-NOTICES.txt"
+            stage.parent.mkdir()
+            package.write(stage, "".join(sections.values()))
+            package.verify_macos_cargo_notices(stage)
+            for missing in ("Copyright (c) Steven Sheldon", "Copyright 2026 Mads Marquart", "Permission is hereby granted"):
+                incomplete = dict(sections, objc2=sections["objc2"].replace(missing, ""))
+                package.write(stage, "".join(incomplete.values()))
+                with self.assertRaisesRegex(ValueError, "missing upstream MIT grant or attribution for objc2"):
+                    package.verify_macos_cargo_notices(stage)
+
     def test_macos_bundle_says_why_it_uses_the_microphone(self):
         import inspect
         self.assertIn('"NSMicrophoneUsageDescription": MICROPHONE_USAGE', inspect.getsource(package.macos))
@@ -242,6 +308,7 @@ class PackageTests(unittest.TestCase):
             package.copy(icons / nested, bundled / nested)
             expected = {Path("src/ui/icons") / n for names in MODULE_ICONS.values() for n in names}
             expected.add(package.INTER_FONT)
+            expected.add(package.NOTIFY_SOUND)
             self.assertEqual(set(package.nsh_assets(actual, source)), expected)
 
             # A test, fixture or unlisted module never approves an icon, even an exact copy.
@@ -276,6 +343,7 @@ class PackageTests(unittest.TestCase):
             icons = renderer_source(source)
             for icon in icons.rglob("*.svg"):
                 package.copy(icon, actual / "src/ui/icons" / icon.relative_to(icons))
+            package.copy(source / package.NOTIFY_SOUND, actual / package.NOTIFY_SOUND)
             bundled = actual / package.INTER_FONT
             with self.assertRaisesRegex(ValueError, r"missing renderer assets: src/ui/fonts/InterVariable\.ttf"):
                 package.nsh_assets(actual, source)

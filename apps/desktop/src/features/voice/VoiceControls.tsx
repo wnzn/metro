@@ -5,7 +5,7 @@
 import { cleanup, effect, untracked, Video } from "nsh";
 import type { VoiceSettings } from "../../api/voice";
 import { openSettings } from "../../store";
-import { Action, ComposerContext, Label, Row, ToolbarIconButton } from "../../ui";
+import { Action, Column, ComposerContext, Label, Row, ToolbarIconButton } from "../../ui";
 import {
   canRecord,
   cancelDictation,
@@ -14,6 +14,7 @@ import {
   dismissDictation,
   finishDictation,
   loadVoiceSettings,
+  prepareDictation,
   readAloud,
   reading,
   readingEnded,
@@ -43,15 +44,20 @@ export function DictationButton(props: { scopeKey: string; spaceId: string | nul
   const press = () => {
     if (recording()) { void finishDictation(); return; }
     if (notSetUp(voiceSettings())) { dictationNotSetUp(props.scopeKey); return; }
-    void startDictation(props.scopeKey, props.spaceId, props.insert);
+    if (state()?.phase === "ready") { cancelDictation(props.scopeKey); return; }
+    prepareDictation(props.scopeKey, () => {
+      if (props.disabled) return;
+      if (notSetUp(voiceSettings())) { dictationNotSetUp(props.scopeKey); return; }
+      void startDictation(props.scopeKey, props.spaceId, props.insert);
+    });
   };
   return (
     <If when={canRecord()}>
       <ToolbarIconButton
         testID={props.testID ?? "dictate"}
         icon={recording() ? "stop" : "mic"}
-        active={recording()}
-        accessibilityLabel={recording() ? "Stop recording and transcribe into the message" : "Dictate: record and transcribe into the message"}
+        active={recording() || state()?.phase === "ready"}
+        accessibilityLabel={recording() ? "Stop recording and transcribe into the message" : state()?.phase === "ready" ? "Close dictation" : "Dictate a message"}
         tooltip={recording() ? "Stop and transcribe" : "Dictate"}
         disabled={props.disabled || state()?.phase === "transcribing"}
         onPress={press}
@@ -60,41 +66,55 @@ export function DictationButton(props: { scopeKey: string; spaceId: string | nul
   );
 }
 
-/** The line in the composer while dictating: time and Done/Cancel, "Transcribing…", or what went wrong. */
+/** Consent, recording and result states above the composer. */
 export function DictationBar(props: { scopeKey: string; testID?: string }) {
   const state = () => dictationFor(props.scopeKey);
+  const consent = () => { const s = state(); return s?.phase === "ready" ? s : null; };
   const setUpMissing = () => state()?.phase === "error" && (state() as { setUp: boolean }).setUp;
   const id = props.testID ?? "dictation";
   return (
     <If when={state()}>
       {(s) => (
-        <ComposerContext testID={id}>
-          <Row grow gap={2} align="center">
+        <ComposerContext testID={s().phase === "ready" ? `${id}-consent` : id}>
+          <If when={consent()}>
+            {(ready) => (
+              <Column grow gap={2}>
+                <Label variant="caption">Metro sends audio to your speech-to-text endpoint when you press Transcribe or reach the time limit. Cancel before upload to discard it. Your message stays a draft.</Label>
+                <Row gap={2} wrap>
+                  <Action compact variant="ghost" label="Cancel" testID={`${id}-consent-cancel`} onPress={() => cancelDictation(props.scopeKey)} />
+                  <Action compact variant="primary" label="Start recording" testID={`${id}-record`} onPress={() => ready().start()} />
+                </Row>
+              </Column>
+            )}
+          </If>
+          <If when={s().phase !== "ready"}>
+            <Row grow gap={2} align="center">
+              <If when={s().phase === "recording"}>
+                <Label testID={`${id}-time`} color="danger" tabular>{`● ${clock((s() as { seconds: number }).seconds)}`}</Label>
+                <Label variant="caption" color="muted">{`Recording, up to ${clock(voiceSettings()?.maxRecordingSeconds ?? 300)}.`}</Label>
+              </If>
+              <If when={s().phase === "transcribing"}>
+                <Label variant="caption" color="muted" testID={`${id}-busy`}>Transcribing…</Label>
+              </If>
+              <If when={s().phase === "error"}>
+                <Label variant="caption" color="danger" lines={2} testID={`${id}-error`}>
+                  {(s() as { message: string }).message}
+                </Label>
+              </If>
+            </Row>
             <If when={s().phase === "recording"}>
-              <Label testID={`${id}-time`} color="danger" tabular>{`● ${clock((s() as { seconds: number }).seconds)}`}</Label>
-              <Label variant="caption" color="muted">{`Recording, up to ${clock(voiceSettings()?.maxRecordingSeconds ?? 300)}. Nothing is sent until you send it.`}</Label>
+              <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
+              <Action compact variant="primary" testID={`${id}-done`} label="Transcribe" onPress={() => void finishDictation()} />
             </If>
             <If when={s().phase === "transcribing"}>
-              <Label variant="caption" color="muted" testID={`${id}-busy`}>Transcribing…</Label>
+              <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
             </If>
             <If when={s().phase === "error"}>
-              <Label variant="caption" color="danger" lines={2} testID={`${id}-error`}>
-                {(s() as { message: string }).message}
-              </Label>
+              <If when={setUpMissing()}>
+                <Action compact variant="ghost" testID={`${id}-setup`} label="Set up" onPress={() => openSettings("speech-to-text")} />
+              </If>
+              <Action compact variant="ghost" testID={`${id}-dismiss`} label="Dismiss" onPress={() => dismissDictation(props.scopeKey)} />
             </If>
-          </Row>
-          <If when={s().phase === "recording"}>
-            <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
-            <Action compact variant="primary" testID={`${id}-done`} label="Done" onPress={() => void finishDictation()} />
-          </If>
-          <If when={s().phase === "transcribing"}>
-            <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
-          </If>
-          <If when={s().phase === "error"}>
-            <If when={setUpMissing()}>
-              <Action compact variant="ghost" testID={`${id}-setup`} label="Set up" onPress={() => openSettings("speech-to-text")} />
-            </If>
-            <Action compact variant="ghost" testID={`${id}-dismiss`} label="Dismiss" onPress={() => dismissDictation(props.scopeKey)} />
           </If>
         </ComposerContext>
       )}
@@ -126,18 +146,22 @@ export function ReadAloudButton(props: { messageKey: string; text: string; space
 
 /** The one player for Read aloud, out of sight. Mounted once by the Shell. */
 export function VoicePlayer() {
+  const source = () => reading()?.phase === "playing" ? reading()?.url : null;
   return (
-    <If when={reading()?.phase === "playing" ? reading()?.url : null}>
-      {(url) => (
-        <Video
-          src={url()}
-          paused={false}
-          class="absolute h-px w-px opacity-0"
-          accessibilityElementsHidden
-          onEnd={() => readingEnded()}
-          onError={(e: { message?: string }) => void readingFailed(e?.message ?? "")}
-        />
-      )}
-    </If>
+    <Each of={source() ? [source()!] : []} key={(url) => url}>
+      {(url) => {
+        const playbackUrl = url();
+        return (
+          <Video
+            src={playbackUrl}
+            paused={false}
+            class="absolute h-px w-px opacity-0"
+            accessibilityElementsHidden
+            onEnd={() => readingEnded(playbackUrl)}
+            onError={(e: { message?: string }) => void readingFailed(playbackUrl, e?.message ?? "")}
+          />
+        );
+      }}
+    </Each>
   );
 }

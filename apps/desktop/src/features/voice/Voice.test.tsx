@@ -10,6 +10,8 @@ import { expect, open, test } from "nsh/test";
 import { BASE, TOKENS, header, world } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
 import { BRIDGE, BRIDGE_TOKEN, bridgeEnv, fakeBridge } from "../../device/test/fakeBridge";
+import { browserRecorder } from "./voiceState";
+import { cleanVoiceFiles, voiceScratchDir } from "./voiceFiles";
 
 type F = ReturnType<typeof world>;
 type Req = { method: string; url: string; headers: unknown; body?: string | null };
@@ -23,6 +25,8 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean } = {})
     voice: null, default_voice: "alloy", read_replies_aloud: opts.auto === true,
     max_recording_seconds: 300, max_audio_bytes: 20971520, max_speech_chars: 4096,
   };
+  const heldSpeech: (() => void)[] = [];
+  let holdSpeech = false;
   const network = { ...f.network } as Record<string, (req: Req) => unknown>;
   for (const method of ["GET", "POST", "PUT"]) {
     const next = network[`${method} ${BASE}/v1/*`]!;
@@ -35,11 +39,15 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean } = {})
         return { status: 200, body: settings };
       }
       if (u.pathname === "/v1/voice/transcribe") return { status: 200, body: { text: "dictated words" } };
-      if (u.pathname === "/v1/voice/speech") return { status: 200, headers: { "content-type": "audio/mpeg" }, body: "ID3fake" };
+      if (u.pathname === "/v1/voice/speech") {
+        const answer = { status: 200, headers: { "content-type": "audio/mpeg" }, body: "ID3fake" };
+        if (holdSpeech) return new Promise((resolve) => heldSpeech.push(() => resolve(answer)));
+        return answer;
+      }
       return { status: 404, body: { error: "no" } };
     };
   }
-  return { f, network, calls, settings };
+  return { f, network, calls, settings, heldSpeech, hold: () => { holdSpeech = true; } };
 }
 
 async function inChat(w: ReturnType<typeof voiceWorld>) {
@@ -66,6 +74,10 @@ test("dictation inserts into the draft and never sends; Cancel inserts nothing",
   const app = await inChat(w);
   await app.type("id:composer", "Hello");
   await app.press("id:dictate");
+  await app.waitFor("id:dictation-record");
+  expect(app.texts().join(" ")).toContain("when you press Transcribe or reach the time limit");
+  expect(app.shows("id:dictation-time")).toBe(false);
+  await app.press("id:dictation-record");
   await app.waitFor("id:dictation-time");
   expect(app.shows("id:dictation-done")).toBe(true);
   await app.press("id:dictation-done");
@@ -80,6 +92,7 @@ test("dictation inserts into the draft and never sends; Cancel inserts nothing",
 
   // Cancel while recording: no transcription, the draft as it was.
   await app.press("id:dictate");
+  await app.press("id:dictation-record");
   await app.waitFor("id:dictation-cancel");
   await app.press("id:dictation-cancel");
   await app.waitUntil(() => !app.shows("id:dictation"));
@@ -97,6 +110,21 @@ test("without a speech to text connection the mic says so and records nothing", 
   expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);
   await app.press("id:dictation-setup");
   await app.waitFor("id:speech-to-text-settings");
+});
+
+test("dictation discloses and uses automatic upload at the recording limit", async () => {
+  const w = voiceWorld();
+  w.settings.max_recording_seconds = 1;
+  const app = await inChat(w);
+  await app.press("id:dictate");
+  await app.waitFor("id:dictation-consent-cancel");
+  await app.press("id:dictation-consent-cancel");
+  expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);
+  await app.press("id:dictate");
+  await app.press("id:dictation-record");
+  await app.waitUntil(() => app.value("id:composer") === "dictated words");
+  expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(1);
+  expect(chatPosts(w.f)).toHaveLength(0);
 });
 
 test("Read aloud speaks a message and stops on a second press; replies are read only when opted in", async () => {
@@ -128,12 +156,166 @@ test("with the opt-in, only new agent replies in the open conversation are read 
   seedChat(w, "Old reply");
   const app = await inChat(w);
   await app.waitFor("text:Old reply");
-  await app.wait(300);
+  await app.wait(1800); // finish the first checked transcript after voice settings have loaded
   expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(0);
   await app.type("id:composer", "second");
   await app.press("id:send");
   await app.waitUntil(() => voiceCalls(w, "/v1/voice/speech").length === 1);
   expect(JSON.parse(voiceCalls(w, "/v1/voice/speech")[0]!.body!).text).toBe("(agent) re: second");
+});
+
+test("opening Settings cancels delayed automatic speech and hidden replies stay history", async () => {
+  const w = voiceWorld({ auto: true });
+  const app = await inChat(w);
+  w.hold();
+  await app.wait(1800);
+  seedChat(w, "Visible reply");
+  const first = app.wait(2500);
+  await pollDriver(() => w.heldSpeech.length === 1);
+  const opening = app.press("id:nav-settings");
+  await pollDriver(() => app.shows("id:settings-dialog"));
+  w.heldSpeech[0]!();
+  await Promise.all([first, opening]);
+  seedChat(w, "Reply under Settings");
+  await app.wait(1800);
+  expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(1);
+  await app.press("id:settings-close");
+  await app.waitFor("text:Reply under Settings");
+  expect(app.shows("label:Stop reading aloud")).toBe(false);
+  expect(app.shows("label:Preparing audio. Stop")).toBe(false);
+  await app.wait(1800);
+  seedChat(w, "After Settings");
+  const second = app.wait(2500);
+  await pollDriver(() => w.heldSpeech.length === 2);
+  expect(JSON.parse(voiceCalls(w, "/v1/voice/speech")[1]!.body!).text).toBe("After Settings");
+  const inactive = app.setLifecycle("inactive");
+  await pollDriver(() => !app.shows("label:Preparing audio. Stop"));
+  w.heldSpeech[1]!();
+  await Promise.all([second, inactive]);
+  await app.setLifecycle("active");
+  expect(app.shows("label:Stop reading aloud")).toBe(false);
+  if (!app.shows("id:nav-settings:text-to-speech")) await app.press("id:nav-settings");
+  await app.press("id:nav-settings:text-to-speech");
+  await app.press("id:tts-auto");
+  await app.waitUntil(() => w.settings.read_replies_aloud === false);
+  await app.press("id:settings-close");
+  await app.wait(1800);
+  seedChat(w, "Opted out");
+  await app.waitFor("text:Opted out");
+  expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(2);
+});
+
+// A pending fake response can hold up a driver step; poll its mirrored state
+// while the wait and the action that invalidates the request are both running.
+async function pollDriver(predicate: () => boolean) {
+  const deadline = Date.now() + 5_000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw Error(`Condition not reached: ${predicate}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("off-screen Chat replies caught up on return are not read", async () => {
+  const w = voiceWorld({ auto: true });
+  const app = await inChat(w);
+  await app.press("id:nav-archive");
+  seedChat(w, "While away");
+  await app.press("id:nav-chat");
+  await app.waitFor("text:While away");
+  expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(0);
+  await app.wait(1800);
+  seedChat(w, "Now on screen");
+  await app.waitUntil(() => voiceCalls(w, "/v1/voice/speech").length === 1);
+  expect(JSON.parse(voiceCalls(w, "/v1/voice/speech")[0]!.body!).text).toBe("Now on screen");
+});
+
+test("Space speech has the exact room's scope and stops on access loss", async () => {
+  const w = voiceWorld({ auto: true });
+  const app = await inChat(w);
+  await app.press("id:space:acme");
+  await app.waitFor("text:hello from bob in acme");
+  await app.wait(3200);
+  w.f.post("acme/lobby", { kind: "agent", actor: "agent", text: "Room reply" });
+  await app.waitFor("label:Stop reading aloud");
+  const calls = voiceCalls(w, "/v1/voice/speech");
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(calls[0]!.body!)).toEqual({ text: "Room reply", space_id: "acme" });
+  w.f.state.spaces.get("acme")!.members.delete("alice");
+  await app.waitFor("id:chat-view");
+  expect(app.shows("label:Stop reading aloud")).toBe(false);
+  expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(1);
+});
+
+test("MediaRecorder releases every track once on start, runtime and stop failures", async () => {
+  for (const failure of ["start", "runtime", "stop", "cancel", "done"]) {
+    const stopped = [0, 0];
+    let current: FakeRecorder | undefined;
+    class FakeRecorder {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() { current = this; }
+      start() { if (failure === "start") throw Error("start"); this.state = "recording"; }
+      stop() {
+        if (failure === "stop") throw Error("stop");
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["audio"]) });
+        this.onstop?.();
+      }
+    }
+    const start = () => browserRecorder({
+      MediaRecorder: FakeRecorder,
+      navigator: { mediaDevices: { getUserMedia: async () => ({
+        getTracks: () => stopped.map((_, i) => ({ stop: () => { stopped[i] = stopped[i]! + 1; } })),
+      }) } },
+    });
+    if (failure === "start") await expect(start()).rejects.toMatchObject({ message: "The microphone couldn't be started." });
+    else {
+      const rec = await start();
+      if (failure === "runtime") {
+        let error = "";
+        rec.onFailure?.((e) => { error = e.message; });
+        current!.onerror?.();
+        expect(error).toBe("The recording failed.");
+      }
+      if (failure === "cancel") rec.cancel();
+      if (failure === "done") expect((await rec.stop()).data.size).toBe(5);
+      else await expect(rec.stop()).rejects.toMatchObject({ message: failure === "cancel" ? "Recording cancelled." : "The recording failed." });
+      rec.cancel();
+    }
+    expect(stopped).toEqual([1, 1]);
+  }
+});
+
+test("voice cleanup checks its directory and removes only old generated regular MP3 files", async () => {
+  const suffix = "01234567-abcd-4ef0-a123-456789abcdef.mp3";
+  const stale = `deadbeef-${suffix}`;
+  const current = `ace01234-${suffix}`;
+  const link = `bbbbbbbb-${suffix}`;
+  const names = [stale, current, link, "family.mp3", "deadbeef-incorrect.mp3", "../" + stale, stale + ".bak", stale + "\n"];
+  expect(voiceScratchDir("/profile", undefined)).toBe(null);
+  expect(voiceScratchDir("/profile", "../redirected")).toBe(null);
+  expect(voiceScratchDir("/profile", "a".repeat(64) + "\n")).toBe(null);
+  const dir = voiceScratchDir("/profile", "a".repeat(64))!;
+  expect(dir).not.toBe(voiceScratchDir("/profile", "b".repeat(64)));
+  for (const kind of ["private", "public", "link", "file"]) {
+    let visited = false;
+    const removed: string[] = [];
+    await cleanVoiceFiles(dir, "ace01234", {
+      lstat: async (path) => ({
+        mode: kind === "public" ? 0o755 : 0o700,
+        isDirectory: () => path === dir && kind !== "file",
+        isSymbolicLink: () => path === `${dir}/${link}` || path === dir && kind === "link",
+        isFile: () => path !== dir,
+      }),
+      readdir: async () => { visited = true; return names; },
+      unlink: async (path) => { removed.push(path); },
+    }, "linux");
+    expect(visited).toBe(kind === "private");
+    expect(removed).toEqual(kind === "private" ? [`${dir}/${stale}`] : []);
+  }
 });
 
 test("Settings › Voice: the desktop app says where recording works, and the reply opt-in saves", async () => {
@@ -194,12 +376,16 @@ test("the installed desktop app records through its launcher and uploads a WAV",
   const l = withLauncher(w);
   const app = await signedIn(l.network);
   await app.press("id:dictate");
+  await app.waitFor("id:dictation-record");
+  expect(l.mic).toHaveLength(0);
+  await app.press("id:dictation-record");
   await app.waitFor("id:dictation-time");
   await app.press("id:dictation-cancel");
   await app.waitUntil(() => l.mic.some((m) => m.path === "/v1/mic/cancel"));
   expect(l.mic.find((m) => m.path === "/v1/mic/cancel")!.body).toEqual({ recording: "rec-1" });
 
   await app.press("id:dictate");
+  await app.press("id:dictation-record");
   await app.waitFor("id:dictation-done");
   await app.press("id:dictation-done");
   await app.waitUntil(() => app.value("id:composer") === "dictated words");
@@ -215,6 +401,7 @@ test("a refused or missing microphone says so in the composer, and nothing is up
   const l = withLauncher(w, { status: 403, code: "mic_denied", message: "Metro isn't allowed to use the microphone. Allow it in your system's privacy settings, then try again." });
   const app = await signedIn(l.network);
   await app.press("id:dictate");
+  await app.press("id:dictation-record");
   await app.waitFor("id:dictation-error");
   expect(app.texts().join(" ")).toContain("Metro isn't allowed to use the microphone");
   expect(voiceCalls(w, "/v1/voice/transcribe")).toHaveLength(0);

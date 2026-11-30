@@ -147,8 +147,9 @@ ran, on Linux x64 with ALSA headers:
   x86_64-pc-windows-gnu -p metro-desktop --all-targets` in
   `metro-package-builder:windows-gnu`: clean.
 - `packaging/cargo-notices.py` for `metro-desktop`, `metro-server` and
-  `metro-tui` on Linux, Windows (MSVC) and macOS (arm64) targets: complete,
-  with the new vendored license texts.
+  `metro-tui` on Linux, Windows (MSVC) and macOS (arm64) targets: generation
+  ran, but the macOS objc2 entries then carried only the upstream licensing
+  overview, not the MIT grant and copyright notices.
 - `python3 -m unittest` of `packaging/test_release_workflow.py` (35),
   `test_package.py` (15) and `test_ci_runner_routing.py` (10): passed.
 - `nsh check`, and `nsh test` on `Voice.test.tsx` (7), `device/bridge.test.ts`
@@ -183,6 +184,34 @@ Linux x64:
 **Not demonstrated:** recording in a real browser (the desktop tests use a
 stand-in recorder), playback on any desktop platform or browser, and any
 real OpenAI or self-hosted Whisper or speech endpoint.
+
+### M1 voice review fixes (source only, local)
+
+- NSH 0.6.1 `nsh check` and `nsh test src/features/voice/Voice.test.tsx`
+  (13 passed): pre-record disclosure, cancellation and auto-upload at the
+  time limit; fake browser recorder failures and per-track release; exact
+  scratch-file cleanup with a fake filesystem; scoped automatic speech,
+  late replies, access loss, Settings, opt-out and inactivity.
+- Launcher `cargo check --offline --locked -p metro-desktop --bin
+  metro-desktop` passed with the local ALSA development files.
+- Nine targeted packaging, installer and workflow tests passed. Tested
+  exact renderer sound bytes and launcher-only ALSA policy with fixtures.
+  Runtime package file lists include `libasound.so.2` on
+  [Debian 13](https://packages.debian.org/trixie/amd64/libasound2t64/filelist),
+  [Ubuntu 24.04](https://packages.ubuntu.com/noble/amd64/libasound2t64/filelist),
+  [Arch](https://archlinux.org/packages/extra/x86_64/alsa-lib/files/) and
+  [Fedora](https://packages.fedoraproject.org/pkgs/alsa-lib/alsa-lib/fedora-43.html).
+- Ran offline Cargo notice generation for arm64 macOS against the locked
+  desktop, server and terminal-client dependencies, then ran the package
+  content check on the generated file. The objc2 sections carry the
+  original overviews, the [upstream MIT notice](https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt)
+  and the [predecessor's attribution](https://github.com/SSheldon/rust-objc/blob/c8696b0cd1932fdf1b5b22c03af86f32a934f42f/LICENSE.txt).
+  This checked the notice content, not a signed macOS archive.
+
+**For the integrated gate:** check the real Linux artifact, and check the
+dictation notice and recording controls in light and dark at wide and
+narrow widths for keyboard focus, contrast, spacing and wrapping. No real
+microphone or playback was tested in this review.
 
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 
