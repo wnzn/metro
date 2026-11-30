@@ -48,8 +48,23 @@ tool-schema characters, tools) was `(4076, 3876, 8)` and Chat was
 browser` passed 17, and the browser and web-search integration suites
 passed 2 and 21, respectively. No failures or ignored tests in those runs.
 
-The prompt follow-up did not rerun native UI or the full desktop suite.
-No physical Linux session, macOS or Windows was tested for this change.
+The final source-only gate at `2343174` reran the full server suite:
+**942 passed, 0 failed, 1 ignored** (the manual grouped-history benchmark).
+The prompt-size guard passed in the full suite and in isolation. Matching
+desktop and launcher Git trees carried forward the NSH typecheck, **1,220
+desktop tests** across 93 files and all three Linux GTK/WebKitGTK native
+fixture checks. The full-app controlled HTTPS run used the earlier
+`f72df09` server; it was not repeated at `2343174`. No physical Linux
+session, macOS or Windows was tested for this change.
+
+The 0.7.3 browser review follow-up passed 19 Rust browser-filtered tests,
+2 browser HTTP tests and 21 web-search HTTP tests. The isolated prompt
+guard passed with Space `(4076, 3876, 8)` and Chat `(2888, 1547, 3)`.
+`cargo fmt --all --check` and server Clippy with warnings denied passed.
+NSH typecheck and the full desktop suite passed: 1,221 tests across 93
+files, with no failures.
+Three Linux GTK/WebKitGTK fixture checks passed again, including refusal
+to click or type into the marked credential field.
 
 For the local 0.7.3 preparation, `cargo metadata --offline --locked
 --no-deps --format-version 1` reported all ten workspace crates at 0.7.3.

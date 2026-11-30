@@ -75,7 +75,6 @@ pub const LONG_POLL: Duration = Duration::from_secs(20);
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(15);
 /// Jobs waiting for one person's hosts at once.
 const MAX_PENDING: usize = 8;
-const MAX_RUN_ORIGINS: usize = 32;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_TYPE_CHARS: usize = 2_000;
 const MAX_TITLE_CHARS: usize = 300;
@@ -310,6 +309,7 @@ struct Job {
 #[derive(Default)]
 struct Inner {
     seq: u64,
+    runs: HashMap<String, std::collections::HashSet<String>>,
     /// user → host → (last poll, what its latest claim said).
     hosts: HashMap<String, HashMap<String, (Instant, HostSetup)>>,
     jobs: HashMap<String, Job>,
@@ -727,12 +727,13 @@ impl Hosts {
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 16] = [
+pub const APP_ERRORS: [&str; 17] = [
     "taken_over",
     "closed",
     "no_page",
     "unknown_ref",
     "not_editable",
+    "credential_field",
     "timeout",
     "script_failed",
     "unavailable",
@@ -742,9 +743,9 @@ pub const APP_ERRORS: [&str; 16] = [
     "busy",
     // A click or type whose outcome the app couldn't confirm (not a timeout).
     "action_uncertain",
-    "approval_limit",
     "private_not_configured",
     "policy_changed",
+    "policy_unverified",
 ];
 
 fn error_code(code: &str) -> &'static str {
@@ -1330,9 +1331,9 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             "No approved page is ready. Open an approved page or wait for it to load.".to_owned()
         }
         "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
-        "approval_limit" => "This run reached its browser origin limit. Start another run to open a new origin.".to_owned(),
         "private_not_configured" => format!("A private development origin must be configured in {whose} desktop's {SETTINGS} before it can ask for approval."),
         "policy_changed" => "The requester no longer allows this browser action without asking, or the app couldn't verify their policy.".to_owned(),
+        "policy_unverified" => "The app couldn't verify automatic browser permission. Use browser_open to ask for approval before continuing.".to_owned(),
         "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
         "action_uncertain" => "The browser didn't confirm whether the action happened (the page \
                                may have changed); call browser_snapshot to see the page before \
@@ -1343,6 +1344,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
                 .to_owned()
         }
         "not_editable" => "That element doesn't take text.".to_owned(),
+        "credential_field" => "That field takes a password or other credential; the agent can't use it. Ask the requester to take over if needed.".to_owned(),
         "timeout" => "The page didn't finish in time.".to_owned(),
         "script_failed" => "The page didn't let Metro read or act on it.".to_owned(),
         "unavailable" => {
@@ -1365,12 +1367,31 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
 // ---------------------------------------------------------------------------
 // A run's browser.
 
-#[derive(Default)]
 struct RunBrowser {
     host: Option<String>,
     /// Origins explicitly approved for this run, distinct from automatic grants.
     origins: Vec<String>,
     public_origins: Vec<String>,
+    page_origin: Option<String>,
+    _lifetime: RunLifetime,
+}
+
+struct RunLifetime {
+    hosts: Hosts,
+    user: String,
+    id: String,
+}
+
+impl Drop for RunLifetime {
+    fn drop(&mut self) {
+        let mut inner = self.hosts.lock();
+        if let Some(runs) = inner.runs.get_mut(&self.user) {
+            runs.remove(&self.id);
+            if runs.is_empty() {
+                inner.runs.remove(&self.user);
+            }
+        }
+    }
 }
 
 /// Everything a run's browser tools are bound to.
@@ -1397,6 +1418,18 @@ impl BrowserContext {
         agent_id: Option<String>,
         agent_name: String,
     ) -> Self {
+        let lifetime = RunLifetime {
+            hosts: state.browser.clone(),
+            user: initiator.id.clone().unwrap_or_default(),
+            id: turn.id.clone(),
+        };
+        lifetime
+            .hosts
+            .lock()
+            .runs
+            .entry(lifetime.user.clone())
+            .or_default()
+            .insert(lifetime.id.clone());
         Self {
             state,
             scope,
@@ -1404,7 +1437,13 @@ impl BrowserContext {
             turn,
             agent_id,
             agent_name,
-            run: Arc::default(),
+            run: Arc::new(Mutex::new(RunBrowser {
+                host: None,
+                origins: vec![],
+                public_origins: vec![],
+                page_origin: None,
+                _lifetime: lifetime,
+            })),
         }
     }
 
@@ -1543,41 +1582,28 @@ impl BrowserContext {
                 .setup(self.user(), &host)
                 .is_some_and(|s| s.public_always);
         if let Some(address) = call.address.as_ref() {
-            // Separate resource limit for per-run state. Switching to Ask
-            // never makes an implicit grant explicit or bypasses approval.
+            // Switching to Ask never makes an implicit grant explicit.
             let may_auto = auto && !address.private;
-            let decision = {
+            let needs_approval = {
                 let mut run = self.run();
                 if run.origins.contains(&address.origin)
                     || (may_auto && run.public_origins.contains(&address.origin))
                 {
-                    Ok(false)
-                } else if run.origins.len() + run.public_origins.len() >= MAX_RUN_ORIGINS
-                    && !run.public_origins.contains(&address.origin)
-                {
-                    Err(())
+                    false
                 } else if may_auto {
                     run.public_origins.push(address.origin.clone());
-                    Ok(false)
+                    false
                 } else {
-                    Ok(true)
+                    true
                 }
             };
-            match decision {
-                Err(()) => {
-                    let (text, code) =
-                        host_error_text(&HostError::App("approval_limit".into()), &whose);
-                    return Err(self.fail(tool, text, code).await);
-                }
-                Ok(true) => {
-                    if let Err((text, code)) = self.approve(&grant, &host, &whose, address).await {
-                        return Err(self.fail(tool, text, code).await);
-                    }
-                }
-                Ok(false) => (),
+            if needs_approval
+                && let Err((text, code)) = self.approve(&grant, &host, &whose, address).await
+            {
+                return Err(self.fail(tool, text, code).await);
             }
         }
-        let (explicit, automatic) = {
+        let (explicit, automatic, page_origin) = {
             let run = self.run();
             (
                 run.origins.clone(),
@@ -1586,13 +1612,16 @@ impl BrowserContext {
                 } else {
                     vec![]
                 },
+                run.page_origin.clone(),
             )
         };
         let uses_automatic = !automatic.is_empty()
             && call
                 .address
                 .as_ref()
-                .is_none_or(|a| !explicit.contains(&a.origin));
+                .map(|a| &a.origin)
+                .or(page_origin.as_ref())
+                .is_none_or(|o| !explicit.contains(o));
         let mut origins = explicit;
         if uses_automatic {
             origins.extend(automatic.iter().cloned());
@@ -1615,12 +1644,34 @@ impl BrowserContext {
             "open" | "click" | "type" | "back" | "forward" => Duration::from_secs(45),
             _ => Duration::from_secs(30),
         };
-        let response = match self
+        let outcome = self
             .state
             .browser
-            .dispatch(&grant, &host, call.op, request, timeout)
-            .await
+            .dispatch(&grant, &host, call.op, request.clone(), timeout)
+            .await;
+        // The desktop reports this code before it opens a page. If it
+        // couldn't read policy, ask once and use only the explicit grant.
+        let outcome = if uses_automatic
+            && matches!(&outcome, Err(HostError::App(code)) if code == "policy_unverified")
+            && let Some(address) = call.address.as_ref()
         {
+            if let Err((text, code)) = self.approve(&grant, &host, &whose, address).await {
+                return Err(self.fail(tool, text, code).await);
+            }
+            origins = self.run().origins.clone();
+            request
+                .as_object_mut()
+                .expect("browser job object")
+                .remove("public_always");
+            request["guard"] = json!({"origins": origins});
+            self.state
+                .browser
+                .dispatch(&grant, &host, call.op, request, timeout)
+                .await
+        } else {
+            outcome
+        };
+        let response = match outcome {
             Ok(r) => r,
             Err(e) => {
                 let (text, code) = host_error_text(&e, &whose);
@@ -1635,9 +1686,11 @@ impl BrowserContext {
             }
         };
         if let Some(url) = &answer.url {
-            let approved =
-                check_address(url).is_ok_and(|address| origins.contains(&address.origin));
-            if !approved {
+            if let Ok(address) = check_address(url)
+                && origins.contains(&address.origin)
+            {
+                self.run().page_origin = Some(address.origin);
+            } else {
                 return Err(self
                     .fail(
                         tool,
@@ -1726,11 +1779,6 @@ impl BrowserContext {
                 if !run.origins.contains(&address.origin) {
                     if let Some(i) = run.public_origins.iter().position(|o| o == &address.origin) {
                         run.public_origins.remove(i);
-                    } else if run.origins.len() + run.public_origins.len() >= MAX_RUN_ORIGINS {
-                        return Err(host_error_text(
-                            &HostError::App("approval_limit".into()),
-                            whose,
-                        ));
                     }
                     run.origins.push(address.origin.clone());
                 }
@@ -2079,6 +2127,8 @@ struct ClaimBody {
     supported: Option<bool>,
     #[serde(default, deserialize_with = "present_bool")]
     public_always: Option<bool>,
+    #[serde(default)]
+    approved_runs: Vec<String>,
 }
 
 /// A boolean when present (`null` is refused).
@@ -2094,6 +2144,27 @@ async fn claim(
     let Json(body) = body?;
     if !is_host_id(&body.host) {
         return Err(ApiError::bad_request("host must be bh_ and 32 hex digits"));
+    }
+    // At most 64 remembered approval runs and four open automatic tabs.
+    if body.approved_runs.len() > 68
+        || body
+            .approved_runs
+            .iter()
+            .any(|id| id.len() > crate::orchestration::MAX_ID_BYTES)
+    {
+        return Err(ApiError::bad_request("too many or invalid browser run ids"));
+    }
+    if !body.approved_runs.is_empty() {
+        let inner = state.browser.lock();
+        let active = inner.runs.get(&who.id);
+        let finished: Vec<_> = body
+            .approved_runs
+            .iter()
+            .filter(|id| !active.is_some_and(|runs| runs.contains(*id)))
+            .collect();
+        if !finished.is_empty() {
+            return Ok(Json(json!({"finished_runs": finished})).into_response());
+        }
     }
     Ok(
         match state

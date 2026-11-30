@@ -177,16 +177,21 @@ default). Neither choice overrides the requester's own browser policy.
 for each Space:
 
 - **Off:** No browser tools in that Chat or Space.
-- **Ask every time** (default): Each exact origin (scheme, host and port)
-  asks once per run in Web. **Allow for this run** does not save the
+- **Ask every time** (default): The agent asks once per site (exact scheme,
+  host and port) per run in Web. **Allow for this run** does not save the
   site or cover a different origin or a later run. A stored legacy
   `allow` choice still asks.
-- **Allow always:** Authorized agents can open and interact with public
-  HTTPS pages you ask them to browse without approval prompts. Only an
-  explicit choice of this setting changes that. Configured private sites
-  still ask. Switching back to **Ask every time** does not carry automatic
-  grants forward as approvals. Settings changes are checked before a
-  subsequent action; an action already sent to the page can't be undone.
+- **Allow always:** An enabled agent can open any public HTTPS site
+  without asking, including sites a page links to. Pages can try to steer
+  the agent, and what it types or opens can send parts of your conversation
+  to those sites, for example in a form or a URL. Choose **Ask every time**
+  if you want to review each site. Configured private sites still ask.
+  A scheduled prompt can also browse public sites without asking while
+  your desktop app is in the foreground. Switching back to **Ask every
+  time** does not turn earlier automatic grants into approvals. If Metro
+  can't read your browser policy, it pauses automatic actions and asks
+  before opening instead. It doesn't close tabs on a failed read. An
+  action already sent to a page can't be undone.
 
 **Saved sites.** The list stays on this computer. Public sites do not
 need to be on it. For a private development site you control, save its
@@ -214,6 +219,9 @@ automate the stock NSH 0.6.1 Linux WebView; your own tabs still work.
 See [the 0.7.2 notes](released-0.7.2.md). Older servers don't offer the
 new **Allow always** policy; the newer desktop uses their approval
 protocols.
+With the default set to **Allow always**, a 0.7.2 desktop can't load
+browser settings and still asks before each site. Use an up-to-date
+desktop or the web app to change the setting.
 
 - **Where it can go.** Public browsing requires HTTPS; a configured
   private development site can use HTTP or HTTPS. Metro classifies
@@ -224,11 +232,11 @@ protocols.
   embedded content and other subrequests aren't confined to authorized
   origins. The WebView isn't a network sandbox. Don't ask an agent to
   open private links even if their names look public. To visit a new
-  origin, the agent must open it explicitly under your policy. A
-  separate per-run limit on origin state can refuse a new origin; it
-  never skips a required approval.
+  origin, the agent must open it explicitly under your policy. Site
+  approvals and automatic grants expire when the run ends.
 - **Watching and taking over.** The agent's tab is marked and says which
-  agent uses it. Agent actions require the tab in the foreground.
+  agent uses it. Under **Allow always**, the agent's first page opens
+  the inspector's Web tab. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
   to 20 seconds for **Release**, then fail. Tabs use the platform's
   private WebView sessions, not your regular browser profile. Metro
@@ -247,8 +255,8 @@ protocols.
   after the URL, title and document changed. In the source, hidden tabs
   stay laid out at size instead, and a live agent drove the page in the
   same kind of container (above); physical Linux sessions weren't tested.
-  If the displayed page
-   stops matching navigation, stop the run. Don't keep browsing or rely on
+  If the displayed page stops matching navigation, stop the run.
+  Don't keep browsing or rely on
   that frame to supervise the agent.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
@@ -256,8 +264,9 @@ protocols.
   include the destination page's address or title. Approvals and their
   outcome appear in the run's activity.
 - **What the model sees.** Page text, headings, links, form fields (never
-   recognized credential field values) and buttons, and the current document's console messages, as
-  untrusted data. Nothing becomes conversation history.
+  recognized credential field values) and buttons, and the current
+  document's console messages, as untrusted data. Nothing becomes
+  conversation history.
 - **What pages see.** An ordinary private browser on your computer and
   network. Don't let an agent sign in for you: agents never type
   credentials.

@@ -18,14 +18,21 @@ with optional per-Space overrides:
 - **Ask every time** (the default) asks once per exact origin (scheme,
   host and port) per run. Approval does not save the site or carry over
   to another run.
-- **Allow always** skips those prompts for public HTTPS only. You must
-  choose it explicitly; an existing setting cannot silently enable it.
+- **Allow always** lets an enabled agent open any public HTTPS site without
+  asking, including sites a page links to. What it types or opens can send
+  conversation content to those sites. You must choose this mode explicitly.
+  The agent's first page opens the inspector's Web tab. A scheduled prompt
+  can also browse without asking while the desktop app is in the foreground.
 
 Private development sites still need an exact configured origin and
 approval per run, even under **Allow always**. The saved list on this
-computer no longer has a fixed site count; its storage size limit and
-the separate per-run origin limit still apply. The legacy environment
-list keeps its 32-entry limit. The WebView is not a network sandbox;
+computer and each run have no fixed site count; the saved list's storage
+size limit still applies, and per-run grants expire at the end of the run.
+The legacy environment list keeps its 32-entry limit. If Metro can't
+verify browser policy, it asks before opening without closing existing
+tabs. A 0.7.2 desktop can't load settings with an **Allow always** default
+and still asks per site. Click and type are refused on recognized
+credential fields. The WebView is not a network sandbox;
 don't use it for sign-ins, security testing or unattended browsing.
 See [The agent browser](web-search.md#the-agent-browser).
 

@@ -130,14 +130,16 @@ export function AgentBrowserSettings() {
     busy.set(true);
     error.set(null);
     browserPolicyChanging(true);
-    try { prefs.set(await change(c)); } catch { error.set("Couldn't save that. Try again."); } finally { browserPolicyChanging(); busy.set(false); }
+    let saved: BrowserPrefs | undefined;
+    try { saved = await change(c); prefs.set(saved); } catch { error.set("Couldn't save that. Try again."); }
+    finally { browserPolicyChanging(false, saved); busy.set(false); }
   };
   void load();
   return (
     <SettingsGroup title="Agent browser" testID="browser-settings"
       description={isWebApp()
         ? `Agents can use a private browser tab in your Metro desktop app, which you watch live. ${DESKTOP_ONLY}.`
-        : "When you ask, agents can browse in a private tab in Web. Keep the tab in view while they work, or choose Take over to pause them."}>
+        : "Agents can browse in a private tab in the Web tab. Keep it in view while they work, or choose Take over to pause them."}>
       <If when={!isWebApp()}>
         {() => {
           const status = () => agentBrowserStatus({ webApp: false, supported: browserSupported(), host: browserHostStatus(), prefs: prefs(), prefsFailed: loadFailed() });
@@ -157,7 +159,7 @@ export function AgentBrowserSettings() {
           <>
             <SettingRow stacked label="When an agent wants your browser"
               description={p().publicAlwaysSupported
-                ? "Ask every time: approve each exact site once per run. Allow always: agents you’ve enabled can open and interact with public HTTPS sites without prompts. Configured private sites still ask. Off: agents get no browser."
+                ? "Ask every time: approve each site once per run. Allow always: agents can open any public HTTPS site without asking, including sites a page links to. What agents type or open can send parts of your conversation to those sites. Private sites still ask. Off: agents get no browser."
                 : "Ask every time: approve each exact site once per run. Off: agents get no browser."}>
               <SegmentedControl accessibilityLabel="When an agent wants your browser" testID="browser-mode" options={modes(p()).map(m => ({ value: m, label: LABELS[m], testID: `browser-mode:${m}` }))}
                 value={askMode(p().mode)} disabled={busy()} onChange={mode => void save(c => c.setBrowserPrefs({ mode }))} />

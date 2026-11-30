@@ -10,7 +10,7 @@ import {
   pageMessage, release, reload, resetBrowser, runJob, setRevealer, takeOver, tabs,
 } from "./browser";
 import type { PageView } from "./browser";
-import { browserJobs, MAX_APPROVED_RUNS, MAX_RUN_ORIGINS, serveBrowser } from "./browserHost";
+import { browserJobs, browserPolicyChanging, MAX_APPROVED_RUNS, serveBrowser } from "./browserHost";
 import { createBrowserSites, MAX_SAVED_SITE_BYTES, parseSavedSites, SITES_KEY } from "./browserSites";
 import type { BrowserJob, BrowserMode } from "../../api/browser";
 import { fakeBridgePage } from "../../../test/fakePage";
@@ -518,7 +518,7 @@ test("automatic jobs require a live public-always choice, and cannot authorize p
   resetBrowser();
 });
 
-test("explicit approval state stops at the run budget rather than granting another origin", async () => {
+test("a run can open more than 32 explicitly approved origins and forgets approvals when it ends", async () => {
   resetBrowser();
   setRevealer(() => true);
   const serve = browserJobs(() => true, () => true, () => true);
@@ -526,14 +526,77 @@ test("explicit approval state stops at the run budget rather than granting anoth
     const origin = `https://s${i}.example.com`;
     return job("approve", { kind: "origin", origin, url: `${origin}/`, approval_id: `ba-site-${i}` });
   };
-  for (let i = 0; i < MAX_RUN_ORIGINS; i++) {
+  const origins = Array.from({ length: 40 }, (_, i) => `https://s${i}.example.com`);
+  for (let i = 0; i < origins.length; i++) {
     const a = ask(i);
     const pending = serve(a);
     decide(a.id, "approve");
     expect((await pending).ok).toBe(true);
   }
-  expect(await serve(ask(MAX_RUN_ORIGINS))).toEqual({ ok: false, error: "approval_limit" });
   expect(approvals()).toEqual([]);
+  const open = job("open", { url: `${origins[39]}/`, guard: { origins } });
+  const pending = serve(open);
+  const id = tabs()[0]!.id;
+  attachView(id, fakeView(id).view);
+  expect((await pending).ok).toBe(true);
+  const run = open.request.run_id as string;
+  expect(serve.runs()).toEqual([run]);
+  serve.forget([run]);
+  expect(serve.runs()).toEqual([]);
+  expect(await serve(open)).toEqual({ ok: false, error: "no_page" });
+  expect(tabs()[0]?.id).toBe(id);
+  resetBrowser();
+});
+
+test("unrelated saves and failed reads preserve tabs; revoked automatic tabs close only in the affected scope", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const prefs = { mode: "public_always" as const, personalChat: true, spaces: {} as Record<string, BrowserMode>, online: true };
+  let failed = false;
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => {
+    if (failed) throw new Error("read failed");
+    return prefs;
+  });
+  const origin = "https://example.com";
+  const url = `${origin}/`;
+  const guard = { origins: [origin] };
+  const auto = (run_id: string, space_id: string | null = null) => job("open", {
+    run_id, url, guard, public_always: { origins: [origin], space_id },
+  });
+  const open = async (j: BrowserJob) => {
+    const pending = serve(j);
+    await Promise.resolve();
+    await Promise.resolve();
+    const id = activeTabId()!;
+    attachView(id, fakeView(id).view);
+    expect((await pending).ok).toBe(true);
+    return id;
+  };
+  const chat = await open(auto("chat"));
+  const space = await open(auto("space", "space"));
+  const taken = await open(auto("taken", "space"));
+  takeOver(taken);
+  const approval = job("approve", { run_id: "explicit", kind: "origin", origin, url, approval_id: "ba-explicit" });
+  const pending = serve(approval);
+  decide(approval.id, "approve");
+  expect((await pending).ok).toBe(true);
+  const explicit = await open(job("open", { run_id: "explicit", url, guard }));
+  const ids = () => tabs().map(t => t.id);
+  browserPolicyChanging(true);
+  expect(ids()).toEqual([chat, space, taken, explicit]);
+  browserPolicyChanging(false, { ...prefs, spaces: { unrelated: "off" } });
+  expect(ids()).toEqual([chat, space, taken, explicit]);
+  browserPolicyChanging(true);
+  browserPolicyChanging(false, { ...prefs, personalChat: false, spaces: { unrelated: "off" } });
+  expect(ids()).toEqual([space, taken, explicit]);
+  failed = true;
+  expect(await serve(auto("explicit", "space"))).toEqual({ ok: false, error: "policy_unverified" });
+  expect(await serve(auto("space", "space"))).toEqual({ ok: false, error: "policy_unverified" });
+  expect(ids()).toEqual([space, taken, explicit]);
+  failed = false;
+  prefs.spaces.space = "approve";
+  expect(await serve(auto("space", "space"))).toEqual({ ok: false, error: "policy_changed" });
+  expect(ids()).toEqual([taken, explicit]);
   resetBrowser();
 });
 

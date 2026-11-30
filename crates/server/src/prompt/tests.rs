@@ -446,12 +446,12 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(
         text(Availability::ChatOptOut)
             .0
-            .contains("hasn't enabled Allow the browser in personal Chat")
+            .contains("hasn't turned on Allow the browser in personal Chat")
     );
     assert!(
         text(Availability::ChatOptOut)
             .0
-            .contains("Settings → Web search → Agent browser")
+            .contains("Web search settings")
     );
     assert!(
         text(Availability::TurnedOff)

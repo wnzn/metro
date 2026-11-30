@@ -679,15 +679,21 @@ The rules describe the current source. For the published changes, see
   alone set and approve it): `off` / `approve` (default, **Ask every
   time**; legacy `allow` also asks) / `public_always` (**Allow always**,
   a new explicit option). A personal default plus per-Space overrides
-  (`null` inherits), removed on leaving and with the Space. Ordinary
-  public HTTPS browsing only on request, while the requester supervises
-  the foreground tab. New exact origins need approval per run and host
-  unless the requester enabled `public_always` and the origin is public
-  HTTPS. Private origins always ask. **Allow for this run** does not
-  save a site. Automatic grants are separate from approvals; recheck the
-  policy at delivery, before the desktop's automatic action and at its
-  result. No security testing or unattended browsing. The per-run origin
-  budget is independent of saved sites and fails closed. Approvals are `browser_approval` /
+  (`null` inherits), removed on leaving and with the Space.
+  **Ask every time** asks per exact site, once per run and host.
+  **Allow always** lets an enabled agent open any public HTTPS site without
+  asking, including sites a page links to. What it types or opens can send
+  conversation content to those sites. Private origins always ask.
+  **Allow for this run** does not save a site. Automatic grants are
+  separate from approvals; recheck policy at delivery, before automatic
+  action and at its result. If the desktop can't read the policy, it asks
+  for approval before opening instead, keeping existing tabs. Only a
+  confirmed revocation closes affected automatic tabs, not ones the person
+  approved or took over. Per-run grants expire when the run ends. A 0.7.2
+  desktop can't load settings with a default of `public_always` and still
+  asks per site. No security testing. A scheduled prompt can open public
+  sites without asking under **Allow always** while the app is foregrounded.
+  Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart.
@@ -700,6 +706,7 @@ The rules describe the current source. For the published changes, see
 - The app's Web tab is the browser: up to four private tabs, one per run
   for agents, shown live with Take over (agent calls then wait up to 20 s,
   then fail `taken_over`). Full slots refuse new tabs; never evict.
+  The first automatic page opens the inspector's Web tab.
   Fixed DOM actions check the live origin, document and snapshot in the
   same evaluation as input and optional submit. No trusted/native input,
   arbitrary evaluation tool, security testing or screenshots. Click/type
@@ -707,8 +714,8 @@ The rules describe the current source. For the published changes, see
   inspector and conversation changes and clear on disconnect.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
-  model only in a `<web-data>` block, never history. Password values are
-  never read.
+  model only in a `<web-data>` block, never history. Recognized credential
+  fields are unreadable and refuse click and type with `credential_field`.
 
 ### Pages
 

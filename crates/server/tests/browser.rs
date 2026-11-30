@@ -226,6 +226,16 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, finished) = s
+        .send(
+            Method::POST,
+            BOB,
+            "/v1/browser/claim",
+            Some(json!({"host": HOST, "public_always": true, "approved_runs": ["old-run"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(finished, json!({"finished_runs": ["old-run"]}));
     let job = format!("/v1/browser/jobs/bj_{}/result", "0".repeat(32));
     let (status, _) = s
         .send(

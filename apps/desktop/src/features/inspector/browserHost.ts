@@ -14,11 +14,11 @@
 
 import { lifecycle, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
-import type { BrowserCapability, BrowserJob, BrowserPrefs } from "../../api/browser";
+import type { BrowserCapability, BrowserClaim, BrowserJob, BrowserPrefs } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
 import { checkPage, exactOrigin, privateAgentHost } from "./addresses";
-import { browserVisible, closeTab, jobGone, pageOnScreen, resetBrowser, revealBrowser, runJob, tabs } from "./browser";
+import { browserVisible, closeTab, forgetRunOrigins, jobGone, pageOnScreen, resetBrowser, revealBrowser, runJob, tabs } from "./browser";
 import { bridgeSupport } from "./bridge";
 import { browserSitesReady, isBrowserSite } from "./browserSites";
 
@@ -28,12 +28,10 @@ const MAX_RUNNING = 4;
 const MIN_POLL_MS = 1_000;
 /** Runs whose approvals one session keeps (oldest forgotten first). */
 export const MAX_APPROVED_RUNS = 64;
-/** Run consent state, not a limit on the saved sites list. */
-export const MAX_RUN_ORIGINS = 32;
 
 export type HostClient = {
   /** `capability` null: the older claim, `{host}` only (servers before 0.7.2). */
-  browserClaim(host: string, capability: BrowserCapability | null, signal?: AbortSignal): Promise<BrowserJob | null>;
+  browserClaim(host: string, capability: BrowserCapability | null, signal?: AbortSignal, approvedRuns?: string[]): Promise<BrowserClaim | null>;
   browserResult(id: string, host: string, answer: Awaited<ReturnType<typeof runJob>>): Promise<unknown>;
 };
 
@@ -76,6 +74,7 @@ export async function serveBrowser(
   host = `bh_${hex(16)}`,
   capability: () => BrowserCapability = () => ({ configured: true, supported: true }),
   watch?: (changed: () => void) => () => void,
+  consent?: { runs(): string[]; forget(runs: string[]): void },
 ): Promise<"stopped" | "refused"> {
   let running = 0;
   let backoff = 1_000;
@@ -105,11 +104,12 @@ export async function serveBrowser(
     const abort = () => claim.abort();
     signal.addEventListener("abort", abort, { once: true });
     const unwatch = !able && watch ? watch(() => { if (canServe(capability())) claim.abort(); }) : () => {};
-    let job: BrowserJob | null;
+    let job: BrowserClaim | null;
     const began = Date.now();
     try {
       job = await client.browserClaim(host, protocol === "legacy" ? null
-        : protocol === "readiness" ? { configured: sent.configured, supported: sent.supported } : sent, claim.signal);
+        : protocol === "readiness" ? { configured: sent.configured, supported: sent.supported } : sent, claim.signal,
+        protocol === "current" && sent.publicAlways ? consent?.runs() : undefined);
       backoff = 1_000;
     } catch (e) {
       if (signal.aborted || !live()) return "stopped";
@@ -133,6 +133,10 @@ export async function serveBrowser(
       continue;
     }
     if (!live()) continue;
+    if ("finishedRuns" in job) {
+      consent?.forget(job.finishedRuns);
+      continue;
+    }
     if (!able || !canServe(capability())) {
       void answer(job.id, UNAVAILABLE);
       continue;
@@ -155,16 +159,28 @@ export async function serveBrowser(
 let stop: AbortController | null = null;
 let policyGeneration = 0;
 let editingPolicy = false;
-const automaticRuns = new Set<string>();
+const automaticTabs = new Map<string, { space: string | null; finished?: boolean }>();
 
-/** Cancel local automatic work as soon as a policy edit starts/finishes. */
-export function browserPolicyChanging(editing = false) {
+const allowsAutomatic = (prefs: BrowserPrefs, space: string | null) =>
+  space === null ? prefs.personalChat && prefs.mode === "public_always"
+    : (prefs.spaces[space] ?? prefs.mode) === "public_always";
+
+function applyBrowserPolicy(prefs: BrowserPrefs) {
+  for (const [id, policy] of automaticTabs) {
+    const tab = untracked(tabs).find(t => t.id === id);
+    if (!tab) automaticTabs.delete(id);
+    else if (!allowsAutomatic(prefs, policy.space) && !tab.takenOver) {
+      automaticTabs.delete(id);
+      closeTab(id);
+    }
+  }
+}
+
+/** Pause automatic work during edits; close tabs only on confirmed revocation. */
+export function browserPolicyChanging(editing = false, prefs?: BrowserPrefs) {
   editingPolicy = editing;
   policyGeneration++;
-  for (const tab of untracked(tabs)) {
-    if (tab.agent && automaticRuns.has(tab.agent.runId) && !tab.takenOver) closeTab(tab.id);
-  }
-  automaticRuns.clear();
+  if (prefs) applyBrowserPolicy(prefs);
 }
 
 onSessionStart(() => {
@@ -187,9 +203,10 @@ onSessionStart(() => {
     if (!client || !current()) return;
     browserSupported.set(supported);
     browserHostStatus.set("serving");
-    const ended = await serveBrowser(client, current, controller.signal, browserJobs(ready,
+    const jobs = browserJobs(ready,
       () => current() && untracked(lifecycle) === "active",
-      () => untracked(browserVisible), pageOnScreen, client.browserPrefs), undefined, capability);
+      () => untracked(browserVisible), pageOnScreen, client.browserPrefs);
+    const ended = await serveBrowser(client, current, controller.signal, jobs, undefined, capability, undefined, jobs);
     if (stop === controller) browserHostStatus.set(ended === "refused" ? "refused" : "off");
   }).catch(() => { if (stop === controller) browserHostStatus.set("off"); });
 });
@@ -211,10 +228,9 @@ export function browserJobs(
 ) {
   const approved = new Map<string, Set<string>>();
   const deny = { ok: true as const, response: { v: 1, decision: "deny" } };
-  const limit = { ok: false as const, error: "approval_limit" };
   const changed = { ok: false as const, error: "policy_changed" };
   const generation = () => policyGeneration;
-  return async (job: BrowserJob): ReturnType<typeof runJob> => {
+  const serve = async (job: BrowserJob): ReturnType<typeof runJob> => {
     const run = job.request.run_id;
     if (typeof run !== "string" || !run) return { ok: false, error: "failed" };
     const origin = (value: unknown) => {
@@ -224,7 +240,6 @@ export function browserJobs(
     if (job.op === "approve") {
       const exact = exactOrigin(job.request.origin);
       const target = exact.ok && exact.origin === job.request.origin ? exact.origin : "";
-      const had = approved.get(run);
       if (!target || job.request.kind !== "origin" || origin(job.request.url) !== target || !able() || !active() || editingPolicy) {
         return deny;
       }
@@ -234,13 +249,11 @@ export function browserJobs(
         if (!privateConfigured(target)) return { ok: false, error: "private_not_configured" };
         if (!able() || !active() || editingPolicy) return deny;
       }
-      if (!had?.has(target) && (had?.size ?? 0) >= MAX_RUN_ORIGINS) return limit;
       const before = generation();
       const answer = await runJob(job);
       if (answer.ok && answer.response.decision === "approve" && able() && active() && visible() && generation() === before) {
         if (privateSite && !privateConfigured(target)) return { ok: false, error: "private_not_configured" };
         const origins = approved.get(run) ?? new Set<string>();
-        if (!origins.has(target) && origins.size >= MAX_RUN_ORIGINS) return limit;
         origins.add(target);
         approved.delete(run);
         if (approved.size >= MAX_APPROVED_RUNS) approved.delete(approved.keys().next().value!);
@@ -255,9 +268,9 @@ export function browserJobs(
     const publicGuard = job.request.public_always as { origins?: unknown; space_id?: unknown } | undefined;
     if (!visible() && publicGuard === undefined) return { ok: false, error: "hidden" };
     const auto = new Set<string>();
+    let scope: string | null = null;
     if (publicGuard !== undefined) {
       if (!publicGuard || !Array.isArray(publicGuard.origins) || !publicGuard.origins.length
-        || publicGuard.origins.length > MAX_RUN_ORIGINS
         || (publicGuard.space_id !== null && typeof publicGuard.space_id !== "string")) return changed;
       for (const o of publicGuard.origins) {
         const check = exactOrigin(o);
@@ -265,12 +278,11 @@ export function browserJobs(
         auto.add(o);
       }
       const prefs = await readPrefs?.().catch(() => null);
-      const space = publicGuard.space_id;
-      const mode = prefs && (typeof space === "string" ? prefs.spaces[space] ?? prefs.mode : prefs.mode);
-      if (mode !== "public_always" || (space === null && !prefs?.personalChat) || editingPolicy || generation() !== before) {
-        for (const t of untracked(tabs)) if (t.agent?.runId === run && !t.takenOver) closeTab(t.id);
-        return changed;
-      }
+      if (editingPolicy || generation() !== before) return changed;
+      if (!prefs) return { ok: false, error: "policy_unverified" };
+      scope = publicGuard.space_id;
+      applyBrowserPolicy(prefs);
+      if (!allowsAutomatic(prefs, scope)) return changed;
     }
     const allowed = approved.get(run);
     const proposed = (job.request.guard as { origins?: unknown } | undefined)?.origins;
@@ -279,7 +291,6 @@ export function browserJobs(
     if (!origins.length || job.op === "open" && !origins.includes(origin(job.request.url))) {
       return { ok: false, error: "no_page" };
     }
-    if (origins.length > MAX_RUN_ORIGINS) return limit;
     const watching = () => able() && active() && !editingPolicy && generation() === before && approved.get(run) === allowed;
     if (auto.size) {
       // Only the first automatic open can reveal the Web tab, never a
@@ -289,15 +300,37 @@ export function browserJobs(
         const until = Date.now() + 1_000;
         while (!visible() && watching() && Date.now() < until) await new Promise(r => setTimeout(r, 25));
       }
-      // Track only runs with tabs or currently opening one; tab slots and
-      // job concurrency are independently bounded.
-      for (const id of automaticRuns) if (!untracked(tabs).some(t => t.agent?.runId === id)) automaticRuns.delete(id);
-      automaticRuns.add(run);
     }
     if (!watching() || !visible()) return { ok: false, error: "hidden" };
-    return runJob({ ...job, request: { ...job.request, guard: { origins } } },
+    const updateTabPolicy = () => {
+      for (const id of automaticTabs.keys()) if (!untracked(tabs).some(t => t.id === id)) automaticTabs.delete(id);
+      const tab = untracked(tabs).find(t => t.agent?.runId === run);
+      if (!tab) return;
+      const current = origin(tab.url || tab.src);
+      if (allowed?.has(current)) automaticTabs.delete(tab.id);
+      else if (auto.has(current)) automaticTabs.set(tab.id, { space: scope });
+    };
+    const answer = runJob({ ...job, request: { ...job.request, guard: { origins } } },
       () => watching() && visible(), shown);
+    updateTabPolicy();
+    try { return await answer; } finally { updateTabPolicy(); }
   };
+  return Object.assign(serve, {
+    runs: () => [...new Set([...approved.keys(), ...untracked(tabs).flatMap(t => {
+      const policy = automaticTabs.get(t.id);
+      return t.agent && policy && !policy.finished ? [t.agent.runId] : [];
+    })])],
+    forget: (runs: string[]) => {
+      for (const run of runs) {
+        approved.delete(run);
+        forgetRunOrigins(run);
+        for (const t of untracked(tabs)) {
+          const policy = automaticTabs.get(t.id);
+          if (t.agent?.runId === run && policy) policy.finished = true;
+        }
+      }
+    },
+  });
 }
 
 onSessionEnd(() => {
@@ -305,5 +338,6 @@ onSessionEnd(() => {
   stop = null;
   browserHostStatus.set("off");
   browserPolicyChanging();
+  automaticTabs.clear();
   resetBrowser();
 });

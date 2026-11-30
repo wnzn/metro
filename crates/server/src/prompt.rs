@@ -461,7 +461,7 @@ fn browser(p: &mut Prompt, b: crate::browser::Availability) {
         Availability::AgentOptOut => {
             p.push(Label::Tools, "The Space owner hasn't enabled Browse in Web for this agent.")
         }
-        Availability::ChatOptOut => p.push(Label::Tools, "User hasn't enabled Allow the browser in personal Chat (Settings → Web search → Agent browser)."),
+        Availability::ChatOptOut => p.push(Label::Tools, "The requester hasn't turned on Allow the browser in personal Chat (Web search settings)."),
         Availability::Offered => {
             p.push(Label::Tools, BROWSER);
             p.offer(&crate::browser::definitions());

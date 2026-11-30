@@ -39,7 +39,9 @@ function Fixture() {
     const field = (snap.response.fields as { ref: string; text: string; value?: string }[]).find(f => f.text.includes("Fixture code"));
     if (!field || field.value !== undefined) return result.set("Credential field read guard failed");
     const typed = await job("type", { ref: field.ref, text: "fixture", submit: false });
-    if (typed.ok || typed.error !== "not_editable") return result.set("Credential field type guard failed");
+    if (typed.ok || typed.error !== "credential_field") return result.set("Credential field type guard failed");
+    const clicked = await job("click", { ref: field.ref });
+    if (clicked.ok || clicked.error !== "credential_field") return result.set("Credential field click guard failed");
     const button = (snap.response.buttons as { ref: string; text: string }[]).find(b => b.text.includes("Count"));
     if (!button) return result.set("Button missing");
     const click = await job("click", { ref: button.ref });

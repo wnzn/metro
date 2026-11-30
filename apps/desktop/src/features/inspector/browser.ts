@@ -240,6 +240,17 @@ export function resetBrowser() {
   });
 }
 
+/** A finished run's visible page stays, without its accumulated grants. */
+export function forgetRunOrigins(run: string) {
+  for (const t of untracked(tabs)) {
+    if (t.agent?.runId !== run) continue;
+    const allowed = guards.get(t.id) ?? [];
+    const current = approvedOrigin(t.url, allowed);
+    guards.set(t.id, current ? [current] : []);
+    snapshots.delete(t.id);
+  }
+}
+
 // ---------------------------------------------------------------- what the web view reports
 
 function invalidateControl(id: string) {
@@ -381,11 +392,11 @@ const TARGET = `(function(r, token, text, submit) {
       button && el.hasAttribute("formtarget") ? el.formTarget : form.target);
   };
   if (!el || !current()) return { error: "unknown_ref" };
-  if (credential(el)) return { error: text === null ? "no_page" : "not_editable" };
+  if (credential(el)) return { error: "credential_field" };
   el.scrollIntoView({ block: "center", inline: "center" });
   if (el.focus) el.focus();
   if (!current()) return { error: "unknown_ref" };
-  if (credential(el)) return { error: text === null ? "no_page" : "not_editable" };
+  if (credential(el)) return { error: "credential_field" };
   if (text === null) {
     if (typeof el.click !== "function" || el.disabled) return { error: "unknown_ref" };
     var link = el.closest("a[href]");
@@ -475,7 +486,7 @@ const CONSOLE_FIELDS: Record<string, Check> = {
 
 /** What a click or type answers when its outcome is unknown: it may have happened. */
 export const OUTCOME_UNKNOWN = "action_uncertain";
-const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable"];
+const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable", "credential_field"];
 
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;
 

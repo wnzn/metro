@@ -29,6 +29,7 @@ export type BrowserPrefs = {
 /** What a claim says about this app; never its sites. */
 export type BrowserCapability = { configured: boolean; supported: boolean; publicAlways?: boolean };
 export type BrowserJob = { id: string; op: string; request: Record<string, unknown> };
+export type BrowserClaim = BrowserJob | { finishedRuns: string[] };
 
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const isMode = (v: unknown): v is BrowserMode => typeof v === "string" && (BROWSER_MODES as readonly string[]).includes(v);
@@ -65,10 +66,18 @@ export function browserApi(request: RequestFn) {
     setBrowserSpaceMode: (spaceId: string, mode: BrowserMode | null) =>
       prefs(request("PUT", `/v1/browser/spaces/${encodeURIComponent(spaceId)}/policy`, { mode })),
     /** One long poll: a job, or null after about 20 s. */
-    browserClaim: async (host: string, capability: BrowserCapability | null, signal?: AbortSignal) =>
-      parseBrowserJob(await request("POST", "/v1/browser/claim",
+    browserClaim: async (host: string, capability: BrowserCapability | null, signal?: AbortSignal,
+      approvedRuns: string[] = []): Promise<BrowserClaim | null> => {
+      const value = await request("POST", "/v1/browser/claim",
         capability ? { host, configured: capability.configured, supported: capability.supported,
-          ...(capability.publicAlways ? { public_always: true } : {}) } : { host }, signal, 35_000)),
+          ...(capability.publicAlways ? { public_always: true, ...(approvedRuns.length ? { approved_runs: approvedRuns } : {}) } : {}) }
+          : { host }, signal, 35_000);
+      if (record(value) && Array.isArray(value.finished_runs)) {
+        const finishedRuns = approvedRuns.filter(id => (value.finished_runs as unknown[]).includes(id));
+        if (finishedRuns.length) return { finishedRuns };
+      }
+      return parseBrowserJob(value);
+    },
     browserResult: (id: string, host: string, answer: { ok: true; response: Record<string, unknown> } | { ok: false; error: string }) =>
       request("POST", `/v1/browser/jobs/${encodeURIComponent(id)}/result`, { host, ...answer }),
   };

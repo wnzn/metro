@@ -445,12 +445,15 @@ async fn permission_is_rechecked_at_claim_and_a_stopped_run_drops_its_job() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     let job = poll(&hosts, &db, "alice", HOST).await.unwrap();
     hosts
-        .complete(&db, "alice", HOST, &job.id, Err("taken_over".into()))
+        .complete(&db, "alice", HOST, &job.id, Err("credential_field".into()))
         .await
         .unwrap();
     let e = pending.await.unwrap().unwrap_err();
-    assert_eq!(e, HostError::App("taken_over".into()));
-    assert!(host_error_text(&e, "your").0.contains("took over the tab"));
+    assert_eq!(e, HostError::App("credential_field".into()));
+    let (text, code) = host_error_text(&e, "your");
+    assert_eq!(code, "credential_field");
+    assert!(text.contains("That field takes a password or other credential"));
+    assert!(text.contains("take over"));
 }
 
 /// A fake desktop app for `user`: answers approvals with `decide` and
@@ -524,6 +527,7 @@ async fn public_always_is_explicit_and_never_grants_private_or_later_ask() {
     ctx.call(OPEN, json!({"url": "https://127.0.0.1:8443/"}))
         .await
         .unwrap();
+    ctx.call(CONSOLE, json!({})).await.unwrap_err();
     for mode in [Mode::Approve, Mode::Allow] {
         set_prefs(&state.db.lock(), "alice", true, mode).unwrap();
         // A fresh run tests legacy separately; the first Ask uses the same
@@ -540,7 +544,7 @@ async fn public_always_is_explicit_and_never_grants_private_or_later_ask() {
     assert_eq!(
         seen.iter().map(|(op, _)| op.as_str()).collect::<Vec<_>>(),
         [
-            "open", "approve", "open", "approve", "open", "approve", "open"
+            "open", "approve", "open", "console", "approve", "open", "approve", "open"
         ]
     );
     assert_eq!(
@@ -553,6 +557,76 @@ async fn public_always_is_explicit_and_never_grants_private_or_later_ask() {
             .iter()
             .all(|(_, req)| req.get("public_always").is_none())
     );
+}
+
+#[tokio::test]
+async fn browser_run_opens_more_than_32_origins_and_releases_its_state() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let (app, seen) = fake_app_with(&state, "alice", |_| "approve", PUBLIC_HOST);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    let run = ctx.turn.id.clone();
+    for i in 0..40 {
+        ctx.call(
+            OPEN,
+            json!({"url": format!("https://site{i}.example.com/")}),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(ctx.run().public_origins.len(), 40);
+    assert!(state.browser.lock().runs["alice"].contains(&run));
+    let origins = Arc::downgrade(&ctx.run);
+    drop(ctx);
+    assert!(origins.upgrade().is_none());
+    assert!(!state.browser.lock().runs.contains_key("alice"));
+    assert_eq!(seen.lock().unwrap().len(), 40);
+    app.abort();
+}
+
+#[tokio::test]
+async fn an_unverified_automatic_open_asks_and_retries_with_explicit_consent_only() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let app = tokio::spawn({
+        let state = state.clone();
+        async move {
+            for op in ["open", "approve", "open"] {
+                let job = state
+                    .browser
+                    .claim(
+                        &state.db,
+                        "alice",
+                        HOST,
+                        PUBLIC_HOST,
+                        Duration::from_secs(2),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(job.op, op);
+                let answer = match op {
+                    "approve" => Ok(json!({"v": 1, "decision": "approve"})),
+                    _ if job.request.get("public_always").is_some() => {
+                        Err("policy_unverified".into())
+                    }
+                    _ => Ok(json!({"v": 1, "url": job.request["url"], "title": "Page"})),
+                };
+                state
+                    .browser
+                    .complete(&state.db, "alice", HOST, &job.id, answer)
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    let result = ctx.call(OPEN, json!({"url": "https://example.com/"})).await;
+    assert!(result.is_ok(), "{result:?}");
+    app.await.unwrap();
+    assert_eq!(ctx.run().origins, ["https://example.com"]);
+    assert!(ctx.run().public_origins.is_empty());
 }
 
 #[tokio::test]

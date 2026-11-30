@@ -297,6 +297,7 @@ test("browser: Take over while a type is out abandons it as outcome-unknown", as
 test("browser: action answers must match their schema; page errors pass only from the fixed set", async () => {
   for (const [answer, expected] of [
     [{ error: "not_editable" }, { ok: false, error: "not_editable" }],
+    [{ error: "credential_field" }, { ok: false, error: "credential_field" }],
     [{ error: "unknown_ref" }, { ok: false, error: "unknown_ref" }],
     [{ error: "no_page" }, { ok: false, error: "no_page" }],
     [{ error: "hidden" }, { ok: false, error: "action_uncertain" }],

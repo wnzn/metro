@@ -4,9 +4,14 @@
 
 ## Agent browser
 
-When asked, an enabled agent can browse public HTTPS in the requester's
-foreground desktop Web tab without a saved site. **Ask every time** is
-the default and asks once per exact origin per run. **Allow always** is a
-new explicit option that skips those prompts for public HTTPS only.
-Configured private development origins still need per-run approval.
+An enabled agent can browse public HTTPS in the foreground desktop app
+without a saved site. **Ask every time** is the default and asks once per
+exact site per run. **Allow always** lets the agent open any public HTTPS
+site without asking, including sites a page links to. What the agent types
+or opens can send conversation content to those sites. Its first page
+opens the inspector's Web tab. Even scheduled prompts can browse without
+asking in this mode while the app is in the foreground. Private sites
+still ask. There is no fixed per-run site count, and grants end with the
+run. If policy can't be verified, automatic browsing pauses without closing
+tabs; recognized credential fields can't be clicked or typed into.
 See [The agent browser](web-search.md#the-agent-browser).
