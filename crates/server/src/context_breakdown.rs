@@ -168,6 +168,7 @@ enum PromptInput {
         base: String,
         spaces: bool,
         web: bool,
+        browser: bool,
     },
 }
 
@@ -197,6 +198,11 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             // As a run would see them: the skill list and MCP servers
             // count in the tools segment.
             let caps = crate::runner_caps::for_run(state, &space_id).await;
+            let browser = if agent.allows(crate::browser::BROWSER) {
+                crate::browser::state_at_start(state, user, Some(&space_id)).await
+            } else {
+                crate::browser::Availability::Off
+            };
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
                 .copied()
@@ -215,11 +221,22 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 caps: &caps,
                 threads: agent.allows(crate::space_agents::THREADS_TOOL),
                 web,
+                browser,
                 pages: crate::pages::agent_tools::allowed(&agent),
                 reaction: true,
             })
         }
-        PromptInput::Chat { base, spaces, web } => {
+        PromptInput::Chat {
+            base,
+            spaces,
+            web,
+            browser,
+        } => {
+            let browser = if browser {
+                crate::browser::state_at_start(state, user, None).await
+            } else {
+                crate::browser::Availability::Off
+            };
             let web = if web {
                 crate::prompt::web_state(
                     crate::web_devices::device_state(state, user).await,
@@ -233,6 +250,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 base: &base,
                 spaces,
                 web,
+                browser,
                 reaction: true,
             })
         }
@@ -418,6 +436,7 @@ pub async fn chat_context(
                 base: crate::admin_settings::base_prompt(&conn, prompt::RunKind::Chat)?,
                 spaces: crate::meta::active(&conn, &user)?,
                 web: crate::web_devices::personal_chat_enabled(&conn, &user)?,
+                browser: crate::browser::prefs_in(&conn, &user)?.0,
             },
             model,
             context_tokens,

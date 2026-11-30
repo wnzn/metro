@@ -11,6 +11,7 @@ pub mod agent_dispatch;
 pub mod api;
 pub mod attachments;
 pub mod auth;
+pub mod browser;
 pub mod chat_threads;
 pub mod compaction;
 pub mod config;
@@ -117,6 +118,9 @@ pub struct AppState {
     pub steering: Arc<crate::steering::Steering>,
     /// `workspace.shell` approvals waiting for a decision (memory only).
     pub shell: crate::shell::SharedApprovals,
+    /// People's desktop apps that run the agent browser, and their jobs
+    /// (memory only).
+    pub browser: crate::browser::Hosts,
     /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
     pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
@@ -167,6 +171,7 @@ impl AppState {
             decisions: Arc::default(),
             steering: Arc::default(),
             shell: Arc::default(),
+            browser: crate::browser::Hosts::default(),
             web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
@@ -201,6 +206,13 @@ impl AppState {
             tracing::info!(
                 expired,
                 "pending shell approvals from before the restart expired"
+            );
+        }
+        let expired = state.db.call(crate::browser::expire_orphans).await?;
+        if expired > 0 {
+            tracing::info!(
+                expired,
+                "pending browser approvals from before the restart expired"
             );
         }
         Ok(state)
@@ -406,6 +418,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::chat_threads::router())
         // Shell policy and approvals for `workspace.shell`.
         .merge(crate::shell::router())
+        // The agent browser: policy, and the desktop app's claim and result.
+        .merge(crate::browser::router())
         .layer(DefaultBodyLimit::max(HUMAN_BODY_LIMIT));
     // Room for the largest result plus JSON escaping.
     let runner_limit = state.config.limits.max_result_bytes * 2 + 1024;

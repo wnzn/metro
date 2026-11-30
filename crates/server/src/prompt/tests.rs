@@ -31,6 +31,7 @@ fn everything(agent: &SpaceAgent) -> Prompt {
             search: true,
             fetch: true,
         },
+        browser: crate::browser::Availability::Offered,
         pages: crate::pages::agent_tools::NAMES.to_vec(),
         reaction: true,
     });
@@ -48,6 +49,7 @@ fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
         caps: &RunCaps::legacy(),
         threads: true,
         web,
+        browser: crate::browser::Availability::Off,
         pages: Vec::new(),
         reaction: false,
     });
@@ -105,6 +107,7 @@ fn each_run_kind_has_one_identity() {
         base: "",
         spaces: true,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         reaction: true,
     });
     chat.finish(false, 0, "abcdefabcdef");
@@ -164,6 +167,7 @@ fn only_offered_tools_are_named() {
         caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         pages: vec![crate::pages::agent_tools::NAMES[1]],
         reaction: false,
     });
@@ -183,6 +187,7 @@ fn unavailable_web_tools_say_why() {
         base: "",
         spaces: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         reaction: false,
     });
     chat.finish(false, 0, "abcdefabcdef");
@@ -204,6 +209,7 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
         caps: &RunCaps::legacy(),
         threads: false,
         web: Web::Off,
+        browser: crate::browser::Availability::Off,
         pages: Vec::new(),
         reaction: false,
     });
@@ -262,6 +268,7 @@ fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
             caps: &caps,
             threads: false,
             web: Web::Off,
+            browser: crate::browser::Availability::Off,
             pages: Vec::new(),
             reaction: false,
         });
@@ -307,5 +314,34 @@ fn tool_results_are_data_but_can_be_used() {
     assert!(
         !list.contains("overrides") && !list.contains("instructions"),
         "{list}"
+    );
+}
+
+#[test]
+fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
+    use crate::browser::Availability;
+    let text = |browser| {
+        let mut p = chat(ChatInput {
+            base: "",
+            spaces: false,
+            web: Web::Off,
+            browser,
+            reaction: false,
+        });
+        p.finish(false, 0, "abcdefabcdef");
+        (p.text(), p.tool_bytes())
+    };
+    let (off, off_bytes) = text(Availability::Off);
+    assert!(!off.contains("browser"));
+    let (offered, bytes) = text(Availability::Offered);
+    assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
+    assert!(bytes > off_bytes);
+    let (no_app, no_app_bytes) = text(Availability::NoApp);
+    assert!(no_app.contains("the web app has no browser"));
+    assert_eq!(no_app_bytes, off_bytes);
+    assert!(
+        text(Availability::TurnedOff)
+            .0
+            .contains("turned their agent browser off")
     );
 }

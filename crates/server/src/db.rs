@@ -526,6 +526,12 @@ pub mod kind {
     /// A shell approval was decided, expired or cancelled. JSON text; run
     /// activity like [`SHELL_APPROVAL`].
     pub const SHELL_APPROVAL_RESOLVED: &str = "shell_approval_resolved";
+    /// An agent asks the person who started its run to let it use their
+    /// browser, or open a private address ([`crate::browser`]). JSON text;
+    /// run activity like [`SHELL_APPROVAL`].
+    pub const BROWSER_APPROVAL: &str = "browser_approval";
+    /// How a browser approval ended. JSON text; run activity.
+    pub const BROWSER_APPROVAL_RESOLVED: &str = "browser_approval_resolved";
 }
 
 /// Actors the server writes for non-human events.
@@ -703,6 +709,7 @@ impl Db {
         crate::providers::init(&conn)?;
         crate::device_relay::init(&conn)?;
         crate::web_devices::init(&conn)?;
+        crate::browser::init(&conn)?;
         crate::model_routing::init(&conn)?;
         crate::search::init(&conn)?;
         crate::schedules::init(&conn)?;
@@ -968,6 +975,8 @@ impl Db {
                 crate::meta::prefs::member_removed(&tx, space_id, user_id)?;
                 // Their page preferences, confirmations and drafts there too.
                 crate::pages::hooks::member_removed(&tx, space_id, user_id)?;
+                // Their browser policy override there too.
+                crate::browser::member_removed(&tx, space_id, user_id)?;
                 RemoveMember::Removed
             }
         };

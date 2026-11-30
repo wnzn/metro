@@ -64,7 +64,8 @@ const NO_AGENT: &str = "no such agent";
 const FIRST_COLOR: usize = 1;
 
 /// Every entry an agent's tool allowlist may hold. The web tools run on the
-/// computer of whoever asks (`crate::web_tools`).
+/// computer of whoever asks (`crate::web_tools`), the browser in their
+/// desktop app (`crate::browser`; opt-in, never a default).
 pub fn all_tools() -> Vec<String> {
     RunnerTool::ALL
         .iter()
@@ -74,6 +75,7 @@ pub fn all_tools() -> Vec<String> {
         .chain([
             crate::web_tools::WEB_SEARCH.to_owned(),
             crate::web_tools::WEB_FETCH.to_owned(),
+            crate::browser::BROWSER.to_owned(),
         ])
         .collect()
 }
