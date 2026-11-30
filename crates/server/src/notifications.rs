@@ -25,6 +25,8 @@
 //! Leaving or removal from a Space, deleting it, deleting a Space thread or
 //! a Chat thread and purging a DM remove the matching rows.
 
+use std::{collections::HashMap, sync::Arc};
+
 use axum::extract::{Path, Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -46,6 +48,7 @@ pub const MAX_PREVIEW: usize = 140;
 /// The `scope` of personal Chat rows and of DM mutes in `notify_state`.
 const CHAT: &str = "";
 const DM: &str = "dm";
+const MAX_CACHED_ACCOUNTS: usize = 256;
 
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -65,8 +68,53 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              user_id    TEXT PRIMARY KEY NOT NULL,
              prefs      TEXT NOT NULL,
              updated_at INTEGER NOT NULL
-         );",
+         );
+         CREATE INDEX IF NOT EXISTS notify_space_events ON space_events (space_id, id);
+         CREATE TABLE IF NOT EXISTS notify_revision (
+             scope TEXT NOT NULL,
+             id TEXT NOT NULL,
+             revision INTEGER NOT NULL,
+             PRIMARY KEY (scope, id)
+         ) WITHOUT ROWID;
+         CREATE TRIGGER IF NOT EXISTS notify_revision_space_purge AFTER DELETE ON spaces
+         BEGIN DELETE FROM notify_revision WHERE scope = 'space' AND id = OLD.id; END;
+         CREATE TRIGGER IF NOT EXISTS notify_revision_dm_purge AFTER DELETE ON dms
+         BEGIN DELETE FROM notify_revision WHERE scope = 'dm' AND id = OLD.id; END;",
     )?;
+    // Keep revisions transactional, including deletes, tombstones and the
+    // usage rows that determine whether an agent reply counts as a mention.
+    // Grants are read live, not inferred from these revisions.
+    for (table, scope, id) in [
+        ("space_events", "space", "space_id"),
+        ("space_rooms", "space", "space_id"),
+        ("personal_events", "user", "user_id"),
+        ("chat_threads", "user", "user_id"),
+        ("notify_state", "user", "user_id"),
+        ("run_usage", "user", "user_id"),
+        ("dm_state", "user", "user_id"),
+        ("dm_events", "dm", "dm_id"),
+    ] {
+        let bump = |row| {
+            format!(
+                "INSERT INTO notify_revision VALUES ('{scope}', {row}.{id}, 1)
+             ON CONFLICT (scope, id) DO UPDATE SET revision = revision + 1;"
+            )
+        };
+        let new = bump("NEW");
+        let old = bump("OLD");
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS notify_revision_{table}_insert AFTER INSERT ON {table}
+             BEGIN {new} END;
+             CREATE TRIGGER IF NOT EXISTS notify_revision_{table}_delete AFTER DELETE ON {table}
+             BEGIN {old} END;
+             CREATE TRIGGER IF NOT EXISTS notify_revision_{table}_update AFTER UPDATE ON {table}
+             BEGIN
+                 {new}
+                 INSERT INTO notify_revision SELECT '{scope}', OLD.{id}, 1 WHERE OLD.{id} <> NEW.{id}
+                 ON CONFLICT (scope, id) DO UPDATE SET revision = revision + 1;
+             END;"
+        ))?;
+    }
     // Once: on an existing database, what was there before counts as read.
     conn.execute(
         "INSERT OR IGNORE INTO metro_meta (key, value) VALUES (?1, json_object(
@@ -440,6 +488,86 @@ pub(crate) fn dm_counts(conn: &Connection, user: &str) -> rusqlite::Result<Vec<D
     Ok(out)
 }
 
+/// The live grants and the versions of everything that affects their counts.
+/// Used only inside one read snapshot. No event history is read on a hit.
+#[derive(Debug, PartialEq, Eq)]
+struct CountVersion {
+    user: i64,
+    spaces: Vec<(String, i64, i64)>,
+    dms: Vec<(String, i64)>,
+}
+
+impl CountVersion {
+    fn read(conn: &Connection, user: &str) -> rusqlite::Result<Self> {
+        let rev = conn.query_row(
+            "SELECT coalesce((SELECT revision FROM notify_revision WHERE scope = 'user' AND id = ?1), 0)",
+            [user],
+            |r| r.get(0),
+        )?;
+        let spaces = conn
+            .prepare_cached(
+                "SELECT s.id, m.added_at, coalesce(n.revision, 0)
+                 FROM space_members m JOIN spaces s ON s.id = m.space_id
+                 LEFT JOIN notify_revision n ON n.scope = 'space' AND n.id = s.id
+                 WHERE m.user_id = ?1 ORDER BY s.created_at, s.rowid",
+            )?
+            .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let dms = conn
+            .prepare_cached(&format!(
+                "{MY_DMS}
+                 SELECT d.id, coalesce(n.revision, 0) FROM mine d
+                 LEFT JOIN notify_revision n ON n.scope = 'dm' AND n.id = d.id ORDER BY d.id",
+            ))?
+            .query_map([user], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            user: rev,
+            spaces,
+            dms,
+        })
+    }
+}
+
+const MY_DMS: &str = "WITH mine AS (
+    SELECT id FROM dms WHERE user_lo = ?1 UNION ALL SELECT id FROM dms WHERE user_hi = ?1
+)";
+
+#[derive(Clone)]
+struct Counts {
+    spaces: Vec<SpaceCount>,
+    chat: ChatCount,
+    dms: Vec<DmCount>,
+}
+
+#[derive(Default)]
+pub(crate) struct CountCache(HashMap<String, (CountVersion, Arc<Counts>)>);
+
+impl CountCache {
+    fn read(&mut self, conn: &Connection, user: &str) -> rusqlite::Result<Arc<Counts>> {
+        let version = CountVersion::read(conn, user)?;
+        if let Some((cached, counts)) = self.0.get(user)
+            && *cached == version
+        {
+            return Ok(counts.clone());
+        }
+        let counts = Arc::new(Counts {
+            spaces: space_counts(conn, user)?,
+            chat: chat_counts(conn, user)?,
+            dms: dm_counts(conn, user)?,
+        });
+        if self.0.len() >= MAX_CACHED_ACCOUNTS
+            && !self.0.contains_key(user)
+            && let Some(id) = self.0.keys().next().cloned()
+        {
+            // Bounded even if accounts keep coming and going.
+            self.0.remove(&id);
+        }
+        self.0.insert(user.to_owned(), (version, counts.clone()));
+        Ok(counts)
+    }
+}
+
 // ---- New events worth a notification ----
 
 /// Where an item is, as the desktop opens it.
@@ -493,13 +621,21 @@ impl Cursor {
         format!("{}.{}.{}", self.space, self.chat, self.dm)
     }
 
-    fn now(conn: &Connection) -> rusqlite::Result<Self> {
-        conn.query_row(
-            "SELECT coalesce((SELECT max(id) FROM space_events), 0),
-                    coalesce((SELECT max(id) FROM personal_events), 0),
-                    max(coalesce((SELECT max(id) FROM dm_events), 0),
-                        coalesce((SELECT max(id) FROM dm_deletions), 0))",
-            [],
+    fn now(conn: &Connection, user: &str) -> rusqlite::Result<Self> {
+        // Seek to each readable stream's indexed tail. Never return the
+        // global sequences: those advance for other people's private work.
+        conn.prepare_cached(&format!(
+            "{MY_DMS}
+             SELECT
+                 coalesce((SELECT max((SELECT max(id) FROM space_events WHERE space_id = m.space_id))
+                           FROM space_members m WHERE m.user_id = ?1), 0),
+                 coalesce((SELECT max(id) FROM personal_events WHERE user_id = ?1), 0),
+                 coalesce((SELECT max((SELECT max(id) FROM dm_events
+                                       WHERE dm_id = d.id AND id > coalesce(s.hidden_before, 0)))
+                           FROM mine d LEFT JOIN dm_state s ON s.dm_id = d.id AND s.user_id = ?1), 0)"
+        ))?
+        .query_row(
+            [user],
             |r| {
                 Ok(Self {
                     space: r.get(0)?,
@@ -545,7 +681,7 @@ pub(crate) fn items(
              JOIN space_rooms r ON r.space_id = e.space_id AND r.id = e.room_id
              LEFT JOIN notify_state st ON st.user_id = ?1 AND st.scope = e.space_id AND st.conv = e.room_id
              LEFT JOIN notify_state sp ON sp.user_id = ?1 AND sp.scope = e.space_id AND sp.conv = ''
-             WHERE e.id > max(?2, ?3, coalesce(st.last_read, 0)) AND e.created_at >= m.added_at
+              WHERE e.id > ?2 AND e.id > max(?3, coalesce(st.last_read, 0)) AND e.created_at >= m.added_at
                AND {SPACE_UNREAD}
                AND coalesce(st.muted, 0) = 0 AND coalesce(sp.muted, 0) = 0
                AND (?4 = 0 OR mention)
@@ -580,7 +716,7 @@ pub(crate) fn items(
              LEFT JOIN chat_threads t ON t.id = e.thread_id AND t.user_id = ?1
              LEFT JOIN notify_state st
                  ON st.user_id = ?1 AND st.scope = '' AND st.conv = coalesce(e.thread_id, '')
-             WHERE e.user_id = ?1 AND e.id > max(?2, ?3, coalesce(st.last_read, 0))
+              WHERE e.user_id = ?1 AND e.id > ?2 AND e.id > max(?3, coalesce(st.last_read, 0))
                AND e.kind IN ('message', 'agent') AND (e.actor_id IS NULL OR e.actor_id <> ?1)
                AND (e.thread_id IS NULL OR t.id IS NOT NULL)
                AND coalesce(st.muted, 0) = 0
@@ -611,7 +747,7 @@ pub(crate) fn items(
              LEFT JOIN directory_cards p ON p.id = e.actor_id
              LEFT JOIN dm_state s ON s.dm_id = d.id AND s.user_id = ?1
              LEFT JOIN notify_state n ON n.user_id = ?1 AND n.scope = 'dm' AND n.conv = d.id
-             WHERE e.id > max(?2, coalesce(s.last_read, 0), coalesce(s.hidden_before, 0))
+              WHERE e.id > ?2 AND e.id > max(coalesce(s.last_read, 0), coalesce(s.hidden_before, 0))
                AND e.actor_id IS NOT NULL AND e.actor_id <> ?1
                AND coalesce(n.muted, 0) = 0
              ORDER BY e.id DESC LIMIT ?3",
@@ -673,21 +809,38 @@ async fn summary(
         let mut conn = db.lock();
         // One snapshot: counts, items and the cursor agree.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        let cursor = Cursor::now(&tx)?;
+        let cursor = Cursor::now(&tx, &who.id)?;
         let prefs = load_prefs(&tx, &who.id)?;
-        let summary = Summary {
-            spaces: space_counts(&tx, &who.id)?,
-            chat: chat_counts(&tx, &who.id)?,
-            dms: dm_counts(&tx, &who.id)?,
-            items: match after {
-                Some(after) => items(&tx, &who.id, after, &prefs)?,
-                None => Vec::new(),
-            },
-            cursor: cursor.render(),
-            prefs,
+        let counts = db
+            .notify_counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read(&tx, &who.id)?;
+        let items = match after {
+            Some(after) => items(
+                &tx,
+                &who.id,
+                after,
+                &Prefs {
+                    spaces: prefs.spaces && cursor.space > after.space,
+                    chat: prefs.chat && cursor.chat > after.chat,
+                    dms: prefs.dms && cursor.dm > after.dm,
+                    ..prefs.clone()
+                },
+            )?,
+            None => Vec::new(),
         };
         tx.commit()?;
-        Ok(Json(summary))
+        drop(conn);
+        let Counts { spaces, chat, dms } = counts.as_ref().clone();
+        Ok(Json(Summary {
+            spaces,
+            chat,
+            dms,
+            items,
+            cursor: cursor.render(),
+            prefs,
+        }))
     })
     .await
 }
@@ -709,8 +862,8 @@ fn advance(
 ) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO notify_state (user_id, scope, conv, last_read) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (user_id, scope, conv) DO UPDATE
-             SET last_read = max(last_read, excluded.last_read)",
+          ON CONFLICT (user_id, scope, conv) DO UPDATE
+              SET last_read = excluded.last_read WHERE excluded.last_read > last_read",
         params![user, scope, conv, last_read],
     )?;
     Ok(())
@@ -988,8 +1141,20 @@ mod tests {
         // As 0.7.0 left it: none of this lane's tables or its baseline.
         {
             let conn = Connection::open(&path).unwrap();
+            let triggers = conn
+                .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'notify_revision_*'")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            for trigger in triggers {
+                conn.execute_batch(&format!("DROP TRIGGER {trigger}"))
+                    .unwrap();
+            }
             conn.execute_batch(&format!(
-                "DROP TABLE notify_state; DROP TABLE notify_prefs;
+                "DROP TABLE notify_state; DROP TABLE notify_prefs; DROP TABLE notify_revision;
+                 DROP INDEX notify_space_events;
                  DELETE FROM metro_meta WHERE key = '{BASELINE_KEY}';"
             ))
             .unwrap();
@@ -1000,13 +1165,80 @@ mod tests {
                 say(&db, &sid, "alice", "new");
             }
             let conn = db.lock();
-            let spaces = space_counts(&conn, "bob").unwrap();
-            assert_eq!(spaces[0].unread, round, "round {round}");
-            assert_eq!(chat_counts(&conn, "bob").unwrap().unread, 0);
+            let counts = CountCache::default().read(&conn, "bob").unwrap();
+            assert_eq!(counts.spaces[0].unread, round, "round {round}");
+            assert_eq!(counts.chat.unread, 0);
         }
         // A fresh database counts everything (its baseline is zero).
         let fresh = Db::open_in_memory().unwrap();
         assert_eq!(baseline(&fresh.lock()).unwrap(), Baseline::default());
+    }
+
+    #[test]
+    fn idle_counts_reuse_the_snapshot_even_with_a_long_unread_tail() {
+        let db = Db::open_in_memory().unwrap();
+        let sid = db.create_space("alice", "Team", 10).unwrap().id;
+        let other = db.create_space("alice", "Private", 10).unwrap().id;
+        db.add_member(&sid, "bob", 10).unwrap();
+        let conn = db.lock();
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+             INSERT INTO space_events (space_id, room_id, kind, actor, actor_id, text, created_at)
+             SELECT ?1, 'lobby', 'message', 'Alice', 'alice', 'ordinary message', ?2 FROM n",
+            params![sid, crate::db::now_ms()],
+        )
+        .unwrap();
+        let mut cache = CountCache::default();
+        let first = cache.read(&conn, "bob").unwrap();
+        let cursor = Cursor::now(&conn, "bob").unwrap();
+        assert_eq!((first.spaces[0].unread, first.spaces[0].mentions), (99, 0));
+        for _ in 0..5 {
+            let idle = cache.read(&conn, "bob").unwrap();
+            assert!(Arc::ptr_eq(&first, &idle), "no repeated unread scan");
+        }
+        drop(conn);
+        say(&db, &other, "alice", "not readable by Bob");
+        assert!(Arc::ptr_eq(&first, &cache.read(&db.lock(), "bob").unwrap()));
+        // An agent reply's mention status can change with no new room event.
+        let last = agent_reply(&db, &sid, "run_bob");
+        let mut conn = db.lock();
+        let no_usage = cache.read(&conn, "bob").unwrap();
+        assert_eq!(no_usage.spaces[0].mentions, 0);
+        conn.execute(
+            "INSERT INTO run_usage (run_id, user_id, space_id, scope, scope_id, model, created_at)
+             VALUES ('run_bob', 'bob', ?1, 'room', 'lobby', 'm', 0)",
+            [&sid],
+        )
+        .unwrap();
+        assert_eq!(cache.read(&conn, "bob").unwrap().spaces[0].mentions, 1);
+        assert!(Cursor::now(&conn, "bob").unwrap().space > cursor.space);
+
+        // Advance only through the displayed event. A later reply is still
+        // unread, and turning it into a tombstone invalidates that count too.
+        let tx = conn.transaction().unwrap();
+        advance(&tx, "bob", &sid, "lobby", cursor.space).unwrap();
+        tx.commit().unwrap();
+        let partial = cache.read(&conn, "bob").unwrap();
+        assert_eq!(
+            (partial.spaces[0].unread, partial.spaces[0].mentions),
+            (1, 1)
+        );
+        conn.execute(
+            "UPDATE space_events SET kind = 'deleted' WHERE id = ?1",
+            [last],
+        )
+        .unwrap();
+        assert_eq!(cache.read(&conn, "bob").unwrap().spaces[0].unread, 0);
+
+        // Even if the read/mute state had not changed, the live grant must
+        // be checked, including when there are no remaining unread rows.
+        conn.execute(
+            "DELETE FROM space_members WHERE space_id = ?1 AND user_id = 'bob'",
+            [&sid],
+        )
+        .unwrap();
+        assert!(cache.read(&conn, "bob").unwrap().spaces.is_empty());
+        assert_eq!(Cursor::now(&conn, "bob").unwrap(), Cursor::default());
     }
 
     #[test]

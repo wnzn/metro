@@ -15,7 +15,7 @@
 // - Signing out forgets all of it, removes the app's notifications and
 //   clears the icon's count.
 
-import { batch, computed, effect, lifecycle, Notifications, signal, Sound, untracked } from "nsh";
+import { computed, effect, lifecycle, Notifications, signal, Sound, untracked } from "nsh";
 import type { NotificationPermission } from "nsh";
 import notifySound from "../assets/sounds/notify.wav";
 import { DEFAULT_NOTIFY_PREFS } from "./api/notifications";
@@ -43,6 +43,7 @@ export const notifyPermission = signal<NotificationPermission | "unknown">("unkn
 
 let cursor: string | null = null;
 let reading: Promise<void> | null = null;
+let pollAgain = false;
 let generation = 0;
 const sentRead = new Map<string, number>();
 
@@ -112,44 +113,13 @@ function looking(place: NotifyPlace): boolean {
     : place.kind === "chat" && v.threadId === place.threadId);
 }
 
-/** A read just sent: show it as read now, before the next summary says so. */
-function clearLocally(place: NotifyPlace) {
-  const s = notifySummary();
-  if (!s) return;
-  if (place.kind === "room") {
-    notifySummary.set({
-      ...s,
-      spaces: s.spaces.map(x => {
-        if (x.id !== place.spaceId) return x;
-        const room = x.rooms.find(r => r.id === place.roomId);
-        if (!room || !room.unread) return x;
-        const counted = !room.muted && !x.muted;
-        return {
-          ...x,
-          unread: counted ? Math.max(0, x.unread - room.unread) : x.unread,
-          mentions: counted ? Math.max(0, x.mentions - room.mentions) : x.mentions,
-          rooms: x.rooms.map(r => r.id === place.roomId ? { ...r, unread: 0, mentions: 0 } : r),
-        };
-      }),
-    });
-  } else if (place.kind === "chat") {
-    const before = place.threadId ? s.chat.threads.find(t => t.id === place.threadId) : { unread: s.chat.unread, muted: s.chat.muted };
-    if (!before?.unread) return;
-    notifySummary.set({
-      ...s,
-      chat: {
-        ...s.chat,
-        unread: place.threadId ? s.chat.unread : 0,
-        total: before.muted ? s.chat.total : Math.max(0, s.chat.total - before.unread),
-        threads: s.chat.threads.map(t => t.id === place.threadId ? { ...t, unread: 0 } : t),
-      },
-    });
-  }
-}
-
-async function poll() {
+async function poll(afterWrite = false) {
   const api = apiClient();
-  if (!api || notifyUnsupported() || reading) return reading ?? undefined;
+  if (!api || notifyUnsupported()) return;
+  if (reading) {
+    if (afterWrite) pollAgain = true;
+    return reading;
+  }
   const gen = generation;
   const after = cursor;
   const current = () => apiClient() === api && gen === generation;
@@ -158,17 +128,19 @@ async function poll() {
       const summary = await readHostedAccess(api, () => api.notificationSummary(after ?? undefined));
       if (!current()) return;
       cursor = summary.cursor;
-      batch(() => {
-        notifySummary.set(summary);
-        // Shown on screen now: read, whatever the server counted a moment ago.
-        for (const v of onScreen()) if (lifecycle() === "active" && !settingsOpen()) clearLocally(v.kind === "room" ? v : { kind: "chat", threadId: v.threadId });
-      });
+      notifySummary.set(summary);
       if (after) deliver(summary.items, summary.prefs);
     } catch (error) {
       if (!current() || isAborted(error)) return;
       if (error instanceof ApiError && error.kind === "not_found") notifyUnsupported.set(true);
     } finally {
-      reading = null;
+      if (current()) {
+        reading = null;
+        if (pollAgain) {
+          pollAgain = false;
+          void poll();
+        }
+      }
     }
   })();
   return reading;
@@ -187,8 +159,10 @@ function playSound() {
   const now = Date.now();
   if (now - lastSound < 1500) return;
   lastSound = now;
+  const gen = generation;
   sound ??= Sound.load(notifySound).catch(() => null);
   void sound.then(s => {
+    if (gen !== generation) return;
     try {
       s?.play({ volume: 0.7 });
     } catch {
@@ -272,18 +246,20 @@ export const prefsError = signal("");
 export async function saveNotifyPrefs(change: Partial<NotifyPrefs>) {
   const api = apiClient();
   if (!api || prefsSaving()) return;
+  const gen = generation;
+  const current = () => apiClient() === api && gen === generation;
   const next = { ...notifyPrefs(), ...change };
   prefsSaving.set(true);
   prefsError.set("");
   try {
     const saved = await readHostedAccess(api, () => api.saveNotifyPrefs(next));
-    if (apiClient() !== api) return;
+    if (!current()) return;
     const s = notifySummary();
     if (s) notifySummary.set({ ...s, prefs: saved });
   } catch (error) {
-    if (apiClient() === api && !isAborted(error)) prefsError.set("Couldn't save. Try again.");
+    if (current() && !isAborted(error)) prefsError.set("Couldn't save. Try again.");
   } finally {
-    if (apiClient() === api) prefsSaving.set(false);
+    if (current()) prefsSaving.set(false);
   }
 }
 
@@ -291,12 +267,14 @@ export const muteError = signal("");
 export async function setMuted(target: MuteTarget, muted: boolean) {
   const api = apiClient();
   if (!api) return;
+  const gen = generation;
+  const current = () => apiClient() === api && gen === generation;
   muteError.set("");
   try {
     await readHostedAccess(api, () => api.setMuted(target, muted));
-    if (apiClient() === api) await poll();
+    if (current()) await poll(true);
   } catch (error) {
-    if (apiClient() === api && !isAborted(error)) muteError.set(muted ? "Couldn't mute. Try again." : "Couldn't unmute. Try again.");
+    if (current() && !isAborted(error)) muteError.set(muted ? "Couldn't mute. Try again." : "Couldn't unmute. Try again.");
   }
 }
 
@@ -313,16 +291,22 @@ export const systemNotificationsName = () => isWebApp() ? "Browser notifications
 function markRead() {
   const api = apiClient();
   if (!api || notifyUnsupported()) return;
+  const gen = generation;
+  const current = () => apiClient() === api && gen === generation;
   for (const v of onScreen()) {
     if (!v.last) continue;
     const key = v.kind === "room" ? `room\u0001${v.spaceId}\u0001${v.roomId}` : `chat\u0001${v.threadId ?? ""}`;
     if ((sentRead.get(key) ?? 0) >= v.last) continue;
     sentRead.set(key, v.last);
-    clearLocally(v.kind === "room" ? v : { kind: "chat", threadId: v.threadId });
     const send = v.kind === "room" ? () => api.readRoom(v.spaceId, v.roomId, v.last) : () => api.readChat(v.threadId, v.last);
-    void readHostedAccess(api, send).catch(() => {
+    // Keep the old summary until the server can recompute from each
+    // conversation. A capped total can't be adjusted by subtraction, and
+    // the server might already know about events beyond the displayed one.
+    void readHostedAccess(api, send).then(() => {
+      if (current()) void poll(true);
+    }).catch(() => {
       // Retried with the next event shown; a deleted event is simply skipped.
-      if (sentRead.get(key) === v.last) sentRead.delete(key);
+      if (current() && sentRead.get(key) === v.last) sentRead.delete(key);
     });
   }
 }
@@ -366,9 +350,13 @@ function wireOnce() {
   onSessionEnd(() => {
     generation++;
     cursor = null;
+    reading = null;
+    pollAgain = false;
+    lastSound = 0;
     sentRead.clear();
     notifySummary.set(null);
     notifyUnsupported.set(false);
+    prefsSaving.set(false);
     prefsError.set("");
     muteError.set("");
     try {
