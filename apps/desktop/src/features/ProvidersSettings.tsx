@@ -43,6 +43,7 @@ import {
   toggleShareSpace,
 } from "../routing";
 import type { ShareVisibility } from "../routing";
+import { CAPABILITIES } from "../api/client";
 import {
   addConnectionModel,
   CAPABILITY_LABEL,
@@ -292,6 +293,8 @@ const GROUP_PURPOSE: Record<Capability, string> = {
   chat: "Answers and tool turns of the runs you start.",
   system_one: "Typed decisions: routing, opt-in classification and search rerank.",
   embeddings: "Indexing and searching the messages you can read.",
+  transcription: "Dictation: what you say into a composer becomes text. Whoever runs the endpoint hears it.",
+  speech: "Read aloud: messages spoken in a voice. Whoever runs the endpoint receives the text.",
 };
 
 const shareStateOf = (c: ProviderConnection): Exclude<ShareVisibility, "personal"> | null => {
@@ -436,7 +439,7 @@ const markOf = (c: ProviderConnection) => vendorOf(providerById(c.providerId) ??
 
 /** The user's connections by capability, in the server's order; capabilities with none are left out. */
 function capabilityGroups(list: readonly ProviderConnection[]): { capability: Capability; items: ProviderConnection[] }[] {
-  return (["chat", "system_one", "embeddings"] as const)
+  return CAPABILITIES
     .map((capability) => ({ capability, items: list.filter((c) => connectionCapability(c) === capability) }))
     .filter((g) => g.items.length > 0);
 }
@@ -1458,7 +1461,7 @@ function Picker() {
     const offered = new Set((catalog()?.providers ?? []).map((p) => p.capability));
     return [
       { value: "all" as const, label: "All" },
-      ...(["chat", "system_one", "embeddings"] as const).map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
+      ...CAPABILITIES.map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
     ];
   };
   const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, { packaged: packaged(), devices: desktopOnly.bridge() });

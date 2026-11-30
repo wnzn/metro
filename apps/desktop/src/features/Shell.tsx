@@ -8,6 +8,7 @@ import { PagesView } from "./pages/PagesView";
 import { ScheduledTasksView } from "./ScheduledTasksView";
 import { SearchView } from "./SearchView";
 import { SettingsModal } from "./SettingsView";
+import { VoicePlayer } from "./voice/VoiceControls";
 import { SpaceSettingsModal } from "./space/SpaceSettings";
 import { Sidebar } from "./Sidebar";
 import { RoomHeaderActions, RoomHeaderTitle, SpaceView } from "./SpaceView";
@@ -97,6 +98,7 @@ export function Shell() {
       </Column>
       <SettingsModal />
       <SpaceSettingsModal />
+      <VoicePlayer />
       <ForwardEntry />
     </Surface>
   );

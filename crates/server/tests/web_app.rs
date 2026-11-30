@@ -104,6 +104,7 @@ async fn serves_the_page_and_its_files() {
         "{csp}"
     );
     assert!(csp.contains("connect-src 'self'") && csp.contains("frame-ancestors 'none'"));
+    assert!(csp.contains("media-src 'self' blob:"), "{csp}");
     assert!(!csp.contains("unsafe-inline") && !csp.contains("'unsafe-eval'"));
     assert_eq!(h["x-content-type-options"], "nosniff");
     assert_eq!(h["x-frame-options"], "DENY");

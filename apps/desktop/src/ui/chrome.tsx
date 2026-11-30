@@ -34,6 +34,7 @@ import pencilIcon from "./icons/pencil.svg";
 import deviceIcon from "./icons/device.svg";
 import hashIcon from "./icons/hash.svg";
 import logoutIcon from "./icons/logout.svg";
+import micIcon from "./icons/mic.svg";
 import personIcon from "./icons/person.svg";
 import plusIcon from "./icons/plus.svg";
 import providersIcon from "./icons/providers.svg";
@@ -43,6 +44,7 @@ import searchIcon from "./icons/search.svg";
 import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
 import threadIcon from "./icons/thread.svg";
+import volumeIcon from "./icons/volume.svg";
 import brandOpenai from "./icons/brand-openai.svg";
 import brandAnthropic from "./icons/brand-anthropic.svg";
 import brandGemini from "./icons/brand-gemini.svg";
@@ -114,6 +116,7 @@ const ICONS = {
   library: libraryIcon,
   logout: logoutIcon,
   metro: metroIcon,
+  mic: micIcon,
   more: moreIcon,
   "panel-left": panelLeftIcon,
   "panel-right": panelRightIcon,
@@ -127,6 +130,7 @@ const ICONS = {
   server: serverIcon,
   settings: settingsIcon,
   thread: threadIcon,
+  volume: volumeIcon,
 } as const;
 
 export type IconName = keyof typeof ICONS;

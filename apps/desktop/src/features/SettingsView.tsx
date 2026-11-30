@@ -22,6 +22,7 @@ import { ProvidersSettings } from "./ProvidersSettings";
 import { ModelChoicesSettings } from "./ModelChoicesSettings";
 import { MetaSettings } from "./meta/MetaSettings";
 import { RunnersSettings } from "./RunnersSettings";
+import { SpeechToTextSettings, TextToSpeechSettings } from "./voice/VoiceSettings";
 
 type Page = { section: SettingsSection; label: string; icon: IconName; hook?: string };
 type ExtensionPage = { Page: () => JSX.Element; dot?: () => string | undefined };
@@ -39,6 +40,10 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "models", label: "Model choices", icon: "routing", hook: "routing" },
     { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
     { section: "runners", label: "Runners", icon: "runner" },
+  ] },
+  { id: "voice", label: "Voice", pages: [
+    { section: "speech-to-text", label: "Speech to text", icon: "mic" },
+    { section: "text-to-speech", label: "Text to speech", icon: "volume" },
   ] },
   { id: "computer", label: "This computer", pages: [
     { section: "websearch", label: "Web search", icon: "search" },
@@ -189,6 +194,12 @@ function SettingsPage() {
       </If>
       <If when={settingsSection() === "metro-chat"}>
         <MetaSettings />
+      </If>
+      <If when={settingsSection() === "speech-to-text"}>
+        <SpeechToTextSettings />
+      </If>
+      <If when={settingsSection() === "text-to-speech"}>
+        <TextToSpeechSettings />
       </If>
       <If when={settingsSection() === "monitoring"}>
         <MonitoringSettings />

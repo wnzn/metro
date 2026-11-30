@@ -5,6 +5,8 @@ import {
   Action, AnchoredPopover, Banner, Column, compactWidth, ComposerBar, ComposerBox, ComposerContext, ComposerField, IdentityCardFrame,
   Label, Row, ScrollArea, SendButton,
 } from "../../ui";
+import { DictationBar, DictationButton } from "../voice/VoiceControls";
+import { withDictated } from "../voice/voiceState";
 import { ConnectionBanner, messageAuthorName, replyExcerpt, Transcript } from "../Conversation";
 import { PersonAvatar } from "../profile/PersonAvatar";
 import { personState } from "../profile/profileState";
@@ -99,7 +101,10 @@ export function DmView() {
             </If>
             <ComposerField testID="dm-composer" ref={node => { input = node; }} value={dmDraft()} onChange={dmDraft.set}
               onSubmit={() => void sendDm()} disabled={!dmLoaded() || dmHiding() === dm().id} placeholder={`Message ${dm().peer.name}`} />
-            <ComposerBar trailing={<SendButton testID="dm-send" tooltip="Send (Return)" accessibilityLabel="Send message"
+            <DictationBar scopeKey={`dm:${dm().id}`} testID="dm-dictation" />
+            <ComposerBar leading={<DictationButton testID="dm-dictate" scopeKey={`dm:${dm().id}`} spaceId={null}
+              disabled={!dmLoaded() || dmHiding() === dm().id}
+              insert={(text) => { dmDraft.set(withDictated(dmDraft(), text)); focusInput(); }} />} trailing={<SendButton testID="dm-send" tooltip="Send (Return)" accessibilityLabel="Send message"
               busy={dmSending()} disabled={!dmLoaded() || !dmDraft().trim() || dmHiding() === dm().id} onPress={() => void sendDm()} />} />
           </ComposerBox>
         </Column>
