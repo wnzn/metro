@@ -68,8 +68,8 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean; unsupp
     hold: (on = true) => { holdSpeech = on; }, holdTranscription: () => { holdTranscription = true; } };
 }
 
-async function inChat(w: ReturnType<typeof voiceWorld>) {
-  const app = await open("./Voice.fixture.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1200, height: 800 });
+async function inChat(w: ReturnType<typeof voiceWorld>, width = 1200) {
+  const app = await open("./Voice.fixture.tsx", { modules: launched(), network: w.network as any, platform: "linux", width, height: 800 });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS.alice!);
@@ -238,6 +238,46 @@ test("opening Settings cancels delayed automatic speech and hidden replies stay 
   await app.waitFor("text:Opted out");
   expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(2);
 });
+
+for (const place of ["Chat", "Space"] as const) {
+  test(`narrow Linux inspector fences delayed speech and does not read covered ${place} replies`, async () => {
+    const w = voiceWorld({ auto: true });
+    const app = await inChat(w, 900);
+    if (place === "Space") {
+      await app.press("id:space:acme");
+      await app.waitFor("text:hello from bob in acme");
+    }
+    const reply = (text: string) => place === "Chat" ? seedChat(w, text)
+      : w.f.post("acme/lobby", { kind: "agent", actor: "agent", text });
+    await app.wait(3200); // checked history, not the first reply after opening
+    w.hold();
+    reply("Visible, waiting for audio");
+    const waiting = app.wait(2400);
+    await pollDriver(() => w.heldSpeech.length === 1);
+    const cover = app.press("id:inspector-toggle");
+    await pollDriver(() => app.shows("id:inspector-sheet"));
+    const before = voiceCalls(w, "/v1/voice/settings").length;
+    w.heldSpeech[0]!();
+    w.hold(false);
+    await Promise.all([waiting, cover]);
+    expect(voiceCalls(w, "/v1/voice/settings")).toHaveLength(before); // no playback verification for the abandoned response
+    expect(app.shows("text:Visible, waiting for audio")).toBe(false);
+    expect(app.shows("id:composer")).toBe(true);
+
+    reply("Arrived under the inspector");
+    await app.wait(2500);
+    expect(w.providerSpeech).toEqual(["Visible, waiting for audio"]);
+    await app.press("id:inspector-sheet-close");
+    await app.waitFor("text:Arrived under the inspector");
+    expect(app.shows("label:Preparing audio. Stop")).toBe(false);
+    expect(app.shows("label:Stop reading aloud")).toBe(false);
+    await app.wait(1800); // take a fresh checked baseline without replaying
+    expect(w.providerSpeech).toEqual(["Visible, waiting for audio"]);
+    reply("Visible after uncovering");
+    await app.waitFor("label:Stop reading aloud");
+    expect(w.providerSpeech).toEqual(["Visible, waiting for audio", "Visible after uncovering"]);
+  }, 30_000);
+}
 
 async function voiceSettingsPage(app: Awaited<ReturnType<typeof inChat>>, page: "speech-to-text" | "text-to-speech") {
   if (!app.shows(`id:nav-settings:${page}`)) await app.press("id:nav-settings");

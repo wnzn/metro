@@ -1,5 +1,5 @@
 // App state and the sync loop. Pages read these signals and call these
-// functions; nothing here knows about the UI.
+// functions.
 //
 // Model
 // - A user signs in to a server with a bearer token, sees the Spaces they own
@@ -40,6 +40,7 @@ export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
 import { plainHttpAccepted } from "./plainHttp";
 import { webOrigin } from "./platform";
+import { inspectorCoversConversation } from "./conversationLayout";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
 import type { CommandPlace } from "./features/commands/registry";
 import { isRoomCompactionMiss } from "./features/activity/group";
@@ -269,20 +270,28 @@ export type OnScreen =
   | { kind: "chat"; threadId: string | null; last: number };
 /**
  * The Space rooms, threads or Chat conversation shown in the main panel
- * (under Settings too), each with the newest event loaded there (0: none
- * yet). src/notifications.ts marks them read and doesn't notify for them.
+ * (under Settings too, but excluding the transcript replaced by the narrow
+ * Linux inspector), each with its newest loaded event (0: none yet).
  */
 export const onScreen = computed<readonly OnScreen[]>(() => {
   const last = (scope: string) => (eventsByScope()[scope] ?? EMPTY_EVENTS).at(-1)?.id ?? 0;
   if (basePlace() === "chat") {
+    if (inspectorCoversConversation()) return [];
     const thread = activeChatThreadId();
     return [{ kind: "chat", threadId: thread, last: last(chatScopeOf(thread)) }];
   }
   const sid = activeSpaceId(), rid = activeRoomId();
   if (basePlace() !== "space" || view() !== "room" || !sid || !rid) return [];
   const pane = replyPane();
-  return [rid, ...(pane ? [pane.roomId] : [])].map(roomId => ({ kind: "room" as const, spaceId: sid, roomId, last: last(scopeKey(sid, roomId)) }));
+  const visible = inspectorCoversConversation() ? [] : [rid];
+  if (pane) visible.push(pane.roomId); // The separate reply pane is not covered by the inspector.
+  return visible.map(roomId => ({ kind: "room" as const, spaceId: sid, roomId, last: last(scopeKey(sid, roomId)) }));
 });
+/** Whether the transcript for activeEvents (the composer's destination) is shown. */
+export function activeTranscriptOnScreen(): boolean {
+  const scope = activeScope();
+  return onScreen().some(v => scope === (v.kind === "chat" ? chatScopeOf(v.threadId) : scopeKey(v.spaceId, v.roomId)));
+}
 /** Why personal Chat is unavailable, until a newer check can read or post to it. */
 export const chatUnavailable = signal<string | null>(null);
 

@@ -838,7 +838,9 @@ The rules describe the current source. For the published changes, see
   that conversation.
   - On narrow Linux windows the open inspector replaces the transcript
     in the same window layer as the persistent browser, leaving the
-    composer available.
+    composer available. The covered transcript neither acknowledges reads
+    nor suppresses notifications. Covering it stops automatic speech;
+    uncovering takes a fresh baseline without replay.
   - Reads: open tabs refresh on a timer. The strip reads once per
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return

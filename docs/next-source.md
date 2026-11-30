@@ -98,12 +98,17 @@
 - **Web tab browser.** The inspector's Web tab is now a small browser: up
   to four private tabs, an address bar, Back, Forward and Reload. Your
   pages stay open while you minimize the inspector or switch conversations. The
-  agent's tab shows live, says which agent uses it, and **Take over**
+  agent's tab says which agent uses it, and **Take over**
   pauses the agent until you release it. Plain http opens only on a
   private address (a dev server on your computer or network).
+  After hide/show, a Linux GTK/Xvfb fixture could retain the old
+  page image while the document changed. Physical Linux sessions and a
+  live agent driving the native browser were not tested. Stop the run if
+  the displayed page doesn't match navigation; don't rely on that frame.
   On narrow Linux windows the inspector opens over the transcript and
-  leaves the composer available. Unstyled pages stay readable in Metro's
-  dark theme; pages with their own theme keep it.
+  leaves the composer available. Covered replies aren't read aloud or
+  acknowledged as read. Unstyled pages stay readable in Metro's dark
+  theme; pages with their own theme keep it.
 
 ## Screenshots
 

@@ -90,7 +90,7 @@ import {
   modalOpen,
   threadPanel,
 } from "../ui";
-import { sidePanelFits } from "../ui/activity";
+import { inspectorCoversConversation, sidePanelFits } from "../conversationLayout";
 import type { AskAgentChoice } from "../ui";
 import type { SpaceAgent } from "../api/spaces";
 import { RESERVED_HANDLE } from "../api/spaces";
@@ -111,7 +111,7 @@ import { beginMentionAgentVisit, refreshMentionAgents, spaceMentionDirectory, ve
 import { mentionSuggestion } from "./mentions/suggestions";
 import { refPicker } from "./refs/RefPicker";
 import { ThreadPane } from "./replies/ThreadPane";
-import { Inspector, inspectorCoversConversation, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
+import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
 import { runnerPresence } from "./inspector/state";
 import { InspectorHost } from "../ui/inspector";
 

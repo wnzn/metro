@@ -344,6 +344,15 @@ test("on narrow Linux the in-window inspector opens only on request and Escape c
   await app.waitFor("id:inspector-sheet", { state: "gone" });
   await app.waitFor("id:inspector-strip");
   await app.waitFor("text:hello from bob in acme");
+  await app.press("id:inspector-toggle");
+  await app.waitFor("id:inspector-sheet");
+  await app.setViewport(1300, 860);
+  await app.waitFor("id:inspector");
+  await app.waitFor("text:hello from bob in acme");
+  await app.setViewport(900, 860);
+  await app.waitFor("id:inspector-strip");
+  expect(app.shows("id:inspector-sheet")).toBe(false);
+  expect(app.shows("text:hello from bob in acme")).toBe(true);
 });
 
 // ---------------------------------------------------------------- Context

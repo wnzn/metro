@@ -20,7 +20,7 @@
   actions; it can't undo ones already dispatched. The browser opens
   HTTPS, or plain HTTP on recognized private addresses.
 - **The inspector's Web tab** now has an address bar, back, forward and
-  reload, and up to four private tabs. It shows the agent's tab live and
+  reload, and up to four private tabs. It identifies the agent's tab and
   keeps manual tabs open when you switch conversations. Agents can inspect
   the visible page and console and use fixed click and type actions, but
   there is no trusted input, arbitrary code execution tool or screenshot
@@ -28,6 +28,11 @@
   conversation history. Metro stops out-of-scope top-level navigations
   when the web view reports them; the first request can already have gone
   out, and page subrequests aren't confined. This isn't a network sandbox.
+- **Supervision limit.** In a Linux GTK/Xvfb fixture, after hiding and
+  showing a WebView, the displayed page could stay on the old frame even
+  though the URL, title and document changed. Physical Linux sessions and
+  a live agent driving the native browser were not tested. If the page you
+  see doesn't match navigation, stop the run; don't rely on that frame.
 
 See [The agent browser](web-search.md#the-agent-browser).
 

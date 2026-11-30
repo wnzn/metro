@@ -3,6 +3,22 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
+
+- NSH 0.6.1 `nsh check` passed. The Voice, Notifications, Inspector and
+  ChatView suites passed 21, 8, 39 and 32 tests respectively. Stand-ins
+  verified that the narrow Linux cover cancels delayed automatic speech,
+  never sends covered Chat or Space replies for synthesis, and starts a
+  fresh baseline on uncover. A covered Space message stays unread and
+  eligible for the notification sound until the transcript is revealed;
+  the wide inspector leaves read and suppression behavior unchanged.
+  The three narrow Chat cases sent Escape and retained their drafts.
+- Native GTK/Xvfb with a fake Metro API and launcher bridge: Chat and
+  Space layout checks passed at 720×740 and 1440×900 in both themes.
+  The composer stayed available; the narrow transcript was hidden and
+  the wide transcript remained visible. No physical audio device, real
+  speech provider, OS notification delivery or live agent browser was tested.
+
 ## Source only: GTK WebView repaint follow-up (2026-11-30, local)
 
 - Compared the same manual tab on `14962a1` and `a6d0195` in the native

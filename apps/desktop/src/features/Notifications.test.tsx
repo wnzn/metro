@@ -5,7 +5,7 @@ import { notificationText } from "../notifications";
 
 type Call = { method: string; path: string; body: any };
 
-async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSave?: boolean } = {}) {
+async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSave?: boolean; width?: number } = {}) {
   const f = world();
   const lobby = f.post("acme/lobby", { kind: "message", actor: "bob", text: "@alice can you look?" } as any);
   const calls: Call[] = [];
@@ -13,9 +13,10 @@ async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSav
   const muted = new Set<string>();
   let prefs = { sound: true, system: true, mode: "all", spaces: true, dms: true, chat: true };
   let items: unknown[] = [];
-  const read = new Set<string>();
+  const read = new Map<string, number>();
+  let latestLobby = lobby.id;
   const summary = () => {
-    const lobbyRead = read.has("acme/lobby");
+    const lobbyRead = (read.get("acme/lobby") ?? 0) >= latestLobby;
     // The summary knows about a newer event not yet in the transcript.
     const acme = options.capped ? {
       id: "acme", unread: lobbyRead ? 13 : 99, mentions: lobbyRead ? 2 : 99, muted: false,
@@ -63,7 +64,7 @@ async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSav
       }
       const room = path.match(/^\/v1\/spaces\/([^/]+)\/rooms\/([^/]+)\/read$/);
       if (room) {
-        read.add(`${room[1]}/${room[2]}`);
+        read.set(`${room[1]}/${room[2]}`, body.last_read);
         return { status: 204 };
       }
       return f.network[key]!(req);
@@ -71,7 +72,7 @@ async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSav
   }
   const app = await open("../../App.tsx", {
     modules: launched(options.web ? { METRO_TEST_WEB_ORIGIN: BASE } : {}), network: network as any, platform: options.web ? "web" : "linux",
-    width: 1280, height: 840, clock: {},
+    width: options.width ?? 1280, height: 840, clock: {},
   });
   if (!options.web) {
     await app.clear("id:server-url");
@@ -81,7 +82,14 @@ async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSav
   await app.type("id:access-token", TOKENS.alice!);
   await app.press("id:connect");
   await app.waitFor("id:workspace");
-  return { app, calls, lobby, queue: (next: unknown[]) => { items = next; } };
+  const postLobby = (text: string) => {
+    const event = f.post("acme/lobby", { kind: "message", actor: "bob", text });
+    latestLobby = event.id;
+    items = [{ event_id: event.id, place: { kind: "room", space_id: "acme", room_id: "lobby" },
+      author: "Bob", context: "Acme › lobby", preview: text, mention: false }];
+    return event;
+  };
+  return { app, calls, lobby, postLobby, queue: (next: unknown[]) => { items = next; } };
 }
 
 test("Spaces and rooms show unread counts; what's on screen is marked read; muting hides the count", async () => {
@@ -135,6 +143,39 @@ test("new messages elsewhere play Metro's sound once; the conversation on screen
   await app.waitUntil(() => plays() === 1, { timeout: 12000 });
   expect(app.audio().find(a => a.command === "load")!.src).toContain("notify");
 });
+
+for (const width of [900, 1280]) {
+  test(`Linux inspector at ${width}: only the visible transcript is acknowledged and quiet`, async () => {
+    const { app, calls, lobby, postLobby } = await fixture({ width });
+    const reads = () => calls.filter(c => c.path === "/v1/spaces/acme/rooms/lobby/read").map(c => c.body.last_read);
+    const plays = () => app.audio().filter(a => a.command === "play").length;
+    await app.press("id:space:acme");
+    await app.waitFor("id:space:acme:unread", { state: "gone" });
+    expect(reads()).toEqual([lobby.id]);
+    await app.press("id:inspector-toggle");
+    await app.waitFor(width === 900 ? "id:inspector-sheet" : "id:inspector");
+    const text = "New message with the inspector open";
+    const event = postLobby(text);
+    if (width === 900) {
+      await app.waitFor("id:space:acme:unread", { timeout: 12_000 });
+      await app.waitUntil(() => plays() === 1);
+      expect(reads()).toEqual([lobby.id]);
+      expect(app.shows(`text:${text}`)).toBe(false);
+      await app.press("id:inspector-sheet-close");
+      await app.waitFor(`text:${text}`);
+      await app.waitUntil(() => reads().at(-1) === event.id);
+      await app.waitFor("id:space:acme:unread", { state: "gone" });
+      expect(plays()).toBe(1);
+    } else {
+      await app.waitFor(`text:${text}`);
+      await app.waitUntil(() => reads().at(-1) === event.id);
+      await app.wait(5100);
+      expect(plays()).toBe(0);
+      expect(app.shows("id:space:acme:unread")).toBe(false);
+    }
+    expect(reads()).toEqual([lobby.id, event.id]);
+  });
+}
 
 test("Settings → Notifications saves to the account; the web app names browser notifications", async () => {
   const { app, calls } = await fixture({ web: true });

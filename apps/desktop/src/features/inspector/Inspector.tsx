@@ -16,12 +16,12 @@
 // device again only as the app comes back into use. Nothing refreshes while
 // the app isn't in use.
 
-import { cleanup, effect, keymap, platform, signal, untracked, windowSize } from "nsh";
+import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
 import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
-import { sidePanelFits } from "../../ui/activity";
+import { inspectorCoversConversation, inspectorSheetOpen as sheetOpen, sidePanelFits } from "../../conversationLayout";
 import { InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
 import type { Tone } from "../../ui";
 import { loadSpaceAccess } from "../meta/state";
@@ -53,12 +53,6 @@ import "./browserHost";
 
 /** A thread pane shows beside the room (it takes Escape before the inspector). */
 const threadPaneShown = () => !!replyPane() && sidePanelFits();
-
-/** The sheet is open (narrow windows only; it never opens by itself). */
-const sheetOpen = signal(false);
-
-/** The in-window Linux sheet replaces the transcript, not the composer. */
-export const inspectorCoversConversation = () => platform.name === "linux" && !sidePanelFits() && sheetOpen();
 
 /** The inspector's checklist popover is open: Escape closes it before anything else. */
 export const inspectorSettingsOpen = signal(false);

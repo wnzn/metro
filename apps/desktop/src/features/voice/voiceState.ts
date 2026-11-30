@@ -28,7 +28,7 @@ import { BridgeError } from "../../device/bridge";
 import { desktopBridge } from "../../device/state";
 import {
   activeChatThread, activeChatThreadId, activeEvents, activeLoaded, activeSpaceId, activeTranscriptCheck,
-  activeTranscriptRefused, apiClient, chatUnavailable, composerScope, inSpaceComposer, onSessionEnd, openingReply,
+  activeTranscriptOnScreen, activeTranscriptRefused, apiClient, chatUnavailable, composerScope, inSpaceComposer, onSessionEnd, openingReply,
   place, replyAnchor, replyPane, sessionGuard, status, transcriptAttemptNow,
 } from "../../store";
 import { ensurePrivateDir } from "../library/privateDir";
@@ -585,7 +585,7 @@ export const readingKey = computed(() => reading()?.key ?? null);
 function automaticScope(): string | null {
   const prefs = voiceSettings();
   if (!prefs?.readRepliesAloud || prefs.automaticRevision == null || optingOut() || lifecycle() !== "active" ||
-      status().phase !== "online" || activeTranscriptRefused()) return null;
+      status().phase !== "online" || activeTranscriptRefused() || !activeTranscriptOnScreen()) return null;
   const where = place();
   if (where === "chat" && !chatUnavailable() && (!activeChatThreadId() || activeChatThread())) return composerScope();
   if (where === "space" && inSpaceComposer() && !openingReply() && (!replyPane() || replyAnchor())) return composerScope();

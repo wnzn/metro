@@ -203,6 +203,12 @@ security testing, exploitation or offensive workflows.
   Metro does not change a page's own theme. If all four slots are in use,
   close a tab before opening another. Metro never replaces a tab to make
   room. Signing out closes all tabs.
+- **Supervision limit.** In a Linux GTK/Xvfb fixture, hiding and showing
+  a WebView could leave the displayed page on the old frame even after
+  the URL, title and document changed. Physical Linux sessions and a live
+  agent driving the native browser were not tested. If the displayed page
+  stops matching navigation, stop the run. Don't keep testing or rely on
+  that frame to supervise the agent.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
   characters it typed, never the text. Click and type results don't
