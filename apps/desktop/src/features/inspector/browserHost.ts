@@ -27,7 +27,7 @@ import type { BrowserCapability, BrowserJob } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
 import { checkPage, exactOrigin, MAX_BROWSER_SITES } from "./addresses";
-import { browserVisible, jobGone, resetBrowser, runJob } from "./browser";
+import { browserVisible, jobGone, pageOnScreen, resetBrowser, runJob } from "./browser";
 import { bridgeSupport } from "./bridge";
 import { browserSitesConfigured, browserSitesReady, watchBrowserSites } from "./browserSites";
 
@@ -182,7 +182,7 @@ onSessionStart(() => {
     browserHostStatus.set("serving");
     const ended = await serveBrowser(client, current, controller.signal, developmentJobs(ready,
       () => live() && untracked(lifecycle) === "active",
-      () => untracked(browserVisible)), undefined, capability, watch);
+      () => untracked(browserVisible), pageOnScreen), undefined, capability, watch);
     if (stop === controller) browserHostStatus.set(ended === "refused" ? "refused" : "off");
   }).catch(() => { if (stop === controller) browserHostStatus.set("off"); });
 });
@@ -200,6 +200,8 @@ onSessionStart(() => {
  */
 export function developmentJobs(
   able: () => boolean, active: () => boolean, visible: () => boolean,
+  /** The page itself is on screen (a placed, non-empty slot); approvals need only `visible`. */
+  shown: () => boolean = visible,
 ) {
   const approved = new Map<string, Set<string>>();
   const deny = { ok: true as const, response: { v: 1, decision: "deny" } };
@@ -240,7 +242,7 @@ export function developmentJobs(
       return { ok: false, error: "no_page" };
     }
     return runJob({ ...job, request: { ...job.request, guard: { origins } } },
-      () => able() && active() && visible() && approved.get(run) === allowed);
+      () => able() && active() && visible() && approved.get(run) === allowed, shown);
   };
 }
 

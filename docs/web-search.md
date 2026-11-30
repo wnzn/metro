@@ -259,10 +259,12 @@ per-Space choices and the opt-ins.
   Metro does not change a page's own theme. If all four slots are in use,
   close a tab before opening another. Metro never replaces a tab to make
   room. Signing out closes all tabs.
-- **Supervision limit.** In a Linux GTK/Xvfb fixture, hiding and showing
-  a WebView could leave the displayed page on the old frame even after
-  the URL, title and document changed. Physical Linux sessions and a live
-  agent driving the native browser were not tested. If the displayed page
+- **Supervision limit.** In a Linux GTK/Xvfb fixture of 0.7.1, hiding and
+  showing a WebView could leave the displayed page on the old frame even
+  after the URL, title and document changed. In the source, hidden tabs
+  stay laid out at size instead, and a live agent drove the page in the
+  same kind of container (above); physical Linux sessions weren't tested.
+  If the displayed page
   stops matching navigation, stop the run. Don't keep testing or rely on
   that frame to supervise the agent.
 - **What others see.** People who can read the conversation see the

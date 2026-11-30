@@ -134,12 +134,22 @@ export function siteFromInput(input: string): OriginCheck {
   if (!text) return { ok: false, error: ORIGIN_ERRORS.empty };
   if (/\s/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
   const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+  // Only an authority and at most one trailing slash, checked on the raw
+  // text: a URL parser would drop a path such as "/.." on its own.
+  const rest = hasScheme ? text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "") : text;
+  const authority = rest.replace(/[/?#].*$/s, "");
+  if (rest !== authority && rest !== `${authority}/`) return { ok: false, error: ORIGIN_ERRORS.exact };
+  if (!authority) return { ok: false, error: ORIGIN_ERRORS.address };
   let url: URL;
   try { url = new URL(hasScheme ? text : `https://${text}`); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
   if (!url.hostname) return { ok: false, error: ORIGIN_ERRORS.address };
   if (url.username || url.password) return { ok: false, error: ORIGIN_ERRORS.credentials };
-  if (!hasScheme && privateHost(url.hostname)) url.protocol = "http:";
-  if (url.pathname !== "/" || url.search || url.hash || /[?#]/.test(text)) return { ok: false, error: ORIGIN_ERRORS.exact };
+  // Choose the scheme first, then parse with it, so an explicit port (say
+  // localhost:443) is kept rather than dropped as the other scheme's default.
+  if (!hasScheme && privateHost(url.hostname)) {
+    try { url = new URL(`http://${text}`); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
+  }
+  if (url.pathname !== "/" || url.search || url.hash) return { ok: false, error: ORIGIN_ERRORS.exact };
   return exactOrigin(url.origin);
 }
 

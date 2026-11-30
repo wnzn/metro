@@ -117,6 +117,13 @@ test("one origin rule for the environment, the device list and approvals: exact,
   expect(siteFromInput("localhost:3000/app")).toEqual({ ok: false, error: "Enter only the site’s origin: no path, query or #fragment." });
   expect(siteFromInput("localhost:3000?x=1").ok).toBe(false);
   expect(siteFromInput("localhost:3000#top").ok).toBe(false);
+  // An explicit port is kept with the scheme it ends up with; a path that
+  // a parser would normalize away is still refused.
+  expect(siteFromInput("localhost:443")).toEqual({ ok: true, origin: "http://localhost:443" });
+  expect(siteFromInput("dev.example.com:80")).toEqual({ ok: true, origin: "https://dev.example.com:80" });
+  expect(siteFromInput("localhost:3000/..").ok).toBe(false);
+  expect(siteFromInput("https://dev.example.com/a/..").ok).toBe(false);
+  expect(siteFromInput("localhost:3000//").ok).toBe(false);
   expect(siteFromInput("https://me:pw@dev.example.com").ok).toBe(false);
   expect(siteFromInput("ftp://dev.example.com").ok).toBe(false);
   expect(siteFromInput("").ok).toBe(false);

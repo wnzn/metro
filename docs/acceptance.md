@@ -208,21 +208,64 @@ digest).
   can't be matched by URL alone. Unmount and app suspension weren't
   covered; nor were macOS, Windows or a physical Linux session.
 
-### Agent browser capability and message bridge (0.7.2 source, checks pending)
+### Agent browser in the source (0.7.2): live native gate on Linux GTK (2026-11-30/12-01, local)
 
 In the source, not released. The desktop reports `supported` on each
-claim, independently of `configured`: the web view shows pages and
-passes a harmless message-bridge handshake. The bridge is the only
-transport on every platform and never uses `evaluate`.
-An unsupported app counts as online but gets no jobs, Settings shows
-**Off** with "This computer’s browser can’t run agent actions yet.",
-and the model gets a separate "can't run the agent browser" note. Only a
-supported desktop with a site can be Ready.
+claim, independently of `configured`: the web view shows pages and a
+real off-screen `about:blank` view answered the message-bridge
+handshake. The bridge is the only transport and never uses `evaluate`.
 
-- Checks run on this change: **pending; results not yet recorded.**
-- Native live gate of the bridge in Metro on Linux: **planned, not run.**
-  Until it's recorded, don't claim agent automation works on Linux GTK.
-- macOS and Windows: not verified.
+**Result: on stock NSH 0.6.1 Linux GTK/WebKitGTK the agent drives a real
+page.** Final run on `fefb553` (local build of the source; container
+`metro-archive-x11wm:local`, GTK `4.18.6+ds-2`, WebKitGTK
+`2.54.0-1~deb13u3`, Openbox `3.6.1-12+b2`, Xvfb 1440×920; packaged with
+NSH 0.6.1 `2f51d86`, stock renderer SHA-256 `0a382b9e…d907d6d517`; a
+real `metro-server`, a loopback site and a loopback scripted OpenAI
+Chat Completions model; `METRO_BROWSER_DEV_ORIGINS` unset and checked
+absent; X11 input only):
+
+- Signed in, the server reported `status: no_sites` (so the app's
+  device check passed, not `unsupported`). Adding the site in
+  **Settings → Web search → Agent browser** turned it **Ready** there and
+  `ready` on the server.
+- A room message to the Space agent (allowlist `["browser"]`) was
+  offered all seven `browser_*` tools. The real relayed approval showed
+  the full origin with **Allow for this run** and **Don't allow** (no
+  Always: the site was listed); it was clicked.
+- The model received six tool results in order: `browser_open` (page and
+  title), `browser_snapshot` (refs for the field and button, `INITIAL: not
+  clicked`), `browser_type` and `browser_click` ("Action completed."),
+  `browser_snapshot` (the typed value and `APPLIED: …`) and
+  `browser_console` (`fixture-page-loaded`,
+  `fixture-button-clicked: …`), each in a `web-data` block. The site
+  independently logged one WebKit page load, the input event and the
+  click. `verify.py` passed on the agent sequence (before the manual
+  checks below added rows); the typed canary isn't in the transcript.
+- Manual X11 checks after it, not part of `verify.py`: with three tabs,
+  typing and clicking in the shown tab reached only it
+  (the site logged it; the later-mounted hidden tab stayed `INITIAL`).
+  After resizing the window from 1440 to 860 while the browser was
+  hidden, the shown and the hidden tab both reflowed to the sheet's
+  width. Expand filled the conversation area and Restore returned it;
+  no page reloaded (one load per tab).
+
+Earlier runs on this branch (same setup) found and checked fixes:
+`914ce7a` approved, but `browser_open` loaded nothing (a `load()` on a
+just-attached view never reached the site; new agent tabs now start at
+the URL). `aec6ab9` passed the same six-step gate, then **Always allow
+this site** (added the origin, approved, and a second run drove the
+page) and **Don't allow** (`deny`, no request, the model was told to
+open an approved page). The keyboard resize handle took the inspector
+past 600 points to the window's limit with the page reflowing; an
+`xdotool` pointer drag of the handle didn't register, so pointer drag
+is unverified natively. `1676eb2` and `c3d77a5` showed that a page
+resized while `display:none` kept its old viewport; hidden tabs and the
+hidden layer now stay laid out at size.
+
+Checks on this change: see "Checks on the final tree" below.
+
+Not verified: macOS, Windows, a physical Linux session, a pointer drag
+of the resize handle, and screen-reader behaviour of the hidden tabs.
 
 ## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
 

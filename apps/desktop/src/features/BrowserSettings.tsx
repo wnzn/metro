@@ -34,21 +34,28 @@ export type BrowserStatus = { state: "ready" | "off" | "checking"; reason: strin
  * they can't: Ready needs the desktop app, a web view that can run agent
  * actions (`supported`, null until known), the server serving this app, a
  * listed site and a policy that isn't Off everywhere. `prefs` is null until
- * the server's settings load.
+ * the server's settings load (`prefsFailed`: they couldn't); never Ready
+ * without them.
  */
 export function agentBrowserStatus(input: {
   webApp: boolean; supported: boolean | null; host: HostStatus; sites: number; prefs: Pick<BrowserPrefs, "mode" | "spaces"> | null;
+  prefsFailed?: boolean;
 }): BrowserStatus {
   if (input.webApp) return { state: "off", reason: "The agent browser runs only in the Metro desktop app." };
   if (input.supported === false) return { state: "off", reason: "This computer’s browser can’t run agent actions yet." };
   if (input.host === "refused") return { state: "off", reason: "This server didn’t accept the browser from this app." };
   if (!input.sites) return { state: "off", reason: "No sites agents may open. Add one below." };
   const p = input.prefs;
-  if (p && p.mode === "off" && !Object.values(p.spaces).some(m => m !== "off")) {
+  if (!p) {
+    return input.prefsFailed
+      ? { state: "off", reason: "Couldn’t load your browser settings from this server." }
+      : { state: "checking", reason: "Loading your browser settings." };
+  }
+  if (p.mode === "off" && !Object.values(p.spaces).some(m => m !== "off")) {
     return { state: "off", reason: "“When an agent wants your browser” is Off." };
   }
   if (input.host !== "serving" || input.supported !== true) return { state: "checking", reason: "Checking this computer’s web view." };
-  const some = p && p.mode === "off" ? " in Spaces set to Ask me" : "";
+  const some = p.mode === "off" ? " in Spaces set to Ask me" : "";
   return { state: "ready", reason: `Agents you allow can ask to open a site${some}. Each site asks once per run.` };
 }
 
@@ -108,12 +115,14 @@ function SiteRow(props: { site: BrowserSite }) {
 export function AgentBrowserSettings() {
   const prefs = signal<BrowserPrefs | null>(null);
   const error = signal<string | null>(null);
+  const loadFailed = signal(false);
   const busy = signal(false);
   const load = async () => {
     const c = apiClient();
     if (!c) return;
     error.set(null);
-    try { prefs.set(await c.browserPrefs()); } catch { error.set("Couldn't load your browser settings from this server."); }
+    loadFailed.set(false);
+    try { prefs.set(await c.browserPrefs()); } catch { loadFailed.set(true); error.set("Couldn't load your browser settings from this server."); }
   };
   const save = async (change: (c: NonNullable<ReturnType<typeof apiClient>>) => Promise<BrowserPrefs>) => {
     const c = apiClient();
@@ -131,7 +140,7 @@ export function AgentBrowserSettings() {
         : "Agents can ask to test the development sites you list here, in a private tab you watch in the inspector’s Web tab and can take over at any time. Your own browser tabs are separate."}>
       <If when={!isWebApp()}>
         {() => {
-          const status = () => agentBrowserStatus({ webApp: false, supported: browserSupported(), host: browserHostStatus(), sites: browserSites().length, prefs: prefs() });
+          const status = () => agentBrowserStatus({ webApp: false, supported: browserSupported(), host: browserHostStatus(), sites: browserSites().length, prefs: prefs(), prefsFailed: loadFailed() });
           return (
             <SettingRow label="Status" description={status().reason} testID="browser-status-row">
               <Badge label={STATUS_BADGE[status().state].label} tone={STATUS_BADGE[status().state].tone} testID="browser-status" />

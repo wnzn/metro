@@ -455,14 +455,20 @@ impl Hosts {
             let changed = hosts
                 .insert(host.to_owned(), (Instant::now(), setup))
                 .is_some_and(|(_, was)| was != setup);
+            // Failed jobs leave the queue in this lock, so no later poll
+            // (of this host, ready again) can claim one.
             let dropped: Vec<_> = if setup.ready() {
                 Vec::new()
             } else {
-                inner
+                let ids: Vec<String> = inner
                     .jobs
-                    .values_mut()
-                    .filter(|j| !j.claimed && j.user == user && j.host == host)
-                    .filter_map(|j| j.tx.take())
+                    .iter()
+                    .filter(|(_, j)| !j.claimed && j.user == user && j.host == host)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.iter()
+                    .filter_map(|id| inner.jobs.remove(id))
+                    .filter_map(|mut j| j.tx.take())
                     .collect()
             };
             (changed, dropped)
@@ -510,7 +516,7 @@ impl Hosts {
         let id = inner
             .jobs
             .iter()
-            .filter(|(_, j)| !j.claimed && j.user == user && j.host == host)
+            .filter(|(_, j)| !j.claimed && j.tx.is_some() && j.user == user && j.host == host)
             .min_by_key(|(_, j)| j.seq)
             .map(|(id, _)| id.clone())?;
         let job = inner.jobs.get_mut(&id)?;
@@ -678,6 +684,11 @@ impl Hosts {
         }
         match tokio::time::timeout(run_timeout, rx).await {
             Ok(r) => r.unwrap_or(Err(HostError::TimedOut)),
+            // The app took a click or type and never answered: it may have
+            // happened, so the model is told so, not that it couldn't run.
+            Err(_) if matches!(op, "click" | "type") => {
+                Err(HostError::App("action_uncertain".into()))
+            }
             Err(_) => Err(HostError::TimedOut),
         }
     }

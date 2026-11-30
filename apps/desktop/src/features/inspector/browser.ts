@@ -86,6 +86,8 @@ export const browserVisible = signal(false);
  * the person moving between conversations.
  */
 export const browserSlot = signal<{ x: number; y: number; width: number; height: number } | null>(null);
+/** The shown tab's page is on screen: placed, with room to draw. */
+export const pageOnScreen = () => { const s = untracked(browserSlot); return !!s && s.width > 0 && s.height > 0; };
 
 /** What the agent's actions need of a tab's web view (a fake in tests). */
 export type PageView = BridgeView & {
@@ -439,6 +441,9 @@ const LOG = `(function() {
     entries: log ? log.entries.slice(-${MAX_CONSOLE}) : [], dropped: log ? log.dropped : 0 };
 })()`;
 
+/** What a snapshot answer may carry besides its address and title. */
+const SNAPSHOT_FIELDS = ["text", "truncated", "headings", "links", "fields", "buttons"];
+
 /** What a click or type answers when its outcome is unknown: it may have happened. */
 export const OUTCOME_UNKNOWN = "action_uncertain";
 const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable"];
@@ -446,7 +451,7 @@ const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable"];
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;
 
 /** Runs one agent job on its run's tab. */
-export async function runJob(job: Job, watching?: () => boolean): Promise<JobAnswer> {
+export async function runJob(job: Job, watching?: () => boolean, shown: () => boolean = () => true): Promise<JobAnswer> {
   const req = job.request;
   if (job.op === "approve") return askApproval(job);
   const runId = typeof req.run_id === "string" ? req.run_id : "";
@@ -473,7 +478,7 @@ export async function runJob(job: Job, watching?: () => boolean): Promise<JobAns
       if (!tab(id)) return fail("closed");
     }
     guards.set(id, origins);
-    return await act(id, job, watching, origins, url, !existing);
+    return await act(id, job, () => watching() && shown(), origins, url, !existing);
   } finally {
     if (tab(id)) patch(id, { busy: false });
   }
@@ -487,6 +492,8 @@ function approvedOrigin(url: string, origins: readonly string[]): string | null 
 async function act(id: string, job: Job, watching: () => boolean, origins: readonly string[], openUrl: string, fresh = false): Promise<JobAnswer> {
   const req = job.request;
   const visible = () => watching() && !untracked(listShown) && untracked(activeTabId) === id;
+  // A tab this job just opened gets a moment for its first layout.
+  if (fresh) for (const end = Date.now() + VIEW_WAIT_MS; !visible() && Date.now() < end && tab(id);) await sleep(50);
   if (!visible()) return fail("hidden");
   const view = await viewOf(id);
   if (!view) return fail(tab(id) ? "hidden" : "closed");
@@ -500,14 +507,19 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
   const seq = () => navSeq.get(id) ?? 0;
   const before = seq();
   const current = () => ready() && seq() === before;
-  const read = async (script: string, url: string): Promise<JobAnswer> => {
+  const read = async (script: string, url: string, fields: readonly string[]): Promise<JobAnswer> => {
     const n = seq();
     const r = await bridgeCall(view, script, url, () => ready() && seq() === n);
     if (!ready()) return fail("hidden");
     if (seq() !== n) return fail("no_page");
     if (!r.ok) return fail(r.error === "timeout" ? "timeout" : r.error === "no_bridge" ? "unavailable" : "script_failed");
     const v = r.value;
-    return v.url === url && typeof v.title === "string" ? { ok: true, response: { ...v, v: 1 } } : fail("script_failed");
+    if (v.url !== url || typeof v.title !== "string") return fail("script_failed");
+    // A fresh answer from this read's own fields only: anything else the
+    // page put in (it can forge the whole reply) never reaches the server.
+    const response: Record<string, unknown> = { v: 1, url, title: v.title };
+    for (const k of fields) if (k in v) response[k] = v[k];
+    return { ok: true, response };
   };
   if (job.op === "open" || job.op === "back" || job.op === "forward") {
     const expected = job.op === "open" ? approvedOrigin(openUrl, origins) : origin;
@@ -523,7 +535,7 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
     if (landed.error) return fail("navigation_failed");
     if (landed.loading) return fail("timeout");
     if (blocked.has(id) || approvedOrigin(landed.url, origins) !== expected) return fail("no_page");
-    return read(PAGE, landed.url);
+    return read(PAGE, landed.url, []);
   }
   if (!origin || t.loading || t.error || blocked.has(id)) return fail("no_page");
   switch (job.op) {
@@ -534,12 +546,12 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
       if (seed + 256 >= 10_000_000) return fail("unavailable");
       nextRef += 256;
       const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-      const answer = await read(SNAPSHOT_SCRIPT(seed, token), t.url);
+      const answer = await read(SNAPSHOT_SCRIPT(seed, token), t.url, SNAPSHOT_FIELDS);
       if (answer.ok && !current()) return fail("no_page");
       if (answer.ok) snapshots.set(id, { seed, token });
       return answer;
     }
-    case "console": return read(LOG, t.url);
+    case "console": return read(LOG, t.url, ["entries", "dropped"]);
     case "click":
     case "type": {
       const r = ref(req.ref);

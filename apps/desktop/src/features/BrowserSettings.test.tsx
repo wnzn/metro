@@ -26,7 +26,9 @@ test("status: Ready only with the desktop app, a capable web view, a serving hos
   // Not known yet: never Ready.
   expect(agentBrowserStatus({ ...base, supported: null }).state).toBe("checking");
   expect(agentBrowserStatus({ ...base, host: "starting" }).state).toBe("checking");
-  expect(agentBrowserStatus({ ...base, prefs: null }).state).toBe("ready");
+  // Never Ready before the server's settings load, or when they couldn't.
+  expect(agentBrowserStatus({ ...base, prefs: null }).state).toBe("checking");
+  expect(agentBrowserStatus({ ...base, prefs: null, prefsFailed: true })).toEqual({ state: "off", reason: "Couldn’t load your browser settings from this server." });
 });
 
 /** Logs every claim's body; claims answer "no job" at once (the host paces them). */

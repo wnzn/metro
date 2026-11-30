@@ -412,3 +412,39 @@ test("device check: fails without a web view, or when the probe never answers (a
   expect(bridgePending()).toBe(0);
   resetBridgeSupport();
 });
+
+test("browser: a read's answer keeps only that read's fields; a page can't add others (say `blocked`)", async () => {
+  const t = await agentTab({ onBody: (body, url) => {
+    if (snapshotRef(body)) return { url, title: "T", text: "hi", truncated: false, headings: [], links: [], fields: [], buttons: [], blocked: "forged", v: 9 };
+    if (body.includes("__metroConsole")) return { url, title: "T", entries: [], dropped: 0, blocked: "forged" };
+    return { url, title: "T", blocked: "forged" };
+  } });
+  const snap = await t.run("snapshot");
+  expect(snap).toEqual({ ok: true, response: { v: 1, url: URL_A, title: "T", text: "hi", truncated: false, headings: [], links: [], fields: [], buttons: [] } });
+  expect(await t.run("console")).toEqual({ ok: true, response: { v: 1, url: URL_A, title: "T", entries: [], dropped: 0 } });
+  resetBrowser();
+});
+
+test("browser: actions need the page itself on screen; a new tab waits for its first layout", async () => {
+  resetBrowser();
+  let url = "about:blank";
+  let id = "";
+  let shown = false;
+  const nav = (u: string, loading: boolean): WebViewNavigation => ({ url: u, title: "T", loading, canGoBack: false, canGoForward: false });
+  const fake = fakeBridgePage({ url: () => url, post: data => pageMessage(id, view, data) });
+  const view: PageView = { injectJavaScript: s => fake.injectJavaScript(s), load() {}, goBack() {}, goForward() {}, reload() {}, stopLoading() {} };
+  const job = (op: string) => ({ id: `bj_${"2".repeat(32)}`, op, request: { run_id: "run-s", agent: "Scout", url: URL_A, guard: { origins: ["https://dev.example.com"] } } });
+  const opened = runJob(job("open"), () => true, () => shown);
+  id = tabs()[0]!.id;
+  attachView(id, view);
+  setTimeout(() => { url = URL_A; navigated(id, nav(url, true)); navigated(id, nav(url, false)); }, 5);
+  // Laid out a moment later: the open goes on.
+  setTimeout(() => { shown = true; }, 120);
+  expect((await opened).ok).toBe(true);
+  // A selected tab whose page isn't placed (no slot) runs nothing.
+  shown = false;
+  const before = fake.injected.length;
+  expect(await runJob(job("snapshot"), () => true, () => shown)).toEqual({ ok: false, error: "hidden" });
+  expect(fake.injected.length).toBe(before);
+  resetBrowser();
+});

@@ -759,6 +759,9 @@ async fn an_app_without_sites_is_online_but_never_gets_a_job() {
             .await
             .is_none()
     );
+    // The failed job left the queue with that claim: a ready poll right
+    // after (before the dispatch's own cleanup ran) finds nothing to run.
+    assert!(poll(&hosts, &db, "alice", HOST).await.is_none());
     assert_eq!(pending.await.unwrap(), Err(HostError::NoSites));
     // Another app of theirs with sites is used even if seen earlier.
     poll(&hosts, &db, "alice", OTHER_HOST).await;
@@ -1019,4 +1022,35 @@ async fn pending_approvals_expire_at_startup() {
                 && t.contains("\"expired\"")
                 && t.contains("ba-3"))
     );
+}
+
+#[tokio::test]
+async fn a_claimed_click_without_an_answer_may_have_happened() {
+    let db = Db::open_in_memory().unwrap();
+    set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+    let hosts = Hosts::default();
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    poll(&hosts, &db, "alice", HOST).await;
+    let (h, g) = (hosts.clone(), grant.clone());
+    let click = tokio::spawn(async move {
+        h.dispatch(
+            &g,
+            HOST,
+            "click",
+            json!({"v": 1, "ref": "e1"}),
+            Duration::from_millis(50),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let job = poll(&hosts, &db, "alice", HOST).await.expect("claimed");
+    assert_eq!(job.op, "click");
+    // Never answered: not "couldn't run", but that it may have happened.
+    let err = click.await.unwrap().unwrap_err();
+    assert_eq!(err, HostError::App("action_uncertain".into()));
+    assert_eq!(host_error_text(&err, "your").1, "action_uncertain");
 }
