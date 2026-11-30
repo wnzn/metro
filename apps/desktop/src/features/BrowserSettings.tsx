@@ -164,7 +164,7 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
               <SegmentedControl accessibilityLabel="When an agent wants your browser" testID="browser-mode" options={modes(p()).map(m => ({ value: m, label: LABELS[m], testID: `browser-mode:${m}` }))}
                 value={askMode(p().mode)} disabled={busy()} onChange={mode => void save(c => c.setBrowserPrefs({ mode }))} />
             </SettingRow>
-            <SettingRow label="Allow the browser in personal Chat" description="Off by default. Lets your Chat agent use the browser under the setting above.">
+            <SettingRow label="Allow the browser in personal Chat" description="On by default. The Chat agent follows your browser policy above.">
               <Toggle label="Allow the browser in personal Chat" testID="browser-chat-opt-in" checked={p().personalChat} disabled={busy()}
                 onChange={on => void save(c => c.setBrowserPrefs({ personalChat: on }))} />
             </SettingRow>

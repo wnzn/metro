@@ -453,7 +453,7 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
         ),
         (Availability::Unknown, "then try again"),
         (Availability::Offered, "Off, Ask every time or Allow always"),
-        (Availability::NoApp, "need to open theirs"),
+        (Availability::NoApp, "Requester: open yours"),
         (Availability::NoSites, "update that older app"),
         (Availability::Unsupported, "check its status"),
     ] {

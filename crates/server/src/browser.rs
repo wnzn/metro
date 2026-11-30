@@ -11,8 +11,8 @@
 //!   ready app is online, the model is told why. Saved sites stay on the
 //!   desktop: the server only relays exact origins as needed.
 //! - **Permission.** A Space agent gets the tools only when its allowlist
-//!   names `browser` (opt-in: never a default). In personal Chat, only after
-//!   the person's own opt-in. Every call and every claim rechecks it.
+//!   names `browser`. In personal Chat, only while the person's browser
+//!   switch is on. Both default on; every call and claim rechecks them.
 //! - **Policy (per person).** `off` / `approve` (default; legacy `allow`
 //!   also asks) / `public_always` (explicit opt-in), a personal default
 //!   plus per-Space overrides. Private origins need local configuration
@@ -128,7 +128,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_prefs (
              user_id       TEXT PRIMARY KEY,
-             personal_chat INTEGER NOT NULL DEFAULT 0,
+             personal_chat INTEGER NOT NULL DEFAULT 1,
              mode          TEXT NOT NULL DEFAULT 'approve',
              updated_at    INTEGER NOT NULL
          );
@@ -140,6 +140,25 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              PRIMARY KEY (space_id, user_id)
          );",
     )
+}
+
+/// 0.7.2 stored the whole row even for mode-only saves, so a stored off
+/// cannot be distinguished from the old default. Enable it once; every
+/// subsequent choice persists. Neither account nor Space modes change.
+pub(crate) fn migrate_chat_default(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('browser_chat_default_v073', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        tx.execute(
+            "UPDATE browser_prefs SET personal_chat = 1 WHERE personal_chat = 0",
+            [],
+        )?;
+    }
+    tx.commit()
 }
 
 /// The person left or was removed: their override there goes too.
@@ -174,7 +193,7 @@ pub fn prefs_in(conn: &Connection, user: &str) -> rusqlite::Result<(bool, Mode)>
             },
         )
         .optional()?
-        .unwrap_or((false, Mode::Approve)))
+        .unwrap_or((true, Mode::Approve)))
 }
 
 /// `user`'s own override in `space`, if any.

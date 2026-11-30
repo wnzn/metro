@@ -1,5 +1,5 @@
 //! The agent browser over real HTTP: each person's own policy (default
-//! approve, Chat opt-in off, per-Space overrides only by that person and
+//! approve, Chat browser on, per-Space overrides only by that person and
 //! only where they're a member), the agent allowlist entry (opt-in), and
 //! the desktop app's claim and result routes, which serve only the
 //! person's own session.
@@ -94,12 +94,12 @@ impl Server {
 #[tokio::test]
 async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
     let s = Server::start().await;
-    // Defaults: Ask me, Chat off, no override, no app online.
+    // Defaults: Ask every time, Chat browser on, no override or online app.
     let (status, prefs) = s.send(Method::GET, BOB, "/v1/browser/prefs", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         prefs,
-        json!({"personal_chat": false, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline", "public_always_supported": true})
+        json!({"personal_chat": true, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline", "public_always_supported": true})
     );
     let (_, space) = s
         .send(
@@ -119,7 +119,7 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
-    // The browser is opt-in for agents: listed, never a default.
+    // The catalogue, defaults and the built-in agent all include Browse in Web.
     let (_, agents) = s
         .send(Method::GET, BOB, &format!("/v1/spaces/{sid}/agents"), None)
         .await;
@@ -130,30 +130,40 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
             .contains(&json!("browser"))
     );
     assert!(
-        !agents["default_tools"]
+        agents["default_tools"]
             .as_array()
             .unwrap()
             .contains(&json!("browser"))
     );
     assert!(
-        !agents["agents"][0]["tools"]
+        agents["agents"][0]["tools"]
             .as_array()
             .unwrap()
             .contains(&json!("browser"))
     );
+    let (status, agent) = s
+        .send(
+            Method::POST,
+            ALICE,
+            &format!("/v1/spaces/{sid}/agents"),
+            Some(json!({"name": "Scout", "handle": "scout", "description": "Looks things up."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(agent["tools"], agents["default_tools"]);
     // Bob's own choices.
     let (status, prefs) = s
         .send(
             Method::PUT,
             BOB,
             "/v1/browser/prefs",
-            Some(json!({"personal_chat": true, "mode": "allow"})),
+            Some(json!({"personal_chat": false, "mode": "allow"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         (prefs["personal_chat"].clone(), prefs["mode"].clone()),
-        (json!(true), json!("allow"))
+        (json!(false), json!("allow"))
     );
     let path = format!("/v1/browser/spaces/{sid}/policy");
     let (status, prefs) = s

@@ -7,8 +7,14 @@ import { BASE, TOKENS, world } from "../../test/fakeServer";
 import { launched } from "../../test/launched";
 import { agentBrowserStatus } from "./BrowserSettings";
 import { SITES_KEY } from "./inspector/browserSites";
+import { TOOL_LABELS } from "./space/agents";
 
 type F = ReturnType<typeof world>;
+
+test("the Space tool catalogue describes Browse in Web as on by default", () => {
+  expect(TOOL_LABELS.browser?.label).toBe("Browse in Web");
+  expect(TOOL_LABELS.browser?.description).toContain("On by default.");
+});
 
 test("status: Ready without saved sites, but not on the web app, an unsupported desktop, or under Off", () => {
   const base = { webApp: false, supported: true, host: "serving" as const, prefs: { mode: "approve" as const, spaces: {} } };
@@ -31,7 +37,7 @@ test("status: Ready without saved sites, but not on the web app, an unsupported 
 /** Logs every claim's body; claims answer "no job" at once (the host paces them). */
 function serve(f: F) {
   const claims: any[] = [];
-  const prefs = { personal_chat: false, mode: "approve", spaces: [], online: false, public_always_supported: true };
+  const prefs = { personal_chat: true, mode: "approve", spaces: [], online: false, public_always_supported: true };
   for (const method of ["GET", "POST"]) {
     const key = `${method} ${BASE}/v1/*`;
     const base = f.network[key]!;
@@ -78,6 +84,7 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   expect(claims[0]).toEqual({ host: claims[0].host, configured: true, supported: false, public_always: true });
   expect(app.texts()).toContain("Ask every time");
   expect(app.texts()).toContain("Allow always");
+  expect(app.texts()).toContain("On by default. The Chat agent follows your browser policy above.");
 
   await app.type("id:browser-site-input", "localhost:5173/app");
   await app.press("id:browser-site-add");

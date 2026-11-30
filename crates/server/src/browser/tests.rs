@@ -115,7 +115,7 @@ fn a_070_database_gains_the_tables_and_policy_defaults_to_approve() {
             .unwrap();
         init(&conn).unwrap();
         init(&conn).unwrap();
-        assert_eq!(prefs_in(&conn, "alice").unwrap(), (false, Mode::Approve));
+        assert_eq!(prefs_in(&conn, "alice").unwrap(), (true, Mode::Approve));
         assert_eq!(mode_in(&conn, "alice", Some("s1")).unwrap(), Mode::Approve);
     }
     let (sid, _) = space(&db);
@@ -153,7 +153,8 @@ fn every_call_needs_the_allowlist_membership_or_chat_opt_in_and_a_mode_that_isnt
         space: Some(sid.clone()),
         agent_id: Some(agent.clone()),
     };
-    // Opt-in: a new agent doesn't have it.
+    assert_eq!(grant.check(&db.lock()).unwrap(), Ok(Mode::Approve));
+    allow_browser(&db, &sid, false);
     assert!(grant.check(&db.lock()).unwrap().is_err());
     allow_browser(&db, &sid, true);
     assert_eq!(grant.check(&db.lock()).unwrap(), Ok(Mode::Approve));
@@ -167,12 +168,14 @@ fn every_call_needs_the_allowlist_membership_or_chat_opt_in_and_a_mode_that_isnt
     db.remove_member(&sid, "bob").unwrap();
     let err = grant.check(&db.lock()).unwrap().unwrap_err();
     assert!(err.contains("no longer a member"), "{err}");
-    // Personal Chat: only after the person's own opt-in.
+    // Personal Chat is available by default, unless the requester turns it off.
     let chat = Grant {
         user: "carol".into(),
         space: None,
         agent_id: None,
     };
+    assert_eq!(chat.check(&db.lock()).unwrap(), Ok(Mode::Approve));
+    set_prefs(&db.lock(), "carol", false, Mode::Approve).unwrap();
     assert!(chat.check(&db.lock()).unwrap().is_err());
     set_prefs(&db.lock(), "carol", true, Mode::Approve).unwrap();
     assert_eq!(chat.check(&db.lock()).unwrap(), Ok(Mode::Approve));

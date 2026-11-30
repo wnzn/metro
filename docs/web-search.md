@@ -168,10 +168,15 @@ first. It never runs on the server, a runner, the web app or another
 person's computer. Don't use it for sign-ins, security testing,
 exploitation or unattended browsing.
 
-**Who allows it.** A Space owner enables **Browse in Web** on an agent
-(off by default). In Personal Chat, turn on **Allow the browser in
-personal Chat** in **Settings → Web search → Agent browser** (also off by
-default). Neither choice overrides the requester's own browser policy.
+**Who allows it.** In the source, **Browse in Web** is on by default
+for Space agents. The Space owner can turn it off in **Space settings →
+Agents**. **Allow the browser in personal Chat** is also on by default;
+you can turn it off in **Settings → Web search → Agent browser**. Neither
+switch overrides the requester's browser policy. On upgrade, Metro adds
+**Browse in Web** once to readable saved tool lists and turns on the Chat
+switch once for existing accounts: older versions couldn't distinguish a
+saved Off from the old default. Changes you make after upgrading stick.
+The upgrade does not change your browser policy or Space overrides.
 
 **Your policy.** Choose a default and, optionally, a different policy
 for each Space:
@@ -180,7 +185,8 @@ for each Space:
 - **Ask every time** (default): The agent asks once per site (exact scheme,
   host and port) per run in Web. **Allow for this run** does not save the
   site or cover a different origin or a later run. A stored legacy
-  `allow` choice still asks.
+  `allow` choice still asks. **Browser settings…** opens **Settings →
+  Web search → Agent browser** without approving the request.
 - **Allow always:** An enabled agent can open any public HTTPS site
   without asking, including sites a page links to. Pages can try to steer
   the agent, and what it types or opens can send parts of your conversation
@@ -224,7 +230,10 @@ browser settings and still asks before each site. Use an up-to-date
 desktop or the web app to change the setting.
 
 - **Where it can go.** Public browsing requires HTTPS; a configured
-  private development site can use HTTP or HTTPS. Metro classifies
+  private development site can use HTTP or HTTPS. A bare public address
+  such as `google.com` gets HTTPS, both in the address field and when an
+  agent opens it. Local addresses eligible for plain HTTP default to HTTP.
+  Metro classifies
   private hosts from their literal IP or recognizable name, not DNS.
   Other schemes and URLs with user info are refused. Top-level
   navigations outside authorized origins are stopped when the WebView

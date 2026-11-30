@@ -777,6 +777,8 @@ impl Db {
         crate::space_agents::migrate_skill_tool(&conn)?;
         // 0.7.1: Space search.
         crate::space_agents::migrate_search_tool(&conn)?;
+        crate::space_agents::migrate_browser_tool(&conn)?;
+        crate::browser::migrate_chat_default(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -2701,8 +2703,7 @@ mod tests {
             "workspace.mcp",
             "threads",
         ];
-        // Exactly what a new agent gets, in the same order (the 0.7.0 web
-        // and 0.7.1 search migrations run in the same start).
+        // New defaults in catalogue order; all later migrations run too.
         let migrated = crate::space_agents::default_tools();
         assert_eq!(
             migrated,
@@ -2719,6 +2720,7 @@ mod tests {
                 "web_search",
                 "web_fetch",
                 "space_search",
+                "browser",
             ]
         );
         {
@@ -2738,6 +2740,7 @@ mod tests {
                     "web_search",
                     "web_fetch",
                     "space_search",
+                    "browser",
                 ]
             );
             assert_eq!(read_tools(&conn, "writer"), migrated);
@@ -2759,6 +2762,7 @@ mod tests {
                     "web_search",
                     "web_fetch",
                     "space_search",
+                    "browser",
                     "future.tool",
                 ]
             );
@@ -2840,7 +2844,7 @@ mod tests {
             // The 0.7.1 search migration already ran when this database
             // was made, so it doesn't run again.
             let mut v070 = crate::space_agents::default_tools();
-            v070.retain(|t| t != crate::agent_search::SPACE_SEARCH);
+            v070.retain(|t| t != crate::agent_search::SPACE_SEARCH && t != crate::browser::BROWSER);
             assert_eq!(list(read(&conn, "agent")), v070);
             assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
             assert_eq!(
@@ -3021,10 +3025,9 @@ mod tests {
         {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
-            assert_eq!(
-                list(tools(&conn, "agent")),
-                crate::space_agents::default_tools()
-            );
+            let mut v071 = crate::space_agents::default_tools();
+            v071.retain(|t| t != crate::browser::BROWSER);
+            assert_eq!(list(tools(&conn, "agent")), v071);
             assert_eq!(list(tools(&conn, "none")), ["space_search"]);
             assert_eq!(
                 list(tools(&conn, "pages")),
@@ -3042,6 +3045,80 @@ mod tests {
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(list(tools(&db.lock(), "agent")), v070);
+    }
+
+    #[test]
+    fn v072_browser_defaults_upgrade_once_and_preserve_later_opt_outs() {
+        use crate::browser::{Mode, prefs_in};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v072.sqlite3");
+        let list = |conn: &Connection, handle: &str| {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |r| r.get::<_, rusqlite::types::Value>(0),
+            )
+            .unwrap()
+        };
+        let text = |s: &str| rusqlite::types::Value::Text(s.to_owned());
+        {
+            let db = Db::open(&path).unwrap();
+            let space = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            conn.execute_batch(
+                "DELETE FROM metro_meta WHERE key IN ('agent_browser_tool_v073', 'browser_chat_default_v073');
+                 DROP TABLE browser_prefs;
+                 CREATE TABLE browser_prefs (
+                     user_id TEXT PRIMARY KEY, personal_chat INTEGER NOT NULL DEFAULT 0,
+                     mode TEXT NOT NULL DEFAULT 'approve', updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO browser_prefs VALUES ('alice', 0, 'off', 1), ('bob', 1, 'allow', 1);
+                 UPDATE space_agents SET tools = '[\"future.tool\",\"space_search\",\"threads\"]' WHERE handle = 'agent';"
+            ).unwrap();
+            for (n, handle, tools) in [
+                (1, "none", text("[]")),
+                (2, "garbage", text("not json")),
+                (3, "blob", rusqlite::types::Value::Blob(vec![0xff])),
+                (4, "already", text(r#"["web_fetch","browser"]"#)),
+            ] {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools, color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', ?4, '#0891b2', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000001c{n}"), space.id, handle, tools],
+                ).unwrap();
+            }
+        }
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(prefs_in(&conn, "alice").unwrap(), (true, Mode::Off));
+            assert_eq!(prefs_in(&conn, "bob").unwrap(), (true, Mode::Allow));
+            assert_eq!(prefs_in(&conn, "new").unwrap(), (true, Mode::Approve));
+            assert_eq!(
+                list(&conn, "agent"),
+                text(r#"["threads","space_search","browser","future.tool"]"#)
+            );
+            assert_eq!(list(&conn, "none"), text(r#"["browser"]"#));
+            assert_eq!(list(&conn, "garbage"), text("not json"));
+            assert_eq!(
+                list(&conn, "blob"),
+                rusqlite::types::Value::Blob(vec![0xff])
+            );
+            assert_eq!(list(&conn, "already"), text(r#"["web_fetch","browser"]"#));
+            // The owner and account holder turn it off after the upgrade.
+            conn.execute_batch(
+                "UPDATE space_agents SET tools = '[\"threads\"]' WHERE handle = 'agent';
+                 UPDATE browser_prefs SET personal_chat = 0 WHERE user_id = 'alice';",
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(prefs_in(&conn, "alice").unwrap(), (false, Mode::Off));
+            assert_eq!(list(&conn, "agent"), text(r#"["threads"]"#));
+            assert_eq!(list(&conn, "none"), text(r#"["browser"]"#));
+        }
     }
 
     #[test]

@@ -8,8 +8,12 @@ is still the current release.
 Ask an enabled agent to open a public HTTPS page and it can navigate,
 read and interact in a tab in your foreground Metro desktop app while
 you watch. You no longer need to save the site first. **Browse in Web**
-still needs to be enabled for the Space agent, or the separate browser
-opt-in needs to be on in Personal Chat.
+is on by default for Space agents, and the browser is on by default in
+Personal Chat. On upgrade, Metro adds the tool once to readable saved
+agent lists and turns the Chat switch on once for existing accounts:
+older versions couldn't distinguish a saved Off from the old default.
+Later choices stick. Your browser policy and Space overrides don't change.
+The address field and agent both accept bare hosts like `google.com`.
 
 Choose a default policy in **Settings → Web search → Agent browser**,
 with optional per-Space overrides:
@@ -17,7 +21,8 @@ with optional per-Space overrides:
 - **Off** makes browser tools unavailable.
 - **Ask every time** (the default) asks once per exact origin (scheme,
   host and port) per run. Approval does not save the site or carry over
-  to another run.
+  to another run. **Browser settings…** on the approval opens the policy
+  without answering the request.
 - **Allow always** lets an enabled agent open any public HTTPS site without
   asking, including sites a page links to. What it types or opens can send
   conversation content to those sites. You must choose this mode explicitly.

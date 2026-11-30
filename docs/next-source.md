@@ -5,7 +5,11 @@
 ## Agent browser
 
 An enabled agent can browse public HTTPS in the foreground desktop app
-without a saved site. **Ask every time** is the default and asks once per
+without a saved site. Browse in Web and the Personal Chat browser switch
+are on by default, including a one-time upgrade for existing agents and
+accounts. Later opt-outs stick; saved browser policies don't change.
+Agents and the address field accept bare hosts like `google.com`.
+**Ask every time** is the default and asks once per
 exact site per run. **Allow always** lets the agent open any public HTTPS
 site without asking, including sites a page links to. What the agent types
 or opens can send conversation content to those sites. Its first page
@@ -14,4 +18,5 @@ asking in this mode while the app is in the foreground. Private sites
 still ask. There is no fixed per-run site count, and grants end with the
 run. If policy can't be verified, automatic browsing pauses without closing
 tabs; recognized credential fields can't be clicked or typed into.
+**Browser settings…** on the approval opens the policy without answering it.
 See [The agent browser](web-search.md#the-agent-browser).

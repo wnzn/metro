@@ -460,7 +460,11 @@ fn browser(p: &mut Prompt, b: crate::browser::Availability) {
             return;
         }
         Availability::NoApp => {
-            "No Metro desktop app is online for the requester. They need to open theirs."
+            p.push(
+                Label::Tools,
+                format!("No Metro desktop app is online. Requester: open yours. See {SETTINGS}."),
+            );
+            return;
         }
         Availability::NoSites => {
             "The requester's desktop is online but has no sites. Ask them to update that older app to browse public HTTPS without saving a site."

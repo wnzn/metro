@@ -114,9 +114,42 @@ tests, 5 inspector layout tests and all 3 native GTK fixture checks
 passed after the fix.
 
 The settings-link and bare-host follow-up passed NSH typecheck, 32
-desktop browser tests and 5 inspector layout tests. The prompt guard
-passed at `(4095, 3876, 8)` for Space and `(2893, 1547, 3)` for Chat.
-Shared address vectors exercise both the address field and `browser_open`.
+desktop browser tests, 5 inspector layout tests, 21 Rust browser-filtered
+tests and 2 browser HTTP tests. The prompt guard passed at
+`(4095, 3876, 8)` for Space and `(2893, 1547, 3)` for Chat. Shared address
+vectors exercise both the address field and `browser_open`.
+
+### Source only: Google with fresh browser defaults (local)
+
+With a fresh SQLite database and desktop profile in the same outbound
+Linux GTK/WebKitGTK harness, the normal create-Space route produced a
+built-in agent with **Browse in Web** already enabled. The new account
+reported the personal Chat browser switch on and **Ask every time**.
+There were no saved sites, agent tool edits or preference writes.
+
+The scripted model received `can you open google.com on the browser`
+once in the Space and once in personal Chat. In both runs it sent
+`browser_open("www.google.com")` and `browser_snapshot`. Each run showed
+one approval card for `https://www.google.com`. After **Allow for this
+run**, the Web tab showed Google; both tools succeeded and the snapshot
+returned Google's page text. Neither run clicked or typed on Google
+or submitted a form. In the Space run, **Browser settings…** first took
+the operator to the Agent browser section, and returning to Web left the
+same approval pending.
+
+Screenshots (`space-approval.png`, `approval-settings-destination.png`,
+`space-google.png`, `chat-approval.png`, `chat-google.png`), the initial
+settings and catalogue, and sanitized tool and event results are under
+`~/.cache/metro-071/scratch/google-default-073.EdxzjD/`. This is local
+Xvfb evidence with a scripted model, not a release check.
+
+The full Rust server suite passed **947 tests, 0 failures, 1 ignored**.
+It covered the 0.7.2-shaped database upgrade and confirmed that later
+owner and Chat opt-outs survive restart. The isolated prompt guard
+passed at `(4065, 3876, 8)` for Space and `(2897, 1547, 3)` for Chat.
+Server Clippy with warnings denied, Cargo formatting, and NSH typecheck
+passed. Affected desktop suites passed: browser (32), inspector layout
+(5), inspector (40), browser settings (4), and web search settings (18).
 
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 

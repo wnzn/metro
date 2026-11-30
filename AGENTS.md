@@ -131,7 +131,7 @@ The rules describe the current source. For the published changes, see
   API does. `default_tools` (new agents, and agents created without a list)
   holds the runner tools (`workspace.list`, `.read`, `.write`, `.shell`,
   `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search`,
-  `web_fetch` and `space_search`. One-time startup migrations, each guarded in `metro_meta`,
+  `web_fetch`, `space_search` and `browser`. One-time startup migrations, each guarded in `metro_meta`,
   add tools to saved lists and keep every existing entry:
   - 0.6.4: whichever of `workspace.write` and `workspace.shell` is missing,
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
@@ -141,9 +141,10 @@ The rules describe the current source. For the published changes, see
     then `skill.read` to every readable list holding `workspace.read`.
   - 0.7.1: `space_search` to every readable list
     (`agent_space_search_v071`).
+  - 0.7.3 (source): `browser` to every readable list
+    (`agent_browser_tool_v073`). Owners can remove it after the upgrade.
 
-  Shell stays gated by the shell policy below. `browser` (since 0.7.1)
-  is opt-in: never in `default_tools`, and no migration adds it.
+  Shell and browser stay gated by their own policies below.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items
@@ -653,8 +654,8 @@ The rules describe the current source. For the published changes, see
 
 ### Agent browser
 
-- `browser` in an agent's allowlist (or the person's Chat opt-in, off by
-  default) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
+- `browser` in an agent's allowlist (or the person's Chat browser switch,
+  both on by default in the source) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
@@ -678,8 +679,9 @@ The rules describe the current source. For the published changes, see
   recorded live gate (`docs/acceptance.md`); macOS and Windows stay
   unverified. An unknown-field 422 falls back to the 0.7.2 claim, then to
   `{host}` only while ready for 0.7.1; permission refusals never fall back.
-  If the tool is unoffered, the model gets the reason (agent or Chat
-  opt-in, policy off, offline, unsupported or older host without sites).
+  If the tool is unoffered, the model gets the reason and where to check
+  (agent or Chat switch off, policy off, offline, unsupported or older
+  host without sites).
   Every call, claim and result rechecks membership, the allowlist (or Chat
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
@@ -687,6 +689,10 @@ The rules describe the current source. For the published changes, see
   time**; legacy `allow` also asks) / `public_always` (**Allow always**,
   a new explicit option). A personal default plus per-Space overrides
   (`null` inherits), removed on leaving and with the Space.
+  The 0.7.3 source enables the personal Chat browser switch once
+  (`browser_chat_default_v073`): old saved Off values cannot be
+  distinguished from the old default. Later changes persist; the
+  migration changes no browser policy or Space override.
   **Ask every time** asks per exact site, once per run and host.
   **Allow always** lets an enabled agent open any public HTTPS site without
   asking, including sites a page links to. What it types or opens can send
@@ -703,10 +709,13 @@ The rules describe the current source. For the published changes, see
   Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
-  minutes; pending ones expire at restart.
+  minutes; pending ones expire at restart. **Browser settings…** on the
+  card opens Settings → Web search → Agent browser without answering it.
 - Addresses: public HTTPS, or HTTP(S) on a configured private address
   (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
-  userinfo are refused. The app stops
+  userinfo are refused. The address field and `browser_open` accept bare
+  addresses, adding HTTPS for public hosts and HTTP for local/private hosts
+  eligible for plain HTTP. The app stops
   top-level navigations outside approved origins when NSH reports them.
   This is not network isolation: it doesn't prevent the initial request or
   restrict requests made by the page.
