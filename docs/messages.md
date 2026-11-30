@@ -18,7 +18,7 @@ to 32 KiB and 800 nodes per message.
 
 ## Tag items with #
 
-In the source, not released (0.7.1). Type `#` in a Space room or thread,
+Since Metro 0.7.1, type `#` in a Space room or thread,
 or in your Chat (main or a thread), or press the **#** button, and pick an
 item to tag:
 
@@ -94,7 +94,7 @@ as in the main Chat. Scheduled prompts still post to the main Chat.
 
 Only you see your threads; there is no admin bypass. Use the thread's
 **⋯** menu to **Rename** it, or to **Delete** it after a confirmation.
-In the 0.7.1 source, the menu also has **Archive**. The menu works with
+Since 0.7.1, the menu also has **Archive**. The menu works with
 a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
@@ -298,8 +298,7 @@ these; anyone else, and an unknown thread, gets `404`.
 
 A thread has `id`, `title`, `anchor_event_id` (reply threads only),
 `created_at`, `last_at` and `count` (messages and replies). In the list,
-`archived` says whether you [archived](spaces.md#archive) it (in the
-source, not released). Titles are 1
+`archived` says whether you [archived](spaces.md#archive) it. Titles are 1
 to 80 printable characters; a Chat has at most 500 threads.
 `GET /v1/chat/events`, `POST /v1/chat/messages` and `POST /v1/chat/compact`
 take `?thread={tid}` for a thread; without it they use the main Chat.

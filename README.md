@@ -28,8 +28,8 @@ server yourself, or let the desktop app run one just for you. Each person
 brings their own model, and each Space can give the agent tools over its
 own files.
 
-The guide below is for [Metro 0.7.0](docs/released-0.7.0.md), which builds
-on [Metro 0.6.5](docs/released-0.6.5.md),
+The guide below is for [Metro 0.7.1](docs/released-0.7.1.md), which builds
+on [Metro 0.7.0](docs/released-0.7.0.md), [Metro 0.6.5](docs/released-0.6.5.md),
 [Metro 0.6.4](docs/released-0.6.4.md), [Metro 0.6.3](docs/released-0.6.3.md),
 [Metro 0.6.2](docs/released-0.6.2.md),
 [Metro 0.6.1](docs/released-0.6.1.md),
@@ -59,7 +59,14 @@ Opt-in extras:
 - **Documents & media:** files you upload yourself, indexed on request and searchable by content.
 - **[Web search and fetch](docs/web-search.md):** agent tools that run on your paired computer, with separate opt-ins.
 
-New in 0.7.0 ([details](docs/released-0.7.0.md)):
+New in 0.7.1 ([details](docs/released-0.7.1.md)):
+
+- **Archive, unread counts and notifications:** organize your own lists, mute conversations, and choose what notifies you. Space owners can permanently delete Space threads.
+- **Voice:** dictate into a draft or read a message aloud using configured speech connections.
+- **Item tags and agent search:** link library files, Pages and conversations; agents can search using the asker's indexes and access.
+- **Supervised browser testing:** opt in to let an agent test explicitly configured development origins in your desktop app, with your approval. See the [WebView limitation](docs/released-0.7.1.md#supervised-browser-testing-on-desktop).
+
+Also available since 0.7.0:
 
 - **Web tools on by default in Spaces**, and owners can still turn them off per agent.
 - **Inspector:** a panel over the conversation with Context, Tools, Web, Files, Usage and Runs, minimized to a strip of facts ([details](apps/desktop/README.md#the-inspector)).
@@ -88,7 +95,7 @@ scripted model; Decisions and embeddings use local fixtures. The scripts
 that take them are in [apps/desktop/dev/screenshots](apps/desktop/dev/screenshots).
 
 For Archive, item tags and inline previews, Notifications and Voice, see the
-[0.7.1 screenshots (in the source, not released)](docs/next-source.md#screenshots).
+[0.7.1 screenshots](docs/released-0.7.1.md#screenshots).
 
 ## Get started
 
@@ -105,15 +112,15 @@ Prefer HTTPS or an SSH port forward for remote servers. The desktop asks
 before sending a token over ordinary plain HTTP; see
 [transport and proxy rules](docs/released-0.5.0.md#http-tailscale-and-proxies).
 
-> **Latest release: [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)**
-> (2026-11-29). Downloads: `Metro-0.7.0-linux-x64.tar.gz`,
-> `Metro-0.7.0-windows-x64.zip`, `Metro-0.7.0-windows-x64.unsigned-preview.msi`,
-> `Metro-0.7.0-macos-arm64.tar.gz` and `Metro-runner-0.7.0-linux-x64.tar.gz`
+> **Latest release: [Metro 0.7.1](https://github.com/wnzn/metro/releases/tag/v0.7.1)**
+> (2026-11-30). Downloads: `Metro-0.7.1-linux-x64.tar.gz`,
+> `Metro-0.7.1-windows-x64.zip`, `Metro-0.7.1-windows-x64.unsigned-preview.msi`,
+> `Metro-0.7.1-macos-arm64.tar.gz` and `Metro-runner-0.7.1-linux-x64.tar.gz`
 > (each with a `.sha256`), the installer scripts, and `SHA256SUMS` with its
 > Sigstore bundle. Images,
-> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.0/IMAGES.txt):
-> `ghcr.io/wnzn/metro-server:v0.7.0` and `ghcr.io/wnzn/metro-runner:v0.7.0`
-> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.0`
+> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.1/IMAGES.txt):
+> `ghcr.io/wnzn/metro-server:v0.7.1` and `ghcr.io/wnzn/metro-runner:v0.7.1`
+> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.1`
 > (`linux/amd64`, no weights). The server image also serves the
 > [web app](docs/deploy.md#the-web-app) at `/`. The [Apple-silicon build](docs/install.md#desktop-on-macos)
 > is ad hoc signed, not notarized. Windows
@@ -121,7 +128,7 @@ before sending a token over ordinary plain HTTP; see
 > warnings and check them against the Sigstore-signed `SHA256SUMS`
 > ([docs/install.md](docs/install.md#check-a-download)). The desktop app
 > hasn't been tried by a person on native Windows. Real vendor accounts and
-> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070).
+> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-071-2026-11-30-github-release-v071).
 
 ## Repository layout
 

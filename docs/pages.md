@@ -41,7 +41,7 @@ Space's published Pages, their version history, any Pages already in
 restore path after [deleting the Space](spaces.md#spaces-and-members).
 Personal Pages aren't deleted with the Space.
 
-*In the source, not released (0.7.1):* you can [archive](spaces.md#archive)
+*Since 0.7.1,* you can [archive](spaces.md#archive)
 a Page you can see, which hides it from your own lists only;
 `GET /v1/pages` says `archived` for you. Deleting a Page drops it from
 everyone's archive, so a restored Page comes back unarchived.

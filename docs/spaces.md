@@ -166,7 +166,7 @@ A Space has one or more **agents**, at most 16. Each has:
   [Web search](web-search.md) and
   [MCP servers and skills](runner.md#mcp-servers-and-skills).
 
-  *Since 0.7.1 (in the source, not released):* `space_search` is in the
+  *Since 0.7.1:* `space_search` is in the
   list and in `default_tools`. It searches this Space's files and messages
   as the person who started the run, with their own search indexes. On the
   first startup, one migration adds it to every saved list; an owner can
@@ -392,7 +392,7 @@ completion note.
 
 ### Deleting a thread
 
-*In the source, not released (0.7.1).* The Space owner can delete a
+*Since 0.7.1,* the Space owner can delete a
 thread, agent-made or reply thread, after a confirmation: **Delete** on
 the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
 **Thread options › Delete** in an open thread. Top-level rooms can't be
@@ -426,7 +426,7 @@ room gets a `room_deleted` event naming the thread.
 
 ## Archive
 
-*In the source, not released (0.7.1).* You can archive Space threads,
+*Since 0.7.1,* you can archive Space threads,
 your Chat threads, Spaces and Pages. Archiving hides the item from **your
 own** lists only: nothing changes for anyone else, and you keep exactly
 the access you had. A new message or agent reply in an archived Space
@@ -702,7 +702,7 @@ Space is attached to one until its owner chooses. Back up the volume first
 anyway.
 
 A 0.7.0 database gains the [archive](#archive) table on its first start
-with the 0.7.1 source; nothing existing changes and nothing starts out
+with Metro 0.7.1; nothing existing changes and nothing starts out
 archived.
 
 ## Upgrading from the single-room build

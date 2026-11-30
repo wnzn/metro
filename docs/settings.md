@@ -160,8 +160,8 @@ Every connection has one fixed **capability**, set by its provider. You get
 | `chat` | The chat adapters above, `custom`, `device-openai-oauth`, `device-claude-code`, `device-openai-compatible` | Agent replies and tool turns |
 | `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
-| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional) | [Dictation](voice.md) (in the source, not released) |
-| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional) | [Read aloud](voice.md) (in the source, not released) |
+| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional) | [Dictation](voice.md) (since 0.7.1) |
+| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional) | [Read aloud](voice.md) (since 0.7.1) |
 
 - A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
@@ -687,7 +687,7 @@ custom texts (`room`, `chat`, `page`; empty means the default),
 `prompt_defaults` Metro's texts. `PATCH {"prompts": {"room": "..."}}`
 sets one; `null` or empty text resets it.
 
-In the source, not released (0.7.1): Metro's default Chat and Page texts
+Since 0.7.1, Metro's default Chat and Page texts
 are fuller. Chat's (under 900 characters) says to lead with the answer, use
 Markdown when it helps, answer directly unless an offered tool is needed,
 ask one short question when a request is ambiguous, and say when it's

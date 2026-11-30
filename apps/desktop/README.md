@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.7.0](../../docs/released-0.7.0.md) for the latest published
+See [New in Metro 0.7.1](../../docs/released-0.7.1.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,8 +11,8 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)
-([what was checked](../../docs/acceptance.md#published-metro-070-2026-11-29-github-release-v070)).
+[Metro 0.7.1](https://github.com/wnzn/metro/releases/tag/v0.7.1)
+([what was checked](../../docs/acceptance.md#published-metro-071-2026-11-30-github-release-v071)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
 checkout or a terminal to use the app; the build commands further down are
@@ -633,16 +633,14 @@ server and a real dedicated runner on loopback.
 
 - **Linux x64:** glibc ≥ 2.39 (for example Ubuntu 24.04, Debian 13 or a
   current Arch-based system), GTK ≥ 4.14, **WebKitGTK 6.0** and the
-  GStreamer base plugins. The app's native host links WebKitGTK even though
-  Metro shows no web views.
-  - Debian and Ubuntu: `sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
-    gstreamer1.0-plugins-base`
-  - Arch, CachyOS and other Arch-based systems: `sudo pacman -S --needed
-    webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base`
+  GStreamer base plugins, plus ALSA (`libasound.so.2`) for microphone
+  capture. See [Linux runtime libraries](../../docs/install.md#desktop-on-linux-install-metro-linuxsh)
+  for distribution-specific packages.
 - **Windows x64:** 64-bit Windows 10 1809 or later, or Windows 11 (see
   [below](#windows-portable-package)). Native CI checks were unattended;
   the GUI hasn't been verified by a person on native Windows.
-- **macOS:** not tried.
+- **macOS:** Apple silicon only; CI verified the install and bundled
+  server headlessly. A GUI launch has not been verified.
 
 Building, testing and capturing screenshots of the app from source are for
 contributors only, in
@@ -654,9 +652,7 @@ contributors only, in
   library is missing, most often WebKitGTK 6.0. Install the packages for
   your distribution listed under
   [runtime requirements](#runtime-requirements), then start `Metro` again
-  from the extracted folder. On CachyOS and other Arch-based systems the
-  package is `webkitgtk-6.0` (with `gtk4` and the GStreamer base plugins).
-  In the source at `fb7cb06`, `install-metro-linux.sh check-deps` names
+  from the extracted folder. `install-metro-linux.sh check-deps` names
   what's missing, and `--install-deps` (opt-in) runs that fixed package
   command through `sudo` ([install.md](../../docs/install.md#desktop-on-linux-install-metro-linuxsh)).
 - **Test connection lists models, but the agent doesn't answer.** For a
@@ -734,7 +730,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.7.0-windows-x64.zip`, a portable build with
+The release file is `Metro-0.7.1-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows

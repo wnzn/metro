@@ -1,7 +1,6 @@
 # Voice: dictation and Read aloud
 
-> In the source, not released. This describes Metro 0.7.1 source; it isn't
-> part of Metro 0.7.0 or any earlier release. Voice needs a Metro server
+> Voice is available since Metro 0.7.1. It needs a Metro server
 > that supports it; updating the desktop app alone isn't enough.
 
 Metro can turn what you say into text in a message box (**dictation**) and

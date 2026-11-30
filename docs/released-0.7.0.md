@@ -120,4 +120,4 @@ Opening a 0.6.5 database runs the one-time tool-list upgrades above once.
 A 0.6.5 desktop app shows icons picked from the new list as `metro:<name>`
 text. Use matching desktop and server releases.
 
-Later changes are [in the source, not released](next-source.md).
+The [0.7.1 changes](released-0.7.1.md) came in the next release.

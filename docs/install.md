@@ -3,12 +3,12 @@
 This guide uses published installers. See [Updates](updates.md) for the
 update controls and read-only journal diagnostics.
 
-> **Latest release: [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)**
-> (2026-11-29, from `e048916`). Releases are published automatically when a
+> **Latest release: [Metro 0.7.1](https://github.com/wnzn/metro/releases/tag/v0.7.1)**
+> (2026-11-30, from `f2922a4`). Releases are published automatically when a
 > version bump is merged into the protected `main` branch
 > ([how](#official-releases)). Its `SHA256SUMS` is signed with Sigstore; its
 > Windows files are **not** code-signed. What was checked is in
-> [acceptance](acceptance.md#published-metro-070-2026-11-29-github-release-v070).
+> [acceptance](acceptance.md#published-metro-071-2026-11-30-github-release-v071).
 >
 > This page describes the per-user installer scripts at `fb7cb06`, the
 > Windows MSI from `ff28b09` onwards, and the desktop's runner screen at
@@ -56,19 +56,16 @@ sh install-metro-linux.sh check-deps [--install-deps]
   `current` link and an applications-menu entry (`--no-menu` skips it).
   `METRO_INSTALL_DIR` changes the place. Your data in
   `~/.config/metro-desktop` is never touched, including by `uninstall`.
-- **Runtime libraries.** Metro needs glibc 2.39+, GTK 4, WebKitGTK 6.0 and
-  the GStreamer base plugins. If any is missing, the installer stops,
+- **Runtime libraries.** Metro needs glibc 2.39+, GTK 4, WebKitGTK 6.0,
+  the GStreamer base plugins and ALSA (`libasound.so.2`). If a required
+  library is missing, the installer stops,
   changes nothing, and prints the exact command for your distribution:
 
   | Distribution (`/etc/os-release`) | Command |
   | --- | --- |
-  | Arch, CachyOS, EndeavourOS, Manjaro, Garuda | `sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base` |
-  | Debian, Ubuntu, Mint, Pop!_OS | `sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base` |
-  | Fedora | `sudo dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base` |
-
-  Metro 0.7.1 source (not released) also links to ALSA (`libasound.so.2`)
-  for microphone capture. Its installer adds `libasound2t64` on supported
-  Debian- and Ubuntu-based systems, or `alsa-lib` on Arch and Fedora.
+  | Arch, CachyOS, EndeavourOS, Manjaro, Garuda | `sudo pacman -S --needed webkitgtk-6.0 gtk4 gst-plugins-base-libs gst-plugins-base alsa-lib` |
+  | Debian, Ubuntu, Mint, Pop!_OS | `sudo apt-get install --no-install-recommends libgtk-4-1 libwebkitgtk-6.0-4 gstreamer1.0-plugins-base libasound2t64` |
+  | Fedora | `sudo dnf install webkitgtk6.0 gtk4 gstreamer1-plugins-base alsa-lib` |
 
 - **`--install-deps` is opt-in.** Only with it does the installer run that
   fixed command through `sudo`. Your password prompt and the package
@@ -91,12 +88,12 @@ against the Sigstore-verified `SHA256SUMS` before you run it
 come back once a certificate is set up and it says `signed`
 ([deploy.md](deploy.md#windows-releases-signed-or-unsigned)).
 
-**Unattended checks on native Windows.** In 0.7.0 and earlier releases, the
+**Unattended checks on native Windows.** In 0.7.1 and earlier releases, the
 run's `windows-distribution / preview` job on a GitHub `windows-2025`
 runner installed the unsigned MSI into a chosen folder, checked its
 payload, ran the server and uninstalled it, and passed the MSI lane's
 native tests (upgrade, repair, downgrade, uninstall), all unattended
-([0.7.0 release record](acceptance.md#published-metro-070-2026-11-29-github-release-v070), [0.6.5](acceptance.md#published-metro-065-2026-11-28-github-release-v065), [0.6.4](acceptance.md#published-metro-064-2026-11-28-github-release-v064), [0.6.3](acceptance.md#published-metro-063-2026-11-27-github-release-v063), [0.6.2](acceptance.md#published-metro-062-2026-11-27-github-release-v062), [0.6.1](acceptance.md#published-metro-061-2026-11-27-github-release-v061), [0.6.0](acceptance.md#published-metro-060-2026-11-26-github-release-v060), [0.5.1](acceptance.md#published-metro-051-2026-11-26-github-release-v051), [0.5.0](acceptance.md#published-metro-050-2026-11-25-github-release-v050), [0.4.0](acceptance.md#published-metro-040-2026-11-25-github-release-v040), [0.3.2](acceptance.md#published-metro-032-2026-11-24-github-release-v032)).
+([0.7.1 release record](acceptance.md#published-metro-071-2026-11-30-github-release-v071), [0.7.0](acceptance.md#published-metro-070-2026-11-29-github-release-v070), [0.6.5](acceptance.md#published-metro-065-2026-11-28-github-release-v065), [0.6.4](acceptance.md#published-metro-064-2026-11-28-github-release-v064), [0.6.3](acceptance.md#published-metro-063-2026-11-27-github-release-v063), [0.6.2](acceptance.md#published-metro-062-2026-11-27-github-release-v062), [0.6.1](acceptance.md#published-metro-061-2026-11-27-github-release-v061), [0.6.0](acceptance.md#published-metro-060-2026-11-26-github-release-v060), [0.5.1](acceptance.md#published-metro-051-2026-11-26-github-release-v051), [0.5.0](acceptance.md#published-metro-050-2026-11-25-github-release-v050), [0.4.0](acceptance.md#published-metro-040-2026-11-25-github-release-v040), [0.3.2](acceptance.md#published-metro-032-2026-11-24-github-release-v032)).
 Earlier local desktop GUI smoke tests ran under Wine on Linux, not on
 native Windows. **No person has verified the desktop GUI or the MSI
 wizard on native Windows.** See the [MSI notes](../packaging/windows-msi/README.md).
@@ -124,8 +121,8 @@ wizard on native Windows.** See the [MSI notes](../packaging/windows-msi/README.
   an unknown publisher, and to check the file against its SHA-256 checksum
   (`SHA256SUMS`) before installing. Windows SmartScreen may warn about it. Only a signed release
   has `Metro-<version>-windows-x64.msi`, signed with Authenticode ([check
-  it](#check-a-download)). The 0.7.0 release has the unsigned
-  `Metro-0.7.0-windows-x64.unsigned-preview.msi` only.
+  it](#check-a-download)). The 0.7.1 release has the unsigned
+  `Metro-0.7.1-windows-x64.unsigned-preview.msi` only.
 
 ### The portable ZIP and `install-metro-windows.ps1`
 
@@ -156,8 +153,8 @@ The ZIP runs from any folder you extract it to
 
 ## Desktop on macOS
 
-**Metro 0.6.5 was the first release with a Mac download.** In 0.7.0,
-`Metro-0.7.0-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
+**Metro 0.6.5 was the first release with a Mac download.** In 0.7.1,
+`Metro-0.7.1-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
 and `install-metro-macos.sh`.
 
 - **Apple silicon only.** It needs macOS 14 or newer. There's no Intel Mac
@@ -181,7 +178,7 @@ and `install-metro-macos.sh`.
   the app but keeps your data.
 - **Updates are manual.** Metro on macOS doesn't update itself. Install
   each new version with `install-metro-macos.sh update`.
-- **Checked in CI.** The [0.7.0 release build](acceptance.md#published-metro-070-2026-11-29-github-release-v070)
+- **Checked in CI.** The [0.7.1 release build](acceptance.md#published-metro-071-2026-11-30-github-release-v071)
   installed it on Metro's Mac runner and passed headless checks of the
   signatures, bundle files and bundled server. It did not open an app
   window. No person has installed it on a Mac.
@@ -369,7 +366,7 @@ sh metro-runner-container.sh status
 - On a Linux host, the token file must be readable by the image's runner
   user (uid 1000); otherwise use the native runner.
 - The image named by `--version` is the GHCR runner image
-  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.0
+  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.1
   (`linux/amd64`, `linux/arm64`).
 
 ### Networking
@@ -420,9 +417,9 @@ that.
 
 ## Official releases
 
-> **This process published [Metro 0.7.0](https://github.com/wnzn/metro/releases/tag/v0.7.0)**
-> on 2026-11-29, from `e048916`, in CI run
-> [46313114047](https://github.com/wnzn/metro/actions/runs/46313114047).
+> **This process published [Metro 0.7.1](https://github.com/wnzn/metro/releases/tag/v0.7.1)**
+> on 2026-11-30, from `f2922a4`, in CI run
+> [46426721245](https://github.com/wnzn/metro/actions/runs/46426721245).
 > There's no Windows code-signing setup, so releases ship Windows unsigned
 > for now ([deploy.md](deploy.md#windows-releases-signed-or-unsigned)).
 

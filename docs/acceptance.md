@@ -3,6 +3,147 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Published: Metro 0.7.1 (2026-11-30, GitHub release v0.7.1)
+
+The stable [Metro 0.7.1 release](https://github.com/wnzn/metro/releases/tag/v0.7.1)
+was published at `2026-11-30T13:52:25Z` (marked latest, neither draft nor
+prerelease). The remote tag points to `f2922a49d5f6f277bd5b5a7667383368bcb2ff48`,
+the merge of [PR #33](https://github.com/wnzn/metro/pull/33) at
+`13:16:19Z` (PR head `442cafe9797adcd4463ee1091711c60a1b6c9c4c`).
+The publishing `ci.yml` push to `main`, [run 46426721245](https://github.com/wnzn/metro/actions/runs/46426721245),
+passed on attempt 1 (`13:16:23Z` to `13:52:30Z`). See the
+[0.7.1 guide](released-0.7.1.md) for shipped changes.
+
+**Release CI.** `metro-ci-linux-docker-services-2` ran `rust`,
+`containers`, `release / runner-linux` and `release / desktop-linux`;
+`metro-ci-macos-arm64` ran `release / desktop-macos`. All other jobs that
+ran used GitHub-hosted runners. Successful jobs included:
+
+- `workflows`, `release-policy`, `packaging`, `desktop` (`nsh check`
+  and headless tests), `rust` (formatting, strict Clippy, locked
+  workspace tests and end-to-end fixtures), and both `containers` and
+  `containers-arm64`. The former reported Landlock ABI 8 and ran the
+  web app in headless Chrome; the latter checked the web app and notices
+  in the arm64 server image and ran integrated arm64 smoke checks.
+- `release / meta`, `release / ui` and all three desktop packages plus
+  the Linux runner package. The macOS gate checked the staged
+  `notify.wav` and passed the installed-app headless check; it reported
+  `launchctl managername: System`, so it did not open a window. The
+  Windows release tests used native Windows with deterministic fixtures.
+  On `windows-2025-vs2026`, the unsigned MSI preview gate installed into
+  a chosen folder, checked the payload, ran the server and uninstalled.
+  Unattended MSI fixture tests covered upgrade, repair, refused downgrade
+  and uninstall.
+- `publish / authorize` followed both verification and release builds.
+  The publishing jobs tagged the commit, assembled the assets, built and
+  smoked the exact server and runner archives on native `linux/amd64`
+  and `linux/arm64`, and checked the weight-free `linux/amd64` media
+  image and offline reference worker. The jobs then published and
+  signed the images, signed and checked the assets, and verified
+  GitHub's uploaded digests before publishing the release.
+
+The push skipped `package-smoke`, `release / windows-update-builds`,
+`release / windows-distribution / updates`, `release / assets` and
+`publish / windows-sign`.
+
+**Final PR CI.** [Run 46424577721](https://github.com/wnzn/metro/actions/runs/46424577721)
+passed on attempt 1 at the PR head (`13:03:36Z` to `13:15:04Z`). The
+workflow, Rust, desktop, packaging and both container jobs passed. The
+package-smoke jobs passed on Linux, Windows and macOS, including the
+Windows debug test job and the in-app script and MSI update fixtures.
+The update jobs exercised commit/rollback, failure/retry and a killed
+MSI helper. `release-policy`, `release` and `publish` were skipped.
+
+**Assets (22).**
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.7.1-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `Metro-0.7.1-macos-arm64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle; app ad hoc signed, not notarized |
+| `Metro-0.7.1-windows-x64.zip` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-0.7.1-windows-x64.unsigned-preview.msi` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-runner-0.7.1-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Signed manifest; the PowerShell scripts have no Authenticode |
+| `IMAGES.txt` | Signed manifest |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest, using the signed manifest's
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.1/IMAGES.txt):
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.7.1` | `sha256:861dd00104e3ca223d2ec2402d09bf864bcc2ac66e8f55aefc0a86762867d42d` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:36f0af76b7c4bd7735f70976b8618abee8144aeb9efaa3ec9767431a0540492c` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:b393f76bd22bac3a7de5de626c9d70ed318a3bb144db2eb9ffec7ecf9a4cb394` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.7.1` | `sha256:e816dd8a42a6233f9f28256af58c98fdba0bd4c3080c6ad39023f7d5f5a83cb4` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:9f1f3d9700d1384b86e2d9e1ba03cd36baa4894d2f112557e944a2c124a5a916` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:4bcd2b26c1d2d26ae244e9c96d626a79f4c1562265d60b8cf07b7eaa0851df59` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.1` | `sha256:3ec638c6fa9ca23701f964d97fddbec918731826326a01e5d944cd0ebd2d55de` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:b7b142003b9cfafd0266d6e50a1ab763df26f08403a1e5c40ffaf147c36ee82c` | `linux/amd64` |
+
+**Independent publication checks (2026-11-30, read-only).** Downloads
+went into a new empty scratch directory, with tools and logs kept separately.
+
+1. Checked `gh release view v0.7.1`, the `/releases/latest` and
+   `/releases/tags/v0.7.1` GitHub REST endpoints, `git ls-remote`
+   for `refs/tags/v0.7.1` (and its peeled form), `gh pr view 33`,
+   and the two Actions runs and their job records. Read the macOS,
+   Windows and Linux container job logs for the native CI evidence above.
+2. `gh release download v0.7.1 --repo wnzn/metro --pattern '*'`
+   downloaded all 22 assets. Computed SHA-256 with Python
+   `hashlib.file_digest` and matched every filename and digest against
+   the REST tag endpoint's `.assets[].digest`. The installed
+   `gh release view` did not return digest fields; the REST endpoint did.
+   `sha256sum --strict -c SHA256SUMS` passed all 17 entries, and
+   `sha256sum --strict -c` passed each of the five `.sha256` sidecars.
+3. Installed checksum-pinned cosign **v3.1.4** with
+   `sh packaging/release-signatures/install_cosign.sh <cosign>`. Ran:
+
+   ```sh
+   python3 -I packaging/release-signatures/release_signatures.py verify \
+     --version 0.7.1 --revision f2922a49d5f6f277bd5b5a7667383368bcb2ff48 \
+     --cosign <cosign> --directory <downloads>
+   ```
+
+   The verifier passed for `SHA256SUMS` and the three tarball bundles,
+   using public Sigstore trust roots. It checked the GitHub Actions OIDC
+   issuer, the `sign-release-assets.yml@refs/heads/main` signer, the
+   source repository and ref, the top-level `ci.yml` and push trigger,
+   the exact source and workflow commits, and each archive's release version.
+   A read-only `tar -tzf` also found `notify.wav` in the native and NSH
+   resource locations of the macOS archive. `cmp` matched the downloaded
+   Linux desktop installer to `packaging/install-metro-linux.sh` at the tag.
+4. `docker buildx imagetools inspect --raw` (Buildx v0.38.0) fetched each
+   version index by tag and digest. The bytes matched and hashed to the
+   listed digests. Each index had exactly the platforms and manifest
+   digests in `IMAGES.txt`; each platform manifest was fetched by digest
+   and independently hashed. For each of the eight digests, `cosign
+   verify` used the flags in `release-images.yml`: signer
+   `https://github.com/wnzn/metro/.github/workflows/release-images.yml@refs/heads/main`,
+   issuer `https://token.actions.githubusercontent.com`, repository
+   `wnzn/metro`, ref `refs/heads/main`, exact release SHA and `push`
+   trigger, and the signed revision, version (`v0.7.1`), source URL and
+   source-ref annotations. `packaging/image_release.py check-signatures`
+   checked each JSON result against the expected digest and annotations;
+   exactly one signature per digest passed.
+
+**Limits.** This publication check did not run downloaded installers,
+binaries or containers, or independently test Authenticode. The Windows
+CI was unattended and the macOS CI headless. No claim is made about
+physical microphone capture or audio playback, OS notification delivery,
+native WebView downloads or live agent browser operation, manual native
+Windows use, a macOS GUI launch, or real vendor accounts and sign-ins.
+The [GTK repaint finding](#source-only-gtk-webview-repaint-follow-up-2026-11-30-local)
+below is a fixture result, not a platform-wide pass.
+
+**Local release record checks.** With `TMPDIR` in the dedicated scratch:
+`python3 -B -m unittest discover -s packaging` ran 305 tests (23 skipped);
+`METRO_TEST_COSIGN=<cosign v3.1.4> python3 -B -m unittest discover -s
+packaging/release-signatures` ran 18 (none skipped). Both passed.
+`git diff --check` and the new local link and heading-anchor checks passed.
+GitHub API lookups and the asset download confirmed the new external
+release, `IMAGES.txt`, PR and Actions links.
+
 ## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
 
 - NSH 0.6.1 `nsh check` passed. The Voice, Notifications, Inspector and
@@ -83,7 +224,7 @@ hasn't been demonstrated.
   tests at `bc08649`. Those runs are not a test of rebuilt 0.7.1 release
   binaries. The screenshot runs reused the frozen M1 server and runner
   with the 0.7.1 client source, local fixture data and throwaway accounts.
-- The [screen captures](next-source.md#screenshots) show the item picker,
+- The [screen captures](released-0.7.1.md#screenshots) show the item picker,
   authenticated inline preview, Notifications and Voice on the native
   Linux GTK 4 host under Xvfb. Six scenario runs produced 20 captures,
   visually checked at 1440×900 and 720×820 in light and dark. The image
@@ -278,7 +419,7 @@ native Windows tests and measure the timing.
 
 ## Source only: desktop microphone (2026-11-30, voice-native lane, local)
 
-In the source, not released. The voice-native lane (`lane/071-voice-native`)
+In the source, not released at the time. The voice-native lane (`lane/071-voice-native`)
 ran, on Linux x64 with ALSA headers:
 
 - `cargo test -p metro-connector --lib desktop::` (37, including 5 new in
@@ -306,7 +447,7 @@ macOS permission prompt, Windows privacy settings, and a packaged build.
 
 ## Source only: voice (2026-11-30, voice lane, local)
 
-In the source, not released. The voice lane (`lane/071-voice`) ran, on
+In the source, not released at the time. The voice lane (`lane/071-voice`) ran, on
 Linux x64:
 
 - `cargo test -p metro-model-protocol`: 19 unit tests (4 new audio checks:
