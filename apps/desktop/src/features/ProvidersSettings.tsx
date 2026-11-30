@@ -1149,7 +1149,7 @@ function DeviceSection(props: { connection: ProviderConnection }) {
       <Row padX={4} padY={3} gap={2} wrap>
         <Action
           testID={`connection-test:${c().id}`}
-          label={isVoiceCapability(connectionCapability(c())) ? "List models" : "Test connection"}
+          label={isVoiceCapability(connectionCapability(c())) ? "Refresh models" : "Test connection"}
           busyLabel="Testing…"
           busy={listing()?.state === "loading"}
           compact

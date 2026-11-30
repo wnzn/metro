@@ -99,7 +99,9 @@ pub fn operation_allowed(kind: Kind, op: &Operation) -> R<()> {
             Capability::Transcription => {
                 "unsupported operation: this connection serves speech to text only"
             }
-            Capability::Speech => "unsupported operation: this connection serves text to speech only",
+            Capability::Speech => {
+                "unsupported operation: this connection serves text to speech only"
+            }
         })),
     }
 }

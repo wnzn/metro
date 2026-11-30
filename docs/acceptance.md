@@ -144,6 +144,48 @@ packaging/release-signatures` ran 18 (none skipped). Both passed.
 GitHub API lookups and the asset download confirmed the new external
 release, `IMAGES.txt`, PR and Actions links.
 
+## Source only: voice on this computer (2026-11-30, local-voice lane, local)
+
+In the source, not released (planned for 0.7.2). Branch `feat/local-voice`
+from `5dcb324` (Metro 0.7.1), on Linux x64, with NSH 0.6.1:
+
+- `cargo fmt --all -- --check` and `cargo clippy --locked -p
+  metro-model-protocol -p metro-server -p metro-connector -p metro-desktop
+  --all-targets -- -D warnings`: clean.
+- `cargo test --locked -p metro-server --no-fail-fast`: every test binary
+  passed (the library 516, 1 ignored). This includes the catalog
+  (`device-transcription`, `device-speech`, and both server custom voice
+  entries listed with `usable: false` when no URL is approved), the relay's
+  voice tests (each kind runs only its own operation, round trips, an
+  offline device failing at once without fallback, the voice bounds not
+  raising any other operation's, the pending-audio budget, and a borrowed
+  connection rechecked when the device claims the job and again when it
+  answers) and `tests/body_limits.rs` (a 3 MiB `complete` result is still
+  refused).
+- `cargo test --locked -p metro-connector -p metro-model-protocol`: all
+  passed (`tests/desktop_local.rs` with `METRO_SERVER_BIN` set to the built
+  server).
+- `python3 -B tests/e2e/local_voice.py`: a real `metro-server` and two real
+  `metro-connector` workers (one per kind) against a loopback stand-in of an
+  OpenAI-compatible audio server: transcription with a key kept on the
+  device and a WAV over 4 MiB; speech with no key and an MP3 over 2 MiB as
+  base64; `/models` listed for one and reported as failed (not replaced)
+  for the other; both answering `503` while the device was offline; Space
+  sharing, refusal outside the Space and after leaving it; no key, URL,
+  token or voice payload in the database or API answers. Passed.
+- `nsh check`: clean. `nsh test` on
+  `src/features/voice/VoiceConnections.test.tsx` (5, new),
+  `src/features/voice/Voice.test.tsx` (21), `providerGroups.test.ts` (14),
+  `ModelConnections.test.tsx` (18), `device/Device.test.tsx` (9),
+  `WebAppCopy.test.tsx` (3) and `RoutingSettings.test.tsx` (13): all
+  passed. The desktop tests use a fake launcher bridge and server.
+- No schema change, so no database upgrade test was needed.
+
+**Not demonstrated:** a real Whisper or text-to-speech server, the desktop
+launcher (rather than the `metro-connector` CLI) serving a voice job end to
+end, pairing in a packaged desktop app, real recording or playback, and any
+platform other than Linux.
+
 ## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
 
 - NSH 0.6.1 `nsh check` passed. The Voice, Notifications, Inspector and

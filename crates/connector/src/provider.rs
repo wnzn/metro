@@ -81,7 +81,12 @@ impl Provider<'_> {
         match self.config.kind {
             Kind::OpenAiOAuth => openai_oauth::login(&dir).await,
             Kind::ClaudeCode => claude_code::login(&dir).await,
-            k if k.uses_endpoint() => Ok(()),
+            Kind::OpenAiCompatible
+            | Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => Ok(()),
         }
     }
 
@@ -90,7 +95,12 @@ impl Provider<'_> {
         match self.config.kind {
             Kind::OpenAiOAuth => openai_oauth::logout(&dir).await,
             Kind::ClaudeCode => claude_code::logout(&dir).await,
-            _ => self.profile.forget_provider_key().map(|_| ()),
+            Kind::OpenAiCompatible
+            | Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => self.profile.forget_provider_key().map(|_| ()),
         }
     }
 
@@ -187,7 +197,8 @@ impl Provider<'_> {
         if self.config.kind != Kind::Transcription {
             return Err(not_for_kind("speech to text"));
         }
-        let req = metro_model_protocol::parse_device_transcribe(&request).map_err(typed_error_of)?;
+        let req =
+            metro_model_protocol::parse_device_transcribe(&request).map_err(typed_error_of)?;
         drop(request);
         let ep = self.endpoint()?;
         let key = ep.key.as_ref().map(|k| k.expose());
@@ -220,7 +231,11 @@ impl Provider<'_> {
             Kind::OpenAiOAuth => openai_oauth::complete(&dir, sanitized).await,
             Kind::ClaudeCode => claude_code::complete(&dir, sanitized).await,
             Kind::OpenAiCompatible => openai_compat::complete(&self.endpoint()?, sanitized).await,
-            _ => Err(not_for_kind("chat completions")),
+            Kind::SystemOne
+            | Kind::Embeddings
+            | Kind::MediaEmbeddings
+            | Kind::Transcription
+            | Kind::Speech => Err(not_for_kind("chat completions")),
         }
     }
 

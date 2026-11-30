@@ -494,8 +494,8 @@ refuse both.
 
 > **In the source, not released.** These kinds are in Metro's source after
 > 0.7.1, not in a published release
-> ([In the source, not released](next-source.md)). No verification is
-> recorded for them yet.
+> ([In the source, not released](next-source.md)). Only local automated
+> checks are recorded ([acceptance.md](acceptance.md)).
 
 Speech to text (`transcription` capability) and text to speech (`speech`
 capability) on an OpenAI-compatible endpoint that your computer reaches,
@@ -511,7 +511,11 @@ computer** ([voice.md](voice.md#on-this-computer)).
 - **The key is optional** and kept on your computer, sent only to that
   endpoint.
 - **Models:** add the endpoint's model ids by hand; if it answers
-  `GET /models`, **Refresh models** lists them.
+  `GET /models`, **Refresh models** lists them. A failed listing is shown
+  as an error; it never stands in for the models you approved.
+- **Sizes:** the relay takes a recording up to the server's own voice
+  limit (20 MiB) and an MP3 answer up to 8 MiB. Only these two operations
+  get the larger sizes; other device jobs keep their limits.
 - Each kind runs only its own operation: `device-transcription` sends a
   recording to `POST /audio/transcriptions`, `device-speech` sends text to
   `POST /audio/speech`.

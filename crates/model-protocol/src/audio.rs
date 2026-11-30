@@ -398,7 +398,9 @@ fn decode_bounded(data: &str, max: usize) -> Option<Vec<u8>> {
     if data.is_empty() || data.len() > base64_len(max) || !data.len().is_multiple_of(4) {
         return None;
     }
-    B64.decode(data).ok().filter(|b| !b.is_empty() && b.len() <= max)
+    B64.decode(data)
+        .ok()
+        .filter(|b| !b.is_empty() && b.len() <= max)
 }
 
 impl TranscribeRequest {
@@ -430,11 +432,7 @@ impl TranscribeRequest {
 /// [`check_transcribe_request`].
 pub fn parse_device_transcribe(v: &Value) -> R<TranscribeRequest> {
     const WHAT: &str = "the transcription request is not valid";
-    let obj = object_with(
-        v,
-        &["model", "mime_type", "audio_base64", "language"],
-        WHAT,
-    )?;
+    let obj = object_with(v, &["model", "mime_type", "audio_base64", "language"], WHAT)?;
     let (Some(model), Some(mime), Some(data)) = (
         str_field(obj, "model"),
         str_field(obj, "mime_type"),
@@ -523,7 +521,8 @@ pub fn device_speech_response(audio: &[u8]) -> R<Value> {
 /// [`DEVICE_SPEECH_MAX_AUDIO_BYTES`].
 pub fn check_device_speech(v: &Value) -> R<Vec<u8>> {
     const WHAT: &str = "the device returned an invalid speech response";
-    let obj = object_with(v, &["mime_type", "audio_base64"], WHAT).map_err(|_| ClientError::new(WHAT))?;
+    let obj =
+        object_with(v, &["mime_type", "audio_base64"], WHAT).map_err(|_| ClientError::new(WHAT))?;
     if str_field(obj, "mime_type") != Some(DEVICE_SPEECH_MIME) {
         return Err(ClientError::new(WHAT));
     }

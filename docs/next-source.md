@@ -2,9 +2,10 @@
 
 [Metro 0.7.1](released-0.7.1.md) is the current release. The changes below
 are in Metro's source after 0.7.1 and aren't part of any published release.
-No verification of them is recorded yet in [acceptance.md](acceptance.md).
+Their local verification is recorded in
+[acceptance.md](acceptance.md#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local).
 
-## Voice on this computer
+## Planned for Metro 0.7.2: voice on this computer
 
 Dictation and Read aloud can use a speech server on your own computer
 ([voice.md](voice.md#on-this-computer)):

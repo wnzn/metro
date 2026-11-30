@@ -140,12 +140,6 @@ impl Kind {
         )
     }
 
-    /// Voice kinds: a local server often lists no models, so the approved
-    /// models are entered by hand and `GET {base}/models` is optional.
-    pub fn is_voice(self) -> bool {
-        matches!(self, Kind::Transcription | Kind::Speech)
-    }
-
     /// The largest claim body a profile of this kind reads: only media and
     /// transcription jobs may be larger than [`crate::metro::MAX_CLAIM_BODY`].
     pub fn claim_cap(self) -> usize {
@@ -153,6 +147,17 @@ impl Kind {
             Kind::MediaEmbeddings => crate::metro::MAX_MEDIA_CLAIM_BODY,
             Kind::Transcription => crate::metro::MAX_TRANSCRIBE_CLAIM_BODY,
             _ => crate::metro::MAX_CLAIM_BODY,
+        }
+    }
+
+    /// How long one request to the Metro server may take: media and voice
+    /// claims and results carry megabytes, so they get more time.
+    pub fn relay_timeout(self) -> std::time::Duration {
+        match self {
+            Kind::MediaEmbeddings | Kind::Transcription | Kind::Speech => {
+                std::time::Duration::from_secs(120)
+            }
+            _ => std::time::Duration::from_secs(30),
         }
     }
 

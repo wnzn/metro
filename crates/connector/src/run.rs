@@ -125,6 +125,8 @@ impl Deadlines {
 pub const DELIVERY_SAFETY_GAP: Duration = Duration::from_secs(5);
 /// One result post never waits longer than this.
 pub const RESULT_POST_TIMEOUT: Duration = Duration::from_secs(20);
+/// A `speech` result carries up to ~10.7 MiB of MP3 as base64: more time.
+pub const SPEECH_RESULT_POST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Receives the device-local diagnostic of each failed ChatGPT catalog or
 /// inference job, once per job, on this device only.
@@ -160,15 +162,13 @@ pub async fn handle_job_observed(
     let allowed = &provider.config.models;
     let work = async {
         match op {
-            Operation::Models => match provider.available_models_named().await {
-                Ok(available) => Ok::<Value, anyhow::Error>(approved_models_named(allowed, &available)),
-                // A local voice server often has no `GET /models`: its
-                // models were approved by hand, so report those.
-                Err(_) if provider.config.kind.is_voice() => {
-                    Ok(crate::policy::approved_models(allowed, None))
-                }
-                Err(e) => Err(e),
-            },
+            // Listing is optional for voice: manual models work without it,
+            // and a failed listing is reported, never replaced by the
+            // approved list (that would hide a wrong base URL).
+            Operation::Models => {
+                let available = provider.available_models_named().await?;
+                Ok::<Value, anyhow::Error>(approved_models_named(allowed, &available))
+            }
             Operation::Complete(req) => {
                 let clean = sanitize_complete_for_kind(&req, allowed, provider.config.kind)?;
                 let model = clean["model"].as_str().unwrap_or_default().to_string();
@@ -233,6 +233,11 @@ pub(crate) async fn deliver(
     until: Instant,
 ) -> Result<(), Stop> {
     let mut delay = Duration::from_secs(1);
+    let per_post = if operation == "speech" {
+        SPEECH_RESULT_POST_TIMEOUT
+    } else {
+        RESULT_POST_TIMEOUT
+    };
     for attempt in 1..=RESULT_ATTEMPTS {
         let left = until.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(200) {
@@ -242,7 +247,7 @@ pub(crate) async fn deliver(
             return Ok(());
         }
         match client
-            .post_result_for(id, operation, body, left.min(RESULT_POST_TIMEOUT))
+            .post_result_for(id, operation, body, left.min(per_post))
             .await
         {
             Ok(()) => return Ok(()),

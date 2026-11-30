@@ -503,7 +503,11 @@ The rules describe the current source. For the published changes, see
   /models` listing). Each kind runs only its own operation. Both voice
   endpoints still relay through the server, which holds job audio or text
   in memory only while the job is open and never persists it; an offline
-  device fails the request visibly. Pairing needs the desktop app; the web
+  device fails the request visibly. Only `transcribe` claims (a 20 MiB
+  recording as base64) and `speech` results (8 MiB of MP3 as base64) get
+  larger relay bounds, with their own pending-audio budget; every other
+  operation keeps its limits. A failed `/models` listing is reported,
+  never replaced by the approved list. Pairing needs the desktop app; the web
   app says "Available in the desktop app". Don't claim it verified until
   `docs/acceptance.md` records it.
 - `POST /v1/voice/transcribe` (one recording, at most 20 MiB, a WAV at most

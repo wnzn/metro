@@ -837,12 +837,10 @@ async fn cmd_run(a: Args) -> Result<i32> {
     if let Some(w) = server_plain_http_warning(&cfg.server_url, "device token") {
         say(format!("metro-connector: warning: {w}"));
     }
-    let client = if cfg.kind.embeds_media() {
-        // Claims may carry an 8 MiB asset: more room and time to read them.
-        MetroClient::new(&cfg.server_url, token, Duration::from_secs(120))?.with_media_claims()
-    } else {
-        MetroClient::new(&cfg.server_url, token, Duration::from_secs(30))?
-    };
+    // Media and voice jobs may carry an asset, a recording or an MP3: more
+    // room to read claims (per kind) and more time to move them.
+    let client =
+        MetroClient::new(&cfg.server_url, token, cfg.kind.relay_timeout())?.for_kind(cfg.kind);
     let poll = std::env::var(ENV_POLL_MS)
         .ok()
         .filter(|v| !v.is_empty())

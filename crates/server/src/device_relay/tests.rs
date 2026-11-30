@@ -1966,10 +1966,14 @@ impl Fixture {
 #[test]
 fn voice_providers_serve_only_their_own_operation() {
     for op in [Operation::Transcribe, Operation::Speech] {
-        for p in DEVICE_PROVIDERS.iter().chain(&["device-web", "custom-transcription"]) {
+        for p in DEVICE_PROVIDERS
+            .iter()
+            .chain(&["device-web", "custom-transcription"])
+        {
             let own = matches!(
                 (*p, op),
-                ("device-transcription", Operation::Transcribe) | ("device-speech", Operation::Speech)
+                ("device-transcription", Operation::Transcribe)
+                    | ("device-speech", Operation::Speech)
             );
             assert_eq!(serves(p, op), own, "{p} {op:?}");
         }
@@ -1987,11 +1991,17 @@ fn voice_providers_serve_only_their_own_operation() {
             assert!(!serves(p, op), "{p} {op:?}");
         }
     }
-    assert_eq!(serde_json::to_value(Operation::Transcribe).unwrap(), "transcribe");
+    assert_eq!(
+        serde_json::to_value(Operation::Transcribe).unwrap(),
+        "transcribe"
+    );
     assert_eq!(serde_json::to_value(Operation::Speech).unwrap(), "speech");
     // Only speech results get the larger bound.
     let l = DeviceLimits::default();
-    assert_eq!(response_cap(&l, Some(Operation::Speech)), l.max_speech_response_bytes);
+    assert_eq!(
+        response_cap(&l, Some(Operation::Speech)),
+        l.max_speech_response_bytes
+    );
     for op in [
         None,
         Some(Operation::Transcribe),
@@ -2045,15 +2055,25 @@ async fn transcribe_and_speech_round_trip_on_the_owners_device() {
     let waiter = f.speak(alice.clone(), "tts");
     let job = f.claim(&tts).await;
     f.relay
-        .complete_job(&tts, &job.id, Ok(json!({"mime_type": "audio/wav", "audio_base64": "AA=="})))
+        .complete_job(
+            &tts,
+            &job.id,
+            Ok(json!({"mime_type": "audio/wav", "audio_base64": "AA=="})),
+        )
         .unwrap();
-    assert!(matches!(waiter.await.unwrap(), Err(DeviceError::BadResponse(_))));
+    assert!(matches!(
+        waiter.await.unwrap(),
+        Err(DeviceError::BadResponse(_))
+    ));
     let waiter = f.transcribe(alice.clone(), "stt", 10);
     let job = f.claim(&stt).await;
     f.relay
         .complete_job(&stt, &job.id, Ok(json!({"text": "x", "words": []})))
         .unwrap();
-    assert!(matches!(waiter.await.unwrap(), Err(DeviceError::BadResponse(_))));
+    assert!(matches!(
+        waiter.await.unwrap(),
+        Err(DeviceError::BadResponse(_))
+    ));
     let i = f.relay.lock();
     assert!(i.audio_bytes == 0 && i.audio_by_caller.is_empty() && i.audio_by_connection.is_empty());
 }
@@ -2076,7 +2096,11 @@ async fn voice_jobs_never_cross_capabilities() {
         );
     }
     for c in ["stt", "emb", "gem", "so", "c1"] {
-        assert_eq!(f.speak(alice.clone(), c).await.unwrap(), Err(DeviceError::NotFound), "{c}");
+        assert_eq!(
+            f.speak(alice.clone(), c).await.unwrap(),
+            Err(DeviceError::NotFound),
+            "{c}"
+        );
     }
     // And the voice devices run nothing else.
     for c in ["stt", "tts"] {
@@ -2087,7 +2111,9 @@ async fn voice_jobs_never_cross_capabilities() {
             Err(DeviceError::NotFound)
         );
         assert_eq!(
-            f.relay.embed(&f.db, &alice, c, json!({"model": "m", "input": ["x"]})).await,
+            f.relay
+                .embed(&f.db, &alice, c, json!({"model": "m", "input": ["x"]}))
+                .await,
             Err(DeviceError::NotFound)
         );
     }
@@ -2107,7 +2133,10 @@ async fn an_offline_voice_device_fails_at_once_without_fallback() {
     );
     // Paired, but its connector never polled.
     f.relay.issue_token(&f.db, "alice", "tts").await.unwrap();
-    assert_eq!(f.speak(alice.clone(), "tts").await.unwrap(), Err(DeviceError::Offline));
+    assert_eq!(
+        f.speak(alice.clone(), "tts").await.unwrap(),
+        Err(DeviceError::Offline)
+    );
     let i = f.relay.lock();
     assert!(i.jobs.is_empty() && i.audio_bytes == 0);
 }
@@ -2130,7 +2159,9 @@ async fn voice_payloads_have_their_own_bounds() {
     assert!(size > f.relay.limits.max_request_bytes);
     assert!(size < f.relay.limits.max_transcribe_request_bytes);
     assert_eq!(
-        f.relay.dispatch_as(&f.db, &alice, "emb", Operation::Embed, big).await,
+        f.relay
+            .dispatch_as(&f.db, &alice, "emb", Operation::Embed, big)
+            .await,
         Err(DeviceError::TooLarge)
     );
     assert!(f.relay.claim(&emb).is_none());

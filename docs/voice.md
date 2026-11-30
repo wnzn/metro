@@ -91,10 +91,16 @@ local Whisper or text-to-speech server at `http://localhost:8000/v1`:
   takes none.
 - **Models are yours to add.** Add the model ids your server serves by
   hand. If the endpoint answers `GET /models`, **Refresh models** can list
-  them instead; if it doesn't, adding them by hand is enough.
+  them instead; if it doesn't, adding them by hand is enough, and
+  **Refresh models** shows the endpoint's error rather than pretending the
+  list worked.
 - Speech to text sends the recording to `POST {base URL}/audio/transcriptions`;
   text to speech sends the text to `POST {base URL}/audio/speech` and
   expects MP3 back.
+- **Sizes:** a recording may be as large as for the other options (20 MiB,
+  a WAV at most 10 minutes). The MP3 your endpoint returns may be at most
+  8 MiB; a larger answer fails with an error. These larger sizes apply only
+  to voice jobs; every other device job keeps its own limits.
 - **Your computer must be online.** The connection works only while the
   Metro desktop app is open and signed in on that computer. If it's offline,
   dictation or Read aloud fails with an error that says so. Nothing falls
@@ -110,8 +116,10 @@ local Whisper or text-to-speech server at `http://localhost:8000/v1`:
 
 **Set it up in the desktop app:**
 
-1. In **Settings → Model connections**, add a speech to text or text to
-   speech connection and choose **On this computer**.
+1. In **Settings → Voice → Speech to text** (or **Text to speech**), press
+   **Set up…** next to **On this computer**, or in **Settings → Model
+   connections** add a speech to text or text to speech connection and
+   choose **On this computer**.
 2. Press **Connect this device**, read what pairing means, enter the
    **Endpoint URL** (such as `http://localhost:8000/v1`) and agree. The
    app pairs itself; you never see a device token.
@@ -239,7 +247,13 @@ Without a usable connection both answer `409` with code `voice_not_set_up`.
   Linux (the Linux build reported "No microphone was found" on a headless
   machine, as it should), recording in a real browser, playback on each
   desktop platform, and real OpenAI or self-hosted Whisper endpoints.
-- **On this computer** (in the source, not released): no verification is
-  recorded yet, neither automated nor in a packaged desktop app, and no
-  real local speech server has been tried. Results will be recorded in
-  [acceptance.md](acceptance.md) once they exist.
+- **On this computer** (in the source, not released): verified locally
+  with automated tests only ([acceptance.md](acceptance.md#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local)):
+  the relay's per-operation bounds and its access checks when the device
+  claims a job and when it answers, and a real `metro-server` with a real
+  `metro-connector` against a loopback stand-in of an OpenAI-compatible
+  audio server (a WAV over 4 MiB in, an MP3 over 2 MiB as base64 out, a
+  key and no key, an endpoint without `GET /models`, an offline device,
+  Space sharing and leaving). Not verified: a real Whisper or
+  text-to-speech server, pairing in a packaged desktop app, and real
+  recording or playback.
