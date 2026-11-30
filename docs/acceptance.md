@@ -237,6 +237,10 @@ microphone or playback was tested in this review.
   servers. The tests use stand-ins for the browser recorder and launcher.
 - The real-app visual gate, real microphone permission/capture and audio
   playback were not exercised in this lane.
+- Windows signing fixture follow-up: `python3 -m unittest discover -s
+  packaging/windows-signing -p 'test_*.py'` passed (35 passed, 6 skipped).
+  The branded inventory fixture uses the checkout's notification sound;
+  production inventory validation is unchanged.
 
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 

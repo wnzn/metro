@@ -483,6 +483,7 @@ class SeedSources(unittest.TestCase):
                     package.copy(source / rel, nsh / "assets" / rel)
             font = nsh / "assets" / package.INTER_FONT
             package.copy(source / package.INTER_FONT, font)
+            package.copy(source / package.NOTIFY_SOUND, nsh / "assets" / package.NOTIFY_SOUND)
             (nsh / "app.json").write_text(json.dumps({"name": "Metro", "id": package.APP_ID, "version": version}))
             cap = package.read_json(source / "nsh.json")["capabilities"]
             cap = {**cap, "network": {"http": [], **cap["network"]},
