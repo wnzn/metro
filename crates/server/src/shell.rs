@@ -375,6 +375,25 @@ impl Approvals {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// Cancel the approvals waiting in thread `room_id` of `space_id`,
+    /// which is being deleted: nobody can decide them any more, and no
+    /// event records it (the thread's events go with it). Called inside the
+    /// deleting transaction, so a decision can't slip in between.
+    pub(crate) fn room_deleted(&self, space_id: &str, room_id: &str) -> usize {
+        let mut pending = self.lock();
+        let ids: Vec<String> = pending
+            .iter()
+            .filter(|(_, p)| p.space_id == space_id && p.room_id == room_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            if let Some(p) = pending.remove(id) {
+                let _ = p.tx.send(Resolution::Cancelled);
+            }
+        }
+        ids.len()
+    }
 }
 
 /// One `workspace_shell` call, as the agent made it.

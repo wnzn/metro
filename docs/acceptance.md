@@ -3,6 +3,50 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Space thread deletion (2026-11-30, threaddelete lane, local)
+
+Not a release result. The threaddelete lane ran these on the server
+source, with `CARGO_TARGET_DIR` on the lane's own target and
+`CARGO_BUILD_JOBS=4`:
+
+- `cargo test -p metro-server --lib`: 492 passed, 1 ignored. They include
+  four focused `thread_deletion::` unit tests: nothing reaches a deleted
+  thread and tags of it are refused; only exact links to the thread
+  outside code are unlinked (code keeps them); agents' links to it become
+  labels, both in stored replies and in replies or results appended
+  after deletion; and removing a tag keeps the message's other tags.
+- `cargo test -p metro-server --test thread_deletion`: 4 passed (only the
+  owner deletes, never a top-level room; everything in the thread goes; a
+  tombstoned anchor goes with its thread; a running run stops and writes
+  nothing after).
+- Integration suites, all passed: `api` 24, `archive` 3, `attachments` 10,
+  `chat_threads` 5, `compaction` 9, `device_relay` 7,
+  `message_lifecycle` 28, `message_time` 5, `meta_agent` 18,
+  `notifications` 5, `pages` 30, `providers` 17, `refs` 2, `replies` 11,
+  `schedules` 2, `shell` 9, `steering` 14 and `web_search` 21.
+- `--test model_routing`: 23 passed, 1 failed
+  (`space_agents_are_owner_managed_and_member_readable`). The test still
+  expects 11 default tools, but HEAD already has 12. This lane doesn't
+  change it, and the failure was reproduced independently.
+- `cargo clippy -p metro-server --all-targets -- -D warnings` and
+  `cargo fmt --all --check` passed.
+
+Desktop and web app, in `apps/desktop` with the pinned NSH 0.6.1:
+
+- `nsh check` passed (final run).
+- `nsh test` on each file, all passed:
+  `src/features/space/DeleteThread.test.tsx` 4,
+  `src/features/replies/Replies.test.tsx` 13 (4 new) and
+  `src/features/Conversation.test.tsx` 22. Unchanged neighbouring files
+  also passed: `src/features/Archive.test.tsx` 5,
+  `src/features/Shell.test.tsx` 24,
+  `src/features/chatThreads/ChatThreads.test.tsx` 6 and
+  `Navigation.test.tsx` 2.
+
+The desktop tests ran headless on the Linux and iOS profiles against the
+test fake server. Not run: a native GUI, a real browser, or the desktop
+app against a real server.
+
 ## Source only: Archive (2026-11-30, archive lane, local)
 
 Not a release result. The archive lane ran these on the server, API,

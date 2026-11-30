@@ -34,7 +34,7 @@
 //   here with onTransientClear / onSessionEnd).
 
 import { announce, batch, computed, effect, signal, Storage, untracked } from "nsh";
-import { ApiError, createClient, isCanonicalMessageRow, parseDeletion, parseReaction } from "./api/client";
+import { ApiError, createClient, isCanonicalMessageRow, parseDeletion, parseReaction, parseRoomDeleted } from "./api/client";
 import type { ChatDelivery, ChatThread, Client, Deletion, Me, Member, Mention, ReplyAddress, Room, RoomEvent, Run, Space, SpaceMessageBody, TurnModelChoice } from "./api/client";
 export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
@@ -1987,6 +1987,23 @@ function tombstoneOf(e: RoomEvent): RoomEvent {
     ...(e.createdAt ? { createdAt: e.createdAt } : {}), ...(e.replies ? { replies: e.replies } : {}) };
 }
 
+/**
+ * Threads of `scope` were deleted: their anchors lose the reply summary, and
+ * a tombstone kept only for one of them goes too (the server removed it).
+ */
+function detachThreads(scope: string, gone: ReadonlySet<string>, rows: readonly RoomEvent[]): readonly RoomEvent[] {
+  if (!gone.size || !rows.some(row => row.replies && gone.has(row.replies.roomId))) return rows;
+  const next = rows.filter(row => {
+    if (!row.replies || !gone.has(row.replies.roomId)) return true;
+    if (row.kind === "deleted") return false;
+    // Keep the canonical row identity used to bind private sender notices.
+    delete row.replies;
+    return true;
+  });
+  eventsByScope.set({ ...eventsByScope(), [scope]: next });
+  return next;
+}
+
 /** Removes (or tombstones) deleted events of `scope` and drops their reactions; the rows after. */
 function applyDeletions(scope: string, deletions: readonly Deletion[], rows: readonly RoomEvent[] = eventsByScope()[scope] ?? EMPTY_EVENTS): readonly RoomEvent[] {
   if (!deletions.length) return rows;
@@ -3138,6 +3155,7 @@ function endSession() {
     commandHint.set(null);
     demoPending.set(false);
     creatingRoom.set(false);
+    deletingRoom.set(false);
     creatingSpace.set(false);
     actionError.set(null);
     notice.set(null);
@@ -3307,18 +3325,19 @@ function recordRoomDenial(key: string, request: number) {
   return true;
 }
 
-function closeDeniedReply(sid: string, roomId: string) {
+function closeDeniedReply(sid: string, roomId: string, say = true) {
   const pane = openedReply();
   if (activeSpaceId() !== sid || !(pane && (pane.roomId === roomId || pane.parentId === roomId) ||
     openingReply() && activeRoomId() === roomId)) return;
   batch(() => {
     if (pane) forgetReplySelection(scopeKey(sid, pane.roomId));
     clearReplyPane();
-    notice.set("That thread is no longer available.");
+    if (say) notice.set("That thread is no longer available.");
   });
 }
 
-async function dropLostRoom(spaceId: string, roomId: string, request: number, show: boolean) {
+/** `deleted`: this app deleted it, so nothing needs explaining. */
+async function dropLostRoom(spaceId: string, roomId: string, request: number, show: boolean, deleted = false) {
   const key = scopeKey(spaceId, roomId);
   if (!recordRoomDenial(key, request)) return;
   const valid = guard(spaceId);
@@ -3330,8 +3349,9 @@ async function dropLostRoom(spaceId: string, roomId: string, request: number, sh
   }
   cursors.delete(key);
   if (lastRoomBySpace.get(spaceId) === roomId) lastRoomBySpace.delete(spaceId);
+  const lost = roomsOf(spaceId).find(r => r.id === roomId);
   batch(() => {
-    closeDeniedReply(spaceId, roomId);
+    closeDeniedReply(spaceId, roomId, !deleted);
     forgetReplySelection(key);
     forgetSenderNotices(key);
     roomsBySpace.set({ ...roomsBySpace(), [spaceId]: roomsOf(spaceId).filter(r => r.id !== roomId) });
@@ -3346,11 +3366,59 @@ async function dropLostRoom(spaceId: string, roomId: string, request: number, sh
     const { [key]: _reactions, ...reactions } = reactionsByScope();
     reactionsByScope.set(reactions);
     if (activeSpaceId() === spaceId && activeRoomId() === roomId) {
-      activeRoomId.set(pickRoom(spaceId, roomsOf(spaceId)));
-      if (show && basePlace() === "space") notice.set("That room is no longer available.");
+      // A thread leaves for the room it came from, if that is still listed.
+      const parent = lost?.parentRoomId && roomsOf(spaceId).find(r => r.id === lost.parentRoomId && r.anchorEventId === undefined);
+      activeRoomId.set(parent ? parent.id : pickRoom(spaceId, roomsOf(spaceId)));
+      if (show && basePlace() === "space") notice.set(lost?.parentRoomId ? "That thread is no longer available." : "That room is no longer available.");
       else if (basePlace() === "space") actionError.set(null);
     }
   });
+}
+
+/** A Space thread is being deleted. */
+export const deletingRoom = signal(false);
+
+/**
+ * Deletes Space thread `rid` of `sid` and everything in it, after the owner
+ * confirmed; leaves it for its parent room if it is open. Resolves false if
+ * the session, Space or thread changed meanwhile (nothing to report); throws
+ * the server's refusal. A 404 means it is already gone: the list is rechecked.
+ */
+export async function deleteSpaceThread(sid: string, rid: string): Promise<boolean> {
+  const c = client;
+  const thread = roomsOf(sid).find(r => r.id === rid);
+  if (!c || deletingRoom() || !thread?.parentRoomId || spaces().find(s => s.id === sid)?.role !== "owner") return false;
+  const valid = guard(sid);
+  const sameSession = guard();
+  deletingRoom.set(true);
+  try {
+    await c.deleteRoom(sid, rid);
+    if (!valid()) return false;
+    // The server's confirmation outranks every read that started before it.
+    await dropLostRoom(sid, rid, nextAccessRequest(), false, true);
+    if (!valid()) return false;
+    // Its anchor stays, without the reply summary; the parent's `room_deleted` says the same later.
+    if (thread.anchorEventId !== undefined) {
+      const parent = scopeKey(sid, thread.parentRoomId);
+      detachThreads(parent, new Set([rid]), eventsByScope()[parent] ?? EMPTY_EVENTS);
+    }
+    announce("Thread deleted");
+    lastListsRefresh = 0;
+    kick();
+    return true;
+  } catch (error) {
+    if (sameSession() && error instanceof ApiError && error.kind === "auth") {
+      disconnect(error.message);
+      return false;
+    }
+    if (!valid()) return false;
+    if (error instanceof ApiError && error.kind === "not_found") void lostAccess(sid, rid);
+    else if (error instanceof ApiError && error.kind === "forbidden") void lostAccess(sid, null);
+    throw error;
+  } finally {
+    // A Space purged meanwhile still frees it; a new session reset it already.
+    if (sameSession()) deletingRoom.set(false);
+  }
 }
 
 /**
@@ -3665,11 +3733,22 @@ function merge(key: string, events: RoomEvent[]): number {
   const shown: RoomEvent[] = [];
   let reactions: Reactions | null = null;
   const deletions: Deletion[] = [];
+  const goneThreads = new Set<string>();
   for (const event of fresh) {
     if (event.kind === "message_deleted") {
       // Like a reaction: a change to an earlier row, never a line of its own.
       const d = parseDeletion(event);
       if (d) deletions.push(d);
+      continue;
+    }
+    if (event.kind === "room_deleted") {
+      // A thread of this room was deleted: never a line; the room list drops
+      // it (and leaves it if open), its anchors lose their reply summary.
+      const rid = parseRoomDeleted(event);
+      if (rid && !isChatScope(key)) {
+        goneThreads.add(rid);
+        lastListsRefresh = 0;
+      }
       continue;
     }
     if (event.kind !== "reaction") {
@@ -3713,6 +3792,7 @@ function merge(key: string, events: RoomEvent[]): number {
       eventsByScope.set({ ...eventsByScope(), [key]: rows });
     }
     rows = applyDeletions(key, deletions, rows);
+    rows = detachThreads(key, goneThreads, rows);
     reconcileSenderNotices(key, through, rows);
   });
   return fresh.length;

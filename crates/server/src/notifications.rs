@@ -22,8 +22,8 @@
 //! (no request per conversation) and, after a cursor, the new events worth
 //! a notification. Every read rechecks access: only Spaces the person is a
 //! member of now, their own DMs and their own Chat. Previews are bounded.
-//! Leaving or removal from a Space, deleting it, deleting a Chat thread and
-//! purging a DM remove the matching rows.
+//! Leaving or removal from a Space, deleting it, deleting a Space thread or
+//! a Chat thread and purging a DM remove the matching rows.
 
 use axum::extract::{Path, Query, State, rejection::QueryRejection};
 use axum::http::StatusCode;
@@ -112,6 +112,19 @@ pub fn member_removed(conn: &Connection, space_id: &str, user_id: &str) -> rusql
 
 pub fn space_deleted(conn: &Connection, space_id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM notify_state WHERE scope = ?1", [space_id])?;
+    Ok(())
+}
+
+/// Everyone's read position and mute of thread `thread` of `space_id`.
+pub fn space_thread_deleted(
+    conn: &Connection,
+    space_id: &str,
+    thread: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM notify_state WHERE scope = ?1 AND conv = ?2",
+        params![space_id, thread],
+    )?;
     Ok(())
 }
 

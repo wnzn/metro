@@ -2,7 +2,8 @@
 
 - **Archive** (desktop and web app): archive Space threads, your Chat
   threads, Spaces and Pages for yourself only. Thread rows show
-  **Archive** (and, for Chat threads, **Delete**) on hover or focus;
+  **Archive** (and **Delete** for Chat threads and, for the Space owner,
+  Space threads) on hover or focus;
   Spaces and Pages use their existing menus. The **Archive** page next to
   **Scheduled tasks** lists what you archived, with **Open** and
   **Unarchive**. A new message or reply in an archived thread brings it
@@ -10,6 +11,15 @@
   `GET /v1/archive`, `PUT|DELETE /v1/archive/{kind}/{id}`, and an
   `archived` flag in lists. A 0.7.0 database gains the table on first
   start. See [Archive](spaces.md#archive).
+- **Delete Space threads.** The Space owner can permanently delete an
+  agent-made or reply thread (not a top-level room) after a confirmation,
+  from its sidebar row or **Thread options**, or with
+  `DELETE /v1/spaces/{sid}/rooms/{rid}`. The thread's own messages,
+  reactions, attachment links, search entries, summaries, usage, pending
+  work, archive entries, read positions and mutes go in one transaction,
+  and its runs stop. The parent room keeps its messages, the anchor and
+  completions the thread already posted there included.
+  See [Deleting a thread](spaces.md#deleting-a-thread).
 - **Unread counts and notifications.** The navigation shows unread counts
   on Spaces, rooms, threads, Chat threads and DMs, accented when someone
   named or replied to you. Mute a Space, room, thread or conversation from

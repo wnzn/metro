@@ -1738,17 +1738,37 @@ async fn execute_room_run(
         };
         let mirror = truncate(&mirror, limits.max_event_text);
         // Tagged with the thread's turn, so it can be linked to it; it is
-        // a result, not a lifecycle event.
-        state
-            .append_with(
-                space_id,
-                parent,
-                kind::THREAD,
-                &Author::server(actor::AGENT),
-                &mirror,
-                Some(turn),
-            )
+        // a result, not a lifecycle event. Only while the thread exists,
+        // checked under the same lock: a deleted thread's result never
+        // reaches its parent.
+        let (sid, parent, thread, turn) = (
+            space_id.to_owned(),
+            parent.clone(),
+            room.id.clone(),
+            turn.clone(),
+        );
+        let mirrored = state
+            .db
+            .call(move |db| {
+                let conn = db.lock();
+                if crate::db::Db::room_in(&conn, &sid, &thread)?.is_none() {
+                    return Err(crate::db::ThreadGone.into());
+                }
+                crate::db::Db::append_event_in(
+                    &conn,
+                    &sid,
+                    &parent,
+                    kind::THREAD,
+                    &Author::server(actor::AGENT),
+                    &mirror,
+                    &Addressed::room(),
+                    Some(&turn),
+                )
+            })
             .await;
+        if let Err(e) = mirrored {
+            crate::db::log_append_error(&e, "mirroring a thread's result");
+        }
     }
 }
 

@@ -907,6 +907,14 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
+    /** Deletes a Space thread and everything in it (owner only); `{ deleted: true }` or an empty 204 confirms it. */
+    async deleteRoom(spaceId: string, roomId: string): Promise<void> {
+      const data = await request("DELETE", room(spaceId, roomId));
+      if (data !== null && !(isObject(data) && data.deleted === true)) {
+        throw new ApiError("protocol", "The server did not confirm the deletion.");
+      }
+    },
+
     async replyThread(spaceId: string, roomId: string, eventId: number): Promise<Room> {
       const data = await request("POST", `${room(spaceId, roomId)}/events/${eventId}/thread`);
       if (!isRoom(data) || data.anchor_event_id !== eventId || String(data.parent_room_id) !== roomId || String(data.id) === roomId) {
@@ -1828,6 +1836,18 @@ export function parseDeletion(event: RoomEvent): Deletion | null {
     if (isObject(v) && isEventId(v.target_event_id) && typeof v.tombstone === "boolean") {
       return { targetEventId: v.target_event_id, tombstone: v.tombstone };
     }
+  } catch {
+    /* malformed: ignore */
+  }
+  return null;
+}
+
+/** The thread a `room_deleted` event (in its parent room) names: the JSON `{ room_id }` of its text. */
+export function parseRoomDeleted(event: RoomEvent): string | null {
+  if (event.kind !== "room_deleted") return null;
+  try {
+    const v = JSON.parse(event.text);
+    if (isObject(v) && typeof v.room_id === "string" && v.room_id) return v.room_id;
   } catch {
     /* malformed: ignore */
   }

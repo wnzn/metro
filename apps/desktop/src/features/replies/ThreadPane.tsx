@@ -5,6 +5,7 @@ import { ActionsMenu, Column, IconButton, IconMark, Label, Row } from "../../ui"
 import { ThreadAnchor, Transcript } from "../Conversation";
 import { RoomIconMenu } from "../space/RoomIconMenu";
 import { archiveAction } from "../archiveState";
+import { deleteThreadAction } from "../space/DeleteThreadDialog";
 
 export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose: () => void; composer: JSX.Element }) {
   const thread = () => rooms().find(r => r.id === replyPane()?.roomId);
@@ -20,7 +21,10 @@ export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose
             <RoomIconMenu spaceId={activeSpace()?.id ?? ""} roomId={r().id} icon={r().icon} thread />
           }</If>
           <If when={thread()}>{r => <ActionsMenu label="Thread options" testID="reply-thread-actions"
-            items={[archiveAction({ kind: "thread", id: r().id, spaceId: activeSpace()?.id }, `reply-thread-archive:${r().id}`, r().archived)]} />}</If>
+            items={[
+              archiveAction({ kind: "thread", id: r().id, spaceId: activeSpace()?.id }, `reply-thread-archive:${r().id}`, r().archived),
+              ...deleteThreadAction(activeSpace()?.id, r(), `reply-thread-delete:${r().id}`),
+            ]} />}</If>
           <IconButton icon="close" accessibilityLabel="Close thread" onPress={props.onClose} testID="close-thread" />
         </Row>
       </Row>

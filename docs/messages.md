@@ -227,8 +227,9 @@ notification; muting a Space mutes all its rooms and threads.
 
 Notifications include only what you can read now: the server rechecks your
 Space membership, DM participation and Chat ownership on every read.
-Leaving or being removed from a Space, deleting a Space or a Chat thread,
-and a purged DM remove your read positions and mutes there. On macOS, the
+Leaving or being removed from a Space, deleting a Space, a Space thread
+or a Chat thread, and a purged DM remove your read positions and mutes
+there. On macOS, the
 ad hoc signed app may be unable to show system notifications; Settings
 says so.
 
