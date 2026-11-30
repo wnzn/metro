@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.2](docs/released-0.7.2.md); for later changes, see
+[New in Metro 0.7.3](docs/released-0.7.3.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -141,7 +141,7 @@ The rules describe the current source. For the published changes, see
     then `skill.read` to every readable list holding `workspace.read`.
   - 0.7.1: `space_search` to every readable list
     (`agent_space_search_v071`).
-  - 0.7.3 (source): `browser` to every readable list
+  - 0.7.3: `browser` to every readable list
     (`agent_browser_tool_v073`). Owners can remove it after the upgrade.
 
   Shell and browser stay gated by their own policies below.
@@ -655,12 +655,12 @@ The rules describe the current source. For the published changes, see
 ### Agent browser
 
 - `browser` in an agent's allowlist (or the person's Chat browser switch,
-  both on by default in the source) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
+  both on by default since 0.7.3) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
-  runner, another person's app or the web app. For unreleased public
-  HTTPS browsing, the desktop needs a working WebView, not a saved site.
+  runner, another person's app or the web app. For public HTTPS browsing
+  since 0.7.3, the desktop needs a working WebView, not a saved site.
   Saved sites are device-only and byte-bounded, with no count ceiling;
   legacy `METRO_BROWSER_DEV_ORIGINS` is read-only (at most 32, all or
   nothing). A private development origin needs explicit local
@@ -689,7 +689,7 @@ The rules describe the current source. For the published changes, see
   time**; legacy `allow` also asks) / `public_always` (**Allow always**,
   a new explicit option). A personal default plus per-Space overrides
   (`null` inherits), removed on leaving and with the Space.
-  The 0.7.3 source enables the personal Chat browser switch once
+  The 0.7.3 upgrade enables the personal Chat browser switch once
   (`browser_chat_default_v073`): old saved Off values cannot be
   distinguished from the old default. Later changes persist; the
   migration changes no browser policy or Space override.
@@ -1009,21 +1009,21 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.2**, stable GitHub release `v0.7.2`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.2, 2026-11-30T19:15:11Z),
-  tag on `df93255` (PR #35), made by CI run 46488069433, with 22 assets,
+- **Current release: Metro 0.7.3**, stable GitHub release `v0.7.3`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.3, 2026-11-30T22:29:14Z),
+  tag on `8b2ce30` (PR #37), made by CI run 46521888001, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-072-2026-11-30-github-release-v072)):
-  `Metro-0.7.2-linux-x64.tar.gz`, `Metro-0.7.2-windows-x64.zip`,
-  `Metro-0.7.2-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.2-macos-arm64.tar.gz`, `Metro-runner-0.7.2-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-073-2026-11-30-github-release-v073)):
+  `Metro-0.7.3-linux-x64.tar.gz`, `Metro-0.7.3-windows-x64.zip`,
+  `Metro-0.7.3-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.3-macos-arm64.tar.gz`, `Metro-runner-0.7.3-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.2`, `ghcr.io/wnzn/metro-runner:v0.7.2`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.2` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.3`, `ghcr.io/wnzn/metro-runner:v0.7.3`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.3` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
   archive is ad hoc signed.
-- Earlier releases (0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
+- Earlier releases (0.7.2 on `df93255`, 0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
   0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
   0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and

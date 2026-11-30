@@ -3,12 +3,12 @@
 This guide uses published installers. See [Updates](updates.md) for the
 update controls and read-only journal diagnostics.
 
-> **Latest release: [Metro 0.7.2](https://github.com/wnzn/metro/releases/tag/v0.7.2)**
-> (2026-11-30, from `df93255`). Releases are published automatically when a
+> **Latest release: [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**
+> (2026-11-30, from `8b2ce30`). Releases are published automatically when a
 > version bump is merged into the protected `main` branch
 > ([how](#official-releases)). Its `SHA256SUMS` is signed with Sigstore; its
 > Windows files are **not** code-signed. What was checked is in
-> [acceptance](acceptance.md#published-metro-072-2026-11-30-github-release-v072).
+> [acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073).
 >
 > This page describes the per-user installer scripts at `fb7cb06`, the
 > Windows MSI from `ff28b09` onwards, and the desktop's runner screen at
@@ -93,7 +93,7 @@ run's `windows-distribution / preview` job on a GitHub `windows-2025`
 runner installed the unsigned MSI into a chosen folder, checked its
 payload, ran the server and uninstalled it, and passed the MSI lane's
 native tests (upgrade, repair, refused downgrade, uninstall), all unattended
-in the [0.7.2 release](acceptance.md#published-metro-072-2026-11-30-github-release-v072)
+in the [0.7.3 release](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
 and earlier releases
 ([0.7.1 release record](acceptance.md#published-metro-071-2026-11-30-github-release-v071), [0.7.0](acceptance.md#published-metro-070-2026-11-29-github-release-v070), [0.6.5](acceptance.md#published-metro-065-2026-11-28-github-release-v065), [0.6.4](acceptance.md#published-metro-064-2026-11-28-github-release-v064), [0.6.3](acceptance.md#published-metro-063-2026-11-27-github-release-v063), [0.6.2](acceptance.md#published-metro-062-2026-11-27-github-release-v062), [0.6.1](acceptance.md#published-metro-061-2026-11-27-github-release-v061), [0.6.0](acceptance.md#published-metro-060-2026-11-26-github-release-v060), [0.5.1](acceptance.md#published-metro-051-2026-11-26-github-release-v051), [0.5.0](acceptance.md#published-metro-050-2026-11-25-github-release-v050), [0.4.0](acceptance.md#published-metro-040-2026-11-25-github-release-v040), [0.3.2](acceptance.md#published-metro-032-2026-11-24-github-release-v032)).
 Earlier local desktop GUI smoke tests ran under Wine on Linux, not on
@@ -123,8 +123,8 @@ wizard on native Windows.** See the [MSI notes](../packaging/windows-msi/README.
   an unknown publisher, and to check the file against its SHA-256 checksum
   (`SHA256SUMS`) before installing. Windows SmartScreen may warn about it. Only a signed release
   has `Metro-<version>-windows-x64.msi`, signed with Authenticode ([check
-  it](#check-a-download)). The 0.7.2 release has the unsigned
-  `Metro-0.7.2-windows-x64.unsigned-preview.msi` only.
+  it](#check-a-download)). The 0.7.3 release has the unsigned
+  `Metro-0.7.3-windows-x64.unsigned-preview.msi` only.
 
 ### The portable ZIP and `install-metro-windows.ps1`
 
@@ -155,8 +155,8 @@ The ZIP runs from any folder you extract it to
 
 ## Desktop on macOS
 
-**Metro 0.6.5 was the first release with a Mac download.** In 0.7.2,
-`Metro-0.7.2-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
+**Metro 0.6.5 was the first release with a Mac download.** In 0.7.3,
+`Metro-0.7.3-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
 and `install-metro-macos.sh`.
 
 - **Apple silicon only.** It needs macOS 14 or newer. There's no Intel Mac
@@ -180,7 +180,7 @@ and `install-metro-macos.sh`.
   the app but keeps your data.
 - **Updates are manual.** Metro on macOS doesn't update itself. Install
   each new version with `install-metro-macos.sh update`.
-- **Checked in CI.** The [0.7.2 release build](acceptance.md#published-metro-072-2026-11-30-github-release-v072)
+- **Checked in CI.** The [0.7.3 release build](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
   installed it on Metro's Mac runner and passed headless checks of the
   signatures, bundle files and bundled server. It did not open an app
   window. No person has installed it on a Mac.
@@ -368,7 +368,7 @@ sh metro-runner-container.sh status
 - On a Linux host, the token file must be readable by the image's runner
   user (uid 1000); otherwise use the native runner.
 - The image named by `--version` is the GHCR runner image
-  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.2
+  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.3
   (`linux/amd64`, `linux/arm64`).
 
 ### Networking
@@ -419,9 +419,9 @@ that.
 
 ## Official releases
 
-> **This process published [Metro 0.7.2](https://github.com/wnzn/metro/releases/tag/v0.7.2)**
-> on 2026-11-30, from `df93255`, in CI run
-> [46488069433](https://github.com/wnzn/metro/actions/runs/46488069433).
+> **This process published [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**
+> on 2026-11-30, from `8b2ce30`, in CI run
+> [46521888001](https://github.com/wnzn/metro/actions/runs/46521888001).
 > There's no Windows code-signing setup, so releases ship Windows unsigned
 > for now ([deploy.md](deploy.md#windows-releases-signed-or-unsigned)).
 
