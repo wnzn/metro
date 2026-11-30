@@ -119,7 +119,7 @@ test("in a Space room, the # button lists that Space's items; a refused tag keep
   expect(sent.body.refs).toEqual([{ kind: "file", id: "as_spec", start: 4, end: 13 }]);
 });
 
-test("an agent's tagged image is a chip and an inline preview read through the Library; one the reader can't open shows its name only", async () => {
+test("an agent's tagged image (and an attached image) is a chip and an inline preview read through the Library; one the reader can't open shows its name only", async () => {
   const w = libraryWorld();
   const spec = w.addAsset("bob", "acme", "spec.png", "PNG-BYTES");
   const hidden = w.addAsset("bob", null, "private.png", "PNG-BYTES");
@@ -127,6 +127,11 @@ test("an agent's tagged image is a chip and an inline preview read through the L
     kind: "agent", actor: "agent",
     text: `See [the spec](metro:file/${spec.id}) and [bob's](metro:file/${hidden.id}).`,
   });
+  const shot = w.addAsset("bob", "acme", "shot.png", "PNG-BYTES");
+  const attached = w.f.post("acme/lobby", {
+    kind: "message", actor: "bob", actor_id: "bob", text: "a screenshot",
+    attachments: [{ asset_id: shot.id, name: "shot.png", mime_type: "image/png", kind: "png", size_bytes: 9 }],
+  } as any);
   const app = await open("../../../App.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1200, height: 800 });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
@@ -143,4 +148,6 @@ test("an agent's tagged image is a chip and an inline preview read through the L
   const reads = w.l.log.filter((r: { path: string }) => r.path === `/v1/library/assets/${spec.id}/content`);
   expect(reads.length).toBe(1);
   expect(w.l.log.some((r: { path: string }) => r.path === `/v1/library/assets/${hidden.id}/content`)).toBe(false);
+  // An attached image previews the same way.
+  await app.waitFor(`id:ref-images:${attached.id}`);
 });

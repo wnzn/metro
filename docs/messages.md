@@ -36,9 +36,10 @@ and you tag it again. A tag is never moved to another item.
 
 In the conversation a tag is a chip. Pressing it opens the item (a Space,
 room, Page or the file in the Library) with your access checked again; a
-reader who can't open it sees its name only. A tagged image (PNG or JPEG,
-up to 4 MiB) also shows as a small preview under the message, read
-through the Library with your own access; press it to open it whole.
+reader who can't open it sees its name only. A tagged or attached image
+(PNG or JPEG, up to 4 MiB) also shows as a small preview under the
+message, read through the Library with your own access; press it to open
+it whole.
 Remote images in Markdown stay blocked.
 
 Agents see a message's tags as each item's name, kind and id, as data,
