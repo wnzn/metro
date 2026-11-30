@@ -17,21 +17,121 @@ chat: your own, or one someone shared with you.
   request text or generated audio. This does not change how Metro stores
   the original message or a dictated draft you later send.
 - Whoever runs the endpoint hears the recording or receives the text:
-  OpenAI, your operator's server, or, for a connection someone shared with
-  you, that person's endpoint. The owner of a shared connection may also pay
-  for what you use.
+  OpenAI, your operator's server, the endpoint on your own computer, or,
+  for a connection someone shared with you, that person's endpoint or
+  computer. The owner of a shared connection can see your requests and may
+  also pay for what you use.
+- Every voice request goes through the Metro server, whichever option you
+  use, including **On this computer**: the server passes the recording or
+  text to your computer and the answer back. It holds that job in memory
+  only while it's open, and doesn't store it.
+
+## Choose where voice runs
+
+Each kind of connection (speech to text, text to speech) can be added in
+one of three ways. They follow the same rules as every other
+[model connection](settings.md#which-model-a-run-uses): personal unless you
+share them, checked again on every use, and never replaced by another
+connection when the one you chose can't be used.
+
+| Option | Where the endpoint runs | URL rule | Key |
+| --- | --- | --- | --- |
+| **OpenAI** | OpenAI's API, called by the Metro server | OpenAI's own endpoint | Your OpenAI API key, stored encrypted on the server |
+| **Custom endpoint** | An OpenAI-compatible server, called by the Metro server | Exactly one of the URLs your operator approved; plain HTTP is allowed if the operator listed it | Optional, stored encrypted on the server |
+| **On this computer** (in the source, not released) | An OpenAI-compatible server your computer can reach, called by the Metro desktop app on your computer | `https://`, or plain `http://` only to this computer (`localhost`, `127.0.0.1`, `::1`) | Optional, stored only on your computer |
+
+### OpenAI
+
+*OpenAI speech to text* uses OpenAI's `POST /v1/audio/transcriptions`;
+its model starts as `whisper-1`. *OpenAI text to speech* uses
+`POST /v1/audio/speech`; its model starts as `gpt-4o-mini-tts`. Both use
+your own OpenAI API key, which the server stores encrypted and never shows
+again.
+
+### Custom endpoint
+
+*Speech to text on an approved endpoint* and *Text to speech on an approved
+endpoint* use an OpenAI-compatible `POST /audio/transcriptions` or
+`POST /audio/speech` server, such as a self-hosted Whisper server. The
+Metro server calls it, so the base URL must be exactly one of the URLs the
+operator listed in `METRO_PROVIDER_ALLOWED_BASE_URLS`
+([settings.md](settings.md#operator-settings)). Plain HTTP is allowed when
+the operator listed it that way. The key is optional.
+
+**If your operator hasn't approved any URL**, or not the one you need, you
+can't use this option. Ask the operator to add the exact base URL (for
+example `http://whisper.internal:8000/v1`) to
+`METRO_PROVIDER_ALLOWED_BASE_URLS` and restart the server. If the server
+runs on your own computer and you just want to use a local speech server,
+**On this computer** needs no operator change.
+
+### On this computer
+
+> **In the source, not released.** This option is in Metro's source after
+> 0.7.1 and isn't in any published release yet. See
+> [In the source, not released](next-source.md).
+
+The `device-transcription` (speech to text) and `device-speech` (text to
+speech) connections run on your own computer, like the other
+[device connections](settings.md#device-connections). The Metro desktop
+app on your computer calls your OpenAI-compatible endpoint, for example a
+local Whisper or text-to-speech server at `http://localhost:8000/v1`:
+
+- **The URL follows the same rules as an on-device chat endpoint**
+  ([`device-openai-compatible`](settings.md#kind-device-openai-compatible)):
+  `https://` to any host, or plain `http://` only to this computer
+  (`localhost`, `127.0.0.1` and the rest of `127.0.0.0/8`, `::1`). Plain
+  HTTP to another machine, a LAN address or a Tailscale host is refused;
+  use HTTPS for those. No user name or password in the URL, no query or
+  fragment, and redirects aren't followed. The operator's allowlist
+  doesn't apply, because the server never calls this URL.
+- **The URL is set on your computer only.** The server never receives it.
+- **The key is optional** and stays on your computer, sent only to that
+  endpoint. Choose **This endpoint needs no key** for a local server that
+  takes none.
+- **Models are yours to add.** Add the model ids your server serves by
+  hand. If the endpoint answers `GET /models`, **Refresh models** can list
+  them instead; if it doesn't, adding them by hand is enough.
+- Speech to text sends the recording to `POST {base URL}/audio/transcriptions`;
+  text to speech sends the text to `POST {base URL}/audio/speech` and
+  expects MP3 back.
+- **Your computer must be online.** The connection works only while the
+  Metro desktop app is open and signed in on that computer. If it's offline,
+  dictation or Read aloud fails with an error that says so. Nothing falls
+  back to OpenAI, a custom endpoint, the server or another person's
+  connection.
+- **The server still relays.** The recording or text goes from your app to
+  the Metro server, then to your computer, and the answer comes back the
+  same way. The server holds it in memory only while that job is open and
+  doesn't store, log or index it.
+- **Sharing** works as for other device connections. If you share one,
+  the requests of the people you share it with go through your computer and
+  your endpoint, and you can see them.
+
+**Set it up in the desktop app:**
+
+1. In **Settings → Model connections**, add a speech to text or text to
+   speech connection and choose **On this computer**.
+2. Press **Connect this device**, read what pairing means, enter the
+   **Endpoint URL** (such as `http://localhost:8000/v1`) and agree. The
+   app pairs itself; you never see a device token.
+3. Save the endpoint's key on this computer, or choose **This endpoint
+   needs no key**.
+4. Add the model your server uses, or press **Refresh models** if it lists
+   them.
+5. Test it in **Settings → Voice** with **Record a test** or **Play a
+   sample**, below.
+
+**The web app can't pair this computer.** Setting up **On this computer**
+needs the desktop app; the web app shows *Available in the desktop app*
+instead. Once a desktop app has paired it, the connection is relayed by the
+server like any other device connection, so it answers only while that
+desktop app is open and online.
 
 ## Set it up
 
-1. In **Settings → Model connections**, add a connection:
-   - **Speech to text**: *OpenAI speech to text* (your OpenAI API key; the
-     model starts as `whisper-1`) or *Speech to text on an approved
-     endpoint* (an OpenAI-compatible `POST /audio/transcriptions` server,
-     such as a self-hosted Whisper server, that your operator approved).
-   - **Text to speech**: *OpenAI text to speech* (your OpenAI API key; the
-     model starts as `gpt-4o-mini-tts`) or *Text to speech on an approved
-     endpoint* (an OpenAI-compatible `POST /audio/speech` server).
-
+1. In **Settings → Model connections**, add a speech to text or text to
+   speech connection with one of the [options above](#choose-where-voice-runs).
    Your first connection of each kind becomes your default for it.
 2. In **Settings → Voice**:
    - **Speech to text**: choose the connection (your default, or one you
@@ -41,11 +141,6 @@ chat: your own, or one someone shared with you.
      `alloy`; OpenAI offers alloy, ash, ballad, coral, echo, fable, nova,
      onyx, sage, shimmer and verse, and other endpoints list their own),
      then **Play a sample**.
-
-An approved endpoint may use plain HTTP; it must be exactly one of the URLs
-the operator listed in `METRO_PROVIDER_ALLOWED_BASE_URLS`
-([settings.md](settings.md#operator-settings)). There are no voice
-connections on your device.
 
 See [Text to speech settings](screenshots/settings-text-to-speech.png).
 
@@ -144,3 +239,7 @@ Without a usable connection both answer `409` with code `voice_not_set_up`.
   Linux (the Linux build reported "No microphone was found" on a headless
   machine, as it should), recording in a real browser, playback on each
   desktop platform, and real OpenAI or self-hosted Whisper endpoints.
+- **On this computer** (in the source, not released): no verification is
+  recorded yet, neither automated nor in a packaged desktop app, and no
+  real local speech server has been tried. Results will be recorded in
+  [acceptance.md](acceptance.md) once they exist.

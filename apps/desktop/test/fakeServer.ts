@@ -18,7 +18,7 @@ type Space = { id: string; name: string; owner: string; members: Set<string>; ru
 type Room = { id: string; name: string; parent_room_id?: string };
 type Run = { id: string; space_id: string; room_id: string; status: string; actor: string; task: string };
 type Runner = { id: string; name: string; visibility: "personal" | "organization"; owner: string; token: string };
-type Capability = "chat" | "system_one" | "embeddings";
+type Capability = "chat" | "system_one" | "embeddings" | "transcription" | "speech";
 type Share = { visibility: "personal" | "spaces" | "organization"; space_ids: string[] };
 type Thinking = { efforts: string[]; wire: "none" | "reasoning_effort" | "reasoning" };
 /** One model of a connection's own list (provider_connection_models). */
@@ -45,6 +45,15 @@ export const CATALOG: { providers: { id: string; name: string; requires_key: boo
   ],
   allowed_base_urls: ["http://127.0.0.1:11434/v1"],
 };
+/** The three ways to add each voice capability; a world offers them with `state.extraProviders`. */
+export const VOICE_PROVIDERS: typeof CATALOG.providers = [
+  { id: "openai-transcription", name: "OpenAI speech to text", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "transcription", lists_models: false },
+  { id: "custom-transcription", name: "Speech to text on an approved endpoint", requires_key: false, allow_custom_url: true, execution: "server", capability: "transcription", lists_models: false },
+  { id: "device-transcription", name: "Speech to text (on your device)", requires_key: false, allow_custom_url: false, execution: "device", capability: "transcription", lists_models: true },
+  { id: "openai-speech", name: "OpenAI text to speech", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "speech", lists_models: false },
+  { id: "custom-speech", name: "Text to speech on an approved endpoint", requires_key: false, allow_custom_url: true, execution: "server", capability: "speech", lists_models: false },
+  { id: "device-speech", name: "Text to speech (on your device)", requires_key: false, allow_custom_url: false, execution: "device", capability: "speech", lists_models: true },
+];
 export const ORG_ADMINS = ["alice"];
 
 /** The Space server trims text and rebases byte spans; [] is not legacy. */
@@ -92,6 +101,8 @@ export function fakeServer() {
     rejectRunnerUpdate: new Set<string>(),
     connections: new Map<string, Conn>(),
     allowedBaseUrls: [...CATALOG.allowed_base_urls],
+    /** Catalog entries this world offers besides CATALOG's (such as VOICE_PROVIDERS). */
+    extraProviders: [] as typeof CATALOG.providers,
     /** Scripted endpoint test failures, before PATCH commits; never a live provider request. */
     endpointRefusals: new Map<string, { status: number; error: string; code?: string }>(),
     /** A different writer commits while Metro's endpoint test is running. */
@@ -192,10 +203,12 @@ export function fakeServer() {
       thinking: m.thinking, reasoning_efforts: m.thinking?.efforts ?? [],
       ...(m.context_tokens !== undefined ? { context_tokens: m.context_tokens } : {}),
     }));
+  /** A catalog entry of this world: CATALOG's, or one it added. */
+  const providerOf = (id: string) => [...CATALOG.providers, ...state.extraProviders].find((p) => p.id === id);
   const endpointRev = (c: Conn) => state.endpointRevisions.get(c.id) ?? 0;
   const bumpEndpointRev = (c: Conn) => state.endpointRevisions.set(c.id, endpointRev(c) + 1);
   const connJson = (c: Conn) => ({ id: c.id, name: c.name, provider_id: c.provider_id, base_url: c.base_url,
-    ...(state.exposesEndpointRevision && !c.provider_id.startsWith("device-") && CATALOG.providers.find((p) => p.id === c.provider_id)?.allow_custom_url
+    ...(state.exposesEndpointRevision && !c.provider_id.startsWith("device-") && providerOf(c.provider_id)?.allow_custom_url
       ? { endpoint_revision: String(endpointRev(c)) } : {}),
     model: c.model, is_default: c.is_default, has_key: !!c.key, capability: c.capability, visibility: c.share.visibility, custom_thinking: customThinking(c), models: modelViews(c) });
   const listView = (c: Conn) => ({ connection_id: c.id, default_model: c.model, custom_thinking: customThinking(c), models: modelViews(c) });
@@ -349,15 +362,15 @@ export function fakeServer() {
         return ok(undefined, 204);
       }
     }
-    if (path === "/v1/provider-catalog" && req.method === "GET") return ok({ ...CATALOG, allowed_base_urls: state.allowedBaseUrls });
+    if (path === "/v1/provider-catalog" && req.method === "GET") return ok({ providers: [...CATALOG.providers, ...state.extraProviders], allowed_base_urls: state.allowedBaseUrls });
     if (path === "/v1/providers" && req.method === "GET") {
       if (state.providersReadStatus !== 200) return err(state.providersReadStatus, "could not load connections");
       return ok({ connections: [...state.connections.values()].filter((c) => c.owner === user).map(connJson) });
     }
     if (path === "/v1/providers" && req.method === "POST") {
-      const provider = CATALOG.providers.find((p) => p.id === body?.provider_id);
+      const provider = providerOf(body?.provider_id);
       if (!provider) return err(400, "unknown provider");
-      if (body.base_url && !CATALOG.allowed_base_urls.includes(body.base_url)) return err(400, "base_url is not allowed");
+      if (body.base_url && !state.allowedBaseUrls.includes(body.base_url)) return err(400, "base_url is not allowed");
       if (provider.requires_key && !body.api_key) return err(400, "api_key is required");
       const first = ![...state.connections.values()].some((x) => x.owner === user && x.capability === provider.capability);
       const c: Conn = { id: `pc${nextId++}`, owner: user, name: body.name, provider_id: provider.id, base_url: body.base_url ?? provider.default_base_url ?? null, model: body.model ?? null, is_default: first, key: body.api_key ?? null, deviceToken: null, capability: provider.capability, share: { visibility: "personal", space_ids: [] }, models: [] };
@@ -384,7 +397,7 @@ export function fakeServer() {
         .map((c) => {
           const owned = c.owner === user;
           const preset = !owned && c.provider_id === "device-openai-oauth";
-          const execution = CATALOG.providers.find((p) => p.id === c.provider_id)?.execution ?? "server";
+          const execution = providerOf(c.provider_id)?.execution ?? "server";
           return {
             connection_id: c.id, name: c.name, provider_id: c.provider_id, model: c.model, capability: c.capability, visibility: c.share.visibility, owned,
             owner_id: c.owner, execution,
@@ -505,7 +518,7 @@ export function fakeServer() {
       }
       if (!r[2] && req.method === "PATCH") {
         if (body.base_url !== undefined) {
-          const provider = CATALOG.providers.find((p) => p.id === c.provider_id);
+          const provider = providerOf(c.provider_id);
           if (device || !provider?.allow_custom_url) return err(400, "not a custom server connection", "endpoint_rejected");
           const url = body.base_url;
           const conflict = () => err(409, "the connection changed while this change was being saved; reload it and try again", "endpoint_conflict");
@@ -834,7 +847,7 @@ export function fakeServer() {
   }
   /** Adds a connection directly (as if its owner had set it up). */
   const addConnection = (owner: string, provider_id: string, name: string, model: string | null, share: Share = { visibility: "personal", space_ids: [] }) => {
-    const provider = CATALOG.providers.find((p) => p.id === provider_id)!;
+    const provider = providerOf(provider_id)!;
     const first = ![...state.connections.values()].some((x) => x.owner === owner && x.capability === provider.capability);
     const c: Conn = { id: `pc${nextId++}`, owner, name, provider_id, base_url: provider.default_base_url ?? null, model, is_default: first, key: provider.requires_key ? "sk-fixture-not-real" : null, deviceToken: null, capability: provider.capability, share, models: [] };
     settle(c);

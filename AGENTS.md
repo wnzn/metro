@@ -488,11 +488,24 @@ The rules describe the current source. For the published changes, see
 
 ### Voice
 
-- `transcription` and `speech` connections are server-stored only
-  (`openai-*` with the owner's key, `custom-*` on an exact
-  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included); there are
-  no device voice connections. They follow every connection rule above:
-  personal, explicit sharing, rechecked on each use, no fallback.
+- `transcription` and `speech` connections are server-stored (`openai-*`
+  with the owner's key, `custom-*` on an exact
+  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included) or, in the
+  source after 0.7.1 (not released), device connections
+  (`device-transcription`, `device-speech`; UI "On this computer"). They
+  follow every connection rule above: personal, explicit sharing (the
+  owner sees borrowers' requests), rechecked on each use, no fallback.
+- Device voice connections call an OpenAI-compatible
+  `/audio/transcriptions` or `/audio/speech` endpoint from the owner's
+  desktop app, under the `device-openai-compatible` URL rules (https, or
+  plain http to loopback only; never the operator allowlist), with an
+  optional key kept on the device and manual models (optional `GET
+  /models` listing). Each kind runs only its own operation. Both voice
+  endpoints still relay through the server, which holds job audio or text
+  in memory only while the job is open and never persists it; an offline
+  device fails the request visibly. Pairing needs the desktop app; the web
+  app says "Available in the desktop app". Don't claim it verified until
+  `docs/acceptance.md` records it.
 - `POST /v1/voice/transcribe` (one recording, at most 20 MiB, a WAV at most
   10 minutes) answers text to the caller only; `POST /v1/voice/speech`
   (at most 4,096 characters) answers MP3, `no-store`. `space_id` scopes a

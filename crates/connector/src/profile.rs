@@ -9,7 +9,8 @@
 //!     profile.json                 mode 600  server URL, kind, model allowlist,
 //!                                            base URL (endpoint kinds only:
 //!                                            openai-compatible, systemone,
-//!                                            embeddings)
+//!                                            embeddings, transcription,
+//!                                            speech)
 //!     device-token                 mode 600  the metro_pc_ credential
 //!     provider-key                 mode 600  BYOK key (endpoint kinds only)
 //!     vendor/                      mode 700  the adapter's own private state
@@ -70,6 +71,13 @@ pub enum Kind {
     /// self-hosted EmbeddingGemma 2 server.
     #[serde(rename = "device-embeddinggemma-2")]
     MediaEmbeddings,
+    /// OpenAI-compatible speech to text (`POST {base}/audio/transcriptions`),
+    /// such as a local Whisper server.
+    #[serde(rename = "device-transcription")]
+    Transcription,
+    /// OpenAI-compatible text to speech (`POST {base}/audio/speech`).
+    #[serde(rename = "device-speech")]
+    Speech,
 }
 
 /// What a connection serves. A job for another capability is refused.
@@ -78,16 +86,20 @@ pub enum Capability {
     Chat,
     SystemOne,
     Embeddings,
+    Transcription,
+    Speech,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 8] = [
         Kind::OpenAiOAuth,
         Kind::ClaudeCode,
         Kind::OpenAiCompatible,
         Kind::SystemOne,
         Kind::Embeddings,
         Kind::MediaEmbeddings,
+        Kind::Transcription,
+        Kind::Speech,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -98,6 +110,8 @@ impl Kind {
             Kind::SystemOne => "device-systemone",
             Kind::Embeddings => "device-embeddings",
             Kind::MediaEmbeddings => "device-embeddinggemma-2",
+            Kind::Transcription => "device-transcription",
+            Kind::Speech => "device-speech",
         }
     }
 
@@ -107,6 +121,8 @@ impl Kind {
             Kind::OpenAiOAuth | Kind::ClaudeCode | Kind::OpenAiCompatible => Capability::Chat,
             Kind::SystemOne => Capability::SystemOne,
             Kind::Embeddings | Kind::MediaEmbeddings => Capability::Embeddings,
+            Kind::Transcription => Capability::Transcription,
+            Kind::Speech => Capability::Speech,
         }
     }
 
@@ -115,8 +131,29 @@ impl Kind {
     pub fn uses_endpoint(self) -> bool {
         matches!(
             self,
-            Kind::OpenAiCompatible | Kind::SystemOne | Kind::Embeddings | Kind::MediaEmbeddings
+            Kind::OpenAiCompatible
+                | Kind::SystemOne
+                | Kind::Embeddings
+                | Kind::MediaEmbeddings
+                | Kind::Transcription
+                | Kind::Speech
         )
+    }
+
+    /// Voice kinds: a local server often lists no models, so the approved
+    /// models are entered by hand and `GET {base}/models` is optional.
+    pub fn is_voice(self) -> bool {
+        matches!(self, Kind::Transcription | Kind::Speech)
+    }
+
+    /// The largest claim body a profile of this kind reads: only media and
+    /// transcription jobs may be larger than [`crate::metro::MAX_CLAIM_BODY`].
+    pub fn claim_cap(self) -> usize {
+        match self {
+            Kind::MediaEmbeddings => crate::metro::MAX_MEDIA_CLAIM_BODY,
+            Kind::Transcription => crate::metro::MAX_TRANSCRIBE_CLAIM_BODY,
+            _ => crate::metro::MAX_CLAIM_BODY,
+        }
     }
 
     /// The one kind that runs `media_embed` (documents and media).
@@ -142,6 +179,12 @@ impl Kind {
             Kind::MediaEmbeddings => {
                 "Media embedding service (EmbeddingGemma 2 or compatible) for documents, images, audio and video"
             }
+            Kind::Transcription => {
+                "OpenAI-compatible speech to text endpoint (/audio/transcriptions, such as a local Whisper server)"
+            }
+            Kind::Speech => {
+                "OpenAI-compatible text to speech endpoint (/audio/speech, such as a local voice server)"
+            }
         }
     }
 }
@@ -162,7 +205,7 @@ impl FromStr for Kind {
                 format!(
                     "unknown connection kind {s:?}; use one of device-openai-oauth, device-claude-code, \
                      device-openai-compatible, device-systemone, device-embeddings, \
-                     device-embeddinggemma-2"
+                     device-embeddinggemma-2, device-transcription, device-speech"
                 )
             })
     }
@@ -205,7 +248,7 @@ impl ProfileConfig {
             }
             (true, None) => bail!("profile.json: base_url is required"),
             (false, Some(_)) => bail!(
-                "profile.json: base_url is only for device-openai-compatible, device-systemone, device-embeddings and device-embeddinggemma-2"
+                "profile.json: base_url is only for device-openai-compatible, device-systemone, device-embeddings, device-embeddinggemma-2, device-transcription and device-speech"
             ),
             _ => {}
         }

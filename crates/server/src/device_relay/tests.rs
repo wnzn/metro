@@ -95,6 +95,13 @@ fn limits() -> DeviceLimits {
         max_media_bytes_per_caller: 150 * 1024,
         max_media_bytes_per_connection: 280 * 1024,
         max_media_dimensions: 768,
+        // A 60 KiB recording is ~80 KiB of JSON: one per person, two per
+        // connection, three in all; a speech job holds its 20 KiB answer.
+        max_transcribe_request_bytes: 96 * 1024,
+        max_speech_response_bytes: 20 * 1024,
+        max_pending_audio_bytes: 260 * 1024,
+        max_audio_bytes_per_caller: 100 * 1024,
+        max_audio_bytes_per_connection: 180 * 1024,
     }
 }
 
@@ -114,6 +121,8 @@ fn fixture_with(limits: DeviceLimits) -> Fixture {
     dir.add("so", "alice", "device-systemone");
     dir.add("emb", "alice", "device-embeddings");
     dir.add("gem", "alice", "device-embeddinggemma-2");
+    dir.add("stt", "alice", "device-transcription");
+    dir.add("tts", "alice", "device-speech");
     Fixture {
         relay: DeviceRelay::new(limits, dir.clone()),
         dir,
@@ -1192,7 +1201,7 @@ impl Fixture {
 
 #[test]
 fn each_device_provider_serves_one_capability() {
-    assert_eq!(DEVICE_PROVIDERS.len(), 6);
+    assert_eq!(DEVICE_PROVIDERS.len(), 8);
     for p in [
         "device-openai-oauth",
         "device-claude-code",
@@ -1911,4 +1920,287 @@ fn media_responses_need_data_and_partial() {
         )
         .is_err()
     );
+}
+
+// ---- Voice on the owner's device ----
+
+fn recording(bytes: usize) -> metro_model_protocol::TranscribeRequest {
+    metro_model_protocol::check_transcribe_request(
+        "whisper-local",
+        "audio/webm",
+        vec![7u8; bytes],
+        Some("en"),
+    )
+    .unwrap()
+}
+
+fn spoken() -> metro_model_protocol::SpeechRequest {
+    metro_model_protocol::check_speech_request("kokoro", "Read me", "af_bella").unwrap()
+}
+
+impl Fixture {
+    fn transcribe(
+        &self,
+        who: Caller,
+        conn: &str,
+        bytes: usize,
+    ) -> tokio::task::JoinHandle<Result<String, DeviceError>> {
+        let (relay, db, conn) = (self.relay.clone(), self.db.clone(), conn.to_owned());
+        tokio::spawn(async move {
+            relay
+                .transcribe_bound(&db, &who, &conn, recording(bytes), None)
+                .await
+        })
+    }
+
+    fn speak(
+        &self,
+        who: Caller,
+        conn: &str,
+    ) -> tokio::task::JoinHandle<Result<Vec<u8>, DeviceError>> {
+        let (relay, db, conn) = (self.relay.clone(), self.db.clone(), conn.to_owned());
+        tokio::spawn(async move { relay.speech_bound(&db, &who, &conn, &spoken(), None).await })
+    }
+}
+
+#[test]
+fn voice_providers_serve_only_their_own_operation() {
+    for op in [Operation::Transcribe, Operation::Speech] {
+        for p in DEVICE_PROVIDERS.iter().chain(&["device-web", "custom-transcription"]) {
+            let own = matches!(
+                (*p, op),
+                ("device-transcription", Operation::Transcribe) | ("device-speech", Operation::Speech)
+            );
+            assert_eq!(serves(p, op), own, "{p} {op:?}");
+        }
+    }
+    for p in ["device-transcription", "device-speech"] {
+        assert!(serves(p, Operation::Models), "{p}");
+        for op in [
+            Operation::Complete,
+            Operation::Decide,
+            Operation::Embed,
+            Operation::MediaEmbed,
+            Operation::WebSearch,
+            Operation::WebFetch,
+        ] {
+            assert!(!serves(p, op), "{p} {op:?}");
+        }
+    }
+    assert_eq!(serde_json::to_value(Operation::Transcribe).unwrap(), "transcribe");
+    assert_eq!(serde_json::to_value(Operation::Speech).unwrap(), "speech");
+    // Only speech results get the larger bound.
+    let l = DeviceLimits::default();
+    assert_eq!(response_cap(&l, Some(Operation::Speech)), l.max_speech_response_bytes);
+    for op in [
+        None,
+        Some(Operation::Transcribe),
+        Some(Operation::Complete),
+        Some(Operation::MediaEmbed),
+        Some(Operation::Models),
+    ] {
+        assert_eq!(response_cap(&l, op), l.max_response_bytes, "{op:?}");
+    }
+    // Defaults: voice bounds of their own; existing bounds unchanged.
+    assert_eq!(l.max_request_bytes, 4 * 1024 * 1024);
+    assert_eq!(l.max_response_bytes, 2 * 1024 * 1024);
+    assert_eq!(
+        l.max_media_request_bytes,
+        metro_model_protocol::MEDIA_MAX_REQUEST_BYTES
+    );
+    assert!(l.max_transcribe_request_bytes > 20 * 1024 * 1024 * 4 / 3);
+    assert!(l.max_speech_response_bytes < 11 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn transcribe_and_speech_round_trip_on_the_owners_device() {
+    let f = fixture();
+    let (_, stt) = f.paired("alice", "stt").await;
+    let (_, tts) = f.paired("alice", "tts").await;
+    let alice = Caller::personal("alice");
+
+    let waiter = f.transcribe(alice.clone(), "stt", 1000);
+    let job = f.claim(&stt).await;
+    assert_eq!(job.operation, Operation::Transcribe);
+    let req = metro_model_protocol::parse_device_transcribe(&job.request).unwrap();
+    assert_eq!(req.model(), "whisper-local");
+    assert_eq!(job.request["language"], "en");
+    f.relay
+        .complete_job(&stt, &job.id, Ok(json!({"text": "  hello  "})))
+        .unwrap();
+    assert_eq!(waiter.await.unwrap().unwrap(), "hello");
+
+    let waiter = f.speak(alice.clone(), "tts");
+    let job = f.claim(&tts).await;
+    assert_eq!(job.operation, Operation::Speech);
+    assert_eq!(
+        job.request,
+        json!({"model": "kokoro", "input": "Read me", "voice": "af_bella", "response_format": "mp3"})
+    );
+    let answer = metro_model_protocol::device_speech_response(b"ID3audio").unwrap();
+    f.relay.complete_job(&tts, &job.id, Ok(answer)).unwrap();
+    assert_eq!(waiter.await.unwrap().unwrap(), b"ID3audio");
+
+    // A malformed answer is an error, never passed on.
+    let waiter = f.speak(alice.clone(), "tts");
+    let job = f.claim(&tts).await;
+    f.relay
+        .complete_job(&tts, &job.id, Ok(json!({"mime_type": "audio/wav", "audio_base64": "AA=="})))
+        .unwrap();
+    assert!(matches!(waiter.await.unwrap(), Err(DeviceError::BadResponse(_))));
+    let waiter = f.transcribe(alice.clone(), "stt", 10);
+    let job = f.claim(&stt).await;
+    f.relay
+        .complete_job(&stt, &job.id, Ok(json!({"text": "x", "words": []})))
+        .unwrap();
+    assert!(matches!(waiter.await.unwrap(), Err(DeviceError::BadResponse(_))));
+    let i = f.relay.lock();
+    assert!(i.audio_bytes == 0 && i.audio_by_caller.is_empty() && i.audio_by_connection.is_empty());
+}
+
+#[tokio::test]
+async fn voice_jobs_never_cross_capabilities() {
+    let f = fixture();
+    let alice = Caller::personal("alice");
+    let mut devices = Vec::new();
+    for c in ["stt", "tts", "emb", "gem", "so", "c1"] {
+        devices.push(f.paired("alice", c).await.1);
+    }
+    // Transcription only on the speech to text device, speech only on the
+    // text to speech one: anything else looks like no connection.
+    for c in ["tts", "emb", "gem", "so", "c1"] {
+        assert_eq!(
+            f.transcribe(alice.clone(), c, 10).await.unwrap(),
+            Err(DeviceError::NotFound),
+            "{c}"
+        );
+    }
+    for c in ["stt", "emb", "gem", "so", "c1"] {
+        assert_eq!(f.speak(alice.clone(), c).await.unwrap(), Err(DeviceError::NotFound), "{c}");
+    }
+    // And the voice devices run nothing else.
+    for c in ["stt", "tts"] {
+        assert_eq!(
+            f.relay
+                .complete(&f.db, "alice", c, json!({"model": "m", "messages": []}))
+                .await,
+            Err(DeviceError::NotFound)
+        );
+        assert_eq!(
+            f.relay.embed(&f.db, &alice, c, json!({"model": "m", "input": ["x"]})).await,
+            Err(DeviceError::NotFound)
+        );
+    }
+    for d in &devices {
+        assert!(f.relay.claim(d).is_none());
+    }
+}
+
+#[tokio::test]
+async fn an_offline_voice_device_fails_at_once_without_fallback() {
+    let f = fixture();
+    let alice = Caller::personal("alice");
+    // Unpaired: a clear error.
+    assert_eq!(
+        f.transcribe(alice.clone(), "stt", 10).await.unwrap(),
+        Err(DeviceError::NotPaired)
+    );
+    // Paired, but its connector never polled.
+    f.relay.issue_token(&f.db, "alice", "tts").await.unwrap();
+    assert_eq!(f.speak(alice.clone(), "tts").await.unwrap(), Err(DeviceError::Offline));
+    let i = f.relay.lock();
+    assert!(i.jobs.is_empty() && i.audio_bytes == 0);
+}
+
+#[tokio::test]
+async fn voice_payloads_have_their_own_bounds() {
+    let f = fixture();
+    let (_, stt) = f.paired("alice", "stt").await;
+    let (_, emb) = f.paired("alice", "emb").await;
+    let alice = Caller::personal("alice");
+    // Over the transcription bound: refused before queueing.
+    assert_eq!(
+        f.transcribe(alice.clone(), "stt", 80 * 1024).await.unwrap(),
+        Err(DeviceError::TooLarge)
+    );
+    // The larger voice bound doesn't raise any other operation's: a text
+    // request between the two sizes is still refused.
+    let big = json!({"model": "m", "input": ["x".repeat(70 * 1024)]});
+    let size = metro_model_protocol::json_len(&big);
+    assert!(size > f.relay.limits.max_request_bytes);
+    assert!(size < f.relay.limits.max_transcribe_request_bytes);
+    assert_eq!(
+        f.relay.dispatch_as(&f.db, &alice, "emb", Operation::Embed, big).await,
+        Err(DeviceError::TooLarge)
+    );
+    assert!(f.relay.claim(&emb).is_none());
+
+    // One person holds one recording's worth at a time; it comes back
+    // when the job ends.
+    let first = f.transcribe(alice.clone(), "stt", 60 * 1024);
+    let job = f.claim(&stt).await;
+    assert_eq!(
+        f.transcribe(alice.clone(), "stt", 60 * 1024).await.unwrap(),
+        Err(DeviceError::QueueFull)
+    );
+    assert!(f.relay.lock().audio_bytes > 60 * 1024);
+    f.relay
+        .complete_job(&stt, &job.id, Ok(json!({"text": "ok"})))
+        .unwrap();
+    assert_eq!(first.await.unwrap().unwrap(), "ok");
+    let i = f.relay.lock();
+    assert!(i.audio_bytes == 0 && i.audio_by_caller.is_empty() && i.audio_by_connection.is_empty());
+    assert_eq!(i.media_bytes, 0, "voice never uses the media budget");
+}
+
+#[tokio::test]
+async fn borrowed_voice_is_rechecked_at_claim_and_result() {
+    let f = fixture();
+    let (_, stt) = f.paired("alice", "stt").await;
+    let (_, tts) = f.paired("alice", "tts").await;
+    let bob = Caller::in_space("bob", "s1");
+
+    // No share: nothing reaches alice's device.
+    assert_eq!(
+        f.transcribe(bob.clone(), "stt", 10).await.unwrap(),
+        Err(DeviceError::NotFound)
+    );
+    f.dir.share("stt", "bob", Some("s1"));
+    f.dir.share("tts", "bob", Some("s1"));
+    // A Space share doesn't reach his personal Chat.
+    assert_eq!(
+        f.speak(Caller::personal("bob"), "tts").await.unwrap(),
+        Err(DeviceError::NotFound)
+    );
+
+    // Shared: runs on alice's device, only through the checked claim.
+    let waiter = f.transcribe(bob.clone(), "stt", 10);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(f.relay.claim(&stt).is_none());
+    let job = f.claim_checked(&stt).await;
+    f.relay
+        .complete_job(&stt, &job.id, Ok(json!({"text": "hi bob"})))
+        .unwrap();
+    assert_eq!(waiter.await.unwrap().unwrap(), "hi bob");
+
+    // Revoked while queued: never handed to the device.
+    let waiter = f.speak(bob.clone(), "tts");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    f.dir.unshare("tts", "bob", Some("s1"));
+    assert!(f.relay.claim_checked(&f.db, &tts).await.is_none());
+    assert_eq!(waiter.await.unwrap(), Err(DeviceError::AccessRevoked));
+
+    // Left the Space while the device worked: the result is withheld.
+    let waiter = f.transcribe(bob.clone(), "stt", 10);
+    let job = f.claim_checked(&stt).await;
+    f.dir
+        .left
+        .lock()
+        .unwrap()
+        .insert(("s1".to_owned(), "bob".to_owned()));
+    f.relay
+        .complete_job(&stt, &job.id, Ok(json!({"text": "secret"})))
+        .unwrap();
+    assert_eq!(waiter.await.unwrap(), Err(DeviceError::AccessRevoked));
+    assert!(f.relay.lock().audio_bytes == 0);
 }

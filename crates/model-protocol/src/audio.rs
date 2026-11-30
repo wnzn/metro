@@ -26,6 +26,28 @@ pub const SPEECH_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// Longest voice name.
 pub const MAX_VOICE_CHARS: usize = 64;
 
+/// Largest MP3 a device `speech` job may return, decoded. Below
+/// [`SPEECH_MAX_RESPONSE_BYTES`] so its base64 stays near the media relay's
+/// bound (4,096 characters of speech is a few MiB of MP3).
+pub const DEVICE_SPEECH_MAX_AUDIO_BYTES: usize = 8 * 1024 * 1024;
+/// Slack for the JSON around a device audio payload.
+const DEVICE_AUDIO_ENVELOPE: usize = 16 * 1024;
+/// Largest serialized device `transcribe` request: the base64 of the largest
+/// recording plus a small envelope (~26.7 MiB).
+pub const DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES: usize =
+    base64_len(TRANSCRIBE_MAX_AUDIO_BYTES) + DEVICE_AUDIO_ENVELOPE;
+/// Largest serialized device `speech` response: the base64 of
+/// [`DEVICE_SPEECH_MAX_AUDIO_BYTES`] plus a small envelope (~10.7 MiB).
+pub const DEVICE_SPEECH_MAX_RESPONSE_BYTES: usize =
+    base64_len(DEVICE_SPEECH_MAX_AUDIO_BYTES) + DEVICE_AUDIO_ENVELOPE;
+/// The only audio type a device `speech` job answers with.
+pub const DEVICE_SPEECH_MIME: &str = "audio/mpeg";
+
+/// The padded standard base64 length of `n` bytes.
+pub const fn base64_len(n: usize) -> usize {
+    n.div_ceil(3) * 4
+}
+
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(180);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -338,6 +360,178 @@ pub async fn speak(base: &str, key: Option<&str>, req: SpeechRequest) -> R<Vec<u
     Ok(bytes)
 }
 
+// ---------------------------------------------------------------------------
+// The device relay wire: what Metro hands a `device-transcription` or
+// `device-speech` connector, and what comes back. Checked in full on both
+// sides; error texts are fixed and never carry audio, text, keys or URLs.
+//
+// - `transcribe` request: `{"model", "mime_type", "audio_base64",
+//   "language"?}` (canonical padded base64 of 1 byte to
+//   [`TRANSCRIBE_MAX_AUDIO_BYTES`]); response `{"text"}`.
+// - `speech` request: `{"model", "input", "voice", "response_format":"mp3"}`;
+//   response `{"mime_type":"audio/mpeg", "audio_base64"}` of 1 byte to
+//   [`DEVICE_SPEECH_MAX_AUDIO_BYTES`].
+
+use base64::Engine as _;
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+fn object_with<'a>(
+    v: &'a Value,
+    allowed: &[&str],
+    what: &'static str,
+) -> R<&'a serde_json::Map<String, Value>> {
+    let obj = v.as_object().ok_or_else(|| bad_request(what))?;
+    if obj.keys().any(|k| !allowed.contains(&k.as_str())) {
+        return Err(bad_request(what));
+    }
+    Ok(obj)
+}
+
+fn str_field<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
+    obj.get(key).and_then(Value::as_str)
+}
+
+/// Canonical padded base64 of at most `max` decoded bytes, decoded. The
+/// length is checked before anything is allocated.
+fn decode_bounded(data: &str, max: usize) -> Option<Vec<u8>> {
+    if data.is_empty() || data.len() > base64_len(max) || !data.len().is_multiple_of(4) {
+        return None;
+    }
+    B64.decode(data).ok().filter(|b| !b.is_empty() && b.len() <= max)
+}
+
+impl TranscribeRequest {
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// The device job body and its serialized length. The recording is
+    /// consumed: its bytes are dropped once encoded.
+    pub fn into_device_json(self) -> (Value, usize) {
+        let TranscribeRequest {
+            model,
+            mime,
+            audio,
+            language,
+        } = self;
+        let encoded = B64.encode(&audio);
+        drop(audio);
+        let mut body = json!({"model": model, "mime_type": mime, "audio_base64": encoded});
+        if let Some(l) = language {
+            body["language"] = Value::String(l);
+        }
+        let len = crate::json_len(&body);
+        (body, len)
+    }
+}
+
+/// A device `transcribe` request, checked in full like
+/// [`check_transcribe_request`].
+pub fn parse_device_transcribe(v: &Value) -> R<TranscribeRequest> {
+    const WHAT: &str = "the transcription request is not valid";
+    let obj = object_with(
+        v,
+        &["model", "mime_type", "audio_base64", "language"],
+        WHAT,
+    )?;
+    let (Some(model), Some(mime), Some(data)) = (
+        str_field(obj, "model"),
+        str_field(obj, "mime_type"),
+        str_field(obj, "audio_base64"),
+    ) else {
+        return Err(bad_request(WHAT));
+    };
+    let language = match obj.get("language") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(l)) => Some(l.as_str()),
+        Some(_) => return Err(bad_request(WHAT)),
+    };
+    // Only the canonical names travel on the device wire.
+    if canonical_audio_type(mime) != Some(mime) {
+        return Err(bad_request(
+            "the audio type is not supported (WebM, Ogg, WAV, MP3, M4A or FLAC)",
+        ));
+    }
+    let audio = decode_bounded(data, TRANSCRIBE_MAX_AUDIO_BYTES)
+        .ok_or_else(|| bad_request("the recording is not valid base64 of a bounded size"))?;
+    check_transcribe_request(model, mime, audio, language)
+}
+
+/// What a device answers for a transcription.
+pub fn device_transcription_response(text: &str) -> Value {
+    json!({ "text": text })
+}
+
+/// The text of a device's `transcribe` answer: exactly `{"text": STRING}`,
+/// at most [`TRANSCRIBE_MAX_RESPONSE_BYTES`], returned trimmed.
+pub fn check_device_transcription(v: &Value) -> R<String> {
+    const WHAT: &str = "the device returned an invalid transcription response";
+    let obj = object_with(v, &["text"], WHAT).map_err(|_| ClientError::new(WHAT))?;
+    match str_field(obj, "text") {
+        Some(t) if t.len() <= TRANSCRIBE_MAX_RESPONSE_BYTES => Ok(t.trim().to_owned()),
+        _ => Err(ClientError::new(WHAT)),
+    }
+}
+
+impl SpeechRequest {
+    /// The device job body (the same JSON the endpoint receives).
+    pub fn device_json(&self) -> Value {
+        self.body.clone()
+    }
+
+    pub fn model(&self) -> &str {
+        self.body["model"].as_str().unwrap_or_default()
+    }
+}
+
+/// A device `speech` request, checked in full like [`check_speech_request`].
+pub fn parse_device_speech(v: &Value) -> R<SpeechRequest> {
+    const WHAT: &str = "the speech request is not valid";
+    let obj = object_with(v, &["model", "input", "voice", "response_format"], WHAT)?;
+    let (Some(model), Some(input), Some(voice)) = (
+        str_field(obj, "model"),
+        str_field(obj, "input"),
+        str_field(obj, "voice"),
+    ) else {
+        return Err(bad_request(WHAT));
+    };
+    match obj.get("response_format") {
+        None => {}
+        Some(Value::String(f)) if f == "mp3" => {}
+        Some(_) => return Err(bad_request(WHAT)),
+    }
+    check_speech_request(model, input, voice)
+}
+
+/// What a device answers for speech: the MP3 as base64, at most
+/// [`DEVICE_SPEECH_MAX_AUDIO_BYTES`].
+pub fn device_speech_response(audio: &[u8]) -> R<Value> {
+    if audio.is_empty() {
+        return Err(ClientError::new("the model endpoint returned no audio"));
+    }
+    if audio.len() > DEVICE_SPEECH_MAX_AUDIO_BYTES {
+        return Err(ClientError::new(
+            "the model endpoint's audio is too large to send to Metro",
+        ));
+    }
+    Ok(json!({"mime_type": DEVICE_SPEECH_MIME, "audio_base64": B64.encode(audio)}))
+}
+
+/// The MP3 of a device's `speech` answer: exactly `{"mime_type":
+/// "audio/mpeg", "audio_base64"}` of 1 byte to
+/// [`DEVICE_SPEECH_MAX_AUDIO_BYTES`].
+pub fn check_device_speech(v: &Value) -> R<Vec<u8>> {
+    const WHAT: &str = "the device returned an invalid speech response";
+    let obj = object_with(v, &["mime_type", "audio_base64"], WHAT).map_err(|_| ClientError::new(WHAT))?;
+    if str_field(obj, "mime_type") != Some(DEVICE_SPEECH_MIME) {
+        return Err(ClientError::new(WHAT));
+    }
+    str_field(obj, "audio_base64")
+        .and_then(|d| decode_bounded(d, DEVICE_SPEECH_MAX_AUDIO_BYTES))
+        .ok_or_else(|| ClientError::new(WHAT))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +606,78 @@ mod tests {
         assert!(check_speech_request("tts-1", "Hi", "af_bella+af_sky").is_ok());
         assert!(check_transcription(&json!({"text": " hi "})).is_ok_and(|t| t == "hi"));
         assert!(check_transcription(&json!({"words": []})).is_err());
+    }
+
+    #[test]
+    fn device_transcribe_wire_round_trips_and_is_bounded() {
+        let req = check_transcribe_request("whisper-1", "audio/x-wav", wav(1), Some("EN")).unwrap();
+        let (body, len) = req.into_device_json();
+        assert_eq!(len, serde_json::to_vec(&body).unwrap().len());
+        assert_eq!(body["mime_type"], "audio/wav");
+        assert_eq!(body["language"], "en");
+        let back = parse_device_transcribe(&body).unwrap();
+        assert_eq!(back.model(), "whisper-1");
+        assert_eq!(back.audio, wav(1));
+        // Strict: unknown fields, aliases, bad or empty base64 are refused.
+        let mut extra = body.clone();
+        extra["url"] = json!("http://example.com/a.wav");
+        assert!(parse_device_transcribe(&extra).is_err());
+        let mut alias = body.clone();
+        alias["mime_type"] = json!("audio/x-wav");
+        assert!(parse_device_transcribe(&alias).is_err());
+        for bad in ["", "####", "AAA", "AA=="] {
+            let mut b = body.clone();
+            b["audio_base64"] = json!(bad);
+            // "AA==" is one zero byte: a valid (if silent) recording.
+            assert_eq!(parse_device_transcribe(&b).is_ok(), bad == "AA==", "{bad}");
+        }
+        // Larger than the recording bound: refused before decoding.
+        let mut huge = body;
+        huge["audio_base64"] = json!("A".repeat(base64_len(TRANSCRIBE_MAX_AUDIO_BYTES) + 4));
+        let e = parse_device_transcribe(&huge).err().unwrap();
+        assert!(!e.as_str().contains("AAAA"));
+        assert!(DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES > base64_len(TRANSCRIBE_MAX_AUDIO_BYTES));
+
+        assert_eq!(
+            check_device_transcription(&device_transcription_response(" hi ")).unwrap(),
+            "hi"
+        );
+        assert!(check_device_transcription(&json!({"text": "x", "segments": []})).is_err());
+        assert!(check_device_transcription(&json!({"text": 1})).is_err());
+        let long = "a".repeat(TRANSCRIBE_MAX_RESPONSE_BYTES + 1);
+        assert!(check_device_transcription(&json!({ "text": long })).is_err());
+    }
+
+    #[test]
+    fn device_speech_wire_round_trips_and_is_bounded() {
+        let req = check_speech_request("kokoro", "Hello", "af_bella").unwrap();
+        let body = req.device_json();
+        assert_eq!(parse_device_speech(&body).unwrap().model(), "kokoro");
+        let mut wav_out = body.clone();
+        wav_out["response_format"] = json!("wav");
+        assert!(parse_device_speech(&wav_out).is_err());
+        let mut extra = body;
+        extra["speed"] = json!(2);
+        assert!(parse_device_speech(&extra).is_err());
+
+        let answer = device_speech_response(b"ID3mp3").unwrap();
+        assert_eq!(check_device_speech(&answer).unwrap(), b"ID3mp3");
+        assert!(device_speech_response(b"").is_err());
+        assert!(device_speech_response(&vec![0; DEVICE_SPEECH_MAX_AUDIO_BYTES + 1]).is_err());
+        let mut other = answer.clone();
+        other["mime_type"] = json!("audio/wav");
+        assert!(check_device_speech(&other).is_err());
+        let mut extra = answer;
+        extra["note"] = json!("x");
+        assert!(check_device_speech(&extra).is_err());
+        let big = json!({
+            "mime_type": "audio/mpeg",
+            "audio_base64": "A".repeat(base64_len(DEVICE_SPEECH_MAX_AUDIO_BYTES) + 4),
+        });
+        assert!(check_device_speech(&big).is_err());
+        assert!(
+            crate::json_len(&big) > DEVICE_SPEECH_MAX_AUDIO_BYTES
+                && DEVICE_SPEECH_MAX_RESPONSE_BYTES < SPEECH_MAX_RESPONSE_BYTES
+        );
     }
 }

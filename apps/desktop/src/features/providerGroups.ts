@@ -11,6 +11,7 @@
 // Custom, self-hosted and private endpoints always get a lettermark. Nothing
 // is fetched.
 
+import { DESKTOP_ONLY } from "../platform";
 import type { Capability, CatalogProvider } from "../settings";
 import { hasBrandLogo } from "../ui";
 import type { Mark, Tone } from "../ui";
@@ -44,7 +45,9 @@ const KNOWN: readonly { key: string; name: string; letters: string; tone: Tone; 
     name: "Custom & self-hosted",
     letters: "{}",
     tone: "neutral",
-    ids: (id) => id === "custom" || id === "custom-embeddings" || id === "custom-transcription" || id === "custom-speech" || id === "device-openai-compatible" || id === "device-embeddings",
+    ids: (id) =>
+      id === "custom" || id === "custom-embeddings" || id === "custom-transcription" || id === "custom-speech" ||
+      id === "device-openai-compatible" || id === "device-embeddings" || id === "device-transcription" || id === "device-speech",
   },
 ];
 
@@ -145,6 +148,15 @@ const CAPABILITY_WORD: Record<Capability, string> = { chat: "Chat", system_one: 
 /** The capability inside a phrase: "chat", "embeddings", but "System One". */
 const capWord = (c: Capability) => (c === "system_one" ? CAPABILITY_WORD[c] : CAPABILITY_WORD[c].toLowerCase());
 
+/** Speech to text and text to speech: offered three ways (OpenAI, a custom endpoint the server calls, this computer). */
+export const isVoiceCapability = (c: Capability) => c === "transcription" || c === "speech";
+
+/** The three ways to add a voice connection, by catalog id; only those the server's catalog lists are offered. */
+export const VOICE_WAYS: Record<"transcription" | "speech", { openai: string; custom: string; device: string }> = {
+  transcription: { openai: "openai-transcription", custom: "custom-transcription", device: "device-transcription" },
+  speech: { openai: "openai-speech", custom: "custom-speech", device: "device-speech" },
+};
+
 /**
  * A way's name in a provider's list, which tells two ways of one provider
  * apart: "Chat API key" and "Embeddings API key", not "API key" twice. The
@@ -153,6 +165,11 @@ const capWord = (c: Capability) => (c === "system_one" ? CAPABILITY_WORD[c] : CA
 export function wayLabel(p: CatalogProvider, opts: { packaged?: boolean } = {}): string {
   const how = describePath(p, opts);
   const cap = CAPABILITY_WORD[p.capability];
+  if (isVoiceCapability(p.capability) && !p.id.startsWith("openai")) {
+    // "Custom speech to text endpoint (server)", "Speech to text on this computer".
+    if (p.execution === "server") return `Custom ${capWord(p.capability)} endpoint (server)`;
+    return opts.packaged ? `${cap} on this computer` : `Your ${capWord(p.capability)} endpoint, via metro-connector`;
+  }
   let method = how.method;
   if (p.execution === "server") {
     if (how.method === "API key") method = `${cap} API key`;
@@ -179,6 +196,15 @@ export function describePath(p: CatalogProvider, opts: { packaged?: boolean } = 
   if (p.id === "device-claude-code") {
     return { method: "Claude Code with your API key", variant: null, where: "On your device", billing: "Anthropic API billing on your key (not a Pro or Max sign-in)", scope };
   }
+  if (p.execution === "device" && isVoiceCapability(p.capability)) {
+    return {
+      method: opts.packaged ? "On this computer" : "Your endpoint, via metro-connector",
+      variant: null,
+      where: p.capability === "transcription" ? "Such as a local Whisper server" : "Such as a local text to speech server",
+      billing: "Your key stays on this computer",
+      scope,
+    };
+  }
   if (p.execution === "device") {
     return { method: opts.packaged ? "Your endpoint, from this computer" : "Your endpoint, via metro-connector", variant, where: "On your device", billing: "Whoever runs the endpoint", scope };
   }
@@ -200,7 +226,8 @@ export type PickerFilter = { query: string; capability: Capability | "all"; vend
  * A way's one line in the picker: where it runs and who pays (or, for a
  * subscription sign-in, that it can't be shared).
  */
-export function methodDetail(p: CatalogProvider, opts: { packaged?: boolean } = {}): string {
+export function methodDetail(p: CatalogProvider, opts: { packaged?: boolean; devices?: boolean } = {}): string {
+  if (opts.devices === false && p.execution === "device") return DESKTOP_ONLY;
   const how = describePath(p, opts);
   return `${how.where} · ${how.billing}`;
 }
@@ -209,7 +236,10 @@ export function methodDetail(p: CatalogProvider, opts: { packaged?: boolean } = 
 export function matchesQuery(vendorName: string, p: CatalogProvider, query: string, opts: { packaged?: boolean } = {}): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = [vendorName, p.name, wayLabel(p, opts), describePath(p, opts).method, CAPABILITY_WORD[p.capability]].join(" ").toLowerCase();
+  const how = describePath(p, opts);
+  // A voice server on this computer is found by its example too ("whisper").
+  const example = p.execution === "device" && isVoiceCapability(p.capability) ? how.where : "";
+  const hay = [vendorName, p.name, wayLabel(p, opts), how.method, CAPABILITY_WORD[p.capability], example].join(" ").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 
@@ -221,7 +251,8 @@ export function matchesQuery(vendorName: string, p: CatalogProvider, query: stri
  */
 export function pickerGroups(providers: readonly CatalogProvider[], filter: PickerFilter, opts: { packaged?: boolean; devices?: boolean } = {}): VendorGroup[] {
   // `devices: false` (the web app): ways that run on the person's computer are set up from the desktop app.
-  return groupCatalog(opts.devices === false ? providers.filter((p) => p.execution !== "device") : providers)
+  // Voice ways stay listed there, saying so (methodDetail), so all three ways to add one are visible.
+  return groupCatalog(opts.devices === false ? providers.filter((p) => p.execution !== "device" || isVoiceCapability(p.capability)) : providers)
     .filter((g) => filter.vendor === null || g.key === filter.vendor)
     .map((g) => ({
       ...g,

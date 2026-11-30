@@ -12,7 +12,7 @@
 //! The connector holds the token and only makes outbound requests:
 //!
 //! - `POST /v1/device/claim` returns `204`, or one job
-//!   `{"id","operation":"models"|"complete"|"decide"|"embed"|"media_embed","request":{..}}`;
+//!   `{"id","operation":"models"|"complete"|"decide"|"embed"|"media_embed"|"transcribe"|"speech","request":{..}}`;
 //! - `POST /v1/device/jobs/{id}/result` takes `{"ok":true,"response":{..}}`
 //!   or `{"ok":false,"error":".."}`.
 //!
@@ -27,7 +27,12 @@
 //! (`{model,input}`); `models` works for every kind.
 //! `device-embeddinggemma-2` runs `embed` (text, like `device-embeddings`)
 //! and is the only provider that runs `media_embed` (`{model, query}` or
-//! `{model, asset}`, see `metro_model_protocol::check_media_request`). Any
+//! `{model, asset}`, see `metro_model_protocol::check_media_request`).
+//! `device-transcription` runs only `transcribe` (`{model, mime_type,
+//! audio_base64, language?}` → `{text}`) and `device-speech` only `speech`
+//! (`{model, input, voice, response_format}` → `{mime_type, audio_base64}`),
+//! see `metro_model_protocol::parse_device_transcribe` and
+//! `check_device_speech`. Any
 //! other pairing is refused as if the connection didn't exist. Typed
 //! requests and responses are checked in full with `metro-model-protocol`,
 //! here and again on the device.
@@ -45,6 +50,16 @@
 //! a token change). Sizes are counted while serializing into nothing, and
 //! budgets are checked before the job is queued. Media
 //! payloads, like every payload, are never logged.
+//!
+//! Voice has its own room, never shared with media or text work:
+//! `transcribe` may carry up to `max_transcribe_request_bytes` (one 20 MiB
+//! recording as base64, ~26.7 MiB), and only a `speech` result may be up to
+//! `max_speech_response_bytes` (8 MiB of MP3 as base64, ~10.7 MiB); every
+//! other result keeps `max_response_bytes`, enforced while the body is read.
+//! Pending voice jobs hold `max_pending_audio_bytes` in all,
+//! `max_audio_bytes_per_caller` per person and
+//! `max_audio_bytes_per_connection` per connection: a `transcribe` job its
+//! request size, a `speech` job the largest answer it may get.
 //!
 //! **Borrowed use.** The owner may share a connection (the providers lane
 //! stores the share; [`ConnectionDirectory::shared_use_allowed`] reads it).
@@ -77,7 +92,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -103,13 +118,15 @@ use crate::db::Db;
 pub use crate::auth::DEVICE_TOKEN_PREFIX;
 
 /// The provider ids whose inference runs on the owner's device.
-pub const DEVICE_PROVIDERS: [&str; 6] = [
+pub const DEVICE_PROVIDERS: [&str; 8] = [
     "device-openai-oauth",
     "device-claude-code",
     "device-openai-compatible",
     DEVICE_SYSTEMONE,
     DEVICE_EMBEDDINGS,
     DEVICE_EMBEDDINGGEMMA,
+    DEVICE_TRANSCRIPTION,
+    DEVICE_SPEECH,
 ];
 
 /// System One on the owner's device (`decide`).
@@ -119,6 +136,10 @@ pub const DEVICE_EMBEDDINGS: &str = "device-embeddings";
 /// EmbeddingGemma 2 (or a compatible media embedder) on the owner's device:
 /// text `embed` and `media_embed`.
 pub const DEVICE_EMBEDDINGGEMMA: &str = "device-embeddinggemma-2";
+/// OpenAI-compatible speech to text on the owner's device (`transcribe`).
+pub const DEVICE_TRANSCRIPTION: &str = "device-transcription";
+/// OpenAI-compatible text to speech on the owner's device (`speech`).
+pub const DEVICE_SPEECH: &str = "device-speech";
 /// The account-bound subscription sign-in: never used by anyone but its owner.
 const SUBSCRIPTION_PROVIDER: &str = "device-openai-oauth";
 
@@ -146,11 +167,17 @@ pub fn serves(provider: &str, operation: Operation) -> bool {
         Operation::Models => true,
         Operation::Complete => !matches!(
             provider,
-            DEVICE_SYSTEMONE | DEVICE_EMBEDDINGS | DEVICE_EMBEDDINGGEMMA
+            DEVICE_SYSTEMONE
+                | DEVICE_EMBEDDINGS
+                | DEVICE_EMBEDDINGGEMMA
+                | DEVICE_TRANSCRIPTION
+                | DEVICE_SPEECH
         ),
         Operation::Decide => provider == DEVICE_SYSTEMONE,
         Operation::Embed => provider == DEVICE_EMBEDDINGS || provider == DEVICE_EMBEDDINGGEMMA,
         Operation::MediaEmbed => provider == DEVICE_EMBEDDINGGEMMA,
+        Operation::Transcribe => provider == DEVICE_TRANSCRIPTION,
+        Operation::Speech => provider == DEVICE_SPEECH,
     }
 }
 
@@ -183,6 +210,10 @@ pub enum Operation {
     /// `device-embeddinggemma-2`.
     #[serde(rename = "media_embed")]
     MediaEmbed,
+    /// One recording to text, only on `device-transcription`.
+    Transcribe,
+    /// One text to MP3, only on `device-speech`.
+    Speech,
     /// One web search on a person's own web device (`device-web` only).
     #[serde(rename = "web_search")]
     WebSearch,
@@ -291,6 +322,19 @@ pub struct DeviceLimits {
     /// Longest vector a device's `media_embed` answer may carry, so the
     /// most rows fit `max_response_bytes`.
     pub max_media_dimensions: usize,
+    /// Largest serialized `transcribe` request (only that operation).
+    pub max_transcribe_request_bytes: usize,
+    /// Largest serialized `speech` response (only that operation; every
+    /// other result keeps `max_response_bytes`).
+    pub max_speech_response_bytes: usize,
+    /// Bytes all pending voice jobs may hold together, from queueing until
+    /// the job ends: a `transcribe` job its request, a `speech` job
+    /// `max_speech_response_bytes`.
+    pub max_pending_audio_bytes: usize,
+    /// Of `max_pending_audio_bytes`, what one person may hold at once.
+    pub max_audio_bytes_per_caller: usize,
+    /// Of `max_pending_audio_bytes`, what one connection's jobs may hold.
+    pub max_audio_bytes_per_connection: usize,
 }
 
 impl Default for DeviceLimits {
@@ -308,6 +352,13 @@ impl Default for DeviceLimits {
             max_media_bytes_per_caller: metro_model_protocol::MEDIA_MAX_REQUEST_BYTES,
             max_media_bytes_per_connection: 2 * metro_model_protocol::MEDIA_MAX_REQUEST_BYTES,
             max_media_dimensions: metro_model_protocol::MEDIA_STANDARD_DIMENSIONS,
+            max_transcribe_request_bytes: metro_model_protocol::DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES,
+            max_speech_response_bytes: metro_model_protocol::DEVICE_SPEECH_MAX_RESPONSE_BYTES,
+            // One largest recording per person, two per device, three in all.
+            max_pending_audio_bytes: 3 * metro_model_protocol::DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES,
+            max_audio_bytes_per_caller: metro_model_protocol::DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES,
+            max_audio_bytes_per_connection: 2
+                * metro_model_protocol::DEVICE_TRANSCRIBE_MAX_REQUEST_BYTES,
         }
     }
 }
@@ -658,6 +709,9 @@ struct Job {
     /// What this job holds of `max_pending_media_bytes` (0 for text work),
     /// charged to `caller` and `connection` too.
     media_bytes: usize,
+    /// What this job holds of `max_pending_audio_bytes` (0 for non-voice
+    /// work), charged to `caller` and `connection` too.
+    audio_bytes: usize,
     /// The stable user id the job is for (owner or borrower).
     caller: String,
     state: JobState,
@@ -733,6 +787,10 @@ struct Inner {
     media_bytes: usize,
     media_by_caller: HashMap<String, usize>,
     media_by_connection: HashMap<String, usize>,
+    /// Likewise for `Job::audio_bytes`.
+    audio_bytes: usize,
+    audio_by_caller: HashMap<String, usize>,
+    audio_by_connection: HashMap<String, usize>,
 }
 
 impl Inner {
@@ -748,7 +806,45 @@ impl Inner {
                 job.media_bytes,
             );
         }
+        if job.audio_bytes > 0 {
+            self.audio_bytes = self.audio_bytes.saturating_sub(job.audio_bytes);
+            release(&mut self.audio_by_caller, &job.caller, job.audio_bytes);
+            release(
+                &mut self.audio_by_connection,
+                &job.connection,
+                job.audio_bytes,
+            );
+        }
         Some(job)
+    }
+
+    /// [`Self::charge_media`] for voice jobs, against the audio budgets.
+    fn charge_audio(
+        &mut self,
+        limits: &DeviceLimits,
+        caller: &str,
+        connection: &str,
+        bytes: usize,
+    ) -> bool {
+        let by_caller = self.audio_by_caller.get(caller).copied().unwrap_or(0);
+        let by_connection = self
+            .audio_by_connection
+            .get(connection)
+            .copied()
+            .unwrap_or(0);
+        if self.audio_bytes + bytes > limits.max_pending_audio_bytes
+            || by_caller + bytes > limits.max_audio_bytes_per_caller
+            || by_connection + bytes > limits.max_audio_bytes_per_connection
+        {
+            return false;
+        }
+        self.audio_bytes += bytes;
+        *self.audio_by_caller.entry(caller.to_owned()).or_default() += bytes;
+        *self
+            .audio_by_connection
+            .entry(connection.to_owned())
+            .or_default() += bytes;
+        true
     }
 
     /// Whether `bytes` more of media fit every budget for `caller` on
@@ -1265,6 +1361,63 @@ impl DeviceRelay {
         .map_err(|e| DeviceError::BadResponse(e.to_string()))
     }
 
+    /// The text of one recording on a `device-transcription` connection.
+    /// The request was checked in full by
+    /// `metro_model_protocol::check_transcribe_request`; the recording is
+    /// encoded into the job (never logged) and the answer checked again
+    /// (`metro_model_protocol::check_device_transcription`).
+    pub(crate) async fn transcribe_bound(
+        &self,
+        db: &Db,
+        caller: &Caller,
+        connection: &str,
+        request: metro_model_protocol::TranscribeRequest,
+        binding: Option<DispatchBinding>,
+    ) -> Result<String, DeviceError> {
+        let (body, size) = request.into_device_json();
+        let response = self
+            .dispatch_sized(
+                db,
+                caller,
+                connection,
+                Operation::Transcribe,
+                body,
+                size,
+                true,
+                binding,
+                None,
+            )
+            .await?;
+        metro_model_protocol::check_device_transcription(&response)
+            .map_err(|e| DeviceError::BadResponse(e.to_string()))
+    }
+
+    /// MP3 audio of one text on a `device-speech` connection, checked like
+    /// [`Self::transcribe_bound`]
+    /// (`metro_model_protocol::check_device_speech`).
+    pub(crate) async fn speech_bound(
+        &self,
+        db: &Db,
+        caller: &Caller,
+        connection: &str,
+        request: &metro_model_protocol::SpeechRequest,
+        binding: Option<DispatchBinding>,
+    ) -> Result<Vec<u8>, DeviceError> {
+        let response = self
+            .dispatch_inner(
+                db,
+                caller,
+                connection,
+                Operation::Speech,
+                request.device_json(),
+                true,
+                binding,
+            )
+            .await?;
+        metro_model_protocol::check_device_speech(&response)
+            .map_err(|e| DeviceError::BadResponse(e.to_string()))
+    }
+
     /// Queue `operation` for the device serving `connection`, which must be
     /// `owner`'s, and wait for its answer.
     pub async fn dispatch(
@@ -1381,10 +1534,17 @@ impl DeviceRelay {
             return Err(DeviceError::NotFound);
         }
         let media = operation == Operation::MediaEmbed;
-        let cap = if media {
-            self.limits.max_media_request_bytes
-        } else {
-            self.limits.max_request_bytes
+        // Voice jobs hold room in their own budget: a recording its size, a
+        // speech job the largest answer it may receive.
+        let audio_bytes = match operation {
+            Operation::Transcribe => size,
+            Operation::Speech => self.limits.max_speech_response_bytes,
+            _ => 0,
+        };
+        let cap = match operation {
+            Operation::MediaEmbed => self.limits.max_media_request_bytes,
+            Operation::Transcribe => self.limits.max_transcribe_request_bytes,
+            _ => self.limits.max_request_bytes,
         };
         if size > cap {
             return Err(DeviceError::TooLarge);
@@ -1471,6 +1631,11 @@ impl DeviceRelay {
             if media && !inner.charge_media(&self.limits, &caller.user, connection, media_bytes) {
                 return Err(DeviceError::QueueFull);
             }
+            if audio_bytes > 0
+                && !inner.charge_audio(&self.limits, &caller.user, connection, audio_bytes)
+            {
+                return Err(DeviceError::QueueFull);
+            }
             let q = inner.conns.entry(connection.to_owned()).or_default();
             q.queue.push_back(id.clone());
             inner.jobs.insert(
@@ -1485,6 +1650,7 @@ impl DeviceRelay {
                     request: Some(request),
                     run_timeout,
                     media_bytes,
+                    audio_bytes,
                     caller: caller.user.clone(),
                     state: JobState::Queued,
                     tx,
@@ -2421,6 +2587,14 @@ fn validate_response(operation: Operation, response: &Value) -> Result<(), Strin
             (Some(Value::Array(_)), Some(Value::Bool(_))) => Ok(()),
             _ => Err("expected a media embeddings response with data and partial".into()),
         },
+        Operation::Transcribe => match response.get("text") {
+            Some(Value::String(_)) => Ok(()),
+            _ => Err("expected a transcription response {\"text\":string}".into()),
+        },
+        Operation::Speech => match (response.get("mime_type"), response.get("audio_base64")) {
+            (Some(Value::String(_)), Some(Value::String(_))) => Ok(()),
+            _ => Err("expected a speech response {\"mime_type\",\"audio_base64\"}".into()),
+        },
         // Normalized in full by `crate::web_tools`; here only the envelope.
         Operation::WebSearch | Operation::WebFetch => {
             match (response.get("v"), response.get("attempts")) {
@@ -2431,23 +2605,37 @@ fn validate_response(operation: Operation, response: &Value) -> Result<(), Strin
     }
 }
 
-/// `POST /v1/device/jobs/{id}/result`.
+/// The largest result `response` a job of `operation` may carry.
+fn response_cap(limits: &DeviceLimits, operation: Option<Operation>) -> usize {
+    match operation {
+        Some(Operation::Speech) => limits.max_speech_response_bytes,
+        _ => limits.max_response_bytes,
+    }
+}
+
+/// `POST /v1/device/jobs/{id}/result`. The body is read only after the
+/// device is authenticated and the job's operation is known, up to that
+/// operation's bound: only a pending `speech` job of this device's
+/// connection and generation may send a large one.
 pub async fn device_result(
     State(state): State<AppState>,
     device: Device,
     Path(id): Path<String>,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<StatusCode, ApiError> {
     let relay = &state.device;
-    let max = relay.limits.max_response_bytes;
-    // The operation decides validation; look it up without holding the lock
-    // across parsing.
+    // The operation decides validation and size; look it up without holding
+    // the lock across reading and parsing.
     let operation = relay
         .lock()
         .jobs
         .get(&id)
         .filter(|j| j.connection == device.connection && j.generation == device.generation)
         .map(|j| j.operation);
+    let max = response_cap(&relay.limits, operation);
+    let body = axum::body::to_bytes(body, max + RESULT_ENVELOPE)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "result too large"))?;
     let parsed: DeviceResult = serde_json::from_slice(&body).map_err(|_| {
         ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2501,9 +2689,10 @@ pub async fn device_result(
 }
 
 /// Device relay routes, with full paths. Merge under the human body limit:
-/// only the result route raises it, to the response bound.
+/// only the result route reads more, bounded per operation by
+/// [`device_result`] itself (`max_response_bytes`, or
+/// `max_speech_response_bytes` for a pending `speech` job).
 pub fn router() -> Router<AppState> {
-    let result_limit = DeviceLimits::default().max_response_bytes + RESULT_ENVELOPE;
     Router::new()
         .route(
             "/v1/providers/{id}/device-token",
@@ -2512,10 +2701,7 @@ pub fn router() -> Router<AppState> {
                 .get(device_token_status),
         )
         .route("/v1/device/claim", post(device_claim))
-        .route(
-            "/v1/device/jobs/{id}/result",
-            post(device_result).layer(DefaultBodyLimit::max(result_limit)),
-        )
+        .route("/v1/device/jobs/{id}/result", post(device_result))
 }
 
 #[cfg(test)]

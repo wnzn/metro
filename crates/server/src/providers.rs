@@ -1426,7 +1426,19 @@ pub async fn transcribe(
                 .await
                 .map_err(|e| ProviderError::Endpoint(e.to_string()))
         }
-        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+        // The owner's device only; an offline one fails visibly, with no
+        // fallback to another connection.
+        TypedTarget::Device(binding) => state
+            .device
+            .transcribe_bound(
+                &state.db,
+                &caller_of(caller, space),
+                &u.row.id,
+                request,
+                Some(binding),
+            )
+            .await
+            .map_err(ProviderError::from),
     }
     .inspect_err(|e| log_typed_failure(&u, e))?;
     recheck_typed_answer(state, &u).await?;
@@ -1466,10 +1478,35 @@ pub(crate) async fn speak(
                 .await
                 .map_err(|e| ProviderError::Endpoint(e.to_string()))
         }
-        TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
+        TypedTarget::Device(mut binding) => {
+            // Automatic speech can wait for the device: its opt-in revision
+            // is rechecked when the job is claimed and before the audio
+            // comes back, not only here.
+            binding.grant.automatic_speech = automatic_revision;
+            state
+                .device
+                .speech_bound(
+                    &state.db,
+                    &caller_of(caller, space),
+                    &u.row.id,
+                    &request,
+                    Some(binding),
+                )
+                .await
+                .map_err(ProviderError::from)
+        }
     }
-    .inspect_err(|e| log_typed_failure(&u, e))
-    .map_err(provider_error)?;
+    .inspect_err(|e| log_typed_failure(&u, e));
+    let audio = match audio {
+        Ok(audio) => audio,
+        Err(e) => {
+            // A withheld job may be a stale opt-in: say so, not "revoked".
+            if let Some(revision) = automatic_revision {
+                check_automatic(state, caller, revision).await?;
+            }
+            return Err(provider_error(e));
+        }
+    };
     recheck_typed_answer(state, &u)
         .await
         .map_err(provider_error)?;

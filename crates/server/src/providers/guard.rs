@@ -81,6 +81,10 @@ pub(crate) struct DeviceClaimGrant {
     require_saved_model: bool,
     library_selection: Option<(String, i64)>,
     pub(crate) message_batch: Option<Arc<crate::search::MessageBatch>>,
+    /// Automatic Read aloud: the caller's opt-in revision, which must still
+    /// be current (and the opt-in on) when the device claims the job and
+    /// when its audio is handed back.
+    pub(crate) automatic_speech: Option<i64>,
 }
 
 impl DeviceClaimGrant {
@@ -101,6 +105,7 @@ impl DeviceClaimGrant {
             require_saved_model: true,
             library_selection,
             message_batch: None,
+            automatic_speech: None,
         }
     }
 
@@ -112,6 +117,11 @@ impl DeviceClaimGrant {
         }
         if let Some(space) = &self.space
             && !super::store::is_member(conn, space, &self.caller)?
+        {
+            return Ok(false);
+        }
+        if let Some(revision) = self.automatic_speech
+            && !crate::voice::automatic_current(conn, &self.caller, revision)?
         {
             return Ok(false);
         }
@@ -416,6 +426,7 @@ impl Transport<Chat> for GuardedDeviceTransport {
                                 require_saved_model: false,
                                 library_selection: None,
                                 message_batch: None,
+                                automatic_speech: None,
                             },
                         )
                         .await
