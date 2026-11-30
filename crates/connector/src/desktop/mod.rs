@@ -28,6 +28,9 @@
 //! | `POST /v1/web-search/providers/{id}/test` | `{session_generation}` | provider row with `test.outcome`; cancelled if that binding ends |
 //! | `POST /v1/web-search/providers/{id}/clear-cooldown` | `{}` | provider row |
 //! | `POST /v1/local-workspace/open` | `{}` | `{server_url, token}` |
+//! | `POST /v1/mic/start` | `{}` | `{recording, max_seconds, rate}`; `mic_denied` 403, `mic_no_device` 404, `mic_unavailable` 503 |
+//! | `POST /v1/mic/stop` | `{recording}` | the recording as `audio/wav` (16 kHz mono); `mic_silent`/`mic_empty` 422, `no_recording` 404 |
+//! | `POST /v1/mic/cancel` | `{recording}` | 204; the recording is dropped |
 //! | `GET/POST /v1/local-tools…` | | the desktop tools lane |
 //!
 //! Errors are `{error: {code, message}}`.
@@ -36,6 +39,7 @@ pub mod bridge;
 pub mod core;
 pub mod local;
 pub mod metro_api;
+pub mod mic;
 pub mod monitoring;
 mod session_intent;
 pub mod store;

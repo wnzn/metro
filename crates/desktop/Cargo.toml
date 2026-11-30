@@ -30,6 +30,9 @@ e2e-test-release = ["metro-connector/e2e-test-release", "metro-release/e2e", "de
 [dependencies]
 metro-connector = { path = "../connector" }
 metro-release = { path = "../release" }
+# Dictation: the microphone, on the system's default input (ALSA on Linux,
+# so building on Linux needs libasound2-dev; WASAPI; Core Audio).
+cpal = "0.18.2"
 # The UI's NO_PROXY: loopback and Tailscale reached directly.
 metro-url-policy = { path = "../url-policy" }
 tokio = { version = "1.53.1", features = ["macros", "process", "rt-multi-thread", "signal", "sync", "time"] }

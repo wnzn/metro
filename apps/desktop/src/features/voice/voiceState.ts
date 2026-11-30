@@ -2,10 +2,11 @@
 // into the draft; never sent by itself) and Read aloud (one message at a
 // time; agent replies too, when the person opted in).
 //
-// - Recording needs the browser's MediaRecorder: the web app has it. NSH
-//   0.6.1 offers native apps no way to record the microphone, so the desktop
-//   app shows no mic button (Settings says why). `recorderFactory` is the
-//   one seam, so tests and a future native recorder plug in there.
+// - Recording: the web app uses the browser's MediaRecorder. NSH 0.6.1
+//   offers native apps no microphone API, so the desktop app asks its
+//   launcher to record (the bridge's /v1/mic routes, cpal), which returns a
+//   16 kHz mono WAV. Without the launcher (an unpackaged UI) there is no mic
+//   button. `recorderFactory` is the one seam; tests plug a fake in there.
 // - One dictation and one reading at a time, app-wide. A dictation belongs
 //   to the composer that started it: switching conversations, signing out
 //   or Cancel ends it, and its text never lands in another draft.
@@ -22,6 +23,8 @@ import proc from "process";
 import { VoiceError } from "../../api/voice";
 import type { VoicePatch, VoiceSettings } from "../../api/voice";
 import { isWebApp } from "../../platform";
+import { BridgeError } from "../../device/bridge";
+import { desktopBridge } from "../../device/state";
 import { activeEvents, activeLoaded, activeSpaceId, apiClient, composerScope, mainPlace, onSessionEnd, sessionGuard, status } from "../../store";
 import { ensurePrivateDir } from "../library/privateDir";
 
@@ -142,6 +145,42 @@ const browserRecorder: RecorderFactory = async () => {
   };
 };
 
+/** The launcher's words for a refused microphone, or ours for an older launcher. */
+function bridgeProblem(error: unknown): VoiceError {
+  if (error instanceof BridgeError) {
+    if (error.code === "not_found" || error.code === "mic_unavailable") return new VoiceError("This version of Metro can't record. Update the app, then try again.", false);
+    return new VoiceError(error.message, false);
+  }
+  return new VoiceError("The microphone couldn't be started.", false);
+}
+
+/** The desktop app: the launcher records, and hands back a WAV. */
+const bridgeRecorder: RecorderFactory = async () => {
+  const bridge = desktopBridge();
+  if (!bridge) throw new VoiceError("Recording isn't available here.", false);
+  let recording: string;
+  try {
+    ({ recording } = await bridge.micStart());
+  } catch (e) {
+    throw bridgeProblem(e);
+  }
+  return {
+    stop: async () => {
+      try {
+        const wav = await bridge.micStop(recording);
+        return { data: new Blob([wav as BlobPart], { type: "audio/wav" }), mime: "audio/wav" };
+      } catch (e) {
+        throw bridgeProblem(e);
+      }
+    },
+    cancel: () => { void bridge.micCancel(recording).catch(() => {}); },
+  };
+};
+
+/** How this app records here, if it can. */
+const platformRecorder = (): RecorderFactory | null =>
+  browserCanRecord() ? browserRecorder : !isWebApp() && desktopBridge() ? bridgeRecorder : null;
+
 let recorderFactory: RecorderFactory | null = null;
 /** Tests (and a future native recorder): how recordings are made; null: as the platform allows. */
 export function setRecorderForTests(factory: RecorderFactory | null | undefined) {
@@ -152,7 +191,7 @@ let canRecordOverride: boolean | null = null;
 
 /** Whether this app can record the microphone here. */
 export function canRecord(): boolean {
-  return canRecordOverride ?? browserCanRecord();
+  return canRecordOverride ?? platformRecorder() !== null;
 }
 
 // ------------------------------------------------------------------ dictation
@@ -220,7 +259,7 @@ export function dismissDictation(key: string) {
 export async function startDictation(key: string, spaceId: string | null, insert: (text: string) => void): Promise<void> {
   cancelDictation();
   stopReading();
-  const factory = recorderFactory ?? (browserCanRecord() ? browserRecorder : null);
+  const factory = recorderFactory ?? platformRecorder();
   if (!factory) {
     dictation.set({ key, state: { phase: "error", message: "Recording isn't available here.", setUp: false } });
     return;

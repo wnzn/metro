@@ -64,7 +64,7 @@ apt-get update -qq
 # would otherwise sudo apt-get install (metro-ci has no sudo).
 apt-get install -y -qq --no-install-recommends \
   uidmap slirp4netns dbus-user-session \
-  libicu76 git curl ca-certificates build-essential pkg-config xz-utils zstd unzip jq \
+  libicu76 git curl ca-certificates build-essential pkg-config libasound2-dev xz-utils zstd unzip jq \
   python3 python3-yaml desktop-file-utils libglib2.0-bin shellcheck chromium file
 command -v dockerd-rootless-setuptool.sh >/dev/null ||
   { echo "install docker-ce-rootless-extras (Docker's apt repo) first" >&2; exit 1; }

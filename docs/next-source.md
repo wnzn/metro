@@ -39,9 +39,10 @@
   and a Test; Text to speech adds the voice and an opt-in to read new agent
   replies aloud. Messages get **Read aloud**. Composers in Chat, Spaces and
   direct messages get a mic button that records, transcribes and puts the
-  text in the draft; it never sends. Recording works in the web app; the
-  desktop app can't record yet (NSH 0.6.1 has no microphone API) and says
-  so. Metro keeps no audio; whoever runs the endpoint hears the recording or
+  text in the draft; it never sends. The web app records with the browser;
+  the desktop app's launcher records the microphone itself (cpal), since NSH
+  0.6.1 has no microphone API, and macOS asks for permission once. Metro
+  keeps no audio; whoever runs the endpoint hears the recording or
   receives the text.
 - The web app's content security policy allows `media-src 'self' blob:`, so
   audio Metro fetched (Read aloud, Library previews) plays in the browser.

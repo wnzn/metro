@@ -48,6 +48,11 @@ def bundle_font(source, assets):
 
 
 class PackageTests(unittest.TestCase):
+    def test_macos_bundle_says_why_it_uses_the_microphone(self):
+        import inspect
+        self.assertIn('"NSMicrophoneUsageDescription": MICROPHONE_USAGE', inspect.getsource(package.macos))
+        self.assertRegex(package.MICROPHONE_USAGE, r"^[A-Z][^\n]{10,120}\.$")
+
     def test_icon_modules_are_the_production_owners(self):
         self.assertEqual(package.ICON_MODULES, tuple(MODULE_ICONS))
         live = package.RENDERER_SOURCE / "src/ui"

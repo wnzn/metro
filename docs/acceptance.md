@@ -54,6 +54,33 @@ ran 299 tests with 23 skips. This checks the workflow contract locally:
 tests for official releases. A GitHub PR run is still needed to verify the
 native Windows tests and measure the timing.
 
+## Source only: desktop microphone (2026-11-30, voice-native lane, local)
+
+In the source, not released. The voice-native lane (`lane/071-voice-native`)
+ran, on Linux x64 with ALSA headers:
+
+- `cargo test -p metro-connector --lib desktop::` (37, including 5 new in
+  `desktop::mic`: 48 kHz stereo to 16 kHz mono WAV, the 10-minute cut,
+  refused, missing, silent and failed microphones, and the bridge routes over
+  loopback HTTP with a stand-in capture), `--test desktop_bridge` (7),
+  `--test desktop_web_search` (7) and `cargo test -p metro-desktop` (17 and 8;
+  the real-microphone test is `#[ignore]`d): all passed. Run by hand, that
+  test reported `mic_no_device` on this headless machine.
+- `cargo clippy -p metro-desktop -p metro-connector --all-targets -D
+  warnings` and `cargo fmt --check`: clean. `cargo check --target
+  x86_64-pc-windows-gnu -p metro-desktop --all-targets` in
+  `metro-package-builder:windows-gnu`: clean.
+- `packaging/cargo-notices.py` for `metro-desktop`, `metro-server` and
+  `metro-tui` on Linux, Windows (MSVC) and macOS (arm64) targets: complete,
+  with the new vendored license texts.
+- `python3 -m unittest` of `packaging/test_release_workflow.py` (35),
+  `test_package.py` (15) and `test_ci_runner_routing.py` (10): passed.
+- `nsh check`, and `nsh test` on `Voice.test.tsx` (7), `device/bridge.test.ts`
+  (3) and `ModelConnections.test.tsx` (18): passed.
+
+**Not demonstrated:** recording from a real microphone on any platform, the
+macOS permission prompt, Windows privacy settings, and a packaged build.
+
 ## Source only: voice (2026-11-30, voice lane, local)
 
 In the source, not released. The voice lane (`lane/071-voice`) ran, on

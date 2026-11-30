@@ -26,6 +26,7 @@
 
 #[cfg(unix)]
 mod macos;
+mod mic;
 mod msi;
 mod update;
 
@@ -355,11 +356,15 @@ async fn launch(
     cfg.tools = tools_hook(root, primary);
     cfg.updater = updater.clone();
     let desktop = Desktop::new(cfg);
-    let bridge = bridge::start(desktop.clone()).await.map_err(|e| {
-        start_failed(format!(
-            "cannot start Metro's local connection service: {e}"
-        ))
-    })?;
+    let microphone: std::sync::Arc<dyn metro_connector::desktop::mic::MicBackend> =
+        std::sync::Arc::new(mic::CpalMic);
+    let bridge = bridge::start_with_mic(desktop.clone(), Some(microphone))
+        .await
+        .map_err(|e| {
+            start_failed(format!(
+                "cannot start Metro's local connection service: {e}"
+            ))
+        })?;
 
     #[cfg(not(target_os = "macos"))]
     let mut cmd = tokio::process::Command::new(&ui);
