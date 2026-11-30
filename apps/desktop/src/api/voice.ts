@@ -21,6 +21,7 @@ export type VoiceSettings = {
   voice: string | null;
   defaultVoice: string;
   readRepliesAloud: boolean;
+  automaticRevision: number | null;
   maxRecordingSeconds: number;
   maxAudioBytes: number;
   maxSpeechChars: number;
@@ -39,7 +40,7 @@ export const VOICE_NAME = /^[A-Za-z0-9_.+:-]{1,64}$/;
 
 /** Why a voice call failed, in words for the person. `setUp`: nothing usable is chosen. */
 export class VoiceError extends Error {
-  constructor(message: string, readonly setUp: boolean) {
+  constructor(message: string, readonly setUp: boolean, readonly automaticStale = false) {
     super(message);
     this.name = "VoiceError";
   }
@@ -66,13 +67,16 @@ function choice(v: unknown): VoiceChoice {
 }
 
 export function parseVoiceSettings(v: unknown): VoiceSettings {
-  if (!isObject(v)) throw new ApiError("protocol", "GET /v1/voice/settings did not return an object.");
+  if (!isObject(v) || !isObject(v.transcription) || !isObject(v.speech) || typeof v.read_replies_aloud !== "boolean") {
+    throw new ApiError("protocol", "The server did not return voice settings.");
+  }
   return {
     transcription: choice(v.transcription),
     speech: choice(v.speech),
     voice: typeof v.voice === "string" && v.voice ? v.voice : null,
     defaultVoice: typeof v.default_voice === "string" && v.default_voice ? v.default_voice : "alloy",
     readRepliesAloud: v.read_replies_aloud === true,
+    automaticRevision: typeof v.automatic_revision === "number" && Number.isSafeInteger(v.automatic_revision) ? v.automatic_revision : null,
     maxRecordingSeconds: num(v.max_recording_seconds, 300),
     maxAudioBytes: num(v.max_audio_bytes, 20 * 1024 * 1024),
     maxSpeechChars: num(v.max_speech_chars, 4096),
@@ -97,8 +101,8 @@ export function voiceError(error: unknown): unknown {
 
 export function voiceApi(request: RequestFn, raw: RawFn) {
   return {
-    async voiceSettings(): Promise<VoiceSettings> {
-      return parseVoiceSettings(await request("GET", "/v1/voice/settings"));
+    async voiceSettings(signal?: AbortSignal): Promise<VoiceSettings> {
+      return parseVoiceSettings(await request("GET", "/v1/voice/settings", undefined, signal));
     },
 
     async setVoiceSettings(patch: VoicePatch): Promise<VoiceSettings> {
@@ -128,12 +132,15 @@ export function voiceApi(request: RequestFn, raw: RawFn) {
     },
 
     /** MP3 bytes of `text` read aloud. */
-    async speak(text: string, spaceId: string | null, signal?: AbortSignal): Promise<Uint8Array> {
-      const body = new TextEncoder().encode(JSON.stringify(spaceId ? { text, space_id: spaceId } : { text }));
+    async speak(text: string, spaceId: string | null, signal?: AbortSignal, automaticRevision?: number): Promise<Uint8Array> {
+      const body = new TextEncoder().encode(JSON.stringify({ text, space_id: spaceId ?? undefined, automatic_revision: automaticRevision }));
       try {
         const res = await raw("POST", "/v1/voice/speech", { body, contentType: "application/json", accept: "audio/mpeg", timeoutMs: 120_000, signal });
         return res.bytes;
       } catch (error) {
+        if (automaticRevision !== undefined && error instanceof ApiError && error.status === 403) {
+          throw new VoiceError("Automatic reading is no longer allowed.", false, true);
+        }
         throw voiceError(error);
       }
     },

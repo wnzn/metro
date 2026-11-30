@@ -1393,20 +1393,31 @@ pub async fn transcribe(
 /// MP3 audio of `text` read with `voice` on text to speech connection `id`,
 /// which `caller` may use in `space`, always with the connection's saved
 /// model and endpoint. Nothing is stored.
-pub async fn speak(
+pub(crate) async fn speak(
     state: &AppState,
     caller: &str,
     space: Option<&str>,
     id: &str,
     text: &str,
     voice: &str,
-) -> Result<Vec<u8>, ProviderError> {
-    let u = typed_use(state, caller, space, id, Capability::Speech).await?;
-    let _slot = state.providers.media_slot(caller, &u.row.id)?;
+    automatic_revision: Option<i64>,
+) -> crate::api::ApiResult<Vec<u8>> {
+    use crate::voice::{check_automatic, provider_error};
+    let u = typed_use(state, caller, space, id, Capability::Speech)
+        .await
+        .map_err(provider_error)?;
+    let _slot = state
+        .providers
+        .media_slot(caller, &u.row.id)
+        .map_err(provider_error)?;
     let request = metro_model_protocol::check_speech_request(&u.row.model, text, voice)
-        .map_err(|e| ProviderError::InvalidInput(e.to_string()))?;
-    still_current(state, &u).await?;
-    let audio = match typed_target(state, &u)? {
+        .map_err(|e| provider_error(ProviderError::InvalidInput(e.to_string())))?;
+    still_current(state, &u).await.map_err(provider_error)?;
+    let target = typed_target(state, &u).map_err(provider_error)?;
+    if let Some(revision) = automatic_revision {
+        check_automatic(state, caller, revision).await?;
+    }
+    let audio = match target {
         TypedTarget::Server { base, key } => {
             metro_model_protocol::speak(&base, key.as_deref(), request)
                 .await
@@ -1414,8 +1425,14 @@ pub async fn speak(
         }
         TypedTarget::Device(_) => Err(UseError::Unsupported.into()),
     }
-    .inspect_err(|e| log_typed_failure(&u, e))?;
-    recheck_typed_answer(state, &u).await?;
+    .inspect_err(|e| log_typed_failure(&u, e))
+    .map_err(provider_error)?;
+    recheck_typed_answer(state, &u)
+        .await
+        .map_err(provider_error)?;
+    if let Some(revision) = automatic_revision {
+        check_automatic(state, caller, revision).await?;
+    }
     Ok(audio)
 }
 

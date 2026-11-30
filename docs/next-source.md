@@ -53,12 +53,17 @@
   direct messages get a mic button that records, transcribes and puts the
   text in the draft; it never sends a message. Transcribing (including at
   the recording limit) uploads the audio to Metro and the speech-to-text
-  endpoint. The web app records with the browser;
+  endpoint. Recording needs a server with voice support and a configured
+  speech-to-text connection. Web dictation needs browser microphone APIs
+  in a secure context (normally HTTPS or localhost);
   the desktop app's launcher records the microphone itself (cpal), since NSH
   0.6.1 has no microphone API. Permission behavior depends on the system or
   browser. The Metro server does not store the audio; whoever runs the
   endpoint receives the recording or text. Desktop playback can use a
-  temporary private MP3 that may remain after a crash.
+  temporary private MP3 that may remain after a crash. Leaving the Settings
+  test cancels dictation. Turning off automatic reading blocks new automatic
+  provider calls and pending playback on other clients; manual Read aloud
+  still works.
 - The web app's content security policy allows `media-src 'self' blob:`, so
   the browser is permitted to load audio for Read aloud and Library
   previews. Playback has not been verified in a real browser.

@@ -39,6 +39,7 @@ import { cleanVoiceFiles, voiceScratchDir } from "./voiceFiles";
 export const voiceSettings = signal<VoiceSettings | null>(null);
 export const voiceSettingsError = signal<string | null>(null);
 export const voiceSaving = signal(false);
+export const voiceSupport = signal<"loading" | "available" | "unavailable">("loading");
 let loading: Promise<void> | null = null;
 let loadRevision = 0;
 const optingOut = signal(false);
@@ -51,11 +52,14 @@ export function loadVoiceSettings(force = false): Promise<void> {
   const still = sessionGuard();
   const revision = ++loadRevision;
   loading = c.voiceSettings().then(
-    (s) => { if (still() && revision === loadRevision) batch(() => { voiceSettings.set(s); voiceSettingsError.set(null); }); },
+    (s) => { if (still() && revision === loadRevision) batch(() => { voiceSettings.set(s); voiceSupport.set("available"); voiceSettingsError.set(null); }); },
     (e) => {
       if (still() && revision === loadRevision) {
-        voiceSettingsError.set(e instanceof Error ? e.message : String(e));
         loading = null;
+        batch(() => {
+          voiceSupport.set("unavailable");
+          voiceSettingsError.set(e instanceof Error ? e.message : String(e));
+        });
       }
     },
   );
@@ -72,7 +76,7 @@ export async function saveVoiceSettings(patch: VoicePatch): Promise<boolean> {
     const s = await c.setVoiceSettings(patch);
     if (still()) {
       loadRevision++;
-      batch(() => { voiceSettings.set(s); voiceSettingsError.set(null); });
+      batch(() => { voiceSettings.set(s); voiceSupport.set("available"); voiceSettingsError.set(null); });
     }
     return true;
   } catch (e) {
@@ -88,7 +92,7 @@ export async function saveVoiceSettings(patch: VoicePatch): Promise<boolean> {
 /** A recording in progress: `stop` resolves with its bytes, `cancel` drops them. Both release the microphone. */
 type Recorded = { data: Blob; mime: string };
 export type Recorder = { stop(): Promise<Recorded>; cancel(): void; onFailure?(handler: (error: VoiceError) => void): void };
-export type RecorderFactory = () => Promise<Recorder>;
+export type RecorderFactory = (signal: AbortSignal) => Promise<Recorder>;
 
 type MediaStreamLike = { getTracks(): { stop(): void }[] };
 type MediaRecorderLike = {
@@ -102,6 +106,7 @@ type MediaRecorderLike = {
 };
 type MediaRecorderClass = { new (stream: MediaStreamLike, options?: { mimeType?: string }): MediaRecorderLike; isTypeSupported?(t: string): boolean };
 type BrowserGlobals = {
+  isSecureContext?: boolean;
   navigator?: { mediaDevices?: { getUserMedia?: (c: { audio: boolean }) => Promise<MediaStreamLike> } };
   MediaRecorder?: MediaRecorderClass;
 };
@@ -111,7 +116,7 @@ const browser = () => globalThis as unknown as BrowserGlobals;
 /** Recording works in this browser page (the web app); never on NSH's native hosts. */
 function browserCanRecord(): boolean {
   const g = browser();
-  return isWebApp() && typeof g.navigator?.mediaDevices?.getUserMedia === "function" && typeof g.MediaRecorder === "function";
+  return isWebApp() && g.isSecureContext === true && typeof g.navigator?.mediaDevices?.getUserMedia === "function" && typeof g.MediaRecorder === "function";
 }
 
 /** The browser's own words for a refused or missing microphone, as a sentence for the person. */
@@ -123,7 +128,7 @@ function micProblem(error: unknown): string {
   return "The microphone couldn't be started.";
 }
 
-export async function browserRecorder(g = browser()): Promise<Recorder> {
+export async function browserRecorder(g = browser(), signal?: AbortSignal): Promise<Recorder> {
   let stream: MediaStreamLike;
   try {
     stream = await g.navigator!.mediaDevices!.getUserMedia!({ audio: true });
@@ -136,6 +141,10 @@ export async function browserRecorder(g = browser()): Promise<Recorder> {
     released = true;
     stream.getTracks().forEach((t) => t.stop());
   };
+  if (signal?.aborted) {
+    release();
+    throw new VoiceError("Recording cancelled.", false);
+  }
   try {
     const Rec = g.MediaRecorder!;
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => Rec.isTypeSupported?.(t));
@@ -224,7 +233,7 @@ const bridgeRecorder: RecorderFactory = async () => {
 
 /** How this app records here, if it can. */
 const platformRecorder = (): RecorderFactory | null =>
-  browserCanRecord() ? browserRecorder : !isWebApp() && desktopBridge() ? bridgeRecorder : null;
+  browserCanRecord() ? (signal) => browserRecorder(browser(), signal) : !isWebApp() && desktopBridge() ? bridgeRecorder : null;
 
 let recorderFactory: RecorderFactory | null = null;
 /** Tests (and a future native recorder): how recordings are made; null: as the platform allows. */
@@ -239,10 +248,22 @@ export function canRecord(): boolean {
   return canRecordOverride ?? platformRecorder() !== null;
 }
 
+/** Why the app cannot start capturing now, independent of permission prompts. */
+export function dictationBlock(): { message: string; setUp: boolean } | null {
+  if (!canRecord()) return { message: isWebApp()
+    ? "Dictation needs a secure page (HTTPS or localhost) and browser microphone support."
+    : "Recording needs the installed Metro app.", setUp: false };
+  if (voiceSupport() === "loading") return { message: "Checking whether dictation is available…", setUp: false };
+  if (voiceSupport() === "unavailable") return { message: "Couldn't confirm dictation on this server. A server with voice support is required.", setUp: false };
+  if (!voiceSettings()?.transcription.effective?.model.trim()) return { message: "Dictation isn't set up yet.", setUp: true };
+  return null;
+}
+
 // ------------------------------------------------------------------ dictation
 
 export type DictationState =
   | { phase: "ready"; start: () => void }
+  | { phase: "starting" }
   | { phase: "recording"; seconds: number }
   | { phase: "transcribing" }
   | { phase: "error"; message: string; setUp: boolean };
@@ -287,15 +308,15 @@ export function cancelDictation(key?: string) {
   dictation.set(null);
 }
 
-/** Says, in composer `key`, that dictation needs a connection first (nothing is recorded). */
-export function dictationNotSetUp(key: string) {
-  cancelDictation();
-  dictation.set({ key, state: { phase: "error", message: "Dictation isn't set up yet.", setUp: true } });
-}
-
 /** Show the upload terms before asking for the microphone. */
 export function prepareDictation(key: string, start: () => void) {
   cancelDictation();
+  const block = untracked(dictationBlock);
+  if (block) {
+    dictation.set({ key, state: { phase: "error", ...block } });
+    void loadVoiceSettings();
+    return;
+  }
   dictation.set({ key, state: { phase: "ready", start } });
 }
 
@@ -310,19 +331,19 @@ export function dismissDictation(key: string) {
  */
 export async function startDictation(key: string, spaceId: string | null, insert: (text: string) => void): Promise<void> {
   cancelDictation();
-  stopReading();
+  const block = untracked(dictationBlock);
   const factory = recorderFactory ?? platformRecorder();
-  if (!factory) {
-    dictation.set({ key, state: { phase: "error", message: "Recording isn't available here.", setUp: false } });
+  if (block || !factory) {
+    dictation.set({ key, state: { phase: "error", ...(block ?? { message: "Recording isn't available here.", setUp: false }) } });
     return;
   }
-  void loadVoiceSettings();
+  stopReading();
   const s: Session = { key, spaceId, insert, recorder: null, abort: new AbortController(), startedAt: Date.now() };
   current = s;
-  dictation.set({ key, state: { phase: "recording", seconds: 0 } });
+  dictation.set({ key, state: { phase: "starting" } });
   let recorder: Recorder;
   try {
-    recorder = await factory();
+    recorder = await factory(s.abort.signal);
   } catch (e) {
     if (current === s) {
       current = null;
@@ -340,6 +361,7 @@ export async function startDictation(key: string, spaceId: string | null, insert
   });
   if (current !== s) return;
   s.startedAt = Date.now();
+  dictation.set({ key, state: { phase: "recording", seconds: 0 } });
   ticker = setInterval(() => {
     if (current !== s) return stopTicker();
     const seconds = Math.floor((Date.now() - s.startedAt) / 1000);
@@ -388,6 +410,7 @@ export const reading = signal<Reading | null>(null);
 export const readingError = signal<{ key: string; message: string; setUp: boolean } | null>(null);
 let readAbort: AbortController | null = null;
 let readAllowed: (() => boolean) | undefined;
+let verifyAutomatic: (() => Promise<boolean>) | undefined;
 let readBytes: Uint8Array | null = null;
 let readFile: string | null = null;
 
@@ -418,6 +441,7 @@ export function stopReading() {
   readAbort?.abort();
   readAbort = null;
   readAllowed = undefined;
+  verifyAutomatic = undefined;
   const r = untracked(reading);
   reading.set(null);
   releaseAudio(r);
@@ -454,6 +478,8 @@ export async function readAloud(key: string, text: string, spaceId: string | nul
   readingError.set(null);
   const c = apiClient();
   if (!c) return;
+  const revision = autoAllowed ? untracked(voiceSettings)?.automaticRevision : undefined;
+  if (autoAllowed && revision == null) return;
   const max = untracked(voiceSettings)?.maxSpeechChars ?? 4096;
   const spoken = speakable(text, max);
   if (!spoken) return;
@@ -461,10 +487,21 @@ export async function readAloud(key: string, text: string, spaceId: string | nul
   readAbort = abort;
   readAllowed = autoAllowed;
   const still = sessionGuard();
+  const currentRead = () => readAbort === abort && still() && (autoAllowed?.() ?? true);
+  const verify = revision == null ? undefined : async () => {
+    if (!currentRead()) return false;
+    const s = await c.voiceSettings(abort.signal);
+    if (!currentRead()) return false;
+    if (s.readRepliesAloud && s.automaticRevision === revision) return true;
+    void loadVoiceSettings(true);
+    return false;
+  };
+  verifyAutomatic = verify;
   reading.set({ key, phase: "loading", url: null });
   try {
     if (autoAllowed && !autoAllowed()) { if (readAbort === abort) stopReading(); return; }
-    const bytes = await c.speak(spoken, spaceId, abort.signal);
+    const bytes = await c.speak(spoken, spaceId, abort.signal, revision ?? undefined);
+    if (verify && !(await verify())) { if (readAbort === abort) stopReading(); return; }
     if (readAbort !== abort || !still()) return;
     if (autoAllowed && !autoAllowed()) { stopReading(); return; }
     readBytes = bytes;
@@ -473,8 +510,14 @@ export async function readAloud(key: string, text: string, spaceId: string | nul
   } catch (e) {
     if (readAbort !== abort || !still()) return;
     if (autoAllowed && !autoAllowed()) { stopReading(); return; }
+    if (autoAllowed && e instanceof VoiceError && e.automaticStale) {
+      stopReading();
+      void loadVoiceSettings(true);
+      return;
+    }
     readAbort = null;
     readAllowed = undefined;
+    verifyAutomatic = undefined;
     reading.set(null);
     readingError.set({ key, message: e instanceof Error ? e.message : String(e), setUp: e instanceof VoiceError && e.setUp });
   }
@@ -523,6 +566,12 @@ export async function readingFailed(url: string, message: string): Promise<void>
     return;
   }
   if (!sameRead()) { void unlink(path).catch(() => {}); return; }
+  const verify = verifyAutomatic;
+  if ((verify && !(await verify().catch(() => false))) || !sameRead()) {
+    void unlink(path).catch(() => {});
+    if (sameRead()) stopReading();
+    return;
+  }
   URL.revokeObjectURL(r.url);
   readFile = path;
   reading.set({ ...r, url: `file://${path}` });
@@ -534,7 +583,8 @@ export const readingKey = computed(() => reading()?.key ?? null);
 
 /** Only the verified, unobscured conversation that owns activeEvents. */
 function automaticScope(): string | null {
-  if (!voiceSettings()?.readRepliesAloud || optingOut() || lifecycle() !== "active" ||
+  const prefs = voiceSettings();
+  if (!prefs?.readRepliesAloud || prefs.automaticRevision == null || optingOut() || lifecycle() !== "active" ||
       status().phase !== "online" || activeTranscriptRefused()) return null;
   const where = place();
   if (where === "chat" && !chatUnavailable() && (!activeChatThreadId() || activeChatThread())) return composerScope();
@@ -568,8 +618,10 @@ effect(() => {
     if (before === null) return;
     // Only events newer than any seen: earlier pages loading in are never read.
     const reply = [...events].reverse().find((e) => e.id > before && e.kind === "agent" && e.text.trim());
+    const revision = voiceSettings()?.automaticRevision;
     if (reply) void readAloud(`${key}:${reply.id}`, reply.text, place() === "space" ? activeSpaceId() : null,
-      () => automaticScope() === key && activeLoaded() && activeEvents().some((e) => e.id === reply.id && e.kind === "agent"));
+      () => automaticScope() === key && voiceSettings()?.automaticRevision === revision &&
+        activeLoaded() && activeEvents().some((e) => e.id === reply.id && e.kind === "agent"));
   });
 });
 
@@ -581,6 +633,7 @@ onSessionEnd(() => {
   batch(() => {
     voiceSettings.set(null);
     voiceSettingsError.set(null);
+    voiceSupport.set("loading");
     voiceSaving.set(false);
     optingOut.set(false);
     readingError.set(null);

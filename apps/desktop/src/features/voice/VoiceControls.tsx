@@ -3,14 +3,13 @@
 // State lives in ./voiceState; these only bind it to the UI primitives.
 
 import { cleanup, effect, untracked, Video } from "nsh";
-import type { VoiceSettings } from "../../api/voice";
 import { openSettings } from "../../store";
 import { Action, Column, ComposerContext, Label, Row, ToolbarIconButton } from "../../ui";
 import {
   canRecord,
   cancelDictation,
+  dictationBlock,
   dictationFor,
-  dictationNotSetUp,
   dismissDictation,
   finishDictation,
   loadVoiceSettings,
@@ -26,7 +25,6 @@ import {
 } from "./voiceState";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-const notSetUp = (s: VoiceSettings | null) => !!s && !s.transcription.effective;
 
 /**
  * The composer's mic: record, then transcribe into the draft through
@@ -43,11 +41,9 @@ export function DictationButton(props: { scopeKey: string; spaceId: string | nul
   const recording = () => state()?.phase === "recording";
   const press = () => {
     if (recording()) { void finishDictation(); return; }
-    if (notSetUp(voiceSettings())) { dictationNotSetUp(props.scopeKey); return; }
     if (state()?.phase === "ready") { cancelDictation(props.scopeKey); return; }
     prepareDictation(props.scopeKey, () => {
       if (props.disabled) return;
-      if (notSetUp(voiceSettings())) { dictationNotSetUp(props.scopeKey); return; }
       void startDictation(props.scopeKey, props.spaceId, props.insert);
     });
   };
@@ -59,7 +55,7 @@ export function DictationButton(props: { scopeKey: string; spaceId: string | nul
         active={recording() || state()?.phase === "ready"}
         accessibilityLabel={recording() ? "Stop recording and transcribe into the message" : state()?.phase === "ready" ? "Close dictation" : "Dictate a message"}
         tooltip={recording() ? "Stop and transcribe" : "Dictate"}
-        disabled={props.disabled || state()?.phase === "transcribing"}
+        disabled={props.disabled || state()?.phase === "starting" || state()?.phase === "transcribing"}
         onPress={press}
       />
     </If>
@@ -82,7 +78,7 @@ export function DictationBar(props: { scopeKey: string; testID?: string }) {
                 <Label variant="caption">Metro sends audio to your speech-to-text endpoint when you press Transcribe or reach the time limit. Cancel before upload to discard it. Your message stays a draft.</Label>
                 <Row gap={2} wrap>
                   <Action compact variant="ghost" label="Cancel" testID={`${id}-consent-cancel`} onPress={() => cancelDictation(props.scopeKey)} />
-                  <Action compact variant="primary" label="Start recording" testID={`${id}-record`} onPress={() => ready().start()} />
+                  <Action compact variant="primary" label="Start recording" testID={`${id}-record`} disabled={!!dictationBlock()} onPress={() => ready().start()} />
                 </Row>
               </Column>
             )}
@@ -96,6 +92,9 @@ export function DictationBar(props: { scopeKey: string; testID?: string }) {
               <If when={s().phase === "transcribing"}>
                 <Label variant="caption" color="muted" testID={`${id}-busy`}>Transcribing…</Label>
               </If>
+              <If when={s().phase === "starting"}>
+                <Label variant="caption" color="muted">Waiting for the microphone…</Label>
+              </If>
               <If when={s().phase === "error"}>
                 <Label variant="caption" color="danger" lines={2} testID={`${id}-error`}>
                   {(s() as { message: string }).message}
@@ -106,7 +105,7 @@ export function DictationBar(props: { scopeKey: string; testID?: string }) {
               <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
               <Action compact variant="primary" testID={`${id}-done`} label="Transcribe" onPress={() => void finishDictation()} />
             </If>
-            <If when={s().phase === "transcribing"}>
+            <If when={s().phase === "starting" || s().phase === "transcribing"}>
               <Action compact variant="ghost" testID={`${id}-cancel`} label="Cancel" onPress={() => cancelDictation(props.scopeKey)} />
             </If>
             <If when={s().phase === "error"}>

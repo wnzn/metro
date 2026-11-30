@@ -4,16 +4,16 @@
 // you), shows its model, and has a Test. Connections themselves are added in
 // Model connections, like every other capability.
 
-import { effect, signal } from "nsh";
+import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { AvailableModel } from "../../api/client";
 import { SUGGESTED_VOICES, VOICE_NAME } from "../../api/voice";
-import { isWebApp } from "../../platform";
-import { apiClient, openSettings, sessionGuard } from "../../store";
+import { apiClient, onSessionEnd, openSettings, sessionGuard } from "../../store";
 import { settingsAccountScope } from "../../settings";
 import { Action, Banner, Column, compactWidth, Field, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
 import type { PickerItem } from "../../ui";
 import {
   canRecord,
+  dictationBlock,
   dictationFor,
   cancelDictation,
   finishDictation,
@@ -27,12 +27,14 @@ import {
   voiceSaving,
   voiceSettings,
   voiceSettingsError,
+  voiceSupport,
 } from "./voiceState";
 
 type Kind = "transcription" | "speech";
 
 const usable = signal<AvailableModel[] | null>(null);
 const usableError = signal<string | null>(null);
+onSessionEnd(() => batch(() => { usable.set(null); usableError.set(null); }));
 
 async function loadUsable() {
   const c = apiClient();
@@ -83,6 +85,8 @@ function ConnectionChoice(props: { kind: Kind; testID: string }) {
       </SettingRow>
       <SettingRow label="In use" description={effective()
         ? `${effective()!.name} · ${effective()!.model}${effective()!.owned ? "" : " · shared with you"}`
+        : voiceSupport() === "loading" ? "Checking voice settings…"
+        : voiceSupport() === "unavailable" ? "Voice settings couldn't be loaded from this server."
         : props.kind === "speech" ? "None yet: add a text to speech connection." : "None yet: add a speech to text connection."}
         testID={`${props.testID}-effective`} />
     </>
@@ -104,6 +108,7 @@ const PRIVACY_TTS = "Whoever runs the text-to-speech endpoint receives the messa
 export function SpeechToTextSettings() {
   useVoicePage();
   const key = "settings:test-dictation";
+  effect(() => { cleanup(() => untracked(() => cancelDictation(key))); });
   const tested = signal<string | null>(null);
   const state = () => dictationFor(key);
   return (
@@ -112,20 +117,20 @@ export function SpeechToTextSettings() {
       <Problems />
       <SettingsGroup title="Dictation" description={PRIVACY_STT}>
         <ConnectionChoice kind="transcription" testID="stt" />
-        <SettingRow label="Test" description={canRecord()
-          ? "Record a few words to see the transcript. Metro won't post it to a conversation."
-          : isWebApp()
-            ? "This browser can't record from the microphone."
-            : "Recording needs the installed Metro app, which records the microphone for this window."} stacked>
+        <SettingRow label="Test" description={dictationBlock()?.message ??
+          "Record a few words to see the transcript. Metro won't post it to a conversation."} stacked>
           <If when={canRecord()}>
             <Column gap={2}>
               <Row gap={2} align="center" wrap>
-                <If when={state()?.phase === "recording"} else={
-                  <Action testID="stt-test" label="Record a test" busy={state()?.phase === "transcribing"} busyLabel="Transcribing…"
-                    disabled={!voiceSettings()?.transcription.effective}
+                <If when={state()?.phase === "recording"}>
+                  <Action testID="stt-test-stop" variant="primary" label="Stop and transcribe" onPress={() => void finishDictation()} />
+                </If>
+                <If when={state()?.phase === "starting" || state()?.phase === "recording" || state()?.phase === "transcribing"} else={
+                  <Action testID="stt-test" label="Record a test" disabled={!!dictationBlock()}
                     onPress={() => { tested.set(null); void startDictation(key, null, (t) => tested.set(t)); }} />
                 }>
-                  <Action testID="stt-test-stop" variant="primary" label="Stop and transcribe" onPress={() => void finishDictation()} />
+                  <If when={state()?.phase === "starting"}><Label>Waiting for the microphone…</Label></If>
+                  <If when={state()?.phase === "transcribing"}><Label>Transcribing…</Label></If>
                   <Action testID="stt-test-cancel" variant="ghost" label="Cancel" onPress={() => cancelDictation(key)} />
                 </If>
               </Row>

@@ -72,6 +72,7 @@ struct Seen {
 struct Fixture {
     base_url: String,
     seen: Arc<Mutex<Vec<Seen>>>,
+    speech_hold: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
 }
 
 impl Fixture {
@@ -91,6 +92,8 @@ impl Fixture {
             });
         };
         let (s1, s2, s3) = (seen.clone(), seen.clone(), seen.clone());
+        let speech_hold = Arc::new(Mutex::new(None::<tokio::sync::oneshot::Receiver<()>>));
+        let hold = speech_hold.clone();
         let app = Router::new()
             .route(
                 "/v1/models",
@@ -117,8 +120,13 @@ impl Fixture {
                 "/v1/audio/speech",
                 post(move |h: HeaderMap, body: Bytes| {
                     let seen = s3.clone();
+                    let hold = hold.clone();
                     async move {
+                        let wait = hold.lock().unwrap().take();
                         record(&seen, "/v1/audio/speech", &h, &body);
+                        if let Some(wait) = wait {
+                            wait.await.unwrap();
+                        }
                         ([("content-type", "audio/mpeg")], MP3.to_vec()).into_response()
                     }
                 }),
@@ -129,6 +137,7 @@ impl Fixture {
         Self {
             base_url: format!("http://{addr}/v1"),
             seen,
+            speech_hold,
         }
     }
 
@@ -141,6 +150,55 @@ impl Fixture {
             .cloned()
             .collect()
     }
+}
+
+#[tokio::test]
+async fn automatic_speech_rechecks_account_consent_before_and_after_the_provider() {
+    let s = Server::start().await;
+    s.connect(ALICE, "custom-speech", "tts-1").await;
+    let settings = "/v1/voice/settings";
+    let (_, on) = s
+        .put(ALICE, settings, json!({"read_replies_aloud": true}))
+        .await;
+    let request = json!({"text": SPOKEN, "automatic_revision": on["automatic_revision"]});
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *s.fixture.speech_hold.lock().unwrap() = Some(hold);
+    let other_client = reqwest::Client::new();
+    let set = |enabled| {
+        other_client
+            .put(format!("{}{settings}", s.base))
+            .bearer_auth(ALICE)
+            .json(&json!({"read_replies_aloud": enabled}))
+            .send()
+    };
+    let (pending, ()) = tokio::join!(s.speech(ALICE, request.clone()), async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while s.fixture.seen("/v1/audio/speech").is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(set(false).await.unwrap().status(), StatusCode::OK);
+        let (status, _, body) = s.speech(ALICE, request.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["code"],
+            "voice_automatic_stale"
+        );
+        assert_eq!(s.fixture.seen("/v1/audio/speech").len(), 1);
+        // Turning it back on must not revive the pending request.
+        assert_eq!(set(true).await.unwrap().status(), StatusCode::OK);
+        release.send(()).unwrap();
+    });
+    assert_eq!(pending.0, StatusCode::FORBIDDEN);
+    assert_ne!(pending.2, MP3);
+    assert_eq!(s.speech(ALICE, request).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(s.fixture.seen("/v1/audio/speech").len(), 1);
+    assert_eq!(set(false).await.unwrap().status(), StatusCode::OK);
+    let manual = s.speech(ALICE, json!({"text": SPOKEN})).await;
+    assert_eq!(manual.0, StatusCode::OK);
+    assert_eq!(manual.2, MP3);
 }
 
 struct Server {
