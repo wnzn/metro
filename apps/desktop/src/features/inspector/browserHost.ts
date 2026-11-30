@@ -7,12 +7,14 @@
 // The host id is random per app start and never stored; jobs for a run
 // stick to the host that started serving them while it stays online.
 
-import { WebView } from "nsh";
+import { lifecycle, untracked, WebView } from "nsh";
+import proc from "process";
 import { ApiError } from "../../api/client";
 import type { BrowserJob } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
-import { jobGone, resetBrowser, runJob, setTrustedInput } from "./browser";
+import { developmentOrigins } from "./addresses";
+import { browserVisible, jobGone, resetBrowser, runJob, setTrustedInput } from "./browser";
 
 /** Jobs run at once (approvals wait for the person, so they mustn't block the rest). */
 const MAX_RUNNING = 4;
@@ -78,6 +80,8 @@ let stop: AbortController | null = null;
 onSessionStart(() => {
   stop?.abort();
   if (isWebApp()) return;
+  const development = developmentOrigins(proc.env.METRO_BROWSER_DEV_ORIGINS);
+  if (!development.size) return;
   const controller = new AbortController();
   stop = controller;
   const live = sessionGuard();
@@ -85,9 +89,51 @@ onSessionStart(() => {
     const client = apiClient();
     if (!shows || !scripts || !client || !live() || controller.signal.aborted) return;
     setTrustedInput(input);
-    void serveBrowser(client, live, controller.signal);
+    void serveBrowser(client, live, controller.signal, developmentJobs(development,
+      () => live() && untracked(lifecycle) === "active",
+      () => untracked(browserVisible)));
   }).catch(() => {});
 });
+
+/** Local consent is bound to this desktop session, run and exact configured origin. */
+export function developmentJobs(
+  development: ReadonlySet<string>, active: () => boolean, visible: () => boolean,
+) {
+  const approved = new Map<string, Set<string>>();
+  return async (job: BrowserJob): ReturnType<typeof runJob> => {
+    const run = job.request.run_id;
+    if (typeof run !== "string" || !run) return { ok: false, error: "failed" };
+    const origin = (value: unknown) => {
+      if (typeof value !== "string") return "";
+      try { return new URL(value).origin; } catch { return ""; }
+    };
+    if (job.op === "approve") {
+      const urlOrigin = origin(job.request.url);
+      if (!active() || job.request.kind !== "origin" || job.request.origin !== urlOrigin || !development.has(urlOrigin)) {
+        return { ok: true, response: { v: 1, decision: "deny" } };
+      }
+      const answer = await runJob(job);
+      if (answer.ok && answer.response.decision === "approve" && active() && visible()) {
+        const origins = approved.get(run) ?? new Set<string>();
+        origins.add(urlOrigin);
+        if (approved.size >= 64 && !approved.has(run)) approved.delete(approved.keys().next().value!);
+        approved.set(run, origins);
+        return answer;
+      }
+      return { ok: true, response: { v: 1, decision: "deny" } };
+    }
+    const watching = () => active() && visible();
+    if (!watching()) return { ok: false, error: "hidden" };
+    const allowed = approved.get(run);
+    const proposed = (job.request.guard as { origins?: unknown } | undefined)?.origins;
+    const origins = Array.isArray(proposed) ? proposed.filter((o): o is string =>
+      typeof o === "string" && !!allowed?.has(o)) : [];
+    if (!origins.length || job.op === "open" && !origins.includes(origin(job.request.url))) {
+      return { ok: false, error: "no_page" };
+    }
+    return runJob({ ...job, request: { ...job.request, guard: { origins } } }, watching);
+  };
+}
 
 onSessionEnd(() => {
   stop?.abort();

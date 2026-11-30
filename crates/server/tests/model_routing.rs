@@ -1722,12 +1722,10 @@ async fn space_agents_are_owner_managed_and_member_readable() {
     assert_eq!(agents[0]["name"], "Metro");
     assert_eq!(agents[0]["handle"], "agent");
     assert_eq!(agents[0]["is_default"], true);
-    // The default runner tools (skill.read too), threads and both web tools.
-    assert_eq!(
-        agents[0]["tools"].as_array().unwrap().len(),
-        11,
-        "runner, skill, threads and web tools"
-    );
+    let tools = agents[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 12, "includes the default Space search tool");
+    assert!(tools.contains(&json!("space_search")));
+    assert!(!tools.contains(&json!("browser")), "browser remains opt-in");
     // Outsiders: 404; members: 403.
     let (s, _) = h.req(reqwest::Method::GET, "carol", &path, None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);

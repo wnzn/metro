@@ -3,6 +3,23 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Browser integration (2026-11-30, local)
+
+- NSH 0.6.1: `nsh check` passed. `nsh test src/features/inspector/Inspector.test.tsx`
+  passed 38 tests, including the manual address bar, new tab and reload
+  controls, minimize and conversation transitions, browser Settings saves,
+  web activity and external browser fallback. Headless NSH tests
+  do not load a native page; `nsh test src/features/inspector/browser.test.ts`
+  passed 15 tests with fake view refs, including foreground and local
+  origin consent.
+- `cargo fmt --all --check` and `cargo check --locked -p metro-server --tests`
+  passed. `cargo test --locked -p metro-server --lib browser` passed 10;
+  `--test browser` passed 1; `--test model_routing space_agents_are_owner_managed_and_member_readable`
+  passed 1 (12 default tools, no browser).
+- Native page state and download behavior, platform-specific input, and
+  a configured desktop with a real development origin were not exercised
+  here. The full milestone suite and review are separate.
+
 ## Source only: Space thread deletion (2026-11-30, threaddelete lane, local)
 
 Not a release result. The threaddelete lane ran these on the server

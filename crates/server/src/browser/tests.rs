@@ -488,7 +488,7 @@ fn chat_ctx(state: &AppState, user: &str) -> BrowserContext {
 }
 
 #[tokio::test]
-async fn approve_asks_once_per_run_and_again_for_each_private_origin() {
+async fn asks_for_each_exact_development_origin_in_a_run() {
     let state = state().await;
     set_prefs(&state.db.lock(), "alice", true, Mode::Approve).unwrap();
     assert_eq!(
@@ -527,7 +527,7 @@ async fn approve_asks_once_per_run_and_again_for_each_private_origin() {
         .unwrap_err();
     assert!(
         err.to_string()
-            .contains("You didn't let the agent open that private address"),
+            .contains("You didn't let the agent use that development origin"),
         "{err}"
     );
     app.abort();
@@ -545,11 +545,14 @@ async fn approve_asks_once_per_run_and_again_for_each_private_origin() {
     );
     let last_open = seen.lock().unwrap()[5].1.clone();
     assert_eq!(
-        last_open["guard"]["private"],
-        json!(["http://localhost:3000"])
+        last_open["guard"]["origins"],
+        json!(["https://example.com", "http://localhost:3000"])
     );
     let first_open = seen.lock().unwrap()[1].1.clone();
-    assert_eq!(first_open["guard"]["private"], json!([]));
+    assert_eq!(
+        first_open["guard"]["origins"],
+        json!(["https://example.com"])
+    );
     // Each approval is recorded as run activity, and how it ended.
     let events = chat_events(&state, "alice");
     let approvals: Vec<Value> = events
@@ -577,7 +580,7 @@ async fn approve_asks_once_per_run_and_again_for_each_private_origin() {
 }
 
 #[tokio::test]
-async fn allow_asks_nothing_and_off_or_no_app_offers_nothing() {
+async fn legacy_allow_still_asks_and_off_or_no_app_offers_nothing() {
     let state = state().await;
     set_prefs(&state.db.lock(), "alice", true, Mode::Allow).unwrap();
     let ctx = chat_ctx(&state, "alice");
@@ -591,11 +594,12 @@ async fn allow_asks_nothing_and_off_or_no_app_offers_nothing() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     ctx.call(OPEN, json!({"url": "http://192.168.1.1/"}))
         .await
-        .unwrap();
+        .unwrap_err();
     app.abort();
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].1["guard"]["private"], "allow");
+    assert_eq!(seen[0].0, "approve");
+    assert_eq!(seen[0].1["origin"], "http://192.168.1.1");
     set_prefs(&state.db.lock(), "alice", true, Mode::Off).unwrap();
     assert_eq!(
         state_at_start(&state, "alice", None).await,

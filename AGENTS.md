@@ -601,30 +601,37 @@ The rules describe the current source. For the published changes, see
 ### Agent browser (in the source, not released)
 
 - `browser` in an agent's allowlist (or the person's Chat opt-in, off by
-  default) offers `browser_open`, `_snapshot`, `_click`, `_type`,
+  default) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
-  runner, another person's app or the web app. No app online at run start:
+  runner, another person's app or the web app. The desktop does not claim
+  work without explicit exact development origins in
+  `METRO_BROWSER_DEV_ORIGINS` (a JSON array). No configured app online at run start:
   no tools, and the model is told why; gone at call time: a visible failure.
   Every call, claim and result rechecks membership, the allowlist (or Chat
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
-  alone set and approve it): `off` / `approve` (default) / `allow`, a
+  alone set and approve it): `off` / `approve` (default; legacy `allow`
+  also requires approval), a
   personal default plus per-Space overrides (`null` inherits), removed on
-  leaving and with the Space. `approve` asks once per run, and again per
-  private origin; `allow` never asks. Approvals are `browser_approval` /
+  leaving and with the Space. Every exact origin needs approval per run and
+  host, and ordinary UI/functional testing only while the tab is in the
+  foreground. Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart.
 - Addresses: https, or http on a private address (literal host only, no
-  DNS); public http, other schemes and userinfo are refused. A private
-  address needs approval unless `allow`; the app stops unapproved private
-  navigations of the agent's tab and reports them.
+  DNS); public http, other schemes and userinfo are refused. The app stops
+  top-level navigations outside approved origins when NSH reports them.
+  This is not network isolation: it doesn't prevent the initial request or
+  restrict requests made by the page.
 - The app's Web tab is the browser: up to four private tabs, one per run
   for agents, shown live with Take over (agent calls then wait up to 20 s,
   then fail `taken_over`). Actions use `evaluate`; `sendInput` (nsh.json
-  `webview.input`) where it works (macOS). No screenshots.
+  `webview.input`) where it works (macOS). No arbitrary evaluation tool or
+  screenshots. Manual views stay mounted across inspector and conversation
+  changes and clear on disconnect.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
   model only in a `<web-data>` block, never history. Password values are

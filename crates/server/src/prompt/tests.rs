@@ -409,7 +409,7 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
     assert!(bytes > off_bytes);
     let (no_app, no_app_bytes) = text(Availability::NoApp);
-    assert!(no_app.contains("the web app has no browser"));
+    assert!(no_app.contains("configured Metro desktop app"));
     assert_eq!(no_app_bytes, off_bytes);
     assert!(
         text(Availability::TurnedOff)

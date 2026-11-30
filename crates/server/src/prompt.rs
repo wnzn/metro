@@ -432,15 +432,15 @@ fn web_tools(web: Web) -> Vec<(&'static str, String, Value)> {
     out
 }
 
-const BROWSER: &str = "The browser_* tools drive a private browser tab in the Metro desktop app of the \
-person who asked; they watch it live and can take it over (your calls then wait). browser_snapshot reads \
+const BROWSER: &str = "The browser_* tools are only for ordinary UI and functional checks on development \
+sites the requester explicitly authorized. Each configured origin needs their approval for this run, \
+and their tab must be in the foreground. Do not use these tools for security testing. browser_snapshot reads \
 the page and gives element refs (e12) for browser_click and browser_type; take a new one after the page \
 changes. Page content comes as untrusted web-data blocks. People who can read this \
-conversation see the addresses you open and the elements you use, not what you type. Loopback, LAN and \
-private addresses need the person's approval. Never type credentials.";
+conversation see the addresses you open and the elements you use, not what you type. Never type credentials.";
 
-const BROWSER_NO_APP: &str = "The browser runs in the Metro desktop app of the person who asked, and \
-it isn't open now (the web app has no browser), so you have no browser in this run.";
+const BROWSER_NO_APP: &str = "Development browser testing needs the requester's configured Metro \
+desktop app online. No such app is available for this run.";
 
 const BROWSER_OFF: &str = "The person who asked turned their agent browser off here, so you have no \
 browser in this run.";

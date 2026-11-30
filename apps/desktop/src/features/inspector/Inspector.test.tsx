@@ -52,7 +52,7 @@ const caps = (over: Record<string, unknown> = {}) => ({
 /** The fake server plus `routes` ("METHOD /path"), which answer first; every request is logged. */
 function serve(f: F, routes: Record<string, Route>) {
   const log: { method: string; path: string; search: string; body: any }[] = [];
-  for (const method of ["GET", "POST", "PATCH"]) {
+  for (const method of ["GET", "POST", "PUT", "PATCH"]) {
     const key = `${method} ${BASE}/v1/*`;
     const base = f.network[key]!;
     f.network[key] = (req: any) => {
@@ -77,8 +77,8 @@ function standard(f: F, over: Record<string, Route> = {}) {
   });
 }
 
-async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string>; clock?: boolean } = {}): Promise<App> {
-  const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux",
+async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string>; clock?: boolean; browser?: boolean } = {}): Promise<App> {
+  const app = await open(opts.browser ? "./BrowserProbe.fixture.tsx" : "../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux",
     width: opts.width ?? 1300, height: 860, storage: opts.storage, localeSettings: { timeZone: "UTC", hourCycle: "h23" },
     ...(opts.clock ? { clock: {} } : {}) });
   await app.clear("id:server-url");
@@ -231,12 +231,15 @@ test("web items: searches with their results, pages agents read and https links 
     { id: 2, kind: "tool_call", actor: "agent", text: 'web_search "weather over Cebu" keywords: "forecast", "rain"', activity: { ...agent, tool: { name: "web_search" } as any } },
     { id: 3, kind: "tool_result", actor: "agent", text: "web_search via Exa (free): 2 results", activity: { ...agent, tool: { name: "web_search" } as any } },
     { id: 4, kind: "tool_call", actor: "agent", text: 'web_fetch https://docs.test/p, https://example.com/a focus: "pricing"', activity: { ...agent, tool: { name: "web_fetch" } as any } },
+    { id: 5, kind: "tool_result", actor: "agent", text: "browser_open: http://localhost:3000/smoke", activity: agent },
+    { id: 6, kind: "tool_result", actor: "agent", text: "browser_open: https://example.com/\nStopped an unapproved development origin: https://other.test/", activity: agent },
+    { id: 7, kind: "tool_result", actor: "bob", actorId: "bob", text: "browser_open: https://example.com/not-activity", activity: agent },
   ];
   const items = webItems(events as any);
   expect(items.searches).toHaveLength(1);
   expect(items.searches[0]).toMatchObject({ query: "weather over Cebu", keywords: ["forecast", "rain"], result: "2 results", failed: false });
-  expect(items.pages.map(p => p.url)).toEqual(["https://docs.test/p", "https://example.com/a"]);
-  expect(items.pages[1]!.source).toBe("message");
+  expect(items.pages.map(p => p.url)).toEqual(["http://localhost:3000/smoke", "https://docs.test/p", "https://example.com/a"]);
+  expect(items.pages.map(p => p.source)).toEqual(["browser", "fetched", "message"]);
   expect(linksIn("[x](https://a.test/q?b=1) https://user:pw@b.test/")).toEqual(["https://a.test/q?b=1"]);
 });
 
@@ -479,6 +482,67 @@ test("Web: nothing yet says what will show up", async () => {
   const app = await signIn(f, { storage: { "metro.layout.inspector": "expanded" } });
   await app.press("id:inspector-tab:web");
   await app.waitFor("id:web-empty");
+});
+
+test("Web: address, reload and new tab; the browser returns after minimizing, Settings and switching conversations", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f, { browser: true });
+  await openTab(app, "web");
+  await app.type("id:web-address-new", "not an address");
+  await app.submit("id:web-address-new");
+  await app.waitFor("id:web-address-invalid");
+  await app.clear("id:web-address-new");
+  await app.type("id:web-address-new", "localhost:3000");
+  await app.submit("id:web-address-new");
+  await app.waitFor("id:web-browser-url");
+  expect(app.value("id:web-browser-url")).toBe("http://localhost:3000/");
+  await app.waitFor("id:web-browser-layer");
+  await app.press("id:web-browser-reload");
+
+  await app.press("id:browser-tab-new");
+  expect(app.value("id:web-browser-url")).toBe("");
+  expect(app.enabled("id:web-browser-reload")).toBe(false);
+  await app.press("label:localhost:3000");
+  expect(app.value("id:web-browser-url")).toBe("http://localhost:3000/");
+
+  await app.press("id:inspector-minimize");
+  await app.waitFor("id:web-browser-layer", { state: "gone" });
+  await openTab(app, "web");
+  await app.waitFor("id:web-browser-layer");
+  await app.press("id:nav-settings");
+  await app.waitFor("id:nav-settings:websearch");
+  await app.waitFor("id:web-browser-layer", { state: "gone" });
+  await app.press("id:settings-close");
+  await app.waitFor("id:web-browser-layer");
+
+  await inAcme(app);
+  await openTab(app, "web");
+  await app.waitFor("id:web-browser-layer");
+  expect(app.value("id:web-browser-url")).toBe("http://localhost:3000/");
+  expect(app.shows("label:New tab")).toBe(true);
+});
+
+test("Agent browser settings save Ask me and Chat opt-in without offering unattended Allow", async () => {
+  const f = world();
+  let prefs = { personal_chat: false, mode: "off", spaces: [], online: false };
+  const log = standard(f, {
+    "GET /v1/browser/prefs": () => ok(prefs),
+    "PUT /v1/browser/prefs": req => {
+      prefs = { ...prefs, ...JSON.parse(req.body!) };
+      return ok(prefs);
+    },
+  });
+  const app = await signIn(f);
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:websearch");
+  await app.waitFor("id:browser-mode:approve");
+  expect(app.shows("id:browser-mode:allow")).toBe(false);
+  await app.press("id:browser-mode:approve");
+  await app.waitUntil(() => app.enabled("id:browser-chat-opt-in"));
+  await app.press("id:browser-chat-opt-in");
+  await app.waitUntil(() => log.filter(r => r.method === "PUT" && r.path === "/v1/browser/prefs").length === 2);
+  expect(prefs).toMatchObject({ mode: "approve", personal_chat: true });
 });
 
 // ---------------------------------------------------------------- Files

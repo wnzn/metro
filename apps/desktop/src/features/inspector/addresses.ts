@@ -1,17 +1,13 @@
 // Which pages the Web tab's browser stays on. One rule for every tab:
 // https anywhere, or plain http on a private address (a dev server on this
 // computer or the network); any other scheme is stopped. The agent's tab
-// also stops a private address unless its owner approved that origin for
-// the run (or set the browser to Allow).
+// also stops navigation outside the exact origins approved for the run.
 //
 // "Private" is decided from the address alone, as Metro's server does
 // (crates/model-protocol/src/web_privacy.rs): loopback, private, link-local,
 // CGNAT and reserved IP ranges, and names that only resolve locally. DNS is
 // never looked up, so a public name that resolves to a private address is
 // not recognized.
-
-/** What the agent's run may open on private addresses: everything, or these origins. */
-export type PrivateGuard = "allow" | readonly string[];
 
 function privateV4(o: number[]): boolean {
   const [a, b, c] = o as [number, number, number, number];
@@ -76,14 +72,14 @@ export function privateHost(hostname: string): boolean {
   return !host.includes(".") || host === "localhost" || LOCAL_SUFFIXES.some(s => host.endsWith(s));
 }
 
-export type PageCheck = { ok: true } | { ok: false; reason: "private" | "scheme" };
+export type PageCheck = { ok: true } | { ok: false; reason: "origin" | "scheme" };
 
 /**
  * Whether a tab may stay on `url`. `guard` is null for a person's tab, and
  * the run's approvals for the agent's tab. The blank page a web view starts
  * on is always fine.
  */
-export function checkPage(url: string, guard: PrivateGuard | null): PageCheck {
+export function checkPage(url: string, guard: readonly string[] | null): PageCheck {
   if (url === "" || url === "about:blank") return { ok: true };
   let u: URL;
   try { u = new URL(url); } catch { return { ok: false, reason: "scheme" }; }
@@ -91,8 +87,25 @@ export function checkPage(url: string, guard: PrivateGuard | null): PageCheck {
   if (u.username || u.password) return { ok: false, reason: "scheme" };
   const priv = privateHost(u.hostname);
   if (u.protocol === "http:" && !priv) return { ok: false, reason: "scheme" };
-  if (priv && guard !== null && guard !== "allow" && !guard.includes(u.origin)) return { ok: false, reason: "private" };
+  if (guard !== null && !guard.includes(u.origin)) return { ok: false, reason: "origin" };
   return { ok: true };
+}
+
+/** Only explicitly configured, exact origins on this desktop are eligible for agent tests. */
+export function developmentOrigins(value: string | undefined): ReadonlySet<string> {
+  const origins = new Set<string>();
+  if (!value) return origins;
+  try {
+    const values: unknown = JSON.parse(value);
+    if (!Array.isArray(values) || values.length > 32) return origins;
+    for (const text of values) {
+      if (typeof text !== "string" || !checkPage(text, null).ok) return new Set();
+      const url = new URL(text);
+      if (text !== url.origin && text !== `${url.origin}/`) return new Set();
+      origins.add(url.origin);
+    }
+  } catch { return new Set(); }
+  return origins;
 }
 
 /**

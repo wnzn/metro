@@ -10,7 +10,7 @@ import { webResultCount } from "../activity/web";
 import { checkPage } from "./addresses";
 
 export type WebSearchItem = { kind: "search"; id: string; query: string; keywords: string[]; result: string; failed: boolean };
-export type WebPageItem = { kind: "page"; id: string; url: string; host: string; source: "fetched" | "message"; by: string };
+export type WebPageItem = { kind: "page"; id: string; url: string; host: string; source: "fetched" | "browser" | "message"; by: string };
 export type WebItems = { searches: WebSearchItem[]; pages: WebPageItem[] };
 
 const MAX_ITEMS = 50;
@@ -54,6 +54,14 @@ export function webItems(events: readonly RoomEvent[]): WebItems {
   // Results answer the newest call of their run that has none yet.
   const open = new Map<string, WebSearchItem[]>();
   for (const e of events) {
+    const browserPage = e.kind === "tool_result" && !e.actorId && e.activity &&
+      /^browser_open: (https?:\/\/\S+)$/.exec(e.text)?.[1];
+    if (browserPage && checkPage(browserPage, null).ok && !seen.has(browserPage)) {
+      seen.add(browserPage);
+      pages.push({ kind: "page", id: `b:${e.id}:${browserPage}`, url: browserPage, host: hostOf(browserPage),
+        source: "browser", by: e.activity?.agent?.name ?? "An agent" });
+      continue;
+    }
     const tool = e.activity?.tool;
     if (tool && !e.actorId) {
       const run = e.activity!.id;

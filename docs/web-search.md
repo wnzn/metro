@@ -160,36 +160,40 @@ reports; desktop monitoring isn't included in update checks.
 
 *In the source, not released (Metro 0.7.1).*
 
-Agents can also use a browser: a private tab in the **Metro desktop app of
-the person who asked**, shown live in the inspector's Web tab. It never
-runs on the server, a runner, the web app or anyone else's computer. If
-that person's desktop app isn't open, the agent gets no browser tools and
-is told why.
+Agents can use a private tab in the **Metro desktop app of the person who
+asked** for ordinary UI and functional testing on development sites they
+explicitly authorize. It never runs on the server, a runner, the web app
+or anyone else's computer. By default the desktop does not accept agent
+browser jobs. For development, start it with `METRO_BROWSER_DEV_ORIGINS`
+set to a JSON array of exact origins (for example `["http://localhost:3000"]`).
+Only add test sites you control. This is not for security testing.
 
-- **Who allows it.** A Space owner adds **Use the browser** to an agent's
+- **Who allows it.** A Space owner adds **Test in the browser** to an agent's
   tools (off by default). In personal Chat, turn on **Allow the browser in
   personal Chat** in Settings → Web search → Agent browser (off by
   default).
 - **Your policy.** The browser is on your computer, so only you choose,
   in Settings → Web search → Agent browser, with an optional choice per
   Space:
-  - **Ask me** (default): the first browser action of a run asks you in
-    the Web tab, and each loopback, LAN or other private address asks
-    again.
-  - **Allow**: nothing asks.
+  - **Ask me** (default): each exact development origin asks once per
+    run in the Web tab. A legacy Allow choice also asks.
   - **Off**: agents get no browser.
 - **What it can open.** https pages, or http on a private address (a dev
   server on your computer or network). Metro decides "private" from the
-  address alone and doesn't resolve names, so a public name that leads to a
-  private address isn't recognized. Other schemes and addresses with a
-  user name or password are refused; navigations the agent's tab isn't
-  allowed are stopped as the web view reports them (the first request may
-  already be sent).
+  address alone and doesn't resolve names. Other schemes and addresses
+  with a user name or password are refused. Top-level navigations outside
+  approved origins are stopped as the web view reports them. The first
+  request may already be sent, and page scripts, embedded content and
+  other subrequests are not confined to approved origins. The WebView
+  is not a network sandbox.
 - **Watching and taking over.** The agent's tab is marked and says which
-  agent uses it. **Take over** pauses the agent: its next actions wait up
+  agent uses it. Agent actions require the tab in the foreground.
+  **Take over** pauses the agent: its next actions wait up
   to 20 seconds for **Release**, then fail. Each tab is a private session
   that keeps nothing after it closes. Downloads aren't offered: the file
   is fetched into Metro's data folder and deleted at once.
+  Your manual tabs keep their pages across inspector and conversation
+  changes. Signing out closes all tabs.
 - **What others see.** People who can read the conversation see the
   addresses the agent opens, the elements it uses (`e12`) and how many
   characters it typed, never the text, and a short summary of each page
@@ -203,4 +207,3 @@ is told why.
   credentials.
 - Clicks and typing are page scripts; on macOS they're trusted input. There
   are no screenshots.
-

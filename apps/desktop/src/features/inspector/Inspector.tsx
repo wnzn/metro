@@ -19,7 +19,7 @@
 import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
-import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, watchRuns } from "../../store";
+import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
 import { sidePanelFits } from "../../ui/activity";
 import { InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
@@ -374,7 +374,8 @@ function InspectorContent(props: {
               </If>
             </If>
             <If when={props.tab === "web"}>
-              <WebTab conversation={targetKey(t()) ?? ""} events={activeEvents()} />
+              <WebTab events={activeEvents()} covered={appSettingsOpen() || inspectorSettingsOpen()
+                || props.closeGlyph === "minimize" && modalOpen()} />
             </If>
             <If when={props.tab === "files" ? room() : null}>
               {r => <FilesTab target={r()} caps={props.caps.value()} />}

@@ -31,7 +31,7 @@ export const TOOL_LABELS: Readonly<Record<string, { label: string; description: 
   space_search: { label: "Search this Space", description: "Find this Space's files and messages by meaning, with the starter's access and search index. On by default.", group: "search" },
   web_search: { label: "Search the web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
   web_fetch: { label: "Read web pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
-  browser: { label: "Use the browser", description: "Drive a private browser tab in the Metro desktop app of whoever asks; they watch it, can take over, and approve as their browser setting says. Off by default.", group: "web" },
+  browser: { label: "Test in the browser", description: "Test a configured development site in the requester’s desktop app, with their approval and while they watch. Off by default.", group: "web" },
   pages_list: { label: "List Pages", description: "List Pages the starter can see in this Space. Off by default.", group: "pages" },
   page_read: { label: "Read Page data", description: "Read room-safe data the starter can access. Off by default.", group: "pages" },
   page_propose: { label: "Propose Page changes", description: "Draft a new Page or an edit; nothing changes until the starter applies it with edit rights. Off by default.", group: "pages" },

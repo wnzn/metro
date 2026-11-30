@@ -4,13 +4,13 @@
 
 import { expect, test } from "nsh/test";
 import type { WebViewNavigation } from "nsh";
-import { addressFromInput, checkPage, privateHost } from "./addresses";
+import { addressFromInput, checkPage, developmentOrigins, privateHost } from "./addresses";
 import {
-  activeTabId, approvals, attachView, closeTab, decide, MAX_TABS, navigated, openTab, pageMessage, release, resetBrowser,
-  runJob, setRevealer, setTrustedInput, takeOver, tabs,
+  activeTabId, approvals, attachView, browserSlot, closeTab, decide, go, loadFailed, MAX_TABS, navigated, openTab,
+  pageMessage, release, reload, resetBrowser, runJob, setRevealer, setTrustedInput, takeOver, tabs,
 } from "./browser";
 import type { PageView } from "./browser";
-import { serveBrowser } from "./browserHost";
+import { developmentJobs, serveBrowser } from "./browserHost";
 import type { BrowserJob } from "../../api/browser";
 import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 
@@ -51,7 +51,7 @@ function autoView(answer?: (script: string) => unknown) {
 }
 
 const job = (op: string, request: Record<string, unknown> = {}): BrowserJob =>
-  ({ id: `bj_${"0".repeat(31)}${op.length}`, op, request: { v: 1, run_id: "run-1", agent: "Scout", guard: { private: [] }, ...request } });
+  ({ id: `bj_${"0".repeat(31)}${op.length}`, op, request: { v: 1, run_id: "run-1", agent: "Scout", guard: { origins: ["https://example.com", "https://example.org"] }, ...request } });
 
 test("addresses: https anywhere, http only on a private address, nothing else", () => {
   for (const h of ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "172.20.1.1", "169.254.169.254", "100.100.1.1", "[::1]", "[fd7a:115c:a1e0::1]", "[fe80::1]", "[::ffff:a00:1]", "printer.local", "intranet", "nas.home.arpa"]) {
@@ -63,15 +63,18 @@ test("addresses: https anywhere, http only on a private address, nothing else", 
   expect(checkPage("http://example.com/", null)).toEqual({ ok: false, reason: "scheme" });
   expect(checkPage("file:///etc/passwd", null)).toEqual({ ok: false, reason: "scheme" });
   expect(checkPage("https://u:p@example.com/", null)).toEqual({ ok: false, reason: "scheme" });
-  // The agent's tab needs the origin approved, or Allow.
-  expect(checkPage("http://localhost:3000/a", [])).toEqual({ ok: false, reason: "private" });
+  // Every agent origin (including HTTPS) must be approved.
+  expect(checkPage("http://localhost:3000/a", [])).toEqual({ ok: false, reason: "origin" });
   expect(checkPage("http://localhost:3000/a", ["http://localhost:3000"]).ok).toBe(true);
-  expect(checkPage("http://localhost:4000/a", ["http://localhost:3000"])).toEqual({ ok: false, reason: "private" });
-  expect(checkPage("http://10.0.0.1/", "allow").ok).toBe(true);
+  expect(checkPage("http://localhost:4000/a", ["http://localhost:3000"])).toEqual({ ok: false, reason: "origin" });
+  expect(checkPage("https://example.com/", ["https://example.org"])).toEqual({ ok: false, reason: "origin" });
   expect(addressFromInput("example.com/docs")).toBe("https://example.com/docs");
   expect(addressFromInput("localhost:3000")).toBe("http://localhost:3000/");
   expect(addressFromInput("http://example.com")).toBe(null);
   expect(addressFromInput("two words")).toBe(null);
+  expect([...developmentOrigins('["http://localhost:3000", "https://dev.example.com/"]')]).toEqual(["http://localhost:3000", "https://dev.example.com"]);
+  expect(developmentOrigins('["https://dev.example.com/path"]').size).toBe(0);
+  expect(developmentOrigins(undefined).size).toBe(0);
 });
 
 test("a run's first job opens its own tab and shows it; open waits for the page and reports it", async () => {
@@ -95,13 +98,13 @@ test("a private address needs the run's approval; the tab stops a navigation it 
   resetBrowser();
   autoView();
   const refused = await runJob(job("open", { url: "http://localhost:3000/" }));
-  expect(refused).toEqual({ ok: true, response: { v: 1, url: "", title: "", blocked: { url: "http://localhost:3000/", reason: "private" } } });
-  const ok = await runJob(job("open", { url: "http://localhost:3000/", guard: { private: ["http://localhost:3000"] } }));
+  expect(refused).toEqual({ ok: true, response: { v: 1, url: "", title: "", blocked: { url: "http://localhost:3000/", reason: "origin" } } });
+  const ok = await runJob(job("open", { url: "http://localhost:3000/", guard: { origins: ["http://localhost:3000"] } }));
   expect((ok as any).response.url).toBe("http://localhost:3000/");
   // A page that redirects the agent's tab to another private origin is stopped and goes back.
   const id = tabs()[0]!.id;
   expect(navigated(id, { url: "http://10.0.0.9/", title: "", loading: true, canGoBack: true, canGoForward: false })).toBe(false);
-  expect(tabs()[0]!.notice).toContain("private address");
+  expect(tabs()[0]!.notice).toContain("development origins");
   // A person's tab may go there, but never to public http.
   const mine = openTab("https://example.com/");
   expect(navigated(mine, { url: "http://10.0.0.9/", title: "", loading: true, canGoBack: false, canGoForward: false })).toBe(true);
@@ -169,10 +172,12 @@ test("console lines are kept per tab, bounded, and only from the console script'
   autoView();
   await runJob(job("open", { url: "https://example.com/" }));
   const id = tabs()[0]!.id;
-  pageMessage(id, JSON.stringify({ metroConsole: { level: "error", text: "boom" } }));
+  const origin = "https://example.com";
+  pageMessage(id, JSON.stringify({ origin, metroConsole: { level: "error", text: "boom" } }));
+  pageMessage(id, JSON.stringify({ origin: "https://unapproved.test", metroConsole: { text: "ignore" } }));
   pageMessage(id, "not json");
   pageMessage(id, JSON.stringify({ other: 1 }));
-  for (let i = 0; i < 120; i++) pageMessage(id, JSON.stringify({ metroConsole: { level: "log", text: `line ${i}` } }));
+  for (let i = 0; i < 120; i++) pageMessage(id, JSON.stringify({ origin, metroConsole: { level: "log", text: `line ${i}` } }));
   const answer = await runJob(job("console")) as any;
   expect(answer.response.entries.length).toBe(100);
   expect(answer.response.dropped).toBe(21);
@@ -185,12 +190,67 @@ test("console lines are kept per tab, bounded, and only from the console script'
 test("approvals show until the person answers; the answer is the job's", async () => {
   resetBrowser();
   setRevealer(() => true);
-  const pending = runJob({ id: "bj_" + "a".repeat(32), op: "approve", request: { approval_id: "ba-1", kind: "private", url: "http://localhost:3000/", agent: "Scout" } });
+  const pending = runJob({ id: "bj_" + "a".repeat(32), op: "approve", request: { approval_id: "ba-1", kind: "origin", url: "http://localhost:3000/", agent: "Scout" } });
   await new Promise(r => setTimeout(r, 0));
-  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "private", url: "http://localhost:3000/", agent: "Scout" }]);
+  expect(approvals()).toEqual([{ jobId: "bj_" + "a".repeat(32), approvalId: "ba-1", kind: "origin", url: "http://localhost:3000/", agent: "Scout" }]);
   decide("bj_" + "a".repeat(32), "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
   expect(approvals()).toEqual([]);
+});
+
+test("manual address and reload use the same native ref across slot changes; reset invalidates it", async () => {
+  resetBrowser();
+  const id = openTab();
+  const { view, calls } = fakeView(id);
+  attachView(id, view);
+  const rect = { x: 1, y: 20, width: 300, height: 300 };
+  browserSlot.set(rect);
+  go(id, "http://localhost:3000/");
+  await new Promise(r => setTimeout(r, 20));
+  browserSlot.set(null);
+  browserSlot.set(rect);
+  expect(tabs()[0]!.title).toBe("Title of http://localhost:3000/");
+  loadFailed(id, "failed");
+  reload(id);
+  expect(tabs()[0]!.error).toBe(null);
+  expect(calls).toEqual([{ kind: "load", arg: "http://localhost:3000/" }, { kind: "reload" }]);
+  resetBrowser();
+  reload(id);
+  expect(calls.length).toBe(2);
+  expect(browserSlot()).toBe(null);
+});
+
+test("desktop development jobs require explicit local approval and the foreground", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://example.com", url = `${origin}/smoke`;
+  let active = true, visible = true;
+  const serve = developmentJobs(new Set([origin]), () => active, () => visible);
+  expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "no_page" });
+  expect(await serve(job("approve", { kind: "origin", url: "https://example.org/", origin: "https://example.org" })))
+    .toEqual({ ok: true, response: { v: 1, decision: "deny" } });
+  const approval = job("approve", { kind: "origin", url, origin });
+  const pending = serve(approval);
+  decide(approval.id, "approve");
+  expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+  expect(await serve(job("open", { url, run_id: "another-run" }))).toEqual({ ok: false, error: "no_page" });
+  const open = serve(job("open", { url }));
+  const agentTab = tabs()[0]!.id;
+  const f = fakeView(agentTab);
+  attachView(agentTab, f.view);
+  expect((await open).ok).toBe(true);
+  const manualTab = openTab();
+  expect(await serve(job("snapshot"))).toEqual({ ok: false, error: "hidden" });
+  expect(activeTabId()).toBe(manualTab);
+  activeTabId.set(agentTab);
+  expect((await serve(job("snapshot"))).ok).toBe(true);
+  expect(String(f.calls.at(-1)?.arg)).toContain('["https://example.com"].includes(location.origin)');
+  visible = false;
+  expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "hidden" });
+  visible = true;
+  active = false;
+  expect(await serve(job("open", { url }))).toEqual({ ok: false, error: "hidden" });
+  resetBrowser();
 });
 
 test("tabs: four at most, the oldest idle one makes room; closing picks a neighbour", () => {
@@ -252,4 +312,8 @@ test("approval records read as browser activity; anyone else's event of that kin
   expect(done?.summary).toBe("Browser · not allowed");
   expect(activityOf({ kind: "browser_approval_resolved", text: "not json" })).toBe(null);
   expect(activityOf({ kind: "browser_approval", text: "{}", actorId: "mallory" })).toBe(null);
+  expect(activityOf({ kind: "tool_result", text: "browser_open: https://dev.example.com/" })?.summary)
+    .toBe("Tool · Open browser page · complete");
+  expect(activityOf({ kind: "tool_result", text: "browser_open: no page\nStopped an unapproved development origin" })?.tone)
+    .toBe("danger");
 });

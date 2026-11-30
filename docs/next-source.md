@@ -69,19 +69,16 @@
 - **Fuller default Chat and Page prompts:** concise guidance on answering,
   when to use tools, asking a short question when a request is ambiguous
   and saying when unsure ([settings.md](settings.md#agent-prompts-org-admins)).
-- **Agent browser.** Agents can use a private browser tab in the Metro
-  desktop app of the person who asked: `browser_open`, `browser_snapshot`
-  (title, address, visible text, headings, links, form fields and buttons
-  with element refs), `browser_click`, `browser_type`, `browser_console`,
-  `browser_back` and `browser_forward`. It's opt-in: a Space owner adds
-  **Use the browser** to an agent's tools, and personal Chat needs your own
-  opt-in. You choose Off, Ask me (the default: once per run, and again for
-  each loopback, LAN or other private address) or Allow, with an override
-  per Space, in Settings → Web search → Agent browser. Not on the web app,
-  and not when your desktop app is closed; the agent is told why. See
-  [Web search and privacy](web-search.md#the-agent-browser).
+- **Agent browser testing.** For ordinary UI and functional testing on
+  development sites you explicitly authorize, in your own Metro desktop
+  app. A Space owner enables **Test in the browser** for the agent, or
+  you opt in for personal Chat. Every configured development origin needs
+  your approval for that run, and the agent's tab must stay in the
+  foreground. It's not available in the web app or an unconfigured desktop.
+  See [Web search and privacy](web-search.md#the-agent-browser).
 - **Web tab browser.** The inspector's Web tab is now a small browser: up
-  to four private tabs, an address bar, Back, Forward and Reload. The
+  to four private tabs, an address bar, Back, Forward and Reload. Your
+  pages stay open while you minimize the inspector or switch conversations. The
   agent's tab shows live, says which agent uses it, and **Take over**
   pauses the agent until you release it. Plain http opens only on a
   private address (a dev server on your computer or network).

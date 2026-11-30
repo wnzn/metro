@@ -4,18 +4,16 @@
 // this module runs it on the agent's tab, which is an ordinary tab in the
 // Web tab the person watches live.
 //
-// - One agent tab per run. The first job of a run opens one (closing the
-//   oldest tab when four are open), and every job shows it: the inspector
-//   opens on the Web tab with that tab in front.
+// - One agent tab per run. The first approved open selects it. Later
+//   jobs require it to stay in the foreground and never select it for the user.
 // - Take over pauses the agent: its jobs wait up to 20 s for Release, then
 //   fail with `taken_over`. While the person browses, nothing of theirs is
 //   sent anywhere.
 // - Every action runs through the web view's `evaluate` (scripts in the
 //   page); where the platform gives trusted input (`sendInput`, macOS), clicks
 //   and typing use it instead.
-// - The tab stays on https pages, or http on a private address; a private
-//   address needs the run's approval (Allow, or this origin approved). Any
-//   other navigation is stopped and reported to the agent (addresses.ts).
+// - The agent's tab stays on exact development origins authorized for
+//   the run. Other navigation is stopped when NSH reports it (addresses.ts).
 // - Approvals reach this app as jobs too: the Web tab shows the request and
 //   the person's choice answers it.
 //
@@ -25,7 +23,6 @@
 import { batch, signal, untracked } from "nsh";
 import type { WebViewNavigation } from "nsh";
 import { checkPage } from "./addresses";
-import type { PrivateGuard } from "./addresses";
 
 export const MAX_TABS = 4;
 /** How long an agent job waits for the person to release a tab they took over. */
@@ -55,13 +52,15 @@ export type BrowserTab = {
   busy: boolean;
   /** A navigation the tab stopped, for the person. */
   notice: string | null;
+  /** The page couldn't load. */
+  error: string | null;
 };
 
 export type ApprovalRequest = {
   jobId: string;
   approvalId: string;
-  /** `session`: use the browser in this run; `private`: open a private address. */
-  kind: "session" | "private";
+  /** The exact development origin proposed for this run. */
+  kind: "origin";
   url: string | null;
   agent: string;
 };
@@ -71,6 +70,14 @@ export const activeTabId = signal<string | null>(null);
 export const approvals = signal<ApprovalRequest[]>([]);
 /** The Web tab shows its list instead of the tabs (they keep their pages meanwhile). */
 export const listShown = signal(false);
+export const browserVisible = signal(false);
+/**
+ * Where the Web tab shows the pages, in the window; null while it doesn't.
+ * The web views live in one layer at the app's level (BrowserLayer), placed
+ * here, so they survive the Web tab closing, the inspector minimizing and
+ * the person moving between conversations.
+ */
+export const browserSlot = signal<{ x: number; y: number; width: number; height: number } | null>(null);
 
 /** What the agent's actions need of a tab's web view (a fake in tests). */
 export type PageView = {
@@ -91,9 +98,9 @@ const navWaiters = new Map<string, (() => void)[]>();
 const releaseWaiters = new Map<string, (() => void)[]>();
 const navSeq = new Map<string, number>();
 const consoles = new Map<string, { entries: { level: string; text: string }[]; dropped: number }>();
-const guards = new Map<string, PrivateGuard>();
-const blocked = new Map<string, { url: string; reason: "private" | "scheme" }>();
-const decisions = new Map<string, (d: "approve" | "deny") => void>();
+const guards = new Map<string, readonly string[]>();
+const blocked = new Map<string, { url: string; reason: "origin" | "scheme" }>();
+const decisions = new Map<string, { resolve: (d: "approve" | "deny") => void; timer: ReturnType<typeof setTimeout> }>();
 let trustedInput = false;
 /** Shows the inspector's Web tab; false when no conversation is on screen (Inspector.tsx sets it). */
 let reveal: () => boolean = () => false;
@@ -113,7 +120,11 @@ function wake(map: Map<string, (() => void)[]>, id: string) {
 function waitOn(map: Map<string, (() => void)[]>, id: string, ms: number, done: () => boolean): Promise<boolean> {
   if (done()) return Promise.resolve(true);
   return new Promise(resolve => {
-    const timer = setTimeout(() => resolve(done()), ms);
+    const timer = setTimeout(() => {
+      const remaining = map.get(id)?.filter(fn => fn !== check);
+      if (remaining?.length) map.set(id, remaining); else map.delete(id);
+      resolve(done());
+    }, ms);
     const check = () => {
       if (done()) { clearTimeout(timer); resolve(true); } else map.set(id, [...(map.get(id) ?? []), check]);
     };
@@ -128,7 +139,7 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export function openTab(src = "", agent: BrowserTab["agent"] = null): string {
   const id = `t${nextTab++}`;
   src ||= "about:blank";
-  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null };
+  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null, error: null };
   batch(() => {
     let list = untracked(tabs);
     if (list.length >= MAX_TABS) {
@@ -168,8 +179,23 @@ function forget(id: string) {
 
 /** Loads `url` in tab `id` (the address bar). */
 export function go(id: string, url: string) {
-  patch(id, { src: url, url, title: "", loading: true, notice: null });
+  const t = tab(id);
+  if (!t || !checkPage(url, t.agent ? guards.get(id) ?? [] : null).ok) return;
+  patch(id, { src: url, url, title: "", loading: true, notice: null, error: null });
   views.get(id)?.load({ src: url });
+}
+
+export function back(id: string) { views.get(id)?.goBack(); }
+export function forward(id: string) { views.get(id)?.goForward(); }
+export function reload(id: string) {
+  patch(id, { error: null });
+  views.get(id)?.reload();
+}
+/** The tab's page failed to load (null: it loaded again). */
+export function loadFailed(id: string, message: string | null) {
+  if (!tab(id)) return;
+  patch(id, { error: message, loading: false });
+  wake(navWaiters, id);
 }
 
 export function takeOver(id: string) { patch(id, { takenOver: true }); }
@@ -184,16 +210,17 @@ export function resetBrowser() {
     for (const t of untracked(tabs)) forget(t.id);
     tabs.set([]);
     activeTabId.set(null);
-    for (const a of untracked(approvals)) decisions.get(a.jobId)?.("deny");
-    approvals.set([]);
+    listShown.set(false);
+    browserVisible.set(false);
+    browserSlot.set(null);
+    for (const id of decisions.keys()) decide(id, "deny");
   });
-  decisions.clear();
 }
 
 // ---------------------------------------------------------------- what the web view reports
 
 export function attachView(id: string, view: PageView | null) {
-  if (view) {
+  if (view && tab(id)) {
     views.set(id, view);
     wake(viewWaiters, id);
   } else {
@@ -216,24 +243,26 @@ export function navigated(id: string, e: WebViewNavigation): boolean {
     blocked.set(id, { url: e.url.slice(0, 2048), reason: check.reason });
     patch(id, {
       loading: false,
-      notice: check.reason === "private"
-        ? "That page is on a private address the agent wasn't allowed to open, so it was stopped."
+      notice: check.reason === "origin"
+        ? "Stopped a page outside the development origins approved for this agent."
         : "Only https pages, or http on this computer or your network, open here, so that page was stopped.",
     });
     wake(navWaiters, id);
     return false;
   }
   navSeq.set(id, (navSeq.get(id) ?? 0) + 1);
-  patch(id, { url: e.url, title: e.title, loading: e.loading, canGoBack: e.canGoBack, canGoForward: e.canGoForward, ...(e.loading ? { notice: null } : {}) });
+  patch(id, { url: e.url === "about:blank" ? "" : e.url, title: e.title, loading: e.loading, canGoBack: e.canGoBack, canGoForward: e.canGoForward, ...(e.loading ? { notice: null, error: null } : {}) });
   wake(navWaiters, id);
   return true;
 }
 
 /** A message the page's console script posted (`{"metroConsole":{level,text}}`); anything else is ignored. */
 export function pageMessage(id: string, data: string) {
+  if (!tab(id)?.agent) return;
   let entry: { level: string; text: string } | null = null;
   try {
-    const v = JSON.parse(data) as { metroConsole?: { level?: unknown; text?: unknown } };
+    const v = JSON.parse(data) as { origin?: unknown; metroConsole?: { level?: unknown; text?: unknown } };
+    if (typeof v.origin !== "string" || !guards.get(id)?.includes(v.origin)) return;
     const c = v?.metroConsole;
     if (c && typeof c.text === "string") entry = { level: typeof c.level === "string" ? c.level.slice(0, 16) : "log", text: c.text.slice(0, MAX_CONSOLE_TEXT) };
   } catch { /* not ours */ }
@@ -253,7 +282,7 @@ export const CONSOLE_SCRIPT = `(function(){
 if (window.__metroConsole) return; window.__metroConsole = 1;
 var post = function(level, args) { try {
   var text = Array.prototype.map.call(args, function(a) { try { return typeof a === "string" ? a : (a instanceof Error ? (a.stack || String(a)) : JSON.stringify(a)); } catch (e) { return String(a); } }).join(" ").slice(0, ${MAX_CONSOLE_TEXT});
-  if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify({ metroConsole: { level: level, text: text } }));
+  if (window.nsh && window.nsh.postMessage) window.nsh.postMessage(JSON.stringify({ origin: location.origin, metroConsole: { level: level, text: text } }));
 } catch (e) {} };
 ["log", "info", "warn", "error", "debug"].forEach(function(l) { var o = console[l]; console[l] = function() { post(l, arguments); return o && o.apply(console, arguments); }; });
 window.addEventListener("error", function(e) { post("exception", [e.message + (e.filename ? " (" + e.filename + ":" + e.lineno + ")" : "")]); });
@@ -307,7 +336,8 @@ const CLICK = `function(r) { var el = refs[r]; if (!el || !el.isConnected) retur
 const FILL = `function(r, text, focusOnly) { var el = refs[r]; if (!el || !el.isConnected) return { error: "unknown_ref" };
   el.scrollIntoView({ block: "center" });
   if (el.isContentEditable) { el.focus(); if (!focusOnly) { el.innerText = text; el.dispatchEvent(new InputEvent("input", { bubbles: true })); } return { ok: true }; }
-  var tag = el.tagName; if ((tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") || el.disabled || el.readOnly) return { error: "not_editable" };
+var tag = el.tagName; if ((tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") || el.disabled || el.readOnly) return { error: "not_editable" };
+  if (tag === "INPUT" && ["password", "file"].includes(el.type)) return { error: "not_editable" };
   el.focus();
   var proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value").set.call(el, focusOnly ? "" : text);
@@ -328,13 +358,13 @@ export type JobAnswer = { ok: true; response: Record<string, unknown> } | { ok: 
 const fail = (error: string): JobAnswer => ({ ok: false, error });
 
 /** The agent tab of `runId`, opened (and shown) when it has none. */
-function agentTab(runId: string, name: string): string {
-  listShown.set(false);
+function agentTab(runId: string, name: string, foreground: boolean): string {
   const existing = untracked(tabs).find(t => t.agent?.runId === runId);
   if (existing) {
-    activeTabId.set(existing.id);
+    if (!foreground) { listShown.set(false); activeTabId.set(existing.id); }
     return existing.id;
   }
+  listShown.set(false);
   return openTab("", { runId, name });
 }
 
@@ -364,9 +394,10 @@ function page(id: string): Record<string, unknown> {
   return out;
 }
 
-async function evaluate(view: PageView, script: string): Promise<Record<string, unknown> | null> {
+async function evaluate(view: PageView, script: string, origins: readonly string[] | undefined): Promise<Record<string, unknown> | null> {
   try {
-    const { value } = await view.evaluate(script, { timeout: 15_000 });
+    const scoped = origins ? `(${JSON.stringify(origins)}.includes(location.origin) ? (${script}) : null)` : script;
+    const { value } = await view.evaluate(scoped, { timeout: 15_000 });
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch {
     return null;
@@ -376,13 +407,15 @@ async function evaluate(view: PageView, script: string): Promise<Record<string, 
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;
 
 /** Runs one agent job on its run's tab. */
-export async function runJob(job: Job): Promise<JobAnswer> {
+export async function runJob(job: Job, watching?: () => boolean): Promise<JobAnswer> {
   const req = job.request;
   if (job.op === "approve") return askApproval(job);
   const runId = typeof req.run_id === "string" ? req.run_id : "";
   if (!runId) return fail("failed");
-  const id = agentTab(runId, typeof req.agent === "string" ? req.agent : "Agent");
-  if (!reveal()) {
+  if (watching && !watching()) return fail("hidden");
+  if (watching && job.op !== "open" && !untracked(tabs).some(t => t.agent?.runId === runId)) return fail("no_page");
+  const id = agentTab(runId, typeof req.agent === "string" ? req.agent : "Agent", !!watching);
+  if (!watching && !reveal()) {
     // Not in a conversation: the tab can't be on screen until they are.
     if (!(await viewOf(id))) return fail("hidden");
   }
@@ -391,18 +424,21 @@ export async function runJob(job: Job): Promise<JobAnswer> {
     const released = await waitOn(releaseWaiters, id, TAKE_OVER_WAIT_MS, () => !tab(id)?.takenOver);
     if (!released) return fail(tab(id) ? "taken_over" : "closed");
   }
-  const g = (req.guard as { private?: unknown } | undefined)?.private;
-  guards.set(id, g === "allow" ? "allow" : Array.isArray(g) ? g.filter((o): o is string => typeof o === "string") : []);
+  const g = (req.guard as { origins?: unknown } | undefined)?.origins;
+  guards.set(id, Array.isArray(g) ? g.filter((o): o is string => typeof o === "string") : []);
   patch(id, { busy: true });
   try {
-    return await act(id, job);
+    return await act(id, job, watching);
   } finally {
     if (tab(id)) patch(id, { busy: false });
   }
 }
 
-async function act(id: string, job: Job): Promise<JobAnswer> {
+async function act(id: string, job: Job, watching?: () => boolean): Promise<JobAnswer> {
   const req = job.request;
+  const visible = () => !watching || watching() && !untracked(listShown) && untracked(activeTabId) === id;
+  const ready = () => visible() && !!tab(id) && !tab(id)?.takenOver;
+  const origins = watching ? guards.get(id) ?? [] : undefined;
   if (job.op === "open") {
     const url = typeof req.url === "string" ? req.url : "";
     const check = checkPage(url, guards.get(id) ?? []);
@@ -410,22 +446,30 @@ async function act(id: string, job: Job): Promise<JobAnswer> {
     consoles.delete(id);
     const view = await viewOf(id);
     if (!view) return fail(tab(id) ? "hidden" : "closed");
+    if (!ready()) return fail(visible() ? "taken_over" : "hidden");
     const before = navSeq.get(id) ?? 0;
     go(id, url);
     await settle(id, before);
-    return tab(id) ? { ok: true, response: page(id) } : fail("closed");
+    const t = tab(id);
+    if (!t) return fail("closed");
+    if (t.error) return fail("navigation_failed");
+    if (t.loading) return fail("timeout");
+    return { ok: true, response: page(id) };
   }
   const view = await viewOf(id);
   if (!view) return fail(tab(id) ? "hidden" : "closed");
-  const t = tab(id)!;
+  const t = tab(id);
+  if (!t) return fail("closed");
+  if (!ready()) return fail(visible() ? "taken_over" : "hidden");
+  if (origins && !checkPage(t.url, origins).ok) return fail("no_page");
   if ((!t.url || t.url === "about:blank") && job.op !== "back" && job.op !== "forward") {
     if (job.op !== "console") return fail("no_page");
   }
   const before = navSeq.get(id) ?? 0;
   switch (job.op) {
     case "snapshot": {
-      const v = await evaluate(view, SNAPSHOT_SCRIPT);
-      return v ? { ok: true, response: { ...v, v: 1 } } : fail("script_failed");
+      const v = await evaluate(view, SNAPSHOT_SCRIPT, origins);
+      return !ready() ? fail("hidden") : v ? { ok: true, response: { ...v, v: 1 } } : fail("script_failed");
     }
     case "console": {
       const log = consoles.get(id) ?? { entries: [], dropped: 0 };
@@ -441,12 +485,13 @@ async function act(id: string, job: Job): Promise<JobAnswer> {
       const r = ref(req.ref);
       if (!r) return fail("unknown_ref");
       if (trustedInput && view.sendInput) {
-        const p = await evaluate(view, call(POINT, r));
+        const p = await evaluate(view, call(POINT, r), origins);
         if (!p) return fail("script_failed");
         if (typeof p.error === "string") return fail(p.error);
+        if (!ready()) return fail("hidden");
         view.sendInput({ type: "click", x: Number(p.x), y: Number(p.y) });
       } else {
-        const v = await evaluate(view, call(CLICK, r));
+        const v = await evaluate(view, call(CLICK, r), origins);
         if (!v) return fail("script_failed");
         if (typeof v.error === "string") return fail(v.error);
       }
@@ -458,17 +503,21 @@ async function act(id: string, job: Job): Promise<JobAnswer> {
       const text = typeof req.text === "string" ? req.text : "";
       if (!r) return fail("unknown_ref");
       const trusted = trustedInput && !!view.sendInput;
-      const v = await evaluate(view, call(FILL, r, text, trusted));
+      const v = await evaluate(view, call(FILL, r, text, trusted), origins);
       if (!v) return fail("script_failed");
       if (typeof v.error === "string") return fail(v.error);
       if (trusted) {
-        const p = await evaluate(view, call(POINT, r));
-        if (p && typeof p.x === "number") view.sendInput!({ type: "click", x: p.x, y: Number(p.y) });
+        const p = await evaluate(view, call(POINT, r), origins);
+        if (!p || typeof p.x !== "number") return fail("script_failed");
+        if (!ready()) return fail("hidden");
+        view.sendInput!({ type: "click", x: p.x, y: Number(p.y) });
         await sleep(50);
+        if (!ready()) return fail("hidden");
         if (text) view.sendInput!({ type: "text", text });
         if (req.submit === true) view.sendInput!({ type: "key", key: "Enter" });
       } else if (req.submit === true) {
-        const s = await evaluate(view, call(SUBMIT, r));
+        if (!ready()) return fail("hidden");
+        const s = await evaluate(view, call(SUBMIT, r), origins);
         if (!s) return fail("script_failed");
       }
       await settle(id, before);
@@ -486,32 +535,30 @@ async function askApproval(job: Job): Promise<JobAnswer> {
   const request: ApprovalRequest = {
     jobId: job.id,
     approvalId: typeof r.approval_id === "string" ? r.approval_id : "",
-    kind: r.kind === "private" ? "private" : "session",
+    kind: "origin",
     url: typeof r.url === "string" ? r.url : null,
     agent: typeof r.agent === "string" && r.agent.trim() ? r.agent.trim().slice(0, 64) : "An agent",
   };
   const decision = await new Promise<"approve" | "deny">(resolve => {
-    decisions.set(job.id, resolve);
+    const timer = setTimeout(() => decide(job.id, "deny"), APPROVAL_MS);
+    decisions.set(job.id, { resolve, timer });
     approvals.set([...untracked(approvals), request]);
     reveal();
-    // Metro stops waiting after 10 minutes; so does the card.
-    setTimeout(() => { if (decisions.has(job.id)) decide(job.id, "deny"); }, APPROVAL_MS);
   });
   return { ok: true, response: { v: 1, decision } };
 }
 
 /** The person's answer to an approval shown in the Web tab. */
 export function decide(jobId: string, decision: "approve" | "deny") {
-  const resolve = decisions.get(jobId);
+  const pending = decisions.get(jobId);
+  if (!pending) return;
   decisions.delete(jobId);
+  clearTimeout(pending.timer);
   approvals.set(untracked(approvals).filter(a => a.jobId !== jobId));
-  resolve?.(decision);
+  pending.resolve(decision);
 }
 
 /** The server gave up on a job (its run stopped or the approval expired): drop what it shows. */
 export function jobGone(jobId: string) {
-  if (decisions.has(jobId)) {
-    decisions.delete(jobId);
-    approvals.set(untracked(approvals).filter(a => a.jobId !== jobId));
-  }
+  decide(jobId, "deny");
 }

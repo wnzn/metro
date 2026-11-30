@@ -342,6 +342,12 @@ onSpacePurged(sid => { if (runnerPresence()?.spaceId === sid) runnerPresence.set
 
 export const webViewAvailable = (): boolean | null => isWebApp() ? false : webViewSupported();
 
+/** Tests only: act as if this platform shows web views (true), shows none (false), or ask it (null). */
+export function setWebViewForTests(on: boolean | null) {
+  webViewAsked = on !== null;
+  webViewSupported.set(on);
+}
+
 export function askWebView() {
   if (webViewAsked || isWebApp()) return;
   webViewAsked = true;

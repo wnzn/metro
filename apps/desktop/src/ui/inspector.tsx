@@ -4,7 +4,7 @@
 // searches and workspace files. Feature code passes semantic props only;
 // every class and color decision is here or in theme/theme.json.
 
-import { Image, Scroll, signal, Text, token, View, WebView } from "nsh";
+import { cleanup, effect, Image, Scroll, signal, Text, token, View, WebView, windowSize } from "nsh";
 import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
 import { Button, Menu, MenuItem } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
@@ -527,6 +527,53 @@ export function BrowserTabStrip(props: Testable & {
       </View>
       <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip={props.canAdd ? "New tab" : "Close a tab first (4 at most)"}
         disabled={!props.canAdd} onPress={props.onNew} />
+    </View>
+  );
+}
+
+export type LayerRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The place in a tab where something drawn elsewhere shows (the browser's
+ * pages): it reports its rectangle in the window as it lays out, as the
+ * window resizes and every half second while it's on screen (a panel
+ * beside it can move it without resizing it), and null once it's gone.
+ */
+export function LayerSlot(props: Testable & { onRect: (rect: LayerRect | null) => void }) {
+  let node: ViewRef | undefined;
+  let last = "";
+  let live = true;
+  let measurement = 0;
+  const measure = () => {
+    if (!live || !node) return;
+    const seq = ++measurement;
+    void node?.measure().then(m => {
+      if (!live || seq !== measurement) return;
+      const rect = m && m.bounds.size.width > 0 && m.bounds.size.height > 0
+        ? { x: m.pagePosition.x, y: m.pagePosition.y, width: m.bounds.size.width, height: m.bounds.size.height } : null;
+      const key = JSON.stringify(rect);
+      if (key !== last) { last = key; props.onRect(rect); }
+    }).catch(() => {});
+  };
+  effect(() => { void windowSize(); measure(); });
+  const timer = setInterval(measure, 500);
+  cleanup(() => { live = false; clearInterval(timer); props.onRect(null); });
+  return <View ref={n => { node = n; measure(); }} class="flex-1 min-h-0 bg-background" onLayout={measure}
+    testID={props.testID} accessibilityLabel={props.accessibilityLabel} />;
+}
+
+/**
+ * A layer over the whole window, placed exactly on `rect`, that keeps its
+ * children mounted while hidden (no rect): the browser's web views live
+ * here, so their pages survive the Web tab closing or moving.
+ */
+export function FloatingLayer(props: Testable & { rect: LayerRect | null; children?: JSX.Element }) {
+  const r = () => props.rect;
+  return (
+    <View class={cx("flex-col overflow-hidden bg-background", !r() && "hidden")} testID={props.testID} accessibilityElementsHidden={!r()}
+      style={r() ? { position: "fixed", left: r()!.x, top: r()!.y, width: r()!.width, height: r()!.height, zIndex: 20 }
+        : { position: "fixed", left: 0, top: 0, width: 1, height: 1 }}>
+      {props.children}
     </View>
   );
 }

@@ -34,7 +34,15 @@ const TOOL_NAMES: Record<string, string> = {
   "workspace.check": "Run check",
   "workspace.mcp_list": "List MCP tools",
   "workspace.mcp": "Call MCP tool",
+  browser_open: "Open browser page",
+  browser_snapshot: "Inspect browser page",
+  browser_click: "Click page element",
+  browser_type: "Type into page",
+  browser_console: "Read browser console",
+  browser_back: "Go back in browser",
+  browser_forward: "Go forward in browser",
 };
+const BROWSER_TOOL = /^(browser_(?:open|snapshot|click|type|console|back|forward))(?=[: ]|$)/;
 
 /** "workspace.list" or the model's "workspace_list" → "List workspace"; unknown names are spelled out. */
 export function toolName(raw: string): string {
@@ -82,7 +90,9 @@ function browserApproval(k: string, text: string): Activity | null {
   if (k === "browser_approval") {
     const who = str((v.requested_by as Record<string, unknown> | null)?.name, 80) || "the person who asked";
     const agent = str(v.agent, 64) || "The agent";
-    const details = v.kind === "private" && str(v.url, 2048)
+    const details = v.kind === "origin" && str(v.origin, 2048)
+      ? `${agent} asked ${who} to test ${str(v.origin, 2048)} in this run.`
+      : v.kind === "private" && str(v.url, 2048)
       ? `${agent} asked ${who} to open ${str(v.url, 2048)}, a private address.`
       : `${agent} asked ${who} to let it use their browser in this run.`;
     return { kind: "progress", summary: "Browser · approval asked", tone: "warning", details, mono: false };
@@ -120,6 +130,13 @@ export function activityOf(event: { kind: string; text: string; actorId?: string
     };
   }
   if ((k === "browser_approval" || k === "browser_approval_resolved") && !event.actorId) return browserApproval(k, text);
+  const browser = !event.actorId && BROWSER_TOOL.exec(text);
+  if (browser && (k === "tool_call" || k === "tool_result")) {
+    const name = toolName(browser[1]!);
+    const failed = k === "tool_result" && text.includes("\nStopped ");
+    return { kind: k, summary: `Tool · ${name} · ${k === "tool_call" ? "called" : failed ? "failed" : "complete"}`,
+      tone: failed ? "danger" : "runner", details: k === "tool_call" ? text : text.slice(browser[1]!.length + 1).trim(), mono: false };
+  }
   // Errors and failures are never hidden, whatever else their kind says.
   if (/(error|fail|denied|reject)/.test(k)) return null;
 
