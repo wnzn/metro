@@ -479,3 +479,25 @@ test("browser: a read whose fields have the wrong types fails, extra keys or not
   }
   resetBrowser();
 });
+
+test("browser: Take over before a new agent tab is on screen gives the person a blank tab, never the agent's page", async () => {
+  resetBrowser();
+  let shown = false;
+  const job = { id: `bj_${"4".repeat(32)}`, op: "open", request: { run_id: "run-t", agent: "Scout", url: URL_A, guard: { origins: ["https://dev.example.com"] } } };
+  const opened = runJob(job, () => true, () => shown);
+  await tick(20);
+  const id = tabs()[0]!.id;
+  takeOver(id);
+  shown = true;
+  expect(await opened).toEqual({ ok: false, error: "taken_over" });
+  expect(tabs().map(t => [t.mounted, t.src, t.takenOver])).toEqual([[true, "about:blank", true]]);
+  resetBrowser();
+});
+
+test("browser: an item key inherited from Object.prototype isn't a schema field", async () => {
+  const t = await agentTab({ onBody: (body, url) => snapshotRef(body)
+    ? { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [{ ref: "e1", text: "Go", constructor: "x" }] }
+    : { url, title: "T" } });
+  expect(await t.run("snapshot")).toEqual({ ok: false, error: "script_failed" });
+  resetBrowser();
+});

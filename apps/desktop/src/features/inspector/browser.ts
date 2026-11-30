@@ -451,7 +451,8 @@ const optStr: Check = v => v === undefined || typeof v === "string";
 const list = (max: number, item: Record<string, Check>): Check => v =>
   Array.isArray(v) && v.length <= max && v.every(x =>
     x !== null && typeof x === "object" && !Array.isArray(x) &&
-    Object.keys(x).every(k => k in item) && Object.entries(item).every(([k, c]) => c((x as Record<string, unknown>)[k])));
+    Object.keys(x).every(k => Object.prototype.hasOwnProperty.call(item, k)) &&
+    Object.entries(item).every(([k, c]) => c((x as Record<string, unknown>)[k])));
 const ITEM = { ref: str, text: str };
 const SNAPSHOT_FIELDS: Record<string, Check> = {
   text: str, truncated: v => typeof v === "boolean",
@@ -517,6 +518,12 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
   if (fresh) {
     for (const end = Date.now() + VIEW_WAIT_MS; !visible() && Date.now() < end && tab(id);) await sleep(50);
     if (!visible()) { if (tab(id)) closeTab(id); return fail("hidden"); }
+    // Taken over meanwhile: the person gets the tab, blank, never the
+    // agent's page.
+    if (tab(id)?.takenOver) {
+      patch(id, { src: "about:blank", url: "", loading: false, mounted: true });
+      return fail("taken_over");
+    }
     patch(id, { mounted: true });
   }
   if (!visible()) return fail("hidden");
