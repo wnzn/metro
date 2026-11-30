@@ -338,6 +338,8 @@ pub enum DeviceError {
     /// the caller left the Space); the job was cancelled or its result
     /// withheld.
     AccessRevoked,
+    /// Pending message inputs or their narrower scope are no longer current.
+    StaleInput,
     /// The device reported a failure (bounded, sanitized text).
     Device(String),
     /// The device answered with something that isn't the expected shape.
@@ -377,6 +379,9 @@ impl std::fmt::Display for DeviceError {
             DeviceError::AccessRevoked => f.write_str(
                 "access to this shared model connection was revoked; the request was cancelled",
             ),
+            DeviceError::StaleInput => {
+                f.write_str("messages or search access changed before device claim")
+            }
             // The device's own text stays out of every message and log: it
             // can carry whatever the vendor or the connector echoed. The
             // connector keeps it in its own log.
@@ -407,6 +412,7 @@ impl DeviceError {
             DeviceError::TooLarge => "too_large",
             DeviceError::InvalidRequest(_) => "invalid_request",
             DeviceError::AccessRevoked => "access_revoked",
+            DeviceError::StaleInput => "stale_input",
             DeviceError::Device(_) => "device_error",
             DeviceError::BadResponse(_) => "bad_response",
             DeviceError::Internal => "internal",
@@ -1654,7 +1660,16 @@ impl DeviceRelay {
             match db
                 .call(move |db| {
                     let conn = db.lock();
-                    let checked = access.check(&conn, &*relay.directory, &device)?;
+                    let mut checked = access.check(&conn, &*relay.directory, &device)?;
+                    if checked.is_ok()
+                        && let Some(batch) = access
+                            .grant
+                            .as_ref()
+                            .and_then(|grant| grant.message_batch.as_ref())
+                        && !batch.is_current(&conn)?
+                    {
+                        checked = Err(DeviceError::StaleInput);
+                    }
                     // Keep the DB lock until the checked payload has been taken;
                     // a membership, connection or token write cannot interleave.
                     Ok(relay.release_checked(&device, &job_id, checked))

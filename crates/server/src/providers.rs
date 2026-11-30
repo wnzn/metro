@@ -899,6 +899,8 @@ pub enum ProviderError {
     Use(UseError),
     /// The payload was refused before anything was sent.
     InvalidInput(String),
+    /// Pending message inputs or their narrower search scope changed.
+    StaleInput,
     /// The device relay failed.
     Device(DeviceError),
     /// The endpoint failed or answered with something that is not the
@@ -927,6 +929,9 @@ impl std::fmt::Display for ProviderError {
         match self {
             ProviderError::Use(e) => e.fmt(f),
             ProviderError::InvalidInput(m) => f.write_str(m),
+            ProviderError::StaleInput => {
+                f.write_str("messages or search access changed before dispatch")
+            }
             ProviderError::Device(e) => e.fmt(f),
             ProviderError::Endpoint(m) => f.write_str(m),
             ProviderError::Busy => {
@@ -945,6 +950,7 @@ impl ProviderError {
         match self {
             ProviderError::Use(_) => "unusable",
             ProviderError::InvalidInput(_) => "invalid_input",
+            ProviderError::StaleInput => "stale_input",
             ProviderError::Device(e) => e.kind(),
             ProviderError::Endpoint(_) => "endpoint",
             ProviderError::Busy => "busy",
@@ -969,6 +975,7 @@ impl ProviderError {
             ) => S::UNPROCESSABLE_ENTITY,
             ProviderError::Use(_) => S::CONFLICT,
             ProviderError::InvalidInput(_) => S::UNPROCESSABLE_ENTITY,
+            ProviderError::StaleInput => S::CONFLICT,
             ProviderError::Device(DeviceError::NotFound) => S::NOT_FOUND,
             ProviderError::Device(DeviceError::TimedOut) => S::GATEWAY_TIMEOUT,
             ProviderError::Endpoint(m) if m.contains("did not answer in time") => {
@@ -1088,6 +1095,14 @@ async fn typed_use(
 /// [`UseError::Revoked`]; a changed connection is [`UseError::TurnChanged`]
 /// and is never silently retargeted; internal errors propagate.
 async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderError> {
+    still_current_with_batch(state, u, None).await
+}
+
+async fn still_current_with_batch(
+    state: &AppState,
+    u: &TypedUse,
+    batch: Option<std::sync::Arc<crate::search::MessageBatch>>,
+) -> Result<(), ProviderError> {
     let (caller, space, chosen) = (u.caller.clone(), u.space.clone(), u.chosen.clone());
     let prepared = u.row.clone();
     let providers = state.providers.clone();
@@ -1100,17 +1115,17 @@ async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderErr
             if let Some((id, revision)) = selection
                 && !crate::library_search::selection_is(&conn, &caller, &id, revision)?
             {
-                return Ok(Err(UseError::TurnChanged));
+                return Ok(Err(UseError::TurnChanged.into()));
             }
             if let Some(sid) = &space
                 && !store::is_member(&conn, sid, &caller)?
             {
-                return Ok(Err(UseError::Revoked));
+                return Ok(Err(UseError::Revoked.into()));
             }
             let now = match sharing::authorize(&conn, &caller, space.as_deref(), &chosen) {
                 Ok(now) => now.row,
-                Err(UseError::NotFound) => return Ok(Err(UseError::Revoked)),
-                Err(e) => return Ok(Err(e)),
+                Err(UseError::NotFound) => return Ok(Err(UseError::Revoked.into())),
+                Err(e) => return Ok(Err(e.into())),
             };
             let same = now.id == prepared.id
                 && now.user_id == prepared.user_id
@@ -1127,7 +1142,15 @@ async fn still_current(state: &AppState, u: &TypedUse) -> Result<(), ProviderErr
                         .effective_base_url(entry, now.base_url.as_deref())
                         .is_ok(),
                 };
-            Ok(same.then_some(()).ok_or(UseError::TurnChanged))
+            if !same {
+                return Ok(Err(UseError::TurnChanged.into()));
+            }
+            if let Some(batch) = batch
+                && !batch.is_current(&conn)?
+            {
+                return Ok(Err(ProviderError::StaleInput));
+            }
+            Ok(Ok(()))
         })
         .await
         .map_err(read_error)??;
@@ -1252,23 +1275,43 @@ pub async fn embed(
     id: &str,
     inputs: Vec<String>,
 ) -> Result<Vec<Vec<f32>>, ProviderError> {
+    embed_bound(state, caller, space, id, inputs, None).await
+}
+
+pub(crate) async fn embed_bound(
+    state: &AppState,
+    caller: &str,
+    space: Option<&str>,
+    id: &str,
+    inputs: Vec<String>,
+    batch: Option<std::sync::Arc<crate::search::MessageBatch>>,
+) -> Result<Vec<Vec<f32>>, ProviderError> {
     let u = typed_use(state, caller, space, id, Capability::Embeddings).await?;
     let request = typed::embedding_request(&u.row.model, &inputs)?;
-    still_current(state, &u).await?;
-    let vectors = match typed_target(state, &u)? {
+    let target = typed_target(state, &u)?;
+    // All async connection preparation is over. Check the message inputs
+    // and the live connection together before the server request leaves.
+    still_current_with_batch(state, &u, batch.clone()).await?;
+    let vectors = match target {
         TypedTarget::Server { base, key } => typed::embed(&base, key.as_deref(), request).await,
-        TypedTarget::Device(binding) => state
-            .device
-            .embed_bound(
-                &state.db,
-                &caller_of(caller, space),
-                &u.row.id,
-                request,
-                Some(binding),
-            )
-            .await
-            .map_err(ProviderError::from)
-            .and_then(|answer| typed::vectors(&answer)),
+        TypedTarget::Device(mut binding) => {
+            binding.grant.message_batch = batch;
+            state
+                .device
+                .embed_bound(
+                    &state.db,
+                    &caller_of(caller, space),
+                    &u.row.id,
+                    request,
+                    Some(binding),
+                )
+                .await
+                .map_err(|e| match e {
+                    DeviceError::StaleInput => ProviderError::StaleInput,
+                    e => e.into(),
+                })
+                .and_then(|answer| typed::vectors(&answer))
+        }
     }
     .inspect_err(|e| log_typed_failure(&u, e))?;
     if vectors.len() != inputs.len() {

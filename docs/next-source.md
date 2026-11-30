@@ -31,8 +31,10 @@
 - **Agents can search.** Space agents get `space_search`, on by default:
   it searches that Space's files and messages as the person who asked,
    with that person's own search indexes, and returns excerpts with
-   locators. Before sending a batch for embedding, Metro checks access and
-   reloads the pending messages so deleted messages are left out.
+   locators. Before dispatching message embeddings to a server endpoint
+   or handing the batch to a device, Metro rechecks access and the live
+   messages. If the batch is stale, it reloads once without skipping
+   messages that still need indexing.
    Existing agents gain it once at startup; owners can turn it
   off in Space settings → Agents → Tools. Metro in Chat's
   `spaces_search` also finds files in your personal library and the

@@ -102,7 +102,9 @@ impl Models for Fake {
             .get(&dest_key(dest))
             .cloned();
         Box::pin(async move {
-            fp.ok_or_else(|| ModelError("this connection is not shared with that Space".into()))
+            fp.ok_or_else(|| {
+                ModelError::Other("this connection is not shared with that Space".into())
+            })
         })
     }
 
@@ -111,6 +113,7 @@ impl Models for Fake {
         dest: Option<&'a str>,
         _c: &'a str,
         inputs: Vec<String>,
+        _batch: Option<std::sync::Arc<MessageBatch>>,
     ) -> ModelFuture<'a, Vec<Vec<f32>>> {
         if let Some(hook) = self.on_embed.lock().unwrap().take() {
             hook();
@@ -155,7 +158,7 @@ impl Models for Fake {
                     "answers": { rerank::QUESTION: { "type": "noul", "noul": n } },
                     "usage": { "input_tokens": 10, "output_tokens": 1 }
                 })),
-                _ => Err(ModelError("Decisions returned 529".into())),
+                _ => Err(ModelError::Other("Decisions returned 529".into())),
             }
         })
     }
@@ -726,6 +729,77 @@ async fn incremental_dispatch_reloads_live_text_and_advances_past_disappeared_id
                 .unwrap();
         assert_eq!(cursor, anchor);
     }
+}
+
+#[tokio::test]
+async fn server_embedding_rechecks_batch_after_provider_preparation() {
+    use crate::providers::{api, catalog};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let endpoint = axum::Router::new().route(
+        "/v1/embeddings",
+        axum::routing::post({
+            let received = received.clone();
+            move |axum::Json(request): axum::Json<Value>| async move {
+                let inputs = request["input"].as_array().unwrap();
+                received.lock().unwrap().extend(inputs.iter().cloned());
+                let data: Vec<_> = (0..inputs.len())
+                    .map(|i| json!({"index": i, "embedding": [1.0, 0.5]}))
+                    .collect();
+                axum::Json(json!({"model": "probe-model", "data": data}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+    let state = api::probe_state(vec![base.clone()]).await;
+    let row = api::probe_row(&state, catalog::CUSTOM_EMBEDDINGS, &base);
+    let w = World {
+        db: state.db.clone(),
+    };
+    let sid = w.space("user", &[]);
+    let live = w.post(&sid, "user", "old text");
+    let gone = w.post(&sid, "user", "deleted text");
+    let who = crate::auth::Human {
+        id: "user".into(),
+        name: "User".into(),
+    };
+    let models = super::upstream::ProviderModels::new(&state, &who);
+    let checks = AtomicUsize::new(0);
+    let engine = Engine::new(
+        &w.db,
+        &who.id,
+        &models,
+        Routing {
+            embedding: Some(row.id),
+            classifier: None,
+        },
+    )
+    .bind_scope(Arc::new(move |conn, _| {
+        // First check at readiness, second at selection, third in the
+        // provider's check after it prepared the outgoing request.
+        if checks.fetch_add(1, Ordering::Relaxed) == 2 {
+            conn.execute("DELETE FROM space_events WHERE id = ?1", [gone])?;
+            conn.execute(
+                "UPDATE space_events SET text = 'live text' WHERE id = ?1",
+                [live],
+            )?;
+        }
+        Ok(true)
+    }));
+    let result = engine
+        .search("query text", &[Source::Space(sid)], 0, 10)
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(texts(&result), ["live text"]);
+    assert_eq!(
+        *received.lock().unwrap(),
+        [json!("live text"), json!("query text")]
+    );
 }
 
 #[tokio::test]

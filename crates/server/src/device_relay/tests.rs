@@ -735,6 +735,194 @@ async fn queue_typed(
 }
 
 #[tokio::test]
+async fn delayed_device_claim_reloads_incremental_message_batch() {
+    use crate::auth::Human;
+    use crate::db::{Addressed, Author, LOBBY_ID, kind};
+    use crate::providers::{api, catalog};
+    use crate::search::Source;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for change in ["delete", "all_gone", "scope"] {
+        let state = api::probe_state(vec![]).await;
+        let who = Human {
+            id: "user".into(),
+            name: "User".into(),
+        };
+        let sid = state.db.create_space(&who.id, "relay", 10).unwrap().id;
+        let post = |text| {
+            state
+                .db
+                .append_event(
+                    &sid,
+                    LOBBY_ID,
+                    kind::MESSAGE,
+                    &Author {
+                        id: Some(who.id.clone()),
+                        name: who.name.clone(),
+                    },
+                    text,
+                    &Addressed::room(),
+                )
+                .unwrap()
+                .id
+        };
+        let live = post("original passage");
+        let gone = post("removed passage");
+        let anchor = post("anchor passage");
+        let source = Source::Space(sid.clone());
+        let row = api::probe_row(&state, catalog::DEVICE_EMBEDDINGS, "unused");
+        state
+            .db
+            .lock()
+            .execute(
+                "INSERT INTO model_routing_settings (user_id, settings, updated_at)
+                 VALUES (?1, ?2, 0)",
+                rusqlite::params![who.id, json!({"embedding_id": row.id}).to_string()],
+            )
+            .unwrap();
+        let token = state
+            .device
+            .issue_token(&state.db, &who.id, &row.id)
+            .await
+            .unwrap();
+        let device = state
+            .device
+            .authenticate(&state.db, &token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            state
+                .device
+                .claim_checked(&state.db, &device)
+                .await
+                .is_none()
+        );
+        let allowed = Arc::new(AtomicBool::new(true));
+        let waiter = tokio::spawn({
+            let (state, source, who, allowed) =
+                (state.clone(), source.clone(), who.clone(), allowed.clone());
+            async move {
+                crate::search::search_as(
+                    &state,
+                    &who,
+                    "find passage",
+                    std::slice::from_ref(&source),
+                    5,
+                    Arc::new(move |_, _| Ok(allowed.load(Ordering::SeqCst))),
+                )
+                .await
+                .unwrap()
+            }
+        });
+        let cursor = || {
+            state
+                .db
+                .lock()
+                .query_row(
+                    "SELECT cursor FROM search_sources WHERE user_id = ?1 AND source = ?2",
+                    rusqlite::params![who.id, source.key()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !state
+                .device
+                .lock()
+                .jobs
+                .values()
+                .any(|j| j.connection == device.connection && matches!(j.state, JobState::Queued))
+            {
+                assert!(!waiter.is_finished(), "search ended before enqueue");
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("original batch was queued");
+        assert_eq!(cursor(), 0);
+        if change == "scope" {
+            // Membership and connection grant stay intact.
+            allowed.store(false, Ordering::SeqCst);
+            assert!(
+                state
+                    .device
+                    .claim_checked(&state.db, &device)
+                    .await
+                    .is_none()
+            );
+            assert!(waiter.await.unwrap().results.is_empty());
+            assert_eq!(cursor(), 0);
+            continue;
+        }
+        crate::deletion::delete_in_space(&state.db, &sid, LOBBY_ID, gone, &who)
+            .unwrap()
+            .unwrap();
+        // Even a tombstone retaining text must be refused at handoff.
+        {
+            let c = state.db.lock();
+            c.execute(
+                "UPDATE space_events SET kind = 'deleted' WHERE id = ?1",
+                [anchor],
+            )
+            .unwrap();
+            if change == "all_gone" {
+                c.execute("DELETE FROM space_events WHERE id = ?1", [live])
+                    .unwrap();
+            } else {
+                c.execute(
+                    "UPDATE space_events SET text = 'current passage' WHERE id = ?1",
+                    [live],
+                )
+                .unwrap();
+            }
+        }
+        let claim = || async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(job) = state.device.claim_checked(&state.db, &device).await {
+                        break job;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("fresh work was claimed")
+        };
+        let answer = |job: ClaimedDeviceJob, input: &str| {
+            assert_eq!(job.operation, Operation::Embed);
+            assert_eq!(job.request["input"], json!([input]));
+            state
+                .device
+                .complete_job(
+                    &device,
+                    &job.id,
+                    Ok(json!({
+                        "model": "probe-model",
+                        "data": [{"index": 0, "embedding": [1.0, 0.5]}],
+                        "usage": {"prompt_tokens": 1, "total_tokens": 1}
+                    })),
+                )
+                .unwrap();
+        };
+        if change == "delete" {
+            let fresh = claim().await;
+            assert_eq!(cursor(), 0, "rejected batch did not commit");
+            answer(fresh, "current passage");
+        }
+        answer(claim().await, "find passage");
+        let result = waiter.await.unwrap();
+        if change == "delete" {
+            assert_eq!(result.results.len(), 1);
+            assert_eq!(result.results[0].text, "current passage");
+        } else {
+            assert!(result.results.is_empty());
+        }
+        assert_eq!(cursor(), anchor);
+    }
+}
+
+#[tokio::test]
 async fn queued_typed_device_payload_stays_pinned_until_claim() {
     use crate::providers::{ProviderError, store};
 

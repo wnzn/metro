@@ -42,7 +42,7 @@ use crate::AppState;
 use crate::api::ApiError;
 use crate::auth::{DEVICE_TOKEN_PREFIX, Human, RUNNER_TOKEN_PREFIX};
 
-pub use engine::{Engine, ModelError, ModelFuture, Models, Routing};
+pub use engine::{Engine, MessageBatch, ModelError, ModelFuture, Models, Routing};
 
 /// Longest query, in characters.
 pub const MAX_QUERY_CHARS: usize = 1_000;
