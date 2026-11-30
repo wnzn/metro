@@ -5,9 +5,14 @@
 //!   they signed in to most recently seen (a *browser host*): it claims jobs
 //!   with the person's own session (`POST /v1/browser/claim`), shows the tab
 //!   in its inspector's Web tab and answers each job. Never the server, a
-//!   runner, another person's app or the web app (which never claims). With
-//!   no host online at run start the tools aren't offered and the model is
-//!   told why; a host gone at call time fails the call visibly.
+//!   runner, another person's app or the web app (which never claims). Each
+//!   claim says whether that app has development sites set up
+//!   (`configured`) and can drive web pages there (`supported`); older apps
+//!   omit both and claimed only when both held. Such an app counts as
+//!   online but never gets a job. With no ready app online at run start the
+//!   tools aren't offered and the model is told why (no app, no sites, or
+//!   unable); at call time the call fails visibly with the same reason. The sites list stays on the
+//!   computer: the server only relays each exact origin for approval.
 //! - **Permission.** A Space agent gets the tools only when its allowlist
 //!   names `browser` (opt-in: never a default). In personal Chat, only after
 //!   the person's own opt-in. Every call and every claim rechecks it.
@@ -262,6 +267,10 @@ impl Grant {
 pub enum HostError {
     /// No host of the person polled recently.
     Offline,
+    /// The person's app is online but has no development sites set up.
+    NoSites,
+    /// The person's app is online but can't run the browser there.
+    Unsupported,
     QueueFull,
     NotClaimed,
     TimedOut,
@@ -286,8 +295,8 @@ struct Job {
 #[derive(Default)]
 struct Inner {
     seq: u64,
-    /// user → host → last poll.
-    hosts: HashMap<String, HashMap<String, Instant>>,
+    /// user → host → (last poll, what its latest claim said).
+    hosts: HashMap<String, HashMap<String, (Instant, HostSetup)>>,
     jobs: HashMap<String, Job>,
     wake: HashMap<String, Arc<Notify>>,
 }
@@ -296,6 +305,39 @@ struct Inner {
 #[derive(Clone, Default)]
 pub struct Hosts {
     inner: Arc<Mutex<Inner>>,
+}
+
+/// What a claim says about its app. Older apps omit both fields; they
+/// claimed only when configured and able, so each defaults to `true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostSetup {
+    /// It has at least one development site set up.
+    pub configured: bool,
+    /// It can show and drive web pages on that computer.
+    pub supported: bool,
+}
+
+impl HostSetup {
+    pub const READY: Self = Self {
+        configured: true,
+        supported: true,
+    };
+    fn ready(self) -> bool {
+        self.configured && self.supported
+    }
+}
+
+/// The person's apps that polled recently, best first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostStatus {
+    /// The most recently seen app that can browse.
+    Ready(String),
+    /// An app that could browse is online but has no development sites.
+    NoSites,
+    /// Only apps that can't run the browser are online.
+    Unsupported,
+    /// No app online.
+    None,
 }
 
 /// The job a host claimed.
@@ -349,40 +391,132 @@ impl Hosts {
             .clone()
     }
 
-    /// `user`'s most recently seen online host.
+    /// `user`'s most recently seen online host with development sites set
+    /// up.
     pub fn online_host(&self, user: &str) -> Option<String> {
-        let inner = self.lock();
-        inner
-            .hosts
-            .get(user)?
-            .iter()
-            .filter(|(_, seen)| seen.elapsed() < ONLINE_WINDOW)
-            .max_by_key(|(_, seen)| **seen)
-            .map(|(h, _)| h.clone())
+        match self.status(user) {
+            HostStatus::Ready(h) => Some(h),
+            _ => None,
+        }
     }
 
-    fn online(&self, user: &str, host: &str) -> bool {
+    /// The best of `user`'s online apps: ready, then able but without
+    /// sites, then unable, then none.
+    pub fn status(&self, user: &str) -> HostStatus {
+        let inner = self.lock();
+        let Some(hosts) = inner.hosts.get(user) else {
+            return HostStatus::None;
+        };
+        let online = || {
+            hosts
+                .iter()
+                .filter(|(_, (seen, _))| seen.elapsed() < ONLINE_WINDOW)
+        };
+        if let Some((h, _)) = online()
+            .filter(|(_, (_, setup))| setup.ready())
+            .max_by_key(|(_, (seen, _))| *seen)
+        {
+            return HostStatus::Ready(h.clone());
+        }
+        if online().any(|(_, (_, setup))| setup.supported) {
+            HostStatus::NoSites
+        } else if online().next().is_some() {
+            HostStatus::Unsupported
+        } else {
+            HostStatus::None
+        }
+    }
+
+    /// `Ok` when `host` is online with sites set up, else why not.
+    fn ready(&self, user: &str, host: &str) -> Result<(), HostError> {
+        Self::ready_in(&self.lock(), user, host)
+    }
+
+    fn ready_in(inner: &Inner, user: &str, host: &str) -> Result<(), HostError> {
+        match inner.hosts.get(user).and_then(|h| h.get(host)) {
+            None => Err(HostError::Offline),
+            Some((seen, _)) if seen.elapsed() >= ONLINE_WINDOW => Err(HostError::Offline),
+            Some((_, setup)) if !setup.supported => Err(HostError::Unsupported),
+            Some((_, setup)) if !setup.configured => Err(HostError::NoSites),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// A claim arrived: record when and what it said about its app. Only a
+    /// claim's entry sets `setup`; a change wakes the host's older polls so
+    /// they end instead of acting on the old setup. A host that can't
+    /// browse never claims, so its queued jobs fail now, in the same lock
+    /// (a dispatch checks readiness under it too).
+    fn seen(&self, user: &str, host: &str, setup: HostSetup) {
+        let (changed, dropped) = {
+            let mut inner = self.lock();
+            let hosts = inner.hosts.entry(user.to_owned()).or_default();
+            hosts.retain(|_, (seen, _)| seen.elapsed() < ONLINE_WINDOW * 4);
+            let changed = hosts
+                .insert(host.to_owned(), (Instant::now(), setup))
+                .is_some_and(|(_, was)| was != setup);
+            // Failed jobs leave the queue in this lock, so no later poll
+            // (of this host, ready again) can claim one.
+            let dropped: Vec<_> = if setup.ready() {
+                Vec::new()
+            } else {
+                let ids: Vec<String> = inner
+                    .jobs
+                    .iter()
+                    .filter(|(_, j)| !j.claimed && j.user == user && j.host == host)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.iter()
+                    .filter_map(|id| inner.jobs.remove(id))
+                    .filter_map(|mut j| j.tx.take())
+                    .collect()
+            };
+            (changed, dropped)
+        };
+        let why = if setup.supported {
+            HostError::NoSites
+        } else {
+            HostError::Unsupported
+        };
+        for tx in dropped {
+            let _ = tx.send(Err(why.clone()));
+        }
+        if changed {
+            self.wake_of(user).notify_waiters();
+        }
+    }
+
+    /// What `host` said at its latest claim's entry.
+    fn setup(&self, user: &str, host: &str) -> Option<HostSetup> {
         self.lock()
             .hosts
             .get(user)
             .and_then(|h| h.get(host))
-            .is_some_and(|seen| seen.elapsed() < ONLINE_WINDOW)
+            .map(|(_, c)| *c)
     }
 
-    fn seen(&self, user: &str, host: &str) {
+    /// Take the oldest unclaimed job of `(user, host)`, marked claimed, for
+    /// a poll that said `setup`: only if that is ready and still the host's
+    /// latest setup, checked in the same lock.
+    fn take(
+        &self,
+        user: &str,
+        host: &str,
+        setup: HostSetup,
+    ) -> Option<(String, &'static str, Value, Grant)> {
         let mut inner = self.lock();
-        let hosts = inner.hosts.entry(user.to_owned()).or_default();
-        hosts.retain(|_, seen| seen.elapsed() < ONLINE_WINDOW * 4);
-        hosts.insert(host.to_owned(), Instant::now());
-    }
-
-    /// Take the oldest unclaimed job of `(user, host)`, marked claimed.
-    fn take(&self, user: &str, host: &str) -> Option<(String, &'static str, Value, Grant)> {
-        let mut inner = self.lock();
+        let current = inner
+            .hosts
+            .get(user)
+            .and_then(|h| h.get(host))
+            .map(|(_, s)| *s);
+        if !setup.ready() || current != Some(setup) {
+            return None;
+        }
         let id = inner
             .jobs
             .iter()
-            .filter(|(_, j)| !j.claimed && j.user == user && j.host == host)
+            .filter(|(_, j)| !j.claimed && j.tx.is_some() && j.user == user && j.host == host)
             .min_by_key(|(_, j)| j.seq)
             .map(|(id, _)| id.clone())?;
         let job = inner.jobs.get_mut(&id)?;
@@ -403,18 +537,41 @@ impl Hosts {
     }
 
     /// One claim by `user`'s host `host`: a job whose permission still
-    /// holds, or `None` after `wait`.
-    pub async fn claim(&self, db: &Db, user: &str, host: &str, wait: Duration) -> Option<Claimed> {
+    /// holds, or `None` after `wait`. A host without development sites set
+    /// up or unable to browse counts as online but never gets a job.
+    pub async fn claim(
+        &self,
+        db: &Db,
+        user: &str,
+        host: &str,
+        setup: HostSetup,
+        wait: Duration,
+    ) -> Option<Claimed> {
         let wake = self.wake_of(user);
         let deadline = tokio::time::Instant::now() + wait;
+        self.seen(user, host, setup);
         loop {
-            self.seen(user, host);
             let notified = wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            while let Some((id, op, request, grant)) = self.take(user, host) {
+            // A newer claim of this host changed the setting: this poll is
+            // stale and ends without touching it.
+            if self.setup(user, host) != Some(setup) {
+                return None;
+            }
+            while let Some((id, op, request, grant)) = self.take(user, host, setup) {
                 let g = grant.clone();
                 match db.call(move |db| g.check(&db.lock())).await {
+                    // A newer claim said this app can't browse any more while
+                    // the permission was checked: the job fails, undelivered.
+                    Ok(Ok(_)) if self.setup(user, host) != Some(setup) => {
+                        let why = match self.setup(user, host) {
+                            Some(s) if !s.supported => HostError::Unsupported,
+                            _ => HostError::NoSites,
+                        };
+                        self.finish(&id, Err(why));
+                        return None;
+                    }
                     Ok(Ok(_)) => return Some(Claimed { id, op, request }),
                     Ok(Err(why)) => {
                         self.finish(&id, Err(HostError::Revoked(why)));
@@ -426,7 +583,7 @@ impl Hosts {
                 }
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                self.seen(user, host);
+                self.touch(user, host);
                 return None;
             }
         }
@@ -450,7 +607,7 @@ impl Hosts {
                 Some(j) => j.grant.clone(),
             }
         };
-        self.seen(user, host);
+        self.touch(user, host);
         // The answer reaches the run only while the permission holds.
         let checked = db.call(move |db| grant.check(&db.lock())).await;
         let outcome = match checked {
@@ -465,6 +622,18 @@ impl Hosts {
         }
     }
 
+    /// Refresh `host`'s last poll, keeping what it said about its sites.
+    fn touch(&self, user: &str, host: &str) {
+        if let Some((seen, _)) = self
+            .lock()
+            .hosts
+            .get_mut(user)
+            .and_then(|h| h.get_mut(host))
+        {
+            *seen = Instant::now();
+        }
+    }
+
     /// Queue `op` for `host` and wait for its answer.
     pub(crate) async fn dispatch(
         &self,
@@ -474,13 +643,11 @@ impl Hosts {
         request: Value,
         run_timeout: Duration,
     ) -> Result<Value, HostError> {
-        if !self.online(&grant.user, host) {
-            return Err(HostError::Offline);
-        }
         let id = format!("bj_{}", uuid::Uuid::new_v4().simple());
         let (tx, mut rx) = oneshot::channel();
         {
             let mut inner = self.lock();
+            Self::ready_in(&inner, &grant.user, host)?;
             let pending = inner.jobs.values().filter(|j| j.user == grant.user).count();
             if pending >= MAX_PENDING {
                 return Err(HostError::QueueFull);
@@ -509,7 +676,15 @@ impl Hosts {
         let claimed = tokio::select! {
             r = &mut rx => return r.unwrap_or(Err(HostError::TimedOut)),
             () = tokio::time::sleep(CLAIM_TIMEOUT) => {
-                self.lock().jobs.get(&id).is_some_and(|j| j.claimed)
+                // Decide and withdraw in one lock: an unclaimed job leaves
+                // the queue here, so no poll can take it after the run was
+                // told it wasn't claimed.
+                let mut inner = self.lock();
+                let claimed = inner.jobs.get(&id).is_some_and(|j| j.claimed);
+                if !claimed {
+                    inner.jobs.remove(&id);
+                }
+                claimed
             }
         };
         if !claimed {
@@ -517,13 +692,18 @@ impl Hosts {
         }
         match tokio::time::timeout(run_timeout, rx).await {
             Ok(r) => r.unwrap_or(Err(HostError::TimedOut)),
+            // The app took a click or type and never answered: it may have
+            // happened, so the model is told so, not that it couldn't run.
+            Err(_) if matches!(op, "click" | "type") => {
+                Err(HostError::App("action_uncertain".into()))
+            }
             Err(_) => Err(HostError::TimedOut),
         }
     }
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 12] = [
+pub const APP_ERRORS: [&str; 13] = [
     "taken_over",
     "closed",
     "no_page",
@@ -536,6 +716,8 @@ pub const APP_ERRORS: [&str; 12] = [
     "hidden",
     "tabs_full",
     "busy",
+    // A click or type whose outcome the app couldn't confirm (not a timeout).
+    "action_uncertain",
 ];
 
 fn error_code(code: &str) -> &'static str {
@@ -621,8 +803,9 @@ pub fn definitions() -> Vec<(&'static str, String, Value)> {
     vec![
         (
             OPEN,
-            "Open a development page the requester authorized for UI testing. Only configured exact \
-             HTTP(S) origins they approve for this run are available."
+            "Open a development page for UI testing. Each exact HTTP(S) origin needs the \
+             requester's approval for this run in their Metro app, including one not on their \
+             sites list."
                 .to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["url"],
                    "properties": {"url": {"type": "string"}}}),
@@ -1049,16 +1232,38 @@ pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
     format!("{open}{body}{close}")
 }
 
+/// Where the person sets up the agent browser in the desktop app.
+pub const SETTINGS: &str = "Settings → Web search → Agent browser";
+
 /// Fixed wording for a call that couldn't run, and its failure code.
 pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
     let t = match e {
         HostError::Offline => {
             return (
                 format!(
-                    "The browser couldn't run: {whose} Metro desktop app isn't open and ready for \
-                     development testing. It never runs on the server, web app or anyone else's computer."
+                    "The browser couldn't run: {whose} Metro desktop app is offline; it never runs \
+                     on the server, web app or anyone else's computer, so open the app and set up \
+                     sites in {SETTINGS}."
                 ),
                 "offline",
+            );
+        }
+        HostError::NoSites => {
+            return (
+                format!(
+                    "The browser couldn't run: {whose} Metro desktop app is online but has no \
+                     sites; add one in {SETTINGS}."
+                ),
+                "no_sites",
+            );
+        }
+        HostError::Unsupported => {
+            return (
+                format!(
+                    "The browser couldn't run: {whose} Metro desktop app is online but can't run \
+                     the agent browser on that computer ({SETTINGS} shows why)."
+                ),
+                "unsupported",
             );
         }
         HostError::QueueFull => {
@@ -1100,6 +1305,10 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
         }
         "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
         "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
+        "action_uncertain" => "The browser didn't confirm whether the action happened (the page \
+                               may have changed); call browser_snapshot to see the page before \
+                               trying again."
+            .to_owned(),
         "unknown_ref" => {
             "That element isn't on the page any more; call browser_snapshot for fresh refs."
                 .to_owned()
@@ -1234,17 +1443,23 @@ impl BrowserContext {
         }
     }
 
-    /// Pick the person's most recent online host once. Consent never
-    /// transfers to another host.
-    fn host(&self) -> Option<String> {
+    /// Pick the person's most recent online host with sites set up once.
+    /// Consent never transfers to another host.
+    fn host(&self) -> Result<String, HostError> {
         let hosts = &self.state.browser;
         let mut run = self.run();
         if let Some(h) = run.host.as_ref() {
-            return hosts.online(self.user(), h).then(|| h.clone());
+            return hosts.ready(self.user(), h).map(|()| h.clone());
         }
-        let h = hosts.online_host(self.user())?;
-        run.host = Some(h.clone());
-        Some(h)
+        match hosts.status(self.user()) {
+            HostStatus::Ready(h) => {
+                run.host = Some(h.clone());
+                Ok(h)
+            }
+            HostStatus::NoSites => Err(HostError::NoSites),
+            HostStatus::Unsupported => Err(HostError::Unsupported),
+            HostStatus::None => Err(HostError::Offline),
+        }
     }
 
     async fn call(&self, tool: &'static str, args: Value) -> Result<String, ToolExecutionError> {
@@ -1284,9 +1499,12 @@ impl BrowserContext {
         )
         .await;
         let whose = self.whose().await;
-        let Some(host) = self.host() else {
-            let (text, code) = host_error_text(&HostError::Offline, &whose);
-            return Err(self.fail(tool, text, code).await);
+        let host = match self.host() {
+            Ok(h) => h,
+            Err(e) => {
+                let (text, code) = host_error_text(&e, &whose);
+                return Err(self.fail(tool, text, code).await);
+            }
         };
         if let Some(address) = call.address.as_ref() {
             let approved = self.run().origins.contains(&address.origin);
@@ -1512,8 +1730,12 @@ pub async fn state_at_start(state: &AppState, user: &str, space: Option<&str>) -
         .await;
     match mode {
         Ok(Mode::Off) => Availability::TurnedOff,
-        Ok(_) if state.browser.online_host(user).is_some() => Availability::Offered,
-        Ok(_) => Availability::NoApp,
+        Ok(_) => match state.browser.status(user) {
+            HostStatus::Ready(_) => Availability::Offered,
+            HostStatus::NoSites => Availability::NoSites,
+            HostStatus::Unsupported => Availability::Unsupported,
+            HostStatus::None => Availability::NoApp,
+        },
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "reading the browser policy");
             Availability::Unknown
@@ -1529,6 +1751,10 @@ pub enum Availability {
     Offered,
     /// The person's desktop app isn't open (or they use only the web app).
     NoApp,
+    /// Their desktop app is open but has no development sites set up.
+    NoSites,
+    /// Their desktop app is open but can't run the browser there.
+    Unsupported,
     /// The person turned their agent browser off here.
     TurnedOff,
     Unknown,
@@ -1639,11 +1865,23 @@ async fn prefs_view(state: &AppState, user: &str) -> ApiResult<Value> {
         Ok((chat, mode, spaces))
     })
     .await?;
+    let status = state.browser.status(user);
     Ok(json!({
         "personal_chat": chat,
         "mode": mode.as_str(),
         "spaces": spaces.into_iter().map(|(sid, m)| json!({"space_id": sid, "mode": Mode::parse(&m).as_str()})).collect::<Vec<_>>(),
-        "online": state.browser.online_host(user).is_some(),
+        // `online`: an app of theirs can run the browser now (as before);
+        // `app_online`: one is open, perhaps without sites or unable;
+        // `status`: the best of them (`ready`, `no_sites`, `unsupported`,
+        // `offline`).
+        "online": matches!(status, HostStatus::Ready(_)),
+        "app_online": status != HostStatus::None,
+        "status": match status {
+            HostStatus::Ready(_) => "ready",
+            HostStatus::NoSites => "no_sites",
+            HostStatus::Unsupported => "unsupported",
+            HostStatus::None => "offline",
+        },
     }))
 }
 
@@ -1731,6 +1969,19 @@ async fn put_space(
 #[serde(deny_unknown_fields)]
 struct ClaimBody {
     host: String,
+    /// Whether this app has development sites set up. Apps before this
+    /// field claimed only when configured, so omitting it means `true`.
+    #[serde(default, deserialize_with = "present_bool")]
+    configured: Option<bool>,
+    /// Whether this app can show and drive web pages on its computer
+    /// (independent of `configured`); omitted means `true`, as above.
+    #[serde(default, deserialize_with = "present_bool")]
+    supported: Option<bool>,
+}
+
+/// A boolean when present (`null` is refused).
+fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 
 async fn claim(
@@ -1745,7 +1996,16 @@ async fn claim(
     Ok(
         match state
             .browser
-            .claim(&state.db, &who.id, &body.host, LONG_POLL)
+            .claim(
+                &state.db,
+                &who.id,
+                &body.host,
+                HostSetup {
+                    configured: body.configured.unwrap_or(true),
+                    supported: body.supported.unwrap_or(true),
+                },
+                LONG_POLL,
+            )
             .await
         {
             Some(job) => (StatusCode::OK, Json(job)).into_response(),

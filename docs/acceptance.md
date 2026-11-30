@@ -205,6 +205,139 @@ launcher (rather than the `metro-connector` CLI) serving a voice job end to
 end, pairing in a packaged desktop app, real recording or playback, and any
 platform other than Linux.
 
+## Source only: Agent browser on Linux GTK (2026-11-30, local)
+
+**Result: the agent browser doesn't work on the stock NSH 0.6.1 Linux
+GTK/WebKitGTK runtime.** It stops at browser host registration, before
+`browser_open` or any origin approval.
+
+- **What ran.** A clean detached checkout at `5dcb324` (the 0.7.1
+  release's commit plus docs only), with `metro-server` and
+  `metro-desktop` built locally (`cargo build --locked`). The untouched
+  `apps/desktop` tree was packaged with `nsh 0.6.1 (2f51d86)` and the
+  stock native `ui/Metro` renderer. This is a local build of the released
+  source, not the GitHub archive.
+- **Real and fixture parts.** Real: Metro's server and launcher, the
+  stock native renderer, GTK `4.18.6+ds-2` and WebKitGTK
+  `2.54.0-1~deb13u3`, and X11 mouse and keyboard input through the actual
+  UI (sign-in, open the room, open the Web tab). Fixture: a Debian
+  container with Xvfb and Openbox (not a physical Linux session), a fresh
+  loopback server and account per case, a loopback test site, and a
+  scripted loopback OpenAI Chat Completions model. No fake WebView, fake
+  claim client or capability override.
+- **Agent runs.** The Space agent's allowlist was `["browser"]`. Two
+  cases: `METRO_BROWSER_DEV_ORIGINS` set to the site's exact origin, and
+  unset. In both, `GET /v1/browser/prefs` said `online: false`, the model
+  was offered only `react_to_message` (no `browser_*` tool), there was no
+  approval and no browser activity, and the site got no request. The
+  model's prompt said: "Development browser testing needs the
+  requester's configured Metro desktop app online. No such app is
+  available for this run."
+- **Cause.** A minimal NSH app with the identical renderer (SHA-256
+  `0a382b9e76ae45b5a28afc7d9ba0ea169e8390c8a21b94e74874907907d6d517`)
+  reported `{"available":true,"evaluateAvailable":false}` in the same
+  runtime. 0.7.1's desktop requires both before claiming, so it never
+  claimed. Not a failed approval, navigation error or the stale-frame
+  problem above.
+- **Manual control.** Afterwards, typing the URL in the real Web tab
+  loaded the site in WebKitGTK; typing text and clicking its button
+  changed the page, and the site recorded the request. These were human
+  X11 actions, not browser tools.
+- **Not covered.** macOS, Windows, other NSH runtimes, a physical Linux
+  session, and the published archives.
+
+### NSH message-bridge probe (local, no Metro code)
+
+A standalone NSH probe app, not Metro, in the same container setup
+(GTK 4.18.6, WebKitGTK 2.54, Xvfb and Openbox, a loopback test site).
+It ran the stock NSH 0.6.1 renderer (same SHA-256 as above) and the
+official NSH 0.7.2 archive (`0c29b5e`, checked against its release
+digest).
+
+- On both, `WebView.available()` was true, `evaluateAvailable()` and
+  `inputAvailable()` false, and `evaluate` rejected with
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+- Scripts injected with `ref.injectJavaScript` read the title, changed
+  an input, fired a synthetic input event (the page saw
+  `isTrusted=false`), clicked a button and read console output from a
+  document-start hook. Answers came back through
+  `window.nsh.postMessage` → `onMessage` intact up to 2 MiB in single
+  samples; no maximum was established.
+- It worked with the view visible, hidden under `display:none` and shown
+  again, and after loading another page and going Back. An old
+  document's timer fired after Back (back/forward cache), so a reply
+  can't be matched by URL alone. Unmount and app suspension weren't
+  covered; nor were macOS, Windows or a physical Linux session.
+
+### Agent browser in the source (0.7.2): live native gate on Linux GTK (2026-11-30/12-01, local)
+
+In the source, not released. The desktop reports `supported` on each
+claim, independently of `configured`: the web view shows pages and a
+real off-screen `about:blank` view answered the message-bridge
+handshake. The bridge is the only transport and never uses `evaluate`.
+
+**Result: on stock NSH 0.6.1 Linux GTK/WebKitGTK the agent drives a real
+page.** Final run on `ef6bdc2` (local build of the source; container
+`metro-archive-x11wm:local`, GTK `4.18.6+ds-2`, WebKitGTK
+`2.54.0-1~deb13u3`, Openbox `3.6.1-12+b2`, Xvfb 1440×920; packaged with
+NSH 0.6.1 `2f51d86`, stock renderer SHA-256 `0a382b9e…d907d6d517`; a
+real `metro-server`, a loopback site and a loopback scripted OpenAI
+Chat Completions model; `METRO_BROWSER_DEV_ORIGINS` unset and checked
+absent; X11 input only; the bearer token in no log or evidence file):
+
+- Signed in, the server reported `status: no_sites` (so the app's
+  device check passed, not `unsupported`). Adding the site in
+  **Settings → Web search → Agent browser** turned it **Ready** there and
+  `ready` on the server.
+- A room message to the Space agent (allowlist `["browser"]`) was
+  offered all seven `browser_*` tools. The real relayed approval showed
+  the full origin with **Allow for this run** and **Don't allow** (no
+  Always: the site was listed); it was clicked. The new agent tab
+  mounted and loaded only then.
+- The model received six tool results in order: `browser_open` (page and
+  title), `browser_snapshot` (refs for the field and button, `INITIAL: not
+  clicked`), `browser_type` and `browser_click` ("Action completed."),
+  `browser_snapshot` (the typed value and `APPLIED: …`) and
+  `browser_console` (`fixture-page-loaded`,
+  `fixture-button-clicked: …`), each in a `web-data` block. The site
+  independently logged one WebKit page load, the input event and the
+  click. `verify.py` passed on that agent sequence; the typed canary
+  isn't in the transcript.
+- Manual X11 checks after it, not part of `verify.py`: with three tabs,
+  typing and clicking in the shown tab reached only it (the site logged
+  it; the later-mounted hidden tab stayed `INITIAL`). After resizing the
+  window from 1440 to 860 while the browser was hidden, the shown and a
+  hidden tab both reflowed to the sheet's width. Expand filled the
+  conversation area and Restore returned it; no page reloaded (one load
+  per tab). With the site removed (another listed), a second request
+  showed **Always allow this site**; it approved and that run drove the
+  page the same way.
+
+Earlier runs on this branch (same setup) found and checked fixes:
+`914ce7a`: approved, but `browser_open` loaded nothing (a `load()` on a
+just-attached view never reached the site); new agent tabs now start at
+the URL. `aec6ab9`: the six-step gate passed; **Always allow this site**
+added the origin to the list, approved, and a second run drove the page;
+**Don't allow** gave `deny`, no request, and the model was told to open
+an approved page; the keyboard resize handle took the inspector past
+600 points to the window's limit with the page reflowing (an `xdotool`
+pointer drag of the handle didn't register). `1676eb2` and `c3d77a5`:
+a page resized while `display:none` kept its old viewport; hidden tabs
+and the hidden layer now stay laid out at size. `fefb553`: the gate and
+the three-tab and resize checks passed before the last review fixes.
+
+**Checks on the final tree** (`ef6bdc2`; the server is unchanged since
+`3e22462`): `nsh check`; the full desktop suite (`nsh test`, 1197 passed);
+`cargo fmt --check`, strict `clippy -p metro-server --all-targets` and
+the full `cargo test --locked -p metro-server` (930 passed) on
+`3e22462`.
+
+Reviews: Opus 5.5, then Astra 6.2 (OpenChamber subagents), each
+repeated until both passed.
+
+Not verified: macOS, Windows, a physical Linux session, a pointer drag
+of the resize handle, and screen-reader behaviour of the hidden tabs.
+
 ## Source only: Covered transcripts and Linux inspector Escape (2026-11-30, local)
 
 - NSH 0.6.1 `nsh check` passed. The Voice, Notifications, Inspector and

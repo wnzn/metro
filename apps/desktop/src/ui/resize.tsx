@@ -92,7 +92,7 @@ export function ResizeHandle(props: {
         "shift+left": () => nudge(-BIG_STEP),
         "shift+right": () => nudge(BIG_STEP),
         home: () => p.setWidth(p.size.min),
-        end: () => p.setWidth(p.size.max),
+        end: () => p.setWidth(untracked(p.max)),
       },
       { when: "always", repeat: true },
     );
@@ -113,7 +113,7 @@ export function ResizeHandle(props: {
       testID={props.testID}
       accessibilityLabel={label()}
       accessibilityHint="Left and Right resize it; Return restores the default width"
-      accessibilityValue={{ min: p.size.min, max: p.size.max, now: p.width(), text: `${p.width()} points wide` }}
+      accessibilityValue={{ min: p.size.min, max: p.max(), now: p.width(), text: `${p.width()} points wide` }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
       onAccessibilityAction={(e) => {
         if (e.actionName === "increment") nudge(STEP * dir);

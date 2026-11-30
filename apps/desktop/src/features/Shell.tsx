@@ -20,6 +20,7 @@ import { activeDm, dmDraftPending, watchDmFocus } from "./dms/state";
 import { registerUnsentCheck } from "../savedWorkspaces";
 import { watchNotifications } from "../notifications";
 import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
+import { BridgeProbe } from "./inspector/BridgeProbe";
 import { BrowserLayer } from "./inspector/WebTab";
 
 registerUnsentCheck(dmDraftPending);
@@ -104,6 +105,7 @@ export function Shell() {
         </If>
       </Column>
       <BrowserLayer />
+      <BridgeProbe />
       <SettingsModal />
       <SpaceSettingsModal />
       <VoicePlayer />

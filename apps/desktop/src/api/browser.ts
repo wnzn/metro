@@ -6,7 +6,12 @@
 //   (`off` / `approve` / `allow`, default `approve`).
 // - `PUT /v1/browser/spaces/{sid}/policy` `{mode}`: the person's own override
 //   in a Space they're in; `null` inherits.
-// - `POST /v1/browser/claim` `{host}` waits up to 20 s for a job;
+// - `POST /v1/browser/claim` `{host, configured, supported}` waits up to
+//   20 s for a job. `configured`: this app has development sites (never
+//   which); `supported`: its web view can run agent actions. Either false
+//   and the app counts as online but is given no job. Servers before 0.7.2
+//   refuse both fields; then the app sends `{host}` only, and only while
+//   both hold (browserHost.ts).
 //   `POST /v1/browser/jobs/{id}/result` answers it. Only the person's own
 //   session claims and answers their jobs; the web app never claims.
 
@@ -22,6 +27,8 @@ export type BrowserPrefs = {
   /** This app (or another of theirs) is ready to run the browser now. */
   online: boolean;
 };
+/** What a claim says about this app; never its sites. */
+export type BrowserCapability = { configured: boolean; supported: boolean };
 export type BrowserJob = { id: string; op: string; request: Record<string, unknown> };
 
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -58,8 +65,9 @@ export function browserApi(request: RequestFn) {
     setBrowserSpaceMode: (spaceId: string, mode: BrowserMode | null) =>
       prefs(request("PUT", `/v1/browser/spaces/${encodeURIComponent(spaceId)}/policy`, { mode })),
     /** One long poll: a job, or null after about 20 s. */
-    browserClaim: async (host: string, signal?: AbortSignal) =>
-      parseBrowserJob(await request("POST", "/v1/browser/claim", { host }, signal, 35_000)),
+    browserClaim: async (host: string, capability: BrowserCapability | null, signal?: AbortSignal) =>
+      parseBrowserJob(await request("POST", "/v1/browser/claim",
+        capability ? { host, configured: capability.configured, supported: capability.supported } : { host }, signal, 35_000)),
     browserResult: (id: string, host: string, answer: { ok: true; response: Record<string, unknown> } | { ok: false; error: string }) =>
       request("POST", `/v1/browser/jobs/${encodeURIComponent(id)}/result`, { host, ...answer }),
   };

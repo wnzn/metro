@@ -5,7 +5,7 @@ import { notificationText } from "../notifications";
 
 type Call = { method: string; path: string; body: any };
 
-async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSave?: boolean; width?: number } = {}) {
+async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSave?: boolean; width?: number; storage?: Record<string, string> } = {}) {
   const f = world();
   const lobby = f.post("acme/lobby", { kind: "message", actor: "bob", text: "@alice can you look?" } as any);
   const calls: Call[] = [];
@@ -72,7 +72,7 @@ async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSav
   }
   const app = await open("../../App.tsx", {
     modules: launched(options.web ? { METRO_TEST_WEB_ORIGIN: BASE } : {}), network: network as any, platform: options.web ? "web" : "linux",
-    width: options.width ?? 1280, height: 840, clock: {},
+    width: options.width ?? 1280, height: 840, clock: {}, storage: options.storage,
   });
   if (!options.web) {
     await app.clear("id:server-url");
@@ -144,9 +144,11 @@ test("new messages elsewhere play Metro's sound once; the conversation on screen
   expect(app.audio().find(a => a.command === "load")!.src).toContain("notify");
 });
 
-for (const width of [900, 1280]) {
-  test(`Linux inspector at ${width}: only the visible transcript is acknowledged and quiet`, async () => {
-    const { app, calls, lobby, postLobby } = await fixture({ width });
+for (const [width, expanded] of [[900, false], [1280, false], [1280, true]] as const) {
+  test(`Linux inspector at ${width}${expanded ? ", expanded" : ""}: only the visible transcript is acknowledged and quiet`, async () => {
+    // Expanded (the Web tab's Expand, saved on this device) covers the transcript as the narrow sheet does.
+    const { app, calls, lobby, postLobby } = await fixture({ width, storage: expanded ? { "metro.layout.inspector.expanded": "on" } : undefined });
+    const covered = width === 900 || expanded;
     const reads = () => calls.filter(c => c.path === "/v1/spaces/acme/rooms/lobby/read").map(c => c.body.last_read);
     const plays = () => app.audio().filter(a => a.command === "play").length;
     await app.press("id:space:acme");
@@ -154,14 +156,19 @@ for (const width of [900, 1280]) {
     expect(reads()).toEqual([lobby.id]);
     await app.press("id:inspector-toggle");
     await app.waitFor(width === 900 ? "id:inspector-sheet" : "id:inspector");
+    if (expanded) {
+      await app.press("id:inspector-tab:web");
+      await app.waitFor("id:inspector-web");
+      expect(app.shows("id:composer")).toBe(true);
+    }
     const text = "New message with the inspector open";
     const event = postLobby(text);
-    if (width === 900) {
+    if (covered) {
       await app.waitFor("id:space:acme:unread", { timeout: 12_000 });
       await app.waitUntil(() => plays() === 1);
       expect(reads()).toEqual([lobby.id]);
       expect(app.shows(`text:${text}`)).toBe(false);
-      await app.press("id:inspector-sheet-close");
+      await app.press(expanded ? "id:inspector-minimize" : "id:inspector-sheet-close");
       await app.waitFor(`text:${text}`);
       await app.waitUntil(() => reads().at(-1) === event.id);
       await app.waitFor("id:space:acme:unread", { state: "gone" });

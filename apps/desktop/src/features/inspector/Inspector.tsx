@@ -10,6 +10,16 @@
 // text field). Windows too narrow to float it beside the conversation open
 // it as a sheet instead (an in-window panel on Linux).
 //
+// Width: its handle drags it from 320 points to all but a small part of the
+// conversation (INSPECTOR_REMAINDER). The conversation keeps its lines clear
+// of the panel while at least 360 points stay for reading; wider, the panel
+// floats over it. The Web tab's Expand (saved on this device) fills the
+// transcript area with the inspector until Restore; the composer and a
+// thread pane stay. Expanded, the transcript is covered exactly as by the
+// narrow Linux sheet (inspectorCoversConversation): it isn't on screen for
+// read marks, notifications or automatic speech. The browser's native views
+// live at the Shell's level (BrowserLayer), so no size change remounts them.
+//
 // Reads: an open tab refreshes on a timer; the minimized strip reads once
 // as the conversation opens, then context after new messages (at most every
 // 10 s) and after a run ends, usage after a run ends, and the runner or web
@@ -20,9 +30,9 @@ import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
 import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, watchRuns } from "../../store";
-import { AnchoredPopover, Checkbox, Column, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
-import { inspectorCoversConversation, inspectorSheetOpen as sheetOpen, sidePanelFits } from "../../conversationLayout";
-import { InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
+import { AnchoredPopover, Checkbox, Column, inspectorExpanded, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
+import { inspectorCoversConversation, inspectorExpandedShown, inspectorSheetOpen as sheetOpen, sidePanelFits } from "../../conversationLayout";
+import { INSPECTOR_REMAINDER, inspectorHostWidth, InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
 import type { Tone } from "../../ui";
 import { loadSpaceAccess } from "../meta/state";
 import { ensureSpaceAgents } from "../space/agents";
@@ -107,10 +117,21 @@ export function Inspector(props: { place: InspectorPlace }) {
   } catch { /* The header button works on hosts that reserve this shortcut. */ }
   const floating = () => sidePanelFits() && inspectorPanel.open();
   const sheet = () => !sidePanelFits() && sheetOpen();
+  // As wide as the conversation allows, leaving a small part of it showing.
+  effect(() => {
+    // Before the host is laid out, the window's width stands in (always a finite limit).
+    const w = inspectorHostWidth() ?? windowSize().width;
+    inspectorPanel.setLimit(w - INSPECTOR_REMAINDER);
+  });
   // GTK draws a native dialog over the Shell, including the persistent
   // WebViews. Keep the narrow inspector in the same window layer as those
   // views, without remounting a tab or changing its document on resize.
-  const inWindowSheet = inspectorCoversConversation;
+  const inWindowSheet = () => !sidePanelFits() && inspectorCoversConversation();
+  const tab = () => currentTab(props.place);
+  /** Expanded over the transcript: a wide window, open on the Web tab, and the person's saved Expand. */
+  const expanded = () => floating() && inspectorExpanded.on() && tab() === "web";
+  effect(() => { const on = expanded(); untracked(() => { if (inspectorExpandedShown() !== on) inspectorExpandedShown.set(on); }); });
+  cleanup(() => inspectorExpandedShown.set(false));
   const panel = () => floating() || inWindowSheet();
   const modalSheet = () => sheet() && !inWindowSheet();
   // Escape: the checklist closes itself, a thread pane beside the room goes
@@ -120,7 +141,6 @@ export function Inspector(props: { place: InspectorPlace }) {
     return keymap.bind("escape", minimizeInspector, { when: "notEditing" });
   });
   const target = inspectorTarget;
-  const tab = () => currentTab(props.place);
   const facts = () => inspectorConfig().facts;
   /** A native dialog covers the strip; an in-window panel replaces it. */
   const strip = () => !panel();
@@ -273,7 +293,8 @@ export function Inspector(props: { place: InspectorPlace }) {
     <InspectorContent place={props.place} target={target()} tab={tab()} onClose={onClose}
       closeGlyph={inDialog || inWindowSheet() ? "close" : "minimize"}
       context={context} caps={caps} usage={usage} spaceUsage={spaceUsage} devices={devices} webChat={webChat}
-      agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} inDialog={inDialog} />
+      agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} inDialog={inDialog}
+      expand={!inDialog && floating() ? { on: expanded(), set: inspectorExpanded.set } : null} />
   );
 
   return (
@@ -289,8 +310,8 @@ export function Inspector(props: { place: InspectorPlace }) {
         </InspectorStrip>
       }>
         <InspectorFloat testID={inWindowSheet() ? "inspector-sheet" : "inspector"} accessibilityLabel={subjectLabel(target())}
-          width={inWindowSheet() ? "fill" : inspectorPanel.width()}
-          handle={<If when={floating()}><ResizeHandle panel={inspectorPanel} edge="start" name="inspector" testID="resize-inspector" /></If>}>
+          width={inWindowSheet() || expanded() ? "fill" : inspectorPanel.width()}
+          handle={<If when={floating() && !expanded()}><ResizeHandle panel={inspectorPanel} edge="start" name="inspector" testID="resize-inspector" /></If>}>
           {content(minimizeInspector)}
         </InspectorFloat>
       </If>
@@ -341,6 +362,8 @@ function InspectorContent(props: {
   webChat: Res<boolean | null>;
   agentId: string | null;
   onAgent: (id: string | null) => void;
+  /** Expand and Restore (a floating inspector only). */
+  expand: { on: boolean; set: (on: boolean) => void } | null;
 }) {
   const settingsOpen = inspectorSettingsOpen;
   cleanup(() => settingsOpen.set(false));
@@ -381,7 +404,7 @@ function InspectorContent(props: {
             </If>
             <If when={props.tab === "web"}>
               <WebTab events={activeEvents()} covered={appSettingsOpen() || inspectorSettingsOpen()
-                || !props.inDialog && modalOpen()} />
+                || !props.inDialog && modalOpen()} expand={props.expand} />
             </If>
             <If when={props.tab === "files" ? room() : null}>
               {r => <FilesTab target={r()} caps={props.caps.value()} />}

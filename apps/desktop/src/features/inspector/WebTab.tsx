@@ -10,7 +10,14 @@
 // - The agent's tab: an agent run that uses the browser (`browser_*` tools)
 //   drives a tab here, live. It's marked, says which agent is using it, and
 //   Take over pauses the agent until Release. Its approvals show above the
-//   tabs, and the person's choice answers them.
+//   tabs with the full origin, and the person's choice answers them: Allow
+//   for this run, Always allow this site (adds the origin to this device's
+//   sites, then allows this run; later runs still ask), or Don't allow. An
+//   origin already listed offers only Allow for this run and Don't allow.
+// - Expand and Restore (a floating inspector only, saved on this device):
+//   Expand fills the conversation's transcript area with the inspector
+//   while the Web tab shows; the composer stays. The pages are native views
+//   at the Shell's level, so neither remounts or reloads them.
 // - Safeguards (0.7.0, kept): only https pages, or http on this computer or
 //   the network, stay open; any other navigation is stopped as the web view
 //   reports it (its first request may already be out). Downloads have a
@@ -22,20 +29,21 @@
 //   browser.
 
 import { announce, cleanup, effect, openUrl, signal } from "nsh";
-import type { WebViewDownload } from "nsh";
+import type { WebViewDownload, WebViewRef } from "nsh";
 import { rmdir, unlink } from "fs/promises";
 import proc from "process";
 import type { RoomEvent } from "../../api/client";
 import { isWebApp, DESKTOP_ONLY } from "../../platform";
-import { Action, Banner, Column, Field, Label, Row } from "../../ui";
-import { BrowserFrame, BrowserTabStrip, EntryRow, FloatingLayer, InspectorBody, InspectorButton, InspectorHeader, InspectorNote, InspectorSection, LayerSlot } from "../../ui/inspector";
+import { Action, ActionBar, Banner, Column, Field, Label, Row } from "../../ui";
+import { BrowserFrame, BrowserTabStrip, EntryRow, ExactOrigin, InspectorPinned, FloatingLayer, InspectorBody, InspectorButton, InspectorHeader, InspectorNote, InspectorSection, LayerSlot } from "../../ui/inspector";
 import { httpsLink } from "../../ui/pageMarkdown";
 import { addressFromInput } from "./addresses";
 import {
   activeTabId, approvals, attachView, back, browserSlot, browserVisible, CLOSE_A_TAB, closeTab, CONSOLE_SCRIPT, decide, forward, go, listShown,
-  loadFailed, MAX_TABS, navigated, openTab, release, reload, takeOver, tabs,
+  loadFailed, MAX_TABS, navigated, openTab, pageMessage, release, reload, takeOver, tabs,
 } from "./browser";
 import type { ApprovalRequest, BrowserTab } from "./browser";
+import { addBrowserSite } from "./browserSites";
 import { askWebView, webViewAvailable } from "./state";
 import { stagedDownload, webItems } from "./web";
 import type { WebPageItem } from "./web";
@@ -50,7 +58,10 @@ export async function openInBrowser(url: string) {
   await openUrl(safe).then(result => { if (!result.opened) failed(); }, failed);
 }
 
-export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean }) {
+/** Expand and Restore: whether the inspector is expanded now, and the change. Null where it can't expand (a sheet or dialog). */
+export type WebExpand = { on: boolean; set: (on: boolean) => void } | null;
+
+export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean; expand?: WebExpand }) {
   askWebView();
   const browsing = () => webViewAvailable() === true;
   effect(() => {
@@ -66,18 +77,36 @@ export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean }
   return (
     <Column grow testID="inspector-web">
       <If when={approvals().length > 0}>
-        <Column gap={2} padX={3} padY={2}>
+        <InspectorPinned testID="browser-approvals">
           <Each of={approvals()} key={a => a.jobId}>{a => <ApprovalCard request={a()} />}</Each>
-        </Column>
+        </InspectorPinned>
       </If>
-      <If when={showTabs()} else={<WebList events={props.events} browsing={browsing()} onOpen={open} />}>
-        <Browser covered={props.covered} />
+      <If when={showTabs()} else={<WebList events={props.events} browsing={browsing()} onOpen={open} expand={props.expand ?? null} />}>
+        <Browser covered={props.covered} expand={props.expand ?? null} />
       </If>
     </Column>
   );
 }
 
-function WebList(props: { events: readonly RoomEvent[]; browsing: boolean; onOpen: (url: string) => void }) {
+/** Expand over the conversation, or Restore the inspector's size. */
+function ExpandButton(props: { expand: WebExpand }) {
+  return (
+    <If when={props.expand}>
+      {x => (
+        <InspectorButton glyph={x().on ? "restore" : "expand"} testID={x().on ? "inspector-restore" : "inspector-expand"}
+          accessibilityLabel={x().on ? "Restore the inspector's size" : "Expand the inspector"}
+          tooltip={x().on ? "Restore (show the conversation)" : "Expand over the conversation"}
+          onPress={() => {
+            const next = !x().on;
+            x().set(next);
+            announce(next ? "Inspector expanded over the conversation." : "Inspector restored. The conversation shows again.");
+          }} />
+      )}
+    </If>
+  );
+}
+
+function WebList(props: { events: readonly RoomEvent[]; browsing: boolean; onOpen: (url: string) => void; expand: WebExpand }) {
   const items = () => webItems(props.events);
   const pages = () => items().pages.filter(p => props.browsing || !!httpsLink(p.url));
   const address = signal("");
@@ -99,6 +128,7 @@ function WebList(props: { events: readonly RoomEvent[]; browsing: boolean; onOpe
           }>
             <Action label="Tabs" variant="ghost" compact testID="web-show-tabs" onPress={() => listShown.set(false)} />
           </If>
+          <ExpandButton expand={props.expand} />
         </Row>
         <If when={invalid()}>
           <Label variant="caption" color="danger" testID="web-address-invalid">Enter an https address, or http on this computer or your network.</Label>
@@ -146,24 +176,63 @@ function PageRow(props: { page: WebPageItem; browsing: boolean; onOpen: (url: st
   );
 }
 
+/** The exact origin an approval asks for ("https://dev.example:8443"), from the request; null when it names none. */
+export function approvalOrigin(r: ApprovalRequest): string | null {
+  const given = r.origin;
+  if (given) return given;
+  if (!r.url) return null;
+  try {
+    const origin = new URL(r.url).origin;
+    return origin && origin !== "null" ? origin : null;
+  } catch { return null; }
+}
+
+/** Whether the origin is already on this device's sites (the host says so per request). */
+const approvalListed = (r: ApprovalRequest) => r.listed === true;
+
 function ApprovalCard(props: { request: ApprovalRequest }) {
   const r = () => props.request;
-  const message = () => `${r().agent} wants to test ${r().url ?? "a configured development page"} in this run. Approve only if you authorized this site for testing. The agent works while its tab is open in the foreground.`;
+  const id = () => r().approvalId;
+  const origin = () => approvalOrigin(r());
+  const listed = () => approvalListed(r());
+  const error = signal<string | null>(null);
+  const message = () => listed()
+    ? `${r().agent} wants to test this site in this run. It's on your sites; allow it only for controlled testing. The agent works while its tab is open in the foreground.`
+    : `${r().agent} wants to test this site in this run. Allow it only if it's a site you control for testing. The agent works while its tab is open in the foreground.`;
+  const always = () => {
+    const o = origin();
+    if (!o) return;
+    const failed = addBrowserSite(o);
+    if (failed) { error.set(failed); announce(failed); return; }
+    decide(r().jobId, "approve");
+  };
   return (
-    <Banner tone="warning" variant="inline" testID={`browser-approval:${r().approvalId}`}
-      title="Let the agent test this development site?" message={message()}
-      action={
-        <Row gap={2}>
-          <Action label="Don't allow" variant="ghost" compact testID={`browser-approval-deny:${r().approvalId}`} onPress={() => decide(r().jobId, "deny")} />
-          <Action label="Allow" variant="primary" compact testID={`browser-approval-allow:${r().approvalId}`} onPress={() => decide(r().jobId, "approve")} />
-        </Row>
-      } />
+    <Banner tone="warning" variant="inline" testID={`browser-approval:${id()}`} title="Let the agent test this site?">
+      <Column gap={2}>
+        <If when={origin()} else={<Label variant="caption" testID={`browser-approval-origin:${id()}`}>A configured development page</Label>}>
+          {o => <ExactOrigin origin={o()} testID={`browser-approval-origin:${id()}`} />}
+        </If>
+        <Label variant="caption" color="muted">{message()}</Label>
+        <If when={error()}>
+          {m => <Label variant="caption" color="danger" testID={`browser-approval-error:${id()}`}>{m()}</Label>}
+        </If>
+        <ActionBar justify="start">
+          <Action label="Allow for this run" variant="primary" compact testID={`browser-approval-allow:${id()}`}
+            onPress={() => decide(r().jobId, "approve")} />
+          <If when={!listed() && origin()}>
+            <Action label="Always allow this site" variant="secondary" compact testID={`browser-approval-always:${id()}`}
+              tooltip="Adds it to this computer's sites and allows this run. Later runs still ask." onPress={always} />
+          </If>
+          <Action label="Don't allow" variant="ghost" compact testID={`browser-approval-deny:${id()}`} onPress={() => decide(r().jobId, "deny")} />
+        </ActionBar>
+      </Column>
+    </Banner>
   );
 }
 
 const active = () => tabs().find(t => t.id === activeTabId()) ?? null;
 
-function Browser(props: { covered: boolean }) {
+function Browser(props: { covered: boolean; expand: WebExpand }) {
   const address = signal<{ tab: string; text: string } | null>(null);
   const shownAddress = () => { const a = address(), t = active(); return a && t && a.tab === t.id ? a.text : t?.url ?? ""; };
   const submit = () => {
@@ -192,6 +261,7 @@ function Browser(props: { covered: boolean }) {
                 disabled={locked()} placeholder="Address" accessibilityLabel={t().title ? `Address, ${t().title}` : "Address"} testID="web-browser-url" />
               <InspectorButton glyph="external" testID="web-browser-open" accessibilityLabel="Open in your browser" disabled={!httpsLink(t().url)}
                 onPress={() => void openInBrowser(t().url)} />
+              <ExpandButton expand={props.expand} />
             </InspectorHeader>
           );
         }}
@@ -236,7 +306,7 @@ export function BrowserLayer() {
   return (
     <If when={tabs().length > 0}>
       <FloatingLayer rect={browserSlot()} testID="web-browser-layer">
-        <Each of={tabs()} key={t => t.id}>
+        <Each of={tabs().filter(t => t.mounted)} key={t => t.id}>
           {t => <TabFrame tab={t()} shown={!!browserSlot() && t().id === activeTabId()} />}
         </Each>
       </FloatingLayer>
@@ -247,7 +317,9 @@ export function BrowserLayer() {
 function TabFrame(props: { tab: BrowserTab; shown: boolean }) {
   const id = props.tab.id;
   const src = props.tab.src; // Later address-bar loads use the existing native ref.
-  cleanup(() => attachView(id, null));
+  // The web view this frame mounted: page messages count only from it.
+  let view: WebViewRef | null = null;
+  cleanup(() => { view = null; attachView(id, null); });
   const onDownload = (e: WebViewDownload) => {
     if (e.state === "started") {
       announce("Downloads aren't available here. Open the page in your browser to download files.");
@@ -261,8 +333,9 @@ function TabFrame(props: { tab: BrowserTab; shown: boolean }) {
   return (
       <BrowserFrame src={src} hidden={!props.shown} testID={props.shown ? "web-browser-view" : `web-browser-view:${id}`}
         accessibilityLabel={`Web page ${props.tab.url || "blank"}`} beforeContent={props.tab.agent ? CONSOLE_SCRIPT : undefined}
-        viewRef={node => attachView(id, node)}
+        viewRef={node => { view = node; attachView(id, node); }}
         onNavigation={e => { navigated(id, e); }}
+        onMessage={data => pageMessage(id, view, data)}
         onDownload={onDownload}
         onError={() => loadFailed(id, "This page couldn't load here. Try Reload, or open it in your browser.")} />
   );
