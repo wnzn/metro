@@ -701,6 +701,7 @@ impl Db {
         crate::profiles::init(&conn)?;
         crate::dms::init(&conn)?;
         crate::providers::init(&conn)?;
+        crate::voice::init(&conn)?;
         crate::device_relay::init(&conn)?;
         crate::web_devices::init(&conn)?;
         crate::model_routing::init(&conn)?;

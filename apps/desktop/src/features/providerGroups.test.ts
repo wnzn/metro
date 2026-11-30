@@ -123,7 +123,8 @@ test("two ways of one provider never read the same: a chat API key and an embedd
 });
 
 test("each capability has its own badge tone", () => {
-  expect(new Set(Object.values(CAPABILITY_TONE)).size).toBe(3);
+  expect(new Set(Object.values(CAPABILITY_TONE)).size).toBe(Object.keys(CAPABILITY_TONE).length);
+  expect(Object.keys(CAPABILITY_TONE)).toEqual(["chat", "system_one", "embeddings", "transcription", "speech"]);
 });
 
 // ------------------------------------------------------------------ the add-connection picker
@@ -162,4 +163,19 @@ test("each way's one line says where it runs and who pays; a ChatGPT sign-in can
   expect(methodDetail(by("device-openai-oauth"))).toBe("On your device · Your own ChatGPT plan; can't be shared or lent");
   expect(methodDetail(by("openai"))).toBe("Key stored encrypted on the server · Billed to the key's account");
   expect(methodDetail(by("device-openai-compatible"), { packaged: true })).toBe("On your device · Whoever runs the endpoint");
+});
+
+test("voice adapters join their provider and say what they're for", () => {
+  const voice: CatalogProvider[] = [
+    entry("openai-transcription", "OpenAI speech to text", { capability: "transcription" }),
+    entry("openai-speech", "OpenAI text to speech", { capability: "speech" }),
+    entry("custom-transcription", "Speech to text on an approved endpoint", { capability: "transcription", requiresKey: false, allowCustomUrl: true, defaultBaseUrl: null }),
+    entry("custom-speech", "Text to speech on an approved endpoint", { capability: "speech", requiresKey: false, allowCustomUrl: true, defaultBaseUrl: null }),
+  ];
+  expect(vendorOf(voice[0]!).key).toBe("openai");
+  expect(vendorOf(voice[2]!).key).toBe("custom");
+  expect(wayLabel(voice[0]!)).toBe("Speech to text API key");
+  expect(wayLabel(voice[3]!)).toBe("Approved text to speech endpoint");
+  const groups = pickerGroups([...CATALOG, ...voice], { query: "", capability: "transcription", vendor: null });
+  expect(groups.flatMap((g) => g.paths.map((p) => p.id))).toEqual(["openai-transcription", "custom-transcription"]);
 });

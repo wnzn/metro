@@ -54,6 +54,33 @@ ran 299 tests with 23 skips. This checks the workflow contract locally:
 tests for official releases. A GitHub PR run is still needed to verify the
 native Windows tests and measure the timing.
 
+## Source only: voice (2026-11-30, voice lane, local)
+
+In the source, not released. The voice lane (`lane/071-voice`) ran, on
+Linux x64:
+
+- `cargo test -p metro-model-protocol`: 19 unit tests (4 new audio checks:
+  audio types, WAV length, transcription and speech bounds) and its
+  integration tests, all passed.
+- `cargo test -p metro-server --lib providers::`: 36 passed, including the
+  new 0.7.0 upgrade test (`a_070_database_gains_the_voice_capabilities_and_keeps_its_rows`).
+- `cargo test -p metro-server --test voice --test providers --test
+  provider_sharing --test web_app --test connection_models --test
+  media_embeddings --test search`: 2, 17, 21, 3, 4, 8 and 4 passed.
+  `tests/voice.rs` runs against a loopback fake of OpenAI's audio API.
+- `cargo clippy -p metro-model-protocol -p metro-server --all-targets -- -D
+  warnings` and `cargo fmt --all -- --check`: clean.
+- `nsh check` (NSH 0.6.1): clean. `nsh test` on
+  `src/features/voice/Voice.test.tsx` (5, new), `providerGroups.test.ts`
+  (13), `ModelConnections.test.tsx` (18), `SettingsNavigation.test.tsx`
+  (5), `Conversation.test.tsx` (22), `dms/Messaging.test.tsx` (8),
+  `ui/theme.test.tsx` (49), `Shell.test.tsx` (24) and `WebApp.test.tsx`
+  (7): all passed.
+
+**Not demonstrated:** recording in a real browser (the desktop tests use a
+stand-in recorder), playback on any desktop platform or browser, and any
+real OpenAI or self-hosted Whisper or speech endpoint.
+
 ## Published: Metro 0.7.0 (2026-11-29, GitHub release v0.7.0)
 
 **What was published.** The stable

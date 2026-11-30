@@ -415,7 +415,8 @@ The rules describe the current source. For the published changes, see
   provider, a vendor sign-in flow or plan limits that nobody has verified,
   and never tell anyone to extract tokens or cookies from a vendor app.
 - Each connection serves one **capability**: `chat` (answers and tool
-  turns), `system_one` (typed System One decisions) or `embeddings`. A
+  turns), `system_one` (typed System One decisions), `embeddings`,
+  `transcription` (speech to text) or `speech` (text to speech). A
   connection is never used for a capability it wasn't set up for, and each
   capability has its own default. A person's first connection of a
   capability with a model becomes that default automatically, and deleting
@@ -450,6 +451,28 @@ The rules describe the current source. For the published changes, see
   turn it off per Space. With routing off, the person's default chat
   connection answers. It follows the same consent, membership and sharing
   checks.
+
+### Voice (in the source, not released)
+
+- `transcription` and `speech` connections are server-stored only
+  (`openai-*` with the owner's key, `custom-*` on an exact
+  `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included); there are
+  no device voice connections. They follow every connection rule above:
+  personal, explicit sharing, rechecked on each use, no fallback.
+- `POST /v1/voice/transcribe` (one recording, at most 20 MiB, a WAV at most
+  10 minutes) answers text to the caller only; `POST /v1/voice/speech`
+  (at most 4,096 characters) answers MP3, `no-store`. `space_id` scopes a
+  Space share and requires membership. Metro never stores, logs or indexes
+  the audio or text; docs and UI say the endpoint's owner hears or receives
+  it. Choices (connection, voice, read replies aloud, off by default) are
+  per person in `voice_settings`.
+- Dictation puts text in the draft and never sends. One dictation and one
+  reading at a time; a dictation ends, inserting nothing, when its
+  conversation changes. Agent replies are read automatically only with the
+  opt-in, only newer than the conversation's newest event when it loaded,
+  only in the conversation on screen, only while `lifecycle()` is active.
+- Recording needs the browser's MediaRecorder (the web app). NSH 0.6.1 has no
+  microphone API, so the desktop app shows no mic and Settings says so.
 
 ### System One, search and the library
 

@@ -20,7 +20,8 @@
 //! - The policy is the one `nsh package` reports for this app (its native
 //!   modules are linked, so it needs no `'unsafe-inline'` or `blob:`
 //!   scripts): `script-src 'self' 'wasm-unsafe-eval'` compiles the runtime's
-//!   WebAssembly, `img-src blob: data:` shows its in-memory images.
+//!   WebAssembly, `img-src blob: data:` shows its in-memory images and
+//!   `media-src blob:` plays in-memory audio (Read aloud, Library previews).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -48,7 +49,8 @@ const MAX_DEPTH: usize = 8;
 /// Same-origin code only; WebAssembly compilation for the NSH runtime; no
 /// framing, no form posts, no plugins.
 pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
-                       style-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; \
+                       style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; \
+                       font-src 'self' data:; \
                        connect-src 'self'; manifest-src 'self'; frame-src 'self'; \
                        base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
                        object-src 'none'";

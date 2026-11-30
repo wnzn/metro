@@ -57,6 +57,7 @@ pub mod steering;
 pub mod tools;
 pub mod updates;
 pub mod usage;
+pub mod voice;
 pub mod web_app;
 pub mod web_devices;
 pub mod web_tools;
@@ -365,6 +366,7 @@ pub fn router(state: AppState) -> Router {
         // Provider routes carry their full paths and authenticate people
         // themselves; they share the human body limit.
         .merge(crate::providers::router())
+        .merge(crate::voice::router())
         .merge(crate::runner_caps::router())
         // Personal device connector routes (`/v1/device/*` and
         // `POST /v1/providers/{id}/device-token`), with full paths.

@@ -176,6 +176,10 @@ fn the_catalog_comes_from_the_compiled_registry() {
         "custom-embeddings",
         "device-systemone",
         "device-embeddings",
+        "openai-transcription",
+        "custom-transcription",
+        "openai-speech",
+        "custom-speech",
     ] {
         assert!(unique.contains(want), "{want} missing from {ids:?}");
     }
@@ -210,7 +214,7 @@ fn the_catalog_comes_from_the_compiled_registry() {
                 );
             }
             Adapter::Custom => assert_eq!(entry.id, catalog::CUSTOM),
-            Adapter::SystemOne | Adapter::Embeddings => {
+            Adapter::SystemOne | Adapter::Embeddings | Adapter::Audio => {
                 assert_eq!(entry.execution, Execution::Server);
                 assert_ne!(entry.capability, catalog::Capability::Chat);
             }
@@ -244,6 +248,8 @@ fn the_catalog_comes_from_the_compiled_registry() {
             | "device-embeddings"
             | "embeddinggemma-2"
             | "device-embeddinggemma-2" => Capability::Embeddings,
+            "openai-transcription" | "custom-transcription" => Capability::Transcription,
+            "openai-speech" | "custom-speech" => Capability::Speech,
             _ => Capability::Chat,
         };
         assert_eq!(entry.capability, want, "{}", entry.id);
@@ -390,6 +396,99 @@ fn row(id: u8, user: &str, provider: &str, model: &str) -> super::store::Row {
         config_rev: 0,
         edit_rev: 0,
     }
+}
+
+/// A 0.7.0 database: `capability` checked against three values, with a
+/// share, a Space share and a model list row hanging off the connection.
+#[test]
+fn a_070_database_gains_the_voice_capabilities_and_keeps_its_rows() {
+    use super::store;
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         CREATE TABLE space_members (space_id TEXT, user_id TEXT, role TEXT, added_at INTEGER,
+                                     PRIMARY KEY (space_id, user_id));
+         CREATE TABLE provider_connections (
+             id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL,
+             provider_id TEXT NOT NULL, base_url TEXT, model TEXT NOT NULL DEFAULT '',
+             is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+             sealed_key BLOB, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+             CHECK (is_default = 0 OR model <> ''));
+         ALTER TABLE provider_connections ADD COLUMN capability TEXT NOT NULL DEFAULT 'chat'
+             CHECK (capability IN ('chat', 'system_one', 'embeddings'));
+         ALTER TABLE provider_connections ADD COLUMN config_rev INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE provider_connections ADD COLUMN edit_rev INTEGER NOT NULL DEFAULT 0;
+         CREATE INDEX provider_connections_user ON provider_connections (user_id, created_at);
+         CREATE TRIGGER provider_connection_edit_rev
+             AFTER UPDATE OF name ON provider_connections
+             BEGIN UPDATE provider_connections SET edit_rev = OLD.edit_rev + 1 WHERE id = NEW.id; END;
+         CREATE UNIQUE INDEX provider_connections_one_default_per_capability
+             ON provider_connections (user_id, capability) WHERE is_default = 1;
+         CREATE TABLE provider_shares (
+             connection_id TEXT PRIMARY KEY NOT NULL
+                 REFERENCES provider_connections (id) ON DELETE CASCADE,
+             visibility TEXT NOT NULL CHECK (visibility IN ('spaces', 'organization')),
+             updated_at INTEGER NOT NULL);
+         CREATE TABLE provider_share_spaces (
+             connection_id TEXT NOT NULL REFERENCES provider_shares (connection_id) ON DELETE CASCADE,
+             space_id TEXT NOT NULL, PRIMARY KEY (connection_id, space_id));
+         INSERT INTO provider_connections
+             (id, user_id, name, provider_id, base_url, model, is_default, sealed_key,
+              created_at, updated_at, capability, config_rev, edit_rev)
+         VALUES ('pc_00000000000000000000000000000001', 'alice', 'Old', 'openai', NULL, 'gpt',
+                 1, X'0102', 1, 1, 'chat', 3, 7),
+                ('pc_00000000000000000000000000000002', 'alice', 'Emb', 'openai-embeddings',
+                 NULL, 'emb', 1, NULL, 2, 2, 'embeddings', 0, 0);
+         INSERT INTO provider_shares VALUES ('pc_00000000000000000000000000000001', 'spaces', 1);
+         INSERT INTO provider_share_spaces VALUES ('pc_00000000000000000000000000000001', 'sp1');",
+    )
+    .unwrap();
+    store::init(&conn).unwrap();
+    store::init(&conn).unwrap(); // idempotent: no second rebuild
+    let fk: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(fk, 1, "foreign keys are back on");
+    let rows = store::list(&conn, "alice").unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].sealed_key.as_deref(), Some(&[1u8, 2][..]));
+    assert_eq!((rows[0].config_rev, rows[0].edit_rev), (3, 7));
+    assert_eq!(rows[1].capability, Capability::Embeddings);
+    let share = store::share_of(&conn, &rows[0].id).unwrap();
+    assert_eq!(share.space_ids, vec!["sp1".to_owned()]);
+    let models = super::models::list(&conn, &rows[0].id).unwrap();
+    assert!(models.iter().any(|m| m.model_id == "gpt"));
+    // The new capabilities can be stored, each with its own default.
+    for (n, provider, model) in [
+        (3, "openai-transcription", "whisper-1"),
+        (4, "openai-speech", "tts-1"),
+    ] {
+        let mut r = row(n, "alice", provider, model);
+        r.is_default = true;
+        assert!(store::insert(&mut conn, &r, 20).unwrap());
+    }
+    assert!(
+        store::default_for(&conn, "alice", Capability::Transcription)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store::default_for(&conn, "alice", Capability::Chat)
+            .unwrap()
+            .is_some()
+    );
+    // The edit-rev trigger came back, and references still cascade.
+    let mut renamed = rows[0].clone();
+    renamed.name = "Renamed".into();
+    store::update(&mut conn, &renamed).unwrap();
+    assert_eq!(store::list(&conn, "alice").unwrap()[0].edit_rev, 8);
+    store::delete(&conn, "alice", &rows[0].id).unwrap();
+    let shares: i64 = conn
+        .query_row("SELECT COUNT(*) FROM provider_share_spaces", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(shares, 0);
 }
 
 #[test]
@@ -628,8 +727,14 @@ fn only_the_embeddinggemma_adapters_take_media() {
         assert!(e.lists_models && !e.requires_key);
     }
     for e in catalog::entries().iter().filter(|e| !e.media_inputs) {
+        // OpenAI's voice adapters suggest a model to start with.
+        let suggested = match e.id.as_str() {
+            catalog::OPENAI_TRANSCRIPTION => Some("whisper-1"),
+            catalog::OPENAI_SPEECH => Some("gpt-4o-mini-tts"),
+            _ => None,
+        };
         assert!(
-            e.modalities.is_empty() && e.default_model.is_none(),
+            e.modalities.is_empty() && e.default_model == suggested,
             "{}",
             e.id
         );

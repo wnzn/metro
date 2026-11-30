@@ -16,6 +16,7 @@ import { monitoringApi } from "./monitoring";
 import { pagesApi } from "./pages";
 import type { PageDraftEvent } from "./pages";
 import { profileApi } from "./profile";
+import { voiceApi } from "./voice";
 import { serverUpdateApi } from "./serverUpdate";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
@@ -191,12 +192,13 @@ export type ProviderExecution = "device" | "server";
 
 /**
  * What a connection is for, fixed by its adapter: agent answers (`chat`),
- * typed System One decisions (`system_one`) or vectors for search
- * (`embeddings`). A connection is never used for another capability, and
- * each capability has its own default.
+ * typed System One decisions (`system_one`), vectors for search
+ * (`embeddings`), speech to text (`transcription`) or text to speech
+ * (`speech`). A connection is never used for another capability, and each
+ * capability has its own default.
  */
-export type Capability = "chat" | "system_one" | "embeddings";
-export const CAPABILITIES: readonly Capability[] = ["chat", "system_one", "embeddings"];
+export type Capability = "chat" | "system_one" | "embeddings" | "transcription" | "speech";
+export const CAPABILITIES: readonly Capability[] = ["chat", "system_one", "embeddings", "transcription", "speech"];
 
 /** One adapter the server's build implements (GET /v1/provider-catalog). */
 export type CatalogProvider = {
@@ -607,6 +609,7 @@ export function createClient(options: ClientOptions) {
     ...pagesApi(request),
     // Profiles (src/api/profile.ts): JSON on `request`, pictures on `binary`.
     ...profileApi(request, binary),
+    ...voiceApi(request, binary),
     // A Space's settings, agents and the person's own preferences there (src/api/spaces.ts).
     ...spacesApi(request, binary),
     ...metaApi(request),
@@ -1248,7 +1251,7 @@ function toCatalogProvider(v: Record<string, unknown> & { id: string; name: stri
   };
 }
 
-const isCapability = (v: unknown): v is Capability => v === "chat" || v === "system_one" || v === "embeddings";
+const isCapability = (v: unknown): v is Capability => CAPABILITIES.includes(v as Capability);
 const isShareVisibility = (v: unknown): v is ShareVisibility => v === "personal" || v === "spaces" || v === "organization";
 
 function toSharing(v: unknown, what: string): Sharing {

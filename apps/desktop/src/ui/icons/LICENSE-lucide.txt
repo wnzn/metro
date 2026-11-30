@@ -39,6 +39,7 @@ Files (Metro file <- upstream icons/<name>.svg)
   hash.svg                     <- hash.svg
   library.svg                  <- library.svg
   logout.svg                   <- log-out.svg
+  mic.svg                      <- mic.svg
   more.svg                     <- ellipsis.svg
   panel-left.svg               <- panel-left.svg
   panel-right.svg              <- panel-right.svg
@@ -56,9 +57,11 @@ Files (Metro file <- upstream icons/<name>.svg)
   send.svg                     <- send-horizontal.svg
   server.svg                   <- server.svg
   settings.svg                 <- settings.svg
+  stop.svg                     <- square.svg
   thread.svg                   <- messages-square.svg
   trash.svg                    <- trash-2.svg
   upload.svg                   <- upload.svg
+  volume.svg                   <- volume-2.svg
   inspector/back.svg           <- arrow-left.svg
   inspector/forward.svg        <- arrow-right.svg
   inspector/external.svg       <- external-link.svg

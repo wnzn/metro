@@ -23,6 +23,7 @@ import chatIcon from "./icons/chat.svg";
 import checkIcon from "./icons/check.svg";
 import copyIcon from "./icons/copy.svg";
 import hashIcon from "./icons/hash.svg";
+import micIcon from "./icons/mic.svg";
 import forwardIcon from "./icons/forward.svg";
 import reactionIcon from "./icons/reaction.svg";
 import replyIcon from "./icons/reply.svg";
@@ -30,7 +31,9 @@ import runnerIcon from "./icons/runner.svg";
 import sendIcon from "./icons/send.svg";
 import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
+import stopIcon from "./icons/stop.svg";
 import threadIcon from "./icons/thread.svg";
+import volumeIcon from "./icons/volume.svg";
 import moreIcon from "./icons/more.svg";
 import { MediaGlyphIcon } from "./library";
 import type { FileKind } from "./library";
@@ -54,6 +57,7 @@ const GLYPHS = {
   check: checkIcon,
   copy: copyIcon,
   hash: hashIcon,
+  mic: micIcon,
   more: moreIcon,
   forward: forwardIcon,
   reaction: reactionIcon,
@@ -62,7 +66,9 @@ const GLYPHS = {
   send: sendIcon,
   server: serverIcon,
   settings: settingsIcon,
+  stop: stopIcon,
   thread: threadIcon,
+  volume: volumeIcon,
 } as const;
 
 export type ChatGlyphName = keyof typeof GLYPHS;
