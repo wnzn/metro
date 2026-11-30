@@ -52,7 +52,7 @@ function routingWorld() {
   const f = world();
   f.state.chatInventory = true;
   const chat = f.addConnection("alice", "openai", "Alice OpenAI", "gpt-fixture-2");
-  const s1 = f.addConnection("alice", "systemone", "Alice System One", "jev-latest");
+  const s1 = f.addConnection("alice", "systemone", "Alice Decisions", "jev-latest");
   const emb = f.addConnection("alice", "custom-embeddings", "Home embeddings", "nomic-embed-text");
   const shared = f.addConnection("bob", "device-openai-compatible", "Bob GPU", "qwen-fixture", { visibility: "spaces", space_ids: ["acme"] });
   shared.models[0]!.display_name = "Bob's Qwen";
@@ -77,7 +77,7 @@ test("Model routing is off by default and says nothing is sent", async () => {
   expect(app.enabled("id:routing-save")).toBe(false); // nothing changed
   // Section headers are one sentence; the rest is under Learn more, closed until asked.
   // The routing opt-in explains what it sends beside its toggle.
-  expect(app.shows("text:Send eligible agent requests to System One to pick an answering model. Off by default.")).toBe(true);
+  expect(app.shows("text:Send eligible agent requests to Decisions to pick an answering model. Off by default.")).toBe(true);
   expect(app.shows("id:routing-infer")).toBe(false);
   expect(app.shows("text:/A model you pick for one turn overrides it/")).toBe(false);
   await app.press("id:routing-learn-more:toggle");
@@ -97,16 +97,16 @@ test("pickers offer only models of their capability that I can use, mine and sha
   // Turning routing on without a classifier is refused before any request.
   await app.press("id:routing-enabled");
   await app.press("id:routing-save");
-  await app.waitFor("text:Choose a System One classifier to use model routing.");
+  await app.waitFor("text:Choose a Decisions classifier to use model routing.");
   expect(puts(f, "/v1/model-routing")).toHaveLength(0);
 
   // The classifier picker lists System One connections only.
   await app.press("id:routing-classifier");
   await app.waitFor(`id:routing-classifier:${s1.id}`);
   // Grouped by provider; the connection's name first, its model and whose it is beneath.
-  expect(app.shows(`id:routing-classifier:${s1.id} >> text:Alice System One`)).toBe(true);
+  expect(app.shows(`id:routing-classifier:${s1.id} >> text:Alice Decisions`)).toBe(true);
   expect(app.shows(`id:routing-classifier:${s1.id} >> text:jev-latest · Yours`)).toBe(true);
-  expect(app.shows("id:routing-classifier-group:System One")).toBe(true);
+  expect(app.shows("id:routing-classifier-group:Decisions")).toBe(true);
   expect(app.shows(`id:routing-classifier:${chat.id}`)).toBe(false);
   expect(app.shows(`id:routing-classifier:${emb.id}`)).toBe(false);
   await app.press(`id:routing-classifier:${s1.id}`);
@@ -131,7 +131,7 @@ test("pickers offer only models of their capability that I can use, mine and sha
   // What goes where, from what is chosen, in short rows.
   const fact = (row: string, value: string) => app.shows(`id:dataflow-${row}-facts >> text:${value}`);
   expect(fact("routing", "That message's text, and your use-case names and descriptions")).toBe(true);
-  expect(fact("routing", "“Alice System One” (TypeSafe System One)")).toBe(true);
+  expect(fact("routing", "“Alice Decisions” (TypeSafe Decisions)")).toBe(true);
   expect(fact("routing", "The Metro server calls it with your settings")).toBe(true);
   expect(fact("search", "/other members' messages there included/")).toBe(true);
   expect(fact("search", "/“Home embeddings”/")).toBe(true);
@@ -265,7 +265,7 @@ test("a late routing answer never lands in the next user's session", async () =>
 
 // ------------------------------------------------------------------ capabilities and sharing
 
-test("each capability has its own default; a System One connection never becomes the chat default", async () => {
+test("each capability has its own default; a Decisions connection never becomes the chat default", async () => {
   const { f, chat, s1, emb } = routingWorld();
   const app = await signIn(f, "alice");
   await settings(app, "providers");
@@ -274,7 +274,7 @@ test("each capability has its own default; a System One connection never becomes
   expect(app.shows(`id:connection-group:chat >> id:connection:${chat.id}:default`)).toBe(true);
   expect(app.shows(`id:connection-group:system_one >> id:connection:${s1.id}:default`)).toBe(true);
   expect(app.shows(`id:connection-group:embeddings >> id:connection:${emb.id}:default`)).toBe(true);
-  const s1b = f.addConnection("alice", "device-systemone", "Laptop System One", "jev-latest");
+  const s1b = f.addConnection("alice", "device-systemone", "Laptop Decisions", "jev-latest");
   await app.press("id:settings-close");
   await settings(app, "providers");
   await app.waitFor(`id:connection-group:system_one >> id:connection:${s1b.id}`);
@@ -426,7 +426,7 @@ test("in the narrowest window routing consent, Save and the runner controls stay
   await settings(app, "routing");
   await app.waitFor("id:routing-enabled");
   // Consent sits beside the routing toggle, not behind hover or a disclosure.
-  expect(app.shows("text:Send eligible agent requests to System One to pick an answering model. Off by default.")).toBe(true);
+  expect(app.shows("text:Send eligible agent requests to Decisions to pick an answering model. Off by default.")).toBe(true);
   await app.press("id:routing-enabled");
   expect(app.shows("id:routing-save")).toBe(true); // the fixed footer
   expect(app.enabled("id:routing-save")).toBe(true);

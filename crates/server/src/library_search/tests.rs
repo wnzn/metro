@@ -715,7 +715,7 @@ impl MediaModels for Fixture {
                     "model": "jev-latest",
                     "answers": { engine::RERANK_QUESTION: { "type": "noul", "noul": n } },
                 })),
-                None => Err(MediaError::transient("System One returned 529")),
+                None => Err(MediaError::transient("Decisions returned 529")),
             }
         })
     }
@@ -2024,7 +2024,7 @@ async fn classifier_label_only_when_every_result_was_judged() {
         .await
         .unwrap();
     assert_eq!(s.ranking, Ranking::Embeddings);
-    assert!(s.notice.unwrap().contains("No System One connection"));
+    assert!(s.notice.unwrap().contains("No Decisions connection"));
 }
 
 #[tokio::test]
@@ -2849,7 +2849,7 @@ async fn fabricated_text_is_never_shown_or_judged() {
         .unwrap();
     assert!(!s.results.is_empty());
     assert!(s.results.iter().all(|r| r.excerpt.is_none()));
-    assert!(w.fx.decided().is_empty(), "nothing went to System One");
+    assert!(w.fx.decided().is_empty(), "nothing went to Decisions");
     assert_eq!(s.ranking, Ranking::Embeddings);
 }
 
@@ -2930,7 +2930,7 @@ async fn removed_while_the_query_embeds_gets_nothing() {
         .await
         .unwrap();
     assert!(s.results.is_empty());
-    assert!(w.fx.decided().is_empty(), "no excerpt left for System One");
+    assert!(w.fx.decided().is_empty(), "no excerpt left for Decisions");
     assert_eq!(w.segments("bob"), 0);
 }
 

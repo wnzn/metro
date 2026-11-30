@@ -586,7 +586,7 @@ impl<'a> Engine<'a> {
     ) -> Result<usize, SearchError> {
         let Some(classifier) = self.routing.classifier.as_deref() else {
             report.notice(
-                "No System One connection is chosen, so results are ranked by embeddings only.",
+                "No Decisions connection is chosen, so results are ranked by embeddings only.",
             );
             return Ok(0);
         };
@@ -636,7 +636,7 @@ impl<'a> Engine<'a> {
                     None => failed += 1,
                 },
                 Ok(Err(_)) => {
-                    tracing::debug!("System One rerank failed");
+                    tracing::debug!("Decisions rerank failed");
                     failed += 1;
                 }
                 Err(_) => failed += 1,
@@ -644,11 +644,11 @@ impl<'a> Engine<'a> {
         }
         if failed > 0 && scored == 0 {
             report.notice(
-                "System One could not rerank the results, so they are ranked by embeddings only.",
+                "Decisions could not rerank the results, so they are ranked by embeddings only.",
             );
         } else if failed > 0 {
             report.notice(format!(
-                "System One could not rerank {failed} result(s); those keep their embedding order after the reranked ones."
+                "Decisions could not rerank {failed} result(s); those keep their embedding order after the reranked ones."
             ));
         }
         Ok(scored)
@@ -756,7 +756,7 @@ impl<'a> Engine<'a> {
         };
         if ranking == Ranking::Mixed && scored == SHORTLIST {
             report.notice(format!(
-                "System One reranked the top {SHORTLIST}; the rest follow in embedding order."
+                "Decisions reranked the top {SHORTLIST}; the rest follow in embedding order."
             ));
         }
         let results: Vec<SearchResult> = ranked

@@ -736,7 +736,7 @@ impl<'a> Engine<'a> {
         let Some(classifier) = self.routing.classifier.as_deref() else {
             if !eligible.is_empty() {
                 report.notice(
-                    "No System One connection is chosen, so results are ranked by embeddings only.",
+                    "No Decisions connection is chosen, so results are ranked by embeddings only.",
                 );
             }
             return Ok(0);
@@ -795,11 +795,11 @@ impl<'a> Engine<'a> {
         }
         if failed > 0 && scored == 0 {
             report.notice(
-                "System One could not rerank the document excerpts, so results are ranked by embeddings only.",
+                "Decisions could not rerank the document excerpts, so results are ranked by embeddings only.",
             );
         } else if failed > 0 {
             report.notice(format!(
-                "System One could not rerank {failed} document excerpt(s); those keep their embedding order."
+                "Decisions could not rerank {failed} document excerpt(s); those keep their embedding order."
             ));
         }
         Ok(scored)
@@ -999,7 +999,7 @@ impl<'a> Engine<'a> {
         };
         if ranking == Ranking::Mixed && scored > 0 {
             report.notice(
-                "System One reranked document excerpts among themselves; other results keep \
+                "Decisions reranked document excerpts among themselves; other results keep \
                  their embedding order and score.",
             );
         }

@@ -56,14 +56,14 @@ test("a classifier-started, use-case-routed turn: the agent shown plainly, one r
     connection_id: "pc_0123456789abcdef0123456789abcdef",
     provider_id: "openai",
     model_id: "gpt-fixture-2",
-    reason: 'System One matched the use case "Code review" (p 0.91)',
+    reason: 'Decisions matched the use case "Code review" (p 0.91)',
   }, true);
   const app = await inAcme(f);
   await app.waitFor("text:reply for r1");
 
   // The agent the classifier picked, shown like any agent recipient, with no "detected" label.
   expect(app.shows(`id:recipient:${ask.id}:agent`)).toBe(true);
-  expect(app.shows("text:agent · detected by System One")).toBe(false);
+  expect(app.shows("text:agent · detected by Decisions")).toBe(false);
   expect(app.shows(`id:event:${ask.id} >> text:to the agent`)).toBe(false); // the recipient pill already says it
 
   // One collapsed row with a compact badge; no sentence, model or connection id in the transcript.
@@ -71,7 +71,7 @@ test("a classifier-started, use-case-routed turn: the agent shown plainly, one r
   expect(app.shows("id:activity-route-badge:agent:r1 >> text:Routed: Code review · 91%")).toBe(true);
   expect(app.shows("id:activity-route:agent:r1")).toBe(false);
   expect(text(app)).not.toContain("p 0.91");
-  expect(text(app)).not.toContain("System One matched");
+  expect(text(app)).not.toContain("Decisions matched");
   expect(text(app)).not.toContain("gpt-fixture-2");
   expect(text(app)).not.toContain("pc_0123456789abcdef");
   expect(app.shows("id:activity-tools:agent:r1 >> text:1 tool")).toBe(true); // the route is not a tool
@@ -80,8 +80,8 @@ test("a classifier-started, use-case-routed turn: the agent shown plainly, one r
   await app.waitFor("id:activity-route:agent:r1");
   const line = text(app);
   expect(line).toContain("Use case “Code review” (openai · gpt-fixture-2) answered");
-  expect(line).toContain('answered: System One matched the use case "Code review" with 91% probability.'); // use-case routing's own reason
-  expect(line).not.toMatch(/classifier|judged that the message asked|Started by System One/i); // the pick is never attributed
+  expect(line).toContain('answered: Decisions matched the use case "Code review" with 91% probability.'); // use-case routing's own reason
+  expect(line).not.toMatch(/classifier|judged that the message asked|Started by Decisions/i); // the pick is never attributed
   expect(line).not.toContain("(p 0.91)"); // never the raw probability
   expect(line).not.toContain("pc_0123456789abcdef"); // connection ids are never shown
 });
@@ -137,14 +137,14 @@ test("a probability of 1.00 reads 100% on the badge and in words when opened, ne
     case_label: "Incident review",
     provider_id: "custom",
     model_id: "fixture/shared-local",
-    reason: 'System One matched the use case "Incident review" (p 1.00)',
+    reason: 'Decisions matched the use case "Incident review" (p 1.00)',
   }, false);
   const app = await inAcme(f);
   await app.waitFor("id:activity-route-badge:agent:sure");
   expect(app.shows("id:activity-route-badge:agent:sure >> text:Routed: Incident review · 100%")).toBe(true);
   await app.press("id:activity-toggle:agent:sure");
   await app.waitFor("id:activity-route:agent:sure");
-  expect(text(app)).toContain('System One matched the use case "Incident review" with 100% probability.');
+  expect(text(app)).toContain('Decisions matched the use case "Incident review" with 100% probability.');
   expect(text(app)).not.toMatch(/classifier/i);
   expect(text(app)).not.toContain("p 1.00");
 });

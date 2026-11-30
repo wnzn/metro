@@ -16,6 +16,39 @@ credentials are clickable. Verified Space mentions still show as chips
 in formatted text, and as literal text inside code. Rendering is bounded
 to 32 KiB and 800 nodes per message.
 
+## Tag items with #
+
+In the source, not released (0.7.1). Type `#` in a Space room or thread,
+or in your Chat (main or a thread), or press the **#** button, and pick an
+item to tag:
+
+- **In a Space:** that Space's rooms and threads, Pages and library files.
+- **In your Chat:** your own Pages and library files, and the Spaces
+  [Metro in Chat](settings.md) may use (switch on, notice shown, not
+  excluded), with their rooms, Pages and files.
+- **DMs:** nothing can be tagged.
+
+A pick writes `#Name` into the message and shows it above the box under
+**Tagged**; press a chip there to remove the tag. Typed `#text` you didn't
+pick stays plain text. Send checks every tag again: if you can no longer
+tag an item there, or it was renamed, nothing is sent, your draft stays,
+and you tag it again. A tag is never moved to another item.
+
+In the conversation a tag is a chip. Pressing it opens the item (a Space,
+room, Page or the file in the Library) with your access checked again; a
+reader who can't open it sees its name only. A tagged or attached image
+(PNG or JPEG, up to 4 MiB) also shows as a small preview under the
+message, read through the Library with your own access; press it to open
+it whole.
+Remote images in Markdown stay blocked.
+
+Agents see a message's tags as each item's name, kind and id, as data,
+and can tag items in replies as `[name](metro:<kind>/<id>)`. Before the
+reply is stored Metro checks each link against the access of the person
+who started the run and the conversation's scope; a link that doesn't
+pass becomes plain text. Tagging a Space in your Chat counts as naming it
+for Metro in Chat, like writing its name.
+
 ## Reply
 
 In a top-level Space room, **Reply** opens a thread anchored to that
@@ -94,7 +127,7 @@ it, so no later run sends it to a model. A message that anchors a reply
 thread, even an empty one, leaves a **Message deleted** line so the thread
 keeps its place; the deleted message is no longer part of that thread's
 agent history. Runs it already started keep going; a run that hadn't
-started yet (for example while System One was still deciding) never
+started yet (for example while Decisions was still deciding) never
 starts. Deleting never starts or stops agent work. A run's task preview
 copies the start of its message, so once the message is deleted the run
 lists (**Agent runs**, `/v1/runs`, Pages and Metro in Chat) show the run
@@ -203,6 +236,21 @@ says so.
 
 All routes take a signed-in person's bearer token. Missing or out-of-scope
 conversations and messages generally return `404`.
+
+### Tagged items
+
+- `GET /v1/refs?q=&space_id=` lists up to 12 items the caller may tag in
+  that Space's rooms (members only, else `404`), or without `space_id` in
+  their personal Chat: `{"items": [{"kind", "id", "name", "space_id"?,
+  "space_name"?, "mime_type"?}]}`. Kinds are `space` (Chat only), `room`
+  (id `<space_id>/<room_id>`), `page` and `file`. `q` matches names
+  literally.
+- `POST .../messages` (Space) and `POST /v1/chat/messages` take `refs`:
+  up to 16 `{"kind", "id", "start", "end"}`, each a UTF-8 byte range of the
+  submitted text holding exactly `#` and the item's current name as a
+  standalone token. A malformed ref is `400`; one out of scope, not
+  readable now or renamed is `409`, and nothing is stored. Stored message
+  events return `refs` over the stored (trimmed) text.
 
 ### Reply threads
 

@@ -646,7 +646,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   expect(JSON.parse(lib(w, SEARCH, "POST")[0]!.body!)).toEqual({ query: "rollback plan", scope: "all", limit: 10, selection_revision: "1" });
   expect(text(app)).toContain("5 matches for “rollback plan” · Everything you can access");
   expect(text(app)).not.toContain("carol's secret");
-  expect(text(app)).toContain("Documents reranked by System One");
+  expect(text(app)).toContain("Documents reranked by Decisions");
   // No raw numbers on results.
   expect(text(app)).not.toContain("relevance 0.");
   expect(text(app)).not.toContain("similarity 0.");
@@ -730,8 +730,8 @@ test("similarity-only answers say so; without a media model Search says what's m
   await app.press("id:settings-close");
   await searchFiles(app, "rollback");
   expect(text(app)).toContain("Similarity order");
-  expect(text(app)).toContain("System One didn't rerank these.");
-  expect(text(app)).not.toContain("reranked by System One");
+  expect(text(app)).toContain("Decisions didn't rerank these.");
+  expect(text(app)).not.toContain("reranked by Decisions");
 });
 
 test("losing a Space drops its files, results, thumbnails and an open preview; signing out discards a late file read", async () => {

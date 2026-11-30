@@ -155,7 +155,7 @@ impl Models for Fake {
                     "answers": { rerank::QUESTION: { "type": "noul", "noul": n } },
                     "usage": { "input_tokens": 10, "output_tokens": 1 }
                 })),
-                _ => Err(ModelError("System One returned 529".into())),
+                _ => Err(ModelError("Decisions returned 529".into())),
             }
         })
     }
@@ -265,7 +265,7 @@ async fn normalized_vectors_rank_by_meaning_not_length() {
         r.notice
             .as_deref()
             .unwrap()
-            .contains("No System One connection")
+            .contains("No Decisions connection")
     );
     assert!(
         r.results

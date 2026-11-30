@@ -184,7 +184,7 @@ fn hit(id: &str, space: Option<&str>, kind: Kind, excerpt: Option<&str>) -> File
 #[test]
 fn file_items_are_references_with_excerpts_only_for_documents() {
     let doc = file_item(&hit("f1", Some("s-1"), Kind::Document, Some("terms")));
-    assert_eq!(doc["ref"], "metro:asset/f1");
+    assert_eq!(doc["ref"], "metro:file/f1");
     assert_eq!(doc["kind"], "file");
     assert_eq!(doc["file_kind"], "document");
     assert_eq!(doc["excerpt"], "terms");
@@ -192,7 +192,7 @@ fn file_items_are_references_with_excerpts_only_for_documents() {
     let image = file_item(&hit("f2", None, Kind::Image, None));
     assert!(image.get("excerpt").is_none());
     assert_eq!(image["locator"], json!({"kind": "image"}));
-    assert_eq!(room_ref("lobby"), "metro:room/lobby");
+    assert_eq!(room_ref("s-1", "lobby"), "metro:room/s-1/lobby");
 }
 
 fn upload(db: &Db, id: &str, owner: &str, space: Option<&str>) {
@@ -405,7 +405,7 @@ async fn message_results_are_checked_again_in_this_space() {
     };
     let conn = db.lock();
     let v = message_item(&conn, &a, "lobby", &r(in_a)).unwrap().unwrap();
-    assert_eq!(v["ref"], "metro:room/lobby");
+    assert_eq!(v["ref"], format!("metro:room/{a}/lobby"));
     assert_eq!(v["room_name"], "#lobby");
     assert_eq!(v["kind"], "message");
     // Another Space's event id never resolves here.

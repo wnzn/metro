@@ -64,7 +64,7 @@ function readError(error: unknown): string {
 
 function saveError(error: unknown, organization: boolean): string {
   const status = error instanceof ApiError ? error.status : null;
-  if (status === 400) return organization ? "Organization runners can't use “Ask when System One flags it”. Nothing was saved." : "The server refused this policy. Nothing was saved.";
+  if (status === 400) return organization ? "Organization runners can't use “Ask when Decisions flags it”. Nothing was saved." : "The server refused this policy. Nothing was saved.";
   if (status === 403) return "Only whoever manages this runner can change this.";
   if (status === 404) return "This runner isn't attached to that Space any more, or is no longer available. Nothing was saved.";
   return "The server did not confirm the change. Check the policy before trying again.";

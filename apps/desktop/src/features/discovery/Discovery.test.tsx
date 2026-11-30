@@ -70,7 +70,7 @@ function expectChosen(app: App, chosen: string, others: string[]) {
 
 const searches = (w: W) => w.d.log.filter((l) => l.path === "/v1/search" && l.method !== "GET").length;
 
-test("search covers my Chat and my Spaces only, says it was reranked by System One, and opens the conversation", async () => {
+test("search covers my Chat and my Spaces only, says it was reranked by Decisions, and opens the conversation", async () => {
   const w = discoveryWorld();
   seedCorpus(w);
   const app = await signIn(w);
@@ -100,8 +100,8 @@ test("search covers my Chat and my Spaces only, says it was reranked by System O
   expect(text(app)).toContain("2 results for “deploy checklist” · Everything you can read");
   // Ranked by a real System One call, and it says so; no other rerank claim.
   expect(app.shows("id:search-ranking")).toBe(true);
-  expect(text(app)).toContain("Reranked by System One");
-  expect(text(app)).toContain("Every result was scored by your System One connection.");
+  expect(text(app)).toContain("Reranked by Decisions");
+  expect(text(app)).toContain("Every result was scored by your Decisions connection.");
   expect(text(app)).not.toContain("Partly reranked");
   expect(text(app)).toContain("Acme › #lobby");
   expect(text(app)).toContain("Personal Chat");
@@ -165,9 +165,9 @@ test("similarity-only and incomplete answers say so; Index more advances indexin
   // Similarity only: the matches are listed, and nothing claims a rerank.
   expect(app.shows("id:search-result:chat:chat:7")).toBe(true);
   expect(text(app)).toContain("Similarity order");
-  expect(text(app)).toContain("Ordered by embedding similarity only. System One didn't rerank these.");
+  expect(text(app)).toContain("Ordered by embedding similarity only. Decisions didn't rerank these.");
   expect(text(app)).not.toContain("Partly reranked");
-  expect(text(app)).not.toContain("Reranked by System One");
+  expect(text(app)).not.toContain("Reranked by Decisions");
   expect(text(app)).toContain("Incomplete: not everything was searched.");
   expect(text(app)).toContain("120 messages aren't indexed yet. Search again or index more.");
 
@@ -184,8 +184,8 @@ test("similarity-only and incomplete answers say so; Index more advances indexin
   w.d.notice = null;
   await search(app, "deploy");
   await app.waitFor("text:Partly reranked");
-  expect(text(app)).toContain("System One scored the top results; the rest follow in similarity order.");
-  expect(text(app)).not.toContain("Reranked by System One");
+  expect(text(app)).toContain("Decisions scored the top results; the rest follow in similarity order.");
+  expect(text(app)).not.toContain("Reranked by Decisions");
   expect(app.shows("id:search-partial")).toBe(false);
 });
 

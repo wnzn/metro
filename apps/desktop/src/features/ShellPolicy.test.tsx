@@ -62,7 +62,7 @@ function registeredPolicy(f: F, visibility: "personal" | "organization", builtIn
     if (path !== base && path !== override) return put(req);
     const body = JSON.parse(req.body ?? "{}");
     writes.push({ path, body });
-    if (visibility === "organization" && body.shell_mode === "classify") return { status: 400, body: { error: "Organization runners cannot use System One." } };
+    if (visibility === "organization" && body.shell_mode === "classify") return { status: 400, body: { error: "Organization runners cannot use Decisions." } };
     if (path === base) defaults = body;
     else space = body;
     return result();
@@ -96,7 +96,7 @@ test("a managed registered runner saves its default and can return a Space overr
   expect(writes[2]).toEqual({ path: override, body: { shell_mode: null, approver: null } });
 });
 
-test("organization managers do not get a System One option", async () => {
+test("organization managers do not get a Decisions option", async () => {
   const f = world();
   const { runner, writes } = registeredPolicy(f, "organization");
   const app = await signedIn(f);

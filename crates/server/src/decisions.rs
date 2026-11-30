@@ -776,10 +776,7 @@ pub async fn resume(state: AppState) -> anyhow::Result<usize> {
         .await?;
     let n = decisions.len() + targets.len();
     if n > 0 {
-        tracing::info!(
-            pending = n,
-            "resuming System One decisions pending at shutdown"
-        );
+        tracing::info!(pending = n, "resuming decisions pending at shutdown");
     }
     for planned in targets {
         let state = state.clone();

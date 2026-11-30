@@ -849,7 +849,7 @@ struct ExplainArgs {
 const HELP: [(&str, &str); 7] = [
     (
         "connections",
-        "Settings → Models: add model connections (chat, System One, embeddings), choose defaults, \
+        "Settings → Models: add model connections (chat, Decisions, embeddings), choose defaults, \
          and share your own with Spaces or the organization. Whoever owns a connection sees the \
          requests that go through it and may pay for them.",
     ),
@@ -860,7 +860,7 @@ const HELP: [(&str, &str); 7] = [
     ),
     (
         "classification",
-        "Space settings → Your preferences: let your System One connection decide whether your \
+        "Space settings → Your preferences: let your Decisions connection decide whether your \
          unaddressed messages in that Space are for an agent.",
     ),
     (

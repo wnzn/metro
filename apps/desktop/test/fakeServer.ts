@@ -12,7 +12,7 @@ export const BASE = "http://127.0.0.1:8787";
 export const TOKENS: Record<string, string> = { alice: "tok-alice", bob: "tok-bob", carol: "tok-carol" };
 
 type Activity = { id: string; name: string; source: "agent" | "demo"; phase?: string };
-type Ev = { id: number; kind: string; actor: string; actor_id?: string; text: string; mentions?: unknown[]; spans?: unknown; audience?: string; activity?: Activity };
+type Ev = { id: number; kind: string; actor: string; actor_id?: string; text: string; mentions?: unknown[]; spans?: unknown; audience?: string; activity?: Activity; refs?: unknown };
 type Req = { method: string; url: string; headers: unknown; body?: string | null };
 type Space = { id: string; name: string; owner: string; members: Set<string>; runnerToken: string | null };
 type Room = { id: string; name: string; parent_room_id?: string };
@@ -34,13 +34,13 @@ export const CATALOG: { providers: { id: string; name: string; requires_key: boo
     { id: "device-openai-oauth", name: "Sign in with ChatGPT (eligible local integrations)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
     { id: "device-claude-code", name: "Claude (local CLI)", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
     { id: "device-openai-compatible", name: "Local OpenAI-compatible endpoint", requires_key: false, allow_custom_url: false, execution: "device", capability: "chat", lists_models: true },
-    { id: "device-systemone", name: "System One on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "system_one", lists_models: true },
+    { id: "device-systemone", name: "Decisions on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "system_one", lists_models: true },
     { id: "device-embeddings", name: "Embeddings on this device", requires_key: false, allow_custom_url: false, execution: "device", capability: "embeddings", lists_models: true },
     { id: "openai", name: "OpenAI API", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "chat", lists_models: true },
     { id: "openai-embeddings", name: "OpenAI embeddings", requires_key: true, allow_custom_url: false, default_base_url: "https://api.openai.com/v1", execution: "server", capability: "embeddings", lists_models: true },
     { id: "anthropic", name: "Anthropic", requires_key: true, allow_custom_url: false, default_base_url: "https://api.anthropic.com/v1", execution: "server", capability: "chat", lists_models: true },
     { id: "custom", name: "Custom OpenAI-compatible endpoint", requires_key: false, allow_custom_url: true, execution: "server", capability: "chat", lists_models: true },
-    { id: "systemone", name: "TypeSafe System One", requires_key: true, allow_custom_url: false, default_base_url: "https://api.typesafe.ai/v1", execution: "server", capability: "system_one", lists_models: true },
+    { id: "systemone", name: "TypeSafe Decisions", requires_key: true, allow_custom_url: false, default_base_url: "https://api.typesafe.ai/v1", execution: "server", capability: "system_one", lists_models: true },
     { id: "custom-embeddings", name: "Self-hosted embeddings (OpenAI-compatible)", requires_key: false, allow_custom_url: true, execution: "server", capability: "embeddings", lists_models: false },
   ],
   allowed_base_urls: ["http://127.0.0.1:11434/v1"],
@@ -278,6 +278,18 @@ export function fakeServer() {
     const m = (re: RegExp) => re.exec(path);
     let r: RegExpExecArray | null;
 
+    // Tagged items: the Chat's Spaces (all of them; Metro in Chat's grant is the real server's), or a Space's lobby and one image.
+    if (path === "/v1/refs" && req.method === "GET") {
+      const sid = url.searchParams.get("space_id");
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const space = sid ? state.spaces.get(sid) : undefined;
+      if (sid && (!space || !space.members.has(user))) return err(404, "no such space");
+      const items = space
+        ? [{ kind: "room", id: `${space.id}/lobby`, name: "lobby", space_id: space.id, space_name: space.name },
+          { kind: "file", id: "as_spec", name: "spec.png", space_id: space.id, space_name: space.name, mime_type: "image/png" }]
+        : [...state.spaces.values()].filter(x => x.members.has(user)).map(x => ({ kind: "space", id: x.id, name: x.name }));
+      return ok({ items: items.filter(i => i.name.toLowerCase().includes(q)) });
+    }
     if (path === "/v1/monitoring/events" && req.method === "GET") {
       if (state.monitoring.unauthorized) return err(401, "invalid token");
       if (!state.monitoring.supported) return err(404, "not found");
@@ -400,7 +412,7 @@ export function fakeServer() {
         const p = (n: unknown) => typeof n === "number" && n >= 0 && n <= 1;
         if (!p(b.min_directedness) || b.min_directedness < 0.2 || !p(b.min_route_probability)) return err(400, "min_directedness must be 0.2..=1, min_route_probability 0..=1");
         if ((b.cases ?? []).length > 16 || (b.cases ?? []).some((c) => !/^[a-z][a-z0-9_]{0,31}$/.test(c.key))) return err(400, "bad cases");
-        if (b.classifier_id && !usableAs(b.classifier_id, "system_one", user)) return err(400, "classifier_id is not a System One connection you can use");
+        if (b.classifier_id && !usableAs(b.classifier_id, "system_one", user)) return err(400, "classifier_id is not a Decisions connection you can use");
         if (b.embedding_id && !usableAs(b.embedding_id, "embeddings", user)) return err(400, "embedding_id is not an embeddings connection you can use");
         if (b.default_chat_id && !usableAs(b.default_chat_id, "chat", user)) return err(400, "default_chat_id is not a chat connection you can use");
         if ((b.enabled && b.cases?.length) && !b.classifier_id) return err(400, "a classifier is required");
@@ -615,7 +627,7 @@ export function fakeServer() {
       }
       if (path === "/v1/chat/messages") {
         const asks = body.save_note !== true && body.invoke_agent !== false;
-        post(key, { kind: "message", actor: user, text: body.text, audience: asks ? "agent" : "room" });
+        post(key, { kind: "message", actor: user, text: body.text, audience: asks ? "agent" : "room", ...(body.refs ? { refs: body.refs } : {}) });
         if (asks) post(key, { kind: "agent", actor: "agent", text: `(agent) re: ${body.text}` });
         return ok({}, 202);
       }
@@ -743,7 +755,7 @@ export function fakeServer() {
           const toAgent = body.invoke_agent || mentions.some((x: any) => x.kind === "agent");
           const toUsers = mentions.some((x: any) => x.kind === "user");
           const audience = toAgent && toUsers ? "mixed" : toAgent ? "agent" : toUsers ? "users" : "room";
-          const ev = post(key, { kind: "message", actor: user, ...spaceMessageText(body), mentions, audience });
+          const ev = post(key, { kind: "message", actor: user, ...spaceMessageText(body), mentions, audience, ...(body.refs ? { refs: body.refs } : {}) });
           if (toAgent) {
             post(key, { kind: "agent", actor: "agent", text: `(agent) on it: ${body.text}` });
             react(key, ev.id, "👀", true, "agent", "agent");

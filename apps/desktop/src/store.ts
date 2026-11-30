@@ -49,6 +49,8 @@ import {
 } from "./features/mentions/draft";
 import type { MentionDirectory, MentionDraft, MentionRecipient, MentionSelection, MentionSend } from "./features/mentions/draft";
 import { confirmChangedAutomaticMentions } from "./features/mentions/preflight";
+import { EMPTY_REF_DRAFT, updateRefDraft, wireRefs } from "./features/refs/draft";
+import type { RefDraft } from "./features/refs/draft";
 import type { PostedSenderNotes, SenderNoticeDetails } from "./features/senderNotices/response";
 import { renderedRecipientsKey } from "./features/senderNotices/response";
 
@@ -329,6 +331,10 @@ const memberAliasScope = computed(() => aliasVisit() && aliasRoster()
 const EMPTY_DIRECTORY: MentionDirectory = { members: [], agents: [] };
 const EMPTY_MENTION_DRAFT: MentionDraft = { text: "", anchors: [] };
 export const mentionDraft = signal<MentionDraft>(EMPTY_MENTION_DRAFT);
+/** The active place's tagged items (`#`), bound to the draft's text (src/features/refs). */
+export const refDraft = signal<RefDraft>(EMPTY_REF_DRAFT);
+/** `refDraft` for the current draft text: any edit since it was last written keeps only untouched tags. */
+export const currentRefDraft = () => updateRefDraft(refDraft(), draft());
 const editDirectory = signal<MentionDirectory | null>(null);
 type MentionConfirmation = { directory: MentionDirectory; current: () => boolean };
 const mentionConfirmation = signal<MentionConfirmation | null>(null);
@@ -2034,6 +2040,9 @@ type DraftSend =
   | { kind: "message"; invokeAgent: boolean; choice?: TurnModelChoice | ModelChoice; agentId?: string; replyAgentId?: string }
   | { kind: "chat-note" };
 
+const TAG_CHANGED = "A tagged item changed while you edited it. Tag it again with #. Nothing was sent.";
+const TAG_REFUSED = "An item you tagged isn't available here any more, or was renamed. Remove it or tag it again with #. Nothing was sent.";
+
 async function sendDraft(intent: DraftSend): Promise<void> {
   const chat = basePlace() === "chat";
   const saveNote = intent.kind === "chat-note";
@@ -2043,7 +2052,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
   const submittedText = draft();
   if (isCommandDraft(submittedText)) return runComposerCommand();
   const escaped = submittedText.startsWith("//");
-  const text = (escaped ? submittedText.slice(1) : submittedText).trim();
+  const unescaped = escaped ? submittedText.slice(1) : submittedText;
+  const text = unescaped.trim();
+  const submittedRefs = currentRefDraft();
+  // Tags of what is sent: Chat sends the trimmed text; a Space the text as typed.
+  const refsFor = (sent: string, from: number) => submittedRefs.anchors.length ? wireRefs(submittedRefs, from, sent) : [];
   const sid = activeSpaceId();
   const rid = composerRoomId();
   const c = client;
@@ -2100,6 +2113,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     }
     address = result.body;
   }
+  const chatRefs = chat ? refsFor(text, (escaped ? 1 : 0) + unescaped.length - unescaped.trimStart().length) : [];
+  if (!chatRefs) {
+    actionError.set(TAG_CHANGED);
+    return;
+  }
   const willAsk = invokeAgent || reply?.askAgent || address?.mentions?.some(m => m.kind === "agent");
   const selected = typeof pickModel === "function" ? (willAsk ? pickModel() : {}) : { choice: pickModel };
   if (selected.error) {
@@ -2130,11 +2148,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     if (chat) {
       origin = captureSendOrigin(c, to);
       if (saveNote) {
-        await c.saveChatNote(text, ids, thread);
+        await c.saveChatNote(text, ids, thread, chatRefs);
         origin.acknowledge(null);
       } else {
         const delivery = chatDelivery();
-        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread);
+        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread, chatRefs);
         origin.acknowledge(sent.notes);
         if (sent.turn && sameSession()) {
           const turn = { ...sent.turn, delivery };
@@ -2173,7 +2191,12 @@ async function sendDraft(intent: DraftSend): Promise<void> {
         ...body, text: body.text.slice(1),
         ...(body.spans ? { spans: body.spans.map(s => ({ ...s, start: s.start - 1, end: s.end - 1 })) } : {}),
       } : body;
-      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply);
+      const spaceRefs = refsFor(outgoing.text, escaped ? 1 : 0);
+      if (!spaceRefs) {
+        if (here()) actionError.set(TAG_CHANGED);
+        return;
+      }
+      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply, spaceRefs);
       origin.acknowledge(sent.notes);
       // Shown already; System One's sender-only notes follow without holding the composer.
       if (sent.decisionsPending !== null) void collectDecisions(c, origin, sid!, rid!, sent.decisionsPending, outgoing, reply);
@@ -2210,6 +2233,8 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     if (origin && isAccessDenial(error)) origin.deny();
     if (!here()) return;
     handleActionError(error, saveNote ? "Could not save the note" : invokeAgent ? (chat ? "Could not ask your agent" : "Could not ask the agent") : "Could not send the message", origin || chat ? undefined : sid!);
+    // The server refused a tag: it changed since it was picked. Never retargeted; the draft stays.
+    if (error instanceof ApiError && error.status === 409 && /item you tagged/.test(error.message)) actionError.set(TAG_REFUSED);
     const shown = actionError();
     if (files && shown) actionError.set(chat
       ? `${shown} Its files are already in the Library; ${retryAction} again won't upload them twice.`
@@ -2978,7 +3003,7 @@ function clearTransient(keepReply = false) {
 // Drafts are per place: each room or thread, and the personal Chat, keeps its
 // own text and range bindings. `draft` and `mentionDraft` are the active place's;
 // switching stashes them under the place left and restores the new one's.
-const stashedDrafts = signal<Record<string, { text: string; mention: MentionDraft; directory: MentionDirectory | null }>>({});
+const stashedDrafts = signal<Record<string, { text: string; mention: MentionDraft; directory: MentionDirectory | null; refs?: RefDraft }>>({});
 /** Some place other than the active one has a draft not sent yet. */
 export const stashedDraftPending = computed(() => Object.values(stashedDrafts()).some((d) => d.text.trim().length > 0));
 // A pending Chat turn is settled only by its own `started` marker or by the
@@ -2998,6 +3023,14 @@ effect(() => {
   const settled = pending.filter((p) => own.has(p.id) || steered.has(p.eventId));
   if (settled.length) untracked(() => pendingChatTurns.set(pending.filter((p) => !settled.includes(p))));
 });
+// Tags follow every edit of the draft, one edit at a time.
+effect(() => {
+  const text = draft();
+  untracked(() => {
+    const refs = refDraft();
+    if (refs.text !== text) refDraft.set(updateRefDraft(refs, text));
+  });
+});
 let mentionScope = "";
 effect(() => {
   const scope = activeScope();
@@ -3007,13 +3040,14 @@ effect(() => {
     mentionScope = scope;
     commandHint.set(null);
     const stash = { ...stashedDrafts() };
-    if (left && draft()) stash[left] = { text: draft(), mention: mentionDraft(), directory: editDirectory() };
+    if (left && draft()) stash[left] = { text: draft(), mention: mentionDraft(), directory: editDirectory(), refs: currentRefDraft() };
     else delete stash[left];
     const back = stash[scope];
     delete stash[scope];
     batch(() => {
       stashedDrafts.set(stash);
       draft.set(back?.text ?? "");
+      refDraft.set(back?.refs && back.refs.text === back.text ? back.refs : EMPTY_REF_DRAFT);
       mentionDraft.set(back?.mention ?? EMPTY_MENTION_DRAFT);
       editDirectory.set(back?.directory ?? null);
       mentionConfirmation.set(null);

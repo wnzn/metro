@@ -57,8 +57,8 @@ Response `200`:
 ```
 
 - `ranking`:
-  - `classifier`: every returned result was scored by the caller's System
-    One classifier connection.
+  - `classifier`: every returned result was scored by the caller's Decisions
+    classifier connection.
   - `embeddings`: no result was reranked (no classifier chosen, or it
     failed). `notice` then always says why.
   - `mixed`: the classifier scored the top shortlist (at most 10) and the
@@ -123,7 +123,7 @@ search reports `partial: true` until it catches up.
 A literal, model-free lookup for typeahead. It's implemented in
 `crates/server/src/quick_search.rs`, outside this module. Nothing is
 embedded, indexed, cached or sent to a model, and no file bytes are read.
-It needs no embeddings, System One or media connection.
+It needs no embeddings, Decisions or media connection.
 
 Request:
 

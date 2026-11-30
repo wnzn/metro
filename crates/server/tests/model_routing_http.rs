@@ -454,7 +454,7 @@ async fn one_question_per_request_through_the_real_client() {
             .contains("could not choose a model"),
         "{a}"
     );
-    assert_eq!(h.counts(), before, "no System One or chat call");
+    assert_eq!(h.counts(), before, "no Decisions or chat call");
     // A direct send gets the same routing failure, not silence or fallback.
     let e = h.say(json!({"text": "[yes] fix my code"})).await;
     let (a, _) = h.answer_after(e).await;

@@ -194,7 +194,7 @@ impl RoutingSettings {
         }
         if self.enabled && !self.cases.is_empty() && self.classifier_id.is_none() {
             return Err(
-                "classifier_id must name a System One connection for use-case routing".to_owned(),
+                "classifier_id must name a Decisions connection for use-case routing".to_owned(),
             );
         }
         Ok(())
@@ -822,12 +822,12 @@ pub enum DecisionFailure {
 impl std::fmt::Display for DecisionFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Unreachable => "the System One call failed",
-            Self::Timeout => "System One took too long",
-            Self::InvalidAnswer => "System One's answer was malformed",
-            Self::NoClassifier => "no System One connection is set",
-            Self::NotAllowed => "the System One connection is not usable here",
-            Self::Busy => "System One is busy",
+            Self::Unreachable => "the Decisions call failed",
+            Self::Timeout => "Decisions took too long",
+            Self::InvalidAnswer => "the Decisions answer was malformed",
+            Self::NoClassifier => "no Decisions connection is set",
+            Self::NotAllowed => "the Decisions connection is not usable here",
+            Self::Busy => "Decisions is busy",
             Self::InvalidQuestion => "the routing question is invalid",
         })
     }
@@ -865,7 +865,7 @@ impl DecisionFailure {
             // upstream error body. The shared client currently returns fixed text.
             Some(ProviderError::Endpoint(text))
                 if text
-                    .starts_with("the model endpoint returned an invalid System One response")
+                    .starts_with("the model endpoint returned an invalid Decisions response")
                     || text == "the model endpoint's response is not JSON"
                     || text == "the model endpoint's response is too large" =>
             {
@@ -928,7 +928,7 @@ impl AddressingNote {
             reason: why.reason(),
             message: format!(
                 "Your classifier could not choose an agent for @agent: {why}. No agent ran for \
-                 @agent; mention an agent by its handle, or check your System One connection \
+                 @agent; mention an agent by its handle, or check your Decisions connection \
                  in Settings.{others}"
             ),
         }
@@ -1028,7 +1028,7 @@ pub(crate) async fn ask_one(
         Ok(Ok(response)) => response,
         Ok(Err(e)) => {
             let failure = DecisionFailure::upstream(&e);
-            tracing::warn!(%failure, "System One call failed");
+            tracing::warn!(%failure, "Decisions call failed");
             return Decision::Failed(failure);
         }
         Err(_) => return Decision::Failed(DecisionFailure::Timeout),
@@ -1036,7 +1036,7 @@ pub(crate) async fn ask_one(
     let answers: Answers = match protocol::parse_answers(&asked, &response) {
         Ok(a) => a,
         Err(_) => {
-            tracing::warn!("System One answer rejected");
+            tracing::warn!("Decisions answer rejected");
             return Decision::Failed(DecisionFailure::InvalidAnswer);
         }
     };
@@ -1430,7 +1430,7 @@ pub async fn route_turn(
             let text = |why: DecisionFailure| {
                 format!(
                     "Your model routing could not choose a model for this message: {why}. No \
-                     model was used; check your System One connection in Settings."
+                     model was used; check your Decisions connection in Settings."
                 )
             };
             // In a Space room every member reads this; the detail is
@@ -1447,7 +1447,7 @@ pub async fn route_turn(
     };
     let min = settings.min_route_probability;
     if answer.key == NO_MATCH_KEY {
-        return fallback("System One found no matching use case; using your default".to_owned());
+        return fallback("Decisions found no matching use case; using your default".to_owned());
     }
     if answer.probability < min {
         return fallback(format!(
@@ -1458,7 +1458,7 @@ pub async fn route_turn(
     // The key maps to the person's own saved connection; the answer never
     // supplies an id or endpoint.
     let Some(case) = settings.cases.iter().find(|c| c.key == answer.key) else {
-        return fallback("System One named no known use case; using your default".to_owned());
+        return fallback("Decisions named no known use case; using your default".to_owned());
     };
     Route {
         connection_id: Some(case.connection_id.clone()),
@@ -1475,7 +1475,7 @@ pub async fn route_turn(
             model_id: None,
             reasoning_effort: None,
             reason: format!(
-                "System One matched the use case \"{}\" (p {:.2})",
+                "Decisions matched the use case \"{}\" (p {:.2})",
                 case.label, answer.probability
             ),
         },

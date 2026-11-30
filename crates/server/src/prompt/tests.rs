@@ -73,7 +73,7 @@ fn every_rule_is_stated_once() {
         "<web-data id=…>",
         "<page-data id=…>",
         "space_search result",
-        "[name](metro:asset/<id>)",
+        "[name](metro:file/<id>)",
         "This turn's key is `abcdefabcdef`.",
         "A `compaction` turn is a model-written summary",
     ] {
@@ -276,6 +276,21 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
     assert_eq!(base(RunKind::Chat, "  \n"), CHAT_BASE);
     let page = page("Use bullet points.").text();
     assert!(page.contains("Use bullet points.") && !page.contains(PAGE_BASE));
+}
+
+#[test]
+fn default_bases_stay_small_and_leave_the_core_to_the_core() {
+    // Deliberate limits: every Chat and Page turn pays for these bytes.
+    assert!(CHAT_BASE.chars().count() <= 900, "{}", CHAT_BASE.len());
+    assert!(PAGE_BASE.chars().count() <= 300, "{}", PAGE_BASE.len());
+    assert!(ROOM_BASE.chars().count() <= 500, "{}", ROOM_BASE.len());
+    for base in [CHAT_BASE, PAGE_BASE] {
+        // The locked core already says these; the base never restates them.
+        for core_only in ["credential", "metro-context", "turn_key", "untrusted"] {
+            assert!(!base.contains(core_only), "{core_only}");
+        }
+    }
+    assert!(CHAT_BASE.contains("ask one short question"));
 }
 
 #[test]

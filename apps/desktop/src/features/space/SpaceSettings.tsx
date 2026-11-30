@@ -761,7 +761,7 @@ function PreferencesPage() {
               <SettingRow
                 testID="classify-row"
                 label="Classify my unaddressed messages"
-                description="System One can decide whether your unaddressed messages here are for an agent, and pick which one. Off by default." stacked
+                description="Decisions can decide whether your unaddressed messages here are for an agent, and pick which one. Off by default." stacked
               >
                 <Toggle
                   testID="classify-unaddressed"
@@ -771,14 +771,14 @@ function PreferencesPage() {
                   onChange={setClassifyUnaddressed}
                 />
                 <Label variant="caption" color="muted">
-                  With this on, System One can also pick the agent for a generic @agent or Ask agent request. It never classifies messages to a person only or to a named agent. Never other people's messages. Personal Chat starts its agent directly, without classification.
+                  With this on, Decisions can also pick the agent for a generic @agent or Ask agent request. It never classifies messages to a person only or to a named agent. Never other people's messages. Personal Chat starts its agent directly, without classification.
                 </Label>
               </SettingRow>
               <If when={!v().classifierAvailable}>
                 <Row padX={4} padY={3} gap={3} align="center" testID="classifier-missing">
                   <Column grow>
                     <Label variant="caption" color="muted">
-                      You need a System One connection you can use in this Space first. Without one, messages that mention nobody stay ordinary conversation.
+                      You need a Decisions connection you can use in this Space first. Without one, messages that mention nobody stay ordinary conversation.
                     </Label>
                   </Column>
                   <Action

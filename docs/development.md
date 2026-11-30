@@ -214,7 +214,7 @@ dev/screenshots/capture-web.sh /tmp/shots        # builds the web app with nsh u
 ### Model routing and sharing screenshots
 
 `dev/screenshots/capture-routing.sh` runs the real `metro-server` with four
-loopback fixture vendors from `tests/e2e/intelligence.py` (System One,
+loopback fixture vendors from `tests/e2e/intelligence.py` (Decisions,
 embeddings and two OpenAI-compatible chat endpoints; `typed_fixtures.py`).
 Nothing reaches a real vendor. Alice and Bob's connections, the shares and
 Alice's routing are set up through the API with throwaway keys. Then the
@@ -224,7 +224,7 @@ captures `model-routing.png`, `model-routing-dataflow.png`,
 `model-sharing.png` and `route-attribution.png`, one run each
 (`routing-steps.mjs`). The last one is a real
 turn: Alice's unaddressed message, picked up for the Space's agent by the
-System One fixture under her opt-in for that Space (`classify_unaddressed`
+Decisions fixture under her opt-in for that Space (`classify_unaddressed`
 in `PUT /v1/spaces/{sid}/prefs`; her `infer_addressing` covers only her
 personal Chat), and routed to a use case that Bob's shared connection
 answers.

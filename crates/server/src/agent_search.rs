@@ -13,8 +13,8 @@
 //! the same. Nobody else's index is ever read, and files are never indexed
 //! here. Every call rechecks the grant before it searches and again before
 //! it returns, and every result is checked again on its own right before
-//! it is returned. Results carry a `ref` (`metro:asset/<id>`,
-//! `metro:room/<id>`) an agent can tag in its reply; images, audio and
+//! it is returned. Results carry a `ref` (`metro:file/<id>`,
+//! `metro:room/<space_id>/<room_id>`, as [`crate::refs`]) an agent can tag in its reply; images, audio and
 //! video come back as references with a locator, never content.
 
 use rig_core::message::ToolName;
@@ -88,14 +88,15 @@ pub fn check(query: &str, limit: Option<usize>) -> Result<(String, usize), Strin
     Ok((q.to_owned(), limit))
 }
 
-/// The tag form of a library file: `metro:asset/<id>`.
+/// The tag form of a library file ([`crate::refs`]): `metro:file/<id>`.
 pub fn asset_ref(id: &str) -> String {
-    format!("metro:asset/{id}")
+    format!("metro:file/{id}")
 }
 
-/// The tag form of a room or thread: `metro:room/<id>`.
-pub fn room_ref(id: &str) -> String {
-    format!("metro:room/{id}")
+/// The tag form of a room or thread ([`crate::refs`]):
+/// `metro:room/<space_id>/<room_id>`.
+pub fn room_ref(space: &str, room: &str) -> String {
+    format!("metro:room/{space}/{room}")
 }
 
 /// One corpus's results, and a short note when it couldn't be searched
@@ -501,7 +502,7 @@ fn message_item(
         return Ok(None);
     };
     Ok(Some(json!({
-        "kind": "message", "ref": room_ref(room_id), "room_id": room_id,
+        "kind": "message", "ref": room_ref(space, room_id), "room_id": room_id,
         "room_name": room_name(&room), "event_id": r.event_id, "author": r.actor,
         "excerpt": clip(&r.text, EXCERPT, "…"),
         "sent_at": crate::db::event_time(sent).and_then(rfc3339_utc), "score": r.score,

@@ -118,7 +118,7 @@ say bob "/v1/spaces/$other/rooms/lobby/messages" "Bob's private deploy checklist
 # --- Alice's typed connections on the keyless fixture, chosen for search ----
 idof() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s);process.stdout.write(String((v.connection??v).id))})'; }
 emb_id="$(api alice POST /v1/providers "{\"name\":\"Local embeddings fixture\",\"provider_id\":\"custom-embeddings\",\"base_url\":\"$typed\",\"model\":\"fixture-embed\"}" | idof)"
-s1_id="$(api alice POST /v1/providers "{\"name\":\"Local System One fixture\",\"provider_id\":\"custom-systemone\",\"base_url\":\"$typed\",\"model\":\"fixture-system-one\"}" | idof)"
+s1_id="$(api alice POST /v1/providers "{\"name\":\"Local Decisions fixture\",\"provider_id\":\"custom-systemone\",\"base_url\":\"$typed\",\"model\":\"fixture-system-one\"}" | idof)"
 api alice GET /v1/model-routing |
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s);v.embedding_id=process.argv[1];v.classifier_id=process.argv[2];process.stdout.write(JSON.stringify(v))})' "$emb_id" "$s1_id" >"$tmp/routing.json"
 api alice PUT /v1/model-routing "$(cat "$tmp/routing.json")" >/dev/null
@@ -169,7 +169,7 @@ TOKEN_FILE="$sec/alice" URL="$url" SHOTS=/shots node "$here/discovery-steps.mjs"
     sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux 2>&1 | redact # pipefail: a failed run fails the script
 
 # The badge says "Reranked by System One" only if the fixture really scored.
-grep -q 'POST /v1/systemone' "$tmp/typed.log" || { echo "System One was never called" >&2; exit 1; }
+grep -q 'POST /v1/systemone' "$tmp/typed.log" || { echo "Decisions was never called" >&2; exit 1; }
 
 # Tokens only ever lived in $sec; make sure none reached the output or the app.
 for f in "$sec/alice" "$sec/bob" "$sec/provider.key"; do
@@ -179,5 +179,5 @@ for f in "$sec/alice" "$sec/bob" "$sec/provider.key"; do
   fi
 done
 echo "== wrote:"; ls -l "$out"/semantic-search.png "$out"/scheduled-tasks.png
-echo "note: embeddings and System One scores come from search_fixture.py (word overlap, not a semantic model) and the agent's reply from scripted_model.py; the server, index, rerank calls and schedules are real."
+echo "note: embeddings and Decisions scores come from search_fixture.py (word overlap, not a semantic model) and the agent's reply from scripted_model.py; the server, index, rerank calls and schedules are real."
 exit 0

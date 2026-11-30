@@ -41,7 +41,7 @@ As seen in the 0.2.0 Linux candidate:
   it's your default, whether it's shared, and whether it runs on this
   device or uses a saved key.
 - **Add a connection** then asks:
-  - **For:** All, Chat, System One or Embeddings, which narrows the list.
+  - **For:** All, Chat, Decisions or Embeddings, which narrows the list.
   - **Provider:** one dropdown of what this server supports, grouped by
     vendor and searchable (**Search providers**). Each vendor is one row
     showing how many ways it can be connected and its capabilities. For
@@ -158,12 +158,12 @@ Every connection has one fixed **capability**, set by its provider. You get
 | Capability | Provider ids | Used for |
 | --- | --- | --- |
 | `chat` | The chat adapters above, `custom`, `device-openai-oauth`, `device-claude-code`, `device-openai-compatible` | Agent replies and tool turns |
-| `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the System One wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
+| `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
 | `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional) | [Dictation](voice.md) (in the source, not released) |
 | `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional) | [Read aloud](voice.md) (in the source, not released) |
 
-- A connection is never used for a capability it doesn't have. A System One
+- A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
 - On a device, the connector runs only the operation that matches the
   connection's kind.
@@ -233,7 +233,7 @@ key, base URL or token.
 
 **After a share is revoked or changed**, a request that has already gone to
 the provider can't be unsent. Its answer, or its vectors for embeddings,
-are withheld instead. This applies to server-stored connections, System One
+are withheld instead. This applies to server-stored connections, Decisions
 and embeddings included, and to device connections.
 
 **What's been tested.**
@@ -617,7 +617,7 @@ listings don't fill it and `POST /v1/providers` doesn't set it.
 Metro uses 32,000 tokens when the value is unknown.
 
 In the desktop app, **Model connections** groups your connections by
-capability (Chat, System One, Embeddings) in compact rows. A connection's
+capability (Chat, Decisions, Embeddings) in compact rows. A connection's
 details page has its **Models** (switches, names, **Make default**,
 **Refresh models**, **Add model** with thinking levels and wire for
 self-hosted endpoints), and its device, key, sharing and delete controls.
@@ -687,6 +687,12 @@ custom texts (`room`, `chat`, `page`; empty means the default),
 `prompt_defaults` Metro's texts. `PATCH {"prompts": {"room": "..."}}`
 sets one; `null` or empty text resets it.
 
+In the source, not released (0.7.1): Metro's default Chat and Page texts
+are fuller. Chat's (under 900 characters) says to lead with the answer, use
+Markdown when it helps, answer directly unless an offered tool is needed,
+ask one short question when a request is ambiguous, and say when it's
+unsure. A custom text still replaces it whole.
+
 ![/admin in the dark theme: the Agent prompts card with Space rooms and threads, Personal Chat and Page conversations, each using Metro's default, and the room default shown](screenshots/admin-prompts.png)
 
 ## Appearance
@@ -721,7 +727,7 @@ isn't secret and never leaves the device.
   - Since 0.4.0, the group is named
     after the Space agent working the turn, can show how that agent was
     chosen (for example *Picked by classifier: Coder*; since 0.6.1,
-    that label and *detected by System One* are no longer
+    that label and *detected by Decisions* are no longer
     shown), and shows the
     provider's reasoning summaries (`reasoning_summary` events) as
     plain text. Collapsed, the group is one summary line (for example

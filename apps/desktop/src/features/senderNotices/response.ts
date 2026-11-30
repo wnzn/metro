@@ -135,11 +135,11 @@ function routingNote(value: unknown): RoutingNote | null {
 export function addressingText(note: AddressingNote) {
   if (note.kind !== "classification_failed") return note.message;
   const reason: Record<DecisionReason, string> = {
-    unreachable: "System One didn't answer",
+    unreachable: "Decisions didn't answer",
     timeout: "it took too long",
     invalid_answer: "its answer wasn't valid",
-    no_classifier: "your System One connection isn't usable here",
-    not_allowed: "your System One connection isn't usable here",
+    no_classifier: "your Decisions connection isn't usable here",
+    not_allowed: "your Decisions connection isn't usable here",
   };
   return `Your classifier couldn't decide whether this was for an agent (${reason[note.reason]}). Nothing was started.`;
 }
@@ -150,7 +150,7 @@ export function routingText(note: RoutingNote, inSpace: boolean) {
   // start other turns; this note describes only the first refusal.
   return note.message
     .replace(/^Your model routing could not choose a model for this message:/, "Your model routing could not choose a model for this turn:")
-    .replace(/No model was used; check your System One connection in Settings\.$/, "No model was used for this turn; check your System One connection in Settings.")
+    .replace(/No model was used; check your Decisions connection in Settings\.$/, "No model was used for this turn; check your Decisions connection in Settings.")
     .replace(/No other model was used\.$/, "No other model was used for this turn.");
 }
 

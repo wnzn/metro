@@ -381,7 +381,7 @@ impl TurnKey {
 
 /// `e` as a user turn: Metro's context part, then the untrusted text.
 fn user_turn(e: &Event, key: &TurnKey) -> Message {
-    let meta = json!({
+    let mut meta = json!({
         "turn_key": key.0,
         "event_id": e.id,
         "kind": e.kind,
@@ -391,6 +391,10 @@ fn user_turn(e: &Event, key: &TurnKey) -> Message {
         "mentions": e.mentions,
         "sent_at": e.created_at.and_then(crate::db::rfc3339_utc),
     });
+    // Items the person tagged with `#`: name, kind and id.
+    if let Some(r) = e.meta.refs.as_deref().filter(|r| !r.is_empty()) {
+        meta["refs"] = crate::refs::for_model(&e.text, r).into();
+    }
     Message::User {
         content: vec![
             UserContent::text(format!("{CONTEXT_PREFIX}{meta}")),
@@ -1626,10 +1630,17 @@ async fn execute_room_run(
     let (status, posted) = match outcome {
         Outcome::Completed(text) => {
             let (result, posted) = match room_final_reply(text, reacted.load(Ordering::SeqCst)) {
-                Reply::Text(text) => (
-                    RunOutcome::Reply,
-                    Some((kind::AGENT, truncate(&text, limits.max_event_text))),
-                ),
+                Reply::Text(text) => {
+                    // Tagged items: only what the initiator may tag in this Space.
+                    let text = crate::refs::sanitize_reply(
+                        state,
+                        initiator.id.as_deref(),
+                        crate::refs::Scope::Space(space_id.to_owned()),
+                        truncate(&text, limits.max_event_text),
+                    )
+                    .await;
+                    (RunOutcome::Reply, Some((kind::AGENT, text)))
+                }
                 Reply::ReactionOnly => (RunOutcome::Reaction, None),
                 Reply::None => (RunOutcome::NoReply, None),
             };
@@ -2749,7 +2760,14 @@ async fn execute_personal_run(
     {
         Outcome::Completed(text) => {
             if let Reply::Text(text) = final_reply(text, reacted.load(Ordering::SeqCst)) {
-                tagged(kind::AGENT, truncate(&text, limits.max_event_text)).await;
+                let text = crate::refs::sanitize_reply(
+                    &state,
+                    Some(&user_id),
+                    crate::refs::Scope::Chat,
+                    truncate(&text, limits.max_event_text),
+                )
+                .await;
+                tagged(kind::AGENT, text).await;
             }
             activity::COMPLETED
         }
@@ -2891,6 +2909,24 @@ mod tests {
         assert_eq!(ctx["speaker_id"], "alice");
         assert_eq!(ctx["event_id"], 7);
         assert_eq!(texts(&m)[1], "hi");
+        assert!(ctx.get("refs").is_none());
+    }
+
+    #[test]
+    fn tagged_items_reach_the_model_as_name_kind_and_id() {
+        let key = TurnKey::new();
+        let mut e = event(kind::MESSAGE, "see #Design", Some(1));
+        e.meta.refs = Some(vec![crate::refs::Ref {
+            kind: crate::refs::Kind::Space,
+            id: "s-1".into(),
+            start: 4,
+            end: 11,
+        }]);
+        let ctx = context(&user_turn(&e, &key));
+        assert_eq!(
+            ctx["refs"],
+            json!([{"name": "Design", "kind": "space", "id": "s-1"}])
+        );
     }
 
     #[test]

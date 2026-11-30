@@ -424,7 +424,7 @@ export function dataFlowText(m: AvailableModel): string {
 }
 
 /** Search may also rerank document text with the person's own System One connection. */
-const RERANK_NOTE = "With a System One connection, search also sends short extracted text excerpts of matching documents to it for reranking, never whole files.";
+const RERANK_NOTE = "With a Decisions connection, search also sends short extracted text excerpts of matching documents to it for reranking, never whole files.";
 
 /**
  * The media model Documents & media indexes and searches with, and where
@@ -684,11 +684,11 @@ export function libraryRankingText(ranking: LibraryRanking, hits: readonly Libra
   if (ranking !== "embeddings" && reranked) {
     return {
       tone: "system",
-      label: "Documents reranked by System One",
-      explain: "System One scored the text excerpts of matching documents. Images, audio and video are never sent to System One; they keep their similarity order.",
+      label: "Documents reranked by Decisions",
+      explain: "Decisions scored the text excerpts of matching documents. Images, audio and video are never sent to Decisions; they keep their similarity order.",
     };
   }
-  return { tone: "neutral", label: "Similarity order", explain: "Ordered by embedding similarity. System One didn't rerank these." };
+  return { tone: "neutral", label: "Similarity order", explain: "Ordered by embedding similarity. Decisions didn't rerank these." };
 }
 
 const hitKey = (h: LibraryHit) => `${h.assetId}:${h.locator.kind}:${h.locator.kind === "page" ? h.locator.page : h.locator.kind === "time" ? h.locator.startMs : h.locator.kind === "text" ? h.locator.start ?? 0 : 0}`;

@@ -214,7 +214,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
     moved. A chosen folder that stops working shows why on its row and
     fails that Space's jobs visibly; there's no fallback to the default.
   - **Shell mode.** **Settings → Runners → Shell commands** sets **Off**,
-    **Ask every time** (default), **Ask when System One flags it** or
+    **Ask every time** (default), **Ask when Decisions flags it** or
     **Always allow**, and who approves, **Runner owner** (default) or
     **Any Space member**, with a per-Space override or **Inherit**.
     **Always allow** applies only while the runner is attached to exactly
@@ -346,7 +346,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   covered by automated tests): **Ask agent** gets a small
   chevron that chooses which agent it asks. The Space's default agent is
   preselected and the button names the chosen one (**Ask Coder**). **Let the
-  classifier choose** is offered only when you have a System One connection
+  classifier choose** is offered only when you have a Decisions connection
   you can use there and turned classification on in that Space's
   preferences; then no agent is named and your classifier picks. A Space
   with one agent shows no chooser.
@@ -387,7 +387,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   group, because which run they belong to is unknown.
 - **Which model answered:** a turn's `started` marker carries the route the
   server recorded (`activity.route`). When it's worth saying (a use case, a
-  model chosen for that message, a start by System One or a scheduled
+  model chosen for that message, a start by Decisions or a scheduled
   prompt), the collapsed group shows one compact badge, such as **Routed:
   Incident review · 91%** (or **Routed: chosen model**). Opening the group
   adds one line: where the model came from, its provider and model ID, and
@@ -395,8 +395,8 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   shown. Connection IDs are
   never shown, and the route is not counted as a step. A turn that answered
   with no steps keeps a row only when it has such a badge. A message that
-  System One judged to be for the agent is labelled **agent · detected by
-  System One**, never as an `@agent` its sender typed. The app never sends
+  Decisions judged to be for the agent is labelled **agent · detected by
+  Decisions**, never as an `@agent` its sender typed. The app never sends
   `addressed_by`; only the server sets it.
 - **Search** (the box at the top of the window; <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd>
   focuses it): **Return** runs the full search. The
@@ -516,9 +516,9 @@ by automated tests. Windows and macOS weren't checked.
     can't list them. You can also make a connection your default and replace
     or delete it.
     Each connection serves one **capability**, fixed by its provider: **Chat**
-    (answers), **System One** (typed decisions) or **Embeddings** (search).
+    (answers), **Decisions** (typed decisions) or **Embeddings** (search).
     The list filters by capability, each connection shows its capability,
-    and each capability has its own default: making a System One connection
+    and each capability has its own default: making a Decisions connection
     the default never changes your chat default. A provider that can't list
     its models needs a model ID before it's saved, and a custom-endpoint
     provider with no approved endpoint can't be saved at all.
@@ -539,7 +539,7 @@ by automated tests. Windows and macOS weren't checked.
     media-capable connections), and **Where your files go** says what Index
     and search send, and to whom.
   - **Model choices:** use-case routing is off by default and only applies
-    to your own runs. Pick a **System One** connection, an **embeddings model** for
+    to your own runs. Pick a **Decisions** connection, an **embeddings model** for
     search, and a **fallback answer model**. Each picker offers only models of
     its capability that you own or that are shared with you, grouped by whose
     they are; one with no model, or a preset you can't run yet, can't be

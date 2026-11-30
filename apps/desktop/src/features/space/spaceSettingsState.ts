@@ -1185,7 +1185,7 @@ async function putPrefs(next: SpacePrefs, busy: string, what: string): Promise<b
   } catch (error) {
     if (!live() || lost(error, sid)) return false;
     if (busy === "classify" && error instanceof ApiError && error.status === 409) {
-      spaceNotice.set({ ok: false, message: "You don't have a System One connection you can use in this Space. Add one in Settings › Model connections first." });
+      spaceNotice.set({ ok: false, message: "You don't have a Decisions connection you can use in this Space. Add one in Settings › Model connections first." });
       const p = prefs();
       if (p) prefs.set({ ...p, classifierAvailable: false });
     } else {

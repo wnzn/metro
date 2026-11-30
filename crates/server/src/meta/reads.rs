@@ -535,7 +535,7 @@ async fn search_messages(ctx: &Ctx, query: String, spaces: &[SpaceView], limit: 
             if !names.contains(&space.name) {
                 names.push(space.name.clone());
             }
-            let mut v = json!({"kind": "message", "ref": crate::agent_search::room_ref(&rid),
+            let mut v = json!({"kind": "message", "ref": crate::agent_search::room_ref(&sid, &rid),
                                "space_id": sid, "space_name": space.name, "room_id": rid,
                                "event_id": eid, "author": actor, "excerpt": clip(&text, EXCERPT, "…"),
                                "sent_at": crate::db::event_time(sent).and_then(rfc3339_utc)});

@@ -167,7 +167,7 @@ async fn failures_have_fixed_text() {
         ("redirect", "HTTP 307"),
         ("unauthorized", "HTTP 401"),
         ("huge", "too large"),
-        ("malformed", "invalid System One response"),
+        ("malformed", "invalid Decisions response"),
     ] {
         *seen.mode.lock().unwrap() = mode;
         let e = decide(&base, Some("sk-test-secret"), decide_request())

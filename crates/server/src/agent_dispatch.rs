@@ -170,7 +170,7 @@ pub async fn plan(
                                 plan.errors.push(format!(
                                     "Your classifier could not choose an agent for this message: \
                                      {why}. No agent ran for @agent; mention an agent by its \
-                                     handle, or check your System One connection in Settings."
+                                     handle, or check your Decisions connection in Settings."
                                 ));
                             }
                         }

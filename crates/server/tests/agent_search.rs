@@ -347,7 +347,7 @@ async fn space_search_reads_only_this_space_through_the_askers_own_index() {
     assert!(excerpts.iter().all(|t| !t.contains("beta")), "{d}");
     for i in items {
         assert_eq!(i["kind"], "message");
-        assert_eq!(i["ref"], "metro:room/lobby");
+        assert_eq!(i["ref"], format!("metro:room/{a}/lobby"));
     }
     // Nothing of the other Space reached the embeddings model.
     let embedded = h.seen.lock().unwrap().embedded.clone();

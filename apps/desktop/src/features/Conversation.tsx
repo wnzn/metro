@@ -135,6 +135,7 @@ import { stagedFor } from "./attachments/attachmentDraft";
 import type { StagedFile } from "./attachments/attachmentDraft";
 import { destinationCue, openMessageFile, pickAttachments, pickNote, picking } from "./attachments/attachmentSend";
 import { unstage } from "./attachments/attachmentDraft";
+import { RefImages } from "./refs/sent";
 import { formatSize } from "./library/libraryState";
 import { mediaKindOf } from "../api/library";
 import { MentionedBody, localMentionIdentity, sentMentionLabel } from "./mentions/MentionedBody";
@@ -742,6 +743,8 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
           </MessageFiles>
         )}
       </If>
+      <RefImages eventId={event().id} pieces={(event().attachments ?? []).flatMap(f => !f.removed && mediaKindOf(f.mimeType) === "image"
+        ? [{ start: 0, end: 0, literal: f.name, kind: "file" as const, id: f.assetId }] : [])} />
       <If when={!direct() && event().kind === "message"}>
         <DeliveryNote eventId={event().id} events={nearby()} />
       </If>

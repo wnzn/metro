@@ -129,8 +129,8 @@ The rules describe the current source. For the published changes, see
   Shell stays gated by the shell policy below.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
-  1. a locked core: identity for the run kind, who spoke, the untrusted-data
-     rule, no credentials, honesty; in rooms the METRO_NO_REPLY rule, never
+  1. a locked core: identity for the run kind, who spoke, tagged items
+     (rooms and Chat), the untrusted-data rule, no credentials, honesty; in rooms the METRO_NO_REPLY rule, never
      used when someone named or replied to the agent with a question or
      request;
   2. the base prompt;
@@ -159,7 +159,7 @@ The rules describe the current source. For the published changes, see
 - **In Spaces, explicit recipients always decide who a message is
   addressed to.** A Space message falls into exactly one case:
   - **People only** (`@bob`, without an agent recipient from any source).
-    It never starts agent work and is never sent to System One for an
+    It never starts agent work and is never sent to Decisions for an
     addressing or routing decision.
   - **To a named agent** (its `@handle`, Ask agent with that agent chosen,
     or a text reply to that agent in a thread unless the sender opts out).
@@ -170,7 +170,7 @@ The rules describe the current source. For the published changes, see
   - **To the generic agent** (`@agent` or Ask agent without an agent,
     including mixed `@bob @agent`). It starts agent work, with no "was this
     for an agent?" decision. The default agent runs, unless the sender
-    opted in to classification in that Space; then one System One Choice
+    opted in to classification in that Space; then one Decisions Choice
     among the agents (with no "no agent" option) picks it. An unsure answer
     runs the default agent. A failed decision shows a visible error, and no
     agent runs for `@agent`.
@@ -204,6 +204,20 @@ The rules describe the current source. For the published changes, see
 - **Forward** copies text, not recipients, attachments, reactions or
   replies; verify both ends and never dispatch an agent from a forward or
   its comment.
+- **Tagged items** (`#`, [docs/messages.md](docs/messages.md#tag-items-with-),
+  in the source, not released): a Space message may tag only that Space's
+  rooms/threads, Pages and files; a personal Chat message its owner's own
+  Pages and files plus Spaces and their items under the Metro in Chat
+  grant; DMs nothing. People send `refs` (kind, id, UTF-8 range of `#` and
+  the item's current name); the server rechecks scope and access on send
+  and refuses (never retargets) a stale one. Agents tag with
+  `[name](metro:<kind>/<id>)`; before storing a reply every link is
+  checked against the run initiator's access and the destination's scope,
+  and an invalid one becomes plain text. Tags are data, never recipients
+  or access: opening one goes through the item's own access-checked route
+  (name only otherwise), and images preview only through the Library's
+  authenticated content route. Model history shows a person's tags as
+  name, kind and id. A tagged Space in Chat counts as named by the user.
 - **Reactions** never start agent work and never imply that work is
   complete.
 - **Deleting a message** is permanent. Anyone may delete their own
@@ -250,14 +264,14 @@ The rules describe the current source. For the published changes, see
 
 - It decides only which agent, if any, an outgoing message is for. A person
   turns it on for their own messages **per Space**, only while they have a
-  System One connection usable in that Space. With it off (the default),
+  Decisions connection usable in that Space. With it off (the default),
   unaddressed text is ordinary conversation. Never classify people-only or
   explicitly named recipients.
-- It's one typed System One Choice over the Space's agents plus "No agent"
+- It's one typed Decisions Choice over the Space's agents plus "No agent"
   for an unaddressed message (without "No agent" for the generic `@agent`).
   The options are keyed internally, so model text never becomes an agent
   id. The selected run acts as the sender.
-- **What it sends** for unaddressed text, to the sender's System One
+- **What it sends** for unaddressed text, to the sender's Decisions
   connection: the new text, Space and room names, Space description, the
   display names of the sender and the Space's other members (never ids),
   and up to eight preceding human or agent excerpts (400 characters each,
@@ -278,7 +292,7 @@ The rules describe the current source. For the published changes, see
   message is stored and shown first and the decision follows; the pick is
   run activity and is never written into the stored recipients (in no
   path: the POST says `classified`). Nothing labels it "Picked by
-  classifier" or "detected by System One"; a weak pick's fallback marker
+  classifier" or "detected by Decisions"; a weak pick's fallback marker
   names no guess or score.
 - **Pending work.** The pending decision is a `pending_decisions` row
   written with the message (with any explicit model choice) and claimed by
@@ -287,8 +301,8 @@ The rules describe the current source. For the published changes, see
   its `started` marker, which also checks the message still exists.
   Startup claims everything left (`UPDATE ... RETURNING`) and enqueues it
   before accepting requests; only the claimant dispatches. Work rereads the
-  live message after each wait and before each System One call, so a
-  deleted message reaches no model. Deferred System One calls are bounded
+  live message after each wait and before each Decisions call, so a
+  deleted message reaches no model. Deferred Decisions calls are bounded
   per server and per person and wait rather than drop; a slot is held only
   for the call.
 - **Failures.** Failed pending work (any error path or panic, via a drop
@@ -415,7 +429,7 @@ The rules describe the current source. For the published changes, see
   provider, a vendor sign-in flow or plan limits that nobody has verified,
   and never tell anyone to extract tokens or cookies from a vendor app.
 - Each connection serves one **capability**: `chat` (answers and tool
-  turns), `system_one` (typed System One decisions), `embeddings`,
+  turns), `system_one` (typed decisions), `embeddings`,
   `transcription` (speech to text) or `speech` (text to speech). A
   connection is never used for a capability it wasn't set up for, and each
   capability has its own default. A person's first connection of a
@@ -474,17 +488,19 @@ The rules describe the current source. For the published changes, see
 - Recording needs the browser's MediaRecorder (the web app). NSH 0.6.1 has no
   microphone API, so the desktop app shows no mic and Settings says so.
 
-### System One, search and the library
+### Decisions, search and the library
 
-- **System One is the typed TypeSafe API** (`POST /v1/systemone`, models
-  such as `jev-latest`, question types `noul`, `choice`, `score`). Spell it
-  "System One" and "Noul". Never present a chat model's free-text guess as
-  a System One answer.
+- **Decisions** is the user-facing name of the typed decision model
+  (TypeSafe's API, models such as `jev-latest`, question types `noul`,
+  `choice`, `score`; spell them "Decisions" and "Noul"). Everything people
+  see says Decisions; the API path `/v1/systemone`, the capability
+  `system_one`, provider ids and other wire names stay. Never present a
+  chat model's free-text guess as a Decisions answer.
 - **Semantic search** covers only what the searcher can already read: their
   own personal Chat, and the rooms and threads of Spaces they're a member
   of now. It retrieves with embeddings, then reranks a bounded shortlist
-  with a real System One call. Results are never labelled reranked unless a
-  System One call ranked them. Chat's Space search also checks the Metro in
+  with a real Decisions call. Results are never labelled reranked unless a
+  Decisions call ranked them. Chat's Space search also checks the Metro in
   Chat grant. The Documents & media library is a separate corpus.
 - **Agent search** (`crate::agent_search`) runs as the run's initiator,
   with only their own message and library indexes, and never indexes
@@ -493,8 +509,8 @@ The rules describe the current source. For the published changes, see
   personal library and granted Spaces' files (`kinds`). The grant is
   rechecked before searching and before returning, and each result again
   (readable, same Space, still allowed). Excerpts and locators only; media
-  as references; each result has a `ref` (`metro:asset/<id>`,
-  `metro:room/<id>`). No index or model: a short note, never anyone
+  as references; each result has a `ref` in the tagged-items form
+  (`metro:file/<id>`, `metro:room/<space_id>/<room_id>`). No index or model: a short note, never anyone
   else's (Chat's message part keeps its literal-text fallback). The room
   sees the query and counts, never results.
 - **Documents & media** ([docs/library.md](docs/library.md)) holds only
@@ -521,8 +537,8 @@ The rules describe the current source. For the published changes, see
   - The model is `google/embeddinggemma-2` (with a hyphen; not first-gen
     EmbeddingGemma, not Gemini Embedding 2). It takes no native PDF input,
     so pages are extracted or rendered first.
-  - A result with no text excerpt is never labelled reranked by System One,
-    because System One is text only. Files are opened only through an
+  - A result with no text excerpt is never labelled reranked by Decisions,
+    because Decisions is text only. Files are opened only through an
     authenticated request that runs the access check again.
 - **Scheduled prompts** run once or on a recurrence, in the creator's
   personal Chat or in a Space room, dispatched by the server in an IANA
@@ -707,8 +723,8 @@ The rules describe the current source. For the published changes, see
   `classify`. `owner` means the personal runner's owner, any org admin, or
   the dedicated Space's owner; every approver must be a current Space
   member at decision time (no admin bypass).
-- `classify` is one System One Choice (`shell_risk`, keyed `safe` /
-  `unsafe`) on the runner owner's System One connection (dedicated: the
+- `classify` is one Decisions Choice (`shell_risk`, keyed `safe` /
+  `unsafe`) on the runner owner's Decisions connection (dedicated: the
   Space owner's), sent only the command, Space name and the run's trigger
   text (4,000 characters). Only `safe` at probability ≥ 0.8 runs without
   asking; anything else, including no usable connection or a failure, asks

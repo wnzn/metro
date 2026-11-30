@@ -80,8 +80,8 @@ test("everything is off by default and saves with no classifier", () => {
   expect(done).toMatchObject({ ok: true, routing: { enabled: false, inferAddressing: false, classifierId: null, cases: [] } });
 });
 
-test("routing needs a System One classifier and a use case; the legacy flag is ignored", () => {
-  expect(finalize({ ...base(), enabled: true }, usable)).toMatchObject({ ok: false, error: "Choose a System One classifier to use model routing." });
+test("routing needs a Decisions classifier and a use case; the legacy flag is ignored", () => {
+  expect(finalize({ ...base(), enabled: true }, usable)).toMatchObject({ ok: false, error: "Choose a Decisions classifier to use model routing." });
   expect(finalize({ ...base(), inferAddressing: true }, usable)).toMatchObject({ ok: true, routing: { inferAddressing: true } });
   expect(finalize({ ...base(), inferAddressing: true, classifierId: "s1" }, usable).ok).toBe(true);
   expect(finalize({ ...base(), enabled: true, classifierId: "s1" }, usable)).toMatchObject({ ok: false, error: "Add at least one use case, or turn use-case routing off." });

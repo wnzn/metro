@@ -116,6 +116,10 @@ pub struct MessageMeta {
     /// started (its sender knew its id from the POST).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// Items its author tagged with `#` ([`crate::refs`]), ranges over the
+    /// stored text. Only on a person's message in a Space or their Chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Vec<crate::refs::Ref>>,
 }
 
 impl MessageMeta {
@@ -138,6 +142,7 @@ impl MessageMeta {
             forwarded: key(m, "forwarded"),
             compaction: key(m, "compaction"),
             turn_id: key(m, "turn_id"),
+            refs: key(m, "refs"),
         }
     }
 }
@@ -3066,6 +3071,12 @@ mod tests {
             }),
             compaction: None,
             turn_id: None,
+            refs: Some(vec![crate::refs::Ref {
+                kind: crate::refs::Kind::Room,
+                id: "s-1/lobby".into(),
+                start: 0,
+                end: 6,
+            }]),
         };
         let addressed = Addressed {
             spans: Some(Vec::new()),

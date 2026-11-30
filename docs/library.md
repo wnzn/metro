@@ -61,7 +61,7 @@ holds only files that someone **explicitly uploads**:
 It doesn't replace or change the existing [message
 search](system-one.md#semantic-search). That search keeps working exactly as
 before, over your personal Chat and the rooms and threads of your Spaces,
-with your own `embeddings` connection and the optional System One rerank.
+with your own `embeddings` connection and the optional Decisions rerank.
 
 ## What is never in the library
 
@@ -469,7 +469,7 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 | **Quick results** while you type (file names only) | Your typed text, to your **Metro server** only | No model or connection. The server matches file names it already holds. A file row's preview is read back to you through the same access check. |
 | **Index** (you press it, for files you can read now) | The **whole original file** | Your chosen media connection, for that file's own destination (none for a personal file, its Space otherwise) |
 | **Search** files you've already indexed | Your **query text** | Your chosen media connection, for each destination searched |
-| Search, with a System One connection chosen | At most 10 **document text excerpts** (at most 1,000 characters each) and your query, one pair per call, each sent for its own source | Your System One connection |
+| Search, with a Decisions connection chosen | At most 10 **document text excerpts** (at most 1,000 characters each) and your query, one pair per call, each sent for its own source | Your Decisions connection |
 | Search, with nothing indexed in scope | **Nothing**. No model is called. | No one |
 
 - A search never sends a file. Image, audio and video bytes, rendered pages
@@ -526,7 +526,7 @@ verified.
 | | |
 | --- | --- |
 | ![The Library page: Upload, the notice about where Index sends files, and five indexed files with Personal or Acme badges](screenshots/library-assets.png) | ![Documents & media search: a PDF page match in similarity order, with the rest folded under Less relevant](screenshots/library-search.png) |
-| The Library: Upload, where Index sends files, and each file indexed in your own index | Results in similarity order (no System One chosen): one PDF page match, and *Less relevant (8)* folded away |
+| The Library: Upload, where Index sends files, and each file indexed in your own index | Results in similarity order (no Decisions chosen): one PDF page match, and *Less relevant (8)* folded away |
 | ![A PDF result opened at its page, with the indexed page text](screenshots/library-open-page.png) | ![An image result shown inside the app](screenshots/library-open-image.png) |
 | A PDF match: the indexed text of page 2 | An image match, shown in the app |
 | ![Bob viewing a Space file in the Library before he's removed](screenshots/library-revocation-before.png) | ![After removal: the viewer closed, Acme gone from the sidebar, and only Bob's personal file remains](screenshots/library-revocation-after.png) |
@@ -549,7 +549,7 @@ model were under Search (the current source differs as described above):
   whole image*, *0:05–0:10*, *Matching section*) and a labelled score. Media
   results say *No text excerpt: matched by its image content* (or audio
   content) instead of showing invented text. The ranking badge and the
-  notice say whether System One reranked anything.
+  notice say whether Decisions reranked anything.
 
 **Opening a result.** The file is read through your Metro session, and the
 access check runs again.
@@ -646,30 +646,30 @@ Each result has these fields:
   - **TXT and Markdown:** Metro cuts the excerpt from your own file at the
     locator's range. If the model's excerpt doesn't match that text, the
     result has no excerpt. Text a model made up is never shown, and never
-    sent to System One.
+    sent to Decisions.
   - **PDF and DOCX:** the text the service extracted, which is the only
     text Metro has for them.
   - **Images, audio, video and rendered PDF pages:** never an excerpt. Any
     caption or transcript a model returns is dropped.
 - `score`, and a **per-result `score_kind`**:
   - `cosine` is the cosine similarity of unit vectors, clamped to 0–1.
-  - `classifier` is a System One `noul` for that document excerpt.
+  - `classifier` is a Decisions `noul` for that document excerpt.
 
   The two are different measures, so don't compare them.
 
 At most 3 results come from one file.
 
-**Ranking labels stay honest.** System One is text only, so it only ever
+**Ranking labels stay honest.** Decisions is text only, so it only ever
 sees **document text excerpts**: at most 10 of them, one query and excerpt
 pair per call, each sent for its own source. Images, audio and video, and
 scanned PDF pages embedded as images, are never sent to it. They always keep
 their true cosine ranking and `score_kind: "cosine"`. File names are never
 used for ranking. The response's `ranking` field says what happened:
 
-- `embeddings`: nothing was reranked, for example because no System One
+- `embeddings`: nothing was reranked, for example because no Decisions
   connection was chosen in `/v1/model-routing`, nothing was eligible, or the
   call failed. `notice` says which.
-- `classifier`: **every** returned result was scored by System One.
+- `classifier`: **every** returned result was scored by Decisions.
 - `mixed`: some document excerpts were reordered among the positions
   documents already held. Media results kept their places.
 
@@ -749,7 +749,8 @@ guessable file links.
 - Access is checked before each search and again on every result. Results
   carry text excerpts and locators (page, text range, time); images, audio
   and video come back only as references. Each result has a `ref`
-  (`metro:asset/<id>`, `metro:room/<id>`) the agent can link in its reply.
+  (`metro:file/<id>`, `metro:room/<space_id>/<room_id>`) the agent can link
+  in its reply as a tagged item ([messages.md](messages.md#tag-items-with-)).
 - Excerpts in results go to the model answering the run, like any tool
   output, and a Space agent's reply is visible to the room. The room's
   activity shows the query and how many results came back, not the results.

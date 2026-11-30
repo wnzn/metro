@@ -786,7 +786,7 @@ async fn probe(state: &AppState, entry: &Entry, row: &Row, deadline: Duration) -
                 json!({"value": true}),
                 json!({"check": {"type": "noul", "instructions": "Is value true?"}}),
             )
-            .map_err(|_| failed("System One request setup"))?;
+            .map_err(|_| failed("Decisions request setup"))?;
             match tokio::time::timeout(
                 deadline,
                 super::typed::decide(&base, key.as_deref(), request),
@@ -794,8 +794,8 @@ async fn probe(state: &AppState, entry: &Entry, row: &Row, deadline: Duration) -
             .await
             {
                 Ok(Ok(_)) => Ok(()),
-                Ok(Err(e)) => Err(typed_failed("System One Noul", e)),
-                Err(_) => Err(timed_out("System One Noul")),
+                Ok(Err(e)) => Err(typed_failed("Decisions Noul", e)),
+                Err(_) => Err(timed_out("Decisions Noul")),
             }
         }
         Adapter::Embeddings => {
@@ -1057,7 +1057,7 @@ async fn endpoint_changes_probe_capabilities_and_keep_the_old_url_on_failure() {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let state = probe_state(vec![base.clone(), original.clone(), failing.clone()]).await;
     for (id, operation) in [
-        (catalog::CUSTOM_SYSTEMONE, "System One Noul"),
+        (catalog::CUSTOM_SYSTEMONE, "Decisions Noul"),
         (catalog::CUSTOM_EMBEDDINGS, "embeddings"),
         (catalog::CUSTOM, "chat completion"),
     ] {
