@@ -5,7 +5,7 @@
 
 import { cleanup, effect, keymap, List, reduceMotion, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { isWebApp } from "../platform";
-import type { InputRef, JSX, ListRef, ViewRef } from "nsh";
+import type { InputRef, JSX, ListRef, ScrollAlignment, ViewRef } from "nsh";
 import { Button, Checkbox as BaseCheckbox, Collapsible, ContextMenu, Dialog, Input, Menu, MenuItem, MenuSeparator, Radio, RadioGroup, Select, Switch } from "nsh/base";
 import type { ButtonProps } from "nsh/base";
 import { compactWidth, Icon, IconMark, scrimClass, SpaceTile } from "./chrome";
@@ -1606,16 +1606,17 @@ export function ScopeLine(props: Testable & { scope: PageScope }) {
 }
 
 /** The title block at the top of a page (Settings, a Space's management). */
-function useHeadingFocus(wanted: () => boolean | undefined) {
+function useHeadingFocus(wanted: () => boolean | undefined, alignment: () => ScrollAlignment = () => "start") {
   const ref = signal<ViewRef | undefined>(undefined);
   effect(() => {
     if (!wanted()) return;
     const node = ref();
     if (!node) return;
+    const vertical = alignment();
     let live = true;
     void node.measure().then(layout => {
       if (!live || !layout || layout.bounds.size.height <= 0) return;
-      node.reveal({ vertical: "start", animated: false });
+      node.reveal({ vertical, animated: false });
       node.focus();
     });
     return () => { live = false; };
@@ -1654,15 +1655,15 @@ export function PageHeader(props: Testable & { title: string; mark?: string | nu
  * between them; the card clips the first one's. `focusTitle` is for
  * navigation to a group. Never put a card inside the group.
  */
-export function SettingsGroup(props: Testable & { title?: string; description?: string; focusTitle?: boolean; flat?: boolean; children?: JSX.Element }) {
-  const titleRef = useHeadingFocus(() => props.focusTitle);
+export function SettingsGroup(props: Testable & { title?: string; description?: string; focusTitle?: boolean; titleAlignment?: ScrollAlignment; flat?: boolean; children?: JSX.Element }) {
+  const titleRef = useHeadingFocus(() => props.focusTitle, () => props.titleAlignment ?? "start");
   return (
     <View class="flex-col gap-(--space-2)" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <If when={props.title || props.description}>
         <View class="flex-col gap-px">
           <If when={props.title}>
             <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header"
-              ref={props.focusTitle ? titleRef : undefined} focusable={props.focusTitle}>
+              ref={titleRef} focusable={props.focusTitle}>
               {props.title}
             </Text>
           </If>

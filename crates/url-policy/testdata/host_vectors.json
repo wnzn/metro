@@ -522,6 +522,23 @@
     "127.0.0.1",
     "[::1]"
   ],
+  "browser_addresses": [
+    ["google.com", "https://google.com/"],
+    ["  WWW.Google.COM/search?q=metro  ", "https://www.google.com/search?q=metro"],
+    ["example.com:8443/a#b", "https://example.com:8443/a#b"],
+    ["localhost:443/dev", "http://localhost:443/dev"],
+    ["127.0.0.1:3000/path", "http://127.0.0.1:3000/path"],
+    ["[::1]:8080", "http://[::1]:8080/"],
+    ["demo.local", "http://demo.local/"],
+    ["host.tailnet.ts.net", "https://host.tailnet.ts.net/"],
+    ["https://localhost:443/a", "https://localhost/a"],
+    ["http://google.com", null],
+    ["https://alice:password@example.com", null],
+    ["https://example.com/a b", null],
+    ["file:///tmp/test", null],
+    ["javascript:alert(1)", null],
+    ["", null]
+  ],
   "not_exempted_by_default": [
     "100.64.office.example",
     "127.foo.example",

@@ -6,20 +6,17 @@
 //!   with the person's own session (`POST /v1/browser/claim`), shows the tab
 //!   in its inspector's Web tab and answers each job. Never the server, a
 //!   runner, another person's app or the web app (which never claims). Each
-//!   claim says whether that app has development sites set up
-//!   (`configured`) and can drive web pages there (`supported`); older apps
-//!   omit both and claimed only when both held. Such an app counts as
-//!   online but never gets a job. With no ready app online at run start the
-//!   tools aren't offered and the model is told why (no app, no sites, or
-//!   unable); at call time the call fails visibly with the same reason. The sites list stays on the
-//!   computer: the server only relays each exact origin for approval.
+//!   new desktop needs a working bridge (`supported`), not a saved site.
+//!   A legacy desktop can still report that it's not configured. If no
+//!   ready app is online, the model is told why. Saved sites stay on the
+//!   desktop: the server only relays exact origins as needed.
 //! - **Permission.** A Space agent gets the tools only when its allowlist
-//!   names `browser` (opt-in: never a default). In personal Chat, only after
-//!   the person's own opt-in. Every call and every claim rechecks it.
+//!   names `browser`. In personal Chat, only while the person's browser
+//!   switch is on. Both default on; every call and claim rechecks them.
 //! - **Policy (per person).** `off` / `approve` (default; legacy `allow`
-//!   also requires approval), a personal default plus per-Space overrides.
-//!   The desktop requires configured development origins. Each origin
-//!   needs consent for that run and host; `off` offers no tools. Approvals are
+//!   also asks) / `public_always` (explicit opt-in), a personal default
+//!   plus per-Space overrides. Private origins need local configuration
+//!   and consent for that run and host, even with `public_always`. Approvals are
 //!   `browser_approval` / `browser_approval_resolved` run activity events
 //!   in the run's conversation; the person decides in their app (the
 //!   request reaches it as a job), within 10 minutes.
@@ -97,11 +94,12 @@ pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 // Policy.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     Off,
     Approve,
     Allow,
+    PublicAlways,
 }
 
 impl Mode {
@@ -110,6 +108,7 @@ impl Mode {
             Mode::Off => "off",
             Mode::Approve => "approve",
             Mode::Allow => "allow",
+            Mode::PublicAlways => "public_always",
         }
     }
     /// Unknown stored text reads as the default.
@@ -117,6 +116,7 @@ impl Mode {
         match s {
             "off" => Mode::Off,
             "allow" => Mode::Allow,
+            "public_always" => Mode::PublicAlways,
             _ => Mode::Approve,
         }
     }
@@ -128,7 +128,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_prefs (
              user_id       TEXT PRIMARY KEY,
-             personal_chat INTEGER NOT NULL DEFAULT 0,
+             personal_chat INTEGER NOT NULL DEFAULT 1,
              mode          TEXT NOT NULL DEFAULT 'approve',
              updated_at    INTEGER NOT NULL
          );
@@ -140,6 +140,25 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              PRIMARY KEY (space_id, user_id)
          );",
     )
+}
+
+/// 0.7.2 stored the whole row even for mode-only saves, so a stored off
+/// cannot be distinguished from the old default. Enable it once; every
+/// subsequent choice persists. Neither account nor Space modes change.
+pub(crate) fn migrate_chat_default(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('browser_chat_default_v073', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        tx.execute(
+            "UPDATE browser_prefs SET personal_chat = 1 WHERE personal_chat = 0",
+            [],
+        )?;
+    }
+    tx.commit()
 }
 
 /// The person left or was removed: their override there goes too.
@@ -174,7 +193,7 @@ pub fn prefs_in(conn: &Connection, user: &str) -> rusqlite::Result<(bool, Mode)>
             },
         )
         .optional()?
-        .unwrap_or((false, Mode::Approve)))
+        .unwrap_or((true, Mode::Approve)))
 }
 
 /// `user`'s own override in `space`, if any.
@@ -218,6 +237,19 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
+    fn check_job(
+        &self,
+        conn: &Connection,
+        public_always: bool,
+    ) -> anyhow::Result<Result<Mode, String>> {
+        Ok(match self.check(conn)? {
+            Ok(mode) if public_always && mode != Mode::PublicAlways => Err(format!(
+                "the requester no longer allows public HTTPS browsing without asking in {SETTINGS}"
+            )),
+            result => result,
+        })
+    }
+
     /// The mode in force, or why the browser can't be used now.
     pub(crate) fn check(&self, conn: &Connection) -> anyhow::Result<Result<Mode, String>> {
         if self.user.is_empty() {
@@ -237,23 +269,23 @@ impl Grant {
                     None => false,
                 };
                 if !allows {
-                    return Ok(Err(
-                        "the Space owner no longer lets this agent use the browser".to_owned(),
-                    ));
+                    return Ok(Err(format!(
+                        "the Space owner no longer lets this agent use the browser. Ask the owner to enable Browse in Web in Space settings → Agents. Browser policy: {SETTINGS}"
+                    )));
                 }
             }
             None => {
                 if !prefs_in(conn, &self.user)?.0 {
-                    return Ok(Err(
-                        "the browser was turned off for this personal Chat".to_owned()
-                    ));
+                    return Ok(Err(format!(
+                        "the browser was turned off for this personal Chat. The requester can enable it in {SETTINGS}"
+                    )));
                 }
             }
         }
         Ok(match mode_in(conn, &self.user, self.space.as_deref())? {
-            Mode::Off => {
-                Err("the person who started this run turned their agent browser off".to_owned())
-            }
+            Mode::Off => Err(format!(
+                "the requester turned their browser off. They can choose Ask every time or Allow always in {SETTINGS}, including any Space override"
+            )),
             m => Ok(m),
         })
     }
@@ -289,12 +321,14 @@ struct Job {
     request: Option<Value>,
     claimed: bool,
     grant: Grant,
+    public_always: bool,
     tx: Option<oneshot::Sender<Result<Value, HostError>>>,
 }
 
 #[derive(Default)]
 struct Inner {
     seq: u64,
+    runs: HashMap<String, std::collections::HashSet<String>>,
     /// user → host → (last poll, what its latest claim said).
     hosts: HashMap<String, HashMap<String, (Instant, HostSetup)>>,
     jobs: HashMap<String, Job>,
@@ -315,12 +349,15 @@ pub struct HostSetup {
     pub configured: bool,
     /// It can show and drive web pages on that computer.
     pub supported: bool,
+    /// Newer desktops can enforce automatic public-only grants.
+    pub public_always: bool,
 }
 
 impl HostSetup {
     pub const READY: Self = Self {
         configured: true,
         supported: true,
+        public_always: false,
     };
     fn ready(self) -> bool {
         self.configured && self.supported
@@ -503,7 +540,7 @@ impl Hosts {
         user: &str,
         host: &str,
         setup: HostSetup,
-    ) -> Option<(String, &'static str, Value, Grant)> {
+    ) -> Option<(String, &'static str, Value, Grant, bool)> {
         let mut inner = self.lock();
         let current = inner
             .hosts
@@ -522,7 +559,7 @@ impl Hosts {
         let job = inner.jobs.get_mut(&id)?;
         job.claimed = true;
         let request = job.request.take().unwrap_or(Value::Null);
-        Some((id, job.op, request, job.grant.clone()))
+        Some((id, job.op, request, job.grant.clone(), job.public_always))
     }
 
     fn finish(&self, id: &str, outcome: Result<Value, HostError>) -> bool {
@@ -559,9 +596,11 @@ impl Hosts {
             if self.setup(user, host) != Some(setup) {
                 return None;
             }
-            while let Some((id, op, request, grant)) = self.take(user, host, setup) {
-                let g = grant.clone();
-                match db.call(move |db| g.check(&db.lock())).await {
+            while let Some((id, op, request, grant, public_always)) = self.take(user, host, setup) {
+                match db
+                    .call(move |db| grant.check_job(&db.lock(), public_always))
+                    .await
+                {
                     // A newer claim said this app can't browse any more while
                     // the permission was checked: the job fails, undelivered.
                     Ok(Ok(_)) if self.setup(user, host) != Some(setup) => {
@@ -598,18 +637,20 @@ impl Hosts {
         id: &str,
         outcome: Result<Value, String>,
     ) -> Result<(), StatusCode> {
-        let grant = {
+        let (grant, public_always) = {
             let inner = self.lock();
             match inner.jobs.get(id) {
                 None => return Err(StatusCode::GONE),
                 Some(j) if j.user != user || j.host != host => return Err(StatusCode::NOT_FOUND),
                 Some(j) if !j.claimed => return Err(StatusCode::CONFLICT),
-                Some(j) => j.grant.clone(),
+                Some(j) => (j.grant.clone(), j.public_always),
             }
         };
         self.touch(user, host);
         // The answer reaches the run only while the permission holds.
-        let checked = db.call(move |db| grant.check(&db.lock())).await;
+        let checked = db
+            .call(move |db| grant.check_job(&db.lock(), public_always))
+            .await;
         let outcome = match checked {
             Ok(Ok(_)) => outcome.map_err(|code| HostError::App(error_code(&code).to_owned())),
             Ok(Err(why)) => Err(HostError::Revoked(why)),
@@ -644,6 +685,7 @@ impl Hosts {
         run_timeout: Duration,
     ) -> Result<Value, HostError> {
         let id = format!("bj_{}", uuid::Uuid::new_v4().simple());
+        let public_always = request.get("public_always").is_some();
         let (tx, mut rx) = oneshot::channel();
         {
             let mut inner = self.lock();
@@ -664,6 +706,7 @@ impl Hosts {
                     request: Some(request),
                     claimed: false,
                     grant: grant.clone(),
+                    public_always,
                     tx: Some(tx),
                 },
             );
@@ -703,12 +746,13 @@ impl Hosts {
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 13] = [
+pub const APP_ERRORS: [&str; 17] = [
     "taken_over",
     "closed",
     "no_page",
     "unknown_ref",
     "not_editable",
+    "credential_field",
     "timeout",
     "script_failed",
     "unavailable",
@@ -718,6 +762,9 @@ pub const APP_ERRORS: [&str; 13] = [
     "busy",
     // A click or type whose outcome the app couldn't confirm (not a timeout).
     "action_uncertain",
+    "private_not_configured",
+    "policy_changed",
+    "policy_unverified",
 ];
 
 fn error_code(code: &str) -> &'static str {
@@ -755,12 +802,7 @@ pub fn check_address(raw: &str) -> Result<Address, String> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err("URLs with a user name or password can't be opened".to_owned());
     }
-    let private = match url.host() {
-        None => return Err("that URL has no host".to_owned()),
-        Some(url::Host::Ipv4(ip)) => web_privacy::private_ipv4(ip),
-        Some(url::Host::Ipv6(ip)) => web_privacy::private_ipv6(ip),
-        Some(url::Host::Domain(d)) => web_privacy::private_name(&d.to_ascii_lowercase()),
-    };
+    let private = private_address_host(&url).ok_or_else(|| "that URL has no host".to_owned())?;
     if url.scheme() == "http" && !private {
         return Err("only https pages, or http on a private address, can be opened".to_owned());
     }
@@ -771,8 +813,46 @@ pub fn check_address(raw: &str) -> Result<Address, String> {
     Ok(Address {
         url: out,
         origin: url.origin().ascii_serialization(),
-        private,
+        private: private
+            || url
+                .domain()
+                .is_some_and(|d| d.trim_end_matches('.').ends_with(".ts.net")),
     })
+}
+
+fn private_address_host(url: &url::Url) -> Option<bool> {
+    Some(match url.host()? {
+        url::Host::Ipv4(ip) => web_privacy::private_ipv4(ip),
+        url::Host::Ipv6(ip) => web_privacy::private_ipv6(ip),
+        url::Host::Domain(d) => web_privacy::private_name(&d.to_ascii_lowercase()),
+    })
+}
+
+/// Same typed-address normalization as the Web tab, with the server's
+/// existing bounds and URL checks. Never applied to reported page URLs.
+fn address_from_input(text: &str) -> Result<Address, String> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > MAX_URL_BYTES {
+        return check_address(text);
+    }
+    if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("that is not a valid URL".to_owned());
+    }
+    let explicit = text.split_once("://").is_some_and(|(scheme, _)| {
+        let mut bytes = scheme.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    if explicit {
+        return check_address(text);
+    }
+    let https = format!("https://{text}");
+    let url = url::Url::parse(&https).map_err(|_| "that is not a valid URL".to_owned())?;
+    if private_address_host(&url) == Some(true) {
+        check_address(&format!("http://{text}"))
+    } else {
+        check_address(&https)
+    }
 }
 
 /// A URL a host reported: http(s) and bounded, else dropped.
@@ -794,7 +874,7 @@ fn is_ref(s: &str) -> bool {
 pub fn definitions() -> Vec<(&'static str, String, Value)> {
     let none = json!({"type": "object", "additionalProperties": false, "properties": {}});
     let element = |extra: Value| {
-        let mut props = json!({"ref": {"type": "string", "description": "An element ref from browser_snapshot, like e12."}});
+        let mut props = json!({"ref": {"type": "string", "description": "Ref from the latest browser_snapshot."}});
         if let (Some(p), Some(e)) = (props.as_object_mut(), extra.as_object()) {
             p.extend(e.clone());
         }
@@ -803,23 +883,20 @@ pub fn definitions() -> Vec<(&'static str, String, Value)> {
     vec![
         (
             OPEN,
-            "Open a development page for UI testing. Each exact HTTP(S) origin needs the \
-             requester's approval for this run in their Metro app, including one not on their \
-             sites list."
-                .to_owned(),
+            "Open a page by URL in the agent's tab.".to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["url"],
                    "properties": {"url": {"type": "string"}}}),
         ),
         (
             SNAPSHOT,
-            "Read the open page: title, address, visible text, headings, links, form fields and \
-             buttons, with element refs (like e12) for browser_click and browser_type."
+            "Read the current URL, title, visible text, headings, links, form fields and buttons. \
+             Returns element refs (e.g. e12)."
                 .to_owned(),
             none.clone(),
         ),
         (
             CLICK,
-            "Click an element by its ref from the latest browser_snapshot.".to_owned(),
+            "Click an element by ref.".to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["ref"],
                    "properties": element(json!({}))}),
         ),
@@ -899,7 +976,7 @@ pub fn parse_call(tool: &str, args: &Value) -> Result<Call, String> {
                 .get("url")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "`url` is required and must be a string".to_owned())?;
-            let a = check_address(url)?;
+            let a = address_from_input(url)?;
             Ok(Call {
                 op: "open",
                 request: json!({"v": 1, "url": a.url}),
@@ -1140,7 +1217,7 @@ pub fn summary(tool: &str, a: &Answer) -> String {
         s.push_str(&format!(
             "\nStopped {}: {u}",
             if reason == "origin" {
-                "an unapproved development origin"
+                "a page outside the authorized origins"
             } else if reason == "private" {
                 "a private address"
             } else {
@@ -1161,7 +1238,7 @@ pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
     }
     if let Some((u, reason)) = &a.blocked {
         if reason == "origin" {
-            body.push_str("Stopped: the page left the approved development origins.\n");
+            body.push_str("Stopped: the page left the authorized origins. Use browser_open for a new origin.\n");
         } else if reason == "private" {
             body.push_str(&format!(
                 "Stopped: the page tried to go to the private address {u}. Call browser_open with \
@@ -1242,8 +1319,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             return (
                 format!(
                     "The browser couldn't run: {whose} Metro desktop app is offline; it never runs \
-                     on the server, web app or anyone else's computer, so open the app and set up \
-                     sites in {SETTINGS}."
+                     on the server, web app or anyone else's computer. Open the desktop app and check {SETTINGS}."
                 ),
                 "offline",
             );
@@ -1252,7 +1328,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             return (
                 format!(
                     "The browser couldn't run: {whose} Metro desktop app is online but has no \
-                     sites; add one in {SETTINGS}."
+                     sites. Update that older app and check {SETTINGS}."
                 ),
                 "no_sites",
             );
@@ -1304,6 +1380,9 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             "No approved page is ready. Open an approved page or wait for it to load.".to_owned()
         }
         "tabs_full" => "All four browser tabs are open. Close a tab first.".to_owned(),
+        "private_not_configured" => format!("A private development origin must be configured in {whose} desktop's {SETTINGS} before it can ask for approval."),
+        "policy_changed" => format!("The requester no longer allows this action without asking, or the app couldn't verify their policy. Check {SETTINGS}."),
+        "policy_unverified" => format!("The app couldn't verify automatic permission in {SETTINGS}. Use browser_open to ask for approval before continuing."),
         "busy" => "The agent tab is busy; wait for its current action to finish.".to_owned(),
         "action_uncertain" => "The browser didn't confirm whether the action happened (the page \
                                may have changed); call browser_snapshot to see the page before \
@@ -1314,11 +1393,10 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
                 .to_owned()
         }
         "not_editable" => "That element doesn't take text.".to_owned(),
+        "credential_field" => "That field takes a password or other credential; the agent can't use it. Ask the requester to take over if needed.".to_owned(),
         "timeout" => "The page didn't finish in time.".to_owned(),
         "script_failed" => "The page didn't let Metro read or act on it.".to_owned(),
-        "unavailable" => {
-            "The Metro app of the person who asked can't show web pages here.".to_owned()
-        }
+        "unavailable" => format!("The requester's Metro app can't show web pages here. Ask them to check {SETTINGS}."),
         "navigation_failed" => "The page couldn't load.".to_owned(),
         "hidden" => format!("The agent tab isn't in the foreground of {whose} Metro app."),
         _ => "The browser couldn't do that.".to_owned(),
@@ -1336,11 +1414,31 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
 // ---------------------------------------------------------------------------
 // A run's browser.
 
-#[derive(Default)]
 struct RunBrowser {
     host: Option<String>,
-    /// Development origins the person explicitly approved for this run.
+    /// Origins explicitly approved for this run, distinct from automatic grants.
     origins: Vec<String>,
+    public_origins: Vec<String>,
+    page_origin: Option<String>,
+    _lifetime: RunLifetime,
+}
+
+struct RunLifetime {
+    hosts: Hosts,
+    user: String,
+    id: String,
+}
+
+impl Drop for RunLifetime {
+    fn drop(&mut self) {
+        let mut inner = self.hosts.lock();
+        if let Some(runs) = inner.runs.get_mut(&self.user) {
+            runs.remove(&self.id);
+            if runs.is_empty() {
+                inner.runs.remove(&self.user);
+            }
+        }
+    }
 }
 
 /// Everything a run's browser tools are bound to.
@@ -1367,6 +1465,18 @@ impl BrowserContext {
         agent_id: Option<String>,
         agent_name: String,
     ) -> Self {
+        let lifetime = RunLifetime {
+            hosts: state.browser.clone(),
+            user: initiator.id.clone().unwrap_or_default(),
+            id: turn.id.clone(),
+        };
+        lifetime
+            .hosts
+            .lock()
+            .runs
+            .entry(lifetime.user.clone())
+            .or_default()
+            .insert(lifetime.id.clone());
         Self {
             state,
             scope,
@@ -1374,7 +1484,13 @@ impl BrowserContext {
             turn,
             agent_id,
             agent_name,
-            run: Arc::default(),
+            run: Arc::new(Mutex::new(RunBrowser {
+                host: None,
+                origins: vec![],
+                public_origins: vec![],
+                page_origin: None,
+                _lifetime: lifetime,
+            })),
         }
     }
 
@@ -1465,8 +1581,8 @@ impl BrowserContext {
     async fn call(&self, tool: &'static str, args: Value) -> Result<String, ToolExecutionError> {
         let grant = self.grant();
         let g = grant.clone();
-        match self.state.db.call(move |db| g.check(&db.lock())).await {
-            Ok(Ok(_)) => (),
+        let mode = match self.state.db.call(move |db| g.check(&db.lock())).await {
+            Ok(Ok(mode)) => mode,
             Ok(Err(why)) => {
                 let text = format!("{tool} refused: {why}");
                 return Err(self.fail(tool, text, "not_allowed").await);
@@ -1476,7 +1592,7 @@ impl BrowserContext {
                 let text = "The browser couldn't run because of an internal error.".to_owned();
                 return Err(self.fail(tool, text, "failed").await);
             }
-        }
+        };
         let call = match parse_call(tool, &args) {
             Ok(c) => c,
             Err(why) => {
@@ -1506,36 +1622,103 @@ impl BrowserContext {
                 return Err(self.fail(tool, text, code).await);
             }
         };
+        let auto = mode == Mode::PublicAlways
+            && self
+                .state
+                .browser
+                .setup(self.user(), &host)
+                .is_some_and(|s| s.public_always);
         if let Some(address) = call.address.as_ref() {
-            let approved = self.run().origins.contains(&address.origin);
-            if !approved && let Err(text) = self.approve(&grant, &host, &whose, address).await {
-                return Err(self.fail(tool, text, "denied").await);
-            }
-        } else {
-            let has_origins = !self.run().origins.is_empty();
-            if !has_origins {
-                return Err(self
-                    .fail(
-                        tool,
-                        "Open an approved development page first.".into(),
-                        "no_page",
-                    )
-                    .await);
+            // Switching to Ask never makes an implicit grant explicit.
+            let may_auto = auto && !address.private;
+            let needs_approval = {
+                let mut run = self.run();
+                if run.origins.contains(&address.origin)
+                    || (may_auto && run.public_origins.contains(&address.origin))
+                {
+                    false
+                } else if may_auto {
+                    run.public_origins.push(address.origin.clone());
+                    false
+                } else {
+                    true
+                }
+            };
+            if needs_approval
+                && let Err((text, code)) = self.approve(&grant, &host, &whose, address).await
+            {
+                return Err(self.fail(tool, text, code).await);
             }
         }
+        let (explicit, automatic, page_origin) = {
+            let run = self.run();
+            (
+                run.origins.clone(),
+                if auto {
+                    run.public_origins.clone()
+                } else {
+                    vec![]
+                },
+                run.page_origin.clone(),
+            )
+        };
+        let uses_automatic = !automatic.is_empty()
+            && call
+                .address
+                .as_ref()
+                .map(|a| &a.origin)
+                .or(page_origin.as_ref())
+                .is_none_or(|o| !explicit.contains(o));
+        let mut origins = explicit;
+        if uses_automatic {
+            origins.extend(automatic.iter().cloned());
+        }
+        if origins.is_empty() {
+            return Err(self
+                .fail(tool, "Open an authorized page first.".into(), "no_page")
+                .await);
+        }
         let mut request = call.request;
-        request["guard"] = json!({"origins": self.run().origins.clone()});
+        request["guard"] = json!({"origins": origins});
+        if call.op == "open" {
+            request["agent"] = json!(self.agent_name);
+        }
+        if uses_automatic {
+            request["public_always"] = json!({"origins": automatic, "space_id": grant.space});
+        }
         request["run_id"] = json!(self.turn.id);
         let timeout = match call.op {
             "open" | "click" | "type" | "back" | "forward" => Duration::from_secs(45),
             _ => Duration::from_secs(30),
         };
-        let response = match self
+        let outcome = self
             .state
             .browser
-            .dispatch(&grant, &host, call.op, request, timeout)
-            .await
+            .dispatch(&grant, &host, call.op, request.clone(), timeout)
+            .await;
+        // The desktop reports this code before it opens a page. If it
+        // couldn't read policy, ask once and use only the explicit grant.
+        let outcome = if uses_automatic
+            && matches!(&outcome, Err(HostError::App(code)) if code == "policy_unverified")
+            && let Some(address) = call.address.as_ref()
         {
+            if let Err((text, code)) = self.approve(&grant, &host, &whose, address).await {
+                return Err(self.fail(tool, text, code).await);
+            }
+            origins = self.run().origins.clone();
+            request
+                .as_object_mut()
+                .expect("browser job object")
+                .remove("public_always");
+            request["guard"] = json!({"origins": origins});
+            self.state
+                .browser
+                .dispatch(&grant, &host, call.op, request, timeout)
+                .await
+        } else {
+            outcome
+        };
+        let response = match outcome {
             Ok(r) => r,
             Err(e) => {
                 let (text, code) = host_error_text(&e, &whose);
@@ -1550,14 +1733,15 @@ impl BrowserContext {
             }
         };
         if let Some(url) = &answer.url {
-            let approved = check_address(url)
-                .is_ok_and(|address| self.run().origins.contains(&address.origin));
-            if !approved {
+            if let Ok(address) = check_address(url)
+                && origins.contains(&address.origin)
+            {
+                self.run().page_origin = Some(address.origin);
+            } else {
                 return Err(self
                     .fail(
                         tool,
-                        "The browser reported a page outside the approved development origins."
-                            .into(),
+                        "The browser reported a page outside the authorized origins.".into(),
                         "blocked",
                     )
                     .await);
@@ -1585,7 +1769,7 @@ impl BrowserContext {
         host: &str,
         whose: &str,
         address: &Address,
-    ) -> Result<(), String> {
+    ) -> Result<(), (String, &'static str)> {
         let id = format!("ba-{}", short_id());
         let expires = now_ms() + APPROVAL_TTL.as_millis() as i64;
         let info = json!({
@@ -1640,17 +1824,29 @@ impl BrowserContext {
             "approve" => {
                 let mut run = self.run();
                 if !run.origins.contains(&address.origin) {
+                    if let Some(i) = run.public_origins.iter().position(|o| o == &address.origin) {
+                        run.public_origins.remove(i);
+                    }
                     run.origins.push(address.origin.clone());
                 }
                 Ok(())
             }
-            "deny" => Err(format!(
-                "{who} didn't let the agent use that development origin."
+            "deny" => Err((
+                format!("{who} didn't let the agent use that origin. Browser policy: {SETTINGS}."),
+                "denied",
             )),
-            "expired" => Err("nobody approved the browser within 10 minutes.".to_owned()),
+            "expired" => Err((
+                format!(
+                    "Nobody approved the browser within 10 minutes. Browser policy: {SETTINGS}."
+                ),
+                "denied",
+            )),
             _ => Err(match outcome {
-                Err(e) => host_error_text(&e, whose).0,
-                Ok(_) => "the approval was cancelled.".to_owned(),
+                Err(e) => host_error_text(&e, whose),
+                Ok(_) => (
+                    format!("The approval was cancelled. Browser policy: {SETTINGS}."),
+                    "denied",
+                ),
             }),
         }
     }
@@ -1746,8 +1942,11 @@ pub async fn state_at_start(state: &AppState, user: &str, space: Option<&str>) -
 /// The browser at the start of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Availability {
-    /// Not allowed by the agent's allowlist or the Chat opt-in: nothing said.
+    /// No browser segment is needed in this prompt variant.
+    #[cfg(test)]
     Off,
+    AgentOptOut,
+    ChatOptOut,
     Offered,
     /// The person's desktop app isn't open (or they use only the web app).
     NoApp,
@@ -1882,6 +2081,7 @@ async fn prefs_view(state: &AppState, user: &str) -> ApiResult<Value> {
             HostStatus::Unsupported => "unsupported",
             HostStatus::None => "offline",
         },
+        "public_always_supported": true,
     }))
 }
 
@@ -1977,6 +2177,10 @@ struct ClaimBody {
     /// (independent of `configured`); omitted means `true`, as above.
     #[serde(default, deserialize_with = "present_bool")]
     supported: Option<bool>,
+    #[serde(default, deserialize_with = "present_bool")]
+    public_always: Option<bool>,
+    #[serde(default)]
+    approved_runs: Vec<String>,
 }
 
 /// A boolean when present (`null` is refused).
@@ -1993,6 +2197,27 @@ async fn claim(
     if !is_host_id(&body.host) {
         return Err(ApiError::bad_request("host must be bh_ and 32 hex digits"));
     }
+    // At most 64 remembered approval runs and four open automatic tabs.
+    if body.approved_runs.len() > 68
+        || body
+            .approved_runs
+            .iter()
+            .any(|id| id.len() > crate::orchestration::MAX_ID_BYTES)
+    {
+        return Err(ApiError::bad_request("too many or invalid browser run ids"));
+    }
+    if !body.approved_runs.is_empty() {
+        let inner = state.browser.lock();
+        let active = inner.runs.get(&who.id);
+        let finished: Vec<_> = body
+            .approved_runs
+            .iter()
+            .filter(|id| !active.is_some_and(|runs| runs.contains(*id)))
+            .collect();
+        if !finished.is_empty() {
+            return Ok(Json(json!({"finished_runs": finished})).into_response());
+        }
+    }
     Ok(
         match state
             .browser
@@ -2003,6 +2228,7 @@ async fn claim(
                 HostSetup {
                     configured: body.configured.unwrap_or(true),
                     supported: body.supported.unwrap_or(true),
+                    public_always: body.public_always.unwrap_or(false),
                 },
                 LONG_POLL,
             )

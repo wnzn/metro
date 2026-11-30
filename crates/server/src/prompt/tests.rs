@@ -410,16 +410,26 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(!off.contains("browser"));
     let (offered, bytes) = text(Availability::Offered);
     assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
+    for rule in [
+        "public HTTPS (no saved site needed)",
+        "configured private development site the requester controls",
+        "foreground Metro desktop",
+        "exact origin",
+        "per-run approval",
+        "Allow always for public HTTPS; private origins always ask",
+        "reload or Take over; use refs only on that document",
+    ] {
+        assert!(offered.contains(rule), "missing browser rule: {rule}");
+    }
     assert!(bytes > off_bytes);
     let (no_app, no_app_bytes) = text(Availability::NoApp);
-    assert!(no_app.contains("desktop app is offline"));
-    assert!(no_app.contains("Settings → Web search → Agent browser"));
+    assert!(no_app.contains("Desktop offline"));
     assert!(!no_app.contains("browser_snapshot"));
     assert_eq!(no_app_bytes, off_bytes);
     // An app online without sites is told apart from no app at all.
     let (no_sites, no_sites_bytes) = text(Availability::NoSites);
     assert!(no_sites.contains("online but has no sites"));
-    assert!(no_sites.contains("Settings → Web search → Agent browser"));
+    assert!(no_sites.contains("update that older app"));
     assert!(!no_sites.contains("browser_snapshot") && !no_sites.contains("offline"));
     assert_eq!(no_sites_bytes, off_bytes);
     // An app that can't browse there: its own reason, not "add sites".
@@ -428,9 +438,27 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     assert!(!unsupported.contains("no sites") && !unsupported.contains("add one"));
     assert!(!unsupported.contains("browser_snapshot"));
     assert_eq!(unsupported_bytes, off_bytes);
-    assert!(
-        text(Availability::TurnedOff)
-            .0
-            .contains("turned their agent browser off")
-    );
+    for (availability, fix) in [
+        (
+            Availability::AgentOptOut,
+            "Space owner: enable it in Space settings → Agents",
+        ),
+        (
+            Availability::ChatOptOut,
+            "Requester: enable Allow the browser in personal Chat",
+        ),
+        (
+            Availability::TurnedOff,
+            "They can choose Ask every time or Allow always",
+        ),
+        (Availability::Unknown, "then try again"),
+        (Availability::Offered, "Off, Ask every time or Allow always"),
+        (Availability::NoApp, "Requester: open Metro"),
+        (Availability::NoSites, "update that older app"),
+        (Availability::Unsupported, "check its status"),
+    ] {
+        let (note, _) = text(availability);
+        assert!(note.contains(crate::browser::SETTINGS), "{note}");
+        assert!(note.contains(fix), "{note}");
+    }
 }

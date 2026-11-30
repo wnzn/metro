@@ -65,7 +65,7 @@ const FIRST_COLOR: usize = 1;
 
 /// Every entry an agent's tool allowlist may hold. The web tools run on the
 /// computer of whoever asks (`crate::web_tools`), the browser in their
-/// desktop app (`crate::browser`; opt-in, never a default).
+/// desktop app (`crate::browser`; enabled by default, subject to policy).
 pub fn all_tools() -> Vec<String> {
     RunnerTool::ALL
         .iter()
@@ -82,8 +82,8 @@ pub fn all_tools() -> Vec<String> {
 }
 
 /// What a new agent gets. Pages tools are opt-in, even for the Space's
-/// built-in agent; web tools (0.7.0) and Space search (0.7.1) are on and
-/// owners can turn them off.
+/// built-in agent; web tools, Space search and Browse in Web are on by
+/// default, and owners can turn them off.
 pub(crate) fn default_tools() -> Vec<String> {
     RunnerTool::DEFAULT
         .iter()
@@ -93,6 +93,7 @@ pub(crate) fn default_tools() -> Vec<String> {
             crate::web_tools::WEB_SEARCH.to_owned(),
             crate::web_tools::WEB_FETCH.to_owned(),
             crate::agent_search::SPACE_SEARCH.to_owned(),
+            crate::browser::BROWSER.to_owned(),
         ])
         .collect()
 }
@@ -273,6 +274,21 @@ pub(crate) fn migrate_search_tool(conn: &Connection) -> anyhow::Result<()> {
     )? == 1
     {
         add_to_saved_lists(&tx, &[crate::agent_search::SPACE_SEARCH], |_| true)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.3): turn on Browse in Web on readable saved lists.
+pub(crate) fn migrate_browser_tool(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_browser_tool_v073', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        add_to_saved_lists(&tx, &[crate::browser::BROWSER], |_| true)?;
     }
     tx.commit()?;
     Ok(())

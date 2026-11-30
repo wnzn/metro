@@ -588,8 +588,9 @@ that conversation has loaded.
     web app, and where no web view is available, links open in a browser
     tab. Don't open private or credential-bearing links there. Agents
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
-    since 0.7.2 this desktop's sites for agents
-    are listed in **Settings → Web search → Agent browser**. In 0.7.1,
+    **Settings → Web search → Agent browser** shows this desktop's readiness
+    and saved sites. Public HTTPS browsing without a saved site and
+    **Allow always** for public HTTPS are in the source, not released. In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
     0.7.2 uses a message bridge instead on every platform, verified by a
     handshake; a scripted agent drove a real page with it on Linux

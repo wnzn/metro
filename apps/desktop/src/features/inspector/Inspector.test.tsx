@@ -560,7 +560,7 @@ test("Web: narrow Linux hides the browser under inspector settings and restores 
   expect(app.count("label:Close 127.0.0.1:3000")).toBe(1);
 });
 
-test("Agent browser settings save Ask me and Chat opt-in without offering unattended Allow", async () => {
+test("Agent browser settings on an older server save Ask every time and Chat opt-in", async () => {
   const f = world();
   let prefs = { personal_chat: false, mode: "off", spaces: [], online: false };
   const log = standard(f, {
@@ -575,11 +575,30 @@ test("Agent browser settings save Ask me and Chat opt-in without offering unatte
   await app.press("id:nav-settings:websearch");
   await app.waitFor("id:browser-mode:approve");
   expect(app.shows("id:browser-mode:allow")).toBe(false);
+  expect(app.shows("id:browser-mode:public_always")).toBe(false);
   await app.press("id:browser-mode:approve");
   await app.waitUntil(() => app.enabled("id:browser-chat-opt-in"));
   await app.press("id:browser-chat-opt-in");
   await app.waitUntil(() => log.filter(r => r.method === "PUT" && r.path === "/v1/browser/prefs").length === 2);
   expect(prefs).toMatchObject({ mode: "approve", personal_chat: true });
+});
+
+test("Agent browser settings explicitly save Allow always and can switch back to Ask", async () => {
+  const f = world();
+  let prefs = { personal_chat: true, mode: "allow", spaces: [], online: true, public_always_supported: true };
+  standard(f, {
+    "GET /v1/browser/prefs": () => ok(prefs),
+    "PUT /v1/browser/prefs": req => { prefs = { ...prefs, ...JSON.parse(req.body!) }; return ok(prefs); },
+  });
+  const app = await signIn(f);
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:websearch");
+  await app.waitFor("id:browser-mode:public_always");
+  expect(prefs.mode).toBe("allow");
+  await app.press("id:browser-mode:public_always");
+  await app.waitUntil(() => prefs.mode === "public_always" && app.enabled("id:browser-mode:approve"));
+  await app.press("id:browser-mode:approve");
+  await app.waitUntil(() => prefs.mode === "approve");
 });
 
 // ---------------------------------------------------------------- Files

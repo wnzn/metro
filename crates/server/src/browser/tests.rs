@@ -31,6 +31,47 @@ async fn state() -> AppState {
 const HOST: &str = "bh_0123456789abcdef0123456789abcdef";
 const OTHER_HOST: &str = "bh_fedcba9876543210fedcba9876543210";
 
+#[test]
+fn browser_open_matches_the_desktop_address_field() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../url-policy/testdata/host_vectors.json"
+    ))
+    .unwrap();
+    for vector in vectors["browser_addresses"].as_array().unwrap() {
+        let input = vector[0].as_str().unwrap();
+        let open = parse_call(OPEN, &json!({"url": input}));
+        assert_eq!(
+            open.ok().and_then(|c| c.address.map(|a| a.url)).as_deref(),
+            vector[1].as_str(),
+            "{input}"
+        );
+    }
+    assert!(address_from_input("localhost:443").unwrap().private);
+    assert!(address_from_input("host.tailnet.ts.net").unwrap().private);
+    assert!(
+        check_address("google.com").is_err(),
+        "reported pages still require a URL"
+    );
+}
+
+#[test]
+fn unavailable_and_policy_errors_point_to_browser_settings() {
+    for error in [
+        HostError::Offline,
+        HostError::NoSites,
+        HostError::Unsupported,
+        HostError::App("unavailable".into()),
+        HostError::App("policy_changed".into()),
+        HostError::App("policy_unverified".into()),
+        HostError::App("private_not_configured".into()),
+    ] {
+        assert!(
+            host_error_text(&error, "your").0.contains(SETTINGS),
+            "{error:?}"
+        );
+    }
+}
+
 /// alice's Space with bob in it, and the id of its agent.
 fn space(db: &Db) -> (String, String) {
     let Ok(s) = db.create_space("alice", "Lab", 10) else {
@@ -74,7 +115,7 @@ fn a_070_database_gains_the_tables_and_policy_defaults_to_approve() {
             .unwrap();
         init(&conn).unwrap();
         init(&conn).unwrap();
-        assert_eq!(prefs_in(&conn, "alice").unwrap(), (false, Mode::Approve));
+        assert_eq!(prefs_in(&conn, "alice").unwrap(), (true, Mode::Approve));
         assert_eq!(mode_in(&conn, "alice", Some("s1")).unwrap(), Mode::Approve);
     }
     let (sid, _) = space(&db);
@@ -112,7 +153,8 @@ fn every_call_needs_the_allowlist_membership_or_chat_opt_in_and_a_mode_that_isnt
         space: Some(sid.clone()),
         agent_id: Some(agent.clone()),
     };
-    // Opt-in: a new agent doesn't have it.
+    assert_eq!(grant.check(&db.lock()).unwrap(), Ok(Mode::Approve));
+    allow_browser(&db, &sid, false);
     assert!(grant.check(&db.lock()).unwrap().is_err());
     allow_browser(&db, &sid, true);
     assert_eq!(grant.check(&db.lock()).unwrap(), Ok(Mode::Approve));
@@ -126,12 +168,14 @@ fn every_call_needs_the_allowlist_membership_or_chat_opt_in_and_a_mode_that_isnt
     db.remove_member(&sid, "bob").unwrap();
     let err = grant.check(&db.lock()).unwrap().unwrap_err();
     assert!(err.contains("no longer a member"), "{err}");
-    // Personal Chat: only after the person's own opt-in.
+    // Personal Chat is available by default, unless the requester turns it off.
     let chat = Grant {
         user: "carol".into(),
         space: None,
         agent_id: None,
     };
+    assert_eq!(chat.check(&db.lock()).unwrap(), Ok(Mode::Approve));
+    set_prefs(&db.lock(), "carol", false, Mode::Approve).unwrap();
     assert!(chat.check(&db.lock()).unwrap().is_err());
     set_prefs(&db.lock(), "carol", true, Mode::Approve).unwrap();
     assert_eq!(chat.check(&db.lock()).unwrap(), Ok(Mode::Approve));
@@ -445,12 +489,15 @@ async fn permission_is_rechecked_at_claim_and_a_stopped_run_drops_its_job() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     let job = poll(&hosts, &db, "alice", HOST).await.unwrap();
     hosts
-        .complete(&db, "alice", HOST, &job.id, Err("taken_over".into()))
+        .complete(&db, "alice", HOST, &job.id, Err("credential_field".into()))
         .await
         .unwrap();
     let e = pending.await.unwrap().unwrap_err();
-    assert_eq!(e, HostError::App("taken_over".into()));
-    assert!(host_error_text(&e, "your").0.contains("took over the tab"));
+    assert_eq!(e, HostError::App("credential_field".into()));
+    let (text, code) = host_error_text(&e, "your");
+    assert_eq!(code, "credential_field");
+    assert!(text.contains("That field takes a password or other credential"));
+    assert!(text.contains("take over"));
 }
 
 /// A fake desktop app for `user`: answers approvals with `decide` and
@@ -463,19 +510,22 @@ fn fake_app(
     user: &'static str,
     decide: fn(&Value) -> &'static str,
 ) -> (tokio::task::JoinHandle<()>, Seen) {
+    fake_app_with(state, user, decide, HostSetup::READY)
+}
+
+fn fake_app_with(
+    state: &AppState,
+    user: &'static str,
+    decide: fn(&Value) -> &'static str,
+    setup: HostSetup,
+) -> (tokio::task::JoinHandle<()>, Seen) {
     let seen: Seen = Arc::default();
     let (state, log) = (state.clone(), seen.clone());
     let task = tokio::spawn(async move {
         loop {
             let Some(job) = state
                 .browser
-                .claim(
-                    &state.db,
-                    user,
-                    HOST,
-                    HostSetup::READY,
-                    Duration::from_millis(200),
-                )
+                .claim(&state.db, user, HOST, setup, Duration::from_millis(200))
                 .await
             else {
                 continue;
@@ -498,6 +548,184 @@ fn fake_app(
         }
     });
     (task, seen)
+}
+
+const PUBLIC_HOST: HostSetup = HostSetup {
+    public_always: true,
+    ..HostSetup::READY
+};
+
+#[tokio::test]
+async fn public_always_is_explicit_and_never_grants_private_or_later_ask() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let (app, seen) = fake_app_with(&state, "alice", |_| "approve", PUBLIC_HOST);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        state_at_start(&state, "alice", None).await,
+        Availability::Offered
+    );
+    let ctx = chat_ctx(&state, "alice");
+    let url = "https://www.google.com/";
+    ctx.call(OPEN, json!({"url": url})).await.unwrap();
+    ctx.call(OPEN, json!({"url": "https://127.0.0.1:8443/"}))
+        .await
+        .unwrap();
+    ctx.call(CONSOLE, json!({})).await.unwrap_err();
+    for mode in [Mode::Approve, Mode::Allow] {
+        set_prefs(&state.db.lock(), "alice", true, mode).unwrap();
+        // A fresh run tests legacy separately; the first Ask uses the same
+        // run and must not pick up the earlier automatic authorization.
+        let ctx = if mode == Mode::Approve {
+            ctx.clone()
+        } else {
+            chat_ctx(&state, "alice")
+        };
+        ctx.call(OPEN, json!({"url": url})).await.unwrap();
+    }
+    app.abort();
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.iter().map(|(op, _)| op.as_str()).collect::<Vec<_>>(),
+        [
+            "open", "approve", "open", "console", "approve", "open", "approve", "open"
+        ]
+    );
+    assert_eq!(
+        seen[0].1["public_always"],
+        json!({"origins": ["https://www.google.com"], "space_id": null})
+    );
+    assert_eq!(seen[1].1["origin"], "https://127.0.0.1:8443");
+    assert!(
+        seen[1..]
+            .iter()
+            .all(|(_, req)| req.get("public_always").is_none())
+    );
+}
+
+#[tokio::test]
+async fn browser_run_opens_more_than_32_origins_and_releases_its_state() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let (app, seen) = fake_app_with(&state, "alice", |_| "approve", PUBLIC_HOST);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    let run = ctx.turn.id.clone();
+    for i in 0..40 {
+        ctx.call(
+            OPEN,
+            json!({"url": format!("https://site{i}.example.com/")}),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(ctx.run().public_origins.len(), 40);
+    assert!(state.browser.lock().runs["alice"].contains(&run));
+    let origins = Arc::downgrade(&ctx.run);
+    drop(ctx);
+    assert!(origins.upgrade().is_none());
+    assert!(!state.browser.lock().runs.contains_key("alice"));
+    assert_eq!(seen.lock().unwrap().len(), 40);
+    app.abort();
+}
+
+#[tokio::test]
+async fn an_unverified_automatic_open_asks_and_retries_with_explicit_consent_only() {
+    let state = state().await;
+    set_prefs(&state.db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+    let app = tokio::spawn({
+        let state = state.clone();
+        async move {
+            for op in ["open", "approve", "open"] {
+                let job = state
+                    .browser
+                    .claim(
+                        &state.db,
+                        "alice",
+                        HOST,
+                        PUBLIC_HOST,
+                        Duration::from_secs(2),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(job.op, op);
+                let answer = match op {
+                    "approve" => Ok(json!({"v": 1, "decision": "approve"})),
+                    _ if job.request.get("public_always").is_some() => {
+                        Err("policy_unverified".into())
+                    }
+                    _ => Ok(json!({"v": 1, "url": job.request["url"], "title": "Page"})),
+                };
+                state
+                    .browser
+                    .complete(&state.db, "alice", HOST, &job.id, answer)
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    let result = ctx.call(OPEN, json!({"url": "https://example.com/"})).await;
+    assert!(result.is_ok(), "{result:?}");
+    app.await.unwrap();
+    assert_eq!(ctx.run().origins, ["https://example.com"]);
+    assert!(ctx.run().public_origins.is_empty());
+}
+
+#[tokio::test]
+async fn automatic_jobs_are_revoked_at_claim_and_result_after_mode_changes() {
+    let state = state().await;
+    let db = &state.db;
+    let hosts = &state.browser;
+    let grant = Grant {
+        user: "alice".into(),
+        space: None,
+        agent_id: None,
+    };
+    hosts
+        .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_millis(1))
+        .await;
+    for claimed in [false, true] {
+        set_prefs(&db.lock(), "alice", true, Mode::PublicAlways).unwrap();
+        let (hosts2, grant2) = (hosts.clone(), grant.clone());
+        let pending = tokio::spawn(async move {
+            hosts2
+                .dispatch(
+                    &grant2,
+                    HOST,
+                    "open",
+                    json!({"public_always": {"space_id": null}}),
+                    Duration::from_secs(2),
+                )
+                .await
+        });
+        let job = if claimed {
+            Some(
+                hosts
+                    .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_secs(1))
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        set_prefs(&db.lock(), "alice", true, Mode::Approve).unwrap();
+        if let Some(job) = job {
+            hosts
+                .complete(db, "alice", HOST, &job.id, Ok(json!({"v": 1})))
+                .await
+                .unwrap();
+        } else {
+            assert!(
+                hosts
+                    .claim(db, "alice", HOST, PUBLIC_HOST, Duration::from_millis(100))
+                    .await
+                    .is_none()
+            );
+        }
+        assert!(matches!(pending.await.unwrap(), Err(HostError::Revoked(_))));
+    }
 }
 
 fn chat_events(state: &AppState, user: &str) -> Vec<(String, String)> {
@@ -565,7 +793,7 @@ async fn asks_for_each_exact_development_origin_in_a_run() {
         .unwrap_err();
     assert!(
         err.to_string()
-            .contains("You didn't let the agent use that development origin"),
+            .contains("You didn't let the agent use that origin"),
         "{err}"
     );
     app.abort();
@@ -645,7 +873,7 @@ async fn legacy_allow_still_asks_and_off_or_no_app_offers_nothing() {
     );
     let err = ctx.call(SNAPSHOT, json!({})).await.unwrap_err();
     assert!(
-        err.to_string().contains("turned their agent browser off"),
+        err.to_string().contains("turned their browser off") && err.to_string().contains(SETTINGS),
         "{err}"
     );
 }
@@ -665,10 +893,12 @@ fn long_poll(
 const NO_SITES: HostSetup = HostSetup {
     configured: false,
     supported: true,
+    public_always: false,
 };
 const UNSUPPORTED: HostSetup = HostSetup {
     configured: true,
     supported: false,
+    public_always: false,
 };
 
 fn snapshot_job(hosts: &Hosts, grant: &Grant) -> tokio::task::JoinHandle<Result<Value, HostError>> {
@@ -734,11 +964,14 @@ async fn an_app_without_sites_is_online_but_never_gets_a_job() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("online but has no sites"), "{err}");
-    assert!(err.contains(SETTINGS), "{err}");
+    assert!(
+        err.contains("Update that older app") && err.contains(SETTINGS),
+        "{err}"
+    );
     let (text, code) = host_error_text(&HostError::Offline, "your");
     assert_eq!(code, "offline");
     assert!(
-        text.contains("is offline") && text.contains(SETTINGS),
+        text.contains("is offline") && text.contains("Open the desktop app"),
         "{text}"
     );
     assert!(
@@ -819,6 +1052,7 @@ async fn an_app_that_cant_browse_is_online_gets_no_job_and_ranks_below_one_witho
             HostSetup {
                 configured: false,
                 supported: false,
+                public_always: false,
             },
             Duration::from_millis(1),
         )

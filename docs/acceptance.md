@@ -3,6 +3,163 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: public HTTPS agent browser (2026-12-01, local)
+
+- Targeted Metro server browser unit tests and HTTP tests exercised opt-ins,
+  legacy `allow`, explicit `public_always`, rechecks at claim and result
+  after switching back to Ask, and the legacy claim shapes.
+- NSH typecheck and targeted browser, bridge, settings and inspector tests
+  used fake page or server jobs. They cover approval once for the exact
+  origin without saving, no approval for a new origin by default, public
+  automatic authorization only under the new policy, unsupported and Off
+  states, and reloading 50 saved sites without dropping valid entries.
+- `apps/desktop/dev/screenshots/check-browser-layout.sh` ran three native
+  Xvfb checks with stock NSH 0.6.1, GTK 4.18.6 and WebKitGTK 2.54.0 in
+  a network-isolated Linux container. With no sites, the real WebView
+  handshake passed. The fixture refused automatic private browsing and
+  refused an unconfigured loopback origin. After local configuration and
+  approval, it opened the loopback page, read it and clicked its button;
+  the next read confirmed the click. It refused to read the value of or
+  type into the fixture's marked credential field. The other two checks
+  verified the hidden viewport in light and dark.
+
+The independent gate on `f72df09` passed NSH typecheck and all 1,220
+desktop tests across 93 files. Its full-app Linux GTK/WebKitGTK run used
+a synthetic public-shaped hostname and a valid HTTPS certificate from
+the isolated container's disposable CA. The real desktop and server
+opened, read, typed and clicked on the controlled page with no saved
+sites, first after exact-origin approval and then without prompting under
+**Allow always**. The fixture observed the input and click; a subsequent
+snapshot and console read confirmed the change. Switching back to Ask
+prompted on a subsequent run, as did legacy `allow`. The fixture target
+was mapped to loopback inside the container; no public internet target was
+contacted.
+
+The same gate's full server suite reported 941 passed, 1 failed and 1
+ignored. The sole failure was `typical_space_and_chat_prompts_stay_small`:
+the Space and Chat system prompts measured 4,120 and 2,905 characters.
+The first wording-only attempt measured 4,076 and 2,900; the latter still
+failed the strict `< 2,900` assertion.
+
+With the shorter notes, the exact size test passed against a freshly built
+server, with all assertions unchanged. The Space tuple (system characters,
+tool-schema characters, tools) was `(4076, 3876, 8)` and Chat was
+`(2895, 1547, 3)`. The `--lib prompt` filter passed 13 tests, `--lib
+browser` passed 17, and the browser and web-search integration suites
+passed 2 and 21, respectively. No failures or ignored tests in those runs.
+
+The final source-only gate at `2343174` reran the full server suite:
+**942 passed, 0 failed, 1 ignored** (the manual grouped-history benchmark).
+The prompt-size guard passed in the full suite and in isolation. Matching
+desktop and launcher Git trees carried forward the NSH typecheck, **1,220
+desktop tests** across 93 files and all three Linux GTK/WebKitGTK native
+fixture checks. The full-app controlled HTTPS run used the earlier
+`f72df09` server; it was not repeated at `2343174`. No physical Linux
+session, macOS or Windows was tested for this change.
+
+The 0.7.3 browser review follow-up passed 19 Rust browser-filtered tests,
+2 browser HTTP tests and 21 web-search HTTP tests. The isolated prompt
+guard passed with Space `(4076, 3876, 8)` and Chat `(2888, 1547, 3)`.
+`cargo fmt --all --check` and server Clippy with warnings denied passed.
+NSH typecheck and the full desktop suite passed: 1,221 tests across 93
+files, with no failures.
+Three Linux GTK/WebKitGTK fixture checks passed again, including refusal
+to click or type into the marked credential field.
+
+For the local 0.7.3 preparation, `cargo metadata --offline --locked
+--no-deps --format-version 1` reported all ten workspace crates at 0.7.3.
+The lockfile comparison found only those ten version changes.
+`python3 -I packaging/release_policy.py version` reported `version=0.7.3`
+and `prerelease=false`. One policy test failed before the bump was
+committed: its no-bump case compared the new working-tree version with
+the old `HEAD`. After the bump was committed,
+`python3 -B -m unittest discover -s packaging -p 'test_release_*.py'`
+passed all 81 tests (assets, policy and workflows). These are local
+checks, not a publication record.
+
+### Source only: Google in the native Web tab (local)
+
+Reused the real Linux GTK/WebKitGTK app harness under Xvfb (NSH 0.6.1,
+GTK 4.18.6, WebKitGTK 2.54.0) with a fresh server and desktop profile,
+no saved sites and no `METRO_BROWSER_DEV_ORIGINS`. The container had
+outbound HTTPS for this check. A local scripted agent received
+`can you open google.com on the browser` via the normal Space-room
+message route. Its only calls were `browser_open("https://www.google.com")`
+and `browser_snapshot`; there was no typing, click or form submission on
+Google.
+
+- **Ask every time** (default): the inspector's Web tab asked for
+  `https://www.google.com`. The operator clicked **Allow for this run**.
+  The Web tab showed Google and both tools returned the Google page.
+- **Allow always**: after changing the default in Settings, still with zero
+  saved sites, the operator minimized the inspector before sending the
+  same message. The agent's first page opened the Web tab and showed
+  Google. Both tools succeeded; the run asked for no approval.
+
+Both snapshots returned `Page: Google — https://www.google.com/` and
+page text including `Sign in` and `Philippines`. The event log shows one
+approval and one approval resolution (both for Ask), four successful
+tool results and no errors. Earlier Ask attempts showed Google and returned
+its snapshot, but `browser_open` reported `no_page`, even after waiting
+past an initial blank page. The final fix also confirms an already
+loaded page again if a trailing navigation notice interrupts the read.
+It does not navigate twice. The final screenshots and sanitized tool
+results are under `~/.cache/metro-071/scratch/google-live-073.psXXXD/`:
+`default-zero-sites.png`, `ask-approval.png`, `ask-google.png`,
+`always-zero-sites.png`, `always-before.png`, `always-google.png`,
+`tool-results.jsonl` and `events.json`. This was a source build under
+Xvfb with a scripted model, not a release or physical desktop check.
+NSH typecheck, 31 browser tests, 24 bridge tests, 3 browser-settings
+tests, 5 inspector layout tests and all 3 native GTK fixture checks
+passed after the fix.
+
+The settings-link and bare-host follow-up passed NSH typecheck, 32
+desktop browser tests, 5 inspector layout tests, 21 Rust browser-filtered
+tests and 2 browser HTTP tests. The prompt guard passed at
+`(4095, 3876, 8)` for Space and `(2893, 1547, 3)` for Chat. Shared address
+vectors exercise both the address field and `browser_open`.
+
+### Source only: Google with fresh browser defaults (local)
+
+With a fresh SQLite database and desktop profile in the same outbound
+Linux GTK/WebKitGTK harness, the normal create-Space route produced a
+built-in agent with **Browse in Web** already enabled. The new account
+reported the personal Chat browser switch on and **Ask every time**.
+There were no saved sites, agent tool edits or preference writes.
+
+The scripted model received `can you open google.com on the browser`
+once in the Space and once in personal Chat. In both runs it sent
+`browser_open("www.google.com")` and `browser_snapshot`. Each run showed
+one approval card for `https://www.google.com`. After **Allow for this
+run**, the Web tab showed Google; both tools succeeded and the snapshot
+returned Google's page text. Neither run clicked or typed on Google
+or submitted a form. In the Space run, **Browser settings…** first took
+the operator to the Agent browser section, and returning to Web left the
+same approval pending.
+
+Screenshots (`space-approval.png`, `approval-settings-destination.png`,
+`space-google.png`, `chat-approval.png`, `chat-google.png`), the initial
+settings and catalogue, and sanitized tool and event results are under
+`~/.cache/metro-071/scratch/google-default-073.EdxzjD/`. This is local
+Xvfb evidence with a scripted model, not a release check.
+
+The full Rust server suite passed **947 tests, 0 failures, 1 ignored**.
+It covered the 0.7.2-shaped database upgrade and confirmed that later
+owner and Chat opt-outs survive restart. The isolated prompt guard
+passed at `(4065, 3876, 8)` for Space and `(2897, 1547, 3)` for Chat.
+Server Clippy with warnings denied, Cargo formatting, and NSH typecheck
+passed. Affected desktop suites passed: browser (32), inspector layout
+(5), inspector (40), browser settings (4), and web search settings (18).
+
+The final source cleanup restored the 0.7.2 Room identity verbatim. The
+unchanged prompt guard passed at `(4094, 3876, 8)` for Space and
+`(2878, 1547, 3)` for Chat. The Rust prompt and browser tests, server
+Clippy, formatting, NSH typecheck, browser settings and inspector layout
+tests passed. A native GTK/WebKitGTK check with outbound networking
+disabled confirmed that **Browser settings…** shows the Agent browser
+heading, Status and policy controls without answering the pending
+approval. Screenshot: `~/.cache/metro-071/scratch/browser-settings-heading.3TqVmD/heading-visible.png`.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)

@@ -48,6 +48,13 @@ The rules describe the current source. For the published changes, see
 
 ### Working on Metro
 
+- Build what the owner asked for. Don't invent limits, caps, prerequisites
+  or narrower scopes, and don't remove or merge requested choices. Write
+  the request as concrete scenarios (for example, "open google.com in the
+  browser") and check the design against them. If a safety limit seems
+  necessary, raise it with the owner before building it and make it a
+  setting with a sensible default. Reviews check that the literal
+  scenarios work.
 - Stay inside the files you were assigned. Don't edit another lane's files;
   report what needs to change instead.
 - Never commit secrets. Generate tokens locally, and keep `.env` out of git.
@@ -124,7 +131,7 @@ The rules describe the current source. For the published changes, see
   API does. `default_tools` (new agents, and agents created without a list)
   holds the runner tools (`workspace.list`, `.read`, `.write`, `.shell`,
   `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search`,
-  `web_fetch` and `space_search`. One-time startup migrations, each guarded in `metro_meta`,
+  `web_fetch`, `space_search` and `browser`. One-time startup migrations, each guarded in `metro_meta`,
   add tools to saved lists and keep every existing entry:
   - 0.6.4: whichever of `workspace.write` and `workspace.shell` is missing,
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
@@ -134,9 +141,10 @@ The rules describe the current source. For the published changes, see
     then `skill.read` to every readable list holding `workspace.read`.
   - 0.7.1: `space_search` to every readable list
     (`agent_space_search_v071`).
+  - 0.7.3 (source): `browser` to every readable list
+    (`agent_browser_tool_v073`). Owners can remove it after the upgrade.
 
-  Shell stays gated by the shell policy below. `browser` (since 0.7.1)
-  is opt-in: never in `default_tools`, and no migration adds it.
+  Shell and browser stay gated by their own policies below.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items
@@ -646,24 +654,21 @@ The rules describe the current source. For the published changes, see
 
 ### Agent browser
 
-- `browser` in an agent's allowlist (or the person's Chat opt-in, off by
-  default) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
+- `browser` in an agent's allowlist (or the person's Chat browser switch,
+  both on by default in the source) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
-  runner, another person's app or the web app. The desktop claims work
-  only while it has at least one exact origin (shown **Ready**; else
-  **Off**) in Settings → Web search → Agent browser: a device-only list
-  (never synced; at most 32; https or http on a private address; the
-  server sees only origins relayed for approval), plus legacy
-  `METRO_BROWSER_DEV_ORIGINS` (a JSON array, at most 32, all or nothing),
-  shown read-only. Each claim says whether the app has sites
-  (`configured`) and, independently, whether its web view can run agent
-  actions (`supported`: shows pages and passed a harmless message-bridge
-  handshake). The bridge is the one transport on every platform; it
-  never uses or depends on `evaluate`, even where advertised.
-  Either false: the app counts as online but gets no job. Ready needs
-  both (and a policy not Off everywhere); unsupported shows Off with
+  runner, another person's app or the web app. For unreleased public
+  HTTPS browsing, the desktop needs a working WebView, not a saved site.
+  Saved sites are device-only and byte-bounded, with no count ceiling;
+  legacy `METRO_BROWSER_DEV_ORIGINS` is read-only (at most 32, all or
+  nothing). A private development origin needs explicit local
+  configuration before asking for approval. New hosts send `configured:
+  true` for old servers, `supported` after a harmless message-bridge
+  handshake, and `public_always` to advertise the new job support. The
+  bridge never uses `evaluate`, even where advertised. Unsupported hosts
+  count as online but get no job, showing Off with
   "This computer’s browser can’t run agent actions yet." The bridge
   injects only Metro's fixed snapshot/click/type/console scripts, adds no
   arbitrary or trusted input, takes one bounded untrusted answer per
@@ -672,36 +677,52 @@ The rules describe the current source. For the published changes, see
   0.7.1 needed `evaluate`, so it can't automate stock NSH 0.6.1 Linux
   GTK/WebKitGTK; a local build of the 0.7.2 bridge drove a real page there in the
   recorded live gate (`docs/acceptance.md`); macOS and Windows stay
-  unverified. A 0.7.1 server refuses the claim's new fields (422, unknown
-  field): the app then sends `{host}` only, and only while ready; other
-  refusals still stop the host. No ready app online at run start:
-  no tools, and the model gets a distinct note (offline, no sites, or
-  unsupported); the same reasons fail a call visibly.
+  unverified. An unknown-field 422 falls back to the 0.7.2 claim, then to
+  `{host}` only while ready for 0.7.1; permission refusals never fall back.
+  If the tool is unoffered, the model gets the reason and where to check
+  (agent or Chat switch off, policy off, offline, unsupported or older
+  host without sites).
   Every call, claim and result rechecks membership, the allowlist (or Chat
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
-  alone set and approve it): `off` / `approve` (default; legacy `allow`
-  also requires approval), a
-  personal default plus per-Space overrides (`null` inherits), removed on
-  leaving and with the Space. Every exact origin needs approval per run and
-  host, and ordinary UI/functional testing only while the tab is in the
-  foreground; approving and every action need the desktop app in the
-  foreground. An unlisted origin may be allowed for that run only, or with
-  **Always allow this site** (adds it to the device list, then approves);
-  neither skips later runs' approval, and adding a site in Settings
-  approves no run. Use only on controlled test sites; no security
-  testing. Approvals are `browser_approval` /
+  alone set and approve it): `off` / `approve` (default, **Ask every
+  time**; legacy `allow` also asks) / `public_always` (**Allow always**,
+  a new explicit option). A personal default plus per-Space overrides
+  (`null` inherits), removed on leaving and with the Space.
+  The 0.7.3 source enables the personal Chat browser switch once
+  (`browser_chat_default_v073`): old saved Off values cannot be
+  distinguished from the old default. Later changes persist; the
+  migration changes no browser policy or Space override.
+  **Ask every time** asks per exact site, once per run and host.
+  **Allow always** lets an enabled agent open any public HTTPS site without
+  asking, including sites a page links to. What it types or opens can send
+  conversation content to those sites. Private origins always ask.
+  **Allow for this run** does not save a site. Automatic grants are
+  separate from approvals; recheck policy at delivery, before automatic
+  action and at its result. If the desktop can't read the policy, it asks
+  for approval before opening instead, keeping existing tabs. Only a
+  confirmed revocation closes affected automatic tabs, not ones the person
+  approved or took over. Per-run grants expire when the run ends. A 0.7.2
+  desktop can't load settings with a default of `public_always` and still
+  asks per site. No security testing. A scheduled prompt can open public
+  sites without asking under **Allow always** while the app is foregrounded.
+  Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
-  minutes; pending ones expire at restart.
-- Addresses: https, or http on a private address (literal host only, no
-  DNS); public http, other schemes and userinfo are refused. The app stops
+  minutes; pending ones expire at restart. **Browser settings…** on the
+  card opens Settings → Web search → Agent browser without answering it.
+- Addresses: public HTTPS, or HTTP(S) on a configured private address
+  (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
+  userinfo are refused. The address field and `browser_open` accept bare
+  addresses, adding HTTPS for public hosts and HTTP for local/private hosts
+  eligible for plain HTTP. The app stops
   top-level navigations outside approved origins when NSH reports them.
   This is not network isolation: it doesn't prevent the initial request or
   restrict requests made by the page.
 - The app's Web tab is the browser: up to four private tabs, one per run
   for agents, shown live with Take over (agent calls then wait up to 20 s,
   then fail `taken_over`). Full slots refuse new tabs; never evict.
+  The first automatic page opens the inspector's Web tab.
   Fixed DOM actions check the live origin, document and snapshot in the
   same evaluation as input and optional submit. No trusted/native input,
   arbitrary evaluation tool, security testing or screenshots. Click/type
@@ -709,8 +730,8 @@ The rules describe the current source. For the published changes, see
   inspector and conversation changes and clear on disconnect.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
-  model only in a `<web-data>` block, never history. Password values are
-  never read.
+  model only in a `<web-data>` block, never history. Metro omits recognized
+  credential field values and refuses click and type with `credential_field`.
 
 ### Pages
 

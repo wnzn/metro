@@ -297,6 +297,7 @@ test("browser: Take over while a type is out abandons it as outcome-unknown", as
 test("browser: action answers must match their schema; page errors pass only from the fixed set", async () => {
   for (const [answer, expected] of [
     [{ error: "not_editable" }, { ok: false, error: "not_editable" }],
+    [{ error: "credential_field" }, { ok: false, error: "credential_field" }],
     [{ error: "unknown_ref" }, { ok: false, error: "unknown_ref" }],
     [{ error: "no_page" }, { ok: false, error: "no_page" }],
     [{ error: "hidden" }, { ok: false, error: "action_uncertain" }],
@@ -331,11 +332,11 @@ test("browser: reads check the answer's address; a read lost to navigation is no
 const approve = (request: Record<string, unknown>) =>
   ({ id: `bj_${"a".repeat(32)}`, op: "approve", request: { approval_id: "ba-1", run_id: "run-1", kind: "origin", agent: "Scout", ...request } });
 
-test("approvals: an exact origin that is the URL's own is shown, with listed", () => {
+test("approvals: an exact origin that is the URL's own is shown, with its private-site flag", () => {
   const r = approvalRequest(approve({ url: "http://localhost:5173/app?x=1", origin: "http://localhost:5173" }));
   expect(r).toEqual({
     jobId: `bj_${"a".repeat(32)}`, approvalId: "ba-1", kind: "origin", url: "http://localhost:5173/app?x=1",
-    origin: "http://localhost:5173", agent: "Scout", listed: false,
+    origin: "http://localhost:5173", agent: "Scout", privateSite: true,
   });
   for (const bad of [
     { url: "http://localhost:5173/" },
@@ -358,7 +359,7 @@ test("approvals: a malformed request is denied without showing a card", async ()
   expect(approvals().length).toBe(0);
   const pending = runJob(approve({ url: "http://localhost:5173/", origin: "http://localhost:5173" }));
   await tick();
-  expect(approvals().map(a => [a.origin, a.listed])).toEqual([["http://localhost:5173", false]]);
+  expect(approvals().map(a => [a.origin, a.privateSite])).toEqual([["http://localhost:5173", true]]);
   decide(`bj_${"a".repeat(32)}`, "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
 });

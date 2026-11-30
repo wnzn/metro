@@ -4,32 +4,23 @@
 // this, and only where it can show web pages and run scripts in them; the
 // web app never claims, so agents are told the browser isn't available.
 //
-// Every claim, re-read each time, says whether this app has development
-// sites (`configured`; never the list) and whether its web view can run
-// agent actions (`supported`: a real web view answered the message bridge's
-// handshake, bridgeSupport in bridge.ts). The desktop claims even when
-// either is false, so the server sees it online, but it's given no job
-// then, and a job that still arrives (say the list emptied during a long
-// poll) is refused as `unavailable`.
-//
-// A server from before these fields (Metro 0.7.1) refuses them as unknown
-// (HTTP 422, "unknown field"). The app then claims as older apps did: `{host}` only,
-// and only while it is configured and supported; while it isn't, it doesn't
-// claim at all, so that server counts it offline. Other refusals (401, 403,
-// 404) still stop the host; they never switch it to the older claim.
+// Readiness depends on the WebView handshake, not saved sites. New hosts
+// advertise automatic public browsing separately. An unknown-field refusal
+// falls back to the 0.7.2 claim, then the 0.7.1 ready-only claim. A
+// permission refusal never selects a fallback.
 //
 // The host id is random per app start and never stored; jobs for a run
 // stick to the host that started serving them while it stays online.
 
 import { lifecycle, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
-import type { BrowserCapability, BrowserJob } from "../../api/browser";
+import type { BrowserCapability, BrowserClaim, BrowserJob, BrowserPrefs } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
-import { checkPage, exactOrigin, MAX_BROWSER_SITES } from "./addresses";
-import { browserVisible, jobGone, pageOnScreen, resetBrowser, runJob } from "./browser";
+import { checkPage, exactOrigin, privateAgentHost } from "./addresses";
+import { browserVisible, closeTab, forgetRunOrigins, jobGone, pageOnScreen, resetBrowser, revealBrowser, runJob, tabs } from "./browser";
 import { bridgeSupport } from "./bridge";
-import { browserSitesConfigured, browserSitesReady, watchBrowserSites } from "./browserSites";
+import { browserSitesReady, isBrowserSite } from "./browserSites";
 
 /** Jobs run at once (approvals wait for the person, so they mustn't block the rest). */
 const MAX_RUNNING = 4;
@@ -40,7 +31,7 @@ export const MAX_APPROVED_RUNS = 64;
 
 export type HostClient = {
   /** `capability` null: the older claim, `{host}` only (servers before 0.7.2). */
-  browserClaim(host: string, capability: BrowserCapability | null, signal?: AbortSignal): Promise<BrowserJob | null>;
+  browserClaim(host: string, capability: BrowserCapability | null, signal?: AbortSignal, approvedRuns?: string[]): Promise<BrowserClaim | null>;
   browserResult(id: string, host: string, answer: Awaited<ReturnType<typeof runJob>>): Promise<unknown>;
 };
 
@@ -83,10 +74,11 @@ export async function serveBrowser(
   host = `bh_${hex(16)}`,
   capability: () => BrowserCapability = () => ({ configured: true, supported: true }),
   watch?: (changed: () => void) => () => void,
+  consent?: { runs(): string[]; forget(runs: string[]): void },
 ): Promise<"stopped" | "refused"> {
   let running = 0;
   let backoff = 1_000;
-  let older = false;
+  let protocol: "current" | "readiness" | "legacy" = "current";
   let freed: (() => void) | null = null;
   const sleep = (ms: number) => new Promise<void>(r => { const t = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
   const answer = (id: string, a: Awaited<ReturnType<typeof runJob>>) =>
@@ -98,7 +90,7 @@ export async function serveBrowser(
     }
     const sent = capability();
     const able = sent.configured && sent.supported;
-    if (older && !able) {
+    if (protocol === "legacy" && !able) {
       // The older server can't be told: don't claim until this app is able.
       await new Promise<void>(r => {
         const unwatch = watch ? watch(() => { if (canServe(capability())) done(); }) : () => {};
@@ -112,15 +104,20 @@ export async function serveBrowser(
     const abort = () => claim.abort();
     signal.addEventListener("abort", abort, { once: true });
     const unwatch = !able && watch ? watch(() => { if (canServe(capability())) claim.abort(); }) : () => {};
-    let job: BrowserJob | null;
+    let job: BrowserClaim | null;
     const began = Date.now();
     try {
-      job = await client.browserClaim(host, older ? null : sent, claim.signal);
+      job = await client.browserClaim(host, protocol === "legacy" ? null
+        : protocol === "readiness" ? { configured: sent.configured, supported: sent.supported } : sent, claim.signal,
+        protocol === "current" && sent.publicAlways ? consent?.runs() : undefined);
       backoff = 1_000;
     } catch (e) {
       if (signal.aborted || !live()) return "stopped";
       if (claim.signal.aborted) continue; // it became able: claim again, saying so
-      if (!older && olderClaimRefused(e)) { older = true; continue; }
+      if (protocol !== "legacy" && olderClaimRefused(e)) {
+        protocol = protocol === "current" && sent.publicAlways ? "readiness" : "legacy";
+        continue;
+      }
       // 401/403/404: this server can't serve the browser for this session.
       if (e instanceof ApiError && e.kind !== "network" && e.kind !== "timeout" && !e.transient) return "refused";
       await sleep(backoff);
@@ -136,6 +133,10 @@ export async function serveBrowser(
       continue;
     }
     if (!live()) continue;
+    if ("finishedRuns" in job) {
+      consent?.forget(job.finishedRuns);
+      continue;
+    }
     if (!able || !canServe(capability())) {
       void answer(job.id, UNAVAILABLE);
       continue;
@@ -156,6 +157,31 @@ export async function serveBrowser(
 }
 
 let stop: AbortController | null = null;
+let policyGeneration = 0;
+let editingPolicy = false;
+const automaticTabs = new Map<string, { space: string | null; finished?: boolean }>();
+
+const allowsAutomatic = (prefs: BrowserPrefs, space: string | null) =>
+  space === null ? prefs.personalChat && prefs.mode === "public_always"
+    : (prefs.spaces[space] ?? prefs.mode) === "public_always";
+
+function applyBrowserPolicy(prefs: BrowserPrefs) {
+  for (const [id, policy] of automaticTabs) {
+    const tab = untracked(tabs).find(t => t.id === id);
+    if (!tab) automaticTabs.delete(id);
+    else if (!allowsAutomatic(prefs, policy.space) && !tab.takenOver) {
+      automaticTabs.delete(id);
+      closeTab(id);
+    }
+  }
+}
+
+/** Pause automatic work during edits; close tabs only on confirmed revocation. */
+export function browserPolicyChanging(editing = false, prefs?: BrowserPrefs) {
+  editingPolicy = editing;
+  policyGeneration++;
+  if (prefs) applyBrowserPolicy(prefs);
+}
 
 onSessionStart(() => {
   stop?.abort();
@@ -167,22 +193,20 @@ onSessionStart(() => {
   const current = () => live() && !controller.signal.aborted;
   browserHostStatus.set("starting");
   const capability = (): BrowserCapability => ({
-    configured: untracked(browserSitesConfigured),
+    configured: true,
     supported: untracked(browserSupported) === true,
+    publicAlways: true,
   });
   const ready = () => canServe(capability());
-  const changes = new Set<() => void>();
-  const unwatchSites = watchBrowserSites(() => { for (const f of [...changes]) f(); });
-  controller.signal.addEventListener("abort", unwatchSites, { once: true });
-  const watch = (f: () => void) => { changes.add(f); return () => { changes.delete(f); }; };
-  void Promise.all([bridgeSupport(), browserSitesReady]).then(async ([supported]) => {
+  void bridgeSupport().then(async supported => {
     const client = apiClient();
     if (!client || !current()) return;
     browserSupported.set(supported);
     browserHostStatus.set("serving");
-    const ended = await serveBrowser(client, current, controller.signal, developmentJobs(ready,
-      () => live() && untracked(lifecycle) === "active",
-      () => untracked(browserVisible), pageOnScreen), undefined, capability, watch);
+    const jobs = browserJobs(ready,
+      () => current() && untracked(lifecycle) === "active",
+      () => untracked(browserVisible), pageOnScreen, client.browserPrefs);
+    const ended = await serveBrowser(client, current, controller.signal, jobs, undefined, capability, undefined, jobs);
     if (stop === controller) browserHostStatus.set(ended === "refused" ? "refused" : "off");
   }).catch(() => { if (stop === controller) browserHostStatus.set("off"); });
 });
@@ -191,21 +215,22 @@ onSessionStart(() => {
  * Local consent, bound to this desktop session, the run and one exact
  * canonical origin. An approval needs a well-formed exact origin matching
  * its URL, the app in use, an explicit Approve and the Web tab still shown;
- * the origin needn't be listed (the card can allow it for this run only or
- * add it first). Every job needs `able` (sites listed and a capable web
- * view); the others also the app in use and the Web tab shown, and touch
- * only origins approved for their run. Removing a site revokes no run's
- * approvals; emptying the list stops all jobs. At most MAX_APPROVED_RUNS runs and MAX_BROWSER_SITES origins
- * per run are remembered.
+ * only private origins must be configured. Automatic authorization uses
+ * only public HTTPS and rechecks the current policy before each job. The
+ * host still fences all jobs to the exact origins and foreground tab.
  */
-export function developmentJobs(
+export function browserJobs(
   able: () => boolean, active: () => boolean, visible: () => boolean,
   /** The page itself is on screen (a placed, non-empty slot); approvals need only `visible`. */
   shown: () => boolean = visible,
+  readPrefs?: () => Promise<BrowserPrefs>,
+  privateConfigured: (origin: string) => boolean = isBrowserSite,
 ) {
   const approved = new Map<string, Set<string>>();
   const deny = { ok: true as const, response: { v: 1, decision: "deny" } };
-  return async (job: BrowserJob): ReturnType<typeof runJob> => {
+  const changed = { ok: false as const, error: "policy_changed" };
+  const generation = () => policyGeneration;
+  const serve = async (job: BrowserJob): ReturnType<typeof runJob> => {
     const run = job.request.run_id;
     if (typeof run !== "string" || !run) return { ok: false, error: "failed" };
     const origin = (value: unknown) => {
@@ -215,15 +240,20 @@ export function developmentJobs(
     if (job.op === "approve") {
       const exact = exactOrigin(job.request.origin);
       const target = exact.ok && exact.origin === job.request.origin ? exact.origin : "";
-      const had = approved.get(run);
-      if (!target || job.request.kind !== "origin" || origin(job.request.url) !== target || !able() || !active()
-        || (!had?.has(target) && (had?.size ?? 0) >= MAX_BROWSER_SITES)) {
+      if (!target || job.request.kind !== "origin" || origin(job.request.url) !== target || !able() || !active() || editingPolicy) {
         return deny;
       }
+      const privateSite = privateAgentHost(new URL(target).hostname);
+      if (privateSite) {
+        await browserSitesReady;
+        if (!privateConfigured(target)) return { ok: false, error: "private_not_configured" };
+        if (!able() || !active() || editingPolicy) return deny;
+      }
+      const before = generation();
       const answer = await runJob(job);
-      if (answer.ok && answer.response.decision === "approve" && able() && active() && visible()) {
+      if (answer.ok && answer.response.decision === "approve" && able() && active() && visible() && generation() === before) {
+        if (privateSite && !privateConfigured(target)) return { ok: false, error: "private_not_configured" };
         const origins = approved.get(run) ?? new Set<string>();
-        if (!origins.has(target) && origins.size >= MAX_BROWSER_SITES) return deny;
         origins.add(target);
         approved.delete(run);
         if (approved.size >= MAX_APPROVED_RUNS) approved.delete(approved.keys().next().value!);
@@ -233,22 +263,81 @@ export function developmentJobs(
       return deny;
     }
     if (!able()) return UNAVAILABLE;
-    if (!active() || !visible()) return { ok: false, error: "hidden" };
+    if (!active()) return { ok: false, error: "hidden" };
+    const before = generation();
+    const publicGuard = job.request.public_always as { origins?: unknown; space_id?: unknown } | undefined;
+    if (!visible() && publicGuard === undefined) return { ok: false, error: "hidden" };
+    const auto = new Set<string>();
+    let scope: string | null = null;
+    if (publicGuard !== undefined) {
+      if (!publicGuard || !Array.isArray(publicGuard.origins) || !publicGuard.origins.length
+        || (publicGuard.space_id !== null && typeof publicGuard.space_id !== "string")) return changed;
+      for (const o of publicGuard.origins) {
+        const check = exactOrigin(o);
+        if (!check.ok || check.origin !== o || !o.startsWith("https://") || privateAgentHost(new URL(o).hostname)) return changed;
+        auto.add(o);
+      }
+      const prefs = await readPrefs?.().catch(() => null);
+      if (editingPolicy || generation() !== before) return changed;
+      if (!prefs) return { ok: false, error: "policy_unverified" };
+      scope = publicGuard.space_id;
+      applyBrowserPolicy(prefs);
+      if (!allowsAutomatic(prefs, scope)) return changed;
+    }
     const allowed = approved.get(run);
     const proposed = (job.request.guard as { origins?: unknown } | undefined)?.origins;
     const origins = Array.isArray(proposed) ? proposed.filter((o): o is string =>
-      typeof o === "string" && !!allowed?.has(o)) : [];
+      typeof o === "string" && (!!allowed?.has(o) || auto.has(o))) : [];
     if (!origins.length || job.op === "open" && !origins.includes(origin(job.request.url))) {
       return { ok: false, error: "no_page" };
     }
-    return runJob({ ...job, request: { ...job.request, guard: { origins } } },
-      () => able() && active() && visible() && approved.get(run) === allowed, shown);
+    const watching = () => able() && active() && !editingPolicy && generation() === before && approved.get(run) === allowed;
+    if (auto.size) {
+      // Only the first automatic open can reveal the Web tab, never a
+      // later action in a tab the requester has hidden or switched away from.
+      if (!visible() && job.op === "open" && watching()
+        && !untracked(tabs).some(t => t.agent?.runId === run) && revealBrowser()) {
+        const until = Date.now() + 1_000;
+        while (!visible() && watching() && Date.now() < until) await new Promise(r => setTimeout(r, 25));
+      }
+    }
+    if (!watching() || !visible()) return { ok: false, error: "hidden" };
+    const updateTabPolicy = () => {
+      for (const id of automaticTabs.keys()) if (!untracked(tabs).some(t => t.id === id)) automaticTabs.delete(id);
+      const tab = untracked(tabs).find(t => t.agent?.runId === run);
+      if (!tab) return;
+      const current = origin(tab.url || tab.src);
+      if (allowed?.has(current)) automaticTabs.delete(tab.id);
+      else if (auto.has(current)) automaticTabs.set(tab.id, { space: scope });
+    };
+    const answer = runJob({ ...job, request: { ...job.request, guard: { origins } } },
+      () => watching() && visible(), shown);
+    updateTabPolicy();
+    try { return await answer; } finally { updateTabPolicy(); }
   };
+  return Object.assign(serve, {
+    runs: () => [...new Set([...approved.keys(), ...untracked(tabs).flatMap(t => {
+      const policy = automaticTabs.get(t.id);
+      return t.agent && policy && !policy.finished ? [t.agent.runId] : [];
+    })])],
+    forget: (runs: string[]) => {
+      for (const run of runs) {
+        approved.delete(run);
+        forgetRunOrigins(run);
+        for (const t of untracked(tabs)) {
+          const policy = automaticTabs.get(t.id);
+          if (t.agent?.runId === run && policy) policy.finished = true;
+        }
+      }
+    },
+  });
 }
 
 onSessionEnd(() => {
   stop?.abort();
   stop = null;
   browserHostStatus.set("off");
+  browserPolicyChanging();
+  automaticTabs.clear();
   resetBrowser();
 });

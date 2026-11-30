@@ -140,10 +140,8 @@ test("a saved Expand comes back; a window too narrow to float the inspector has 
 
 // ---------------------------------------------------------------- approvals
 
-test("an approval shows the whole origin and asks: Allow for this run, Always allow this site, or Don't allow", async () => {
-  // 31 sites saved on this device (127.0.0.1:3000 among them): one more fits.
-  const saved = ["http://127.0.0.1:3000", ...Array.from({ length: 30 }, (_, i) => `http://localhost:${4000 + i}`)];
-  const app = await signIn("./ApprovalProbe.fixture.tsx", { storage: { "metro.browser.sites.v1": JSON.stringify(saved) } });
+test("an approval shows the exact origin and lets you allow for this run without saving", async () => {
+  const app = await signIn("./ApprovalProbe.fixture.tsx");
   await webTab(app);
   await app.waitFor("id:browser-approval:ba-a");
   // Public http: denied at once, never shown.
@@ -157,30 +155,26 @@ test("an approval shows the whole origin and asks: Allow for this run, Always al
   expect(app.shows("label:Copy http://localhost:5173")).toBe(true);
   for (const n of ["a", "b", "c"]) {
     expect(app.shows(`id:browser-approval-allow:ba-${n}`)).toBe(true);
-    expect(app.shows(`id:browser-approval-always:ba-${n}`)).toBe(true);
+    expect(app.shows(`id:browser-approval-always:ba-${n}`)).toBe(false);
     expect(app.shows(`id:browser-approval-deny:ba-${n}`)).toBe(true);
   }
-  // A site already on this computer's list asks once for the run, with no Always.
+  // Private approval has the same per-run choices, with private-site copy.
   expect(app.shows("id:browser-approval-allow:ba-d")).toBe(true);
   expect(app.shows("id:browser-approval-deny:ba-d")).toBe(true);
   expect(app.shows("id:browser-approval-always:ba-d")).toBe(false);
+
+  await app.press("id:browser-approval-settings:ba-a");
+  await app.waitFor("id:websearch-settings");
+  await app.waitFor("id:browser-settings >> text:Agent browser");
+  expect(app.storage()["probe.decision.ba-a"]).toBeUndefined();
+  await app.press("id:settings-close");
+  await app.waitFor("id:browser-approval:ba-a");
 
   // Allow for this run approves without listing the site.
   await app.press("id:browser-approval-allow:ba-a");
   await app.waitUntil(() => app.storage()["probe.decision.ba-a"] === "approve");
   await app.waitFor("id:browser-approval:ba-a", { state: "gone" });
-  expect(app.storage()["metro.browser.sites.v1"] ?? "").not.toContain("example-company");
-
-  // Always allow adds the exact origin to this device's sites, then approves this run.
-  await app.press("id:browser-approval-always:ba-b");
-  await app.waitUntil(() => app.storage()["probe.decision.ba-b"] === "approve");
-  await app.waitUntil(() => JSON.parse(app.storage()["metro.browser.sites.v1"] ?? "[]").includes("http://localhost:5173"));
-
-  // The list is full now (32): Always says why and approves nothing; Don't allow still answers.
-  await app.press("id:browser-approval-always:ba-c");
-  await app.waitFor("id:browser-approval-error:ba-c");
-  expect(app.storage()["probe.decision.ba-c"]).toBeUndefined();
-  expect(app.storage()["metro.browser.sites.v1"] ?? "").not.toContain("localhost:5174");
+  expect(app.storage()["metro.browser.sites.v1"]).toBeUndefined();
   await app.press("id:browser-approval-deny:ba-c");
   await app.waitUntil(() => app.storage()["probe.decision.ba-c"] === "deny");
   await app.waitFor("id:browser-approval:ba-c", { state: "gone" });
