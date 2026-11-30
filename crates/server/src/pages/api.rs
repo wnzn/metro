@@ -293,11 +293,14 @@ async fn list(
         store::purge_expired(db, crate::db::now_ms())?;
         let pages = store::list_for(db, &uid, q.deleted)?;
         let prefs = store::all_prefs(db, &uid)?;
+        let archived = crate::archive::ids_in(&db.lock(), &uid, crate::archive::Kind::Page, None)?;
         let mut out = Vec::new();
         for p in pages {
             if let Some(r) = access::rights(db, &p, &uid)? {
                 let pr = prefs.get(&p.id).cloned().unwrap_or_default();
-                out.push(meta(&p, &r, &pr));
+                let mut m = meta(&p, &r, &pr);
+                m["archived"] = json!(archived.contains(&p.id));
+                out.push(m);
             }
         }
         Ok(out)

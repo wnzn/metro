@@ -1,9 +1,10 @@
 import type { JSX } from "nsh";
 import { activeSpace, replyAnchor, replyPane, rooms } from "../../store";
 import type { RoomEvent } from "../../store";
-import { Column, IconButton, IconMark, Label, Row } from "../../ui";
+import { ActionsMenu, Column, IconButton, IconMark, Label, Row } from "../../ui";
 import { ThreadAnchor, Transcript } from "../Conversation";
 import { RoomIconMenu } from "../space/RoomIconMenu";
+import { archiveAction } from "../archiveState";
 
 export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose: () => void; composer: JSX.Element }) {
   const thread = () => rooms().find(r => r.id === replyPane()?.roomId);
@@ -18,6 +19,8 @@ export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose
           <If when={activeSpace()?.role === "owner" ? thread() : undefined}>{r =>
             <RoomIconMenu spaceId={activeSpace()?.id ?? ""} roomId={r().id} icon={r().icon} thread />
           }</If>
+          <If when={thread()}>{r => <ActionsMenu label="Thread options" testID="reply-thread-actions"
+            items={[archiveAction({ kind: "thread", id: r().id, spaceId: activeSpace()?.id }, `reply-thread-archive:${r().id}`, r().archived)]} />}</If>
           <IconButton icon="close" accessibilityLabel="Close thread" onPress={props.onClose} testID="close-thread" />
         </Row>
       </Row>

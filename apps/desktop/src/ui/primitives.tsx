@@ -419,6 +419,8 @@ export function ActionBar(props: Testable & { children?: JSX.Element; justify?: 
 // name (the parent's 20-point leading slot plus the 8-point gap: 28 more).
 const indentClass = ["pl-(--space-3)", "pl-[40px]", "pl-[56px]", "pl-[72px]", "pl-[88px]"];
 
+export type NavQuickAction = ActionsMenuItem & { icon: IconName; accessibilityLabel?: string };
+
 /** A selectable row in a navigation list (Chat, Spaces, rooms, threads). */
 export function NavItem(
   props: Testable & {
@@ -452,6 +454,8 @@ export function NavItem(
      * same items on a secondary click of the row.
      */
     menu?: { items: readonly ActionsMenuItem[]; accessibilityLabel: string; testID?: string; ref?: (node: ViewRef) => void };
+    /** Show common actions beside the menu on hover/focus; touch uses the menu. */
+    quickActions?: readonly NavQuickAction[];
   },
 ) {
   const row = (
@@ -459,7 +463,10 @@ export function NavItem(
       class={cx(
         // 32 high; the selected row is a neutral fill with a 2-point blue rail.
         "relative flex-row items-center gap-(--space-2) min-h-[32px] rounded-(--radius-md) py-[6px]",
-        props.menu ? "pr-[40px]" : "pr-(--space-3)",
+        props.menu
+          ? props.quickActions?.length === 1 ? "pr-[66px] pointer-coarse:pr-[40px]"
+            : props.quickActions?.length ? "pr-[92px] pointer-coarse:pr-[40px]" : "pr-[40px]"
+          : "pr-(--space-3)",
         focusRing,
         transitionClass,
         disabledClass,
@@ -517,7 +524,7 @@ export function NavItem(
     </Button>
   );
   const items = (onSelect: (item: ActionsMenuItem) => void) => (
-    <Each of={[...(props.menu?.items ?? [])]} key={(item) => item.id}>
+    <Each of={[...(props.menu?.items ?? []), ...(props.quickActions ?? [])]} key={(item) => item.id}>
       {(item) => (
         <MenuItem class={popoverItemClass} disabled={item().disabled} onSelect={() => onSelect(item())} testID={item().id}>
           <Text class={cx(textClass.sm, item().destructive ? popoverDangerLabelClass : popoverLabelClass)}>{item().label}</Text>
@@ -537,7 +544,21 @@ export function NavItem(
           >
             {items((item) => item.onPress())}
           </ContextMenu>
-          <View class="absolute right-[6px] top-0 bottom-0 justify-center">
+          <View class="absolute right-[6px] top-0 bottom-0 flex-row items-center gap-[2px]">
+            <Each of={[...(props.quickActions ?? [])]} key={item => item.id}>
+              {item => <Button
+                class={cx(
+                  "items-center justify-center size-[24px] rounded-(--radius-sm) hover:bg-sidebar-hover active:bg-sidebar-hover",
+                  "opacity-0 group-hover/nav:opacity-100 group-focus-within/nav:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden",
+                  focusRing, transitionClass,
+                )}
+                testID={`${item().id}:quick`}
+                accessibilityLabel={item().accessibilityLabel ?? `${item().label}: ${props.label}`}
+                tooltip={<Text class={tooltipClass}>{item().label}</Text>}
+                disabled={item().disabled}
+                onPress={() => item().onPress()}
+              ><Icon name={item().icon} color="muted" size={14} /></Button>}
+            </Each>
             <Menu
               placement="bottom"
               align="end"

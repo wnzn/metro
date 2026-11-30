@@ -201,7 +201,9 @@ these; anyone else, and an unknown thread, gets `404`.
 | `DELETE /v1/chat/threads/{tid}` | Deletes it and everything in it: `{deleted: true, events}` |
 
 A thread has `id`, `title`, `anchor_event_id` (reply threads only),
-`created_at`, `last_at` and `count` (messages and replies). Titles are 1
+`created_at`, `last_at` and `count` (messages and replies). In the list,
+`archived` says whether you [archived](spaces.md#archive) it (in the
+source, not released). Titles are 1
 to 80 printable characters; a Chat has at most 500 threads.
 `GET /v1/chat/events`, `POST /v1/chat/messages` and `POST /v1/chat/compact`
 take `?thread={tid}` for a thread; without it they use the main Chat.

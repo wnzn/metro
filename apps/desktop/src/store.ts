@@ -80,7 +80,7 @@ export type View = "room";
  * outside every Space), or Settings, which opens as a modal over whichever of
  * those is underneath.
  */
-export type Place = "chat" | "space" | "settings" | "search" | "library" | "pages" | "schedules" | "dm";
+export type Place = "chat" | "space" | "settings" | "search" | "library" | "pages" | "schedules" | "archive" | "dm";
 /** Where the main panel is under any modal: never Settings. */
 export type MainPlace = Exclude<Place, "settings">;
 /** The pages of Settings. Reachable with or without any Space. */
@@ -381,6 +381,15 @@ let chatProbeAfter = 0;
 const roomListRequests = new Map<string, number>();
 // A newer complete snapshot also supersedes older discoveries of unknown ids.
 let lastMembershipRequest = 0;
+// An in-flight list is still useful access evidence, but cannot undo a
+// newer acknowledged Archive change.
+const roomArchiveWatermarks = new Map<string, number>();
+let spaceArchiveWatermark = 0;
+
+function keepArchiveFlags<T extends { id: string; archived?: boolean }>(list: readonly T[], previous: readonly T[]) {
+  const flags = new Map(previous.map(item => [item.id, item.archived]));
+  return list.map(item => flags.has(item.id) ? { ...item, archived: flags.get(item.id) } : item);
+}
 
 function trackAccessRead(reads: Map<number, Promise<void>>, request: number) {
   let resolve!: () => void;
@@ -465,6 +474,7 @@ function beginSpaceRead(sid: string, request = nextAccessRequest()) {
       });
     },
     publishRooms(list: readonly Room[], keepActiveOtherThan?: string) {
+      if (request < (roomArchiveWatermarks.get(sid) ?? 0)) list = keepArchiveFlags(list, roomsOf(sid));
       roomsBySpace.set({ ...roomsBySpace(), [sid]: keepNewerRooms(sid, list, request, keepActiveOtherThan) });
     },
     async deny(apply: () => void) {
@@ -777,7 +787,7 @@ export function openChatThread(id: string | null) {
 }
 
 /** Open a destination outside a Space. Explicit sub-route moves also supersede old navigation intents. */
-export function openPlace(where: "search" | "library" | "pages" | "schedules" | "dm", { subrouteChanged = false } = {}) {
+export function openPlace(where: "search" | "library" | "pages" | "schedules" | "archive" | "dm", { subrouteChanged = false } = {}) {
   if (basePlace() === where && !settingsOpen()) {
     if (subrouteChanged) {
       navigationGeneration++;
@@ -800,8 +810,16 @@ export function openPlace(where: "search" | "library" | "pages" | "schedules" | 
 /** Deep links must land on the exact room or stay where they are. Validate
  * with a fresh membership-checked list before changing navigation. */
 export async function openExactRoom(spaceId: string, roomId: string, stillHere: () => boolean, eventId?: number): Promise<boolean> {
+  return openVerifiedRoom(spaceId, roomId, stillHere, eventId);
+}
+
+export function openVerifiedSpace(spaceId: string, stillHere: () => boolean): Promise<boolean> {
+  return openVerifiedRoom(spaceId, null, stillHere);
+}
+
+async function openVerifiedRoom(spaceId: string, target: string | null, stillHere: () => boolean, eventId?: number): Promise<boolean> {
   const c = client;
-  if (!c || switchingSpace() || !roomId || !spaces().some(s => s.id === spaceId)) return false;
+  if (!c || switchingSpace() || target === "" || !spaces().some(s => s.id === spaceId)) return false;
   const generation = navigationGeneration;
   const read = beginSpaceRead(spaceId);
   let result: Room[];
@@ -813,8 +831,9 @@ export async function openExactRoom(spaceId: string, roomId: string, stillHere: 
     throw error;
   }
   const list = read.finishRooms(result);
+  const roomId = target ?? pickRoom(spaceId, list ?? EMPTY_ROOMS);
   const room = list?.find(r => r.id === roomId);
-  if (switchingSpace() || generation !== navigationGeneration || !stillHere() || !room) return false;
+  if (switchingSpace() || generation !== navigationGeneration || !stillHere() || !roomId || !room) return false;
   navigationGeneration++;
   lastRoomBySpace.set(spaceId, room.anchorEventId && room.parentRoomId ? room.parentRoomId : roomId);
   batch(() => {
@@ -832,6 +851,34 @@ export async function openExactRoom(spaceId: string, roomId: string, stillHere: 
   rememberSpace(spaceId);
   kick();
   return true;
+}
+
+/** Check an Archive link against a fresh Chat thread list before navigating. */
+export async function openExactChatThread(id: string, stillHere: () => boolean): Promise<boolean> {
+  const current = startupReadGuard();
+  if (!await refreshChatThreads(true) || !current() || !stillHere() || !chatThreads().some(t => t.id === id)) return false;
+  openChatThread(id);
+  return true;
+}
+
+/** Update visible lists after the server confirms a personal archive change.
+ * The normal polling loop still owns the authoritative snapshots. */
+export function applyArchiveFlag(kind: "space" | "thread" | "chat_thread", id: string, spaceId: string | undefined, archived: boolean) {
+  const flag = <T extends { id: string }>(item: T) => item.id === id ? { ...item, archived } : item;
+  if (kind === "chat_thread") {
+    setChatThreads(chatThreads().map(flag));
+    lastChatThreadsRefresh = 0;
+  } else if (kind === "space") {
+    spaceArchiveWatermark = nextAccessRequest();
+    spaces.set(spaces().map(flag));
+    lastListsRefresh = 0;
+  } else if (spaceId) {
+    roomArchiveWatermarks.set(spaceId, nextAccessRequest());
+    const cached = roomsBySpace();
+    if (cached[spaceId]) roomsBySpace.set({ ...cached, [spaceId]: cached[spaceId].map(flag) });
+    lastListsRefresh = 0;
+  }
+  kick();
 }
 
 /**
@@ -1163,6 +1210,7 @@ function purgeSpace(spaceId: string, unlist: boolean) {
   // Keep denial evidence for the session. A complete list may still be on
   // the wire from before the denial, even if this id was unknown to it.
   roomListRequests.delete(spaceId);
+  roomArchiveWatermarks.delete(spaceId);
   const prefix = scopeKey(spaceId, "");
   for (const key of pendingAccessReads.keys()) if (key.startsWith(prefix)) pendingAccessReads.delete(key);
   for (const key of [...cursors.keys()]) if (key.startsWith(prefix)) cursors.delete(key);
@@ -1304,7 +1352,9 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
       roomDeniedAtOrAfter(scopeKey(sid, thread.id), request)) return false;
     verifyRoomAccess(sid, thread.id, request);
     batch(() => {
-      roomsBySpace.set({ ...roomsBySpace(), [sid]: [...roomsOf(sid).filter(r => r.id !== thread.id), thread] });
+      const rows = roomsOf(sid);
+      const archived = rows.find(r => r.id === thread.id)?.archived;
+      roomsBySpace.set({ ...roomsBySpace(), [sid]: [...rows.filter(r => r.id !== thread.id), { ...thread, archived }] });
       replyAnchor.set(event);
       openedReply.set({ parentId: parent.id, roomId: thread.id, anchorId: event.id });
       focusTarget.set(null);
@@ -1762,7 +1812,7 @@ function upsertChatThread(thread: ChatThread) {
   setChatThreads([thread, ...chatThreads().filter(t => t.id !== thread.id)]);
 }
 
-async function refreshChatThreads() {
+async function refreshChatThreads(reportError = false) {
   const c = client;
   if (!c || !chatThreadsSupported()) return;
   lastChatThreadsRefresh = Date.now();
@@ -1775,9 +1825,11 @@ async function refreshChatThreads() {
     setChatThreads(list);
     // Deleted elsewhere (another device): leave it.
     if (open && !list.some(t => t.id === open)) forgetChatThread(open, true);
+    return true;
   } catch (error) {
     if (!ok()) return;
     if (error instanceof ApiError && error.kind === "not_found") chatThreadsSupported.set(false);
+    if (reportError) throw error;
   }
 }
 
@@ -1882,7 +1934,7 @@ export async function renameChatThread(id: string, title: string): Promise<boole
   if (!name) return false;
   const thread = await chatThreadAction("Could not rename the thread", c => c.renameChatThread(id, name));
   if (!thread) return false;
-  setChatThreads(chatThreads().map(t => (t.id === id ? thread : t)));
+  setChatThreads(chatThreads().map(t => (t.id === id ? { ...thread, archived: t.archived } : t)));
   announce("Thread renamed");
   return true;
 }
@@ -2977,6 +3029,8 @@ function endSession() {
   pendingMembershipReads.clear();
   spaceDenials.clear();
   roomListRequests.clear();
+  roomArchiveWatermarks.clear();
+  spaceArchiveWatermark = 0;
   verifiedAccess.clear();
   lastMembershipRequest = 0;
   noticeEpochs.clear();
@@ -3322,11 +3376,13 @@ async function refreshMembership(c: Client, options?: {
     if (!options?.keepPollCadence) lastListsRefresh = Date.now();
     const listed = new Set(list.map(s => s.id));
     batch(() => {
-      const previous = new Map(spaces().map(s => [s.id, s]));
-      const accepted = list.flatMap(s => {
+      const previous = spaces();
+      const previousById = new Map(previous.map(s => [s.id, s]));
+      const currentFlags = request < spaceArchiveWatermark ? keepArchiveFlags(list, previous) : list;
+      const accepted = currentFlags.flatMap(s => {
         if (!currentSpaceEvidence(s.id, request)) return [];
         verifyAccess(scopeKey(s.id, ""), request);
-        return [mergeSpaceRunnerHint(s, previous.get(s.id), request)];
+        return [mergeSpaceRunnerHint(s, previousById.get(s.id), request)];
       });
       // Include ids published by an earlier list while this one was in
       // flight. Scope evidence still outranks an older complete snapshot.
@@ -3582,8 +3638,12 @@ function merge(key: string, events: RoomEvent[]): number {
     }
     reactions[change.targetEventId] = byEmoji;
   }
-  // A thread's count and last activity changed: its summary on the anchor too.
-  if (key !== CHAT && isChatScope(key) && shown.some(e => e.kind === "message" || e.kind === "agent")) lastChatThreadsRefresh = 0;
+  if (shown.some(e => e.kind === "message" || e.kind === "agent")) {
+    // A Chat thread's count and last activity changed, and either kind of
+    // thread may have been unarchived. Ask the list; don't infer from old events.
+    if (key !== CHAT && isChatScope(key)) lastChatThreadsRefresh = 0;
+    else if (rooms().some(r => r.archived && key === scopeKey(activeSpaceId() ?? "", r.id))) lastListsRefresh = 0;
+  }
   batch(() => {
     if (!loadedScopes()[key]) loadedScopes.set({ ...loadedScopes(), [key]: true });
     if (fresh.length === 0) return;

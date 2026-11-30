@@ -70,6 +70,13 @@ The rules describe the current source. For the published changes, see
 - **Leaving.** Any member except the owner can leave. Leaving is the same as
   being removed, including the purge of that person's index rows and
   preferences for the Space. The owner can't leave.
+- **Archive** (`/v1/archive`) is per person: Space threads, Chat threads,
+  Spaces and Pages, hidden from the archiver's own lists only; access is
+  unchanged and nothing changes for others. Archive, unarchive and the list
+  recheck read access (outsiders and unknown ids 404). Triggers on the same
+  writes unarchive a thread on a new `message` or `agent` event and drop
+  rows on leaving or removal and on deleting the Space, thread or Page
+  (soft delete included).
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
   name typed as confirmation. One transaction removes everything of the
   Space (see [docs/spaces.md](docs/spaces.md#spaces-and-members)),

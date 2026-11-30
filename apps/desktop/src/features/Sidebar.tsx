@@ -41,6 +41,7 @@ import { CreateSpaceForm } from "./CreateSpaceForm";
 import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
 import { activeDm, dmUnread, openMessages } from "./dms/state";
+import { archiveAction, archiveError } from "./archiveState";
 
 /**
  * The app's navigation: Chat, Library, Scheduled tasks, the Spaces and their
@@ -80,6 +81,9 @@ export function Sidebar(props: { mode: NavigationMode }) {
         <NavItem testID="nav-pages" label="Pages" icon="file" selected={selectedPages()} onPress={() => goPages()} />
         <PinnedPages />
         <NavItem testID="nav-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+        <NavItem testID="nav-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
+        <If when={archiveError()}>{message => <Banner tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={() => archiveError.set("")} />} />}</If>
         <DirectMessagesSection visible={shown()} />
         <SpacesSection visible={shown()} />
       </ScrollArea>
@@ -126,11 +130,12 @@ function SidebarRail() {
       <RailButton testID="rail-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
       <RailButton testID="rail-pages" label="Pages" icon="file" selected={mainPlace() === "pages"} onPress={() => goPages()} />
       <RailButton testID="rail-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+      <RailButton testID="rail-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
       <RailButton testID="rail-messages" label="Messages" icon="chat" selected={mainPlace() === "dm"}
         dot={dmUnread() ? `${dmUnread()} unread` : undefined}
         onPress={() => { if (mainPlace() !== "dm" || activeDm()) openMessages(); }} />
       <ScrollArea gap={1} align="center" padY={2}>
-        <Each of={spaces()} key={(space) => space.id}>
+        <Each of={listedSpaces()} key={(space) => space.id}>
           {(space) => (
             <RailButton
               testID={`rail-space:${space().id}`}
@@ -143,6 +148,7 @@ function SidebarRail() {
               menu={[
                 { id: `rail-space-settings:${space().id}`, label: "Space settings", onPress: () => openSpaceSettings(space().id) },
                 { id: `rail-space-pages:${space().id}`, label: "Pages", onPress: () => goPages({ kind: "home", spaceId: space().id }) },
+                archiveAction({ kind: "space", id: space().id }, `rail-space-archive:${space().id}`),
               ]}
             />
           )}
@@ -182,6 +188,7 @@ const goPages = closing(goPagesNow);
 const addingSpace = signal(false);
 
 const activeRunCount = () => runs().filter(isActiveRun).length;
+const listedSpaces = () => spaces().filter(space => !space.archived);
 /** An agent run is going on in this Space (from the runs the app already loaded). */
 const spaceRunning = (sid: string) => runs().some((r) => r.spaceId === sid && isActiveRun(r));
 
@@ -223,7 +230,7 @@ function SpacesSection(props: { visible: boolean }) {
             onCreated={() => { name.set(""); adding.set(false); }} />
         </Column>
       </If>
-      <Each of={spaces()} key={(space) => space.id}>
+      <Each of={listedSpaces()} key={(space) => space.id}>
         {(space) => (
           <Column gap={1}>
             <NavItem
@@ -244,6 +251,7 @@ function SpacesSection(props: { visible: boolean }) {
                   { id: `space-agents:${space().id}`, label: "Agents", onPress: () => openSpaceSettings(space().id, "agents") },
                   { id: `space-prefs:${space().id}`, label: "Your preferences", onPress: () => openSpaceSettings(space().id, "preferences") },
                   { id: `space-menu-pages:${space().id}`, label: "Pages", onPress: () => goPages({ kind: "home", spaceId: space().id }) },
+                  archiveAction({ kind: "space", id: space().id }, `space-archive:${space().id}`),
                 ],
               }}
             />
@@ -311,7 +319,7 @@ type TreeRow = { room: Room; depth: number };
 
 /** Rooms in server order, each thread right under the room it was delegated from. */
 export function roomTree(list: readonly Room[]): TreeRow[] {
-  list = list.filter(room => room.anchorEventId === undefined);
+  list = list.filter(room => !room.archived && room.anchorEventId === undefined);
   const ids = new Set(list.map((r) => r.id));
   const children = new Map<string, Room[]>();
   const roots: Room[] = [];
@@ -336,6 +344,7 @@ export function roomTree(list: readonly Room[]): TreeRow[] {
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
+  const threadActions = (room: Room) => [archiveAction({ kind: "thread", id: room.id, spaceId: activeSpaceId() ?? undefined }, `space-thread-archive:${room.id}`)];
   const submit = async () => {
     if (await createRoom(name())) {
       name.set("");
@@ -354,6 +363,8 @@ function RoomTree() {
             depth={row().depth}
             selected={row().room.id === activeRoomId() && view() === "room" && mainPlace() === "space"}
             onPress={() => selectRoom(row().room.id)}
+            menu={row().room.parentRoomId ? { testID: `space-thread-menu:${row().room.id}`, accessibilityLabel: `More for ${row().room.name}`, items: [] } : undefined}
+            quickActions={row().room.parentRoomId ? threadActions(row().room) : undefined}
           />
         )}
       </Each>

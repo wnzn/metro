@@ -2,6 +2,7 @@
 // timers, no UI. Every failure is an ApiError whose `kind` the store uses to
 // decide between retrying, stopping, and what to tell the user.
 
+import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
 import type { UsageTotals } from "./inspector";
@@ -27,9 +28,9 @@ import { canonicalAddressing, canonicalEventTime, canonicalStableId, readPostedN
 import type { PostedSenderNotes } from "../features/senderNotices/response";
 
 /** `anchorEventId` distinguishes a reply thread from a delegated thread. */
-export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number };
+export type Room = { id: string; name: string; icon?: string | null; parentRoomId?: string; anchorEventId?: number; archived?: boolean };
 /** A thread of the personal Chat: a new one, or a reply thread under a main-Chat message. */
-export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number };
+export type ChatThread = { id: string; title: string; anchorEventId?: number; createdAt?: string; lastAt?: string; count: number; archived?: boolean };
 /**
  * Who a message addresses: the Space's agent, or a member by their stable
  * user id. An agent mention with `agentId` names one of the Space's agents
@@ -139,7 +140,7 @@ export type EventAttachment = AttachedFile | { removed: true };
 export const MAX_MESSAGE_ATTACHMENTS = 10;
 export type SpaceRole = "owner" | "member";
 /** `runnerPaired` says nothing about liveness; null is local, awaiting exact post-write proof. */
-export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null };
+export type Space = { id: string; name: string; icon?: string | null; role: SpaceRole; runnerPaired: boolean | null; archived?: boolean };
 export type Member = { userId: string; role: SpaceRole };
 /** An agent run in a Space the user belongs to (GET /v1/runs, newest first). */
 export type Run = {
@@ -594,6 +595,7 @@ export function createClient(options: ClientOptions) {
 
   return {
     baseUrl: options.baseUrl,
+    ...archiveApi(request),
     ...directoryApi(request),
     ...dmsApi(request),
     // Search and scheduled prompts (src/api/discovery.ts), on the same transport.
@@ -1127,6 +1129,7 @@ function toChatThread(v: unknown): ChatThread | null {
   const count = typeof v.count === "number" && Number.isInteger(v.count) && v.count >= 0 ? v.count : 0;
   return {
     id: v.id, title: v.title, count,
+    ...archiveMetadata(v.archived),
     ...(isEventId(v.anchor_event_id) ? { anchorEventId: v.anchor_event_id } : {}),
     ...(typeof v.created_at === "string" ? { createdAt: v.created_at } : {}),
     ...(typeof v.last_at === "string" ? { lastAt: v.last_at } : {}),
@@ -1143,7 +1146,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown };
+type WireSpace = { id: string | number; name: string; role: SpaceRole; runner_paired: boolean; icon?: unknown; archived?: unknown };
 function isSpace(v: unknown): v is WireSpace {
   return (
     isObject(v) &&
@@ -1155,10 +1158,11 @@ function isSpace(v: unknown): v is WireSpace {
 }
 
 function toSpace(v: WireSpace): Space {
-  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon) };
+  return { id: String(v.id), name: v.name, role: v.role, runnerPaired: v.runner_paired, ...iconMetadata(v.icon), ...archiveMetadata(v.archived) };
 }
 
 const iconMetadata = (icon: unknown) => typeof icon === "string" ? { icon } : icon === null ? { icon: null } : {};
+const archiveMetadata = (archived: unknown) => typeof archived === "boolean" ? { archived } : {};
 
 const isId = (v: unknown): v is string | number => typeof v === "string" || typeof v === "number";
 const isToken = (v: unknown): v is string => typeof v === "string" && v.length > 0 && !/\s/.test(v);
@@ -1430,7 +1434,7 @@ function toConnection(v: Record<string, unknown> & { id: string | number; name: 
 }
 
 const isEventId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null };
+type WireRoom = { id: string | number; name: string; icon?: unknown; parent_room_id?: string | number | null; anchor_event_id?: number | null; archived?: unknown };
 function isRoom(v: unknown): v is WireRoom {
   return isObject(v) && isId(v.id) && typeof v.name === "string" && (v.parent_room_id == null || isId(v.parent_room_id)) &&
     (v.anchor_event_id == null || (isEventId(v.anchor_event_id) && v.parent_room_id != null));
@@ -1439,6 +1443,7 @@ function isRoom(v: unknown): v is WireRoom {
 function toRoom(v: WireRoom): Room {
   return {
     id: String(v.id), name: v.name, ...iconMetadata(v.icon),
+    ...archiveMetadata(v.archived),
     ...(v.parent_room_id != null ? { parentRoomId: String(v.parent_room_id) } : {}),
     ...(v.anchor_event_id != null ? { anchorEventId: v.anchor_event_id } : {}),
   };

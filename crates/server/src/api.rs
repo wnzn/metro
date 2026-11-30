@@ -299,7 +299,18 @@ pub async fn list_spaces(
     State(state): State<AppState>,
     who: Human,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let spaces = db(&state, move |db| db.list_spaces(&who.id)).await?;
+    let spaces = db(&state, move |db| {
+        let spaces = db.list_spaces(&who.id)?;
+        let archived =
+            crate::archive::ids_in(&db.lock(), &who.id, crate::archive::Kind::Space, None)?;
+        let mut spaces: Vec<serde_json::Value> = spaces
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut spaces, &archived);
+        Ok(spaces)
+    })
+    .await?;
     Ok(Json(json!({"spaces": spaces})))
 }
 
@@ -513,7 +524,20 @@ pub async fn list_rooms(
     let Query(query) = query?;
     let space = member_of(&state, &sid, &who).await?;
     let rooms = db(&state, move |db| {
-        db.list_rooms_filtered(&space.id, query.top_level_only)
+        let rooms = db.list_rooms_filtered(&space.id, query.top_level_only)?;
+        // Only threads can be archived (by this caller); rooms say false.
+        let archived = crate::archive::ids_in(
+            &db.lock(),
+            &who.id,
+            crate::archive::Kind::Thread,
+            Some(&space.id),
+        )?;
+        let mut rooms: Vec<serde_json::Value> = rooms
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()?;
+        crate::archive::mark(&mut rooms, &archived);
+        Ok(rooms)
     })
     .await?;
     Ok(Json(json!({"rooms": rooms})))
