@@ -83,7 +83,7 @@ import {
   updateEndpoint,
 } from "../settings";
 import type { Capability, CatalogProvider, ConnectionModel, ModelThinking, NewConnectionModel, ProviderConnection } from "../settings";
-import { onSessionEnd, onTransientClear, sessionGuard, spaces } from "../store";
+import { onSessionEnd, onTransientClear, openSettings, sessionGuard, spaces } from "../store";
 import {
   Action,
   ActionBar,
@@ -109,7 +109,7 @@ import type { Tone } from "../ui";
 import { BackLink, ConnectionHeading, ConnectionItem, EditableName, MethodRow, ModelItem, MoreMenu, PickerPanel, ProblemNote, ProviderMark, VendorHeading } from "../ui/providers";
 import type { MoreMenuItem } from "../ui/providers";
 import { ModelOnboarding, needsChatModel } from "./ModelOnboarding";
-import { CAPABILITY_TONE, describePath, methodDetail, pickerGroups, vendorOf, wayLabel } from "./providerGroups";
+import { CAPABILITY_TONE, describePath, isVoiceCapability, methodDetail, pickerGroups, vendorOf, VOICE_WAYS, wayLabel } from "./providerGroups";
 import type { VendorGroup } from "./providerGroups";
 import { localConnections, packaged } from "../device/state";
 import { DESKTOP_ONLY, desktopOnly, isWebApp } from "../platform";
@@ -159,6 +159,12 @@ export function startAdding(way: string | "chat") {
   if (way === "chat") openPicker("chat");
   else adding.set({ step: "form", providerId: way });
 }
+
+/**
+ * How ways are named here. The web app names a voice way on this computer as
+ * the desktop app does, and says it's set up there (`devices: false`).
+ */
+const wayOpts = () => ({ packaged: packaged() || isWebApp(), devices: desktopOnly.bridge() });
 
 const openDetails = (id: string) => {
   closeAdding();
@@ -396,7 +402,7 @@ function menuItems(c: ProviderConnection, inDetails: boolean): MoreMenuItem[] {
     });
   }
   if (device || provider?.listsModels !== false) {
-    items.push({ id: `connection-models:${c.id}`, label: device ? "Test connection" : "Refresh models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
+    items.push({ id: `connection-models:${c.id}`, label: device && !isVoiceCapability(cap) ? "Test connection" : "Refresh models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
   }
   items.push({
     id: `connection-sharing:${c.id}`,
@@ -554,6 +560,9 @@ function ConnectionDetails(props: {
       </Column>
 
       <ModelsSection connection={c()} />
+      <If when={isVoiceCapability(connectionCapability(c()))}>
+        <VoiceTestSection connection={c()} />
+      </If>
       <If when={device()}>
         <DeviceSection connection={c()} />
       </If>
@@ -1103,6 +1112,29 @@ function ModelDraftForm(props: {
   );
 }
 
+/**
+ * A voice connection is tested where it's used: Settings › Voice records a
+ * test or plays a sample through the chosen connection, whichever way it
+ * connects (OpenAI, a custom endpoint, this computer).
+ */
+function VoiceTestSection(props: { connection: ProviderConnection }) {
+  const c = () => props.connection;
+  const stt = () => connectionCapability(c()) === "transcription";
+  return (
+    <SettingsGroup title="Test" testID={`voice-test-section:${c().id}`}>
+      <SettingRow
+        label={stt() ? "Record a test" : "Play a sample"}
+        description={stt()
+          ? `In Speech to text, choose “${c().name}” and record a few words. The transcript stays in Settings.`
+          : `In Text to speech, choose “${c().name}” and play a short sentence.`}
+      >
+        <Action testID={`voice-test-open:${c().id}`} label={stt() ? "Open Speech to text" : "Open Text to speech"} compact
+          onPress={() => openSettings(stt() ? "speech-to-text" : "text-to-speech")} />
+      </SettingRow>
+    </SettingsGroup>
+  );
+}
+
 function DeviceSection(props: { connection: ProviderConnection }) {
   const c = () => props.connection;
   const v = () => deviceView(c());
@@ -1117,7 +1149,7 @@ function DeviceSection(props: { connection: ProviderConnection }) {
       <Row padX={4} padY={3} gap={2} wrap>
         <Action
           testID={`connection-test:${c().id}`}
-          label="Test connection"
+          label={isVoiceCapability(connectionCapability(c())) ? "Refresh models" : "Test connection"}
           busyLabel="Testing…"
           busy={listing()?.state === "loading"}
           compact
@@ -1464,7 +1496,7 @@ function Picker() {
       ...CAPABILITIES.map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
     ];
   };
-  const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, { packaged: packaged(), devices: desktopOnly.bridge() });
+  const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, wayOpts());
   return (
     <PickerPanel testID="add-connection" accessibilityLabel="Add a connection">
       <Row align="center" gap={2} wrap>
@@ -1520,13 +1552,13 @@ function PickerGroup(props: { group: VendorGroup }) {
       <Column testID={`provider-ways:${g().key}`}>
         <Each of={g().paths} key={(p) => p.id}>
           {(p) => {
-            const label = () => wayLabel(p(), { packaged: packaged() });
+            const label = () => wayLabel(p(), wayOpts());
             return (
               <Column testID={`provider-way:${p().id}`}>
                 <MethodRow
                   testID={`provider:${p().id}`}
                   label={label()}
-                  detail={methodDetail(p(), { packaged: packaged() })}
+                  detail={methodDetail(p(), wayOpts())}
                   capability={{ label: CAPABILITY_LABEL[p().capability], tone: CAPABILITY_TONE[p().capability] }}
                   accessibilityLabel={`${g().name} · ${label()}, ${CAPABILITY_LABEL[p().capability]}`}
                   onPress={() => adding.set({ step: "form", providerId: p().id })}
@@ -1542,7 +1574,7 @@ function PickerGroup(props: { group: VendorGroup }) {
 
 /** The chosen way, as the form's heading: provider, way, where it runs, capability and who can use it, then who pays. */
 function ChoiceSummary(props: { provider: CatalogProvider }) {
-  const how = () => describePath(props.provider, { packaged: packaged() });
+  const how = () => describePath(props.provider, wayOpts());
   const v = () => vendorOf(props.provider);
   return (
     <Row align="center" gap={2} wrap padX={4} padY={3} testID="provider-choice">
@@ -1600,6 +1632,40 @@ function DeviceForm(props: { provider: CatalogProvider; onDone: () => void }) {
         <Action testID="provider-create-device" label={packaged() ? "Connect this device" : "Create and get device token"} busyLabel="Creating…" busy={providerBusy() === "create"} variant="primary" onPress={() => void submit()} />
       </Row>
     </SettingsGroup>
+  );
+}
+
+/** The device way for a voice capability, when this server's catalog offers it. */
+function voiceDeviceWay(capability: Capability): CatalogProvider | null {
+  if (capability !== "transcription" && capability !== "speech") return null;
+  return providerById(VOICE_WAYS[capability].device) ?? null;
+}
+
+/**
+ * A custom voice endpoint with nothing approved: the server calls only URLs
+ * its operator approved, so say that, and point to running it on this
+ * computer instead (set up in the desktop app).
+ */
+function NoApprovedVoiceEndpoint(props: { provider: CatalogProvider }) {
+  const device = () => voiceDeviceWay(props.provider.capability);
+  const message = () => {
+    const base = "Metro's server calls this endpoint, so your server operator has to approve its exact URL first, and none is approved yet. Ask them to add it.";
+    if (!device()) return base;
+    return desktopOnly.bridge()
+      ? `${base} Or run the server on your own computer: Metro reaches it from this computer instead.`
+      : `${base} Or run the server on your own computer: setting that up is ${DESKTOP_ONLY.toLowerCase()}.`;
+  };
+  return (
+    <Banner
+      variant="inline"
+      tone="warning"
+      testID="provider-no-approved-endpoint"
+      title="No approved endpoint yet"
+      message={message()}
+      action={device() && desktopOnly.bridge()
+        ? <Action testID="provider-use-device" label="Use this computer instead" onPress={() => adding.set({ step: "form", providerId: device()!.id })} />
+        : undefined}
+    />
   );
 }
 
@@ -1680,9 +1746,13 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
               </Each>
             </Row>
             <If when={urlOptions().length === 0}>
-              <Label variant="caption" color="muted">
-                The operator hasn't approved any custom endpoints yet.
-              </Label>
+              <If when={isVoiceCapability(p.capability)} else={
+                <Label variant="caption" color="muted">
+                  The operator hasn't approved any custom endpoints yet.
+                </Label>
+              }>
+                <NoApprovedVoiceEndpoint provider={p} />
+              </If>
             </If>
             <Field testID="provider-base-url" accessibilityLabel="Endpoint URL" value={baseUrl()} onChange={baseUrl.set} placeholder={p.defaultBaseUrl ?? "https://…/v1"} />
           </Column>

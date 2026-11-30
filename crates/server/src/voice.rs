@@ -417,6 +417,17 @@ fn automatic_revision<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i
     i64::deserialize(d).map(Some)
 }
 
+/// Whether `user`'s automatic Read aloud is on at exactly `revision`.
+/// Called with the database lock held (also at a device claim).
+pub(crate) fn automatic_current(
+    conn: &Connection,
+    user: &str,
+    revision: i64,
+) -> rusqlite::Result<bool> {
+    let s = read(conn, user)?;
+    Ok(s.read_replies_aloud && s.revision == revision)
+}
+
 pub(crate) async fn check_automatic(
     state: &AppState,
     caller: &str,
@@ -425,10 +436,7 @@ pub(crate) async fn check_automatic(
     let user = caller.to_owned();
     let allowed = state
         .db
-        .call(move |db| {
-            let s = read(&db.lock(), &user)?;
-            Ok(s.read_replies_aloud && s.revision == revision)
-        })
+        .call(move |db| Ok(automatic_current(&db.lock(), &user, revision)?))
         .await
         .map_err(ApiError::internal)?;
     if !allowed {

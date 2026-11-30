@@ -712,12 +712,8 @@ impl Desktop {
         let e_name = name.clone();
         let events = self.events.clone();
         let task = tokio::spawn(async move {
-            let client = if cfg.kind.embeds_media() {
-                MetroClient::new(&cfg.server_url, token, Duration::from_secs(120))
-                    .map(|c| c.with_media_claims())
-            } else {
-                MetroClient::new(&cfg.server_url, token, Duration::from_secs(30))
-            };
+            let client = MetroClient::new(&cfg.server_url, token, cfg.kind.relay_timeout())
+                .map(|c| c.for_kind(cfg.kind));
             let outcome = match client {
                 Ok(client) => {
                     let provider = Provider {

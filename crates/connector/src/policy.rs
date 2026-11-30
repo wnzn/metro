@@ -20,8 +20,9 @@
 //! Each profile kind serves one capability ([`operation_allowed`]): chat
 //! kinds run `complete`, `device-systemone` runs only `decide` (System One)
 //! and `device-embeddings` runs only `embed`; `device-embeddinggemma-2` runs
-//! `embed` and is the only kind that runs `media_embed`; `models` works for
-//! all. Typed
+//! `embed` and is the only kind that runs `media_embed`;
+//! `device-transcription` runs only `transcribe` and `device-speech` only
+//! `speech`; `models` works for all. Typed
 //! requests must name an approved model ([`check_typed`]) and are then
 //! checked in full, and their responses rebuilt, by `metro-model-protocol`.
 
@@ -55,6 +56,10 @@ pub enum Operation {
     Embed(Value),
     /// A media embeddings request `{model, query}` or `{model, asset}`.
     MediaEmbed(Value),
+    /// One recording to text `{model, mime_type, audio_base64, language?}`.
+    Transcribe(Value),
+    /// One text to MP3 `{model, input, voice, response_format}`.
+    Speech(Value),
 }
 
 impl Operation {
@@ -64,6 +69,8 @@ impl Operation {
             Operation::Complete(_) => Some(Capability::Chat),
             Operation::Decide(_) => Some(Capability::SystemOne),
             Operation::Embed(_) | Operation::MediaEmbed(_) => Some(Capability::Embeddings),
+            Operation::Transcribe(_) => Some(Capability::Transcription),
+            Operation::Speech(_) => Some(Capability::Speech),
         }
     }
 }
@@ -88,6 +95,12 @@ pub fn operation_allowed(kind: Kind, op: &Operation) -> R<()> {
             Capability::SystemOne => "unsupported operation: this connection serves decisions only",
             Capability::Embeddings => {
                 "unsupported operation: this connection serves embeddings only"
+            }
+            Capability::Transcription => {
+                "unsupported operation: this connection serves speech to text only"
+            }
+            Capability::Speech => {
+                "unsupported operation: this connection serves text to speech only"
             }
         })),
     }
@@ -124,8 +137,10 @@ pub fn parse_operation(operation: &str, request: &Value) -> R<Operation> {
         "decide" => Ok(Operation::Decide(request.clone())),
         "embed" => Ok(Operation::Embed(request.clone())),
         "media_embed" => Ok(Operation::MediaEmbed(request.clone())),
+        "transcribe" => Ok(Operation::Transcribe(request.clone())),
+        "speech" => Ok(Operation::Speech(request.clone())),
         _ => Err(SafeError::new(
-            "unsupported operation; this connector only runs 'models', 'complete', 'decide', 'embed' and 'media_embed'",
+            "unsupported operation; this connector only runs 'models', 'complete', 'decide', 'embed', 'media_embed', 'transcribe' and 'speech'",
         )),
     }
 }

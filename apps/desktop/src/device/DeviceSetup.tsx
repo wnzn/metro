@@ -8,10 +8,10 @@
 // the bridge or the panel closes, and is cleared either way.
 
 import { cleanup, effect, signal, untracked } from "nsh";
-import { connectedTo } from "../store";
+import { connectedTo, openSettings } from "../store";
 import { fetchModels, modelListings, providerById } from "../settings";
 import { Action, ActionBar, Badge, Banner, Column, Field, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
-import { isEndpointKind } from "./bridge";
+import { isEndpointKind, isVoiceKind, VOICE_EXAMPLE_URL } from "./bridge";
 import type { LocalConnection } from "./bridge";
 import {
   approveModelsHere,
@@ -44,6 +44,19 @@ function credentialWords(kind: string): string {
   if (kind === "device-claude-code") return "Your Anthropic API key is saved on this computer only and used with the Claude Code CLI installed here. That is API billing; Claude Pro/Max subscriptions are not used.";
   return "The endpoint's URL and key are saved on this computer only, bound to that endpoint. Metro's server never receives the key.";
 }
+
+/** What the endpoint field asks for, by kind. */
+function endpointWords(kind: string): string {
+  if (kind === "device-transcription") return "An OpenAI-compatible speech to text server (POST /audio/transcriptions), such as a local Whisper server, as this computer reaches it. Use https, or http on this computer only.";
+  if (kind === "device-speech") return "An OpenAI-compatible text to speech server (POST /audio/speech) as this computer reaches it. Use https, or http on this computer only.";
+  return "Your local or private OpenAI-compatible endpoint, as this computer reaches it.";
+}
+
+/** The model a voice server usually takes, as a placeholder. */
+const voiceModelHint = (kind: string) => (kind === "device-transcription" ? "whisper-1" : kind === "device-speech" ? "tts-1" : "model-id");
+
+/** The Voice settings page that tests a voice kind. */
+const voicePage = (kind: string) => (kind === "device-transcription" ? "speech-to-text" : "text-to-speech");
 
 /** The status of Metro's device helper itself, when it can't serve this session. Renders nothing when it can. */
 export function HelperStatus() {
@@ -131,7 +144,7 @@ export function DeviceSetup(props: { connectionId: string; connectionName: strin
             <SigningIn connectionId={props.connectionId} local={local()} />
           </If>
           <If when={step() === "models"}>
-            <Models connectionId={props.connectionId} current={[]} />
+            <Models connectionId={props.connectionId} kind={props.providerId} current={[]} />
           </If>
           <If when={step() === "ready" ? local() : null}>{(c) => <Ready connection={c()} connectionName={props.connectionName} />}</If>
         </Column>
@@ -175,13 +188,13 @@ function Consent(props: { connectionId: string; connectionName: string; kind: st
       <SettingRow label="Your sign-in or key stays here" description={credentialWords(props.kind)} />
       <SettingRow label="You stay in control" description="Only the models you approve here can be used. You can sign out, re-pair or forget this computer at any time." />
       <If when={endpoint}>
-        <SettingRow label="Endpoint URL" description="Your local or private OpenAI-compatible endpoint, as this computer reaches it." stacked>
+        <SettingRow label="Endpoint URL" description={endpointWords(props.kind)} stacked>
           <Field
             testID="device-endpoint-url"
             accessibilityLabel="Endpoint URL"
             value={baseUrl()}
             onChange={baseUrl.set}
-            placeholder="http://127.0.0.1:8000/v1"
+            placeholder={isVoiceKind(props.kind) ? VOICE_EXAMPLE_URL : "http://127.0.0.1:8000/v1"}
             maxLength={2048}
           />
         </SettingRow>
@@ -323,7 +336,7 @@ function SigningIn(props: { connectionId: string; local: LocalConnection | undef
   );
 }
 
-function Models(props: { connectionId: string; current: string[]; onDone?: () => void }) {
+function Models(props: { connectionId: string; kind: string; current: string[]; onDone?: () => void }) {
   const chosen = signal<string[]>(props.current);
   const manual = signal("");
   const list = () => availableModels()[props.connectionId];
@@ -345,7 +358,9 @@ function Models(props: { connectionId: string; current: string[]; onDone?: () =>
   return (
     <SettingsGroup
       title="Approve models"
-      description="Metro can use only the models you approve here, from this computer. You can change them later."
+      description={isVoiceKind(props.kind)
+        ? "Metro can use only the models you approve here, from this computer. Many voice servers don't list their models: enter the one yours uses."
+        : "Metro can use only the models you approve here, from this computer. You can change them later."}
       testID="device-models"
     >
       <If when={list()?.state === "loading"}>
@@ -367,7 +382,7 @@ function Models(props: { connectionId: string; current: string[]; onDone?: () =>
       </Each>
       <SettingRow label="Another model ID" stacked>
         <Row gap={2} align="center">
-          <Field testID="device-model-manual" accessibilityLabel="Model ID to approve" value={manual()} onChange={manual.set} placeholder="model-id" grow maxLength={200} onSubmit={addManual} />
+          <Field testID="device-model-manual" accessibilityLabel="Model ID to approve" value={manual()} onChange={manual.set} placeholder={voiceModelHint(props.kind)} grow maxLength={200} onSubmit={addManual} />
           <Action testID="device-model-add" label="Add" variant="ghost" disabled={!manual().trim()} onPress={addManual} />
         </Row>
       </SettingRow>
@@ -435,13 +450,28 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
         <SettingRow label="Approved models" description={props.connection.models.join(", ")}>
           <Action testID="device-models-edit" label={editing() ? "Close" : "Change…"} variant="ghost" onPress={() => editing.set(!editing())} />
         </SettingRow>
-        <SettingRow label="Test connection" description="Asks the Metro server for this connection's models; it answers through this computer while it's serving.">
-          <Action testID="device-test" label="Test connection" busyLabel="Testing…" busy={listing()?.state === "loading"} onPress={() => void fetchModels(id())} />
-        </SettingRow>
+        <If
+          when={isVoiceKind(props.connection.kind)}
+          else={
+            <SettingRow label="Test connection" description="Asks the Metro server for this connection's models; it answers through this computer while it's serving.">
+              <Action testID="device-test" label="Test connection" busyLabel="Testing…" busy={listing()?.state === "loading"} onPress={() => void fetchModels(id())} />
+            </SettingRow>
+          }
+        >
+          <SettingRow
+            label="Test"
+            description={props.connection.kind === "device-transcription"
+              ? `Choose “${props.connectionName}” in Speech to text, then record a test. It goes through this computer while Metro is open.`
+              : `Choose “${props.connectionName}” in Text to speech, then play a sample. It goes through this computer while Metro is open.`}
+          >
+            <Action testID="device-voice-test" label={props.connection.kind === "device-transcription" ? "Open Speech to text" : "Open Text to speech"}
+              onPress={() => openSettings(voicePage(props.connection.kind))} />
+          </SettingRow>
+        </If>
       </SettingsGroup>
 
       <If when={editing()}>
-        <Models connectionId={id()} current={props.connection.models} onDone={() => editing.set(false)} />
+        <Models connectionId={id()} kind={props.connection.kind} current={props.connection.models} onDone={() => editing.set(false)} />
       </If>
 
       <SettingsGroup title="This computer" description="These change this computer only, except Forget, which also revokes its device token.">

@@ -34,7 +34,7 @@ type Local = {
   };
 };
 
-const ENDPOINT = ["device-openai-compatible", "device-systemone", "device-embeddings", "device-embeddinggemma-2"];
+const ENDPOINT = ["device-openai-compatible", "device-systemone", "device-embeddings", "device-embeddinggemma-2", "device-transcription", "device-speech"];
 
 export function fakeBridge(f: F, opts: { instance?: "primary" | "secondary"; kinds?: string[] } = {}) {
   const state = {
@@ -55,6 +55,8 @@ export function fakeBridge(f: F, opts: { instance?: "primary" | "secondary"; kin
     monitoring: null as null | unknown[],
     /** Delay on NSH's stub clock, without blocking other route handlers. */
     monitoringDelay: 0,
+    /** The local endpoint lists no models (GET /models missing), as many voice servers. */
+    noListing: false,
   };
 
   const ok = (body: unknown, status = 200) => ({ status, headers: { "cache-control": "no-store" }, body });
@@ -171,6 +173,7 @@ export function fakeBridge(f: F, opts: { instance?: "primary" | "secondary"; kin
         return ok(c);
       case "GET available-models":
         if (!c) return err(404, "not_paired", "Not paired here.");
+        if (state.noListing) return err(502, "list_failed", "The endpoint didn't list its models.");
         return ok({ models: LOCAL_MODELS });
       case "PUT models":
         if (!c) return err(404, "not_paired", "Not paired here.");

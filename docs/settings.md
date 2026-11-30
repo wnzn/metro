@@ -160,8 +160,8 @@ Every connection has one fixed **capability**, set by its provider. You get
 | `chat` | The chat adapters above, `custom`, `device-openai-oauth`, `device-claude-code`, `device-openai-compatible` | Agent replies and tool turns |
 | `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
-| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional) | [Dictation](voice.md) (since 0.7.1) |
-| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional) | [Read aloud](voice.md) (since 0.7.1) |
+| `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional), `device-transcription` (an OpenAI-compatible speech to text endpoint reached from your own computer; in the source, not released) | [Dictation](voice.md) (since 0.7.1) |
+| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; in the source, not released) | [Read aloud](voice.md) (since 0.7.1) |
 
 - A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
@@ -254,7 +254,7 @@ differently.
 
 | | Device connection | Server-stored API profile |
 | --- | --- | --- |
-| Provider ids | `device-openai-oauth`, `device-claude-code`, `device-openai-compatible` | The adapters in this server's build, from `GET /v1/provider-catalog` |
+| Provider ids | `device-openai-oauth`, `device-claude-code`, `device-openai-compatible`, `device-systemone`, `device-embeddings`, `device-embeddinggemma-2`, and, in the source after 0.7.1 (not released), `device-transcription` and `device-speech` | The adapters in this server's build, from `GET /v1/provider-catalog` |
 | Who calls the model | The on-device integration on **your** computer (in this build, the separate `metro-connector` process) | The Metro server |
 | Where the vendor credential lives | Your computer only. Metro never receives it. | The server's database, encrypted with the operator's master key |
 | What the server stores | The connection's id and name, the chosen model, and a hash of its device token | The same, plus the encrypted key and the base URL |
@@ -489,6 +489,47 @@ is forwarded unchanged as `reasoning_effort` or `reasoning: {"effort"}`
 (1–32 characters of `a-z`, `0-9`, `_`, `-`). Sign in with ChatGPT accepts
 only its own level names and refuses the nested form, and the other kinds
 refuse both.
+
+### Kinds: `device-transcription` and `device-speech` (voice on this computer)
+
+> **In the source, not released.** These kinds are in Metro's source after
+> 0.7.1, not in a published release
+> ([In the source, not released](next-source.md)). Only local automated
+> checks are recorded ([acceptance.md](acceptance.md)).
+
+Speech to text (`transcription` capability) and text to speech (`speech`
+capability) on an OpenAI-compatible endpoint that your computer reaches,
+such as a local Whisper or text-to-speech server at
+`http://localhost:8000/v1`. In the desktop app this is **On this
+computer** ([voice.md](voice.md#on-this-computer)).
+
+- **Same URL rules as `device-openai-compatible`:** `https://` to any host,
+  or plain `http://` only to this computer (`localhost`, `127.0.0.0/8`,
+  `::1`); no user info, query or fragment, and no redirects. The URL is
+  set on your computer and never sent to the server, so
+  `METRO_PROVIDER_ALLOWED_BASE_URLS` doesn't apply.
+- **The key is optional** and kept on your computer, sent only to that
+  endpoint.
+- **Models:** add the endpoint's model ids by hand; if it answers
+  `GET /models`, **Refresh models** lists them. A failed listing is shown
+  as an error; it never stands in for the models you approved.
+- **Sizes:** the relay takes a recording up to the server's own voice
+  limit (20 MiB) and an MP3 answer up to 8 MiB. Only these two operations
+  get the larger sizes; other device jobs keep their limits.
+- Each kind runs only its own operation: `device-transcription` sends a
+  recording to `POST /audio/transcriptions`, `device-speech` sends text to
+  `POST /audio/speech`.
+- **The server relays.** Requests from `POST /v1/voice/transcribe` and
+  `POST /v1/voice/speech` go through the Metro server to your computer, and
+  the answer comes back the same way. The server holds the job's audio or
+  text in memory only while it's open, and doesn't store, log or index it.
+- **No fallback.** If your computer is offline, the request fails with an
+  error that says so. It's never sent to another connection, the server
+  or `METRO_MODEL`.
+- **Pairing needs the desktop app.** The web app shows *Available in the
+  desktop app* instead of pairing.
+- Sharing works as for other device connections: borrowers' recordings and
+  text pass through your computer and your endpoint, and you can see them.
 
 ### What has been tested
 

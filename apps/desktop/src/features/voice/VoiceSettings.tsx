@@ -2,13 +2,19 @@
 // speech (Read aloud, and reading agent replies aloud). Each page picks the
 // connection (your default, or any you can use: your own or one shared with
 // you), shows its model, and has a Test. Connections themselves are added in
-// Model connections, like every other capability.
+// Model connections, like every other capability; each page lists the ways
+// this server offers (OpenAI, a custom endpoint the server calls, a server on
+// this computer) and opens that way's form there.
 
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { AvailableModel } from "../../api/client";
 import { SUGGESTED_VOICES, VOICE_NAME } from "../../api/voice";
 import { apiClient, onSessionEnd, openSettings, sessionGuard } from "../../store";
-import { settingsAccountScope } from "../../settings";
+import { catalog, loadProviders, providerById, settingsAccountScope } from "../../settings";
+import { DESKTOP_ONLY, desktopOnly } from "../../platform";
+import { VOICE_EXAMPLE_URL } from "../../device/bridge";
+import { VOICE_WAYS } from "../providerGroups";
+import { startAdding } from "../ProvidersSettings";
 import { Action, Banner, Column, compactWidth, Field, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
 import type { PickerItem } from "../../ui";
 import {
@@ -66,7 +72,57 @@ function useVoicePage() {
   effect(() => {
     void loadVoiceSettings(true);
     void loadUsable();
+    // The ways to add a connection come from the server's catalog.
+    untracked(() => { if (!catalog()) void loadProviders(); });
   });
+}
+
+/** Opens Model connections on the form of one way (a catalog id). */
+function addWay(id: string) {
+  startAdding(id);
+  openSettings("connections");
+}
+
+/**
+ * The ways to add a connection of this kind that the server offers: OpenAI,
+ * a custom endpoint the server calls (only on a URL the operator approved),
+ * and a server on this computer (set up in the desktop app).
+ */
+function AddWays(props: { kind: Kind; testID: string }) {
+  const ways = () => VOICE_WAYS[props.kind];
+  const offered = (id: string) => !!catalog() && !!providerById(id);
+  const any = () => offered(ways().openai) || offered(ways().custom) || offered(ways().device);
+  const approved = () => (catalog()?.allowedBaseUrls ?? []).length > 0;
+  const stt = props.kind === "transcription";
+  const what = stt ? "recording" : "text";
+  return (
+    <If when={any()}>
+      <SettingsGroup title={stt ? "Add a speech to text connection" : "Add a text to speech connection"}
+        description="It's yours alone until you share it in Model connections." testID={`${props.testID}-ways`}>
+        <If when={offered(ways().openai)}>
+          <SettingRow label="OpenAI" description={`Your OpenAI API key, stored encrypted on the server. OpenAI receives the ${what}.`}>
+            <Action testID={`${props.testID}-add-openai`} label="Add…" compact onPress={() => addWay(ways().openai)} />
+          </SettingRow>
+        </If>
+        <If when={offered(ways().custom)}>
+          <SettingRow label="Custom endpoint (server)" testID={`${props.testID}-custom`}
+            description={approved()
+              ? `An OpenAI-compatible server your operator approved. Metro's server sends it the ${what}.`
+              : `An OpenAI-compatible server that Metro's server calls. Your operator has to approve its URL first, and none is approved yet: ask them, or use On this computer.`}>
+            <Action testID={`${props.testID}-add-custom`} label="Add…" compact onPress={() => addWay(ways().custom)} />
+          </SettingRow>
+        </If>
+        <If when={offered(ways().device)}>
+          <SettingRow label="On this computer" testID={`${props.testID}-device`}
+            description={`${stt ? "A local Whisper server" : "A local text to speech server"}, such as ${VOICE_EXAMPLE_URL}. Metro reaches it from this computer while Metro is open; any key stays here.`}>
+            <If when={desktopOnly.bridge()} else={<Label testID={`${props.testID}-device-desktop-only`} color="muted">{DESKTOP_ONLY}</Label>}>
+              <Action testID={`${props.testID}-add-device`} label="Set up…" compact onPress={() => addWay(ways().device)} />
+            </If>
+          </SettingRow>
+        </If>
+      </SettingsGroup>
+    </If>
+  );
 }
 
 function ConnectionChoice(props: { kind: Kind; testID: string }) {
@@ -75,7 +131,7 @@ function ConnectionChoice(props: { kind: Kind; testID: string }) {
   const effective = () => choice()?.effective ?? null;
   return (
     <>
-      <SettingRow label="Connection" description="Add one in Model connections; a connection someone shared with you works too." stacked>
+      <SettingRow label="Connection" description="Add one below or in Model connections; a connection someone shared with you works too." stacked>
         <Row gap={2} align="center" wrap>
           <Picker testID={`${props.testID}-connection`} accessibilityLabel="Connection" items={choiceItems(props.kind)}
             value={choice()?.connectionId ?? ""} disabled={voiceSaving() || !settings()}
@@ -87,7 +143,7 @@ function ConnectionChoice(props: { kind: Kind; testID: string }) {
         ? `${effective()!.name} · ${effective()!.model}${effective()!.owned ? "" : " · shared with you"}`
         : voiceSupport() === "loading" ? "Checking voice settings…"
         : voiceSupport() === "unavailable" ? "Voice settings couldn't be loaded from this server."
-        : props.kind === "speech" ? "None yet: add a text to speech connection." : "None yet: add a speech to text connection."}
+        : props.kind === "speech" ? "None yet: add a text to speech connection below." : "None yet: add a speech to text connection below."}
         testID={`${props.testID}-effective`} />
     </>
   );
@@ -142,6 +198,7 @@ export function SpeechToTextSettings() {
           </If>
         </SettingRow>
       </SettingsGroup>
+      <AddWays kind="transcription" testID="stt" />
     </PageLayout>
   );
 }
@@ -180,6 +237,7 @@ export function TextToSpeechSettings() {
           <If when={readingError()?.key === testKey ? readingError() : null}>{(e) => <Label testID="tts-test-error" color="danger">{e().message}</Label>}</If>
         </SettingRow>
       </SettingsGroup>
+      <AddWays kind="speech" testID="tts" />
       <SettingsGroup title="Agent replies">
         <SettingRow label="Read agent replies aloud"
           description="New replies in the conversation you're viewing, only while Metro is in use. Earlier messages are never read by themselves.">

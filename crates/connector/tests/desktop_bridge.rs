@@ -392,7 +392,7 @@ async fn pairing_sessions_and_workers() {
     assert_eq!(st["instance"], "primary");
     assert_eq!(st["session"], Value::Null);
     assert_eq!(st["local"], "stopped");
-    assert_eq!(st["kinds"].as_array().unwrap().len(), 6);
+    assert_eq!(st["kinds"].as_array().unwrap().len(), 8);
 
     // Nothing without a session.
     let (s, e) = ui

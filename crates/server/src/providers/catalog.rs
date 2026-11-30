@@ -32,6 +32,12 @@ pub const DEVICE_EMBEDDINGS: &str = "device-embeddings";
 /// A media embedder (EmbeddingGemma 2 or a compatible model service) on the
 /// owner's machine: `embed` for text and `media_embed` for documents.
 pub const DEVICE_EMBEDDINGGEMMA: &str = "device-embeddinggemma-2";
+/// OpenAI-compatible speech to text reached from the owner's machine,
+/// relayed with `transcribe`.
+pub const DEVICE_TRANSCRIPTION: &str = "device-transcription";
+/// OpenAI-compatible text to speech reached from the owner's machine,
+/// relayed with `speech`.
+pub const DEVICE_SPEECH: &str = "device-speech";
 
 /// TypeSafe's hosted System One API (`POST /v1/systemone`, `GET /v1/models`),
 /// as documented at <https://docs.typesafe.ai/api/system-one>.
@@ -207,6 +213,9 @@ impl Entry {
 /// What `GET /v1/provider-catalog` shows for one entry.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct EntryView {
+    /// Whether a connection of it can be created on this server now (an
+    /// operator-approved endpoint exists, or it needs none).
+    pub usable: bool,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -539,6 +548,24 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             Some(OPENAI_BASE_URL),
         )
     });
+    entries.push(device_for(
+        DEVICE_TRANSCRIPTION,
+        "Speech to text on this computer",
+        "An OpenAI-compatible POST /audio/transcriptions endpoint reached from your own machine \
+         by the Metro desktop app, such as a local Whisper server, with any key kept on that \
+         device. Recordings go through Metro to your computer and that endpoint; Metro never \
+         stores them. If you share it, you receive other people's recordings.",
+        Capability::Transcription,
+    ));
+    entries.push(device_for(
+        DEVICE_SPEECH,
+        "Text to speech on this computer",
+        "An OpenAI-compatible POST /audio/speech endpoint reached from your own machine by the \
+         Metro desktop app, such as a local voice server, with any key kept on that device. The \
+         text goes through Metro to your computer and that endpoint; Metro never stores the \
+         audio. If you share it, you receive the text other people have read aloud.",
+        Capability::Speech,
+    ));
     entries.push(typed(
         CUSTOM_SPEECH,
         "Text to speech on an approved endpoint",
@@ -608,12 +635,21 @@ pub fn usable(entry: &Entry, allowed: &[String]) -> bool {
     entry.is_device() || entry.default_base_url.is_some() || !allowed.is_empty()
 }
 
+/// Server voice entries on an operator-approved endpoint: listed even
+/// when no endpoint is approved (with `usable: false`), so Settings can say
+/// why they can't be added yet next to the device ones. Creating one still
+/// needs [`usable`].
+fn always_listed(entry: &Entry) -> bool {
+    entry.id == CUSTOM_TRANSCRIPTION || entry.id == CUSTOM_SPEECH
+}
+
 /// The catalog as users see it on this server.
 pub fn view(allowed: &[String]) -> Vec<EntryView> {
     entries()
         .iter()
-        .filter(|e| usable(e, allowed))
+        .filter(|e| usable(e, allowed) || always_listed(e))
         .map(|e| EntryView {
+            usable: usable(e, allowed),
             id: e.id.clone(),
             name: e.name.clone(),
             description: e.description.clone(),
