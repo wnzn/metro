@@ -216,13 +216,13 @@ real off-screen `about:blank` view answered the message-bridge
 handshake. The bridge is the only transport and never uses `evaluate`.
 
 **Result: on stock NSH 0.6.1 Linux GTK/WebKitGTK the agent drives a real
-page.** Final run on `fefb553` (local build of the source; container
+page.** Final run on `ef6bdc2` (local build of the source; container
 `metro-archive-x11wm:local`, GTK `4.18.6+ds-2`, WebKitGTK
 `2.54.0-1~deb13u3`, Openbox `3.6.1-12+b2`, Xvfb 1440×920; packaged with
 NSH 0.6.1 `2f51d86`, stock renderer SHA-256 `0a382b9e…d907d6d517`; a
 real `metro-server`, a loopback site and a loopback scripted OpenAI
 Chat Completions model; `METRO_BROWSER_DEV_ORIGINS` unset and checked
-absent; X11 input only):
+absent; X11 input only; the bearer token in no log or evidence file):
 
 - Signed in, the server reported `status: no_sites` (so the app's
   device check passed, not `unsupported`). Adding the site in
@@ -231,7 +231,8 @@ absent; X11 input only):
 - A room message to the Space agent (allowlist `["browser"]`) was
   offered all seven `browser_*` tools. The real relayed approval showed
   the full origin with **Allow for this run** and **Don't allow** (no
-  Always: the site was listed); it was clicked.
+  Always: the site was listed); it was clicked. The new agent tab
+  mounted and loaded only then.
 - The model received six tool results in order: `browser_open` (page and
   title), `browser_snapshot` (refs for the field and button, `INITIAL: not
   clicked`), `browser_type` and `browser_click` ("Action completed."),
@@ -239,30 +240,39 @@ absent; X11 input only):
   `browser_console` (`fixture-page-loaded`,
   `fixture-button-clicked: …`), each in a `web-data` block. The site
   independently logged one WebKit page load, the input event and the
-  click. `verify.py` passed on the agent sequence (before the manual
-  checks below added rows); the typed canary isn't in the transcript.
+  click. `verify.py` passed on that agent sequence; the typed canary
+  isn't in the transcript.
 - Manual X11 checks after it, not part of `verify.py`: with three tabs,
-  typing and clicking in the shown tab reached only it
-  (the site logged it; the later-mounted hidden tab stayed `INITIAL`).
-  After resizing the window from 1440 to 860 while the browser was
-  hidden, the shown and the hidden tab both reflowed to the sheet's
-  width. Expand filled the conversation area and Restore returned it;
-  no page reloaded (one load per tab).
+  typing and clicking in the shown tab reached only it (the site logged
+  it; the later-mounted hidden tab stayed `INITIAL`). After resizing the
+  window from 1440 to 860 while the browser was hidden, the shown and a
+  hidden tab both reflowed to the sheet's width. Expand filled the
+  conversation area and Restore returned it; no page reloaded (one load
+  per tab). With the site removed (another listed), a second request
+  showed **Always allow this site**; it approved and that run drove the
+  page the same way.
 
 Earlier runs on this branch (same setup) found and checked fixes:
-`914ce7a` approved, but `browser_open` loaded nothing (a `load()` on a
-just-attached view never reached the site; new agent tabs now start at
-the URL). `aec6ab9` passed the same six-step gate, then **Always allow
-this site** (added the origin, approved, and a second run drove the
-page) and **Don't allow** (`deny`, no request, the model was told to
-open an approved page). The keyboard resize handle took the inspector
-past 600 points to the window's limit with the page reflowing; an
-`xdotool` pointer drag of the handle didn't register, so pointer drag
-is unverified natively. `1676eb2` and `c3d77a5` showed that a page
-resized while `display:none` kept its old viewport; hidden tabs and the
-hidden layer now stay laid out at size.
+`914ce7a`: approved, but `browser_open` loaded nothing (a `load()` on a
+just-attached view never reached the site); new agent tabs now start at
+the URL. `aec6ab9`: the six-step gate passed; **Always allow this site**
+added the origin to the list, approved, and a second run drove the page;
+**Don't allow** gave `deny`, no request, and the model was told to open
+an approved page; the keyboard resize handle took the inspector past
+600 points to the window's limit with the page reflowing (an `xdotool`
+pointer drag of the handle didn't register). `1676eb2` and `c3d77a5`:
+a page resized while `display:none` kept its old viewport; hidden tabs
+and the hidden layer now stay laid out at size. `fefb553`: the gate and
+the three-tab and resize checks passed before the last review fixes.
 
-Checks on this change: see "Checks on the final tree" below.
+**Checks on the final tree** (`ef6bdc2`; the server is unchanged since
+`3e22462`): `nsh check`; the full desktop suite (`nsh test`, 1197 passed);
+`cargo fmt --check`, strict `clippy -p metro-server --all-targets` and
+the full `cargo test --locked -p metro-server` (930 passed) on
+`3e22462`.
+
+Reviews: Opus 5.5, then GPT-6.2 Astra (OpenChamber subagents), each
+repeated until both passed.
 
 Not verified: macOS, Windows, a physical Linux session, a pointer drag
 of the resize handle, and screen-reader behaviour of the hidden tabs.
