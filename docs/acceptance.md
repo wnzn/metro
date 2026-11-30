@@ -51,6 +51,17 @@ passed 2 and 21, respectively. No failures or ignored tests in those runs.
 The prompt follow-up did not rerun native UI or the full desktop suite.
 No physical Linux session, macOS or Windows was tested for this change.
 
+For the local 0.7.3 preparation, `cargo metadata --offline --locked
+--no-deps --format-version 1` reported all ten workspace crates at 0.7.3.
+The lockfile comparison found only those ten version changes.
+`python3 -I packaging/release_policy.py version` reported `version=0.7.3`
+and `prerelease=false`. One policy test failed before the bump was
+committed: its no-bump case compared the new working-tree version with
+the old `HEAD`. After the bump was committed,
+`python3 -B -m unittest discover -s packaging -p 'test_release_*.py'`
+passed all 81 tests (assets, policy and workflows). These are local
+checks, not a publication record.
+
 ## Published: Metro 0.7.2 (2026-11-30, GitHub release v0.7.2)
 
 The stable [Metro 0.7.2 release](https://github.com/wnzn/metro/releases/tag/v0.7.2)
