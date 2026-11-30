@@ -20,6 +20,38 @@ hasn't been demonstrated.
   browser policy change was made. Whether it occurs outside this
   Xvfb/Linux fixture remains unverified.
 
+## Source only: Archive on Linux without a window manager (2026-11-30, local)
+
+- Reproduced on `ec9e7e7` with both `nsh test App.tsx --target linux`
+  and the packaged GTK UI started by the actual Metro launcher. Bare
+  Xvfb gave Metro X11 keyboard focus, but a scratch-only lifecycle
+  label showed `inactive`. Both clients stayed on **Loading Archive…**
+  and a loopback relay saw zero Archive GETs, even though the fixture
+  server returned HTTP 200 and all three items to a direct authenticated
+  request. With Openbox on the same Xvfb display setup, the unmodified
+  steps and packaged UI loaded normally.
+- The fix does one initial read when the window is visible and inactive,
+  without starting periodic refresh there. With the fix, the packaged
+  UI on bare Xvfb made exactly one `GET /v1/archive` (200, Chat thread,
+  Space and Page) and made no further Archive request over an 11-second
+  inactive interval. The native steps also passed there with one GET.
+- Visually checked the fixed package in dark and light at 1440×900 and
+  720×820: the three rows, **Open** and **Unarchive** remained visible.
+  Under Openbox, minimizing stopped Archive reads during an 11-second
+  wait and restoring triggered another HTTP 200 immediately. Moving
+  X11 focus to a visible `xmessage` window without minimizing still
+  allowed one timed read, before and after the fix; X11 focus is not
+  interchangeable with NSH's lifecycle.
+- `nsh check` and `nsh test src/features/Archive.test.tsx` passed (6
+  tests); with the new test on the unmodified UI, only that test failed,
+  stuck on **Loading Archive…**. The test also checks that the active
+  state starts polling and that the background state stops it.
+- Debian 13 x86-64, GTK 4.18.6, NSH 0.6.1; an offline Xvfb container
+  with a disposable local server database and no model or external
+  network. Only the NSH UI was repackaged; the launcher and `d603c76`
+  server were reused. The launcher connected to the fixture as a
+  server, not through **Use locally**. No release installer was used.
+
 ## Source only: Metro 0.7.1 release preparation (2026-11-30, local)
 
 - On `a6d0195` plus the version bump, `packaging/release_policy.py version`

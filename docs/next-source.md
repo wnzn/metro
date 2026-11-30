@@ -11,7 +11,8 @@
   back; leaving a Space or deleting the item drops the entry. API:
   `GET /v1/archive`, `PUT|DELETE /v1/archive/{kind}/{id}`, and an
   `archived` flag in lists. A 0.7.0 database gains the table on first
-  start. See [Archive](spaces.md#archive).
+  start. On Linux, opening Archive loads the list even when the window
+  is visible but not yet reported as active. See [Archive](spaces.md#archive).
 - **Delete Space threads.** The Space owner can permanently delete an
   agent-made or reply thread (not a top-level room) after a confirmation,
   from its sidebar row or **Thread options**, or with
