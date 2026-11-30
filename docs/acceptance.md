@@ -3,6 +3,17 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Incremental message search (M1 re-review finding 3, local)
+
+- `cargo test -p metro-server --lib search::`: 78 passed. The dispatch
+  regression records the mock provider's inputs after deletion, anchor
+  tombstoning and a text change, and checks cursor advancement when no
+  messages survive.
+- `cargo test -p metro-server --test search --test agent_search`: 5 passed.
+  `rustfmt --edition 2024 --check` on the changed Rust modules and
+  `git diff --check` passed.
+- Preview documentation was checked against the source; no GUI check ran.
+
 ## Source only: Browser integration (2026-11-30, local)
 
 - NSH 0.6.1: `nsh check` passed. `nsh test src/features/inspector/Inspector.test.tsx`

@@ -36,10 +36,13 @@ and you tag it again. A tag is never moved to another item.
 
 In the conversation a tag is a chip. Pressing it opens the item (a Space,
 room, Page or the file in the Library) with your access checked again; a
-reader who can't open it sees its name only. A tagged or attached image
-(PNG or JPEG, up to 4 MiB) also shows as a small preview under the
-message, read through the Library with your own access; press it to open
-it whole.
+reader who can't open it sees its name only. A tagged or attached PNG or
+JPEG up to 4 MiB can show a preview under the message, loaded through the
+Library with your own access. Press a preview to open the full image.
+Metro keeps up to 16 previews loaded or loading at once; even an eligible
+image can show **Preview unavailable** when that limit is reached.
+While the app is active, Metro rechecks displayed previews every 15 seconds.
+An image deleted elsewhere may remain visible until the next check.
 Remote images in Markdown stay blocked.
 
 Agents see a message's tags as each item's name, kind and id, as data,

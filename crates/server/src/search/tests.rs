@@ -507,7 +507,7 @@ async fn revocation_between_retrieval_and_results_is_honoured() {
             .is_empty()
     );
     assert!(
-        store::events_after(&c, "alice", &src, 0, 10)
+        store::event_ids_after(&c, "alice", &src, 0, 10)
             .unwrap()
             .is_empty()
     );
@@ -659,6 +659,73 @@ async fn indexing_is_incremental_with_a_cursor() {
         .collect();
     assert_eq!(embedded.len(), total + 1);
     assert_eq!(embedded.iter().collect::<HashSet<_>>().len(), total + 1);
+}
+
+#[tokio::test]
+async fn incremental_dispatch_reloads_live_text_and_advances_past_disappeared_ids() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for keep_one in [true, false] {
+        let w = World::new();
+        let fake = Fake::new();
+        let sid = w.space("alice", &[]);
+        fake.allow(Some(&sid), "fp");
+        let live = w.post(&sid, "alice", "deploy old text");
+        let deleted = w.post(&sid, "alice", "deploy hard deleted");
+        let anchor = w.post(&sid, "alice", "deploy deleted anchor");
+        let source = Source::Space(sid.clone());
+        let checks = AtomicUsize::new(0);
+        let engine = Engine::new(&w.db, "alice", &fake, World::routing(false)).bind_scope(
+            Arc::new(move |conn, sid| {
+                // The second check is at dispatch, after the IDs were selected.
+                if checks.fetch_add(1, Ordering::Relaxed) == 1 {
+                    conn.execute("DELETE FROM space_events WHERE id = ?1", [deleted])?;
+                    // Keep the old text in the fixture to prove kind is checked.
+                    conn.execute(
+                        "UPDATE space_events SET kind = 'deleted' WHERE id = ?1",
+                        [anchor],
+                    )?;
+                    if keep_one {
+                        conn.execute(
+                            "UPDATE space_events SET text = 'deploy current text' WHERE id = ?1",
+                            [live],
+                        )?;
+                    } else {
+                        conn.execute("DELETE FROM space_events WHERE id = ?1", [live])?;
+                    }
+                }
+                Ok(sid.is_some())
+            }),
+        );
+        let query = if keep_one {
+            "deploy current"
+        } else {
+            "deploy gone"
+        };
+        let result = engine
+            .search(query, std::slice::from_ref(&source), 0, 10)
+            .await
+            .unwrap();
+        let mut expected = Vec::new();
+        if keep_one {
+            expected.push((Some(sid.clone()), "deploy current text".to_owned()));
+            assert_eq!(texts(&result), ["deploy current text"]);
+        } else {
+            assert!(result.results.is_empty());
+        }
+        expected.push((Some(sid), query.to_owned()));
+        assert_eq!(fake.embedded(), expected);
+        let cursor: i64 =
+            w.db.lock()
+                .query_row(
+                    "SELECT cursor FROM search_sources WHERE user_id = 'alice' AND source = ?1",
+                    [source.key()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert_eq!(cursor, anchor);
+    }
 }
 
 #[tokio::test]
