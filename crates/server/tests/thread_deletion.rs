@@ -336,7 +336,7 @@ async fn deleting_a_thread_removes_everything_in_it() {
     let keep = h
         .say("alice", &sid, "lobby", json!({"text": "keep me"}))
         .await;
-    let (tid, name) = h.reply_thread("bob", &sid, id(&keep)).await;
+    let (tid, _) = h.reply_thread("bob", &sid, id(&keep)).await;
     let asked = h
         .say("alice", &sid, &tid, json!({"text": "@agent secret tuna"}))
         .await;
@@ -391,6 +391,24 @@ async fn deleting_a_thread_removes_everything_in_it() {
         .await;
     assert_eq!(s, StatusCode::NO_CONTENT, "{v}");
     let room_ref = format!("{sid}/{tid}");
+    // Use the picker's display label, not the reply thread's internal name.
+    let (s, v) = h
+        .req(
+            Method::GET,
+            "bob",
+            &format!("/v1/refs?space_id={sid}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let name = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "room" && item["id"] == room_ref.as_str())
+        .unwrap_or_else(|| panic!("thread {room_ref} missing from picker: {v}"))["name"]
+        .as_str()
+        .unwrap();
     let text = format!("see #{name} later");
     let start = text.find('#').unwrap();
     let tag = h
