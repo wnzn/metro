@@ -40,6 +40,14 @@ export function InlineImage(props: Testable & { src: string; onPress: () => void
   );
 }
 
+/** Same footprint as the image, without adding a stop to the tab order. */
+export function InlineImageStatus(props: Testable & { text: string }) {
+  return <View class="w-[240px] max-w-full h-[160px] items-center justify-center rounded-(--radius-sm) border border-border bg-muted"
+    testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
+    <Text class="text-sm text-muted-foreground">{props.text}</Text>
+  </View>;
+}
+
 /**
  * A native player with the platform's controls. It jumps to `startSeconds`
  * once the media is loaded, and again whenever `seekToken` changes (a "play

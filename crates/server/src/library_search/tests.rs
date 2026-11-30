@@ -1466,6 +1466,71 @@ async fn removed_between_retrieval_and_rerank() {
 }
 
 #[tokio::test]
+async fn agent_rerank_respects_a_narrower_grant_without_removing_the_library_index() {
+    use crate::meta::{
+        grant::Grant,
+        prefs::{self, AccessBody},
+    };
+
+    let w = World::new();
+    let sid = w.space("alice", &["bob"]);
+    let source = Source::Space(sid.clone());
+    w.upload(
+        "a",
+        "alice",
+        Some(&sid),
+        "notes.txt",
+        "text/plain",
+        INVOICE_DOC.into(),
+    );
+    w.index("bob", "a").await.unwrap();
+    prefs::put(
+        &mut w.db.lock(),
+        "bob",
+        &AccessBody {
+            notice_shown: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let grant = Grant::new("bob");
+    let engine = w.engine("bob", true).bind_scope(Arc::new(move |conn, sid| {
+        Ok(grant.check(conn, sid.unwrap())?.is_ok())
+    }));
+    let initial = engine
+        .search("invoice", std::slice::from_ref(&source), 0, 5, None)
+        .await
+        .unwrap();
+    assert!(!initial.results.is_empty());
+    let calls = w.fx.decided().len();
+    assert!(calls > 0);
+    let indexed = w.segments("bob");
+    let db = w.db.clone();
+    *w.fx.on_query.lock().unwrap() = Some(Box::new(move || {
+        prefs::put(
+            &mut db.lock(),
+            "bob",
+            &AccessBody {
+                excluded_space_ids: Some(vec![sid.clone()]),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        None
+    }));
+    // A new query waits for the embedding endpoint; the Space is excluded
+    // while the person remains a member and before the excerpt could leave.
+    engine
+        .search("rollout invoice", &[source], 0, 5, None)
+        .await
+        .unwrap();
+    assert_eq!(w.fx.decided().len(), calls);
+    assert_eq!(w.segments("bob"), indexed);
+}
+
+#[tokio::test]
 async fn space_content_goes_only_to_calls_for_that_space() {
     let w = World::new();
     let s1 = w.space("alice", &[]);

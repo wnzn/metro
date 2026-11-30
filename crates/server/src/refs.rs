@@ -22,8 +22,6 @@
 //! Ids: a file's asset id, a Page id, a Space id, and `<space_id>/<room_id>`
 //! for a room or thread.
 
-use std::collections::HashSet;
-
 use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -210,7 +208,9 @@ pub fn resolve_in(
             }
             let name: Option<String> = conn
                 .query_row(
-                    "SELECT name FROM space_rooms WHERE space_id = ?1 AND id = ?2",
+                    &format!(
+                        "{ROOM_LABELS} SELECT name FROM room_labels WHERE space_id = ?1 AND id = ?2"
+                    ),
                     params![sid, rid],
                     |r| r.get(0),
                 )
@@ -265,9 +265,23 @@ pub fn resolve_in(
     }
 }
 
+// Use the same current label when suggesting and validating a chip. A
+// deleted anchor contributes no text; the parent room still identifies it.
+const ROOM_LABELS: &str = "WITH room_labels AS (
+    SELECT r.space_id, r.id, r.created_at,
+           CASE WHEN r.anchor_event_id IS NULL THEN r.name ELSE
+             'Reply in #' || COALESCE(p.name, 'room') ||
+             COALESCE(': ' || NULLIF(trim(substr(replace(replace(e.text, char(10), ' '), char(13), ' '), 1, 60)), ''), '')
+           END AS name
+    FROM space_rooms r
+    LEFT JOIN space_rooms p ON p.space_id = r.space_id AND p.id = r.parent_room_id
+    LEFT JOIN space_events e ON e.space_id = r.space_id AND e.room_id = r.parent_room_id
+                            AND e.id = r.anchor_event_id AND e.kind IN ('message', 'agent')
+)";
+
 /// Up to [`SUGGEST_MAX`] items `user` may tag in `scope` now whose name
 /// contains `query` (literal, case-insensitive for ASCII): Spaces, rooms
-/// and threads (not reply threads), Pages, then files, newest first.
+/// and threads, Pages, then files, newest first.
 pub fn suggest_in(
     conn: &Connection,
     user: &str,
@@ -289,14 +303,11 @@ pub fn suggest_in(
         .iter()
         .map(|(i, n)| (i.as_str(), n.as_str()))
         .collect();
-    let allowed: HashSet<&str> = names.keys().copied().collect();
+    let allowed = serde_json::to_string(&names.keys().collect::<Vec<_>>())?;
     let chat = *scope == Scope::Chat;
     // Each kind gets a share, so one long list never hides the others.
     let share = SUGGEST_MAX / if chat { 4 } else { 3 };
-    // Read more than the share: rows of excluded Spaces are dropped after.
-    let window = (SUGGEST_MAX * 4) as i64;
     let mut out = Vec::new();
-    let in_space = |s: &Option<String>| s.as_deref().is_some_and(|s| allowed.contains(s));
     let push = |out: &mut Vec<Item>, kind, id: String, name, space: Option<String>, mime| {
         let space_name = space
             .as_deref()
@@ -322,33 +333,28 @@ pub fn suggest_in(
     }
     // Rooms and threads of the allowed Spaces.
     {
-        let mut stmt = conn.prepare_cached(
-            "SELECT r.space_id, r.id, r.name FROM space_rooms r
-             JOIN space_members m ON m.space_id = r.space_id AND m.user_id = ?1
-             WHERE r.anchor_event_id IS NULL AND r.name LIKE ?2 ESCAPE '\\'
-             ORDER BY r.created_at DESC LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![user, pattern, window], |r| {
+        let mut stmt = conn.prepare_cached(&format!(
+            "{ROOM_LABELS} SELECT space_id, id, name FROM room_labels
+             WHERE space_id IN (SELECT value FROM json_each(?1)) AND name LIKE ?2 ESCAPE '\\'
+             ORDER BY created_at DESC, id LIMIT ?3",
+        ))?;
+        let rows = stmt.query_map(params![allowed, pattern, share as i64], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
             ))
         })?;
-        let mut n = 0;
         for row in rows {
             let (sid, rid, name) = row?;
-            if n < share && allowed.contains(sid.as_str()) {
-                push(
-                    &mut out,
-                    Kind::Room,
-                    format!("{sid}/{rid}"),
-                    name,
-                    Some(sid),
-                    None,
-                );
-                n += 1;
-            }
+            push(
+                &mut out,
+                Kind::Room,
+                format!("{sid}/{rid}"),
+                name,
+                Some(sid),
+                None,
+            );
         }
     }
     // Pages: personal (Chat only) and the allowed Spaces'.
@@ -356,30 +362,20 @@ pub fn suggest_in(
         let mut stmt = conn.prepare_cached(
             "SELECT p.id, p.title, p.space_id FROM pages p
              WHERE p.deleted_at IS NULL AND p.title LIKE ?2 ESCAPE '\\' AND (
-                 p.owner_id = ?1
-                 OR EXISTS (SELECT 1 FROM space_members m
-                            WHERE m.space_id = p.space_id AND m.user_id = ?1))
-             ORDER BY p.updated_at DESC LIMIT ?3",
+                 (?4 AND p.space_id IS NULL AND p.owner_id = ?5)
+                 OR p.space_id IN (SELECT value FROM json_each(?1)))
+             ORDER BY p.updated_at DESC, id LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![user, pattern, window], |r| {
+        let rows = stmt.query_map(params![allowed, pattern, share as i64, chat, user], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
             ))
         })?;
-        let mut n = 0;
         for row in rows {
             let (id, title, space) = row?;
-            let ok = if space.is_none() {
-                chat
-            } else {
-                in_space(&space)
-            };
-            if n < share && ok {
-                push(&mut out, Kind::Page, id, title, space, None);
-                n += 1;
-            }
+            push(&mut out, Kind::Page, id, title, space, None);
         }
     }
     // Files: personal (Chat only) and the allowed Spaces'.
@@ -387,12 +383,12 @@ pub fn suggest_in(
         let mut stmt = conn.prepare_cached(
             "SELECT a.id, a.name, a.space_id, a.mime_type FROM library_assets a
              WHERE a.name LIKE ?2 ESCAPE '\\' AND (
-                 (a.space_id IS NULL AND a.uploader_id = ?1)
-                 OR EXISTS (SELECT 1 FROM space_members m
-                            WHERE m.space_id = a.space_id AND m.user_id = ?1))
+                 (?4 AND a.space_id IS NULL AND a.uploader_id = ?5)
+                 OR a.space_id IN (SELECT value FROM json_each(?1)))
              ORDER BY a.seq DESC LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![user, pattern, window], |r| {
+        let left = SUGGEST_MAX.saturating_sub(out.len());
+        let rows = stmt.query_map(params![allowed, pattern, left as i64, chat, user], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -400,19 +396,9 @@ pub fn suggest_in(
                 r.get::<_, String>(3)?,
             ))
         })?;
-        let left = SUGGEST_MAX.saturating_sub(out.len());
-        let mut n = 0;
         for row in rows {
             let (id, name, space, mime) = row?;
-            let ok = if space.is_none() {
-                chat
-            } else {
-                in_space(&space)
-            };
-            if n < left && ok {
-                push(&mut out, Kind::File, id, name, space, Some(mime));
-                n += 1;
-            }
+            push(&mut out, Kind::File, id, name, space, Some(mime));
         }
     }
     out.truncate(SUGGEST_MAX);
@@ -510,13 +496,6 @@ pub fn overlaps(refs: &[Ref], ranges: impl IntoIterator<Item = (usize, usize)>) 
     let ranges: Vec<_> = ranges.into_iter().collect();
     refs.iter()
         .any(|r| ranges.iter().any(|&(s, e)| r.start < e && s < r.end))
-}
-
-/// Ids of the Spaces among `refs`.
-pub fn space_ids(refs: &[Ref]) -> impl Iterator<Item = String> + '_ {
-    refs.iter()
-        .filter(|r| r.kind == Kind::Space)
-        .map(|r| r.id.clone())
 }
 
 /// A person's refs as the model sees them: name (as written), kind, id.

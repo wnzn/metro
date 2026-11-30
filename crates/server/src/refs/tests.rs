@@ -186,6 +186,91 @@ fn chat_tags_own_items_and_granted_spaces_only() {
 }
 
 #[test]
+fn picker_limits_only_eligible_matches_and_labels_reply_threads() {
+    let w = world();
+    shown(&w.db, "alice");
+    w.db.add_member(&w.ops, "alice", 10).unwrap();
+    prefs::put(
+        &mut w.db.lock(),
+        "alice",
+        &AccessBody {
+            excluded_space_ids: Some(vec![w.ops.clone()]),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let anchor =
+        w.db.append_event(
+            &w.design,
+            "lobby",
+            crate::db::kind::MESSAGE,
+            &crate::db::Author::server("Alice"),
+            "Planning the rollout",
+            &crate::db::Addressed::room(),
+        )
+        .unwrap();
+    let (thread, _) =
+        crate::replies::get_or_create(&w.db, &w.design, "lobby", anchor.id, "alice", 10)
+            .unwrap()
+            .unwrap();
+    let conn = w.db.lock();
+    conn.execute(
+        "UPDATE pages SET title = 'Planning' WHERE id = 'pg-space'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE library_assets SET name = 'Planning.png' WHERE id = 'as-space'",
+        [],
+    )
+    .unwrap();
+    for n in 0..(SUGGEST_MAX * 4 + 1) {
+        let id = format!("more-{n}");
+        conn.execute(
+            "INSERT INTO space_rooms (space_id, id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![w.ops, id, format!("Planning {n}"), i64::MAX],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO pages (id, scope, space_id, creator_id, title, head_version, created_at, updated_at)
+             VALUES (?1, 'space', ?2, 'alice', 'Planning', 1, 2, 2)",
+            params![id, w.ops],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO library_assets (id, uploader_id, space_id, name, kind, mime_type, size_bytes, sha256, created_at)
+             VALUES (?1, 'alice', ?2, 'Planning.png', 'png', 'image/png', 1, 'x', 2)",
+            params![id, w.ops],
+        ).unwrap();
+    }
+    for scope in [Scope::Chat, Scope::Space(w.design.clone())] {
+        let items = suggest_in(&conn, "alice", &scope, "planning").unwrap();
+        let tag = &items.iter().find(|i| i.kind == Kind::Room).unwrap();
+        assert_eq!(tag.id, format!("{}/{}", w.design, thread.id));
+        assert_eq!(tag.name, "Reply in #lobby: Planning the rollout");
+        let text = format!("#{}", tag.name);
+        assert_eq!(
+            check_in(
+                &conn,
+                "alice",
+                &scope,
+                &text,
+                &[at(Kind::Room, &tag.id, 0, text.len())]
+            )
+            .unwrap(),
+            Ok(())
+        );
+        assert!(items.iter().any(|i| i.id == "pg-space"));
+        assert!(items.iter().any(|i| i.id == "as-space"));
+        assert!(
+            items
+                .iter()
+                .all(|i| i.space_id.as_deref() == Some(w.design.as_str()))
+        );
+    }
+}
+
+#[test]
 fn ranges_move_onto_the_trimmed_text_and_must_be_hash_tokens() {
     let raw = "  ask #Design about it ";
     let out = normalize(raw, vec![at(Kind::Space, "s-1", 6, 13)]).unwrap();

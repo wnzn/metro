@@ -333,6 +333,7 @@ pub(crate) async fn search_as(
     query: &str,
     sources: &[Source],
     limit: usize,
+    scope: crate::agent_search::Scope,
 ) -> Result<SearchResponse, SearchError> {
     let _permit = permits()
         .try_acquire_owned()
@@ -340,6 +341,7 @@ pub(crate) async fn search_as(
     let routing = upstream::routing(state, who).await?;
     let models = upstream::ProviderModels::new(state, who);
     Engine::new(&state.db, &who.id, &models, routing)
+        .bind_scope(scope)
         .search(query, sources, 0, limit)
         .await
 }

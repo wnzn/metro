@@ -140,8 +140,8 @@ export function libraryApi(request: RequestFn, binary: BinaryFn) {
       return asset;
     },
 
-    async getAsset(id: string): Promise<LibraryAsset> {
-      const asset = toAsset(await request("GET", `/v1/library/assets/${enc(id)}`));
+    async getAsset(id: string, signal?: AbortSignal): Promise<LibraryAsset> {
+      const asset = toAsset(await request("GET", `/v1/library/assets/${enc(id)}`, undefined, signal));
       if (!asset) throw new ApiError("protocol", "GET /v1/library/assets/{id} did not return the file's metadata.");
       return asset;
     },
