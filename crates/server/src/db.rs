@@ -619,6 +619,7 @@ impl std::error::Error for LegacyHistory {}
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    pub(crate) notify_counts: Arc<Mutex<crate::notifications::CountCache>>,
 }
 
 impl Db {
@@ -778,6 +779,7 @@ impl Db {
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            notify_counts: Arc::default(),
         })
     }
 

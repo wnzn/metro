@@ -5,7 +5,7 @@ import { notificationText } from "../notifications";
 
 type Call = { method: string; path: string; body: any };
 
-async function fixture(options: { web?: boolean } = {}) {
+async function fixture(options: { web?: boolean; capped?: boolean; delayFirstSave?: boolean } = {}) {
   const f = world();
   const lobby = f.post("acme/lobby", { kind: "message", actor: "bob", text: "@alice can you look?" } as any);
   const calls: Call[] = [];
@@ -14,20 +14,31 @@ async function fixture(options: { web?: boolean } = {}) {
   let prefs = { sound: true, system: true, mode: "all", spaces: true, dms: true, chat: true };
   let items: unknown[] = [];
   const read = new Set<string>();
-  const summary = () => ({
-    cursor: `${cursor++}.0.0`,
-    spaces: [
-      {
-        id: "acme", unread: read.has("acme/lobby") ? 0 : 2, mentions: read.has("acme/lobby") ? 0 : 1, muted: false,
-        rooms: read.has("acme/lobby") ? [] : [{ id: "lobby", unread: 2, mentions: 1, muted: false }],
-      },
-      { id: "side", unread: muted.has("side") ? 0 : 1, mentions: 0, muted: muted.has("side"), rooms: [{ id: "lobby", unread: 1, mentions: 0, muted: false }] },
-    ],
-    chat: { unread: 0, muted: false, total: 0, threads: [] },
-    dms: [],
-    items,
-    prefs,
-  });
+  const summary = () => {
+    const lobbyRead = read.has("acme/lobby");
+    // The summary knows about a newer event not yet in the transcript.
+    const acme = options.capped ? {
+      id: "acme", unread: lobbyRead ? 13 : 99, mentions: lobbyRead ? 2 : 99, muted: false,
+      rooms: [
+        { id: "lobby", unread: lobbyRead ? 1 : 99, mentions: lobbyRead ? 1 : 99, muted: false },
+        { id: "sibling", unread: 12, mentions: 1, muted: false },
+      ],
+    } : {
+      id: "acme", unread: lobbyRead ? 0 : 2, mentions: lobbyRead ? 0 : 1, muted: false,
+      rooms: lobbyRead ? [] : [{ id: "lobby", unread: 2, mentions: 1, muted: false }],
+    };
+    return {
+      cursor: `${cursor++}.0.0`,
+      spaces: [
+        acme,
+        { id: "side", unread: muted.has("side") ? 0 : 1, mentions: 0, muted: muted.has("side"), rooms: [{ id: "lobby", unread: 1, mentions: 0, muted: false }] },
+      ],
+      chat: { unread: 0, muted: false, total: 0, threads: [] },
+      dms: [],
+      items,
+      prefs,
+    };
+  };
   const network = { ...f.network };
   for (const method of ["GET", "PUT"]) {
     const key = `${method} ${BASE}/v1/*`;
@@ -40,6 +51,9 @@ async function fixture(options: { web?: boolean } = {}) {
         return { status: 200, body: answer };
       }
       if (path === "/v1/notifications/prefs") {
+        if (options.delayFirstSave && calls.filter(c => c.path === path).length === 1) {
+          return { status: 500, delay: 30_000 };
+        }
         prefs = { ...prefs, ...body };
         return { status: 200, body: prefs };
       }
@@ -91,6 +105,17 @@ test("Spaces and rooms show unread counts; what's on screen is marked read; muti
   await app.waitFor("text:Unmute Space");
 });
 
+test("reading the visible watermark leaves unread events beyond it and preserves sibling counts", async () => {
+  const { app, calls, lobby } = await fixture({ capped: true });
+  await app.waitFor("label:Acme, 99 or more unread, mentions you");
+  await app.press("id:space:acme");
+  await app.waitUntil(() => calls.some(c => c.path === "/v1/spaces/acme/rooms/lobby/read"));
+  const reads = calls.filter(c => c.path === "/v1/spaces/acme/rooms/lobby/read");
+  expect(reads.map(c => c.body)).toEqual([{ last_read: lobby.id }]);
+  await app.waitFor("label:Acme, 13 unread, mentions you");
+  await app.waitFor("label:lobby, 1 unread, mentions you");
+});
+
 test("new messages elsewhere play Metro's sound once; the conversation on screen stays quiet", async () => {
   const { app, calls, queue } = await fixture();
   await app.press("id:space:acme");
@@ -124,6 +149,29 @@ test("Settings → Notifications saves to the account; the web app names browser
   await app.press("id:notify-mode:mentions");
   await app.waitUntil(() => calls.filter(c => c.path === "/v1/notifications/prefs").length === 2);
   expect(calls.filter(c => c.path === "/v1/notifications/prefs")[1]!.body.mode).toBe("mentions");
+});
+
+test("signing out during a notification preference save does not block the next account", async () => {
+  const { app, calls } = await fixture({ web: true, delayFirstSave: true });
+  const settings = async () => {
+    await app.press("id:nav-settings");
+    await app.press("id:nav-settings:notifications");
+    await app.waitFor("id:notification-settings");
+  };
+  const saves = () => calls.filter(c => c.path === "/v1/notifications/prefs");
+  await settings();
+  await app.press("id:notify-sound");
+  await app.waitUntil(() => saves().length === 1);
+  await app.press("id:account-menu");
+  await app.press("id:disconnect");
+  await app.waitFor("id:access-token");
+  await app.type("id:access-token", TOKENS.bob!);
+  await app.press("id:connect");
+  await app.waitFor("id:workspace");
+  await settings();
+  await app.press("id:notify-mode:mentions");
+  await app.waitUntil(() => saves().length === 2);
+  expect(saves()[1]!.body.mode).toBe("mentions");
 });
 
 test("system notification text is bounded and names who and where", () => {

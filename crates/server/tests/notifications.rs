@@ -249,6 +249,48 @@ async fn space_unread_mentions_read_positions_and_items() {
 }
 
 #[tokio::test]
+async fn cursor_does_not_advance_for_someone_elses_private_streams() {
+    let s = Server::start().await;
+    let shared = s.space(ALICE, "Shared", &["carol"]).await;
+    s.say(ALICE, &shared, "lobby", json!({"text": "visible"}))
+        .await;
+    let initial = s.summary(CAROL, None).await;
+    let cursor = initial["cursor"].as_str().unwrap();
+
+    let private = s.space(ALICE, "Private", &["bob"]).await;
+    s.say(ALICE, &private, "lobby", json!({"text": "private room"}))
+        .await;
+    s.ok(
+        Method::POST,
+        ALICE,
+        "/v1/chat/messages",
+        json!({"text": "private note", "save_note": true}),
+    )
+    .await;
+    s.ok(Method::GET, BOB, "/v1/me", Value::Null).await;
+    let dm = s
+        .ok(Method::POST, ALICE, "/v1/dms", json!({"user_id": "bob"}))
+        .await;
+    let dm_id = dm["id"].as_str().unwrap();
+    s.ok(
+        Method::POST,
+        ALICE,
+        &format!("/v1/dms/{dm_id}/messages"),
+        json!({"text": "private DM"}),
+    )
+    .await;
+
+    assert_eq!(s.summary(CAROL, Some(cursor)).await, initial);
+    let visible = s
+        .say(ALICE, &shared, "lobby", json!({"text": "visible again"}))
+        .await;
+    let next = s.summary(CAROL, Some(cursor)).await;
+    assert_ne!(next["cursor"], initial["cursor"]);
+    assert_eq!(next["items"].as_array().unwrap().len(), 1);
+    assert_eq!(next["items"][0]["event_id"], visible);
+}
+
+#[tokio::test]
 async fn replies_in_threads_count_as_mentions() {
     let s = Server::start().await;
     let sid = s.space(ALICE, "Team", &["bob"]).await;
