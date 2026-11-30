@@ -415,6 +415,8 @@ class PackageTests(unittest.TestCase):
             args = SimpleNamespace(target=target, version="0.2.0", nsh_root=root, ui_dir=ui,
                                    launcher=launcher, server=server, tui=None)
             stage = root / "stage"
+            source_sound = package.RENDERER_SOURCE / package.NOTIFY_SOUND
+            sound = contents / "Resources" / package.NOTIFY_SOUND.name
             with (patch.object(package.sys, "platform", "darwin"),
                   patch.object(package, "NSH_MACOS_APPS", {target: (package.sha256(stock), 0x0100000C)}),
                   patch.object(package, "NSH_LICENSE_SHA", package.sha256(license_path)),
@@ -423,6 +425,21 @@ class PackageTests(unittest.TestCase):
                   patch.object(package, "stock_renderer") as stock_renderer,
                   patch.object(package, "macho", return_value=[]),
                   patch.object(package, "codesign") as codesign):
+                with self.assertRaisesRegex(ValueError, r"not a regular release file: .*notify\.wav"):
+                    package.macos(args, stage)
+                sound.write_bytes(b"not Metro's sound")
+                with self.assertRaisesRegex(ValueError, "native notification sound must be an exact non-executable copy"):
+                    package.macos(args, stage)
+                if os.name != "nt":
+                    package.copy(source_sound, sound, executable=True)
+                    with self.assertRaisesRegex(ValueError, "native notification sound must be an exact non-executable copy"):
+                        package.macos(args, stage)
+                package.copy(source_sound, sound)
+                extra = sound.with_name("other.wav")
+                package.copy(source_sound, extra)
+                with self.assertRaisesRegex(ValueError, "unexpected files in the NSH app bundle"):
+                    package.macos(args, stage)
+                extra.unlink()
                 info = package.macos(args, stage)
             outer = stage / "Metro.app/Contents"
             plist = plistlib.loads((outer / "Info.plist").read_bytes())
@@ -433,6 +450,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(struct.unpack(">II", icns[32:40]), (256, 256))
             inner = outer / "Helpers/MetroUI.app/Contents"
             self.assertFalse((inner / "Resources/Metro.icns").exists())
+            self.assertEqual(package.sha256(inner / "Resources" / sound.name), package.sha256(source_sound))
             self.assertEqual(package.sha256(inner / "_CodeSignature/CodeResources"),
                              info["renderer"]["code_resources_sha256"])
             self.assertEqual(package.sha256(inner / "MacOS/Metro"), package.sha256(contents / "MacOS/Metro"))

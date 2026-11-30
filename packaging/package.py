@@ -638,12 +638,17 @@ def macos(args, stage):
     icon = info.get("CFBundleIconFile")
     if icon and not icon.endswith(".icns"):
         icon += ".icns"
+    resource_dir = directory(contents / "Resources")
+    # NSH also puts the imported WAV in Resources for named system notification sounds.
+    sound = resource_dir / NOTIFY_SOUND.name
     require({p.name for p in contents.iterdir()} <= {"Info.plist", "MacOS", "Resources", "_CodeSignature", "PkgInfo"}
             and {p.name for p in directory(contents / "MacOS").iterdir()} == {"Metro"}
-            and {p.name for p in directory(contents / "Resources").iterdir()} <= {"nsh", *([icon] if icon else [])},
+            and {p.name for p in resource_dir.iterdir()} <= {"nsh", sound.name, *([icon] if icon else [])},
             "unexpected files in the NSH app bundle")
     require(not any(p.is_symlink() for p in ui.rglob("*")), "the NSH app bundle must not contain links")
-    resources = nsh_resources(contents / "Resources", RENDERER_SOURCE, version, MACOS_UI_ID)
+    require(sha256(sound) == sha256(RENDERER_SOURCE / NOTIFY_SOUND) and not sound.stat().st_mode & 0o111,
+            f"{sound}: native notification sound must be an exact non-executable copy of its source")
+    resources = nsh_resources(resource_dir, RENDERER_SOURCE, version, MACOS_UI_ID)
     inner_exe = contents / "MacOS/Metro"
     codesign("--verify", "--strict", str(ui))
     # Digests of the signed inner app as NSH produced it (after its ad hoc
