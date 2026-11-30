@@ -20,6 +20,8 @@ import searchIcon from "./icons/search.svg";
 import closeIcon from "./icons/close.svg";
 import chevronRightIcon from "./icons/chevron-right.svg";
 import moreIcon from "./icons/more.svg";
+import plusIcon from "./icons/plus.svg";
+import agentIcon from "./icons/agent.svg";
 import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
@@ -30,7 +32,7 @@ type Testable = { testID?: string; accessibilityLabel?: string };
 const GLYPHS = {
   back: backIcon, forward: forwardIcon, refresh: refreshIcon, external: externalIcon, globe: globeIcon,
   folder: folderIcon, file: fileIcon, search: searchIcon, settings: slidersIcon, minimize: minimizeIcon,
-  close: closeIcon, open: chevronRightIcon, more: moreIcon,
+  close: closeIcon, open: chevronRightIcon, more: moreIcon, plus: plusIcon, agent: agentIcon,
 } as const satisfies Record<string, ImageAsset>;
 export type InspectorGlyph = keyof typeof GLYPHS;
 
@@ -463,19 +465,23 @@ export function PreviewText(props: Testable & { text: string }) {
 /**
  * A web page inside the inspector, in a private session of its own
  * (incognito: no cookies or storage kept, apart from the app). What the
- * feature does with its navigations and downloads is its own: this only
- * passes them on.
+ * feature does with its navigations, downloads and page messages is its
+ * own: this only passes them on. A hidden frame keeps its page while
+ * another tab shows.
  */
 export function BrowserFrame(props: Testable & {
   src: string; viewRef?: (node: WebViewRef) => void; onNavigation?: (e: WebViewNavigation) => void;
   onDownload?: (e: WebViewDownload) => void; onError?: (e: { message: string; code?: string }) => void;
+  hidden?: boolean; beforeContent?: string; onMessage?: (data: string) => void;
 }) {
   return (
     <WebView
-      class="flex-1 min-h-0 bg-background"
+      class={cx("flex-1 min-h-0 bg-background", props.hidden && "hidden")}
       src={props.src}
       incognito
       ref={props.viewRef}
+      injectedJavaScriptBeforeContentLoaded={props.beforeContent}
+      onMessage={props.onMessage ? e => props.onMessage!(e.data) : undefined}
       onNavigationStateChange={props.onNavigation}
       onLoad={props.onNavigation}
       onLoadStart={props.onNavigation}
@@ -483,6 +489,44 @@ export function BrowserFrame(props: Testable & {
       onError={props.onError}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityElementsHidden={props.hidden}
     />
+  );
+}
+
+export type BrowserTabItem = { id: string; title: string; agent: boolean; working: boolean };
+
+/** The browser's tabs: an agent's tab carries its mark (and a dot while it works); + opens one. */
+export function BrowserTabStrip(props: Testable & {
+  tabs: readonly BrowserTabItem[]; active: string | null; onSelect: (id: string) => void; onClose: (id: string) => void;
+  onNew: () => void; canAdd: boolean;
+}) {
+  return (
+    <View class="flex-row items-center gap-(--space-1) shrink-0 px-(--space-2) py-(--space-1) border-b border-border" role="tablist"
+      accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
+      <View class="flex-1 min-w-0 flex-row items-center gap-[2px] overflow-hidden">
+        <Each of={[...props.tabs]} key={t => t.id}>
+          {t => {
+            const selected = () => props.active === t().id;
+            return (
+              <View class={cx("flex-row items-center min-w-0 max-w-[160px] shrink rounded-(--radius-sm) pl-(--space-2) pr-[2px] min-h-[26px]",
+                selected() ? "bg-muted" : "hover:bg-muted", transitionClass)}>
+                <View role="tab" focusable accessibilityState={{ selected: selected() }} onPress={() => props.onSelect(t().id)}
+                  accessibilityLabel={`${t().agent ? "Agent tab: " : ""}${t().title}${t().working ? ", agent working" : ""}`}
+                  testID={`browser-tab:${t().id}`}
+                  class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
+                  <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
+                  <Text class={cx(textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
+                  <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
+                </View>
+                <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip={props.canAdd ? "New tab" : "Close a tab first (4 at most)"}
+        disabled={!props.canAdd} onPress={props.onNew} />
+    </View>
   );
 }

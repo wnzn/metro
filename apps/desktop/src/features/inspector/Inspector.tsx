@@ -19,7 +19,7 @@
 import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
-import { activeChatThread, activeEvents, isActiveRun, replyPane, rooms, watchRuns } from "../../store";
+import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
 import { sidePanelFits } from "../../ui/activity";
 import { InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
@@ -48,6 +48,8 @@ import type { InspectorPlace, InspectorTab, InspectorTarget } from "./state";
 import { ChatToolsTab, SpaceToolsTab } from "./ToolsTab";
 import { tokensText, UsageTab } from "./UsageTab";
 import { WebTab } from "./WebTab";
+import { setRevealer } from "./browser";
+import "./browserHost";
 
 /** A thread pane shows beside the room (it takes Escape before the inspector). */
 const threadPaneShown = () => !!replyPane() && sidePanelFits();
@@ -57,6 +59,21 @@ const sheetOpen = signal(false);
 
 /** The inspector's checklist popover is open: Escape closes it before anything else. */
 export const inspectorSettingsOpen = signal(false);
+
+/**
+ * Opens the inspector on its Web tab wherever a conversation is on screen
+ * (the agent browser shows itself there); false when none is.
+ */
+export function revealWebTab(): boolean {
+  const where = untracked(mainPlace);
+  if (where !== "chat" && where !== "space") return false;
+  if (!untracked(inspectorConfig).tabs.web) setTabShown("web", true, where);
+  chooseTab(where, "web");
+  if (untracked(sidePanelFits)) inspectorPanel.expand();
+  else sheetOpen.set(true);
+  return true;
+}
+setRevealer(revealWebTab);
 
 /** The inspector shows its tabs: floating on a wide window, as a sheet on a narrow one. */
 export const inspectorOpen = () => sidePanelFits() ? inspectorPanel.open() : sheetOpen();

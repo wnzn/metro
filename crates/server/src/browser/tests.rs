@@ -177,6 +177,7 @@ fn arguments_never_put_typed_text_in_activity() {
         json!({"url": "javascript:alert(1)"}),
         json!({"url": "https://user:pw@example.com"}),
         json!({"url": "https://example.com", "extra": 1}),
+        json!({"url": "http://example.com/"}),
         json!({}),
     ] {
         assert!(parse_call(OPEN, &bad).is_err(), "{bad}");

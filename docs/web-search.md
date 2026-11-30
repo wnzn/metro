@@ -155,3 +155,52 @@ connections and server storage. The server operator has access to the
 stored data; a shared model connection's owner can see requests that go
 through it and may pay for them. Metro doesn't send analytics or crash
 reports; desktop monitoring isn't included in update checks.
+
+## The agent browser
+
+*In the source, not released (Metro 0.7.1).*
+
+Agents can also use a browser: a private tab in the **Metro desktop app of
+the person who asked**, shown live in the inspector's Web tab. It never
+runs on the server, a runner, the web app or anyone else's computer. If
+that person's desktop app isn't open, the agent gets no browser tools and
+is told why.
+
+- **Who allows it.** A Space owner adds **Use the browser** to an agent's
+  tools (off by default). In personal Chat, turn on **Allow the browser in
+  personal Chat** in Settings → Web search → Agent browser (off by
+  default).
+- **Your policy.** The browser is on your computer, so only you choose,
+  in Settings → Web search → Agent browser, with an optional choice per
+  Space:
+  - **Ask me** (default): the first browser action of a run asks you in
+    the Web tab, and each loopback, LAN or other private address asks
+    again.
+  - **Allow**: nothing asks.
+  - **Off**: agents get no browser.
+- **What it can open.** https pages, or http on a private address (a dev
+  server on your computer or network). Metro decides "private" from the
+  address alone and doesn't resolve names, so a public name that leads to a
+  private address isn't recognized. Other schemes and addresses with a
+  user name or password are refused; navigations the agent's tab isn't
+  allowed are stopped as the web view reports them (the first request may
+  already be sent).
+- **Watching and taking over.** The agent's tab is marked and says which
+  agent uses it. **Take over** pauses the agent: its next actions wait up
+  to 20 seconds for **Release**, then fail. Each tab is a private session
+  that keeps nothing after it closes. Downloads aren't offered: the file
+  is fetched into Metro's data folder and deleted at once.
+- **What others see.** People who can read the conversation see the
+  addresses the agent opens, the elements it uses (`e12`) and how many
+  characters it typed, never the text, and a short summary of each page
+  (title and address). Approvals and their outcome appear in the run's
+  activity.
+- **What the model sees.** Page text, headings, links, form fields (never
+  password values) and buttons, and the tab's console messages, as
+  untrusted data. Nothing becomes conversation history.
+- **What pages see.** An ordinary private browser on your computer and
+  network. Don't let an agent sign in for you: agents never type
+  credentials.
+- Clicks and typing are page scripts; on macOS they're trusted input. There
+  are no screenshots.
+

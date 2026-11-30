@@ -30,6 +30,7 @@ export const TOOL_LABELS: Readonly<Record<string, { label: string; description: 
   threads: { label: "Threads", description: "Start and reply in threads in this Space.", group: "workspace" },
   web_search: { label: "Search the web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
   web_fetch: { label: "Read web pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
+  browser: { label: "Use the browser", description: "Drive a private browser tab in the Metro desktop app of whoever asks; they watch it, can take over, and approve as their browser setting says. Off by default.", group: "web" },
   pages_list: { label: "List Pages", description: "List Pages the starter can see in this Space. Off by default.", group: "pages" },
   page_read: { label: "Read Page data", description: "Read room-safe data the starter can access. Off by default.", group: "pages" },
   page_propose: { label: "Propose Page changes", description: "Draft a new Page or an edit; nothing changes until the starter applies it with edit rights. Off by default.", group: "pages" },
@@ -40,7 +41,7 @@ export function toolInfo(id: string) {
 }
 
 export function isOptInTool(id: string) {
-  return toolInfo(id)?.group === "pages";
+  return toolInfo(id)?.group === "pages" || id === "browser";
 }
 
 export type AgentList = {

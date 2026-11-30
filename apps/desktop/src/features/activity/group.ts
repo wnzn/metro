@@ -102,6 +102,11 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
     }
     // A shell approval request is only ever posted by the system. Any other
     // author's event of that kind is not shown at all: no card, no raw text.
+    // Browser approvals too: only ever the system's, else not shown.
+    if ((e.kind === "browser_approval" || e.kind === "browser_approval_resolved") && !isSystemEvent(e)) {
+      memberOf.set(e.id, "");
+      continue;
+    }
     if (e.kind === "shell_approval" && !isSystemEvent(e)) {
       memberOf.set(e.id, "");
       continue;

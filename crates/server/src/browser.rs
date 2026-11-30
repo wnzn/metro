@@ -525,7 +525,7 @@ impl Hosts {
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 9] = [
+pub const APP_ERRORS: [&str; 10] = [
     "taken_over",
     "closed",
     "no_page",
@@ -535,6 +535,7 @@ pub const APP_ERRORS: [&str; 9] = [
     "script_failed",
     "unavailable",
     "navigation_failed",
+    "hidden",
 ];
 
 fn error_code(code: &str) -> &'static str {
@@ -557,8 +558,9 @@ pub struct Address {
     pub private: bool,
 }
 
-/// Check an address the model wants opened: http(s), at most 2048 bytes,
-/// no user name or password.
+/// Check an address the model wants opened: https, or http on a private
+/// address (a local dev server), at most 2048 bytes, no user name or
+/// password.
 pub fn check_address(raw: &str) -> Result<Address, String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.chars().any(char::is_control) {
@@ -577,6 +579,9 @@ pub fn check_address(raw: &str) -> Result<Address, String> {
         Some(url::Host::Ipv6(ip)) => web_privacy::private_ipv6(ip),
         Some(url::Host::Domain(d)) => web_privacy::private_name(&d.to_ascii_lowercase()),
     };
+    if url.scheme() == "http" && !private {
+        return Err("only https pages, or http on a private address, can be opened".to_owned());
+    }
     let out = url.to_string();
     if out.len() > MAX_URL_BYTES {
         return Err(format!("a URL must be 1..={MAX_URL_BYTES} bytes"));
@@ -616,7 +621,7 @@ pub fn definitions() -> Vec<(&'static str, String, Value)> {
     vec![
         (
             OPEN,
-            "Open a web page (http or https) in your browser tab. Loopback, LAN and other private \
+            "Open a web page in your browser tab: https, or http on a private address. Loopback, LAN and private \
              addresses need the person's approval."
                 .to_owned(),
             json!({"type": "object", "additionalProperties": false, "required": ["url"],
@@ -947,7 +952,7 @@ pub fn summary(tool: &str, a: &Answer) -> String {
             if reason == "private" {
                 "a private address"
             } else {
-                "an address that isn't http(s)"
+                "an address the browser doesn't open"
             }
         ));
     }
@@ -966,7 +971,8 @@ pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
             ));
         } else {
             body.push_str(&format!(
-                "Stopped: the page tried to go to {u}, which isn't http or https.\n"
+                "Stopped: the page tried to go to {u}; the browser opens only https, or http on a \
+                 private address.\n"
             ));
         }
     }
@@ -1086,6 +1092,10 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             "The Metro app of the person who asked can't show web pages here.".to_owned()
         }
         "navigation_failed" => "The page couldn't load.".to_owned(),
+        "hidden" => format!(
+            "The browser tab can't show in {whose} Metro app right now (no conversation is open \
+             there); try again once they're back in one."
+        ),
         _ => "The browser couldn't do that.".to_owned(),
     };
     (
@@ -1660,7 +1670,13 @@ async fn put_prefs(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SpaceBody {
+    #[serde(deserialize_with = "required_nullable")]
     mode: Option<Mode>,
+}
+
+/// Present, and `null` or a mode (`deserialize_with` makes it required).
+fn required_nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Mode>, D::Error> {
+    Option::<Mode>::deserialize(d)
 }
 
 async fn put_space(
