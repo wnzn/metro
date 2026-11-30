@@ -17,8 +17,8 @@
   `DELETE /v1/spaces/{sid}/rooms/{rid}`. The thread's own messages,
   reactions, attachment links, search entries, summaries, usage, pending
   work, archive entries, read positions and mutes go in one transaction,
-  and its runs stop. The parent room keeps its messages, the anchor and
-  completions the thread already posted there included.
+  and its runs stop. The parent room keeps its own messages and
+  completions the thread already posted there.
   See [Deleting a thread](spaces.md#deleting-a-thread).
 - **Unread counts and notifications.** The navigation shows unread counts
   on Spaces, rooms, threads, Chat threads and DMs, accented when someone
@@ -83,6 +83,9 @@
 - **Fuller default Chat and Page prompts:** concise guidance on answering,
   when to use tools, asking a short question when a request is ambiguous
   and saying when unsure ([settings.md](settings.md#agent-prompts-org-admins)).
+- **Agent reactions:** when the tool is offered, the prompt encourages
+  an appropriate reaction with or without a written reply. Reactions
+  still don't start agent work or mark it complete.
 - **Agent browser testing.** For ordinary UI and functional testing on
   development sites you explicitly authorize, in your own Metro desktop
   app. A Space owner enables **Test in the browser** for the agent, or
