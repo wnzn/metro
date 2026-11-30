@@ -59,13 +59,17 @@ test("the navigation resizes by its edge within 200–400, is saved, and snaps t
 test("a saved width comes back, clamped to the panel's range", async () => {
   const app = await inChat(world(), { "metro.layout.navigation.width": "333", "metro.layout.inspector": "expanded", "metro.layout.inspector.width": "9999" });
   await app.waitFor("id:inspector");
-  // One step from each restored width shows where it was: 333, and 9999 clamped to 600.
+  // One step from each restored width shows where it was: 333, and 9999 drawn
+  // as wide as the conversation has room for: its column (1400 less the
+  // 333-point navigation and its border: 1066) less the 120 that keep showing.
   await app.press("id:resize-navigation");
   await app.keyboard.press("right");
   await savedIs(app, "navigation", 349);
   await app.press("id:resize-inspector");
   await app.keyboard.press("right"); // the inspector's edge is on its left: Right narrows it
-  await savedIs(app, "inspector", 584);
+  await app.waitUntil(() => Number(saved(app, "inspector")) > 600);
+  // Well past the old 600, and never over the conversation's last 120 points.
+  expect(Number(saved(app, "inspector")) <= 1400 - 349 - 1 - 120 - 16).toBe(true);
 });
 
 test("the inspector resizes from its left edge: dragging left widens it", async () => {
@@ -77,6 +81,15 @@ test("the inspector resizes from its left edge: dragging left widens it", async 
   await app.drag("id:resize-inspector", { x: 400 });
   await savedIs(app, "inspector", 320);
   expect(app.shows("id:inspector")).toBe(true);
+  // Well past the old 600: as wide as the conversation's column (1400 less
+  // the 256-point navigation and its border) less the 120 that keep showing.
+  await app.drag("id:resize-inspector", { x: -2000 });
+  await savedIs(app, "inspector", 1400 - 256 - 1 - 120);
+  await app.press("id:resize-inspector");
+  await app.keyboard.press("left");
+  await app.keyboard.press("end");
+  await savedIs(app, "inspector", 1023);
+  expect(app.shows("label:Resize inspector")).toBe(true);
 });
 
 test("the handle is a keyboard stop: Left and Right move the edge by 16, Return restores the default", async () => {

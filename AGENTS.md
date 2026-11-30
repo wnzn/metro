@@ -624,10 +624,28 @@ The rules describe the current source. For the published changes, see
   `_console`, `_back` and `_forward`. They run only in the **initiator's
   own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
-  runner, another person's app or the web app. The desktop does not claim
-  work without explicit exact development origins in
-  `METRO_BROWSER_DEV_ORIGINS` (a JSON array). No configured app online at run start:
-  no tools, and the model is told why; gone at call time: a visible failure.
+  runner, another person's app or the web app. The desktop claims work
+  only while it has at least one exact origin (shown **Ready**; else
+  **Off**) in Settings → Web search → Agent browser: a device-only list
+  (never synced; at most 32; https or http on a private address; the
+  server sees only origins relayed for approval), plus legacy
+  `METRO_BROWSER_DEV_ORIGINS` (a JSON array, at most 32, all or nothing),
+  shown read-only. Each claim says whether the app has sites
+  (`configured`) and, independently, whether its web view can run agent
+  actions (`supported`: shows pages and passed a harmless message-bridge
+  handshake). The bridge is the one transport on every platform; it
+  never uses or depends on `evaluate`, even where advertised.
+  Either false: the app counts as online but gets no job. Ready needs
+  both (and a policy not Off everywhere); unsupported shows Off with
+  "This computer’s browser can’t run agent actions yet." The bridge
+  injects only Metro's fixed snapshot/click/type/console scripts, adds no
+  arbitrary or trusted input, takes one bounded untrusted answer per
+  call and never retries a timed-out action. 0.7.1 needed `evaluate`, so
+  it can't automate stock NSH 0.6.1 Linux GTK/WebKitGTK; don't say 0.7.2
+  can't. Don't claim the bridge works natively in Metro until its live
+  gate is recorded; macOS and Windows stay unverified. No ready app online at run start:
+  no tools, and the model gets a distinct note (offline, no sites, or
+  unsupported); the same reasons fail a call visibly.
   Every call, claim and result rechecks membership, the allowlist (or Chat
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
@@ -636,7 +654,12 @@ The rules describe the current source. For the published changes, see
   personal default plus per-Space overrides (`null` inherits), removed on
   leaving and with the Space. Every exact origin needs approval per run and
   host, and ordinary UI/functional testing only while the tab is in the
-  foreground. Approvals are `browser_approval` /
+  foreground; approving and every action need the desktop app in the
+  foreground. An unlisted origin may be allowed for that run only, or with
+  **Always allow this site** (adds it to the device list, then approves);
+  neither skips later runs' approval, and adding a site in Settings
+  approves no run. Use only on controlled test sites; no security
+  testing. Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart.
@@ -841,6 +864,14 @@ The rules describe the current source. For the published changes, see
     composer available. The covered transcript neither acknowledges reads
     nor suppresses notifications. Covering it stops automatic speech;
     uncovering takes a fresh baseline without replay.
+  - Its width can be dragged beyond 600 points. The conversation keeps
+    its reading width clear of it while that fits; otherwise the
+    inspector floats over the conversation. On a wide window the Web
+    tab's Expand (saved per device, shown only with that tab) covers
+    the transcript with the browser and Restore uncovers it, keeping tabs
+    and documents mounted and the composer available. An expanded
+    inspector covers the transcript exactly as the narrow case above
+    (reads, notifications, speech, fresh baseline).
   - Reads: open tabs refresh on a timer. The strip reads once per
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
@@ -951,7 +982,11 @@ The rules describe the current source. For the published changes, see
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
   video playback and seeking, the native file picker for library uploads,
   physical microphone capture and voice playback, live agent driving of
-  a native WebView, and native WebView download staging on each platform.
+  a native WebView on macOS or Windows, and native WebView download
+  staging on each platform. On stock NSH 0.6.1 Linux GTK/WebKitGTK,
+  0.7.1 is verified not to work (no `evaluate`; a container/Xvfb check
+  of the 0.7.1 source, recorded in `docs/acceptance.md`); the 0.7.2
+  message bridge is unverified there until its native gate is recorded.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.

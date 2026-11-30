@@ -1,0 +1,358 @@
+// The agent browser's message bridge (bridge.ts) with a fake page: the
+// handshake, one-shot ids bound to their web view, size and shape checks,
+// generations, abandoning, the device check, and how browser.ts turns
+// lost click/type answers into "outcome unknown" without retrying.
+
+import { expect, test } from "nsh/test";
+import type { WebViewNavigation } from "nsh";
+import { bridgeAbandon, bridgeCall, bridgeMessage, bridgePending, CALL_MS, HANDSHAKE_MS, MAX_REPLY_CHARS } from "./bridge";
+import type { BridgeView } from "./bridge";
+import { approvalRequest, approvals, attachView, decide, navigated, pageMessage, resetBrowser, runJob, takeOver, tabs } from "./browser";
+import type { PageView } from "./browser";
+import { fakeBridgePage, parseInjected } from "../../../test/fakePage";
+
+const URL_A = "https://dev.example.com/a";
+const tick = (ms = 0) => new Promise<void>(r => setTimeout(r, ms));
+const env = (id: string, o: Record<string, unknown>) => JSON.stringify({ metro_bridge: 1, id, ...o });
+
+/** A view whose page answers through the fake; `view` is what the bridge sees. */
+function page(opts: Partial<Parameters<typeof fakeBridgePage>[0]> = {}) {
+  let url = URL_A;
+  const holder: { view: BridgeView } = { view: null! };
+  const fake = fakeBridgePage({ url: () => url, post: data => bridgeMessage(holder.view, data), ...opts });
+  holder.view = { injectJavaScript: s => fake.injectJavaScript(s) };
+  return { view: holder.view, fake, go: (u: string) => { url = u; } };
+}
+
+/** A view that never answers by itself: the test posts what it wants. */
+function manual() {
+  const sent: string[] = [];
+  const view: BridgeView = { injectJavaScript: s => { sent.push(s); } };
+  const last = () => parseInjected(sent[sent.length - 1]!)!;
+  return { view, sent, last };
+}
+
+test("bridge: handshake first, then the fixed body under the exact top-frame address guard", async () => {
+  const p = page({ answer: (body) => ({ seen: body }) });
+  const r = await bridgeCall(p.view, `({ x: 1 })`, URL_A);
+  expect(r).toEqual({ ok: true, value: { seen: "({ x: 1 })" } });
+  expect(p.fake.injected.map(c => c.hello)).toEqual([true, false]);
+  for (const c of p.fake.injected) {
+    expect(c.scope).toEqual({ origin: "https://dev.example.com", url: URL_A });
+    expect(c.script).toContain("window !== window.top");
+  }
+  // Same document: no second handshake.
+  await bridgeCall(p.view, `({ x: 2 })`, URL_A);
+  expect(p.fake.injected.map(c => c.hello)).toEqual([true, false, false]);
+  // A new generation (any navigation report) needs a new one.
+  bridgeAbandon(p.view);
+  await bridgeCall(p.view, `({ x: 3 })`, URL_A);
+  expect(p.fake.injected.map(c => c.hello)).toEqual([true, false, false, true, false]);
+  // Ids are random and never reused.
+  const ids = new Set(p.fake.injected.map(c => c.id));
+  expect(ids.size).toBe(5);
+  for (const id of ids) expect(/^[0-9a-f]{32}$/.test(id)).toBe(true);
+  expect(bridgePending()).toBe(0);
+});
+
+test("bridge: a page somewhere else answers scope, and no body is sent", async () => {
+  const p = page();
+  p.go("https://dev.example.com/b");
+  expect(await bridgeCall(p.view, `({})`, URL_A)).toEqual({ ok: false, error: "scope" });
+  expect(p.fake.injected.length).toBe(1);
+  expect(p.fake.injected[0]!.hello).toBe(true);
+});
+
+test("bridge: no handshake means no DOM script, and says no_bridge", async () => {
+  const p = page({ noBridge: true });
+  const started = Date.now();
+  const r = await bridgeCall(p.view, `({})`, URL_A);
+  expect(r).toEqual({ ok: false, error: "no_bridge" });
+  expect(Date.now() - started >= HANDSHAKE_MS - 50).toBe(true);
+  expect(p.fake.injected.length).toBe(1);
+  expect(p.fake.injected[0]!.hello).toBe(true);
+  // A view that throws on injection is the same.
+  expect(await bridgeCall({ injectJavaScript: () => { throw new Error("gone"); } }, `({})`, URL_A)).toEqual({ ok: false, error: "no_bridge" });
+});
+
+test("bridge: only the pending id from the same view settles; the rest is ignored", async () => {
+  const a = manual(), b = manual();
+  const call = bridgeCall(a.view, `({})`, URL_A);
+  const hello = a.last();
+  // Wrong view, unknown id, wrong marker, malformed, non-string: ignored.
+  bridgeMessage(b.view, env(hello.id, { ok: true, value: { metro: "hello" } }));
+  bridgeMessage(a.view, env("f".repeat(32), { ok: true, value: { metro: "hello" } }));
+  bridgeMessage(a.view, JSON.stringify({ metro_bridge: 2, id: hello.id, ok: true, value: { metro: "hello" } }));
+  bridgeMessage(a.view, `{"metro_bridge":1,"id":"${hello.id}"`);
+  bridgeMessage(a.view, 42);
+  bridgeMessage(a.view, `[${env(hello.id, { ok: true, value: { metro: "hello" } })}]`);
+  await tick();
+  expect(a.sent.length).toBe(1);
+  expect(bridgePending()).toBe(1);
+  bridgeMessage(a.view, env(hello.id, { ok: true, value: { metro: "hello" } }));
+  await tick();
+  expect(a.sent.length).toBe(2);
+  const body = a.last();
+  expect(body.hello).toBe(false);
+  bridgeMessage(a.view, env(body.id, { ok: true, value: { n: 1 } }));
+  // A duplicate (say a page replaying it) changes nothing.
+  bridgeMessage(a.view, env(body.id, { ok: true, value: { n: 2 } }));
+  expect(await call).toEqual({ ok: true, value: { n: 1 } });
+  expect(bridgePending()).toBe(0);
+});
+
+test("bridge: an answer over the size limit is never parsed; the page side refuses too", async () => {
+  const a = manual();
+  const call = bridgeCall(a.view, `({})`, URL_A);
+  const hello = a.last();
+  expect(hello.script).toContain(`s.length > ${MAX_REPLY_CHARS}`);
+  bridgeMessage(a.view, env(hello.id, { ok: true, value: { metro: "hello" } }));
+  await tick();
+  const body = a.last();
+  const big = env(body.id, { ok: true, value: { pad: "x".repeat(MAX_REPLY_CHARS) } });
+  expect(big.length > MAX_REPLY_CHARS).toBe(true);
+  bridgeMessage(a.view, big);
+  expect(bridgePending()).toBe(1);
+  bridgeMessage(a.view, env(body.id, { ok: false, error: "too_large" }));
+  expect(await call).toEqual({ ok: false, error: "too_large", sent: true });
+  // Just under the limit is fine.
+  const b = manual();
+  const fine = bridgeCall(b.view, `({})`, URL_A);
+  bridgeMessage(b.view, env(b.last().id, { ok: true, value: { metro: "hello" } }));
+  await tick();
+  const id = b.last().id;
+  const shell = env(id, { ok: true, value: { pad: "" } });
+  bridgeMessage(b.view, env(id, { ok: true, value: { pad: "x".repeat(MAX_REPLY_CHARS - shell.length) } }));
+  expect((await fine).ok).toBe(true);
+});
+
+test("bridge: the envelope's shape is checked; a bad one with our id is invalid", async () => {
+  for (const bad of [
+    { ok: true, value: [1] }, { ok: true, value: null }, { ok: true, value: "x" }, { ok: true },
+    { ok: true, value: {}, extra: 1 }, { ok: false, error: "timeout" }, { ok: false, error: "script", value: {} }, { ok: "yes", value: {} },
+  ]) {
+    const a = manual();
+    const call = bridgeCall(a.view, `({})`, URL_A);
+    bridgeMessage(a.view, env(a.last().id, { ok: true, value: { metro: "hello" } }));
+    await tick();
+    bridgeMessage(a.view, env(a.last().id, bad));
+    expect(await call).toEqual({ ok: false, error: "invalid", sent: true });
+  }
+  // A handshake answered with anything else isn't a bridge.
+  const a = manual();
+  const call = bridgeCall(a.view, `({})`, URL_A);
+  bridgeMessage(a.view, env(a.last().id, { ok: true, value: { metro: "hello", more: 1 } }));
+  expect(await call).toEqual({ ok: false, error: "no_bridge" });
+  expect(a.sent.length).toBe(1);
+});
+
+test("bridge: navigation, Take over or a lost live check between handshake and body sends no body", async () => {
+  // A new generation while the handshake is out.
+  const a = manual();
+  const first = bridgeCall(a.view, `({})`, URL_A);
+  const hello = a.last();
+  bridgeAbandon(a.view);
+  expect(await first).toEqual({ ok: false, error: "abandoned" });
+  // Its late answer (a back/forward-cached document, say) is ignored.
+  bridgeMessage(a.view, env(hello.id, { ok: true, value: { metro: "hello" } }));
+  await tick();
+  expect(a.sent.length).toBe(1);
+  // The caller's live check fails while the handshake is out.
+  let live = true;
+  const b = manual();
+  const second = bridgeCall(b.view, `({})`, URL_A, () => live);
+  live = false;
+  bridgeMessage(b.view, env(b.last().id, { ok: true, value: { metro: "hello" } }));
+  expect(await second).toEqual({ ok: false, error: "abandoned" });
+  expect(b.sent.length).toBe(1);
+  // Not live from the start: nothing at all.
+  const c = manual();
+  expect(await bridgeCall(c.view, `({})`, URL_A, () => false)).toEqual({ ok: false, error: "abandoned" });
+  expect(c.sent.length).toBe(0);
+});
+
+test("bridge: a body abandoned or timed out after it was sent says sent", async () => {
+  const a = manual();
+  const call = bridgeCall(a.view, `({})`, URL_A);
+  bridgeMessage(a.view, env(a.last().id, { ok: true, value: { metro: "hello" } }));
+  await tick();
+  const body = a.last();
+  bridgeAbandon(a.view);
+  expect(await call).toEqual({ ok: false, error: "abandoned", sent: true });
+  bridgeMessage(a.view, env(body.id, { ok: true, value: {} }));
+  expect(bridgePending()).toBe(0);
+  const b = page({ answer: () => ({ silent: true }) });
+  const started = Date.now();
+  expect(await bridgeCall(b.view, `({})`, URL_A)).toEqual({ ok: false, error: "timeout", sent: true });
+  expect(Date.now() - started >= CALL_MS - 50).toBe(true);
+  expect(b.fake.injected.length).toBe(2);
+});
+
+// ---------------------------------------------------------------- through browser.ts
+
+type Opts = { onBody?: (body: string, url: string, view: { id: string }) => unknown };
+
+/** An agent tab on URL_A with a bridge page; jobs run as the host would. */
+async function agentTab(opts: Opts = {}) {
+  resetBrowser();
+  let url = "about:blank";
+  const calls: string[] = [];
+  let id = "";
+  const nav = (u: string, loading: boolean): WebViewNavigation => ({ url: u, title: loading ? "" : "T", loading, canGoBack: true, canGoForward: false });
+  const fake = fakeBridgePage({
+    url: () => url,
+    post: data => pageMessage(id, data),
+    answer: (body, here) => {
+      calls.push(body);
+      return opts.onBody ? opts.onBody(body, here, { id }) : { url: here, title: "T" };
+    },
+  });
+  const view: PageView = {
+    injectJavaScript: s => fake.injectJavaScript(s),
+    load: ({ src }) => { setTimeout(() => { url = src; navigated(id, nav(url, true)); navigated(id, nav(url, false)); }, 5); },
+    goBack() {}, goForward() {}, reload() {}, stopLoading() {},
+  };
+  const guard = { origins: ["https://dev.example.com"] };
+  const job = (op: string, request: Record<string, unknown> = {}) =>
+    ({ id: `bj_${"1".repeat(32)}`, op, request: { run_id: "run-b", agent: "Scout", guard, ...request } });
+  const run = (op: string, request: Record<string, unknown> = {}) => {
+    const p = runJob(job(op, request), () => true);
+    const t = tabs()[0];
+    if (t && !id) { id = t.id; attachView(id, view); }
+    return p;
+  };
+  expect(await run("open", { url: URL_A })).toEqual({ ok: true, response: { url: URL_A, title: "T", v: 1 } });
+  return { run, calls, fake, id: () => id, nav: (u: string) => { url = u; navigated(id, nav(u, false)); } };
+}
+
+const snapshotRef = (body: string) => {
+  const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(body);
+  return seed ? `e${Number(seed[1]) + 1}` : null;
+};
+
+test("browser: snapshot and click go through the bridge, and never use evaluate", async () => {
+  let ref = "";
+  const t = await agentTab({ onBody: (body, url) => {
+    const r = snapshotRef(body);
+    if (r) { ref = r; return { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [{ ref: r, text: "Go" }] }; }
+    if (body.includes("el.click()")) return { ok: true };
+    return { url, title: "T" };
+  } });
+  const snap = await t.run("snapshot");
+  expect(snap.ok).toBe(true);
+  expect(await t.run("click", { ref })).toEqual({ ok: true, response: { v: 1 } });
+  expect(t.fake.injected.filter(c => c.hello).length >= 1).toBe(true);
+  for (const c of t.fake.injected) expect(c.script.includes(".evaluate(")).toBe(false);
+});
+
+test("browser: a click whose answer is lost is outcome-unknown, sent once, never retried", async () => {
+  let ref = "";
+  const t = await agentTab({ onBody: (body, url) => {
+    const r = snapshotRef(body);
+    if (r) { ref = r; return { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [] }; }
+    if (body.includes("el.click()")) return { silent: true };
+    return { url, title: "T" };
+  } });
+  await t.run("snapshot");
+  const clicks = () => t.calls.filter(b => b.includes("el.click()")).length;
+  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "timeout" });
+  expect(clicks()).toBe(1);
+});
+
+test("browser: a navigation report (same address too) while a click is out abandons it as outcome-unknown", async () => {
+  let ref = "";
+  const t = await agentTab({ onBody: (body, url, v) => {
+    const r = snapshotRef(body);
+    if (r) { ref = r; return { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [] }; }
+    if (body.includes("el.click()")) {
+      // The page reloads at the same address before its answer arrives.
+      navigated(v.id, { url, title: "T", loading: false, canGoBack: true, canGoForward: false });
+      return { ok: true };
+    }
+    return { url, title: "T" };
+  } });
+  await t.run("snapshot");
+  expect(await t.run("click", { ref })).toEqual({ ok: false, error: "timeout" });
+  expect(t.calls.filter(b => b.includes("el.click()")).length).toBe(1);
+});
+
+test("browser: Take over while a type is out abandons it as outcome-unknown", async () => {
+  let ref = "";
+  const t = await agentTab({ onBody: (body, url, v) => {
+    const r = snapshotRef(body);
+    if (r) { ref = r; return { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [] }; }
+    if (body.includes("HTMLInputElement")) { takeOver(v.id); return { ok: true }; }
+    return { url, title: "T" };
+  } });
+  await t.run("snapshot");
+  expect(await t.run("type", { ref, text: "hi" })).toEqual({ ok: false, error: "timeout" });
+});
+
+test("browser: action answers must match their schema; page errors pass only from the fixed set", async () => {
+  for (const [answer, expected] of [
+    [{ error: "not_editable" }, { ok: false, error: "not_editable" }],
+    [{ error: "unknown_ref" }, { ok: false, error: "unknown_ref" }],
+    [{ error: "no_page" }, { ok: false, error: "no_page" }],
+    [{ error: "hidden" }, { ok: false, error: "timeout" }],
+    [{ ok: true, url: "https://elsewhere.example/" }, { ok: false, error: "timeout" }],
+    [{ ok: 1 }, { ok: false, error: "timeout" }],
+  ] as const) {
+    let ref = "";
+    const t = await agentTab({ onBody: (body, url) => {
+      const r = snapshotRef(body);
+      if (r) { ref = r; return { url, title: "T", text: "", truncated: false, headings: [], links: [], fields: [], buttons: [] }; }
+      if (body.includes("el.click()")) return answer;
+      return { url, title: "T" };
+    } });
+    await t.run("snapshot");
+    expect(await t.run("click", { ref })).toEqual(expected);
+  }
+});
+
+test("browser: reads check the answer's address; a read lost to navigation is no_page", async () => {
+  const t = await agentTab({ onBody: (body, url) => body.includes("__metroConsole") ? { url: "https://dev.example.com/other", title: "T", entries: [], dropped: 0 } : { url, title: "T" } });
+  expect(await t.run("console")).toEqual({ ok: false, error: "script_failed" });
+  const u = await agentTab({ onBody: (body, url, v) => {
+    if (body.includes("__metroConsole")) { navigated(v.id, { url, title: "T", loading: false, canGoBack: true, canGoForward: false }); return { url, title: "T", entries: [], dropped: 0 }; }
+    return { url, title: "T" };
+  } });
+  expect(await u.run("console")).toEqual({ ok: false, error: "no_page" });
+  resetBrowser();
+});
+
+// ---------------------------------------------------------------- approvals
+
+const approve = (request: Record<string, unknown>) =>
+  ({ id: `bj_${"a".repeat(32)}`, op: "approve", request: { approval_id: "ba-1", run_id: "run-1", kind: "origin", agent: "Scout", ...request } });
+
+test("approvals: an exact origin that is the URL's own is shown, with listed", () => {
+  const r = approvalRequest(approve({ url: "http://localhost:5173/app?x=1", origin: "http://localhost:5173" }));
+  expect(r).toEqual({
+    jobId: `bj_${"a".repeat(32)}`, approvalId: "ba-1", kind: "origin", url: "http://localhost:5173/app?x=1",
+    origin: "http://localhost:5173", agent: "Scout", listed: false,
+  });
+  for (const bad of [
+    { url: "http://localhost:5173/" },
+    { url: "http://localhost:5173/", origin: "http://localhost:5174" },
+    { url: "http://localhost:5173/", origin: "http://localhost:5173/" },
+    { url: "http://localhost:5173/", origin: "HTTP://LOCALHOST:5173" },
+    { url: "http://example.org/", origin: "http://example.org" },
+    { url: "https://u:p@dev.example.com/", origin: "https://dev.example.com" },
+    { url: "javascript:alert(1)", origin: "https://dev.example.com" },
+    { url: 7, origin: "https://dev.example.com" },
+    { url: "https://dev.example.com/", origin: "https://dev.example.com", kind: "shell" },
+    { url: "https://dev.example.com/", origin: "https://dev.example.com", approval_id: "" },
+    { url: "https://dev.example.com/", origin: "https://dev.example.com", approval_id: "ba-<b>" },
+  ]) expect(approvalRequest(approve(bad))).toBe(null);
+});
+
+test("approvals: a malformed request is denied without showing a card", async () => {
+  resetBrowser();
+  expect(await runJob(approve({ url: "http://localhost:5173/", origin: "http://localhost:9999" }))).toEqual({ ok: true, response: { v: 1, decision: "deny" } });
+  expect(approvals().length).toBe(0);
+  const pending = runJob(approve({ url: "http://localhost:5173/", origin: "http://localhost:5173" }));
+  await tick();
+  expect(approvals().map(a => [a.origin, a.listed])).toEqual([["http://localhost:5173", false]]);
+  decide(`bj_${"a".repeat(32)}`, "approve");
+  expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+});

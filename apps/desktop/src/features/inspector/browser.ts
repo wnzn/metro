@@ -10,7 +10,9 @@
 //   fail with `taken_over`. While the person browses, nothing of theirs is
 //   sent anywhere.
 // - Fixed DOM actions check the live page and its snapshot in the same
-//   evaluation as the action. No native or trusted input is sent.
+//   script as the action, sent through the message bridge (bridge.ts); no
+//   `evaluate`, and no native or trusted input. A click or type whose
+//   answer is lost is reported as such (`timeout`), never retried.
 // - The agent's tab stays on exact development origins authorized for
 //   the run. Other navigation is stopped when NSH reports it (addresses.ts).
 // - Approvals reach this app as jobs too: the Web tab shows the request and
@@ -21,7 +23,10 @@
 
 import { batch, signal, untracked } from "nsh";
 import type { WebViewNavigation } from "nsh";
-import { checkPage } from "./addresses";
+import { checkPage, exactOrigin } from "./addresses";
+import { bridgeAbandon, bridgeCall, bridgeMessage } from "./bridge";
+import type { BridgeView } from "./bridge";
+import { isBrowserSite } from "./browserSites";
 
 export const MAX_TABS = 4;
 /** How long an agent job waits for the person to release a tab they took over. */
@@ -58,10 +63,14 @@ export type BrowserTab = {
 export type ApprovalRequest = {
   jobId: string;
   approvalId: string;
-  /** The exact development origin proposed for this run. */
   kind: "origin";
-  url: string | null;
+  /** The page the agent asked to open there. */
+  url: string;
+  /** The exact development origin proposed for this run (the URL's own). */
+  origin: string;
   agent: string;
+  /** The origin was on this device's sites when the request arrived. */
+  listed: boolean;
 };
 
 export const tabs = signal<BrowserTab[]>([]);
@@ -79,8 +88,7 @@ export const browserVisible = signal(false);
 export const browserSlot = signal<{ x: number; y: number; width: number; height: number } | null>(null);
 
 /** What the agent's actions need of a tab's web view (a fake in tests). */
-export type PageView = {
-  evaluate(script: string, options?: { timeout?: number }): Promise<{ value: unknown }>;
+export type PageView = BridgeView & {
   load(options: { src: string }): void;
   goBack(): void;
   goForward(): void;
@@ -163,6 +171,7 @@ export function closeTab(id: string) {
 }
 
 function forget(id: string) {
+  bridgeAbandon(views.get(id));
   views.delete(id);
   snapshots.delete(id);
   guards.delete(id);
@@ -175,6 +184,7 @@ function forget(id: string) {
 }
 
 function invalidateDocument(id: string) {
+  bridgeAbandon(views.get(id));
   snapshots.delete(id);
   navSeq.set(id, (navSeq.get(id) ?? 0) + 1);
 }
@@ -234,13 +244,21 @@ function invalidateControl(id: string) {
 }
 
 export function attachView(id: string, view: PageView | null) {
-  if (tab(id) && views.get(id) !== (view ?? undefined)) invalidateControl(id);
+  const old = views.get(id);
+  if (old && old !== view) bridgeAbandon(old);
+  if (tab(id) && old !== (view ?? undefined)) invalidateControl(id);
   if (view && tab(id)) {
     views.set(id, view);
     wake(viewWaiters, id);
   } else {
     views.delete(id);
   }
+}
+
+/** A message the page in tab `id` posted (its web view's `onMessage`). Untrusted. */
+export function pageMessage(id: string, data: unknown) {
+  const view = views.get(id);
+  if (view) bridgeMessage(view, data);
 }
 
 /**
@@ -418,16 +436,9 @@ const LOG = `(function() {
     entries: log ? log.entries.slice(-${MAX_CONSOLE}) : [], dropped: log ? log.dropped : 0 };
 })()`;
 
-async function evaluate(view: PageView, script: string, url: string): Promise<Record<string, unknown> | null> {
-  try {
-    const origin = new URL(url).origin;
-    const scoped = `(window === window.top && location.origin === ${JSON.stringify(origin)} && location.href === ${JSON.stringify(url)} ? (${script}) : null)`;
-    const { value } = await view.evaluate(scoped, { timeout: 15_000 });
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-  } catch {
-    return null;
-  }
-}
+/** What a click or type answers when its outcome is unknown: it may have happened. */
+const OUTCOME_UNKNOWN = "timeout";
+const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable"];
 
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;
 
@@ -483,12 +494,14 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
   const seq = () => navSeq.get(id) ?? 0;
   const before = seq();
   const current = () => ready() && seq() === before;
-  const read = async (script: string, url: string) => {
+  const read = async (script: string, url: string): Promise<JobAnswer> => {
     const n = seq();
-    const result = await evaluate(view, script, url);
+    const r = await bridgeCall(view, script, url, () => ready() && seq() === n);
     if (!ready()) return fail("hidden");
     if (seq() !== n) return fail("no_page");
-    return result && result.url === url ? { ok: true as const, response: { ...result, v: 1 } } : fail("script_failed");
+    if (!r.ok) return fail(r.error === "timeout" ? "timeout" : r.error === "no_bridge" ? "unavailable" : "script_failed");
+    const v = r.value;
+    return v.url === url && typeof v.title === "string" ? { ok: true, response: { ...v, v: 1 } } : fail("script_failed");
   };
   if (job.op === "open" || job.op === "back" || job.op === "forward") {
     const expected = job.op === "open" ? approvedOrigin(openUrl, origins) : origin;
@@ -527,12 +540,20 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
       const n = r ? Number(r.slice(1)) : 0;
       if (!r || !snapshot || n <= snapshot.seed || n > snapshot.seed + 220) return fail("unknown_ref");
       const text = job.op === "click" ? null : typeof req.text === "string" ? req.text : "";
-      const args = [r, snapshot.token, text, req.submit === true].map(a => JSON.stringify(a)).join(", ");
-      const v = await evaluate(view, `${TARGET}(${args})`, t.url);
-      if (!ready()) return fail("hidden");
-      if (!v) return fail("unknown_ref");
-      if (typeof v.error === "string") return fail(v.error);
-      if (v.ok !== true) return fail("script_failed");
+      const args = [r, snapshot.token, text, req.submit === true].map(x => JSON.stringify(x)).join(", ");
+      const a = await bridgeCall(view, `${TARGET}(${args})`, t.url, current);
+      if (!a.ok && a.sent && a.error !== "scope") {
+        // The script went in but its answer didn't come back as agreed: the
+        // action may have happened. Say so; never send it again.
+        return fail(OUTCOME_UNKNOWN);
+      }
+      if (!a.ok) {
+        if (!ready()) return fail(visible() ? "taken_over" : "hidden");
+        return fail(a.error === "no_bridge" ? "unavailable" : a.error === "abandoned" ? "no_page" : "unknown_ref");
+      }
+      const v = a.value, keys = Object.keys(v).join(",");
+      if (keys === "error" && ACTION_ERRORS.includes(v.error as string)) return fail(v.error as string);
+      if (keys !== "ok" || v.ok !== true) return fail(OUTCOME_UNKNOWN);
       await settle(id, before);
       if (!ready()) return fail("hidden");
       // A resulting page (even another approved origin) is not the target
@@ -546,15 +567,36 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
 
 // ---------------------------------------------------------------- approvals
 
-async function askApproval(job: Job): Promise<JobAnswer> {
+const APPROVAL_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * An approval request as the Web tab may show it: an exact origin that is
+ * the URL's own, on an address the browser may open; null otherwise (then
+ * it's denied without being shown). `listed`: on this device's sites now.
+ */
+export function approvalRequest(job: Job): ApprovalRequest | null {
   const r = job.request;
-  const request: ApprovalRequest = {
+  if (r.kind !== "origin" || typeof r.approval_id !== "string" || !APPROVAL_ID.test(r.approval_id)) return null;
+  const exact = exactOrigin(r.origin);
+  if (!exact.ok || exact.origin !== r.origin) return null;
+  if (typeof r.url !== "string" || !checkPage(r.url, null).ok) return null;
+  let url: URL;
+  try { url = new URL(r.url); } catch { return null; }
+  if (url.origin !== exact.origin) return null;
+  return {
     jobId: job.id,
-    approvalId: typeof r.approval_id === "string" ? r.approval_id : "",
+    approvalId: r.approval_id,
     kind: "origin",
-    url: typeof r.url === "string" ? r.url : null,
+    url: url.href,
+    origin: exact.origin,
     agent: typeof r.agent === "string" && r.agent.trim() ? r.agent.trim().slice(0, 64) : "An agent",
+    listed: isBrowserSite(exact.origin),
   };
+}
+
+async function askApproval(job: Job): Promise<JobAnswer> {
+  const request = approvalRequest(job);
+  if (!request || decisions.has(job.id)) return { ok: true, response: { v: 1, decision: "deny" } };
   const decision = await new Promise<"approve" | "deny">(resolve => {
     const timer = setTimeout(() => decide(job.id, "deny"), APPROVAL_MS);
     decisions.set(job.id, { resolve, timer });

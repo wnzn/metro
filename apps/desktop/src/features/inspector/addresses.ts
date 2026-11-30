@@ -91,18 +91,73 @@ export function checkPage(url: string, guard: readonly string[] | null): PageChe
   return { ok: true };
 }
 
-/** Only explicitly configured, exact origins on this desktop are eligible for agent tests. */
+/** Most development sites one list holds (the device list and the environment's, each). */
+export const MAX_BROWSER_SITES = 32;
+
+export type OriginCheck = { ok: true; origin: string } | { ok: false; error: string };
+
+const ORIGIN_ERRORS = {
+  empty: "Enter a site address, such as http://localhost:3000.",
+  address: "That isn't a web address.",
+  scheme: "Use https, or http only for a private address such as localhost or 192.168.x.x.",
+  credentials: "Leave out the user name and password.",
+  exact: "Enter only the site’s origin: no path, query or #fragment.",
+} as const;
+
+/**
+ * The one rule for an agent-browser site, as an exact canonical origin
+ * (`scheme://host[:port]`, the form `URL.origin` gives): https anywhere, or
+ * http on a private address; no user name, password, path, query or
+ * fragment. `text` must already be canonical (a trailing `/` is allowed);
+ * anything else is refused, never rewritten. Used for the environment's
+ * list, the device list and the origin of every approval.
+ */
+export function exactOrigin(text: unknown): OriginCheck {
+  if (typeof text !== "string" || !text) return { ok: false, error: ORIGIN_ERRORS.empty };
+  let url: URL;
+  try { url = new URL(text); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
+  if (url.username || url.password) return { ok: false, error: ORIGIN_ERRORS.credentials };
+  if (!checkPage(url.href, null).ok) return { ok: false, error: ORIGIN_ERRORS.scheme };
+  if (text !== url.origin && text !== `${url.origin}/`) return { ok: false, error: ORIGIN_ERRORS.exact };
+  return { ok: true, origin: url.origin };
+}
+
+/**
+ * What a person typed as a site, as an exact origin: like the address bar,
+ * a missing scheme becomes `http://` for a private host and `https://`
+ * otherwise, and letter case and default ports are normalized. A path,
+ * query or fragment is refused rather than dropped, so the site is exactly
+ * what they meant.
+ */
+export function siteFromInput(input: string): OriginCheck {
+  const text = input.trim();
+  if (!text) return { ok: false, error: ORIGIN_ERRORS.empty };
+  if (/\s/.test(text)) return { ok: false, error: ORIGIN_ERRORS.address };
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) && /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+  let url: URL;
+  try { url = new URL(hasScheme ? text : `https://${text}`); } catch { return { ok: false, error: ORIGIN_ERRORS.address }; }
+  if (!url.hostname) return { ok: false, error: ORIGIN_ERRORS.address };
+  if (url.username || url.password) return { ok: false, error: ORIGIN_ERRORS.credentials };
+  if (!hasScheme && privateHost(url.hostname)) url.protocol = "http:";
+  if (url.pathname !== "/" || url.search || url.hash || /[?#]/.test(text)) return { ok: false, error: ORIGIN_ERRORS.exact };
+  return exactOrigin(url.origin);
+}
+
+/**
+ * The exact origins `METRO_BROWSER_DEV_ORIGINS` (a JSON array) names. All
+ * or nothing: one invalid entry, or more than MAX_BROWSER_SITES, and the
+ * environment adds none.
+ */
 export function developmentOrigins(value: string | undefined): ReadonlySet<string> {
   const origins = new Set<string>();
   if (!value) return origins;
   try {
     const values: unknown = JSON.parse(value);
-    if (!Array.isArray(values) || values.length > 32) return origins;
+    if (!Array.isArray(values) || values.length > MAX_BROWSER_SITES) return origins;
     for (const text of values) {
-      if (typeof text !== "string" || !checkPage(text, null).ok) return new Set();
-      const url = new URL(text);
-      if (text !== url.origin && text !== `${url.origin}/`) return new Set();
-      origins.add(url.origin);
+      const check = exactOrigin(text);
+      if (!check.ok) return new Set();
+      origins.add(check.origin);
     }
   } catch { return new Set(); }
   return origins;

@@ -68,8 +68,8 @@ function voiceWorld(opts: { stt?: boolean; tts?: boolean; auto?: boolean; unsupp
     hold: (on = true) => { holdSpeech = on; }, holdTranscription: () => { holdTranscription = true; } };
 }
 
-async function inChat(w: ReturnType<typeof voiceWorld>, width = 1200) {
-  const app = await open("./Voice.fixture.tsx", { modules: launched(), network: w.network as any, platform: "linux", width, height: 800 });
+async function inChat(w: ReturnType<typeof voiceWorld>, width = 1200, storage?: Record<string, string>) {
+  const app = await open("./Voice.fixture.tsx", { modules: launched(), network: w.network as any, platform: "linux", width, height: 800, storage });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS.alice!);
@@ -239,13 +239,21 @@ test("opening Settings cancels delayed automatic speech and hidden replies stay 
   expect(voiceCalls(w, "/v1/voice/speech")).toHaveLength(2);
 });
 
-for (const place of ["Chat", "Space"] as const) {
-  test(`narrow Linux inspector fences delayed speech and does not read covered ${place} replies`, async () => {
+for (const [place, expanded] of [["Chat", false], ["Space", false], ["Chat", true], ["Space", true]] as const) {
+  // Expanded: a wide window whose inspector the Web tab's saved Expand fills
+  // over the transcript; it covers the transcript as the narrow sheet does.
+  test(`${expanded ? "wide expanded" : "narrow Linux"} inspector fences delayed speech and does not read covered ${place} replies`, async () => {
     const w = voiceWorld({ auto: true });
-    const app = await inChat(w, 900);
+    const app = await inChat(w, expanded ? 1280 : 900, expanded ? { "metro.layout.inspector.expanded": "on" } : undefined);
     if (place === "Space") {
       await app.press("id:space:acme");
       await app.waitFor("text:hello from bob in acme");
+    }
+    if (expanded) {
+      // Open beside the transcript on another tab: not covering yet.
+      await app.press("id:inspector-toggle");
+      await app.waitFor("id:inspector");
+      await app.press("id:inspector-tab:context");
     }
     const reply = (text: string) => place === "Chat" ? seedChat(w, text)
       : w.f.post("acme/lobby", { kind: "agent", actor: "agent", text });
@@ -254,8 +262,8 @@ for (const place of ["Chat", "Space"] as const) {
     reply("Visible, waiting for audio");
     const waiting = app.wait(2400);
     await pollDriver(() => w.heldSpeech.length === 1);
-    const cover = app.press("id:inspector-toggle");
-    await pollDriver(() => app.shows("id:inspector-sheet"));
+    const cover = app.press(expanded ? "id:inspector-tab:web" : "id:inspector-toggle");
+    await pollDriver(() => app.shows(expanded ? "id:inspector-web" : "id:inspector-sheet"));
     const before = voiceCalls(w, "/v1/voice/settings").length;
     w.heldSpeech[0]!();
     w.hold(false);
@@ -267,7 +275,7 @@ for (const place of ["Chat", "Space"] as const) {
     reply("Arrived under the inspector");
     await app.wait(2500);
     expect(w.providerSpeech).toEqual(["Visible, waiting for audio"]);
-    await app.press("id:inspector-sheet-close");
+    await app.press(expanded ? "id:inspector-tab:context" : "id:inspector-sheet-close");
     await app.waitFor("text:Arrived under the inspector");
     expect(app.shows("label:Preparing audio. Stop")).toBe(false);
     expect(app.shows("label:Stop reading aloud")).toBe(false);
