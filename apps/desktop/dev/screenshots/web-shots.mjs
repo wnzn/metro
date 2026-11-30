@@ -28,6 +28,7 @@ const serverBin = resolve(opt("--server-bin") ?? "target/debug/metro-server");
 const webDir = resolve(opt("--web-dir") ?? "apps/desktop/.nsh/out/Metro");
 const shotDir = resolve(opt("--shots"));
 const reviewDir = opt("--review") ? resolve(opt("--review")) : null;
+const archiveOnly = process.env.ARCHIVE_ONLY === "1";
 if (reviewDir) mkdirSync(reviewDir, { recursive: true });
 const chromeBin = process.env.CHROME || "chromium";
 for (const [what, path] of [["--server-bin", serverBin], ["--web-dir", join(webDir, "index.html")]]) {
@@ -150,7 +151,7 @@ async function waitFor(expr, what, ms = 30_000) {
   for (;;) {
     if (await evaluate(`!!(${expr})`).catch(() => false)) return;
     if (Date.now() > end) {
-      await shot("timeout.png").catch(() => {});
+      if (!archiveOnly) await shot("timeout.png").catch(() => {});
       const body = await evaluate("document.body?.innerText ?? ''").catch(() => "");
       throw new Error(`timed out waiting for ${what}; page text: ${redact(body).slice(0, 600)}`);
     }
@@ -226,6 +227,34 @@ async function device(w, h) {
   globalThis.TOUCH = touch;
 }
 const scheme = (s) => page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s }] });
+async function captureArchive(base) {
+  for (const [s, w, h] of reviewDir
+    ? [["light", 1440, 900], ["dark", 1440, 900], ["light", 390, 844], ["dark", 390, 844]]
+    : [["light", 1440, 900]]) {
+    await scheme(s);
+    await device(w, h);
+    await open(base + "/");
+    await typeInto("Access token", TOKEN);
+    await press("Sign in");
+    await waitFor(`document.querySelector('[data-testid="toggle-navigation"]')`, "signed-in workspace");
+    if (w < 720) await press({ suffix: "workspace navigation" });
+    await press("Archive");
+    await waitFor(
+      ["Signage review", "Station survey", "Site visit notes"]
+        .map((name) => `document.querySelector('[data-testid="archive-page"]')?.innerText.includes(${JSON.stringify(name)})`)
+        .join(" && "),
+      "archived Chat thread, Space and Page",
+    );
+    if (await evaluate("document.scrollingElement.scrollWidth > innerWidth + 1")) {
+      throw new Error(`Archive overflows at ${w}px`);
+    }
+    await delay(350);
+    const data = await shot(`archive-${s}-${w}.png`);
+    if (s === "light" && w === 1440) await docShot("archive.png", data);
+    console.log(`Archive loaded (${s}, ${w}×${h})`);
+    await evaluate("sessionStorage.clear(); localStorage.clear(); true");
+  }
+}
 const facts = async (tag) => console.error(tag, JSON.stringify(await evaluate(`(() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false; for (let n = e; n; n = n.parentElement) { const c = getComputedStyle(n); if (c.visibility === "hidden" || +c.opacity === 0 || c.display === "none") return false; } return true; };
   const named = (n) => [...document.querySelectorAll('[aria-label]')].filter((e) => e.getAttribute('aria-label') === n && vis(e)).length;
@@ -243,12 +272,24 @@ try {
   await api(base, "POST", `/v1/spaces/${sp.id}/rooms/lobby/messages`, { text: "Release notes are due Friday. Can someone check docs/notes.md?", invoke_agent: false });
   await api(base, "POST", `/v1/spaces/${sp.id}/rooms/lobby/messages`, { text: "I'll draft them this afternoon and post the link here.", invoke_agent: false });
   await api(base, "POST", `/v1/spaces/${sp.id}/rooms/lobby/messages`, { text: "Here is a longer note to check how a paragraph wraps on a narrow phone screen: the composer, the header and the inspector must all stay reachable without scrolling sideways.", invoke_agent: false });
+  if (archiveOnly) {
+    const thread = await api(base, "POST", "/v1/chat/threads", { title: "Signage review" });
+    const space = await api(base, "POST", "/v1/spaces", { name: "Station survey" });
+    const note = await api(base, "POST", "/v1/pages", {
+      scope: "personal",
+      source: `export default <Page title="Site visit notes"><Text>Check the signs by the lift.</Text></Page>`,
+    });
+    for (const [kind, id] of [["chat_thread", thread.id], ["space", space.id], ["page", note.id]]) {
+      await api(base, "PUT", `/v1/archive/${kind}/${id}`);
+    }
+  }
   await startChrome();
   listen();
   const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
   ({ sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }));
   await page("Runtime.enable"); await page("Page.enable");
-  for (const s of ["dark", "light"]) {
+  if (archiveOnly) await captureArchive(base);
+  for (const s of archiveOnly ? [] : ["dark", "light"]) {
     await scheme(s);
     for (const [w, h] of [[1440, 900], [768, 1024], [390, 844]]) {
       await device(w, h);
@@ -316,7 +357,7 @@ try {
     await evaluate(`(() => { document.body.style.cssText = "margin:0;padding:0 8px;background:#0b0c0e;display:flex;gap:8px"; for (const d of ${JSON.stringify(parts)}) { const i = new Image(); i.src = "data:image/png;base64," + d; i.width = 390; i.height = 844; document.body.append(i); } return true; })()`);
     await waitFor("[...document.images].every((i) => i.complete)", "the phone images");
     await docShot("web-app-phone.png");
-  } else problems.push("missing a phone shot: " + JSON.stringify(Object.keys(phone)));
+  } else if (!archiveOnly) problems.push("missing a phone shot: " + JSON.stringify(Object.keys(phone)));
   console.error("done; problems:", problems.length, problems.slice(0, 5).map(redact));
   if (problems.length) process.exitCode = 1;
 } catch (e) { console.error("ERROR", redact(e.message)); process.exitCode = 1; }

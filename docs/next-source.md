@@ -103,3 +103,15 @@
   On narrow Linux windows the inspector opens over the transcript and
   leaves the composer available. Unstyled pages stay readable in Metro's
   dark theme; pages with their own theme keep it.
+
+## Screenshots
+
+- [Archive in the web app](screenshots/archive.png): archived threads,
+  Spaces and Pages, with **Open** and **Unarchive**.
+- [Item picker](screenshots/tag-picker.png) and
+  [inline image preview](screenshots/tagged-image.png): tag an item with
+  **#** in the composer.
+- [Notifications settings](screenshots/settings-notifications.png):
+  choose how Metro notifies you and which messages trigger a notification.
+- [Voice settings: Text to speech](screenshots/settings-text-to-speech.png):
+  choose a connection and a voice.

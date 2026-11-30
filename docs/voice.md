@@ -48,6 +48,8 @@ the operator listed in `METRO_PROVIDER_ALLOWED_BASE_URLS`
 ([settings.md](settings.md#operator-settings)). There are no voice
 connections on your device.
 
+See [Text to speech settings](screenshots/settings-text-to-speech.png).
+
 ## Dictation
 
 The mic button sits in the message box of your Chat, Space rooms and direct

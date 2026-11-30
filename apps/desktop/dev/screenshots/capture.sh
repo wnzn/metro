@@ -29,6 +29,7 @@
 #   THEMES     the themes to run, default "dark light" (each shot is taken in one of them)
 #   ONLY       optional space-separated scenarios (default: all; see steps.mjs)
 #   REVIEW=1   every shot in every theme, named <file>-<theme>.png, for review
+#              (0.7.1 scenarios also take 720px-wide review shots)
 #   FAKE_MCP   the MCP server the Space runner offers; default: the runner
 #              tests' fixture, crates/runner/tests/fixtures/fake_mcp.py
 #   MODEL_HOLD_SECONDS  how long the scripted model holds an answer (default 8),
@@ -218,6 +219,49 @@ print(json.dumps({"scope": "space", "space_id": sys.argv[1], "source": src}))
 PY
 api alice POST /v1/pages "$(cat "$tmp/page.json")" >/dev/null || echo "page seed failed (non-fatal)"
 
+scenarios="${ONLY:-$(node "$here/steps.mjs" --list)}"
+capture_space="" capture_image=""
+if [[ " $scenarios " == *" tagged-items "* ]]; then
+  capture_space="$(api alice POST /v1/spaces '{"name":"Harbour wayfinding"}' | field id)"
+  api alice POST "/v1/spaces/$capture_space/members" '{"user_id":"bob"}' >/dev/null
+  python3 - "$tmp/entrance.png" <<'PY'
+import struct, sys, zlib
+
+# A drawn wayfinding plan, not a photo or map of a real site.
+w, h = 360, 184
+def pixel(x, y):
+    if (20 <= x < 340 and 24 <= y < 70) or (236 <= x < 340 and 78 <= y < 156):
+        return (209, 223, 217)
+    if (92 <= x <= 102 and 56 <= y <= 128) or (97 <= x <= 250 and 117 <= y <= 128):
+        return (27, 103, 152)
+    if min((x - 97) ** 2 + (y - 53) ** 2, (x - 252) ** 2 + (y - 123) ** 2) <= 100:
+        return (27, 103, 152)
+    if x % 12 == 0 or y % 12 == 0:
+        return (224, 229, 225)
+    return (237, 242, 239)
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+rows = b"".join(b"\x00" + b"".join(bytes(pixel(x, y)) for x in range(w)) for y in range(h))
+with open(sys.argv[1], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+PY
+  asset="$(curl -fsS -H @"$sec/alice.hdr" -H 'Content-Type: image/png' --data-binary @"$tmp/entrance.png" \
+    "$url/v1/library/assets?scope=space&space_id=$capture_space&name=Entrance%20plan.png" | field id)"
+  event="$(api bob POST "/v1/spaces/$capture_space/rooms/lobby/messages" \
+    "{\"text\":\"Updated plan: #Entrance plan.png\nThe blue route is step-free.\",\"refs\":[{\"kind\":\"file\",\"id\":\"$asset\",\"start\":14,\"end\":32}]}" | field id)"
+  capture_image="ref-image:$event:$asset"
+fi
+if [[ " $scenarios " == *" voice-settings "* ]]; then
+  for profile in 'Dictation fixture|custom-transcription|whisper-1' 'Read aloud fixture|custom-speech|tts-1'; do
+    IFS='|' read -r name provider model <<<"$profile"
+    api alice POST /v1/providers "$(printf '{"name":"%s","provider_id":"%s","model":"%s","base_url":"%s","api_key":"local-not-a-real-key"}' \
+      "$name" "$provider" "$model" "$fixture_url")" >/dev/null
+  done
+fi
+
 # --- the app, natively, in the container ----------------------------------
 # Prints NSH's output with every secret in $sec replaced, never the raw text.
 redact() {
@@ -243,17 +287,23 @@ run_app() { # stdin: steps
     -v "$out":/shots -w /app "$image" \
     sh /app/dev/screenshots/with-display.sh /opt/nsh/bin/nsh test App.tsx --target linux 2>&1 | redact # pipefail: a failed run fails the script
 }
-scenarios="${ONLY:-$(node "$here/steps.mjs" --list)}"
 failed=0
 for theme in ${THEMES:-dark light}; do
   for sc in $scenarios; do
     # Scenarios that write nothing in this theme are skipped.
-    steps="$(TOKEN_FILE="$sec/alice" URL="$url" SPACE="$sid" SITE="$site_sid" SHOTS=/shots THEME="$theme" REVIEW="${REVIEW:-}" node "$here/steps.mjs" "$sc")"
+    steps="$(TOKEN_FILE="$sec/alice" URL="$url" SPACE="$sid" SITE="$site_sid" CAPTURE_SPACE="$capture_space" \
+      CAPTURE_IMAGE="$capture_image" SHOTS=/shots THEME="$theme" REVIEW="${REVIEW:-}" node "$here/steps.mjs" "$sc")"
     [ -n "$steps" ] || continue
     echo "== $sc ($theme)"
     # One retry: Xvfb sometimes isn't ready for the host's first connection.
-    printf '%s\n' "$steps" | run_app | tee "$tmp/run.log" | grep -v '^✓' || true
-    if grep -q "Failed to open display" "$tmp/run.log"; then printf '%s\n' "$steps" | run_app | grep -v '^✓' || true; fi
+    status=0
+    printf '%s\n' "$steps" | run_app >"$tmp/run.log" || status=$?
+    if grep -q "Failed to open display" "$tmp/run.log"; then
+      status=0
+      printf '%s\n' "$steps" | run_app >"$tmp/run.log" || status=$?
+    fi
+    grep -v '^✓' "$tmp/run.log" || true
+    [ "$status" -eq 0 ] || failed=1
     grep -q "STEP-FAIL\|✗" "$tmp/run.log" && failed=1
   done
 done

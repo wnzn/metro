@@ -21,7 +21,7 @@
 
 ![A Space room in the dark theme with Metro's activity expanded: the asker's default chat model answered, the List workspace call and its JSON result, then Metro's reply naming the files](docs/screenshots/agent-activity-expanded.png)
 
-<sub>Screenshots were taken from the Metro 0.7.0 source.</sub>
+<sub>This screenshot was taken from the Metro 0.7.0 source.</sub>
 
 Metro is a chat app for you or your team, with an agent built in. You run the
 server yourself, or let the desktop app run one just for you. Each person
@@ -86,6 +86,9 @@ New in 0.7.0 ([details](docs/released-0.7.0.md)):
 Agent replies and model lists in these screenshots come from a local
 scripted model; Decisions and embeddings use local fixtures. The scripts
 that take them are in [apps/desktop/dev/screenshots](apps/desktop/dev/screenshots).
+
+For Archive, item tags and inline previews, Notifications and Voice, see the
+[0.7.1 screenshots (in the source, not released)](docs/next-source.md#screenshots).
 
 ## Get started
 

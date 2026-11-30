@@ -458,6 +458,8 @@ In the desktop and web app:
   **Unarchive** returns it to your lists. An archived Page's
   **Page options** offers **Unarchive** too.
 
+See [Archive in the web app](screenshots/archive.png).
+
 | Request | Does |
 | --- | --- |
 | `GET /v1/archive` | `{items}`: your archived items you can still read, newest first |

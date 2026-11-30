@@ -28,6 +28,9 @@ item to tag:
   excluded), with their rooms, Pages and files.
 - **DMs:** nothing can be tagged.
 
+See the [item picker](screenshots/tag-picker.png) and a
+[tagged image in a Space conversation](screenshots/tagged-image.png).
+
 A pick writes `#Name` into the message and shows it above the box under
 **Tagged**; press a chip there to remove the tag. Typed `#text` you didn't
 pick stays plain text. Send checks every tag again: if you can no longer
@@ -229,6 +232,8 @@ notification; muting a Space mutes all its rooms and threads.
   messages and Chat replies always count.
 - **Spaces**, **Direct messages**, **Chat replies**: turn each kind off.
   Unread counts stay.
+
+See [Notifications settings](screenshots/settings-notifications.png).
 
 Notifications include only what you can read now: the server rechecks your
 Space membership, DM participation and Chat ownership on every read.
