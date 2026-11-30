@@ -640,10 +640,14 @@ The rules describe the current source. For the published changes, see
   "This computer’s browser can’t run agent actions yet." The bridge
   injects only Metro's fixed snapshot/click/type/console scripts, adds no
   arbitrary or trusted input, takes one bounded untrusted answer per
-  call and never retries a timed-out action. 0.7.1 needed `evaluate`, so
-  it can't automate stock NSH 0.6.1 Linux GTK/WebKitGTK; don't say 0.7.2
-  can't. Don't claim the bridge works natively in Metro until its live
-  gate is recorded; macOS and Windows stay unverified. No ready app online at run start:
+  call, binds it to the sending view and document generation, and never
+  retries a click or type whose answer was lost (`action_uncertain`).
+  0.7.1 needed `evaluate`, so it can't automate stock NSH 0.6.1 Linux
+  GTK/WebKitGTK; the source's bridge drove a real page there in the
+  recorded live gate (`docs/acceptance.md`); macOS and Windows stay
+  unverified. A 0.7.1 server refuses the claim's new fields (422, unknown
+  field): the app then sends `{host}` only, and only while ready; other
+  refusals still stop the host. No ready app online at run start:
   no tools, and the model gets a distinct note (offline, no sites, or
   unsupported); the same reasons fail a call visibly.
   Every call, claim and result rechecks membership, the allowlist (or Chat
@@ -871,7 +875,10 @@ The rules describe the current source. For the published changes, see
     the transcript with the browser and Restore uncovers it, keeping tabs
     and documents mounted and the composer available. An expanded
     inspector covers the transcript exactly as the narrow case above
-    (reads, notifications, speech, fresh baseline).
+    (reads, notifications, speech, fresh baseline). Hidden pages (other
+    tabs, a hidden inspector) stay laid out at size, never
+    `display:none`: on Linux GTK a page resized while `display:none`
+    kept its old viewport.
   - Reads: open tabs refresh on a timer. The strip reads once per
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
@@ -985,8 +992,9 @@ The rules describe the current source. For the published changes, see
   a native WebView on macOS or Windows, and native WebView download
   staging on each platform. On stock NSH 0.6.1 Linux GTK/WebKitGTK,
   0.7.1 is verified not to work (no `evaluate`; a container/Xvfb check
-  of the 0.7.1 source, recorded in `docs/acceptance.md`); the 0.7.2
-  message bridge is unverified there until its native gate is recorded.
+  of the 0.7.1 source, recorded in `docs/acceptance.md`); the source's
+  message bridge passed a live gate in the same container setup, not on
+  physical Linux hardware.
 - **Use locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.

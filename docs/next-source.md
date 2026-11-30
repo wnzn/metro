@@ -29,9 +29,14 @@ below are in the source for Metro 0.7.2. They aren't released, and no
   handshake verifies the bridge before the app accepts agent work. Only the fixed
   snapshot, click, type and console scripts run (no arbitrary scripts, no
   new or trusted input); answers are one-shot, bounded and untrusted, and
-  an action that times out isn't retried. The bridge is aimed at Linux;
-  a native end-to-end check in Metro is planned and not yet recorded, and
-  macOS and Windows remain unverified.
+  a click or type whose answer is lost isn't retried: the agent is told
+  it may have happened. In a native Linux check of the source
+  (GTK/WebKitGTK in a container under Xvfb, a scripted model, a site
+  added in Settings; see [acceptance.md](acceptance.md)), the agent
+  opened, read, typed, clicked, re-read and read the console of a real
+  page, and the page recorded the typing and the click. macOS and
+  Windows remain unverified. With a 0.7.1 server, the app claims jobs the
+  0.7.1 way, only while ready.
 - **Off where the web view can't run agent actions.** Where the bridge
   handshake fails, the status is **Off** with *This
   computer’s browser can’t run agent actions yet.* even with sites

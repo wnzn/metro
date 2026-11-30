@@ -197,9 +197,14 @@ listed. The app still reports itself online, but gets no browser jobs,
 and agents are told that your app is online but can't run the agent
 browser on that computer. Ready needs a web view that can run agent
 actions, at least one site, and **Ask me** as your default or in at
-least one Space. The bridge is meant for Linux with stock NSH 0.6.1;
-a native end-to-end check of it in Metro hasn't been recorded yet, and
-macOS and Windows remain unverified.
+least one Space. In a native Linux check of the source (the same
+container setup as above, not a physical Linux session; see
+[acceptance.md](acceptance.md)), a scripted agent opened a listed site,
+read it, typed into a field, clicked a button and read the console, and
+the page itself recorded the typing and the click. macOS and Windows
+remain unverified. Against a Metro 0.7.1 server, this app claims jobs the
+0.7.1 way (only while it is ready), because that server doesn't accept
+the new readiness fields.
 Type a site such as `localhost:3000`: without a scheme, a private host
 gets `http://` and any other `https://`; a path, query or fragment is
 refused rather than dropped. The list stays on this device; it isn't

@@ -592,7 +592,8 @@ that conversation has loaded.
     are listed in **Settings → Web search → Agent browser**. In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
     0.7.2 uses a message bridge instead on every platform, verified by a
-    handshake and not yet checked natively end to end. A web view that
+    handshake; a scripted agent drove a real page with it on Linux
+    GTK/WebKitGTK under Xvfb (macOS and Windows unchecked). A web view that
     fails the handshake shows *This
     computer’s browser can’t run agent actions yet.* there. Your own
     tabs work either way.
