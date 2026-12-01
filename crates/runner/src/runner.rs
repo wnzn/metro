@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::client::{Claim, Job, Liveness, ServerClient, valid_space_id};
 use crate::config::Config;
 use crate::spaces::SpaceRoots;
+use crate::tasks::TaskTable;
 use crate::tools::{Registry, ToolResult};
 use crate::util::{Backoff, sleep_interruptible};
 
@@ -78,9 +79,14 @@ pub enum Dispatch {
 }
 
 impl Dispatch {
-    fn run(&self, job: &Job) -> ToolResult {
+    fn run(&self, job: &Job, tasks: Option<&Arc<TaskTable>>) -> ToolResult {
+        let tasks = tasks.filter(|_| job.tool == metro_runner_ext::tasks::START_JOB);
+        let call = |r: &Registry| match tasks {
+            Some(t) => r.start_task(t, job.space_id.as_deref(), &job.arguments),
+            None => r.dispatch(&job.tool, &job.arguments),
+        };
         match self {
-            Dispatch::Dedicated(r) => r.dispatch(&job.tool, &job.arguments),
+            Dispatch::Dedicated(r) => call(r),
             Dispatch::PerSpace { cfg, roots } => {
                 // parse_claim_for already refused these; checked again so no
                 // code path can reach the base without a valid Space id.
@@ -97,7 +103,7 @@ impl Dispatch {
                         ));
                     }
                 };
-                Registry::for_space(cfg.clone(), Arc::new(ws)).dispatch(&job.tool, &job.arguments)
+                call(&Registry::for_space(cfg.clone(), Arc::new(ws)))
             }
         }
     }
@@ -116,6 +122,8 @@ pub struct Runner {
     /// MCP servers and skills to report, and why MCP is off, if it is.
     pub caps: Option<(Arc<crate::caps::Capabilities>, Option<String>)>,
     pub reporter: crate::caps::Reporter,
+    /// Background tasks (`tasks_v1`), when this runner offers them.
+    pub tasks: Option<Arc<TaskTable>>,
 }
 
 /// Outcome of a single loop iteration, for tests and logging.
@@ -161,6 +169,30 @@ impl Runner {
             update_request: None,
             caps: None,
             reporter: crate::caps::Reporter::default(),
+            tasks: None,
+        }
+    }
+
+    /// Run background tasks in `table` and start its task channel thread
+    /// (independent of the claim loop, so stops and reads work while a long
+    /// `workspace.shell` job runs).
+    pub fn with_tasks(mut self, table: Arc<TaskTable>) -> Self {
+        let client = self.client.clone();
+        let t = table.clone();
+        std::thread::Builder::new()
+            .name("metro-tasks".into())
+            .spawn(move || t.run_channel(&|body| client.post_tasks(body)))
+            .expect("spawn the task channel");
+        self.tasks = Some(table);
+        self
+    }
+
+    /// Stop every background task (`runner_shutdown`) and send the last
+    /// report. At shutdown, and before a self-update replaces the process.
+    fn shut_down_tasks(&self) {
+        if let Some(t) = &self.tasks {
+            let client = self.client.clone();
+            t.shut_down(&|body| client.post_tasks(body));
         }
     }
 
@@ -199,7 +231,21 @@ impl Runner {
             // Between jobs only: the loop runs one job at a time, so nothing
             // is in flight here. On success this process is replaced.
             if let Some(version) = self.update_request.take() {
-                self.updates.on_request(&version);
+                // The new process is a new instance: stop the tasks first
+                // (owner decision §9 Q5: the runner's manager was warned).
+                let mut stopped = false;
+                let tasks = self.tasks.clone();
+                let client = self.client.clone();
+                self.updates.on_request_with(&version, &mut || {
+                    if let Some(t) = &tasks {
+                        stopped = true;
+                        t.shut_down(&|body| client.post_tasks(body));
+                    }
+                });
+                // Still here: the switch failed; take tasks again.
+                if stopped && let Some(t) = &self.tasks {
+                    t.reopen();
+                }
             }
             match step {
                 Step::Idle => {
@@ -213,6 +259,7 @@ impl Runner {
             }
         }
         eprintln!("metro-runner: shutdown requested, exiting");
+        self.shut_down_tasks();
     }
 
     pub fn step(&mut self) -> Step {
@@ -241,7 +288,7 @@ impl Runner {
                 let serial = crate::JOBS.begin();
                 let beat = (job.tool == "workspace.shell")
                     .then(|| Heartbeat::start(self.client.clone(), job.id.clone(), serial));
-                let r = self.dispatch.run(&job);
+                let r = self.dispatch.run(&job, self.tasks.as_ref());
                 drop(beat);
                 crate::JOBS.end(serial);
                 eprintln!(

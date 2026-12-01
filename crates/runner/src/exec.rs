@@ -171,6 +171,40 @@ pub fn prepare_shell(
     workspace: &Path,
     sandbox: &Sandbox,
 ) -> Result<Prepared, ExecError> {
+    prepare_sh(command, workspace, sandbox, false, &[])
+}
+
+/// A background task's command (`workspace.task_start`): exactly as
+/// [`prepare_shell`], except that a docker container gets network access
+/// (the daemon's default network; owner decision, design §9 Q6) and the
+/// labels `dev.metro.task=<task_id>` and `dev.metro.runner.instance=<instance>`
+/// so a later runner start can find it after a crash.
+pub fn prepare_task(
+    command: &str,
+    workspace: &Path,
+    sandbox: &Sandbox,
+    task_id: &str,
+    instance: &str,
+) -> Result<Prepared, ExecError> {
+    let labels = [
+        format!("{TASK_LABEL}={task_id}"),
+        format!("{INSTANCE_LABEL}={instance}"),
+    ];
+    prepare_sh(command, workspace, sandbox, true, &labels)
+}
+
+/// The label naming a task container's task.
+pub const TASK_LABEL: &str = "dev.metro.task";
+/// The label naming the runner instance that started a task container.
+pub const INSTANCE_LABEL: &str = "dev.metro.runner.instance";
+
+fn prepare_sh(
+    command: &str,
+    workspace: &Path,
+    sandbox: &Sandbox,
+    network: bool,
+    labels: &[String],
+) -> Result<Prepared, ExecError> {
     let args = ["-c".to_owned(), command.to_owned()];
     match sandbox {
         Sandbox::None => {
@@ -200,7 +234,9 @@ pub fn prepare_shell(
                 Mount {
                     interactive: false,
                     writable: true,
+                    network,
                     env: &["TERM=dumb", "METRO_SPACE_ROOT=/workspace"],
+                    labels,
                 },
             ));
             Ok(Prepared {
@@ -226,9 +262,15 @@ fn container_name() -> String {
 /// How a sandbox container gets its workspace and environment.
 pub struct Mount<'a> {
     pub interactive: bool,
-    /// Only `workspace.shell` mounts the Space root read-write.
+    /// Only `workspace.shell` and background tasks mount the Space root
+    /// read-write.
     pub writable: bool,
+    /// Only background tasks get a network (the docker daemon's default);
+    /// every other container runs with `--network=none`.
+    pub network: bool,
     pub env: &'a [&'a str],
+    /// Extra `key=value` labels (background tasks).
+    pub labels: &'a [String],
 }
 
 /// The exact `docker run` argument list. Public for tests/docs.
@@ -249,7 +291,9 @@ pub fn docker_run_args(
         Mount {
             interactive,
             writable: false,
+            network: false,
             env: &[],
+            labels: &[],
         },
     )
 }
@@ -274,7 +318,19 @@ pub fn docker_args(
             "--label",
             "dev.metro.runner=1",
             "--pull=never",
-            "--network=none",
+        ]
+        .iter()
+        .map(|s| s.to_string()),
+    );
+    for l in mount.labels {
+        v.push("--label".into());
+        v.push(l.clone());
+    }
+    if !mount.network {
+        v.push("--network=none".into());
+    }
+    v.extend(
+        [
             "--read-only",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
@@ -413,39 +469,57 @@ impl Drop for ChildGuard {
 
 /// `docker rm -f <name>`, bounded in time. Best effort; logs on failure.
 pub fn force_remove_container(c: &ContainerRef) {
-    let mut cmd = Command::new(&c.docker_bin);
+    docker_cli(&c.docker_bin, &["rm", "-f", &c.name], DOCKER_RM_TIMEOUT);
+}
+
+/// `docker stop -t <grace> <name>` (SIGTERM, then SIGKILL after `grace`),
+/// bounded in time. Best effort; logs on failure.
+pub fn stop_container(c: &ContainerRef, grace: Duration) {
+    let secs = grace.as_secs().max(1).to_string();
+    docker_cli(
+        &c.docker_bin,
+        &["stop", "-t", &secs, &c.name],
+        grace + DOCKER_RM_TIMEOUT,
+    );
+}
+
+/// Run the docker CLI with `args` (no shell, its own environment
+/// allowlist), bounded by `timeout`. Returns its stdout (at most 64 KiB)
+/// when it exited successfully.
+pub fn docker_cli(docker_bin: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+    let what = format!("docker {}", args.first().copied().unwrap_or(""));
+    let mut cmd = Command::new(docker_bin);
     cmd.env_clear()
         .envs(filtered_env(DOCKER_CLI_ENV_ALLOWLIST))
-        .args(["rm", "-f", &c.name])
+        .args(args)
+        .current_dir("/")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    match cmd.spawn() {
-        Ok(mut ch) => {
-            let deadline = Instant::now() + DOCKER_RM_TIMEOUT;
-            loop {
-                match ch.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) if Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(50))
-                    }
-                    _ => {
-                        let _ = ch.kill();
-                        let _ = ch.wait();
-                        eprintln!(
-                            "metro-runner: warning: docker rm -f {} did not finish in time",
-                            c.name
-                        );
-                        return;
-                    }
-                }
+    let mut ch = match cmd.spawn() {
+        Ok(ch) => ch,
+        Err(e) => {
+            eprintln!("metro-runner: warning: could not run {what}: {e}");
+            return None;
+        }
+    };
+    let out = spawn_capture(ch.stdout.take().expect("piped"), 64 * 1024);
+    let deadline = Instant::now() + timeout;
+    loop {
+        match ch.try_wait() {
+            Ok(Some(status)) => {
+                let (bytes, _) = collect(&out, Duration::from_secs(2));
+                return status.success().then_some(bytes);
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = ch.kill();
+                let _ = ch.wait();
+                eprintln!("metro-runner: warning: {what} did not finish in time");
+                return None;
             }
         }
-        Err(e) => eprintln!(
-            "metro-runner: warning: could not run docker rm -f {}: {e}",
-            c.name
-        ),
     }
 }
 
@@ -874,6 +948,103 @@ mod tests {
         // Check and MCP stay read-only.
         let ro = docker_run_args(&d, "n", Path::new("/w"), "x", &[], false).join(" ");
         assert!(ro.contains("target=/workspace,readonly"));
+    }
+
+    #[test]
+    fn task_containers_have_network_and_labels_shell_containers_dont() {
+        let d = DockerSandbox {
+            docker_bin: "docker".into(),
+            image: "img@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                .into(),
+            memory: "512m".into(),
+            cpus: "1".into(),
+            pids: 64,
+            user: "65534:65534".into(),
+            tmpfs_size: "64m".into(),
+        };
+        let args = |p: Prepared| -> Vec<String> {
+            p.command
+                .get_args()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect()
+        };
+        let sandbox = Sandbox::Docker(d.clone());
+        let task = args(
+            prepare_task(
+                "npm run dev",
+                Path::new("/w"),
+                &sandbox,
+                "tk-0123456789abcdef",
+                "ri-00000000000000aa",
+            )
+            .unwrap(),
+        );
+        let shell = args(prepare_shell("npm run dev", Path::new("/w"), &sandbox).unwrap());
+        let j = task.join(" ");
+        assert!(!task.iter().any(|a| a.starts_with("--network")), "{j}");
+        assert!(
+            j.contains("--label dev.metro.task=tk-0123456789abcdef"),
+            "{j}"
+        );
+        assert!(
+            j.contains("--label dev.metro.runner.instance=ri-00000000000000aa"),
+            "{j}"
+        );
+        assert!(j.contains("--label dev.metro.runner=1"), "{j}");
+        for must in [
+            "--rm",
+            "--pull=never",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--ipc=none",
+            "--init",
+            "--pids-limit 64",
+            "--memory 512m",
+            "--memory-swap 512m",
+            "--cpus 1",
+            "--user 65534:65534",
+            "type=bind,source=/w,target=/workspace ",
+            "--env TERM=dumb",
+            "--env METRO_SPACE_ROOT=/workspace",
+            "--entrypoint /bin/sh",
+        ] {
+            assert!(j.contains(must), "task container misses {must}: {j}");
+        }
+        assert!(
+            !j.contains("readonly") && !j.contains("docker.sock") && !j.contains("METRO_RUNNER")
+        );
+        assert_eq!(
+            &task[task.len() - 3..],
+            &[d.image.clone(), "-c".into(), "npm run dev".into()]
+        );
+        // workspace.shell keeps --network=none and has no task labels.
+        assert!(shell.contains(&"--network=none".to_string()));
+        assert!(!shell.join(" ").contains("dev.metro.task"));
+        // The only difference is the network and the labels.
+        let strip = |v: &[String]| -> Vec<String> {
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < v.len() {
+                if v[i] == "--label" && v[i + 1] != "dev.metro.runner=1" {
+                    i += 2;
+                    continue;
+                }
+                if v[i] == "--network=none" || v[i].starts_with("metro-runner-") {
+                    i += 1;
+                    continue;
+                }
+                out.push(v[i].clone());
+                i += 1;
+            }
+            out
+        };
+        assert_eq!(strip(&task), strip(&shell));
+        // On the host a task is the plain shell command.
+        let host =
+            prepare_task("echo hi", Path::new("/w"), &Sandbox::None, "tk-0", "ri-0").unwrap();
+        assert_eq!(host.command.get_program(), "/bin/sh");
+        assert!(host.container.is_none());
     }
 
     #[test]

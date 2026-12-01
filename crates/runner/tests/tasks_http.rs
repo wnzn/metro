@@ -1,0 +1,230 @@
+//! Background tasks end to end against a mock server: the claim body's
+//! platform and features, a claimed `workspace.task_start` job, and the task
+//! channel (reports, a stop order, a 401).
+
+mod common;
+
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::{MockServer, Req, Resp, config};
+use metro_runner::client::ServerClient;
+use metro_runner::confine::Workspace;
+use metro_runner::runner::{Runner, Step};
+use metro_runner::tasks::{self, TaskTable};
+use metro_runner::tools::Registry;
+use metro_runner::update::{InstallKind, SelfUpdate};
+use metro_runner_ext::tasks::{
+    EndedHow, EndedReason, ReportedState, StartResult, StartState, TaskReport,
+};
+use serde_json::Value;
+
+const TK: &str = "tk-00000000000000a1";
+
+fn runner(server: &str, ws: &std::path::Path) -> Runner {
+    let cfg = config(ws, &[]);
+    let client = ServerClient::with(server, cfg.token.expose(), Duration::from_secs(5));
+    let w = Workspace::open(&cfg.workspace).unwrap();
+    let platform = tasks::host_platform(&cfg);
+    Runner::new(
+        client,
+        Registry::standard(Arc::new(cfg), Arc::new(w)),
+        Duration::from_millis(10),
+    )
+    .with_updates(
+        SelfUpdate::report_only(InstallKind::Unmanaged).with_host(platform, tasks::FEATURES),
+    )
+}
+
+fn start_job(command: &str) -> String {
+    serde_json::json!({
+        "id": "job-1",
+        "tool": "workspace.task_start",
+        "space_id": "s-1",
+        "arguments": {"task_id": TK, "command": command, "label": "dev server"}
+    })
+    .to_string()
+}
+
+fn reports(reqs: &[Req]) -> Vec<TaskReport> {
+    reqs.iter()
+        .filter(|r| r.path == "/v1/runner/tasks")
+        .map(|r| TaskReport::parse(r.body.as_bytes()).unwrap())
+        .collect()
+}
+
+fn wait_for(mut f: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn a_claimed_start_runs_in_the_background_and_obeys_a_stop() {
+    let ws = tempfile::tempdir().unwrap();
+    // Reports get `{}` until the test asks for a stop.
+    let stop = Arc::new(Mutex::new(false));
+    let s = stop.clone();
+    let srv = MockServer::start(move |req, _| match req.path.as_str() {
+        "/v1/runner/claim" if req.body.contains("\"tasks_v1\"") => {
+            Resp::new(200, &start_job("echo ready; sleep 60"))
+        }
+        "/v1/runner/tasks" if *s.lock().unwrap() => {
+            Resp::new(200, &format!(r#"{{"stop":["{TK}"],"future":1}}"#))
+        }
+        "/v1/runner/tasks" => Resp::new(200, "{}"),
+        _ => Resp::new(204, ""),
+    });
+    let table = TaskTable::with_grace(
+        "ri-00000000000000a1".into(),
+        Ok(None),
+        Duration::from_millis(500),
+    );
+    let mut r = runner(&srv.url, ws.path()).with_tasks(table.clone());
+    let at = Instant::now();
+    assert_eq!(
+        r.step(),
+        Step::Ran {
+            id: "job-1".into(),
+            ok: true,
+            reported: true
+        }
+    );
+    assert!(
+        at.elapsed() < Duration::from_secs(5),
+        "the start answers at once"
+    );
+    let reqs = srv.requests();
+    let claim = reqs.iter().find(|q| q.path == "/v1/runner/claim").unwrap();
+    let claim: Value = serde_json::from_str(&claim.body).unwrap();
+    assert_eq!(claim["runner"]["features"], serde_json::json!(["tasks_v1"]));
+    assert_eq!(claim["runner"]["platform"]["os"], "linux");
+    assert_eq!(claim["runner"]["platform"]["shell"], "/bin/sh");
+    assert_eq!(claim["runner"]["platform"]["sandbox"], "none");
+    let result = reqs
+        .iter()
+        .find(|q| q.path == "/v1/runner/jobs/job-1/result")
+        .unwrap();
+    let v: Value = serde_json::from_str(&result.body).unwrap();
+    assert_eq!(v["ok"], true);
+    let started = StartResult::parse(v["output"].as_str().unwrap().as_bytes()).unwrap();
+    assert_eq!(started.state, StartState::Running);
+    assert_eq!(started.tail, "ready\n");
+    assert_eq!(table.running(), 1);
+
+    // The channel reports it running with its Space and tail.
+    assert!(wait_for(|| reports(&srv.requests()).iter().any(|r| r
+        .tasks
+        .iter()
+        .any(|t| t.id == TK && t.state == ReportedState::Running))));
+    let first = reports(&srv.requests())
+        .into_iter()
+        .find(|r| !r.tasks.is_empty())
+        .unwrap();
+    assert_eq!(first.instance, "ri-00000000000000a1");
+    assert_eq!(first.tasks[0].space_id, "s-1");
+    // The first report may go out before the output arrives; the tail is
+    // sent again once it changed.
+    assert!(wait_for(|| reports(&srv.requests()).iter().any(|r| r
+        .tasks
+        .iter()
+        .any(|t| t.tail.as_deref() == Some("ready\n")))));
+
+    // The server asks for a stop: it ends `stopped` / `requested`.
+    *stop.lock().unwrap() = true;
+    assert!(wait_for(|| reports(&srv.requests()).iter().any(|r| r
+        .tasks
+        .iter()
+        .any(|t| t.ended.is_some_and(
+            |e| e.how == EndedHow::Stopped && e.reason == Some(EndedReason::Requested)
+        )))));
+    assert_eq!(table.running(), 0);
+}
+
+#[test]
+fn a_401_on_the_task_channel_stops_every_task() {
+    let ws = tempfile::tempdir().unwrap();
+    let status = Arc::new(AtomicU16::new(200));
+    let st = status.clone();
+    let srv = MockServer::start(move |req, _| match req.path.as_str() {
+        "/v1/runner/claim" => Resp::new(200, &start_job("sleep 60")),
+        "/v1/runner/tasks" => match st.load(Ordering::SeqCst) {
+            200 => Resp::new(200, "{}"),
+            s => Resp::new(s, r#"{"error":"no"}"#),
+        },
+        _ => Resp::new(204, ""),
+    });
+    let table = TaskTable::with_grace(
+        "ri-00000000000000a2".into(),
+        Ok(None),
+        Duration::from_millis(500),
+    );
+    let mut r = runner(&srv.url, ws.path()).with_tasks(table.clone());
+    assert!(matches!(r.step(), Step::Ran { ok: true, .. }));
+    assert_eq!(table.running(), 1);
+    // A server error is retried and never stops a task.
+    status.store(503, Ordering::SeqCst);
+    let n = reports(&srv.requests()).len();
+    assert!(wait_for(|| reports(&srv.requests()).len() > n + 1));
+    assert_eq!(table.running(), 1);
+    status.store(401, Ordering::SeqCst);
+    assert!(wait_for(|| table.running() == 0), "a 401 stops every task");
+    let n = reports(&srv.requests()).len();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(reports(&srv.requests()).len(), n, "and stops reporting");
+}
+
+#[test]
+fn a_runner_without_tasks_refuses_the_start_job() {
+    let ws = tempfile::tempdir().unwrap();
+    let srv = MockServer::start(|req, _| match req.path.as_str() {
+        "/v1/runner/claim" => Resp::new(200, &start_job("sleep 60")),
+        _ => Resp::new(204, ""),
+    });
+    let mut r = runner(&srv.url, ws.path());
+    assert!(matches!(r.step(), Step::Ran { ok: false, .. }));
+    let reqs = srv.requests();
+    let result = reqs.iter().find(|q| q.path.ends_with("/result")).unwrap();
+    let v: Value = serde_json::from_str(&result.body).unwrap();
+    assert!(
+        v["output"].as_str().unwrap().contains("unknown tool"),
+        "{v}"
+    );
+}
+
+#[test]
+fn bad_start_arguments_never_spawn() {
+    let ws = tempfile::tempdir().unwrap();
+    let marker = ws.path().join("ran");
+    for args in [
+        serde_json::json!({"task_id": "tk-bad", "command": "touch ran"}),
+        serde_json::json!({"task_id": TK, "command": "touch ran", "cwd": "/"}),
+        serde_json::json!({"task_id": TK, "command": ""}),
+        serde_json::json!({"task_id": TK, "command": "touch ran", "label": "a\nb"}),
+    ] {
+        let job = serde_json::json!({
+            "id": "job-2", "tool": "workspace.task_start", "space_id": "s-1", "arguments": args
+        })
+        .to_string();
+        let srv = MockServer::start(move |req, _| match req.path.as_str() {
+            "/v1/runner/claim" => Resp::new(200, &job),
+            _ => Resp::new(204, ""),
+        });
+        let table = TaskTable::with_grace(
+            "ri-00000000000000a3".into(),
+            Ok(None),
+            Duration::from_millis(500),
+        );
+        let mut r = runner(&srv.url, ws.path()).with_tasks(table.clone());
+        assert!(matches!(r.step(), Step::Ran { ok: false, .. }), "{args}");
+        assert_eq!(table.running(), 0);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!marker.exists());
+}

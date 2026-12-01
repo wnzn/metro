@@ -265,6 +265,34 @@ impl ServerClient {
     }
 }
 
+impl ServerClient {
+    /// POST /v1/runner/tasks with a task report ([`crate::tasks`]). The
+    /// status (or the transport failure) is fed to the task table's
+    /// `Supervision`, which decides; a failure is retried and never stops a
+    /// task.
+    pub fn post_tasks(&self, body: &str) -> crate::tasks::Exchange {
+        use crate::tasks::Exchange;
+        use metro_runner_ext::tasks::{MAX_REPORT_BYTES, TASKS_PATH};
+        let mut resp = match self.post(TASKS_PATH, body.to_owned()) {
+            Ok(r) => r,
+            Err(e) => return Exchange::failed(e.message),
+        };
+        let status = resp.status().as_u16();
+        let limit = if status == 200 {
+            MAX_REPORT_BYTES as u64
+        } else {
+            MAX_ERROR_BODY
+        };
+        match resp.body_mut().with_config().limit(limit).read_to_vec() {
+            Ok(bytes) => Exchange::answered(status, bytes),
+            // A 200 we couldn't read (or larger than the receive limit) is
+            // a transport problem: retried.
+            Err(e) if status == 200 => Exchange::failed(format!("tasks: reading body: {e}")),
+            Err(_) => Exchange::answered(status, Vec::new()),
+        }
+    }
+}
+
 /// Loopback and Tailscale servers are always reached directly.
 fn bypasses_proxy(base: &str) -> bool {
     metro_url_policy::classify_host(crate::config::url_host(base)).plain_http_ok()

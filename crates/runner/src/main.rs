@@ -7,6 +7,7 @@ use metro_runner::config::{Config, Credential, Sandbox};
 use metro_runner::confine::Workspace;
 use metro_runner::runner::Runner;
 use metro_runner::spaces::SpaceRoots;
+use metro_runner::tasks;
 use metro_runner::tools::{Registry, SubprocessPolicy};
 use metro_runner::update::{self, InstallKind, SelfUpdate, StartAction, Updater};
 
@@ -286,7 +287,9 @@ fn main() -> ExitCode {
         SubprocessPolicy::Allowed => None,
     };
 
-    let updates = self_update(install, &cfg);
+    let platform = tasks::host_platform(&cfg);
+    let table = task_table(&cfg);
+    let updates = self_update(install, &cfg).with_host(platform, tasks::FEATURES);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;
     let cfg_caps = cfg.caps.clone();
@@ -298,7 +301,40 @@ fn main() -> ExitCode {
     let caps = cfg_caps;
     runner = runner
         .with_updates(updates)
-        .with_capabilities(caps, mcp_disabled);
+        .with_capabilities(caps, mcp_disabled)
+        .with_tasks(table);
     runner.run();
     ExitCode::SUCCESS
+}
+
+/// The background task table: a new instance, the locked state file, and
+/// the cleanup of whatever a previous (crashed) process left. Without a
+/// usable state file, task starts are refused with the reason.
+fn task_table(cfg: &Config) -> Arc<tasks::TaskTable> {
+    let instance = metro_runner_ext::tasks::instance_id(metro_runner::util::random_u64());
+    let state = tasks::state_dir(cfg, |k| std::env::var(k).ok())
+        .and_then(|dir| {
+            tasks::StateFile::open(&dir, &tasks::state_key(&cfg.server_url, &cfg.workspace))
+        })
+        .map(|(file, prev)| {
+            if let Some(prev) = prev {
+                let docker = match &cfg.sandbox {
+                    Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
+                    Sandbox::None => None,
+                };
+                file.set_stale(tasks::sweep(&prev, docker));
+            }
+            if let Err(e) = file.write(&instance, Vec::new()) {
+                eprintln!("metro-runner: warning: could not write the task state file: {e}");
+            }
+            eprintln!(
+                "metro-runner: background tasks on (instance {instance}, state {})",
+                file.path().display()
+            );
+            Some(file)
+        });
+    if let Err(e) = &state {
+        eprintln!("metro-runner: warning: background tasks are off: {e}");
+    }
+    tasks::TaskTable::new(instance, state)
 }
