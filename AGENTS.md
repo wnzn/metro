@@ -131,7 +131,8 @@ The rules describe the current source. For the published changes, see
   API does. `default_tools` (new agents, and agents created without a list)
   holds the runner tools (`workspace.list`, `.read`, `.write`, `.shell`,
   `.check`, `.mcp_list`, `.mcp`, `skill.read`), `threads`, `web_search`,
-  `web_fetch`, `space_search` and `browser`. One-time startup migrations, each guarded in `metro_meta`,
+  `web_fetch`, `space_search`, `browser` and `workspace.tasks`. One-time
+  startup migrations, each guarded in `metro_meta`,
   add tools to saved lists and keep every existing entry:
   - 0.6.4: whichever of `workspace.write` and `workspace.shell` is missing,
     to every list holding all five pre-0.6.3 defaults (`workspace.list`,
@@ -143,6 +144,8 @@ The rules describe the current source. For the published changes, see
     (`agent_space_search_v071`).
   - 0.7.3: `browser` to every readable list
     (`agent_browser_tool_v073`). Owners can remove it after the upgrade.
+  - 0.7.4 source, not released: `workspace.tasks` on readable lists
+    already holding `workspace.shell` (`agent_task_tools_v074`).
 
   Shell and browser stay gated by their own policies below.
 - **Metro docs tools.** `metro_docs_find` (lexical search, at most 8
@@ -873,7 +876,7 @@ The rules describe the current source. For the published changes, see
 
 #### Shell
 
-- `workspace.shell` is the one tool that uses a shell (`/bin/sh -c`,
+- `workspace.shell` is the foreground shell tool (`/bin/sh -c`,
   Windows `cmd.exe`), in the Space root, with a cleared environment (never
   a Metro token). It runs on every runner, gated by the shell policy; with
   `docker` it runs in the same container with the root mounted read-write
@@ -909,6 +912,72 @@ The rules describe the current source. For the published changes, see
   stop and heartbeat `401`/`404`/`409`/`410` on both runners; on Windows a
   process started just before job-object assignment can escape (known
   limit).
+
+#### Background tasks (in the source, not released)
+
+- Report sanitized runner platform (OS, version or distro, architecture,
+  shell and sandbox when known) for the current runner, never the
+  viewer's platform. Host metadata doesn't grant tools. The agent needs
+  `workspace.tasks` and the assigned runner must advertise `tasks_v1`.
+  Only Space runs get task tools (`workspace_task_start`, `_list`,
+  `_output`, `_stop`). Start rechecks the same policy as foreground
+  shell; list/output/stop have their own live Space and binding checks.
+  Any current member can see task tails and stop Space tasks, without
+  approval rights or admin bypass. Leaving doesn't stop a person's
+  tasks. A task outlives its initiating run; a run stop isn't a task stop.
+- States: starting, running, stopping, exited, stopped and lost. Stop
+  records intent, not proof of death. Detach/replacement/revocation
+  ends old assignments' records with `runner_changed`; room/thread/Space
+  deletion purges task records and pending wakes for the deletion. No
+  supervision lease: transport failure leaves tasks running. Roughly two
+  minutes without reports marks a task Lost on the server, not killed.
+  Stop or revocation can reach it only when the runner reconnects. A
+  report `401` (or terminal `400`/`404`/`405`/`413`/`422`) stops all tasks
+  under the refused channel. On the paged channel only authenticated
+  supersession (`410` with `Metro-Tasks-Fence: superseded`) is terminal;
+  an arbitrary `410` and other retryable failures don't stop tasks.
+- Task reports use outbound `/v1/runner/tasks` (legacy) or negotiated
+  paged control and snapshot exchanges, fenced by runner tenure,
+  instance and assignment. No legacy fallback after paging activates.
+  Legacy peers must fit a complete task list in one 512 KiB report;
+  don't silently omit live tasks or unacknowledged ends to make it fit.
+  Negotiated paging has no running-task count cap. Standalone paging
+  is pending verification/integration at this cut. Memory is bounded
+  per task (1 MiB rolling output, 4 KiB tail), not across tasks.
+  Docker tasks retain the sandbox limits and mount only the Space root
+  read-write; they have the daemon's default network and can send
+  workspace data to reachable destinations (including host or LAN),
+  unlike foreground `workspace.shell` which keeps `--network=none`.
+  Approval and unattended-mode docs must explain that risk. Host and Docker
+  recovery must not act without verified identity; preserve uncertain
+  records. See [runner operation](docs/runner.md#background-task-operation)
+  and [built-in limits](docs/install.md#built-in-background-tasks).
+- `task_ended` belongs to the origin conversation. Ordinary completion
+  wakes deliver to the still-live starting run in that conversation at
+  its next model call. Otherwise durable pending wakes can batch and
+  start the original agent as the starter in the origin. Deleted agent,
+  departed starter or refused wake produces a visible origin note, not
+  a replacement run. No separate wake when start already returns the end
+  or an agent stops the task. A late Stop notice goes only to the
+  still-live stopping run, which may be in another room or thread in the
+  same Space. Cross-conversation Stop delivery writes an origin receipt
+  with the opaque stopping run ID, agent badge and end event ID, but no
+  receiving conversation name, messages or output.
+  No wake-chain cap. These activity events and receipts aren't messages,
+  unread items, model history or indexed; bounded task output reaches the
+  receiving run separately as untrusted data. Ended rows are listed
+  for 24 hours and swept after 7 days by default (independent org settings).
+  Sweeping task rows doesn't erase bounded excerpts in task activity.
+- The Space room/thread composer's **Agent commands** control changes only
+  the Space mode or mode override, guards the live assignment/policy revision
+  and never decides old approvals or stops running work. Only the
+  dedicated Space owner, personal runner owner, or org-runner admin can
+  change it, with live Space membership. Inherit clears only the mode
+  override. `shell_mode_changed` activity is written only to the invoking
+  room/thread; it isn't a message, unread item, history or indexed.
+  Settings retain default mode and approver controls. Update warning
+  counts are advisory; the server count is for runner managers only and
+  unavailable isn't zero.
 
 ### Desktop and web app
 

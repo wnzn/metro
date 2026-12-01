@@ -172,6 +172,39 @@ as the runner's user and can read and change every Space's directory under
 Spaces, consider that a member of one Space could then reach the others.
 With the sandbox, the command sees only its own Space's directory.
 
+### Background tasks on a registered runner
+
+**In the source, not released.** The runner reports its platform and
+sandbox for display in **Settings → Runners**, **Space settings →
+Runner** and the Space inspector when known. A background task belongs
+to one Space's current assignment. Its start uses the same command
+policy as foreground shell, but current Space members can stop it
+without command-approval rights.
+
+With the Docker sandbox, background tasks can send data from the Space
+workspace over the network, including to external services or reachable
+host or LAN services; foreground shell has no network. Account for that
+access when approving a task or choosing who can approve or run tasks
+unattended. Without the sandbox, both run as the runner's user
+and can reach that user's other folders and network. Packaging the
+runner in a container does not turn on the task sandbox. A persistent
+workspace base or an explicit private `METRO_RUNNER_STATE_DIR` preserves
+[task recovery state](runner.md#standalone-task-state-and-crash-recovery).
+See [mixed-version reporting](runner.md#background-task-operation)
+for the legacy report constraint and negotiated paging.
+
+In this source, a runner manager's `GET /v1/runners` row can also
+include `running_tasks`. The value can be zero; absent means unavailable.
+It describes the runner across its current attachments without exposing
+any individual task or Space information.
+
+If the runner loses contact, tasks can keep running even after Metro
+marks them Lost (about two minutes without task reports). A remote Stop
+or assignment change, removal or credential revocation can't stop them
+until the runner reconnects. Stop them on the runner's machine if you
+can't wait. See [Updates](updates.md#runner-and-server-updates) for
+advisory task counts.
+
 ### Shell policy API
 
 | Request | Who | Result |
@@ -190,6 +223,19 @@ With the sandbox, the command sees only its own Space's directory.
 and `POST /v1/runners/{id}/token` accept `"built_in": true` for a personal
 runner, and `GET /v1/runners` items include `built_in`; the desktop sets it
 for its own runner.
+
+**In the source, not released.** For the Space composer,
+`GET /v1/spaces/{sid}/runner` also reports `shell.policy_revision`,
+`can_change`, `changer`, `has_override` and `runner_default_mode` as
+applicable. `PUT /v1/spaces/{sid}/shell-mode` takes `mode`, `room_id` and
+`policy_revision`. Only the dedicated Space owner, personal runner
+owner or organization-runner admin can write, and they must be a
+current Space member. `inherit` clears only a registered runner's
+mode override. Stale revision or an incompatible assignment returns
+`409` without writing; a member without write rights gets `403` and
+an outsider gets `404`. A successful change posts an activity row
+in the supplied Space room or thread, without altering waiting
+approvals or running work.
 
 ### Packaging is not sandboxing
 

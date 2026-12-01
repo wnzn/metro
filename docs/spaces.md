@@ -598,6 +598,54 @@ owner or the server's operator. They can ask again once it's done.
   Space's runs, and `&room_id=` one room's (`room_id` needs `space_id`).
   Membership is checked as before.
 
+## Background tasks
+
+**In the source, not released.** In a Space room or thread, ask the agent
+to start a command in the background, for example “Start the dev server
+in the background and tell me when it exits.” The Space needs a runner
+that reports task support and the agent needs **Background tasks** in its
+tool allowlist. Starting a task uses the same [Agent commands
+policy](settings.md#agent-commands-and-background-tasks) as a foreground
+shell command. If approval is required, review the command before it runs.
+A task can keep running after the agent finishes or you stop that run;
+use the task's own **Stop** action to stop it.
+
+- The Space inspector's **Tasks** tab shows the runner and its reported
+  platform, tasks running here and elsewhere in the Space, and recently
+  ended tasks. Use **Load more** for later pages. The inspector strip can
+  show a task count. A card shows the command, status and recent output
+  when available. You can also ask an enabled Space agent to list tasks
+  or read more retained output; older output can already be overwritten.
+- Every current Space member can list and stop tasks in that Space,
+  regardless of who started them or who approves new commands. A departing
+  member's tasks keep running and are marked **(left the Space)**. Org
+  admins who aren't members have no bypass. A Stop request can show
+  **Stopping…** before the runner confirms it; an accepted request is
+  not proof that the process has stopped.
+- **Runner offline** and **Lost** are not proof of termination. With no
+  task reports for about two minutes, Metro marks the task Lost and
+  records its end for delivery to the agent. There is no runner-side
+  outage timeout: the command keeps running if the runner is still
+  alive. Remote Stop, detaching or replacing the runner, revoking its
+  credential and deleting the Space can't stop a disconnected process
+  until the runner reconnects and receives a stop or refusal. To stop
+  it during the outage, act on the runner's machine.
+- Detaching, replacing or revoking the assignment records the old
+  tasks as stopped because the runner changed; the old runner stops them
+  on contact. Deleting the origin room, thread or Space removes its task
+  records and pending wakes; no ending notice goes to the deleted
+  conversation. The runner stops orphaned tasks when it next contacts
+  the server.
+
+See [Task endings in the transcript](messages.md#task-endings-in-the-transcript)
+for wake and delivery rules, and [Settings](settings.md#agent-commands-and-background-tasks)
+for retention.
+
+For clients, `GET /v1/spaces/{sid}/tasks` lists a page of tasks.
+`POST /v1/spaces/{sid}/tasks/{tid}/stop` with `{}` returns `202`
+when a stop is requested or already pending, `409` if the task ended
+and `404` for an outsider, unknown task or task in another Space.
+
 ## Files
 
 Members can browse the Space's runner workspace read-only. In the desktop

@@ -700,6 +700,49 @@ METRO_PROVIDER_MASTER_KEY_HOST_FILE="$HOME/.config/metro/provider-master.key" \
 Existing databases upgrade in place. People start with no connections, so
 their runs keep using `METRO_MODEL` until they choose a default.
 
+## Agent commands and background tasks
+
+**In the source, not released.** In a Space room or thread (including a
+reply pane), open **Agent commands** beside the model picker. The control
+appears when a runner is assigned and the server reports a policy
+revision. It shows the effective mode for foreground shell commands and
+background task starts, on desktop and web:
+
+- **Deny all:** new commands are refused.
+- **Ask every time** (default): each command needs approval.
+- **Decisions checks:** Decisions checks each command; anything flagged
+  or unclear needs approval. Organization runners can't use this mode.
+- **Allow all:** commands run without asking. A built-in runner serving
+  anything other than exactly one Space still uses **Ask every time**.
+
+Members can see the mode. Only the Space owner for a dedicated runner,
+the personal runner's owner for a personal runner, or an organization
+admin for an organization runner can change it here, and only while a
+member of the Space. The change applies to the whole Space and appears as
+activity in the conversation where it was made. If the assignment or
+policy changed in the meantime, Metro reloads the current policy rather
+than overwriting it. **Use runner default** clears a registered runner's
+mode override without changing its approver. The default policy and
+approver stay in runner Settings; Settings saves don't post a
+conversation row. A mode change neither decides waiting approvals nor
+stops running work.
+
+The Space owner can turn **Background tasks** on or off for each agent
+under **Space settings → Agents**. The switch is on for new agents; a
+one-time upgrade enables it on readable saved lists that already allow
+shell. A supporting runner is still required. In the inspector, use
+**Tasks** or enable its task count in the strip checklist.
+
+Organization admins can set two independent retention values in
+`/admin` or `/v1/admin/settings`: `ended_tasks_visible_hours` (default
+24 hours, range 1–168) controls how long ended tasks are listed;
+`ended_tasks_kept_days` (default 7 days, range 1–90) controls when the
+server sweeps their records and stored tails. Deletion can remove a task
+before its listing window ends. These settings don't guarantee that the
+runner will still hold the full output. The sweep doesn't erase the
+conversation's task-ending activity row or the bounded output excerpt
+stored in that row.
+
 ## Organization admins
 
 A server has one organization. `METRO_ORG_ADMINS` lists its admins by
