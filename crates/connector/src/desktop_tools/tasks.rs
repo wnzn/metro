@@ -53,6 +53,7 @@ use metro_runner_ext::tasks::{
     ReportedState, ReportedTask, Sandbox, StartArgs, StartResult, StartState, TaskOrders,
     TaskReport,
 };
+use wire::paging::{LegacyReply, SentTerminal};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
@@ -459,10 +460,8 @@ struct Task {
     space_id: String,
     started_at: i64,
     out: Arc<Mutex<Ring>>,
-    /// What the server acknowledged: the output version and whether the
-    /// task was ended in that report. A running report's acknowledgement
-    /// never stands for the ended one (its final tail is still due).
-    acked: Option<(u64, bool)>,
+    running_ack: Option<u64>,
+    terminal_confirmed: bool,
     end: Option<TaskEnd>,
     stop: watch::Sender<Option<EndedReason>>,
     done: watch::Receiver<Option<bool>>,
@@ -470,18 +469,12 @@ struct Task {
     registration: Option<u64>,
 }
 
-impl Task {
-    /// Ended, and the server acknowledged a report holding its end.
-    fn end_acknowledged(&self) -> bool {
-        self.end.is_some() && matches!(self.acked, Some((_, true)))
-    }
-}
-
 #[derive(Default)]
 struct Table {
     generation: u64,
     paged: bool,
     scan: Option<paging::Scan>,
+    legacy_tail_cursor: Option<String>,
     tasks: BTreeMap<String, Task>,
     /// Read answers for the next report.
     answers: Vec<ReadAnswer>,
@@ -584,7 +577,7 @@ fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
     let mut droppable: Vec<(Instant, String, usize)> = t
         .tasks
         .iter()
-        .filter(|(_, x)| x.end_acknowledged())
+        .filter(|(_, x)| x.terminal_confirmed)
         .map(|(i, x)| {
             let e = x.end.as_ref().expect("ended");
             (e.since, i.clone(), task_bound(i, x))
@@ -618,8 +611,9 @@ fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
 /// to put back if it doesn't.
 struct Sent {
     body: String,
-    /// `(task, output version, ended in this report)` for each tail sent.
-    tails: Vec<(String, u64, bool)>,
+    /// `(task, registration, output version)` for each running tail sent.
+    running: Vec<(String, u64, u64)>,
+    terminals: Vec<SentTerminal>,
     answers: Vec<ReadAnswer>,
 }
 
@@ -713,7 +707,7 @@ impl Shared {
             return false;
         }
         lock(&task.out).expire();
-        task.end_acknowledged()
+        task.terminal_confirmed
     }
 
     fn busy(&self) -> bool {
@@ -724,62 +718,98 @@ impl Shared {
     /// The full report now. `None`: even the bare task list doesn't fit
     /// (starts are refused well before that).
     fn snapshot(&self) -> Option<Sent> {
-        let t = lock(&self.table);
+        let mut t = lock(&self.table);
         if bound_now(&t) > wire::MAX_REPORT_BYTES {
             return None;
         }
-        let mut tails = Vec::new();
+        let mut running = Vec::new();
         let tasks: Vec<ReportedTask> = t
             .tasks
             .iter()
-            .filter(|(_, task)| task.registration.is_some())
-            .map(|(id, task)| {
+            .filter_map(|(id, task)| {
+                let registration = task.registration?;
                 let ring = lock(&task.out);
-                // Only a changed tail; an ended task's final tail until a
-                // report holding it *as ended* was acknowledged.
-                let ended = task.end.is_some();
-                let changed = task.acked != Some((ring.version, ended));
-                if changed {
-                    tails.push((id.clone(), ring.version, ended));
-                }
-                match &task.end {
-                    None => ReportedTask::running(
-                        id,
-                        &task.space_id,
-                        task.started_at,
-                        ring.total,
-                        changed.then(|| ring.tail()),
-                    ),
-                    Some(e) => {
-                        let mut r = ReportedTask::ended(
-                            id,
-                            &task.space_id,
-                            task.started_at,
-                            ring.total,
-                            ring.tail(),
-                            e.ended,
-                            e.at,
-                        );
-                        if !changed {
-                            r.tail = None;
+                let (state, ended, ended_at) = match &task.end {
+                    Some(e) => (ReportedState::Ended, Some(e.ended), Some(e.at)),
+                    None => {
+                        if task.running_ack != Some(ring.version) {
+                            running.push((id.clone(), registration, ring.version, ring.tail()));
                         }
-                        r
+                        (ReportedState::Running, None, None)
                     }
-                }
+                };
+                Some(ReportedTask {
+                    id: id.clone(),
+                    space_id: task.space_id.clone(),
+                    state,
+                    started_at: task.started_at,
+                    output_bytes: ring.total,
+                    tail: None,
+                    ended,
+                    ended_at,
+                })
             })
             .collect();
         let mut report = TaskReport {
             instance: self.instance.clone(),
             generation: t.generation,
             tasks,
-            reads: t.answers.clone(),
+            reads: Vec::new(),
         };
+        // Reserve room for a rotating batch of owed tails in the complete
+        // metadata report. Running tails and reads can use the remainder.
+        let mut room = wire::MAX_REPORT_BYTES.checked_sub(report.to_json().len())?;
+        let split = t.legacy_tail_cursor.as_ref().map_or(0, |cursor| {
+            report.tasks.partition_point(|entry| &entry.id <= cursor)
+        });
+        let mut cursor = None;
+        for i in (split..report.tasks.len()).chain(0..split) {
+            let entry = &mut report.tasks[i];
+            let task = &t.tasks[&entry.id];
+            if task.end.is_none() || task.terminal_confirmed {
+                continue;
+            }
+            let tail = lock(&task.out).tail();
+            let cost = ",\"tail\":".len() + serde_json::to_string(&tail).ok()?.len();
+            if cost > room {
+                if cursor.is_some() {
+                    break; // First in line on the next exchange.
+                }
+                continue; // If only smaller tails fit, still send those.
+            }
+            room -= cost;
+            entry.tail = Some(tail);
+            cursor = Some(entry.id.clone());
+        }
+        for (id, _, _, tail) in &mut running {
+            let i = report
+                .tasks
+                .binary_search_by(|entry| entry.id.cmp(id))
+                .ok()?;
+            report.tasks[i].tail = Some(std::mem::take(tail));
+        }
+        report.reads.clone_from(&t.answers);
         match report.shrink_to_fit() {
             Ok(deferred) => {
-                tails.retain(|(id, _, _)| !deferred.tails.contains(id));
+                let terminals = report
+                    .tasks
+                    .iter()
+                    .filter_map(|entry| {
+                        SentTerminal::from_entry(entry, t.tasks[&entry.id].registration?)
+                    })
+                    .collect();
+                if cursor.is_some() {
+                    t.legacy_tail_cursor = cursor;
+                }
                 Some(Sent {
                     body: report.to_json(),
-                    tails,
+                    running: running
+                        .into_iter()
+                        .filter_map(|(id, registration, version, _)| {
+                            (!deferred.tails.contains(&id)).then_some((id, registration, version))
+                        })
+                        .collect(),
+                    terminals,
                     answers: report.reads,
                 })
             }
@@ -787,20 +817,31 @@ impl Shared {
         }
     }
 
-    fn apply(&self, orders: TaskOrders, sent: Sent) {
+    fn apply(&self, reply: LegacyReply, sent: Sent) {
         {
             let mut t = lock(&self.table);
             t.answers
                 .retain(|answer| !sent.answers.iter().any(|a| a.id == answer.id));
-            Self::ack(&mut t, sent.tails);
+            for (id, registration, version) in sent.running {
+                if let Some(task) = t.tasks.get_mut(&id)
+                    && task.registration == Some(registration)
+                    && task.end.is_none()
+                {
+                    task.running_ack = Some(version);
+                }
+            }
+            Self::confirm_terminals(&mut t, reply.confirmed_terminals(&sent.terminals));
         }
-        self.apply_orders(orders);
+        self.apply_orders(reply.orders);
     }
 
-    fn ack(t: &mut Table, tails: Vec<(String, u64, bool)>) {
-        for (id, version, ended) in tails {
-            if let Some(task) = t.tasks.get_mut(&id) {
-                task.acked = Some((version, ended));
+    fn confirm_terminals(t: &mut Table, confirmed: Vec<&SentTerminal>) {
+        for terminal in confirmed {
+            if let Some(task) = t.tasks.get_mut(terminal.id())
+                && task.registration == Some(terminal.registration_generation())
+                && task.end.is_some()
+            {
+                task.terminal_confirmed = true;
             }
         }
     }
@@ -860,7 +901,7 @@ impl Shared {
                     at: now_ms().max(task.started_at),
                     since: Instant::now(),
                 });
-                task.acked = None;
+                task.running_ack = None;
                 if task.forget_on_end {
                     t.tasks.remove(id);
                 }
@@ -1001,8 +1042,8 @@ impl Shared {
         };
         match packet {
             Packet::Legacy(sent) => {
-                if let Some(orders) = body.as_deref().and_then(|b| TaskOrders::parse(b).ok()) {
-                    self.apply(orders, sent);
+                if let Some(reply) = body.as_deref().and_then(|b| LegacyReply::parse(b).ok()) {
+                    self.apply(reply, sent);
                     return Step::Sent;
                 }
             }
@@ -1492,7 +1533,8 @@ impl TaskHost {
                             space_id: space_id.to_owned(),
                             started_at,
                             out: out.clone(),
-                            acked: None,
+                            running_ack: None,
+                            terminal_confirmed: false,
                             end: None,
                             stop: stop_tx,
                             done: done_rx.clone(),

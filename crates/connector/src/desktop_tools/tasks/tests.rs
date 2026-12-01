@@ -135,14 +135,11 @@ fn legacy(host: &TaskHost, token: &str) {
 
 /// Orders as the server would send them, applied now.
 fn order(host: &TaskHost, orders: TaskOrders) {
-    host.shared.apply(
-        orders,
-        Sent {
-            body: String::new(),
-            tails: Vec::new(),
-            answers: Vec::new(),
-        },
-    );
+    host.shared.apply_orders(orders);
+}
+
+fn legacy_receipt(id: &str) -> LegacyReply {
+    LegacyReply::parse(&serde_json::to_vec(&json!({"terminal_ids": [id]})).unwrap()).unwrap()
 }
 
 fn stop(ids: &[&str], forget: &[&str]) -> TaskOrders {
@@ -220,7 +217,8 @@ fn bare_task(t: &mut Table, n: u64) {
             space_id: SID.into(),
             started_at: now_ms(),
             out: Arc::default(),
-            acked: None,
+            running_ack: None,
+            terminal_confirmed: false,
             end: None,
             stop,
             done,
@@ -230,14 +228,14 @@ fn bare_task(t: &mut Table, n: u64) {
     );
 }
 
-fn end(t: &mut Table, n: u64, acked: bool) {
+fn end(t: &mut Table, n: u64, confirmed: bool) {
     let x = t.tasks.get_mut(&tid(n)).unwrap();
     x.end = Some(TaskEnd {
         ended: Ended::exited_code(0),
         at: x.started_at,
         since: Instant::now(),
     });
-    x.acked = acked.then_some((0, true));
+    x.terminal_confirmed = confirmed;
 }
 
 #[test]
@@ -495,7 +493,7 @@ async fn a_quick_exit_is_answered_with_its_code_and_leftovers_die() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn tails_are_sent_when_changed_and_ended_ones_until_acknowledged() {
+async fn tails_are_sent_when_changed_and_ended_ones_until_receipted() {
     let (hosted, f) = fake().await;
     let host = host(hosted);
     let dir = folder();
@@ -515,12 +513,18 @@ async fn tails_are_sent_when_changed_and_ended_ones_until_acknowledged() {
     assert_eq!(ended_tail(&f, &id).as_deref(), Some("one\n"));
     assert_eq!(e["ended"]["how"], "stopped");
     assert_eq!(e["ended"]["reason"], "requested");
-    // Then retained without the tail.
+    // A receipt-free 200 keeps the final tail owed.
     let n = reports(&f).len();
-    until("a later report", 10, || reports(&f).len() > n + 1).await;
-    let e = last_entry(&f, &id).unwrap();
-    assert_eq!(e["state"], "ended");
-    assert!(e.get("tail").is_none(), "{e}");
+    until("a later report", 10, || reports(&f).len() > n).await;
+    assert_eq!(last_entry(&f, &id).unwrap()["tail"], "one\n");
+    lock(&f)
+        .script
+        .push_back((200, json!({"terminal_ids": [id]})));
+    // Only the receipt lets subsequent reports omit the final tail.
+    until("a terminal report without the tail", 10, || {
+        last_entry(&f, &id).is_some_and(|e| e["state"] == "ended" && e.get("tail").is_none())
+    })
+    .await;
     host.shutdown().await;
 }
 
@@ -956,7 +960,7 @@ async fn an_ack_of_a_running_report_never_stands_for_the_end() {
     // ...the task ends before the answer arrives...
     order(&host, stop(&[&id], &[]));
     until("the end", 10, || host.ended(&id).is_some()).await;
-    host.shared.apply(TaskOrders::default(), sent);
+    host.shared.apply(legacy_receipt(&id), sent);
     // ...so the ended report still carries the final tail.
     let next = host.shared.snapshot().unwrap();
     let v: Value = serde_json::from_str(&next.body).unwrap();
@@ -968,8 +972,8 @@ async fn an_ack_of_a_running_report_never_stands_for_the_end() {
         .unwrap();
     assert_eq!(e["state"], "ended");
     assert_eq!(e["tail"], "last\n");
-    // Once that one is acknowledged, the tail isn't sent again.
-    host.shared.apply(TaskOrders::default(), next);
+    // Once the exact terminal entry is receipted, the tail isn't sent again.
+    host.shared.apply(legacy_receipt(&id), next);
     let v: Value = serde_json::from_str(&host.shared.snapshot().unwrap().body).unwrap();
     assert!(v["tasks"][0].get("tail").is_none(), "{v}");
     host.shutdown().await;
@@ -1247,9 +1251,68 @@ async fn expired_unacknowledged_output_keeps_only_the_tail_and_absolute_end_offs
         assert_eq!((answer.from, answer.to, answer.dropped), (end, end, end));
         assert_eq!(answer.text.as_deref(), Some(""));
     }
-    host.shared.apply(TaskOrders::default(), report);
+    host.shared
+        .apply(LegacyReply::parse(b"{}").unwrap(), report);
+    host.shared.expire();
+    let retry = host.shared.snapshot().unwrap();
+    assert_eq!(
+        TaskReport::parse(retry.body.as_bytes()).unwrap().tasks[0].tail,
+        Some(tail.clone())
+    );
+    // A delayed receipt for the old local registration releases nothing.
+    lock(&host.shared.table)
+        .tasks
+        .get_mut(&id)
+        .unwrap()
+        .registration = Some(1);
+    host.shared.apply(legacy_receipt(&id), retry);
+    host.shared.expire();
+    let retry = host.shared.snapshot().unwrap();
+    assert_eq!(
+        TaskReport::parse(retry.body.as_bytes()).unwrap().tasks[0].tail,
+        Some(tail)
+    );
+    host.shared.apply(legacy_receipt(&id), retry);
     host.shared.expire();
     assert!(!lock(&host.shared.table).tasks.contains_key(&id));
+}
+
+#[tokio::test]
+async fn receipt_free_legacy_reports_rotate_final_tails_without_dropping_metadata() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let tail = vec![b'"'; wire::TAIL_BYTES];
+    {
+        let mut t = lock(&s.table);
+        for n in 1..=150 {
+            bare_task(&mut t, n);
+            lock(&t.tasks[&tid(n)].out).push(&tail);
+            end(&mut t, n, false);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        let sent = s.snapshot().unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert_eq!(report.tasks.len(), 150);
+        assert!(report.tasks.iter().any(|e| e.tail.is_none()));
+        let omitted = report.tasks.iter().find(|e| e.tail.is_none()).unwrap();
+        // A claimed receipt for an entry whose tail did not fit is not proof.
+        let reply = legacy_receipt(&omitted.id);
+        for entry in report.tasks.into_iter().filter(|e| e.tail.is_some()) {
+            seen.insert(entry.id);
+        }
+        s.apply(reply, sent);
+    }
+    assert_eq!(seen.len(), 150);
+    assert!(
+        lock(&s.table)
+            .tasks
+            .values()
+            .all(|task| !task.terminal_confirmed)
+    );
 }
 
 // ---------------------------------------------------------------------------

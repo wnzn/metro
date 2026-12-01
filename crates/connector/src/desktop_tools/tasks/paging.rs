@@ -27,7 +27,8 @@ struct Pending {
     next: protocol::Position,
     final_page: bool,
     after: Option<String>,
-    tails: Vec<(String, u64, bool)>,
+    visited: Vec<(String, u64)>,
+    terminals: Vec<SentTerminal>,
 }
 
 #[derive(Clone)]
@@ -214,13 +215,14 @@ impl Paging {
                 true
             }
             kind => {
-                let Ok((progress, orders)) = protocol::Reply::parse(body) else {
+                let Ok(reply) = protocol::Reply::parse_with_terminal(body) else {
                     return false;
                 };
                 match kind {
                     RequestKind::Control(ids) => {
-                        if let Some(p) =
-                            progress.filter(|p| p.disposition == protocol::Disposition::Control)
+                        if let Some(p) = reply
+                            .progress
+                            .filter(|p| p.disposition == protocol::Disposition::Control)
                         {
                             // Only a control reply acknowledges this batch. Keep
                             // it buffered on bad progress so repeated read orders
@@ -233,7 +235,7 @@ impl Paging {
                         let Some(pending) = &self.pending else {
                             return false;
                         };
-                        if let Some(p) = progress {
+                        if let Some(p) = reply.progress {
                             self.sweep = p.sweep_pending;
                             if p.disposition
                                 == (protocol::Disposition::Ack {
@@ -243,11 +245,19 @@ impl Paging {
                             {
                                 let page = self.pending.take().expect("matched page");
                                 let mut table = lock(&shared.table);
-                                let cleanup: Vec<_> =
-                                    page.tails.iter().map(|(id, _, _)| id.clone()).collect();
-                                Shared::ack(&mut table, page.tails);
-                                for id in cleanup {
-                                    if table.tasks.get(&id).is_some_and(Shared::expire_task) {
+                                Shared::confirm_terminals(
+                                    &mut table,
+                                    reply.confirmed_terminals(
+                                        page.accepted,
+                                        page.next,
+                                        &page.terminals,
+                                    ),
+                                );
+                                for (id, registration) in page.visited {
+                                    if table.tasks.get(&id).is_some_and(|task| {
+                                        task.registration == Some(registration)
+                                            && Shared::expire_task(task)
+                                    }) {
                                         table.tasks.remove(&id);
                                     }
                                 }
@@ -278,7 +288,7 @@ impl Paging {
                     }
                     RequestKind::Open => unreachable!(),
                 }
-                shared.apply_orders(orders);
+                shared.apply_orders(reply.orders);
                 true
             }
         }
@@ -321,7 +331,8 @@ fn build(
     // `false` consumes one more byte than `true`; each entry also needs a
     // comma except the first. Overestimate by one comma, never undercount.
     let mut size = request.encode().ok()?.len() + 1;
-    let mut tails = Vec::new();
+    let mut visited = Vec::new();
+    let mut terminals = Vec::new();
     let mut after = scan.after.clone();
     let mut exhausted = true;
     if let Some(through) = &scan.through
@@ -337,7 +348,7 @@ fn build(
                 exhausted = false;
                 break;
             }
-            if task.registration.is_some_and(|r| r <= scan.cutoff) {
+            if let Some(registration) = task.registration.filter(|&r| r <= scan.cutoff) {
                 let ring = lock(&task.out);
                 let entry = match &task.end {
                     None => ReportedTask::running(
@@ -363,13 +374,14 @@ fn build(
                     break;
                 }
                 size += cost;
+                terminals.extend(SentTerminal::from_entry(&entry, registration));
                 request.page.as_mut()?.tasks.push(entry);
-                tails.push((id.clone(), ring.version, task.end.is_some()));
+                visited.push((id.clone(), registration));
             }
             after = Some(id.clone());
         }
     }
-    if tails.is_empty() && !exhausted {
+    if visited.is_empty() && !exhausted {
         // We've only walked post-cutoff keys; no page or ack is needed.
         scan.after = after;
         return None;
@@ -381,6 +393,7 @@ fn build(
         next: position.after(exhausted)?,
         final_page: exhausted,
         after,
-        tails,
+        visited,
+        terminals,
     })
 }
