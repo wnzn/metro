@@ -273,12 +273,14 @@ struct Entry {
 }
 
 impl Entry {
-    fn compact_expired_output(&self) {
-        if self
-            .end
+    fn output_expired(&self) -> bool {
+        self.end
             .as_ref()
             .is_some_and(|end| end.at.elapsed() >= wire::RETAIN_ENDED)
-        {
+    }
+
+    fn compact_expired_output(&self) {
+        if self.output_expired() {
             let mut ring = lock(&self.ring);
             if ring.cap > wire::TAIL_BYTES {
                 // Keep only the bytes needed to reproduce the exact final
@@ -286,6 +288,18 @@ impl Entry {
                 ring.buf = ring.last(wire::TAIL_BYTES).into();
                 ring.cap = wire::TAIL_BYTES;
             }
+        }
+    }
+
+    fn read_output(&self, order: &ReadOrder) -> ReadAnswer {
+        let ring = lock(&self.ring);
+        if self.output_expired() {
+            // The compact final tail is reserved for terminal reporting.
+            // A fresh read sees all output as dropped at expiry.
+            let end = ring.total();
+            ReadAnswer::ok(order, end, &[], end, end)
+        } else {
+            ring.answer(order)
         }
     }
 }
@@ -1307,14 +1321,14 @@ impl TaskTable {
     /// Apply a `200` answer.
     #[cfg(test)]
     fn apply(self: &Arc<Self>, orders: TaskOrders, sent: Vec<SentTail>) {
-        self.apply_guarded(orders, sent, u64::MAX, |_| true);
+        self.apply_guarded(orders, sent, |_, _| true, |_| true);
     }
 
     fn apply_guarded(
         self: &Arc<Self>,
         mut orders: TaskOrders,
         sent: Vec<SentTail>,
-        generation: u64,
+        order_matches: impl Fn(&str, u64) -> bool,
         active: impl FnOnce(&mut Inner) -> bool,
     ) {
         let mut to_stop = Vec::new();
@@ -1323,9 +1337,11 @@ impl TaskTable {
             if !active(&mut g) {
                 return;
             }
-            // An order from an in-flight exchange must not act on a
-            // replacement registration created after that exchange began.
-            let eligible = |id: &str| g.tasks.get(id).is_none_or(|e| e.generation <= generation);
+            let eligible = |id: &str| {
+                g.tasks
+                    .get(id)
+                    .is_none_or(|e| order_matches(id, e.generation))
+            };
             orders.stop.retain(|id| eligible(id));
             orders.forget.retain(|id| eligible(id));
             orders.reads.retain(|order| eligible(&order.task_id));
@@ -1374,10 +1390,7 @@ impl TaskTable {
                     continue;
                 }
                 let answer = match g.tasks.get(&order.task_id) {
-                    Some(e) if !e.forgotten => {
-                        e.compact_expired_output();
-                        lock(&e.ring).answer(order)
-                    }
+                    Some(e) if !e.forgotten => e.read_output(order),
                     _ => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
                 };
                 g.reads.insert(
@@ -1444,18 +1457,23 @@ impl TaskTable {
             Ok(mut reply) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
-                self.apply_guarded(std::mem::take(&mut reply.orders), sent, u64::MAX, |g| {
-                    if !g.paging.is_legacy() {
-                        return false;
-                    }
-                    g.confirm_terminals(reply.confirmed_terminals(&terminals));
-                    for answer in report.reads {
-                        if let Some(r) = g.reads.get_mut(&answer.id) {
-                            r.answer = None;
+                self.apply_guarded(
+                    std::mem::take(&mut reply.orders),
+                    sent,
+                    |_, _| true,
+                    |g| {
+                        if !g.paging.is_legacy() {
+                            return false;
                         }
-                    }
-                    true
-                });
+                        g.confirm_terminals(reply.confirmed_terminals(&terminals));
+                        for answer in report.reads {
+                            if let Some(r) = g.reads.get_mut(&answer.id) {
+                                r.answer = None;
+                            }
+                        }
+                        true
+                    },
+                );
                 Some(Ok(()))
             }
             // Retry (an unusable 200 body too); never stops a task.

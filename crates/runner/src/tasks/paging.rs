@@ -52,6 +52,7 @@ struct Scan {
 #[derive(Debug)]
 struct Pending {
     bytes: Arc<[u8]>,
+    registrations: Arc<BTreeMap<String, u64>>,
     position: Position,
     successor: Position,
     walked: u64,
@@ -62,7 +63,7 @@ struct Pending {
 
 enum Kind {
     Open,
-    Page,
+    Page(Arc<BTreeMap<String, u64>>),
     Control(Vec<(String, Instant)>),
 }
 
@@ -283,7 +284,7 @@ impl TaskTable {
         }
         match (&mut g.paging, kind) {
             (Mode::Opening(o), Kind::Open) => o.at = now + o.retry.next_delay(),
-            (Mode::Active(a), Kind::Page) => a.page_at = now + a.page_retry.next_delay(),
+            (Mode::Active(a), Kind::Page(_)) => a.page_at = now + a.page_retry.next_delay(),
             (Mode::Active(a), Kind::Control(_)) => {
                 a.control_at = now + a.control_retry.next_delay()
             }
@@ -311,7 +312,19 @@ impl TaskTable {
         // An ACK is cursor progress, not a per-task terminal receipt.
         // Progress and independent orders land together, unless the other
         // lane already fenced this instance. The local credential is fixed.
-        self.apply_guarded(orders, Vec::new(), generation, |g| {
+        let order_matches = |id: &str, registered: u64| {
+            // Orders scoped to entries in the page follow the exact body
+            // across retries. Other orders retain the dispatch-time fence.
+            let frozen = match &kind {
+                Kind::Page(registrations) => registrations.get(id),
+                _ => None,
+            };
+            match frozen {
+                Some(original) => registered == *original,
+                None => registered <= generation,
+            }
+        };
+        self.apply_guarded(orders, Vec::new(), order_matches, |g| {
             if g.refused {
                 return false;
             }
@@ -328,8 +341,8 @@ impl TaskTable {
                     a.sweeping = progress.sweep_pending;
                 }
             }
-            match kind {
-                Kind::Page => {
+            match &kind {
+                Kind::Page(_) => {
                     let p = a.pending.as_ref().expect("one outstanding page");
                     if progress.is_some_and(|r| {
                         r.next == p.successor
@@ -366,7 +379,7 @@ impl TaskTable {
                         a.control_retry.reset();
                         for (id, expires) in ids {
                             if let Some(read) =
-                                g.reads.get_mut(&id).filter(|r| r.expires == expires)
+                                g.reads.get_mut(id).filter(|r| r.expires == *expires)
                             {
                                 read.answer = None;
                             }
@@ -541,6 +554,7 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
         let mut walked = scan.after;
         let mut terminals = Vec::new();
         let mut ended = Vec::new();
+        let mut frozen_registrations = BTreeMap::new();
         let mut it = registrations.range((
             std::ops::Bound::Excluded(scan.after),
             std::ops::Bound::Included(scan.cutoff),
@@ -602,6 +616,7 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
             }
             size += extra;
             walked = registration;
+            frozen_registrations.insert(id.clone(), registration);
             page.tasks.push(entry);
         }
         let successor = a
@@ -612,6 +627,7 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
         request.page = Some(page);
         a.pending = Some(Pending {
             bytes: bounded(&request, limit)?.into(),
+            registrations: Arc::new(frozen_registrations),
             position: a.next,
             successor,
             walked,
@@ -620,9 +636,10 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
             ended,
         });
     }
+    let pending = a.pending.as_ref().unwrap();
     Ok(Outbound {
-        bytes: a.pending.as_ref().unwrap().bytes.clone(),
-        kind: Kind::Page,
+        bytes: pending.bytes.clone(),
+        kind: Kind::Page(pending.registrations.clone()),
     })
 }
 
@@ -874,6 +891,183 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(lock(&t.inner).tasks.is_empty());
+    }
+
+    #[test]
+    fn expired_terminal_output_is_empty_for_fresh_reads_but_still_reported() {
+        for paged in [false, true] {
+            let t = table();
+            let raw = vec![b'x'; wire::TAIL_BYTES * 2];
+            let total = raw.len() as u64;
+            let id = register(&t, 1, &raw, true);
+            if paged {
+                open(&t, false);
+            }
+            let old = ReadOrder {
+                id: wire::read_id(1),
+                task_id: id.clone(),
+                offset: Some(0),
+                max: wire::READ_MAX,
+            };
+            let fresh = ReadOrder {
+                id: wire::read_id(2),
+                ..old.clone()
+            };
+            let exchange = |orders: TaskOrders, check: &dyn Fn(&[ReadAnswer])| {
+                if paged {
+                    due_control(&t);
+                    t.paged_once(
+                        &|_, body| {
+                            let req = protocol::Request::parse(body).unwrap().request;
+                            assert!(req.page.is_none());
+                            check(&req.reads);
+                            response(Disposition::Control, Position::FIRST, false, orders.clone())
+                        },
+                        wire::MAX_REPORT_BYTES,
+                    )
+                    .unwrap()
+                    .unwrap();
+                } else {
+                    t.report_once(&|body| {
+                        let report = TaskReport::parse(body.as_bytes()).unwrap();
+                        assert_eq!(
+                            report.tasks[0].tail.as_deref(),
+                            Some(&"x".repeat(wire::TAIL_BYTES)[..])
+                        );
+                        check(&report.reads);
+                        Exchange::answered(200, orders.to_json().into_bytes())
+                    })
+                    .unwrap()
+                    .unwrap();
+                }
+            };
+            exchange(
+                TaskOrders {
+                    reads: vec![old.clone()],
+                    ..TaskOrders::default()
+                },
+                &|reads| assert!(reads.is_empty()),
+            );
+            {
+                let mut g = lock(&t.inner);
+                let entry = g.tasks.get_mut(&id).unwrap();
+                entry.end.as_mut().unwrap().at = Instant::now() - wire::RETAIN_ENDED;
+                entry.compact_expired_output();
+                assert_eq!(lock(&entry.ring).buf.len(), wire::TAIL_BYTES);
+            }
+            exchange(
+                TaskOrders {
+                    reads: vec![old.clone(), fresh.clone()],
+                    ..TaskOrders::default()
+                },
+                &|reads| {
+                    assert_eq!(reads, &[ReadAnswer::ok(&old, 0, &raw, total, 0)]);
+                },
+            );
+            exchange(TaskOrders::default(), &|reads| {
+                assert_eq!(reads, &[ReadAnswer::ok(&fresh, total, &[], total, total)]);
+            });
+            if paged {
+                due_page(&t);
+                t.paged_once(
+                    &|_, body| {
+                        let req = protocol::Request::parse(body).unwrap();
+                        let task = &req.request.page.as_ref().unwrap().tasks[0];
+                        assert_eq!(task.output_bytes, total);
+                        assert_eq!(
+                            task.tail.as_deref(),
+                            Some(&"x".repeat(wire::TAIL_BYTES)[..])
+                        );
+                        acknowledge(&req)
+                    },
+                    wire::MAX_REPORT_BYTES,
+                )
+                .unwrap()
+                .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn replayed_forget_applies_only_to_the_registration_frozen_in_the_page() {
+        let t = table();
+        let id = register(&t, 1, b"A", true);
+        open(&t, false);
+        due_page(&t);
+        let frozen = std::cell::OnceCell::new();
+        assert!(
+            t.paged_once(
+                &|_, body| {
+                    let req = protocol::Request::parse(body).unwrap();
+                    assert_eq!(
+                        req.request.page.unwrap().tasks[0].tail.as_deref(),
+                        Some("A")
+                    );
+                    frozen.set(body.to_vec()).unwrap();
+                    (Exchange::failed("lost ACK"), false)
+                },
+                wire::MAX_REPORT_BYTES
+            )
+            .unwrap()
+            .is_err()
+        );
+
+        let next = Position::FIRST.after(true).unwrap();
+        due_control(&t);
+        t.paged_once(
+            &|_, _| {
+                response(
+                    Disposition::Control,
+                    next,
+                    false,
+                    TaskOrders {
+                        forget: vec![id.clone()],
+                        ..TaskOrders::default()
+                    },
+                )
+            },
+            wire::MAX_REPORT_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!lock(&t.inner).tasks.contains_key(&id));
+        assert_eq!(register(&t, 1, b"B", false), id);
+        let outside = register(&t, 2, b"unrelated", false);
+
+        due_page(&t);
+        t.paged_once(
+            &|_, body| {
+                assert_eq!(body, frozen.get().unwrap());
+                let orders = TaskOrders {
+                    stop: vec![id.clone(), outside.clone()],
+                    forget: vec![id.clone()],
+                    reads: vec![ReadOrder {
+                        id: wire::read_id(1),
+                        task_id: id.clone(),
+                        offset: None,
+                        max: 16,
+                    }],
+                };
+                response(
+                    Disposition::Ack {
+                        accepted: Position::FIRST,
+                    },
+                    next,
+                    false,
+                    orders,
+                )
+            },
+            wire::MAX_REPORT_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+        let mut g = lock(&t.inner);
+        assert_eq!(active(&mut g).next, next);
+        assert!(!g.tasks[&id].forgotten);
+        assert!(g.tasks[&id].stop.is_none());
+        assert_eq!(lock(&g.tasks[&id].ring).tail(), "B");
+        assert!(g.reads.is_empty());
+        assert_eq!(g.tasks[&outside].stop, Some(EndedReason::Requested));
     }
 
     #[test]
