@@ -41,6 +41,8 @@ const TOOL_NAMES: Record<string, string> = {
   browser_console: "Read browser console",
   browser_back: "Go back in browser",
   browser_forward: "Go forward in browser",
+  metro_docs_find: "Search Metro docs",
+  metro_docs_read: "Read Metro docs",
 };
 const BROWSER_TOOL = /^(browser_(?:open|snapshot|click|type|console|back|forward))(?=[: ]|$)/;
 

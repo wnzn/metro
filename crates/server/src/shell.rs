@@ -22,16 +22,17 @@ use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use metro_model_protocol::{self as protocol, Question};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::AppState;
-use crate::api::{ApiError, ApiResult, JsonBody, db, member_of, owner_of};
+use crate::api::{ApiError, ApiResult, JsonBody, db, member_of, no_store, owner_of};
 use crate::auth::Human;
 use crate::db::{Activity, Addressed, Author, Db, actor, kind, now_ms, short_id};
 use crate::model_routing::{Decision, RoutingSettings};
@@ -99,20 +100,30 @@ pub const CLASSIFY_UNAVAILABLE: &str = "classify_unavailable";
 
 // ---- Storage ----
 
-/// Additive: runner columns and the two policy tables. After `runners`.
+/// Additive shell-policy schema. After `runners`.
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
-    for (col, def) in [
-        ("built_in", "INTEGER NOT NULL DEFAULT 0"),
-        ("shell_mode", "TEXT NOT NULL DEFAULT 'approve'"),
-        ("shell_approver", "TEXT NOT NULL DEFAULT 'owner'"),
+    for (table, col, def) in [
+        ("runners", "built_in", "INTEGER NOT NULL DEFAULT 0"),
+        ("runners", "shell_mode", "TEXT NOT NULL DEFAULT 'approve'"),
+        ("runners", "shell_approver", "TEXT NOT NULL DEFAULT 'owner'"),
+        (
+            "runners",
+            "shell_policy_revision",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
+        (
+            "spaces",
+            "shell_policy_revision",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
     ] {
         let has: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('runners') WHERE name = ?1)",
-            [col],
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            params![table, col],
             |r| r.get(0),
         )?;
         if !has {
-            conn.execute_batch(&format!("ALTER TABLE runners ADD COLUMN {col} {def}"))?;
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
         }
     }
     conn.execute_batch(
@@ -132,7 +143,31 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
          );
          CREATE INDEX IF NOT EXISTS runner_space_shell_space ON runner_space_shell (space_id);
          CREATE INDEX IF NOT EXISTS space_events_shell ON space_events (space_id, id)
-             WHERE kind IN ('shell_approval', 'shell_approval_resolved');",
+             WHERE kind IN ('shell_approval', 'shell_approval_resolved');
+
+         -- Allow may change meaning in every Space of this runner. Bump in
+         -- the same transaction as each change, including detach/reattach
+         -- and true/false ABA, even if no caller observed the middle state.
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_insert
+         AFTER INSERT ON space_runners BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = NEW.runner_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_delete
+         AFTER DELETE ON space_runners BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = OLD.runner_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_replace
+         AFTER UPDATE OF runner_id ON space_runners WHEN OLD.runner_id <> NEW.runner_id BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id IN (OLD.runner_id, NEW.runner_id);
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_built_in_change
+         AFTER UPDATE OF built_in ON runners WHEN OLD.built_in <> NEW.built_in BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = NEW.id;
+         END;",
     )
 }
 
@@ -194,6 +229,12 @@ pub struct SpacePolicy {
     /// The Space's assignment fence (`spaces.runner_drop_before`): it moves
     /// whenever who serves the Space changes, never on a token rotation.
     pub fence: i64,
+    runner_id: Option<String>,
+    default_mode: Option<Mode>,
+    has_mode_override: bool,
+    updated_at: Option<i64>,
+    space_revision: i64,
+    runner_revision: Option<i64>,
 }
 
 impl SpacePolicy {
@@ -206,6 +247,68 @@ impl SpacePolicy {
             "runner_name": self.runner_name,
             "source": self.source,
         })
+    }
+
+    fn revision(&self, sid: &str) -> String {
+        // The counters disambiguate same-millisecond writes and prevent an
+        // absent override from reusing a token after the row is deleted.
+        // The runner counter also fences changes to built_in and attachments.
+        format!(
+            "{sid}:{}:{}:{}:{}:{}",
+            self.runner_id.as_deref().unwrap_or("dedicated"),
+            self.fence,
+            self.updated_at.unwrap_or(-1),
+            self.space_revision,
+            self.runner_revision.unwrap_or(-1),
+        )
+    }
+
+    pub(crate) fn member_view(
+        &self,
+        conn: &Connection,
+        sid: &str,
+        who: &Human,
+        space_owner: bool,
+        org_admin: bool,
+    ) -> rusqlite::Result<Value> {
+        let (kind, name) = match &self.manager {
+            Manager::Dedicated => (
+                "space_owner",
+                rater_in(conn, self, sid)?
+                    .map(|id| crate::tasks::display_name_in(conn, &id))
+                    .transpose()?,
+            ),
+            Manager::Personal(id) => (
+                "runner_owner",
+                Some(crate::tasks::display_name_in(conn, id)?),
+            ),
+            Manager::Organization => ("org_admins", None),
+        };
+        let mut view = self.view();
+        view["can_change"] = json!(self.manager.is_manager(&who.id, space_owner, org_admin));
+        view["changer"] = json!({"kind": kind, "name": name});
+        view["policy_revision"] = json!(self.revision(sid));
+        view["has_override"] = json!(self.has_mode_override);
+        view["runner_default_mode"] = json!(self.default_mode);
+        Ok(view)
+    }
+}
+
+impl Manager {
+    fn is_manager(&self, uid: &str, space_owner: bool, org_admin: bool) -> bool {
+        match self {
+            Self::Dedicated => space_owner,
+            Self::Personal(owner) => owner == uid,
+            Self::Organization => org_admin,
+        }
+    }
+
+    fn change_denied(&self) -> &'static str {
+        match self {
+            Self::Dedicated => "Only the Space owner can change this.",
+            Self::Personal(_) => "Only the runner's owner can change this.",
+            Self::Organization => "Only organization admins can change this.",
+        }
     }
 }
 
@@ -231,7 +334,8 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
             "SELECT r.name, r.visibility, r.owner_id, r.built_in, r.shell_mode, r.shell_approver,
                     o.shell_mode, o.shell_approver,
                     (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id),
-                    s.runner_drop_before
+                    s.runner_drop_before, r.id, o.updated_at, s.shell_policy_revision,
+                    r.shell_policy_revision
              FROM space_runners a
              JOIN runners r ON r.id = a.runner_id
              JOIN spaces s ON s.id = a.space_id
@@ -263,6 +367,12 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
                     effective: eff,
                     downgraded,
                     fence: r.get(9)?,
+                    runner_id: Some(r.get(10)?),
+                    default_mode: Some(Mode::parse(&dm)),
+                    has_mode_override: om.is_some(),
+                    updated_at: r.get(11)?,
+                    space_revision: r.get(12)?,
+                    runner_revision: Some(r.get(13)?),
                 })
             },
         )
@@ -271,7 +381,8 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
         return Ok(registered);
     }
     conn.query_row(
-        "SELECT s.runner_token_hash IS NOT NULL, s.runner_drop_before, p.shell_mode, p.shell_approver
+        "SELECT s.runner_token_hash IS NOT NULL, s.runner_drop_before, p.shell_mode, p.shell_approver,
+                p.updated_at, s.shell_policy_revision
          FROM spaces s LEFT JOIN space_shell_policy p ON p.space_id = s.id WHERE s.id = ?1",
         [space_id],
         |r| {
@@ -288,7 +399,13 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
                 source: "dedicated",
                 effective: mode,
                 downgraded: None,
-                fence: r.get(1)?,
+                 fence: r.get(1)?,
+                 runner_id: None,
+                 default_mode: None,
+                 has_mode_override: false,
+                 updated_at: r.get(4)?,
+                 space_revision: r.get(5)?,
+                 runner_revision: None,
             }))
         },
     )
@@ -317,11 +434,9 @@ pub fn eligible_in(
     };
     Ok(Some(match policy.approver {
         Approver::Members => true,
-        Approver::Owner => match &policy.manager {
-            Manager::Dedicated => role == "owner",
-            Manager::Personal(owner) => owner == user,
-            Manager::Organization => is_org_admin,
-        },
+        Approver::Owner => policy
+            .manager
+            .is_manager(user, role == "owner", is_org_admin),
     }))
 }
 
@@ -405,6 +520,21 @@ pub struct ShellCall<'a> {
     pub command: &'a str,
     /// The text of the message that started the run (for `classify`).
     pub request: &'a str,
+    /// `workspace_task_start`: the command keeps running in the background
+    /// after the run. Same policy, approvers and Decisions question; the
+    /// approval card says "Background" (`background: true`).
+    pub background: bool,
+}
+
+impl ShellCall<'_> {
+    /// The tool, as refusals name it.
+    fn tool(&self) -> &'static str {
+        if self.background {
+            "workspace.task_start"
+        } else {
+            "workspace.shell"
+        }
+    }
 }
 
 /// Decide whether `call` may be queued. `Ok(fence)`: queue it, but only
@@ -437,7 +567,10 @@ pub async fn authorize(state: &AppState, call: &ShellCall<'_>) -> Result<i64, St
     };
     let (code, reason): (&str, String) = match policy.effective {
         Mode::Off => {
-            return Err("workspace.shell is turned off for this Space's runner.".to_owned());
+            return Err(format!(
+                "{} is turned off for this Space's runner.",
+                call.tool()
+            ));
         }
         Mode::Allow => return Ok(policy.fence),
         Mode::Classify => match classify(state, rater.as_deref(), call, &space_name).await {
@@ -536,6 +669,7 @@ async fn request_approval(
         "approval_id": id,
         "run_id": call.activity.id,
         "command": call.command,
+        "background": call.background,
         "requested_by": {"id": call.initiator.id, "name": call.initiator.name},
         "runner_name": policy.runner_name,
         "approver": policy.approver,
@@ -772,13 +906,15 @@ pub fn expire_orphans(db: &Db) -> anyhow::Result<usize> {
 // ---- HTTP ----
 
 /// `GET|POST /v1/spaces/{sid}/shell-approvals[/{id}]`,
-/// `PUT /v1/spaces/{sid}/shell-policy`, `GET|PUT /v1/runners/{id}/shell-policy`,
+/// `PUT /v1/spaces/{sid}/shell-mode`, `PUT /v1/spaces/{sid}/shell-policy`,
+/// `GET|PUT /v1/runners/{id}/shell-policy`,
 /// `PUT /v1/runners/{id}/spaces/{sid}/shell-policy`.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/spaces/{sid}/shell-approvals", get(list_approvals))
         .route("/v1/spaces/{sid}/shell-approvals/{aid}", post(decide))
         .route("/v1/spaces/{sid}/shell-policy", put(put_dedicated))
+        .route("/v1/spaces/{sid}/shell-mode", put(put_shell_mode))
         .route(
             "/v1/runners/{id}/shell-policy",
             get(get_runner_policy).put(put_runner_policy),
@@ -964,6 +1100,156 @@ struct PolicyBody {
     approver: Approver,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ComposerMode {
+    Set(Mode),
+    Inherit(Inherit),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Inherit {
+    Inherit,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComposerModeBody {
+    mode: ComposerMode,
+    room_id: String,
+    policy_revision: String,
+}
+
+fn bump_space_policy(conn: &Connection, sid: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE spaces SET shell_policy_revision = shell_policy_revision + 1 WHERE id = ?1",
+        [sid],
+    )?;
+    Ok(())
+}
+
+async fn put_shell_mode(
+    State(state): State<AppState>,
+    who: Human,
+    Path(sid): Path<String>,
+    body: JsonBody<ComposerModeBody>,
+) -> ApiResult<Response> {
+    if crate::config::validate_id(&sid).is_err() {
+        return Err(ApiError::not_found("no such Space"));
+    }
+    let org_admin = state.config.is_org_admin(&who.id);
+    db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let owner: Option<bool> = tx
+            .query_row(
+                "SELECT role = 'owner' FROM space_members WHERE space_id = ?1 AND user_id = ?2",
+                params![sid, who.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else {
+            return Ok(Err(ApiError::not_found("no such Space")));
+        };
+        let Json(body) = match body {
+            Ok(body) => body,
+            Err(err) => return Ok(Err(err.into())),
+        };
+        if crate::config::validate_id(&body.room_id).is_err()
+            || !Db::room_member_in(&tx, &sid, &body.room_id, &who.id)?
+        {
+            return Ok(Err(ApiError::not_found("no such room")));
+        }
+        let Some(before) = policy_in(&tx, &sid)? else {
+            return Ok(Ok(no_store(
+                StatusCode::CONFLICT,
+                json!({"error": "this Space has no runner", "shell": null}),
+            )));
+        };
+        if !before.manager.is_manager(&who.id, owner, org_admin) {
+            return Ok(Err(ApiError::forbidden(before.manager.change_denied())));
+        }
+        if before.revision(&sid) != body.policy_revision {
+            return Ok(Ok(no_store(
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "the runner or its policy changed",
+                    "code": "stale_shell_policy",
+                    "shell": before.member_view(&tx, &sid, &who, owner, org_admin)?,
+                }),
+            )));
+        }
+        let mode = match body.mode {
+            ComposerMode::Set(mode) => Some(mode),
+            ComposerMode::Inherit(Inherit::Inherit) => None,
+        };
+        if let Err(err) = refuse_org_classify(before.manager == Manager::Organization, mode) {
+            return Ok(Err(err));
+        }
+        match (&before.runner_id, mode) {
+            (None, None) => {
+                return Ok(Err(ApiError::conflict("a dedicated runner has no runner default")));
+            }
+            (None, Some(mode)) => {
+                tx.execute(
+                    "INSERT INTO space_shell_policy (space_id, shell_mode, shell_approver, updated_at)
+                     VALUES (?1, ?2, 'owner', ?3)
+                     ON CONFLICT (space_id) DO UPDATE SET shell_mode = excluded.shell_mode,
+                         updated_at = excluded.updated_at",
+                    params![sid, mode.as_str(), now_ms()],
+                )?;
+            }
+            (Some(rid), Some(mode)) => {
+                tx.execute(
+                    "INSERT INTO runner_space_shell (runner_id, space_id, shell_mode, updated_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (runner_id, space_id) DO UPDATE SET shell_mode = excluded.shell_mode,
+                         updated_at = excluded.updated_at",
+                    params![rid, sid, mode.as_str(), now_ms()],
+                )?;
+            }
+            (Some(rid), None) => {
+                tx.execute(
+                    "DELETE FROM runner_space_shell
+                     WHERE runner_id = ?1 AND space_id = ?2 AND shell_approver IS NULL",
+                    params![rid, sid],
+                )?;
+                tx.execute(
+                    "UPDATE runner_space_shell SET shell_mode = NULL, updated_at = ?3
+                     WHERE runner_id = ?1 AND space_id = ?2",
+                    params![rid, sid, now_ms()],
+                )?;
+            }
+        }
+        bump_space_policy(&tx, &sid)?;
+        let after = policy_in(&tx, &sid)?
+            .ok_or_else(|| anyhow::anyhow!("runner vanished in shell-mode transaction"))?;
+        let text = json!({
+            "from": before.mode,
+            "to": after.mode,
+            "effective": after.effective,
+            "downgraded_reason": after.downgraded,
+            "by": {"id": who.id, "name": who.name},
+            "runner_name": after.runner_name,
+        });
+        Db::append_event_in(
+            &tx,
+            &sid,
+            &body.room_id,
+            kind::SHELL_MODE_CHANGED,
+            &Author::server(actor::SYSTEM),
+            &text.to_string(),
+            &Addressed::room(),
+            None,
+        )?;
+        let view = after.member_view(&tx, &sid, &who, owner, org_admin)?;
+        tx.commit()?;
+        Ok(Ok(no_store(StatusCode::OK, json!({"shell": view}))))
+    })
+    .await?
+}
+
 /// Both keys required; `null` inherits the runner's default.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -993,7 +1279,7 @@ async fn put_dedicated(
     let Json(body) = body?;
     let policy = db(&state, move |db| {
         let mut conn = db.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let dedicated: bool = tx.query_row(
             "SELECT runner_token_hash IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM space_runners WHERE space_id = ?1)
@@ -1011,6 +1297,7 @@ async fn put_dedicated(
                  shell_approver = excluded.shell_approver, updated_at = excluded.updated_at",
             params![space.id, body.shell_mode.as_str(), body.approver.as_str(), now_ms()],
         )?;
+        bump_space_policy(&tx, &space.id)?;
         let policy = policy_in(&tx, &space.id)?;
         tx.commit()?;
         Ok(policy)
@@ -1107,7 +1394,8 @@ async fn put_runner_policy(
     let rid = runner.id.clone();
     db(&state, move |db| {
         db.lock().execute(
-            "UPDATE runners SET shell_mode = ?2, shell_approver = ?3 WHERE id = ?1",
+            "UPDATE runners SET shell_mode = ?2, shell_approver = ?3,
+                                shell_policy_revision = shell_policy_revision + 1 WHERE id = ?1",
             params![rid, body.shell_mode.as_str(), body.approver.as_str()],
         )?;
         Ok(())
@@ -1134,7 +1422,7 @@ async fn put_space_override(
     let rid = runner.id.clone();
     let attached = db(&state, move |db| {
         let mut conn = db.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let attached: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM space_runners WHERE space_id = ?1 AND runner_id = ?2)",
             params![sid, rid],
@@ -1163,6 +1451,7 @@ async fn put_space_override(
                 ],
             )?;
         }
+        bump_space_policy(&tx, &sid)?;
         tx.commit()?;
         Ok(true)
     })
@@ -1246,6 +1535,12 @@ mod tests {
             effective: Mode::Approve,
             downgraded: None,
             fence: 0,
+            runner_id: None,
+            default_mode: None,
+            has_mode_override: false,
+            updated_at: None,
+            space_revision: 0,
+            runner_revision: None,
         };
         let check = |p: &SpacePolicy, user: &str, admin: bool| {
             eligible_in(&conn, p, &sid, user, admin).unwrap()

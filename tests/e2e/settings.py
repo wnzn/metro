@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import secrets
 import signal
+import sys
 import threading
 import time
 from urllib.parse import quote
@@ -110,7 +111,8 @@ class ModelFixture(HTTPServer):
         if self.chat_calls == 1:
             tools = {item["function"]["name"] for item in payload.get("tools", [])
                      if item.get("type") == "function"}
-            require(tools == {"react_to_message"}, "personal Chat exposed the wrong tools")
+            require(tools == {"metro_docs_find", "metro_docs_read", "react_to_message"},
+                    "personal Chat exposed the wrong tools")
             message = tool_reply(self.call_id, {
                 "name": "react_to_message", "arguments": json.dumps({"emoji": "👀"}),
             })
@@ -354,6 +356,7 @@ def exercise_runners(stack, call, alice, bob, runner, state, env, port, children
     view = space_runner(alice, alice_space)
     require(view["id"] is None and view["kind"] == view["visibility"] == "dedicated",
             "dedicated runner was shown as a registered runner")
+    require(view["platform"] is None, "a dedicated runner that never checked in reported a platform")
     call(alice, "PUT", f"{alice_space}/runner", body={"runner_id": org_id}, expect=(409,),
          label="attaching a registered runner cannot replace a dedicated one implicitly")
     require(worker_post(port, deadline, dedicated, protocol=None)[0] == 204,
@@ -369,16 +372,23 @@ def exercise_runners(stack, call, alice, bob, runner, state, env, port, children
                 "runner view lacks presence/update")
         return {k: v for k, v in view.items() if k not in ("presence", "update")}
 
-    def attach(owner, space):
+    def registered_view(platform):
+        return {
+            "id": org_id, "kind": "registered", "visibility": "organization", "name": "Shared runner",
+            "platform": platform,
+        }
+
+    def attach(owner, space, platform):
         attached = call(owner, "PUT", f"{space}/runner", body={"runner_id": org_id},
                         read_json=True)["runner"]
-        require(without_update_fields(attached) == {
-            "id": org_id, "kind": "registered", "visibility": "organization", "name": "Shared runner",
-        } and without_update_fields(attached) == without_update_fields(space_runner(owner, space)),
+        expected = registered_view(platform)
+        require(without_update_fields(attached) == expected,
+                "attachment response did not identify the registered runner and its platform")
+        require(without_update_fields(space_runner(owner, space)) == expected,
                 "registered runner attachment was not reflected in the Space")
 
     for owner, space in ((alice, alice_space), (bob, bob_space)):
-        attach(owner, space)
+        attach(owner, space, None)
     require(worker_post(port, deadline, org_token)[0] == 204,
             "protocol 2 could not claim with the shared runner credential")
     for protocol in (None, "1"):
@@ -416,6 +426,22 @@ def exercise_runners(stack, call, alice, bob, runner, state, env, port, children
     exercise_demos(call, demos, children, fixture, deadline)
     require(fixture.chat_calls == chat_calls, "a deterministic Demo called the model")
 
+    view = space_runner(alice, alice_space)
+    platform = view["platform"]
+    expected_os = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform, "other")
+    expected_shell = "cmd.exe" if expected_os == "windows" else "/bin/sh"
+    require(isinstance(platform, dict)
+            and set(platform) == {"os", "os_version", "arch", "shell", "sandbox"}
+            and platform["os"] == expected_os and platform["shell"] == expected_shell
+            and platform["sandbox"] == "none"
+            and isinstance(platform["arch"], str) and bool(platform["arch"])
+            and (platform["os_version"] is None
+                 or isinstance(platform["os_version"], str) and bool(platform["os_version"])),
+            "the real registered runner did not report its host platform")
+    require(without_update_fields(view) == registered_view(platform)
+            and without_update_fields(space_runner(bob, bob_space)) == registered_view(platform),
+            "both Spaces did not show the same registered runner and platform")
+
     # Pause the real runner to inspect one in-flight claim, then resume normal work.
     child, _ = children.pop()
     stop_child(child)
@@ -442,7 +468,7 @@ def exercise_runners(stack, call, alice, bob, runner, state, env, port, children
     exercise_demos(call, [demos[1]], children, fixture, deadline)
     child, _ = children.pop()
     stop_child(child)
-    attach(alice, alice_space)
+    attach(alice, alice_space, platform)
     call(bob, "DELETE", route(RUNNERS, org_id), expect=(403,))
     call(alice, "DELETE", route(RUNNERS, org_id), expect=(204,))
     require(space_runner(alice, alice_space) is None and space_runner(bob, bob_space) is None,

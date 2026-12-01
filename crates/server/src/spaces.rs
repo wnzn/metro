@@ -181,6 +181,8 @@ impl Db {
         crate::shell::space_deleted(&tx, sid)?;
         crate::browser::space_deleted(&tx, sid)?;
         crate::runner_caps::space_deleted(&tx, sid)?;
+        // No events and no wakes; the runner stops them at its next report.
+        crate::tasks::space_deleted(&tx, sid)?;
         // Explicit, not only by the foreign-key cascade.
         tx.execute("DELETE FROM run_usage WHERE space_id = ?1", [sid])?;
         tx.execute("DELETE FROM space_runners WHERE space_id = ?1", [sid])?;

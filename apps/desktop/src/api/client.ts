@@ -5,6 +5,7 @@
 import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
+import { tasksApi } from "./tasks";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
@@ -20,6 +21,8 @@ import type { PageDraftEvent } from "./pages";
 import { profileApi } from "./profile";
 import { voiceApi } from "./voice";
 import { serverUpdateApi } from "./serverUpdate";
+import { readRunnerPlatform, readTaskCount } from "./runnerPlatform";
+import type { RunnerPlatform } from "./runnerPlatform";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
 import { spacesApi } from "./spaces";
@@ -75,13 +78,15 @@ export type EventActivity = {
   agent?: EventAgent;
   /** Only on a Space turn's `started` marker: how its agent was chosen ("Addressed: @coder"); absent when the classifier picked it. */
   pick?: string;
+  /** Background task notices that started this wake run, in delivery order. */
+  wokenBy?: string[];
   /** The small room-visible proposal card, not the draft itself. */
   page_draft?: PageDraftEvent;
   /** Public, bounded web tool metadata. Never includes credentials or raw vendor errors. */
   tool?: WebToolNote;
   meta?: MetaNote;
   spacePost?: SpacePost;
-  /** Only on a `steered` event: the person's message delivered into this running turn. */
+  /** Only on a `steered` event: the message or task notice delivered into this running turn. */
   steered?: number;
 };
 /** A Space agent as a run's events show it: enough for its name and avatar. */
@@ -90,7 +95,7 @@ export type EventAgent = { id: string; handle: string; name: string; avatar_vers
 /** Where a turn's model came from (`activity.route` on its `started` marker). */
 export type RouteSource = "override" | "case" | "routing_default" | "default" | "environment" | "inherited";
 /** How the turn came to be addressed to the agent. */
-export type AddressedBy = "explicit" | "classifier" | "schedule" | "thread";
+export type AddressedBy = "explicit" | "classifier" | "schedule" | "thread" | "wake";
 /**
  * The route a turn took, as the server recorded it: no prompts, no
  * credentials, no connection ids shown. `reason` is the server's short,
@@ -178,6 +183,9 @@ export type RunnerUpdate = {
 export type RegisteredRunner = {
   id: string; name: string; visibility: RunnerVisibility; canManage: boolean;
   presence?: RunnerPresence; update?: RunnerUpdate;
+  platform?: RunnerPlatform;
+  /** Runner-wide inventory count, when reported to the runner manager. */
+  runningTasks?: number;
   /** Marked by the server as a desktop app's built-in runner (set at Set up and Reconnect). */
   builtIn?: boolean;
 };
@@ -190,7 +198,7 @@ export type RegisteredRunner = {
 export type SpaceRunner = (
   | { kind: "registered"; id: string; name: string; visibility: RunnerVisibility }
   | { kind: "dedicated"; name: string }
-) & { assignmentRevision?: string };
+) & { assignmentRevision?: string; platform?: RunnerPlatform };
 
 /** Where a provider's inference runs: in the user's own metro-connector, or from the server. */
 export type ProviderExecution = "device" | "server";
@@ -482,6 +490,7 @@ export function createClient(options: ClientOptions) {
         : path === "/v1/forward" ? "forward"
         : method === "POST" && path.endsWith("/compact") ? "compact"
         : method === "PATCH" && /^\/v1\/providers\/[^/]+$/.test(path) && isObject(body) && "base_url" in body ? "endpoint"
+        : method === "GET" && /^\/v1\/spaces\/[^/]+\/tasks\?/.test(path) ? "taskList"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();
@@ -629,6 +638,7 @@ export function createClient(options: ClientOptions) {
     ...browserApi(request),
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
+    ...tasksApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),
@@ -1202,7 +1212,7 @@ function isRegisteredRunner(v: unknown): v is { id: string | number; name: strin
   return isObject(v) && isId(v.id) && typeof v.name === "string" && isVisibility(v.visibility);
 }
 
-function toRegisteredRunner(v: { id: string | number; name: string; visibility: RunnerVisibility; can_manage?: unknown; presence?: unknown; update?: unknown }): RegisteredRunner {
+function toRegisteredRunner(v: { id: string | number; name: string; visibility: RunnerVisibility; can_manage?: unknown; presence?: unknown; update?: unknown; platform?: unknown; running_tasks?: unknown }): RegisteredRunner {
   const presence = isObject(v.presence) ? v.presence : undefined;
   const update = isObject(v.update) ? v.update : undefined;
   const install = presence?.install;
@@ -1210,9 +1220,13 @@ function toRegisteredRunner(v: { id: string | number; name: string; visibility: 
   const last = update?.last_result;
   const target = isObject(last) ? runnerVersion(last.target) : null;
   const at = isObject(last) ? runnerTimestamp(last.at) : null;
+  const platform = readRunnerPlatform(v.platform);
+  const runningTasks = v.can_manage === true ? readTaskCount(v.running_tasks) : null;
   return {
     id: String(v.id), name: v.name, visibility: v.visibility, canManage: v.can_manage === true,
     ...((v as { built_in?: unknown }).built_in === true ? { builtIn: true } : {}),
+    ...(platform ? { platform } : {}),
+    ...(runningTasks !== null ? { runningTasks } : {}),
     presence: presence && {
       seenAt: runnerTimestamp(presence.seen_at), online: presence.online === true, version: runnerVersion(presence.version),
       install: install === "managed" || install === "unmanaged" || install === "container" || install === "desktop" ? install : null,
@@ -1249,10 +1263,12 @@ function toRunnerPending(v: unknown): RunnerPending | null {
 /** null: nobody serves the Space. Unknown shapes are a protocol error, never "no runner". */
 function toSpaceRunner(v: unknown): SpaceRunner | null {
   if (v === null) return null;
+  const platform = isObject(v) ? readRunnerPlatform(v.platform) : null;
+  const metadata = platform ? { platform } : {};
   if (isObject(v) && (v.visibility === "dedicated" || v.kind === "dedicated")) {
-    return { kind: "dedicated", name: typeof v.name === "string" && v.name ? v.name : "Dedicated Space runner" };
+    return { kind: "dedicated", name: typeof v.name === "string" && v.name ? v.name : "Dedicated Space runner", ...metadata };
   }
-  if (isRegisteredRunner(v)) return { kind: "registered", id: String(v.id), name: v.name, visibility: v.visibility };
+  if (isRegisteredRunner(v)) return { kind: "registered", id: String(v.id), name: v.name, visibility: v.visibility, ...metadata };
   throw new ApiError("protocol", "The Space's runner is in a shape this app doesn't know.");
 }
 
@@ -1676,6 +1692,10 @@ export function toActivity(v: unknown): EventActivity | undefined {
   if (v.source !== "agent" && v.source !== "demo") return undefined;
   const activity: EventActivity = { id, name: typeof v.name === "string" ? v.name.trim() : "", source: v.source };
   if (typeof v.phase === "string" && ACTIVITY_PHASES.includes(v.phase)) activity.phase = v.phase as ActivityPhase;
+  if (activity.source === "agent" && activity.phase === "started" && Array.isArray(v.woken_by)) {
+    const ids = v.woken_by.filter((id): id is string => typeof id === "string" && /^tk-[a-f0-9]{16}$/.test(id));
+    if (ids.length) activity.wokenBy = ids;
+  }
   if (activity.phase === "completed" && (v.outcome === "reply" || v.outcome === "reaction" || v.outcome === "no_reply")) {
     activity.outcome = v.outcome;
   }
@@ -1704,7 +1724,7 @@ export function toEventAgent(v: unknown): EventAgent | undefined {
 }
 
 const ROUTE_SOURCES: readonly string[] = ["override", "case", "routing_default", "default", "environment", "inherited"];
-const ADDRESSED_BY: readonly string[] = ["explicit", "classifier", "schedule", "thread"];
+const ADDRESSED_BY: readonly string[] = ["explicit", "classifier", "schedule", "thread", "wake"];
 const shortText = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
 /** A turn's route, or undefined when missing or malformed (then nothing is shown). */
@@ -1754,7 +1774,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
 }
 
 /** Maps a non-2xx response to its ApiError. */
-async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact"): Promise<void> {
+async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList"): Promise<void> {
   if (response.status === 401) {
     throw new ApiError("auth", "The server rejected the access token (HTTP 401). Check the token and connect again.", 401);
   }
@@ -1799,10 +1819,15 @@ async function checkStatus(response: Response, method: string, path: string, err
       throw new ApiError("http", error || `${method} ${path} failed with HTTP ${response.status}`, response.status, details);
     }
     const detail = await safeSnippet(response);
+    // Older Metro servers have no Tasks route. The Tasks handler's own
+    // membership refusal is "no such Space", not a generic route miss.
+    const missingTaskRoute = errorDetails === "taskList" && response.status === 404 &&
+      (!detail || detail.toLowerCase() === "not found");
     throw new ApiError(
       response.status === 404 ? "not_found" : "http",
       `${method} ${path} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
       response.status,
+      missingTaskRoute ? "task_route_missing" : undefined,
     );
   }
 }

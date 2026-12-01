@@ -1,0 +1,411 @@
+//! Capture the paging origin at the queue claim, never at result receipt.
+//! The queue only delivers the result of that claim to the task-start waiter.
+
+use super::*;
+use crate::db::read_runner_queue_version;
+use crate::jobs::{ClaimedJob, CompleteError, JobOutcome, RunnerVersion};
+
+fn versions(tx: &Connection, auth: &ReportAuth) -> rusqlite::Result<Vec<(String, RunnerVersion)>> {
+    let mut verified = Vec::with_capacity(auth.spaces.len());
+    for (sid, generation) in &auth.spaces {
+        if let Some(version) = read_runner_queue_version(tx, sid)?
+            && version.generation == *generation
+        {
+            verified.push((sid.clone(), version));
+        }
+    }
+    Ok(verified)
+}
+
+pub(crate) async fn claim(
+    state: &AppState,
+    runner: Runner,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> ApiResult<(Option<ClaimedJob>, Option<u64>)> {
+    let auth = auth_of(&runner, headers)?;
+    let key = key_of(&runner);
+    let claimer = runner.claimer();
+    let value: Value = serde_json::from_slice(body).unwrap_or_default();
+    let advertisement = value.get("runner").and_then(Value::as_object);
+    let v1 = advertisement
+        .and_then(|a| a.get("features"))
+        .is_some_and(|f| wire::Features::sanitize(f).tasks_v1);
+    let instance = advertisement
+        .and_then(protocol::advertised_instance)
+        .map(str::to_owned);
+    let jobs = state.jobs.clone();
+    db(state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
+        }
+        let head = Head::get(&tx, &key)?.map(|head| head.session);
+        let active = head.as_ref().and_then(|h| h.instance.as_deref());
+        let paged = active.zip(instance.as_deref()).is_some_and(|(a, b)| a == b);
+        let legacy = v1 && active.is_none() && instance.is_none();
+        let spaces = versions(&tx, &auth)?;
+        let job = jobs.claim_reporting_at(&claimer, &spaces, paged || legacy);
+        if let Some(job) = &job
+            && job.tool == wire::START_JOB
+        {
+            let origin = if paged {
+                Some((
+                    head.as_ref().expect("matched paging head").epoch,
+                    active.expect("matched instance"),
+                ))
+            } else {
+                None
+            };
+            bind_claim(&tx, &key, job, origin)?;
+        }
+        let offer = instance.map(|_| head.map_or(0, |h| h.epoch));
+        tx.commit()?;
+        Ok(Ok((job, offer)))
+    })
+    .await?
+}
+
+fn bind_claim(
+    tx: &Connection,
+    key: &str,
+    job: &ClaimedJob,
+    origin: Option<(u64, &str)>,
+) -> anyhow::Result<()> {
+    let id = job
+        .arguments
+        .get("task_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("task start claim lacks a task id"))?;
+    let sid = job.space_id.as_deref().expect("queue claim has a Space");
+    let Some((current, fence)) = assignment_in(tx, sid)? else {
+        anyhow::bail!("task start claim has no runner assignment");
+    };
+    anyhow::ensure!(current == key, "task start claim changed assignment");
+    let changed = tx.execute(
+        "UPDATE runner_tasks SET paging_epoch = ?5, paging_claim_instance = ?6, paging_legacy_claim = ?7
+         WHERE id = ?1 AND runner_key = ?2 AND space_id = ?3 AND fence = ?4
+             AND start_ack = 0 AND paging_epoch IS NULL AND paging_legacy_claim = 0
+             AND state IN ('starting', 'stopping')",
+        params![id, key, sid, fence, origin.map(|(epoch, _)| epoch as i64),
+            origin.map(|(_, instance)| instance), origin.is_none()],
+    )?;
+    anyhow::ensure!(
+        changed == 1,
+        "task start claim no longer has its starting row"
+    );
+    Ok(())
+}
+
+pub(crate) async fn complete(
+    state: &AppState,
+    runner: Runner,
+    headers: &axum::http::HeaderMap,
+    id: String,
+    outcome: JobOutcome,
+) -> ApiResult<Result<(), CompleteError>> {
+    let auth = auth_of(&runner, headers)?;
+    let claimer = runner.claimer();
+    let jobs = state.jobs.clone();
+    db(state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
+        }
+        Ok(Ok(jobs.complete_at(
+            &claimer,
+            &versions(&tx, &auth)?,
+            &id,
+            outcome,
+        )))
+    })
+    .await?
+}
+
+pub(crate) fn bind_start_result(
+    tx: &Connection,
+    row: &TaskRow,
+    result: &StartResult,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        assigned(tx, row, &row.runner_key)?,
+        "task start changed runner assignment"
+    );
+    let origin = origin(tx, &row.id)?;
+    let head = Head::get(tx, &row.runner_key)?;
+    if origin.observed_epoch().is_some()
+        || head.as_ref().is_some_and(|h| h.session.instance.is_some())
+    {
+        anyhow::ensure!(
+            row.instance.as_deref().is_none_or(|i| i == result.instance),
+            "task start result changed runner instance"
+        );
+    }
+    if let Some(epoch) = origin.epoch {
+        anyhow::ensure!(
+            origin.instance.as_deref() == Some(&result.instance),
+            "task start result came from another runner instance"
+        );
+        anyhow::ensure!(
+            head.as_ref()
+                .is_some_and(|h| h.session.epoch == epoch && h.session.instance == origin.instance),
+            "task start claim has been superseded"
+        );
+    }
+    // A late start may become sweep-visible behind the cursor or have an
+    // unknown registration at publication. Only a future publication may
+    // infer its omission. A future-epoch row is also protected by its origin.
+    tx.execute(
+        "UPDATE runner_tasks SET
+            paging_defer_epoch = p.epoch, paging_defer_snapshot = p.snapshot
+         FROM runner_task_publications p
+         WHERE runner_tasks.id = ?1 AND p.runner_key = ?2 AND runner_tasks.start_ack = 0",
+        params![row.id, row.runner_key],
+    )?;
+    if !row.start_ack
+        && let Some(head) = head.filter(|h| h.session.instance.is_some() && h.next.page > 0)
+    {
+        // The open scan may already have enumerated this task before
+        // the exact registration was known (even for a bound claim).
+        // Don't give that snapshot omission authority.
+        tx.execute(
+            "UPDATE runner_tasks SET paging_defer_epoch = ?2, paging_defer_snapshot = ?3
+             WHERE id = ?1",
+            params![row.id, head.session.epoch as i64, head.next.snapshot as i64],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthFailure, AuthFuture, HumanAuth, new_runner_token, runner_token_hash};
+    use crate::{Config, Limits};
+
+    const A: &str = "ri-1111111111111111";
+    const B: &str = "ri-2222222222222222";
+
+    struct NoHuman;
+    impl HumanAuth for NoHuman {
+        fn identity<'a>(&'a self, _: &'a str) -> AuthFuture<'a> {
+            Box::pin(async { Err(AuthFailure::Rejected("runner only".into())) })
+        }
+        fn namespace(&self) -> &str {
+            "dev"
+        }
+    }
+
+    #[tokio::test]
+    async fn paged_start_uses_the_claim_epoch_not_the_current_matching_instance() {
+        let config = Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: ":memory:".into(),
+            model: None,
+            limits: Limits::default(),
+            org_admins: vec![],
+        };
+        let state = AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+            .await
+            .unwrap();
+        let sid = state.db.create_space("alice", "Web", 10).unwrap().id;
+        let token = new_runner_token().unwrap();
+        let generation = state
+            .db
+            .set_runner_token(&sid, &runner_token_hash(&token))
+            .unwrap()
+            .unwrap();
+        let runner = Runner {
+            credential: RunnerCredential::Dedicated,
+            spaces: vec![(sid.clone(), generation)],
+            protocol: 2,
+        };
+        let key = key_of(&runner);
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        let open_head = |instance: &str, previous_epoch| {
+            open_in(
+                &state.db.lock(),
+                &key,
+                &OpenRequest {
+                    instance: instance.into(),
+                    previous_epoch,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .epoch
+        };
+        let presence = |instance: &str| {
+            let mut ad = json!({"features": ["tasks_v1"]});
+            protocol::advertise(ad.as_object_mut().unwrap(), instance).unwrap();
+            json!({"runner": ad}).to_string()
+        };
+
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: crate::db::LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        let wait = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let advert = presence(A);
+        assert_eq!(
+            claim(&state, runner.clone(), &headers, advert.as_bytes())
+                .await
+                .unwrap(),
+            (None, Some(0))
+        );
+        let epoch = open_head(A, 0);
+        assert_eq!(
+            claim(
+                &state,
+                runner.clone(),
+                &headers,
+                br#"{"runner":{"features":["tasks_v1"]}}"#
+            )
+            .await
+            .unwrap(),
+            (None, None)
+        );
+        assert_eq!(
+            claim(&state, runner.clone(), &headers, presence(B).as_bytes())
+                .await
+                .unwrap(),
+            (None, Some(epoch))
+        );
+        let (job, offered) = claim(&state, runner.clone(), &headers, advert.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(offered, Some(epoch));
+        let job = job.unwrap();
+        assert_eq!(job.tool, wire::START_JOB);
+        assert_eq!(origin(&state.db.lock(), &id).unwrap().epoch, Some(epoch));
+
+        let b = open_head(B, epoch);
+        let publication = json!({"instance": B, "epoch": b, "page": {
+            "position": {"snapshot": 1, "page": 0}, "gen": 4, "final": true, "tasks": []
+        }});
+        assert_eq!(
+            post(
+                State(state.clone()),
+                runner.clone(),
+                headers.clone(),
+                publication.to_string().into()
+            )
+            .await
+            .unwrap()
+            .status(),
+            StatusCode::OK
+        );
+        let replacement_epoch = open_head(A, b);
+        assert!(replacement_epoch > epoch);
+        let result = StartResult {
+            task_id: id.clone(),
+            instance: A.into(),
+            generation: 1,
+            state: StartState::Running,
+            exit_code: None,
+            signal: None,
+            tail: "running".into(),
+            output_bytes: 7,
+        };
+        let outcome = JobOutcome {
+            ok: true,
+            output: serde_json::to_string(&result).unwrap(),
+        };
+        complete(&state, runner.clone(), &headers, job.id, outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        let accepted = wait.await.unwrap();
+        let parsed = StartResult::parse(accepted.output.as_bytes()).unwrap();
+        assert!(start_succeeded(&state, &id, &key, parsed).await.is_err());
+        let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        assert!(!row.start_ack);
+        assert_eq!(row.state, TaskState::Starting);
+        assert_eq!(origin(&state.db.lock(), &id).unwrap().epoch, Some(epoch));
+
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: crate::db::LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        let wait = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let (job, _) = claim(&state, runner.clone(), &headers, advert.as_bytes())
+            .await
+            .unwrap();
+        let current_job = job.unwrap();
+        let mut current = result;
+        current.task_id.clone_from(&id);
+        let outcome = JobOutcome {
+            ok: true,
+            output: serde_json::to_string(&current).unwrap(),
+        };
+        complete(&state, runner, &headers, current_job.id, outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        let accepted = wait.await.unwrap();
+        let parsed = StartResult::parse(accepted.output.as_bytes()).unwrap();
+        assert!(matches!(
+            start_succeeded(&state, &id, &key, parsed).await.unwrap(),
+            Started::Running(_)
+        ));
+        assert_eq!(
+            origin(&state.db.lock(), &id).unwrap().epoch,
+            Some(replacement_epoch)
+        );
+        super::sweep_once(&state).await.unwrap();
+        let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        assert_eq!(
+            row.state,
+            TaskState::Running,
+            "the older publication cannot retire a replacement task"
+        );
+    }
+}

@@ -208,6 +208,14 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 .copied()
                 .filter(|t| agent.allows(t.runner_name()) && caps.offers(*t))
                 .collect();
+            // Background tasks and the runner's host, as a run sees them:
+            // the note, the host sentence and the four schemas count in the
+            // tools segment.
+            let (support, platform) = if paired {
+                crate::runner_caps::tasks_support(state, &space_id).await
+            } else {
+                (crate::runner_caps::TasksSupport::NoRunner, None)
+            };
             prompt::room(prompt::RoomInput {
                 base: &base,
                 agent: &agent,
@@ -219,6 +227,8 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                     prompt::Runner::Unpaired
                 },
                 caps: &caps,
+                tasks: prompt::Tasks::of(agent.allows(crate::space_agents::TASKS_TOOL), support),
+                platform: platform.as_ref(),
                 threads: agent.allows(crate::space_agents::THREADS_TOOL),
                 web,
                 browser,

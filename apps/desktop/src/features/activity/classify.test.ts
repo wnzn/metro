@@ -43,4 +43,11 @@ test("tool names read naturally, unknown ones are spelled out", () => {
   expect(toolName("workspace.mcp_list")).toBe("List MCP tools");
   expect(toolName("workspace_read")).toBe("Read file");
   expect(toolName("git.status")).toBe("Git status");
+  expect(activityOf({ kind: "tool_call", text: 'metro_docs_find "shell approval"' })).toMatchObject({
+    summary: "Tool · Search Metro docs · called",
+  });
+  expect(activityOf({ kind: "tool_result", text: "metro_docs_read ok\nrunner#shell-policy (1200 characters)" })).toMatchObject({
+    summary: "Tool · Read Metro docs · complete",
+    details: "runner#shell-policy (1200 characters)",
+  });
 });

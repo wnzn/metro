@@ -949,8 +949,8 @@ async fn personal_chat_talks_to_the_model_without_tools() {
             let tools = tool_names(&model.requests()[0]);
             assert_eq!(
                 tools,
-                ["react_to_message"],
-                "only the reaction tool in personal Chat"
+                ["metro_docs_find", "metro_docs_read", "react_to_message"],
+                "only Metro's docs and the reaction tool in personal Chat"
             );
             assert!(
                 s.runs(ALICE).await.is_empty(),

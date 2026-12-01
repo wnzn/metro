@@ -43,4 +43,12 @@ impl ToolsHook for DesktopTools {
     fn stop_all(&self) -> BoxFut<'_, ()> {
         Box::pin(DesktopTools::stop_all(self))
     }
+
+    fn begin_shutdown(&self) -> BoxFut<'_, ()> {
+        Box::pin(DesktopTools::begin_shutdown(self))
+    }
+
+    fn finish_background(&self) -> BoxFut<'_, bool> {
+        Box::pin(DesktopTools::finish_background(self))
+    }
 }

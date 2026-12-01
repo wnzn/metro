@@ -361,7 +361,8 @@ async fn created_once_resumed_and_serves_only_attached_spaces() {
             "workspace.list",
             "workspace.read",
             "workspace.write",
-            "workspace.shell"
+            "workspace.shell",
+            "workspace.task_start"
         ])
     );
     let runners = s.personal_runners(ALICE).await;

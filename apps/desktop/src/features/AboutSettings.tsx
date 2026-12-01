@@ -1,4 +1,4 @@
-import { appInfo, cleanup, Clipboard, effect, openUrl, platform, signal } from "nsh";
+import { appInfo, cleanup, Clipboard, effect, openUrl, platform, signal, untracked } from "nsh";
 import { isWebApp, webOrigin } from "../platform";
 import type { ViewRef } from "nsh";
 import type { ServerUpdate } from "../api/serverUpdate";
@@ -8,6 +8,7 @@ import type { DesktopUpdates, UpdateOffer, UpdateState } from "../updates";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, Label, PageHeader,
   PageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
+import { readInstalledRunner } from "./installedRunner/installedRunner";
 
 const buildName = { release: "Published release", preview: "Preview build", source: "Source build" } as const;
 const installName = {
@@ -207,12 +208,21 @@ function ReleaseNotes(props: { release: NonNullable<UpdateState["latest"]> }) {
 
 function RestartUpdate(props: { target: UpdateOffer; updates: DesktopUpdates }) {
   const updates = props.updates;
-  const confirmation = signal<"msi" | "interrupt" | null>(null);
+  const confirmation = signal<"msi" | "tasks" | "interrupt" | null>(null);
+  const checkingTasks = signal(false);
+  const taskCount = signal(0);
   const isMsi = () => updates.state()?.current.install === "windows-msi";
   const deferred = signal(false);
   let restartButton: ViewRef | undefined;
   let alive = true;
   cleanup(() => { alive = false; });
+  effect(() => {
+    connectedTo();
+    me();
+    taskCount.set(0);
+    if (untracked(confirmation) === "tasks") confirmation.set(null);
+  });
+  const taskWarning = () => taskCount() ? `Updating restarts Metro and stops ${taskCount()} background ${taskCount() === 1 ? "task" : "tasks"}.` : "";
   const busyText = () => {
     const busy = updates.state()?.busy;
     const count = busy?.servingConnections ?? 0;
@@ -228,25 +238,43 @@ function RestartUpdate(props: { target: UpdateOffer; updates: DesktopUpdates }) 
       confirmation.set(refused === "would_interrupt" ? "interrupt" : null);
     }
   };
+  const checkTasksAndRestart = async () => {
+    if (checkingTasks() || updates.pending() || confirmation()) return;
+    const sameSession = sessionGuard();
+    const target = props.target.identity;
+    checkingTasks.set(true);
+    try {
+      const count = (await readInstalledRunner())?.runningTasks ?? 0;
+      if (!alive || !sameSession() || updates.offer()?.identity !== target || updates.state()?.phase !== "ready") return;
+      taskCount.set(count);
+      if (isMsi()) confirmation.set("msi");
+      else if (count) confirmation.set("tasks");
+      else await restart(false);
+    } finally {
+      if (alive) checkingTasks.set(false);
+    }
+  };
+  const confirmationText = () => {
+    const base = confirmation() === "msi" ? "Metro closes, Windows Installer updates it, then Metro starts again."
+      : confirmation() === "interrupt" ? busyText() : "";
+    return [taskWarning(), base].filter(Boolean).join(" ");
+  };
   return <Column gap={2}>
     <If when={deferred()} else={<ActionBar>
       <Action label="Restart now" variant="primary" testID="update-restart" viewRef={node => { restartButton = node; }}
-        busyLabel="Checking work…" busy={updates.pending() === "restart" && !confirmation()}
-        disabled={!!updates.pending() || !!confirmation()} onPress={() => {
-          if (isMsi()) confirmation.set("msi");
-          else void restart(false);
-        }} />
-      <Action label="Later" variant="ghost" testID="update-later" disabled={!!updates.pending()}
+        busyLabel="Checking work…" busy={(checkingTasks() || updates.pending() === "restart") && !confirmation()}
+        disabled={checkingTasks() || !!updates.pending() || !!confirmation()} onPress={() => void checkTasksAndRestart()} />
+      <Action label="Later" variant="ghost" testID="update-later" disabled={checkingTasks() || !!updates.pending()}
         onPress={() => { confirmation.set(null); deferred.set(true); }} />
     </ActionBar>}>
       <Action label="Show restart options" variant="ghost" testID="update-show-restart" onPress={() => deferred.set(false)} />
     </If>
     <ConfirmInline open={!!confirmation()} onOpenChange={open => { if (!open) confirmation.set(null); }}
       returnFocus={() => restartButton} scopeKey={props.target.identity}
-      testID={confirmation() === "msi" ? "update-msi-restart" : "update-interrupt"}
+      testID={confirmation() === "msi" ? "update-msi-restart" : confirmation() === "tasks" ? "update-task-restart" : "update-interrupt"}
       title={confirmation() === "msi" ? undefined : "Work in progress"}
-      message={confirmation() === "msi" ? "Metro closes, Windows Installer updates it, then Metro starts again." : busyText()}
-      confirmLabel={confirmation() === "msi" ? "Restart now" : "Restart anyway"} variant="primary"
+      message={confirmationText()}
+      confirmLabel={confirmation() === "interrupt" ? "Restart anyway" : "Restart now"} variant="primary"
       busy={updates.pending() === "restart"} busyLabel="Restarting…" disabled={!!updates.pending()}
       onConfirm={() => void restart(confirmation() === "interrupt")} />
   </Column>;

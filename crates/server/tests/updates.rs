@@ -9,7 +9,8 @@ use metro_release::fetch::{AsyncFetcher, Source};
 use metro_release::images::Images;
 use metro_release::testing::{FixtureRelease, TestVerifier};
 use metro_server::auth::{AuthFailure, AuthFuture, HumanAuth, UserIdentity};
-use metro_server::db::Db;
+use metro_server::db::{Db, LOBBY_ID};
+use metro_server::tasks::{self, Inserted, NewTask, Started, Stopper};
 use metro_server::updates::Latest;
 use metro_server::{AppState, Config, Limits, router};
 use reqwest::StatusCode;
@@ -173,6 +174,174 @@ fn update_header(headers: &str) -> Option<String> {
         l.strip_prefix("x-metro-runner-update: ")
             .map(str::to_string)
     })
+}
+
+fn runner_row<'a>(inventory: &'a Value, id: &str) -> Option<&'a Value> {
+    inventory["runners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+}
+
+async fn task_for_update(
+    s: &Server,
+    sid: &str,
+    user: &str,
+    start: Option<metro_runner_ext::tasks::StartState>,
+) -> String {
+    let Inserted::Task { id, runner_key, .. } = tasks::insert_starting(
+        &s.state,
+        NewTask {
+            space_id: sid.into(),
+            room_id: LOBBY_ID.into(),
+            started_by: user.into(),
+            agent_id: "fixture-agent".into(),
+            run_id: "fixture-run".into(),
+            label: None,
+            command: "echo update-fixture-private".into(),
+            expected_fence: None,
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("task not admitted")
+    };
+    if let Some(state) = start {
+        let result = tasks::start_succeeded(
+            &s.state,
+            &id,
+            &runner_key,
+            metro_runner_ext::tasks::StartResult {
+                task_id: id.clone(),
+                instance: "ri-0123456789abcdef".into(),
+                generation: 1,
+                state,
+                exit_code: (state == metro_runner_ext::tasks::StartState::Exited).then_some(0),
+                signal: None,
+                tail: String::new(),
+                output_bytes: 0,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(result, Started::Running(_) | Started::Ended(_)));
+    }
+    id
+}
+
+#[tokio::test]
+async fn update_preflight_counts_only_current_live_work_visible_to_runner_managers() {
+    use metro_runner_ext::tasks::StartState::{Exited, Running};
+    let s = Server::start().await;
+    s.set_latest("0.5.1");
+    let a = s.space(ALICE).await;
+    let b = s.space(BOB).await;
+    let c = s.space(BOB).await;
+    let (org, org_token) = s.runner(ALICE, "organization").await;
+    let (mine, _) = s.runner(ALICE, "personal").await;
+    let (bobs, _) = s.runner(BOB, "personal").await;
+    for (sid, owner, rid) in [(&a, ALICE, &org), (&b, BOB, &org), (&c, BOB, &bobs)] {
+        let (status, response) = s
+            .send(
+                reqwest::Method::PUT,
+                owner,
+                &format!("/v1/spaces/{sid}/runner"),
+                Some(json!({"runner_id": rid})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert!(response["runner"].get("running_tasks").is_none());
+    }
+    s.claim(&org_token, &presence("0.5.0", "managed", true))
+        .await;
+    task_for_update(&s, &a, "alice", Some(Running)).await;
+    let stopping = task_for_update(&s, &b, "bob", Some(Running)).await;
+    tasks::request_stop(&s.state, &b, &stopping, Stopper::Person("bob".into()))
+        .await
+        .unwrap();
+    let unconfirmed = task_for_update(&s, &b, "bob", None).await;
+    tasks::request_stop(&s.state, &b, &unconfirmed, Stopper::Person("bob".into()))
+        .await
+        .unwrap();
+    task_for_update(&s, &a, "alice", None).await;
+    task_for_update(&s, &b, "bob", Some(Exited)).await;
+    task_for_update(&s, &c, "bob", Some(Running)).await;
+
+    let (_, preflight) = s.get(ALICE, "/v1/runners").await;
+    assert_eq!(runner_row(&preflight, &org).unwrap()["running_tasks"], 2);
+    assert_eq!(
+        runner_row(&preflight, &org).unwrap()["update"]["action"],
+        "self_update"
+    );
+    assert_eq!(runner_row(&preflight, &mine).unwrap()["running_tasks"], 0);
+    assert!(
+        runner_row(&preflight, &bobs).is_none(),
+        "org admin cannot see Bob's personal runner"
+    );
+    assert!(!preflight.to_string().contains("update-fixture-private"));
+    assert!(!preflight.to_string().contains(&stopping));
+    assert!(!preflight.to_string().contains(&b));
+    let (_, bob_inventory) = s.get(BOB, "/v1/runners").await;
+    assert!(
+        runner_row(&bob_inventory, &org)
+            .unwrap()
+            .get("running_tasks")
+            .is_none()
+    );
+    assert_eq!(
+        runner_row(&bob_inventory, &bobs).unwrap()["running_tasks"],
+        1
+    );
+    assert_eq!(
+        s.post(
+            BOB,
+            &format!("/v1/runners/{org}/update"),
+            json!({"version":"0.5.1"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Reassigning ends the old work; rotating the org token retains the
+    // same logical runner and the live task in Bob's Space.
+    assert_eq!(
+        s.send(
+            reqwest::Method::PUT,
+            ALICE,
+            &format!("/v1/spaces/{a}/runner"),
+            Some(json!({"runner_id": mine}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (status, rotated) = s
+        .post(ALICE, &format!("/v1/runners/{org}/token"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, inventory) = s.get(ALICE, "/v1/runners").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(runner_row(&inventory, &org).unwrap()["running_tasks"], 1);
+    assert_eq!(runner_row(&inventory, &mine).unwrap()["running_tasks"], 0);
+    assert_eq!(
+        s.post(
+            ALICE,
+            &format!("/v1/runners/{org}/update"),
+            json!({"version":"0.5.1"})
+        )
+        .await
+        .0,
+        StatusCode::ACCEPTED
+    );
+    let (_, headers, _) = s
+        .claim(
+            rotated["token"].as_str().unwrap(),
+            &presence("0.5.0", "managed", true),
+        )
+        .await;
+    assert_eq!(update_header(&headers).as_deref(), Some("0.5.1"));
 }
 
 #[tokio::test]

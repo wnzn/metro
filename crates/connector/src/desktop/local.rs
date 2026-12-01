@@ -74,6 +74,16 @@ pub trait ToolsHook: Send + Sync + 'static {
     fn session_bound<'a>(&'a self, session: &'a SessionCtx) -> BoxFut<'a, ()>;
     /// Sign-out, account switch or app exit.
     fn stop_all(&self) -> BoxFut<'_, ()>;
+    /// App exit, before anything else: start stopping work that takes long
+    /// to end (background tasks), so it overlaps the other waits.
+    fn begin_shutdown(&self) -> BoxFut<'_, ()> {
+        Box::pin(async {})
+    }
+    /// App exit: wait (bounded) for work left by `stop_all`. `true` confirms
+    /// that owned processes stopped, regardless of final-report delivery.
+    fn finish_background(&self) -> BoxFut<'_, bool> {
+        Box::pin(async { true })
+    }
 }
 
 /// The bound session, as the tools hook needs it to decide whether it is

@@ -43,6 +43,19 @@ E2E_RELEASE_MARKERS = ("e2e-test-release", "metro-release/e2e", "--all-features"
                        "metro-update-e2e-target")
 E2E_RELEASE_WORKFLOW_MARKERS = E2E_RELEASE_MARKERS + ("tests/e2e/updates.py",)
 NATIVE_UPDATE_E2E = ROOT / "packaging/windows_update_e2e.py"
+CI_UPDATER_FIXTURE = {
+    "name": "Build and run the isolated updater fixture",
+    "if": "${{ needs.workflows.outputs.updates != 'false' || needs.release-policy.outputs.release == 'true' }}",
+    "timeout-minutes": 15,
+    "run": (
+        'set -eu\n'
+        'target="$RUNNER_TEMP/metro-update-e2e-target"\n'
+        'CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \\\n'
+        '  cargo build --locked -p metro-server -p metro-runner --target-dir "$target" \\\n'
+        '    --features metro-server/e2e-test-release,metro-runner/e2e-test-release\n'
+        'python3 tests/e2e/updates.py --bin-dir "$target/debug" --timeout 120\n'
+    ),
+}
 
 
 def load(name):
@@ -730,10 +743,32 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual((WF / "release.yml").read_text().count("if: ${{ !inputs.release }}\n        with:\n"
                                                                 "          key: "), 4)
 
+    def assert_ci_normal_build(self, steps):
+        # Exempt only the exact isolated updater step, pinned at the end of the job.
+        self.assertEqual(steps[-1], CI_UPDATER_FIXTURE)
+        expected = ("cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
+                    "--bin metro-tui --bin metro-desktop")
+        # Look throughout each script, not just at the start of a line: build
+        # commands may have environment assignments or follow another command.
+        builds = [i for i, step in enumerate(steps[:-1])
+                  for _ in re.finditer(r"\bcargo[ \t]+build\b", step.get("run", "").replace("\\\n", ""))]
+        self.assertEqual(len(builds), 1)
+        self.assertEqual(steps[builds[0]]["run"], expected)
+        return builds[0]
+
+    def test_ci_rejects_extra_rust_builds(self):
+        steps = self.ci["jobs"]["rust"]["steps"]
+        build = "CARGO_INCREMENTAL=0 cargo build --locked --bin metro-runner --bin metro-desktop"
+        for extra in (build, f"set -eu; {build}", f"{build}\npython3 tests/e2e/updates.py"):
+            with self.subTest(extra=extra), self.assertRaises(AssertionError):
+                self.assert_ci_normal_build([*steps[:-1], {"run": extra}, steps[-1]])
+        with self.assertRaises(AssertionError):
+            self.assert_ci_normal_build([*steps[:-1], {**steps[-1], "run": steps[-1]["run"] + build}])
+
     def test_ci_compiles_each_profile_once(self):
-        rust = [s.get("run", "") for s in self.ci["jobs"]["rust"]["steps"]]
-        build = rust.index("cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
-                           "--bin metro-tui")
+        steps = self.ci["jobs"]["rust"]["steps"]
+        build = self.assert_ci_normal_build(steps)
+        rust = [s.get("run", "") for s in steps]
         self.assertLess(build, rust.index("cargo test --locked --workspace"))
         self.assertEqual([r for r in rust if "--release" in r], [])
         linux = steps_text(self.release["jobs"]["desktop-linux"])
@@ -785,20 +820,29 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn(" libasound2-dev ", host)
 
     def test_ci_runs_the_terminal_client_in_a_real_pty(self):
-        rust = self.ci["jobs"]["rust"]
-        builds = [s["run"] for s in rust["steps"] if "--bin metro-runner" in str(s.get("run", ""))]
-        self.assertEqual(builds, ["cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
-                                  "--bin metro-tui"])
-        pty = [s for s in rust["steps"] if "pty_qa.py" in str(s.get("run", ""))]
-        self.assertEqual(len(pty), 1)
-        self.assertLessEqual(pty[0]["timeout-minutes"], 10)
-        self.assertIn("python3 -B crates/tui/tests/pty_qa.py --bin-dir target/debug", pty[0]["run"])
-        self.assertIn("timeout --kill-after=", pty[0]["run"])
+        rust = self.ci["jobs"]["rust"]["steps"]
+        build = self.assert_ci_normal_build(rust)
+        (index, pty), = [(i, s) for i, s in enumerate(rust) if "pty_qa.py" in s.get("run", "")]
+        self.assertLess(build, index)
+        self.assertLessEqual(pty["timeout-minutes"], 10)
+        self.assertIn("python3 -B crates/tui/tests/pty_qa.py --bin-dir target/debug", pty["run"])
+        self.assertIn("timeout --kill-after=", pty["run"])
+
+    def test_ci_built_in_runner_task_fixture_uses_the_normal_build(self):
+        rust = self.ci["jobs"]["rust"]["steps"]
+        build = self.assert_ci_normal_build(rust)
+        (index, fixture), = [(i, s) for i, s in enumerate(rust)
+                             if "METRO_TEST_BUILTIN_DESKTOP_BIN" in s.get("run", "")]
+        self.assertLess(build, index)
+        self.assertEqual(fixture["run"],
+                         "METRO_TEST_BUILTIN_DESKTOP_BIN=target/debug/metro-desktop "
+                         "python3 tests/e2e/tasks.py --timeout 90")
+        self.assertEqual(set(fixture), {"name", "run"})
 
     def test_ci_feature_fixtures_use_the_normal_build_once(self):
         jobs = self.ci["jobs"]
         rust = jobs["rust"]["steps"]
-        build, = [i for i, s in enumerate(rust) if str(s.get("run", "")).startswith("cargo build --locked --bin ")]
+        build = self.assert_ci_normal_build(rust)
         for fixture, timeout in (("pages.py", 60), ("agent_pages.py", 90), ("web_search.py", 90),
                                  ("messaging.py", 60), ("meta_agent.py", 90), ("compaction.py", 60)):
             path = f"tests/e2e/{fixture}"
@@ -815,20 +859,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ci = deepcopy(self.ci)
         rust = ci["jobs"]["rust"]
         # Last step, still subject to implicit success() and part of the required rust check.
-        fixture = rust["steps"].pop()
-        self.assertEqual(fixture, {
-            "name": "Build and run the isolated updater fixture",
-            "if": "${{ needs.workflows.outputs.updates != 'false' || needs.release-policy.outputs.release == 'true' }}",
-            "timeout-minutes": 15,
-            "run": (
-                'set -eu\n'
-                'target="$RUNNER_TEMP/metro-update-e2e-target"\n'
-                'CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \\\n'
-                '  cargo build --locked -p metro-server -p metro-runner --target-dir "$target" \\\n'
-                '    --features metro-server/e2e-test-release,metro-runner/e2e-test-release\n'
-                'python3 tests/e2e/updates.py --bin-dir "$target/debug" --timeout 120\n'
-            ),
-        })
+        self.assertEqual(rust["steps"].pop(), CI_UPDATER_FIXTURE)
         self.assertNotIn("continue-on-error", rust)
         self.assertEqual(uploads(rust), [])
         for needle in E2E_RELEASE_WORKFLOW_MARKERS:

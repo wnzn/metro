@@ -1011,9 +1011,16 @@ fn without_update_fields(v: &Value) -> Value {
                 map["presence"].is_object() && map["update"].is_object(),
                 "{v}"
             );
+            // The runner's reported host (0.7.4): null until it claims.
+            assert!(
+                map.get("platform")
+                    .is_some_and(|p| p.is_null() || p.is_object()),
+                "{v}"
+            );
             let mut map = map.clone();
             map.remove("presence");
             map.remove("update");
+            map.remove("platform");
             Value::Object(map)
         }
         other => other.clone(),

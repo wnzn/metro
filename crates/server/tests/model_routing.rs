@@ -1723,7 +1723,12 @@ async fn space_agents_are_owner_managed_and_member_readable() {
     assert_eq!(agents[0]["handle"], "agent");
     assert_eq!(agents[0]["is_default"], true);
     let tools = agents[0]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 13, "includes Space search and Browse in Web");
+    assert_eq!(
+        tools.len(),
+        14,
+        "includes background tasks, Space search and Browse in Web"
+    );
+    assert!(tools.contains(&json!("workspace.tasks")));
     assert!(tools.contains(&json!("space_search")));
     assert!(tools.contains(&json!("browser")));
     // Outsiders: 404; members: 403.

@@ -34,6 +34,7 @@ import { spaceRunnerExactPending } from "../../spaceRunnerOrder";
 import { dismissRunnerOffer, installedRunnerChoice, snapshotInstalledRunner } from "../../runnersState";
 import { clearLocalToolsMessages, localToolsBusy } from "../localtools/localTools";
 import { noteClassifierPrefs } from "./askAgent";
+import { noteSettingsPolicySaved, settingsPolicyKey } from "../shellPolicy/settingsPolicyChanges";
 import { adoptAgent, agentList, dropAgent, ensureSpaceAgents, forgetSpaceAgents, invalidateSpaceAgents, isOptInTool, showPicture, spaceAgents } from "./agents";
 
 export type SpaceSettingsSection = "general" | "members" | "runner" | "agents" | "preferences";
@@ -650,6 +651,7 @@ export async function saveSpaceShell(policy: ShellPolicy): Promise<void> {
     if (!sameAssignment()) return;
     const source = runnerSource();
     if (source?.sid === sid) runnerSource.set({ ...source, shell, shellFor: key });
+    if (shell.source === "dedicated") noteSettingsPolicySaved([sid], settingsPolicyKey(before.runner));
     shellNotice.set({ ok: true, message: "Shell policy saved." });
   } catch (error) {
     if (!live() || isAborted(error) || lost(error, sid)) return;

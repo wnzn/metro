@@ -9,11 +9,16 @@
 //!   skills (bounded, validated again by the server). Never argv or env.
 //! - [`mcp`]: a sans-IO MCP (JSON-RPC 2.0 over newline-delimited stdio)
 //!   protocol core; each runner brings its own process I/O.
+//! - [`tasks`]: background tasks and runner OS reporting: the host platform
+//!   and features in the claim body, the `workspace.task_start` job, the task
+//!   channel's report and orders, and output cleaning. Bounded and validated
+//!   on both sides.
 
 pub mod file;
 pub mod mcp;
 pub mod report;
 pub mod skills;
+pub mod tasks;
 
 /// A name of an MCP server or a skill: `[a-z0-9_-]`, 1 to `max` bytes.
 pub fn valid_name(name: &str, max: usize) -> bool {

@@ -10,6 +10,7 @@ import type { JSX } from "nsh";
 import { runnerBusy, runners } from "../../settings";
 import { attachMany, eligibleSpaces, installedFolderRefreshExhausted, installedRunnerChoice, retryInstalledFolderRefresh, runnerAttachBusy, runnerSessionKey } from "../../runnersState";
 import { sessionGuard, spaces } from "../../store";
+import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { Action, Badge, Banner, Checkbox, Column, ConfirmInline, Field, Label, Row, SettingRow, SettingsGroup } from "../../ui";
 import type { Tone } from "../../ui";
 import {
@@ -143,7 +144,8 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
   const copied = signal<string | null>(null);
   const r = () => props.r;
   const badge = () => installedRunnerBadge(r());
-  const version = () => runners()?.find((item) => item.id === ownedInstalledRunner()?.id)?.presence?.version;
+  const registered = () => runners()?.find((item) => item.id === ownedInstalledRunner()?.id);
+  const version = () => registered()?.presence?.version;
   const configCall = isWebApp() ? null : runnerConfigCall();
   const configScope = () => {
     const id = ownedInstalledRunner()?.id;
@@ -163,7 +165,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
     >
       <SettingRow
         label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not registered yet")}
-        description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.`}
+        description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.\n${runnerPlatformLabel(registered()?.platform ?? r().platform)}`}
       >
         <Badge testID="installed-runner-state" tone={badge().tone} label={badge().label} />
       </SettingRow>

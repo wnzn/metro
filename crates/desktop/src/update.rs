@@ -2,8 +2,8 @@
 //! installs). MSI updates are manual; this build never spawns an MSI helper.
 //!
 //! Windows script installs also start through a stable entry point,
-//! `<root>\Metro.exe` ([`entry_main`]), and a normal start of a version that
-//! is no longer current starts the current one instead ([`forward_stale`]).
+//! `<root>\Metro.exe` (`entry_main`), and a normal start of a version that
+//! is no longer current starts the current one instead (`forward_stale`).
 
 use std::path::Path;
 use std::sync::Arc;

@@ -173,6 +173,11 @@ A Space has one or more **agents**, at most 16. Each has:
   turn it off again. See
   [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
 
+  *In the source, not released:* every Space agent can also look up
+  Metro's own docs with `metro_docs_find` and `metro_docs_read`. They
+  aren't in the allowlist and can't be turned off; see
+  [Metro's docs for agents](#metros-docs-for-agents).
+
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
 created before agents existed get the same one, so they behave as before.
@@ -515,6 +520,8 @@ clients hide them.
   for `POST /v1/chat/messages` and compatibility behavior.
   Read the transcript with `GET /v1/chat/events?after=<id>`.
 - The Chat agent can acknowledge a message with `react_to_message`.
+  *In the source, not released:* it can also read
+  [Metro's docs](#metros-docs-for-agents).
   Web tools require a separate [opt-in](web-search.md). Chat never uses a
   runner directly and has no workspace or agent-thread management tools.
   In 0.5.x it cannot read Space transcripts or post in Spaces.
@@ -531,6 +538,36 @@ clients hide them.
   ([schedules.md](schedules.md)). All of these check your membership.
   *Since 0.7.0,* these controls are in the **Runs** tab
   of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
+
+## Metro's docs for agents
+
+*In the source, not released.* Space agents and the Chat agent can answer
+questions about Metro itself, such as how a setting works, who may change
+it or why they can't do something yet. They look the answer up in Metro's
+docs, which are built into the server, so they match the server's
+version:
+
+- `metro_docs_find` searches the docs and returns the best matching
+  sections, each with an id, its heading path and a short snippet.
+- `metro_docs_read` reads one section by id, in parts of at most 6,000
+  characters, and lists its subsections.
+
+The docs aren't in the agent's prompt: it reads only the sections it
+needs. When a setting, permission or connection stops it, the agent tells
+the person who asked what to change first, where, and who can change it,
+such as that person, the Space owner, an org admin, a shared connection's
+owner or the server's operator. They can ask again once it's done.
+
+- Every Space room and thread run and every Chat run gets both tools.
+  They aren't in the agent's tool allowlist, and nobody can turn them off.
+  Page conversations still have no tools.
+- They read only the bundled docs: the user and operator guides, the
+  current release notes and the unreleased changes, labelled *in the
+  source, not released*. They never read your messages, files or
+  settings, never use the network and never call a model. Verification
+  records and the source-build guide aren't included.
+- The run's activity shows the search or the section id and a short
+  summary, such as *3 sections*, never the docs' text.
 
 ## Runs
 
@@ -560,6 +597,54 @@ clients hide them.
 - *Since 0.7.0,* `GET /v1/runs?space_id=` lists one
   Space's runs, and `&room_id=` one room's (`room_id` needs `space_id`).
   Membership is checked as before.
+
+## Background tasks
+
+**In the source, not released.** In a Space room or thread, ask the agent
+to start a command in the background, for example “Start the dev server
+in the background and tell me when it exits.” The Space needs a runner
+that reports task support and the agent needs **Background tasks** in its
+tool allowlist. Starting a task uses the same [Agent commands
+policy](settings.md#agent-commands-and-background-tasks) as a foreground
+shell command. If approval is required, review the command before it runs.
+A task can keep running after the agent finishes or you stop that run;
+use the task's own **Stop** action to stop it.
+
+- The Space inspector's **Tasks** tab shows the runner and its reported
+  platform, tasks running here and elsewhere in the Space, and recently
+  ended tasks. Use **Load more** for later pages. The inspector strip can
+  show a task count. A card shows the command, status and recent output
+  when available. You can also ask an enabled Space agent to list tasks
+  or read more retained output; older output can already be overwritten.
+- Every current Space member can list and stop tasks in that Space,
+  regardless of who started them or who approves new commands. A departing
+  member's tasks keep running and are marked **(left the Space)**. Org
+  admins who aren't members have no bypass. A Stop request can show
+  **Stopping…** before the runner confirms it; an accepted request is
+  not proof that the process has stopped.
+- **Runner offline** and **Lost** are not proof of termination. With no
+  task reports for about two minutes, Metro marks the task Lost and
+  records its end for delivery to the agent. There is no runner-side
+  outage timeout: the command keeps running if the runner is still
+  alive. Remote Stop, detaching or replacing the runner, revoking its
+  credential and deleting the Space can't stop a disconnected process
+  until the runner reconnects and receives a stop or refusal. To stop
+  it during the outage, act on the runner's machine.
+- Detaching, replacing or revoking the assignment records the old
+  tasks as stopped because the runner changed; the old runner stops them
+  on contact. Deleting the origin room, thread or Space removes its task
+  records and pending wakes; no ending notice goes to the deleted
+  conversation. The runner stops orphaned tasks when it next contacts
+  the server.
+
+See [Task endings in the transcript](messages.md#task-endings-in-the-transcript)
+for wake and delivery rules, and [Settings](settings.md#agent-commands-and-background-tasks)
+for retention.
+
+For clients, `GET /v1/spaces/{sid}/tasks` lists a page of tasks.
+`POST /v1/spaces/{sid}/tasks/{tid}/stop` with `{}` returns `202`
+when a stop is requested or already pending, `409` if the task ended
+and `404` for an outsider, unknown task or task in another Space.
 
 ## Files
 

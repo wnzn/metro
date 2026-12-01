@@ -30,14 +30,15 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use metro_runner_ext::report::{Report, Status};
 use metro_runner_ext::skills::{Skill, valid_skill_name};
+use metro_runner_ext::tasks::{Features, Platform};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::api::{ApiError, ApiResult, JsonBody, db, member_of, owner_of};
+use crate::api::{ApiError, ApiResult, JsonBody, db, owner_of};
 use crate::auth::{Human, Runner, RunnerCredential};
-use crate::db::{Role, now_ms};
+use crate::db::now_ms;
 use crate::tools::RunnerTool;
 
 pub const BUILT_IN_MCP_REFUSED: &str = "MCP servers are off: the desktop app's built-in runner \
@@ -67,8 +68,30 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              enabled    INTEGER NOT NULL CHECK (enabled IN (0, 1)),
              updated_at INTEGER NOT NULL,
              PRIMARY KEY (space_id, kind, name)
+         );
+         -- What each runner says about its host (0.7.4): validated platform
+         -- JSON (`null` when not reported) and known features. A dedicated
+         -- token's row counts only for the generation it was sent under.
+         CREATE TABLE IF NOT EXISTS runner_hosts (
+             runner_key  TEXT PRIMARY KEY NOT NULL,
+             platform    TEXT NOT NULL,
+             features    TEXT NOT NULL,
+             generation  INTEGER,
+             reported_at INTEGER NOT NULL
          );",
-    )
+    )?;
+    let present: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('runner_hosts') WHERE name = 'observed_at')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !present {
+        conn.execute_batch(
+            "ALTER TABLE runner_hosts ADD COLUMN observed_at INTEGER NOT NULL DEFAULT 0;
+             UPDATE runner_hosts SET observed_at = reported_at * 1000000;",
+        )?;
+    }
+    Ok(())
 }
 
 // ---- hooks (in their callers' transactions) ----
@@ -82,6 +105,10 @@ pub(crate) fn space_deleted(tx: &Connection, sid: &str) -> rusqlite::Result<()> 
         "DELETE FROM runner_capabilities WHERE runner_key = ?1",
         [format!("space:{sid}")],
     )?;
+    tx.execute(
+        "DELETE FROM runner_hosts WHERE runner_key = ?1",
+        [format!("space:{sid}")],
+    )?;
     Ok(())
 }
 
@@ -90,7 +117,221 @@ pub(crate) fn runner_deleted(tx: &Connection, runner_id: &str) -> rusqlite::Resu
         "DELETE FROM runner_capabilities WHERE runner_key = ?1",
         [format!("runner:{runner_id}")],
     )?;
+    tx.execute(
+        "DELETE FROM runner_hosts WHERE runner_key = ?1",
+        [format!("runner:{runner_id}")],
+    )?;
     Ok(())
+}
+
+// ---- runner hosts: OS and features (0.7.4) ----
+
+/// What a runner last said about its host (`runner_hosts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    /// `None`: not reported (a runner older than 0.7.4).
+    pub platform: Option<Platform>,
+    pub features: Features,
+    /// A dedicated token's runner generation when it was sent.
+    pub generation: Option<i64>,
+    pub reported_at: i64,
+}
+
+impl Host {
+    fn of_row(platform: &str, features: &str, generation: Option<i64>, at: i64) -> Host {
+        // Stored only after validation; validated again on the way out.
+        let platform = serde_json::from_str::<Value>(platform)
+            .ok()
+            .and_then(|v| Platform::sanitize(&v));
+        let features = serde_json::from_str::<Value>(features)
+            .map(|v| Features::sanitize(&v))
+            .unwrap_or_default();
+        Host {
+            platform,
+            features,
+            generation,
+            reported_at: at,
+        }
+    }
+}
+
+/// Whether a Space's runner can run background tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TasksSupport {
+    NoRunner,
+    /// Never claimed since it was attached (or since a dedicated token
+    /// changed).
+    Unknown,
+    /// It claimed without `tasks_v1` (older than 0.7.4).
+    Unsupported,
+    Supported,
+}
+
+impl TasksSupport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TasksSupport::NoRunner => "none",
+            TasksSupport::Unknown => "unknown",
+            TasksSupport::Unsupported => "unsupported",
+            TasksSupport::Supported => "supported",
+        }
+    }
+}
+
+/// The host row of `key`; for a dedicated token only if it was sent under
+/// `generation`.
+pub(crate) fn host_in(
+    conn: &Connection,
+    key: &str,
+    generation: Option<i64>,
+) -> rusqlite::Result<Option<Host>> {
+    conn.query_row(
+        "SELECT platform, features, generation, reported_at FROM runner_hosts
+             WHERE runner_key = ?1 AND (?2 IS NULL OR generation = ?2)",
+        params![key, generation],
+        |r| {
+            Ok(Host::of_row(
+                &r.get::<_, String>(0)?,
+                &r.get::<_, String>(1)?,
+                r.get(2)?,
+                r.get(3)?,
+            ))
+        },
+    )
+    .optional()
+}
+
+/// What Space `sid`'s runner says about background tasks, and its
+/// platform when reported.
+pub fn tasks_support_in(
+    conn: &Connection,
+    sid: &str,
+) -> rusqlite::Result<(TasksSupport, Option<Platform>)> {
+    let Some((key, generation)) = runner_of(conn, sid)? else {
+        return Ok((TasksSupport::NoRunner, None));
+    };
+    Ok(match host_in(conn, &key, generation)? {
+        None => (TasksSupport::Unknown, None),
+        Some(h) if h.features.tasks_v1 => (TasksSupport::Supported, h.platform),
+        Some(h) => (TasksSupport::Unsupported, h.platform),
+    })
+}
+
+/// [`tasks_support_in`] for a run (lane L5); a read failure reads as
+/// unsupported, so no task tools are offered.
+pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option<Platform>) {
+    let sid = sid.to_owned();
+    state
+        .db
+        .call(move |db| Ok(tasks_support_in(&db.lock(), &sid)?))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %format!("{e:#}"), "reading the Space's runner host");
+            (TasksSupport::Unsupported, None)
+        })
+}
+
+/// The runner key serving `sid` and, for a dedicated token, its generation.
+fn runner_of(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT a.runner_id, s.runner_token_hash IS NOT NULL, s.runner_generation
+             FROM spaces s LEFT JOIN space_runners a ON a.space_id = s.id WHERE s.id = ?1",
+            [sid],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .and_then(|(registered, dedicated, generation)| match registered {
+            Some(id) => Some((format!("runner:{id}"), None)),
+            None if dedicated => Some((format!("space:{sid}"), Some(generation))),
+            None => None,
+        }))
+}
+
+/// The platform runner `key` last reported, as JSON (null when not
+/// reported; `generation` as in [`host_in`]). Read from the database, so
+/// every server process on it agrees.
+pub(crate) fn platform_value(
+    conn: &Connection,
+    key: &str,
+    generation: Option<i64>,
+) -> rusqlite::Result<Value> {
+    Ok(host_in(conn, key, generation)?
+        .and_then(|h| h.platform)
+        .map_or(Value::Null, |p| p.to_value()))
+}
+
+/// Write what a claim observed about runner `key`'s host at `observed_at`,
+/// atomically. A newer observation advances the timestamp even when the
+/// data match, so a delayed observation cannot overwrite it.
+pub(crate) fn record_host_in(
+    conn: &Connection,
+    key: &str,
+    generation: Option<i64>,
+    token_hash: &[u8],
+    platform: Option<&Platform>,
+    features: Features,
+    observed_at: i64,
+) -> rusqlite::Result<bool> {
+    let platform = platform.map_or(Value::Null, Platform::to_value).to_string();
+    let features = features.to_value().to_string();
+    let n = conn.execute(
+        "INSERT INTO runner_hosts (runner_key, platform, features, generation, reported_at, observed_at)
+         SELECT ?1, ?2, ?3, ?4, ?5 / 1000000, ?5
+         WHERE (?4 IS NULL AND EXISTS (
+                SELECT 1 FROM runners WHERE 'runner:' || id = ?1 AND token_hash = ?6))
+            OR (?4 IS NOT NULL AND EXISTS (
+                SELECT 1 FROM spaces WHERE 'space:' || id = ?1
+                  AND runner_token_hash = ?6 AND runner_generation = ?4))
+         ON CONFLICT (runner_key) DO UPDATE SET platform = excluded.platform,
+             features = excluded.features, generation = excluded.generation,
+             reported_at = CASE WHEN runner_hosts.platform IS NOT excluded.platform
+                      OR runner_hosts.features IS NOT excluded.features
+                      OR runner_hosts.generation IS NOT excluded.generation
+                 THEN excluded.reported_at ELSE runner_hosts.reported_at END,
+             observed_at = excluded.observed_at
+         WHERE excluded.generation IS NOT runner_hosts.generation
+            OR excluded.observed_at > runner_hosts.observed_at",
+        params![key, platform, features, generation, observed_at, token_hash],
+    )?;
+    Ok(n > 0)
+}
+
+/// Record what a claim said about the runner's host (called on every
+/// claim, with the claim's time). See [`record_host_in`].
+pub(crate) async fn record_host(
+    state: &AppState,
+    key: &str,
+    generation: Option<i64>,
+    token_hash: Vec<u8>,
+    platform: Option<Platform>,
+    features: Features,
+    observed_at: i64,
+) {
+    let k = key.to_owned();
+    if let Err(e) = state
+        .db
+        .call(move |db| {
+            Ok(record_host_in(
+                &db.lock(),
+                &k,
+                generation,
+                &token_hash,
+                platform.as_ref(),
+                features,
+                observed_at,
+            )?)
+        })
+        .await
+    {
+        tracing::error!(error = %format!("{e:#}"), "recording a runner's host");
+    }
 }
 
 // ---- what a Space has ----
@@ -110,6 +351,7 @@ struct SpaceRunnerInfo {
 #[derive(Clone, Debug, Default)]
 struct SpaceCaps {
     runner: Option<SpaceRunnerInfo>,
+    host: Option<Host>,
     report: Option<(Report, i64)>,
     off_mcp: BTreeSet<String>,
     off_skills: BTreeSet<String>,
@@ -166,8 +408,13 @@ fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
             .and_then(|(j, at)| Report::parse(j.as_bytes()).ok().map(|r| (r, at))),
         None => None,
     };
+    let host = match &runner {
+        Some(r) => host_in(conn, &r.key, r.generation)?,
+        None => None,
+    };
     let mut caps = SpaceCaps {
         runner,
+        host,
         report,
         ..Default::default()
     };
@@ -230,11 +477,18 @@ impl SpaceCaps {
 
     fn view(&self, state: &AppState, can_manage: bool) -> Value {
         let runner = self.runner.as_ref().map(|r| {
+            let tasks = match &self.host {
+                None => TasksSupport::Unknown,
+                Some(h) if h.features.tasks_v1 => TasksSupport::Supported,
+                Some(_) => TasksSupport::Unsupported,
+            };
             json!({
                 "kind": r.kind,
                 "name": r.name,
                 "built_in": r.built_in,
                 "online": crate::updates::last_seen(state, &r.key).is_some_and(|(_, on)| on),
+                "platform": self.host.as_ref().and_then(|h| h.platform.as_ref()).map(Platform::to_value),
+                "tasks": tasks.as_str(),
             })
         });
         let refusal = self.mcp_refusal();
@@ -587,13 +841,29 @@ async fn get_caps(
     who: Human,
     Path(sid): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let space = member_of(&state, &sid, &who).await?;
-    view(&state, &space.id, space.role == Role::Owner).await
+    view(&state, &sid, &who.id).await
 }
 
-async fn view(state: &AppState, sid: &str, owner: bool) -> ApiResult<Json<Value>> {
+async fn view(state: &AppState, sid: &str, uid: &str) -> ApiResult<Json<Value>> {
     let s = sid.to_owned();
-    let caps = db(state, move |db| load(&db.lock(), &s)).await?;
+    let u = uid.to_owned();
+    let (caps, owner) = db(state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        let owner = tx
+            .query_row(
+                "SELECT role = 'owner' FROM space_members WHERE space_id = ?1 AND user_id = ?2",
+                params![s, u],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?;
+        let Some(owner) = owner else { return Ok(None) };
+        let caps = load(&tx, &s)?;
+        tx.commit()?;
+        Ok(Some((caps, owner)))
+    })
+    .await?
+    .ok_or_else(|| ApiError::not_found("no such Space"))?;
     Ok(Json(caps.view(state, owner)))
 }
 
@@ -684,7 +954,7 @@ async fn patch_caps(
     })
     .await?;
     match changed {
-        Patched::Done => view(&state, &space.id, true).await,
+        Patched::Done => view(&state, &space.id, &who.id).await,
         Patched::NotOwner => Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "only the Space owner can do this",
@@ -705,6 +975,170 @@ enum Patched {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn host_observations_are_ordered_across_server_states() {
+        struct TestAuth;
+        impl crate::auth::HumanAuth for TestAuth {
+            fn identity<'a>(&'a self, _: &'a str) -> crate::auth::AuthFuture<'a> {
+                Box::pin(async { Err(crate::auth::AuthFailure::Rejected("fixture".into())) })
+            }
+            fn namespace(&self) -> &str {
+                "dev"
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metro.db");
+        let config = crate::Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: path.clone(),
+            model: None,
+            limits: crate::Limits::default(),
+            org_admins: vec![],
+        };
+        let a = AppState::new(
+            config.clone(),
+            crate::db::Db::open(&path).unwrap(),
+            std::sync::Arc::new(TestAuth),
+        )
+        .await
+        .unwrap();
+        let b = AppState::new(
+            config,
+            crate::db::Db::open(&path).unwrap(),
+            std::sync::Arc::new(TestAuth),
+        )
+        .await
+        .unwrap();
+        let sid = a.db.create_space("alice", "Web", 2).unwrap().id;
+        let key = format!("space:{sid}");
+        let generation = a.db.set_runner_token(&sid, b"initial").unwrap().unwrap() as i64;
+        let linux = Platform::sanitize(&json!({"os":"linux"}));
+        let mac = Platform::sanitize(&json!({"os":"macos"}));
+        record_host(
+            &a,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            linux.clone(),
+            Features::TASKS,
+            100,
+        )
+        .await;
+        record_host(
+            &b,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            mac.clone(),
+            Features::TASKS,
+            200,
+        )
+        .await;
+        record_host(
+            &b,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            mac.clone(),
+            Features::TASKS,
+            400,
+        )
+        .await;
+        record_host(
+            &a,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            linux.clone(),
+            Features::TASKS,
+            300,
+        )
+        .await;
+        assert_eq!(tasks_support(&a, &sid).await.1, mac);
+        let next = b.db.set_runner_token(&sid, b"rotated").unwrap().unwrap() as i64;
+        record_host(
+            &a,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            linux.clone(),
+            Features::TASKS,
+            900,
+        )
+        .await;
+        assert_eq!(tasks_support(&b, &sid).await.0, TasksSupport::Unknown);
+        record_host(
+            &b,
+            &key,
+            Some(next),
+            b"rotated".to_vec(),
+            mac.clone(),
+            Features::TASKS,
+            500,
+        )
+        .await;
+        record_host(
+            &a,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            linux,
+            Features::TASKS,
+            1_000,
+        )
+        .await;
+        assert_eq!(tasks_support(&a, &sid).await.1, mac);
+    }
+
+    #[test]
+    fn registered_claim_authenticated_before_rotation_cannot_write_host() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let runner = db
+            .create_runner(
+                "alice",
+                "Box",
+                crate::runners::Visibility::Personal,
+                b"old",
+                5,
+            )
+            .unwrap();
+        let (authenticated, _) = db.registered_runner_by_token_hash(b"old").unwrap().unwrap();
+        let key = format!("runner:{authenticated}");
+        assert_eq!(authenticated, runner.id);
+        db.rotate_runner_token(&runner.id, b"new").unwrap();
+        let linux = Platform::sanitize(&json!({"os":"linux"}));
+        let conn = db.lock();
+        assert!(
+            !record_host_in(
+                &conn,
+                &key,
+                None,
+                b"old",
+                linux.as_ref(),
+                Features::TASKS,
+                100
+            )
+            .unwrap()
+        );
+        assert!(host_in(&conn, &key, None).unwrap().is_none());
+        assert!(
+            record_host_in(
+                &conn,
+                &key,
+                None,
+                b"new",
+                linux.as_ref(),
+                Features::TASKS,
+                200
+            )
+            .unwrap()
+        );
+        assert!(
+            !record_host_in(&conn, &key, None, b"old", None, Features::default(), 300).unwrap()
+        );
+        assert_eq!(host_in(&conn, &key, None).unwrap().unwrap().platform, linux);
+    }
 
     fn caps(servers: &[&str], skills: &[&str]) -> RunCaps {
         RunCaps {

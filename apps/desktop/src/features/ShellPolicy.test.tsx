@@ -142,6 +142,7 @@ test("a built-in runner shows the server's effective mode and downgrade", async 
     await app.waitFor(`id:runner-shell-downgrade:${runner.id}:${space}`);
   }
   expect(app.texts()).toContain("A built-in runner allows commands only while it serves exactly one Space, so each command asks.");
+  expect(app.texts()).toContain("On a built-in runner, Allow all applies only while it serves exactly one Space.");
   await app.press(`id:runner-shell-approver:${runner.id}`);
   await app.press("text:Any Space member");
   await app.press(`id:runner-shell-save:${runner.id}`);
@@ -180,6 +181,8 @@ for (const user of ["alice", "bob"] as const) {
     await app.press("id:space-settings-tab:runner");
     await app.waitFor("id:space-shell-effective >> text:/Ask every time/");
     if (user === "alice") {
+      await pick(app, "space-shell-mode", "classify");
+      await app.waitFor("text:Decisions checks each command on the Space owner's connection. Flagged or unclear ones wait for an approver.");
       await pick(app, "space-shell-mode", "off");
       await app.press("id:space-shell-save");
       await app.waitUntil(() => writes.length === 1);

@@ -3,6 +3,244 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.4 release preparation (2026-12-01, local)
+
+- `cargo update -w --offline` changed only the ten workspace package
+  versions in `Cargo.lock`. Locked offline Cargo metadata and
+  `python3 -B packaging/release_policy.py version` agreed with the desktop
+  manifest on 0.7.4; the policy reported `prerelease=false`.
+- `cargo fmt --check` and `nsh check` with NSH 0.6.1 passed.
+- `cargo test --locked -p metro-server metro_docs` passed all 22 tests,
+  including selection of the newest release notes and the bundled-doc
+  exclusions.
+- `python3 -B -m unittest discover -s packaging` ran 309 tests:
+  **286 passed, 23 skipped, 0 failed**. The separate 31-test
+  `test_ci_changes.py` run passed, including the check that CI's docs
+  exclusions match the server build.
+
+These are local checks, not a publication record.
+
+## Source only: background tasks and agent commands (2026-12-01)
+
+Unreleased. The reviewed product cut `a387bea` includes standalone and
+built-in paging, durable terminal receipts and legacy output fairness.
+The reviewed L8 tests merged in `33ec3de`. Each result below keeps its
+original test and runtime scope; merging the tests doesn't turn those
+checks into an integrated CI run, a release result or evidence of
+a person using the native desktop UI.
+
+- **Early broad desktop checks:** the local NSH sweep at `0a27faf`
+  recorded 1,293 tests with 15 failures. The same 15 failed in a
+  134-test rerun at internal revision `7439bbb`: 11 in `savedWorkspaces.test.tsx`
+  and one each in `SenderNotice.test.tsx`, `Replies.test.tsx`,
+  `Refs.test.tsx` and `LocalTools.test.tsx`. That comparison did not
+  establish a main-branch baseline. The exact upstream baseline
+  `b3fc81b` later passed all 134 tests in those five files. See the
+  [PR #39 CI follow-up](#pr-39-ci-follow-up-2026-12-01).
+- **L8 legacy standalone (`ca3fedc` test lane):** the builder reported
+  `tests/e2e/tasks.py` passing locally with real Linux server and standalone runner binaries
+  and a loopback scripted model. This covered runner OS and old-peer
+  capability, approval, running count and output, member Stop and
+  process-tree cleanup, exits and wakes (live delivery, quick exit and
+  wake chains included), membership loss, standalone crash recovery,
+  agent Stop, thread deletion, batched detach and API list cursors.
+  It did not exercise negotiated standalone reporting.
+- **L8 built-in runner (`ca3fedc` tests on `d82d46a`):** the builder
+  reported the separate `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
+  launcher, a stand-in UI process, a real server and a scripted model:
+  negotiated paging, reporting the task, reading output, Stop and a
+  wake. This is a launcher/bridge run, not a native GUI check.
+- **Early L8 web (`ca3fedc` test lane):** the builder and Sol's
+  independent check each reported 12/12 in Playwright Chromium
+  with the web build, real server and standalone runner. They included
+  the Tasks view, Stop, Show task and the Space command control. The
+  second client signed in and opened the room after the save: this
+  proves a fresh read, not a live update in an already-open second
+  client. Host Chromium stalled before sign-in and supplied no passing
+  evidence. This is browser evidence, not native-window evidence.
+- **Later L8 web (scenario introduced in `46f2875`):** the builder and Sol's
+  independent review each reported 12/12 using Chromium in a Playwright
+  container, including **Show task**. Sol reran with copied binaries,
+  without rebuilding in the builder's target. In this check the member
+  already had the room open when the owner saved
+  the policy. Opening the member's **Agent commands** menu explicitly
+  refreshed the mode without reloading or navigating. This verifies
+  a user-triggered refresh, not passive push to an open client.
+  A supplemental docs-review rerun with host Chromium had 3 passes
+  and 9 failures, including DevTools timeouts during sign-in or refresh
+  and one runner-fixture failure. It
+  establishes neither a passing gate nor a regression; the passing
+  explicit-refresh runs were in the Playwright container.
+- **L8 Docker:** the builder reported the separate live
+  `METRO_TEST_TASK_DOCKER_IMAGE` run passing with a pinned image and a
+  private bridge HTTP fixture: the background task reached the fixture;
+  foreground shell did not. The Docker gate was also independently
+  verified. This is evidence for the network split, not for crash cleanup
+  of a Docker task across a host reboot.
+- **Command-policy tests:** `ca3fedc` adds the policy checks in
+  `tests/e2e/shell.py` and wires task gates into CI. The tests cover
+  dedicated Space owner changes, a member refusal, stale revision
+  refusal, and leaving an existing approval pending. Adding these
+  checks is not evidence of a completed CI run.
+
+**Later L8 builder reports, each against the stated product cut:**
+
+- **`d42a40a`**, test commit `9146358`: real standalone runner with
+  68 tasks live simultaneously across two acknowledged pages, with
+  output readback and Stop.
+- **`138ec6a`**, test commit `50b8274`: real standalone runner with a
+  committed terminal page whose ACK was dropped. After a real server
+  restart, the exact page was replayed and the original receipt returned;
+  the task produced one end and one wake.
+- **`84bd8af`**, test commit `739eee6`: with a real Linux built-in
+  launcher and a UI stand-in, the test inspected SQLite to verify that
+  the server persisted the terminal receipt and confirmed the final
+  tail. It also observed one wake. The test did not verify launcher
+  consumption of the receipt or inject built-in ACK loss or a restart.
+- **Exact product cut `3a4c60e`**, test commit `217c67a`: the normal
+  legacy standalone gate verified that the Start result contained
+  `ready` in its initial task-output block, without an opt-in.
+
+**Integrated Rust (local, `a387bea`):** Started before the test-only L8
+merge. The command below exited `0`: **1,297 passed, 0 failed, 1 ignored**
+(local log: `/tmp/opencode/metro-074-integrated-rust.log`).
+
+```sh
+cargo test --locked -p metro-server -p metro-runner -p metro-runner-ext --no-fail-fast -- --test-threads=1
+```
+
+This covers `metro-server`, `metro-runner` and `metro-runner-ext`, not
+the connector or desktop suites, native platform gates, or L8 E2E and
+browser runs.
+
+See the [PR #39 CI follow-up](#pr-39-ci-follow-up-2026-12-01) for the
+later integrated CI and automated native Windows results.
+
+**Pending:** built-in lost-ACK/restart fault injection, manual native
+Linux desktop Start/Stop/wake, manual native Windows and macOS task
+use, and macOS crash behavior remain unverified.
+
+## PR #39 CI follow-up (2026-12-01)
+
+The [initial PR run, `46643254755`](https://github.com/wnzn/metro/actions/runs/46643254755),
+was not green. The desktop, Rust and packaging fixes below were first
+checked locally; the subsequent GitHub Actions results are listed separately.
+
+- **Desktop:** the initial CI job reported 14 failures across five
+  files. The pinned harness locally reproduced those 14 at `f16fbb0`,
+  plus one additional startup request-count failure. All 134 tests in
+  the five affected files passed at exact upstream `b3fc81b`. After
+  fixing how Tasks and composer probes interact with Space
+  reconciliation, the builder's `99d5f89` (cherry-picked as `5d99994`)
+  passed `nsh check` and the full pinned NSH 0.6.1 harness:
+  **1,294 passed across 97 files, no failures or skips**.
+- **Rust job:** the job reached `tests/e2e/settings.py`, where an exact
+  attachment assertion rejected the newly reported `platform: null`.
+  `73c8860` (builder commit `80db4ef`) updates the test to verify the
+  field before check-in, after the runner reports, and on reattachment.
+  The builder reproduced the original failure on fresh `f16fbb0`
+  binaries and passed the patched settings test and downstream checks
+  locally: device connector, intelligence, schedules, library,
+  attachments, web search, Pages, agent Pages, the TUI PTY test, and
+  the separately built updater fixture.
+- **Packaging:** the initial workflow assertions still expected the old
+  debug build without `metro-desktop`. `3c1fcca` and `e050772` update
+  the expectations for one five-binary build and reject duplicate build
+  commands even when prefixed by environment assignments. Local full
+  packaging discovery passed **338 tests, 30 skipped, 0 failed**.
+- **Containers:** the initial job's browser gate passed **12/12**,
+  then the Docker network fixture failed. All three fixes were
+  test-only:
+  - `9eb9d3f`: preserve the rootless Docker endpoint or context in
+    the fixture. It previously cleared `HOME` and lost the rootless
+    `DOCKER_HOST` or context selection, so the runner's Docker preflight
+    exited `2`.
+  - `b9a44c0`: use shared `RUNNER_TEMP` for the workspace. The CI
+    service's `PrivateTmp` hid the `/tmp` workspace from the separate
+    rootless Docker daemon, so Docker exited `125` before the probe ran.
+  - `6509815`: set the workspace directory to `0755` and the probe file
+    to `0644` so the sandbox user can read the bind probe even under a
+    restrictive umask. The private state directory stays private.
+
+**Subsequent GitHub Actions runs:**
+
+- [`46662162189`](https://github.com/wnzn/metro/actions/runs/46662162189)
+  at `9eb9d3f`: failed in `containers`; all other jobs that ran passed.
+- [`46667682652`](https://github.com/wnzn/metro/actions/runs/46667682652)
+  at `b9a44c0`: all checks that ran passed, including `containers`.
+- [`46671886232`](https://github.com/wnzn/metro/actions/runs/46671886232)
+  at `6509815`: all checks that ran passed, including `containers`.
+
+All three runs skipped release and publish jobs. In each run,
+`package-smoke / windows-tests` passed the native Windows step that
+requires one passing result for each exact built-in task test: running
+under `cmd.exe` and stopping the task through its Job Object, and
+reporting the Windows platform and shell. This is automated native
+coverage, not a manual Windows or macOS GUI check.
+
+## Source only: Metro docs tools for agents (2026-12-01, local)
+
+`metro_docs_find` and `metro_docs_read`, in the source after 0.7.3, on
+branch `feat/metro-help-docs` (`be0b14a`, review fixes `7569188` and
+`9d9c721`, and the commit that adds the final round of fixes). Not a
+release.
+
+**Automated tool and prompt checks (scripted models only).**
+
+- `cargo fmt --all --check` and `cargo clippy -p metro-server --all-targets
+  -- -D warnings` passed.
+- `cargo test -p metro-server` on the final source: **969 passed, 0 failed,
+  1 ignored** (the manual grouped-history benchmark). Earlier runs had no
+  failures either: `be0b14a` 958 passed, `7569188` 965 and `9d9c721` 968,
+  each with the same test ignored.
+  - 22 `metro_docs` unit tests cover:
+    - splitting into sections: ids, heading paths, code fences and
+      indented headings;
+    - word forms, the fixed synonyms and whole-word phrases ("return
+      online" stays as typed);
+    - reading in parts, unknown ids, and release names (exactly three
+      numbers, no leading zeros);
+    - output that stays valid JSON in a complete `<docs-data>` envelope
+      within small limits and with multibyte text;
+    - activity that reports exactly what the model got under a small
+      limit: the delivered count or character range.
+  - Ranking checks assert a section within the top *n* results; the
+    observed rank on the final source is given in brackets:
+    - "delete a space": `spaces#spaces-and-members` asserted in the top 5
+      (observed 4th);
+    - "connect a runner to my space": `runners#5-attach-it-to-a-space`
+      asserted in the top 5 (observed 1st);
+    - seven more everyday questions are checked the same way.
+  - The prompt tests show the one tools note and both schemas in room and
+    Chat prompts, never in the locked core or Page prompts.
+  - The HTTP tests show both tools offered to a personal Chat model.
+  - The prompt-size guard measured Space `(4480, 4662, 10)` and Chat
+    `(3264, 2333, 5)` (system characters, tool-schema characters, tools):
+    386 and 786 characters more than without the tools.
+- `python3 -B -m unittest discover -s packaging` on the final source: 307
+  tests, **284 passed and 23 skipped**, no failures. On `7569188` and
+  `9d9c721` it was 306 tests: 283 passed and 23 skipped.
+  - This includes the CI change rule: Markdown directly under `docs/` runs
+    the `rust` and `containers` segments, except this file and
+    `development.md`.
+  - A test reads `crates/server/build.rs`'s excluded list and checks that
+    the rule agrees with it for every file in `docs/`.
+- With a temporary `docs/released-1.md`, and later `docs/released-0.7.03.md`,
+  the server build failed with the release-name message. It built again
+  once the file was removed.
+- End-to-end scripts against freshly built debug binaries and local model
+  doubles passed on the final source: `smoke.py`, `threads.py`,
+  `meta_agent.py`, `settings.py`, `device_connector.py` and
+  `web_search.py`. On `be0b14a`, `shell.py`, `messaging.py`,
+  `compaction.py`, `intelligence.py`, `pages.py`, `schedules.py`,
+  `library.py`, `attachments.py` and `agent_pages.py` also passed.
+
+**Not done.** No live model answered questions about Metro with these
+tools, so answer quality and the advice an agent gives are unverified. The
+desktop's activity labels for the tools were not checked: `nsh check` and
+`nsh test` weren't available locally. The server image wasn't built with
+the new `docs/` copy, and nothing ran on macOS or Windows.
+
 ## Source only: public HTTPS agent browser (2026-12-01, local)
 
 - Targeted Metro server browser unit tests and HTTP tests exercised opt-ins,

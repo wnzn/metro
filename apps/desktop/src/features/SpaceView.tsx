@@ -114,6 +114,7 @@ import { ThreadPane } from "./replies/ThreadPane";
 import { Inspector, inspectorReserve, inspectorSettingsOpen, InspectorToggle } from "./inspector/Inspector";
 import { runnerPresence } from "./inspector/state";
 import { InspectorHost } from "../ui/inspector";
+import { ComposerShellControl } from "./shellPolicy/ComposerShellControl";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
 const ROOM_IDEAS: DraftIdea[] = [
@@ -581,6 +582,7 @@ function RoomComposer(props: { thread?: boolean }) {
       onCaretMove={(e) => { caret.set(e.pageBounds); tags.handlers.onCaretMove(e); }}
       onSelectionChange={(s) => { selection.set(s); tags.handlers.onSelectionChange(s); }}
       onFocusChange={(f) => { fieldFocused.set(f); tags.handlers.onFocusChange(f); }}
+      modelAccessory={<ComposerShellControl thread={props.thread} />}
       tools={<>
         <ToolbarIconButton
           testID="mention"

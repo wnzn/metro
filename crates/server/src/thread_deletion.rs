@@ -256,6 +256,9 @@ fn purge_in(tx: &Connection, sid: &str, rid: &str) -> anyhow::Result<()> {
         params![sid, rid],
     )?;
     crate::notifications::space_room_deleted(tx, sid, rid)?;
+    // Its background tasks go: no event, no wake; the runner stops them at
+    // its next report.
+    crate::tasks::room_deleted(tx, sid, rid)?;
     untag_in(tx, sid, rid)?;
     tx.execute(
         "DELETE FROM space_events WHERE space_id = ?1 AND room_id = ?2",

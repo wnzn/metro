@@ -54,12 +54,21 @@
 //! - **Starts and stops with the app**: resumed when a session of that
 //!   server and account is bound, stopped on sign-out, server or account
 //!   switch, and app exit.
+//! - **Background tasks** ([`super::tasks`]): `workspace.task_start` starts
+//!   a shell command that outlives its job. The task table belongs to the
+//!   runner record: a restart of the claim loop or a Reconnect of the same
+//!   runner id keeps it (the new token takes over its reports); a new
+//!   registration, Delete, sign-out, a server or account switch and app exit
+//!   stop every task (`runner_shutdown`) and send the last report. The claim
+//!   presence says what this computer is (`platform`) and that it runs tasks
+//!   (`features: ["tasks_v1"]`).
 //!
 //! ```text
 //! <local-tools root>/runner/<sha256(server, account)[..16]>/
-//!   runner.json     600: state, runner id + name, the runner token
-//!   folders.json    600: the folder chosen per Space, if any
-//!   spaces/<sid>/   the default folder of a job for <sid>
+//!   runner.json        600: state, runner id + name, the runner token
+//!   folders.json       600: the folder chosen per Space, if any
+//!   task-journal-v3/  600 files: process identities for crash recovery
+//!   spaces/<sid>/      the default folder of a job for <sid>
 //! ```
 
 use std::collections::BTreeMap;
@@ -82,6 +91,7 @@ use super::hosted::{CallError, Claim, CreateError, Hosted, Job, RunnerInfo};
 use super::runner_ext::{self, Live};
 use super::shell;
 use super::store::{read_capped, subdir, valid_space_id, write_atomic};
+use super::tasks::{self, StateFile, TaskHost};
 use super::{BoundSession, ToolsError, from_call};
 use crate::Secret;
 
@@ -101,17 +111,18 @@ const IDLE_POLL: Duration = Duration::from_millis(750);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const RESULT_ATTEMPTS: u32 = 6;
 const HEARTBEAT: Duration = Duration::from_secs(2);
-pub const TOOLS: [&str; 4] = [
+pub const TOOLS: [&str; 5] = [
     "workspace.list",
     "workspace.read",
     "workspace.write",
     "workspace.shell",
+    "workspace.task_start",
 ];
 
 pub const NOT_OFFERED: &str = "is not available here: this Space is served by the Metro desktop \
-     app's personal runner, which lists, reads and writes files, runs shell commands and its \
-     configured MCP servers in the Space's folder on this computer, reads its skills, and never \
-     runs checks";
+     app's personal runner, which lists, reads and writes files, runs shell commands, background \
+     tasks and its configured MCP servers in the Space's folder on this computer, reads its \
+     skills, and never runs checks";
 /// How often the worker reads its config and skills again for the report.
 const REPORT_EVERY: Duration = Duration::from_secs(15);
 /// An unchanged report is sent again this often.
@@ -706,11 +717,140 @@ impl Handle {
 pub struct Slot {
     worker: Option<Handle>,
     last: Option<Note>,
+    /// The background tasks of the runner record served last. They outlive
+    /// a restart of the claim loop and a Reconnect of the same runner id.
+    tasks: Option<Arc<TaskHost>>,
+    /// Tables whose tasks are being stopped in the background.
+    draining: Arc<Draining>,
+}
+
+/// Task tables being shut down off the tools manager's lock (so a stop
+/// never holds up its other calls): each one's tasks are asked to stop at
+/// once, then a background job waits for them and sends the last report.
+/// An entry keeps only a weak reference and removes itself when its job
+/// ends, so a drained table is freed.
+#[derive(Default)]
+pub struct Draining {
+    entries: Mutex<(u64, Vec<DrainEntry>)>,
+    unconfirmed: std::sync::atomic::AtomicBool,
+}
+
+struct DrainEntry {
+    seq: u64,
+    /// `(server, account, runner id)` of the table.
+    key: String,
+    host: std::sync::Weak<TaskHost>,
+    /// Becomes `Some(local_processes_stopped)` when the attempt ends.
+    done: watch::Receiver<Option<bool>>,
+}
+
+/// How long app exit waits for tasks being stopped: the shutdown's own
+/// bound (tasks about 8 s, last report 5 s), plus a little. Also the most a
+/// replacement table waits for the one it replaces.
+pub const EXIT_WAIT: Duration = Duration::from_secs(15);
+
+/// The handoff key of a table: one runner of one account on one server.
+fn handoff_key(session: &BoundSession, runner_id: &str) -> String {
+    format!(
+        "{}\n{}\n{}",
+        session.server_url, session.account_id, runner_id
+    )
+}
+
+impl Draining {
+    fn entries(&self) -> std::sync::MutexGuard<'_, (u64, Vec<DrainEntry>)> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn add(self: &Arc<Self>, host: Arc<TaskHost>) {
+        host.begin_shutdown();
+        let (tx, rx) = watch::channel(None);
+        let key = host.handoff_key().to_owned();
+        let weak = Arc::downgrade(&host);
+        let mut e = self.entries();
+        e.0 += 1;
+        let seq = e.0;
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let confirmed = matches!(
+                tokio::time::timeout(EXIT_WAIT, host.shutdown()).await,
+                Ok(true)
+            );
+            drop(host);
+            if let Some(d) = me.upgrade() {
+                if !confirmed {
+                    d.unconfirmed
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                d.entries().1.retain(|x| x.seq != seq);
+            }
+            let _ = tx.send(Some(confirmed));
+        });
+        e.1.push(DrainEntry {
+            seq,
+            key,
+            host: weak,
+            done: rx,
+        });
+    }
+
+    /// What a new table (and its claim loop) for `key` must wait for: the
+    /// tables of the same runner still stopping.
+    fn gate(&self, key: &str) -> tasks::Gate {
+        self.entries()
+            .1
+            .iter()
+            .filter(|x| x.key == key)
+            .map(|x| x.done.clone())
+            .collect()
+    }
+
+    /// Tasks still running in tables being stopped.
+    pub fn stopping(&self) -> usize {
+        self.entries()
+            .1
+            .iter()
+            .filter_map(|x| x.host.upgrade())
+            .map(|h| h.running())
+            .sum()
+    }
+
+    /// Tables still being stopped.
+    #[cfg(all(test, unix))]
+    fn len(&self) -> usize {
+        self.entries().1.len()
+    }
+
+    #[cfg(all(test, unix))]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// App exit: wait (at most `bound`) until every table being stopped has
+    /// finished its drain attempt. The result confirms local process
+    /// cleanup, not report delivery. Call without the tools manager's lock.
+    pub async fn wait(&self, bound: Duration) -> bool {
+        let waits: Vec<_> = self.entries().1.iter().map(|x| x.done.clone()).collect();
+        let deadline = tokio::time::Instant::now() + bound;
+        let mut confirmed = true;
+        for mut done in waits {
+            confirmed &= matches!(
+                tokio::time::timeout_at(deadline, done.wait_for(Option::is_some)).await,
+                Ok(Ok(result)) if *result == Some(true)
+            );
+        }
+        confirmed && !self.unconfirmed.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 impl Slot {
-    /// Stop the worker (session switch, sign-out, exit).
+    /// Stop the worker and every background task (session switch,
+    /// sign-out, exit, Delete). The tasks are asked to stop at once; waiting
+    /// for them and their last report happens in the background
+    /// ([`Slot::draining`]; app exit waits for it).
     pub async fn stop(&mut self) {
+        // Tasks first: they stop while the claim loop is waited for.
+        self.stop_tasks();
         if let Some(w) = self.worker.take() {
             w.stop().await;
         }
@@ -719,6 +859,85 @@ impl Slot {
 
     fn set(&mut self, n: Note) {
         self.last = Some(n);
+    }
+
+    /// Stop every background task (`runner_shutdown`) and drop the table;
+    /// the rest of the shutdown runs in the background. Also the first step
+    /// of a sign-out, switch or app exit, before anything else is waited
+    /// for.
+    pub fn stop_tasks(&mut self) {
+        if let Some(t) = self.tasks.take() {
+            self.draining.add(t);
+        }
+    }
+
+    /// The tables being stopped, to wait for at app exit.
+    pub fn draining(&self) -> Arc<Draining> {
+        self.draining.clone()
+    }
+
+    /// Before `runner_id` gets a new token (Reconnect): the same runner's
+    /// table stops reporting until the new token is in (so the old one isn't
+    /// sent once rotated), and the token it had is returned to resume with
+    /// if the rotation fails. Any other runner's tasks stop first: a new
+    /// registration starts with none.
+    async fn before_rotation(&mut self, runner_id: &str) -> Option<Secret> {
+        match &self.tasks {
+            Some(t) if t.runner_id() == runner_id => t.pause().await,
+            Some(_) => {
+                self.stop_tasks();
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// The rotation didn't happen: report with the earlier token again (if
+    /// it no longer works, the server's refusal stops the tasks).
+    async fn after_failed_rotation(&mut self, previous: Option<Secret>) {
+        if let (Some(t), Some(token)) = (&self.tasks, previous) {
+            t.resume(token).await;
+        }
+    }
+
+    /// The table for `runner_id` reporting with `token`: the same runner's
+    /// table carries on with it; otherwise the old one's tasks stop and a
+    /// new table starts.
+    async fn tasks_for(&mut self, cx: &Ctx<'_>, runner_id: &str, token: &Secret) -> Arc<TaskHost> {
+        if let Some(t) = self.tasks.as_ref().filter(|t| t.runner_id() == runner_id) {
+            t.resume(token.clone()).await;
+            return t.clone();
+        }
+        self.stop_tasks();
+        let key = handoff_key(cx.session, runner_id);
+        // A table of this same runner may still be stopping (an immediate
+        // sign-out and sign-in): this one reports nothing until its last
+        // report is done.
+        let gate = self.draining.gate(&key);
+        let t = TaskHost::new(
+            runner_id,
+            &key,
+            cx.api.clone(),
+            token.clone(),
+            Some(state_file(cx.root, cx.session, cx.store_lock)),
+            gate,
+        );
+        self.tasks = Some(t.clone());
+        t
+    }
+
+    /// Background tasks still running here (for the update warning).
+    pub fn running_tasks(&self) -> usize {
+        self.tasks.as_ref().map_or(0, |t| t.running())
+    }
+}
+
+/// The tasks' crash state file, in this runner's identity folder.
+fn state_file(root: &Arc<File>, session: &BoundSession, store_lock: &Arc<Mutex<()>>) -> StateFile {
+    let (root, session) = (root.clone(), session.clone());
+    StateFile {
+        open: Arc::new(move |create| identity_handle(&root, &session, create)),
+        store_lock: store_lock.clone(),
     }
 }
 
@@ -783,6 +1002,13 @@ pub fn status(
             "tools": TOOLS,
             "can_set_up": false,
             "can_reconnect": false,
+            // This computer, before the server knows it, and the background
+            // tasks an update or sign-out would stop.
+            "platform": tasks::host_platform().to_value(),
+            "running_tasks": slot.running_tasks(),
+            // Tasks still being stopped after a sign-out, switch or exit.
+            "stopping_tasks": slot.draining.stopping(),
+            "task_reporting_issue": slot.tasks.as_ref().and_then(|t| t.reporting_issue()),
         })
     };
     let Some((root_path, h, rec)) = cx else {
@@ -790,7 +1016,7 @@ pub fn status(
     };
     let live = slot.worker.as_ref().is_some_and(Handle::live);
     let off = rec.as_ref().is_none_or(|r| r.state == RecordState::Off);
-    let n = match &slot.worker {
+    let mut n = match &slot.worker {
         Some(w) => w.note(),
         None => slot.last.clone().unwrap_or_else(|| {
             note(
@@ -803,6 +1029,13 @@ pub fn status(
             )
         }),
     };
+    if n.detail.is_none() {
+        n.detail = slot
+            .tasks
+            .as_ref()
+            .and_then(|t| t.reporting_issue())
+            .map(str::to_owned);
+    }
     let mut v = base(n.state, n.detail);
     v["available"] = json!(true);
     v["spaces_folder"] =
@@ -825,7 +1058,23 @@ pub fn status(
 
 const NO_SESSION: &str = "Sign in to a Metro server to use this computer's runner.";
 
-fn spawn(cx: &Ctx<'_>, runner_id: String, token: Secret) -> Handle {
+/// Start serving `runner_id` with `token`: the claim loop, and its task
+/// table (kept if it is this runner's already).
+async fn spawn(slot: &mut Slot, cx: &Ctx<'_>, runner_id: String, token: Secret) {
+    // Like its table, the claim loop takes no job until a table of the same
+    // runner that is still stopping has sent its last report.
+    let gate = slot.draining.gate(&handoff_key(cx.session, &runner_id));
+    let tasks = slot.tasks_for(cx, &runner_id, &token).await;
+    slot.worker = Some(spawn_worker(cx, runner_id, token, tasks, gate));
+}
+
+fn spawn_worker(
+    cx: &Ctx<'_>,
+    runner_id: String,
+    token: Secret,
+    tasks: Arc<TaskHost>,
+    gate: tasks::Gate,
+) -> Handle {
     let (tx, rx) = watch::channel(false);
     let status = Arc::new(Mutex::new(note(RunnerState::Starting, None)));
     let live = Arc::new(Live::default());
@@ -839,6 +1088,8 @@ fn spawn(cx: &Ctx<'_>, runner_id: String, token: Secret) -> Handle {
         session: cx.session.clone(),
         runner_id: runner_id.clone(),
         token,
+        tasks,
+        gate,
     };
     let crash_status = status.clone();
     let task = tokio::spawn({
@@ -1138,11 +1389,13 @@ async fn start(slot: &mut Slot, cx: &Ctx<'_>, rec: Record) {
         }
         _ => {}
     }
-    slot.worker = Some(spawn(cx, id, token));
+    spawn(slot, cx, id, token).await;
 }
 
 /// Create the runner (first time, or explicitly after it was deleted).
 async fn provision(slot: &mut Slot, cx: &Ctx<'_>) {
+    // A new registration starts with no tasks: any earlier runner's stop.
+    slot.stop_tasks();
     let mut rec = Record {
         server_url: cx.session.server_url.clone(),
         account_id: cx.session.account_id.clone(),
@@ -1183,7 +1436,7 @@ async fn provision(slot: &mut Slot, cx: &Ctx<'_>) {
                 }
                 return fs_failed(slot, "save its token");
             }
-            slot.worker = Some(spawn(cx, info.id, token));
+            spawn(slot, cx, info.id, token).await;
         }
         Err(CreateError {
             definite: true,
@@ -1216,9 +1469,11 @@ async fn rotate_into(
     rec: &Record,
     info: &RunnerInfo,
 ) -> Result<(), ToolsError> {
+    let previous = slot.before_rotation(&info.id).await;
     let token = match cx.api.rotate_runner(&cx.session.token, &info.id).await {
         Ok(t) => t,
         Err(e) => {
+            slot.after_failed_rotation(previous).await;
             let err = from_call(e);
             slot.set(note(RunnerState::Failed, Some(&err.message)));
             return Err(err);
@@ -1233,10 +1488,15 @@ async fn rotate_into(
         token: Some(token.clone()),
     };
     if cx.save(&next).is_err() {
+        // Nobody can use the new token after this app stops; until then
+        // the tasks report with it.
+        if let Some(t) = &slot.tasks {
+            t.resume(token).await;
+        }
         fs_failed(slot, "save its token");
         return Err(super::fs_error("save the runner's token"));
     }
-    slot.worker = Some(spawn(cx, info.id.clone(), token));
+    spawn(slot, cx, info.id.clone(), token).await;
     Ok(())
 }
 
@@ -1388,6 +1648,10 @@ struct Spec {
     runner_id: String,
     token: Secret,
     live: Arc<Live>,
+    /// This runner record's background tasks.
+    tasks: Arc<TaskHost>,
+    /// Tables of this runner still stopping: no claim before they're done.
+    gate: tasks::Gate,
 }
 
 fn set(status: &Mutex<Note>, state: RunnerState, detail: Option<String>) {
@@ -1408,6 +1672,10 @@ async fn pause(rx: &mut watch::Receiver<bool>, d: Duration) -> bool {
 }
 
 async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>) {
+    tokio::select! {
+        _ = tasks::pass(spec.gate.clone()) => {}
+        _ = rx.changed() => return,
+    }
     let mut backoff = Duration::from_millis(500);
     let mut reporter = Reporter::default();
     loop {
@@ -1415,10 +1683,23 @@ async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>
             break;
         }
         reporter.tick(&spec).await;
+        let stamp = spec.tasks.claim_stamp(&spec.token);
+        let advertised = spec.tasks.advertise_claim(stamp);
         let claim = tokio::select! {
-            c = spec.hosted.claim(&spec.token) => c,
+            c = spec.hosted.claim_as_runner(&spec.token, tasks::host_platform(), advertised.then(|| spec.tasks.instance())) => c,
             _ = rx.changed() => break,
         };
+        let claim = claim.map(|(claim, offer)| {
+            let can_start = advertised && spec.tasks.observe_claim(stamp, offer);
+            match claim {
+                Claim::Job(job) if job.tool == metro_runner_ext::tasks::START_JOB && !can_start =>
+                    Claim::Invalid {
+                        id: job.id,
+                        reason: "The runner has not confirmed task reporting for this claim; no command was started.".into(),
+                    },
+                claim => claim,
+            }
+        });
         match claim {
             Ok(Claim::Idle) => {
                 set(&status, RunnerState::Online, None);
@@ -1532,6 +1813,7 @@ enum Call {
     Write(WriteArgs),
     Shell(shell::Request),
     Mcp(String),
+    TaskStart(metro_runner_ext::tasks::StartArgs),
 }
 
 async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, String) {
@@ -1550,6 +1832,10 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
         }
         "workspace.write" => args::<WriteArgs>(&job.arguments).map(Call::Write),
         "workspace.shell" => shell::parse(&job.arguments).map(Call::Shell),
+        metro_runner_ext::tasks::START_JOB => match job.arguments.as_object() {
+            Some(m) => metro_runner_ext::tasks::StartArgs::parse(m).map(Call::TaskStart),
+            None => Err("arguments must be a JSON object".into()),
+        },
         "skill.read" => {
             let s = spec.clone();
             let a = job.arguments.clone();
@@ -1591,6 +1877,12 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
     };
     let r = match call {
         Call::Shell(req) => shell::run(&req, &dir, &path, stop, job_ended(spec, &job.id)).await,
+        // The folder is checked as for any job, now; the task keeps running
+        // there afterwards without another check.
+        Call::TaskStart(a) => match spec.tasks.start(&job_sid, &a, &dir, &path).await {
+            Ok(r) => (true, r.to_json()),
+            Err(e) => (false, format!("workspace.task_start: {e}")),
+        },
         Call::Files(tool, p) => {
             in_folder(dir, move |ws| super::worker::run_tool(ws, &tool, p)).await
         }
@@ -1954,6 +2246,15 @@ mod tests {
             runner_id: "rn-1".into(),
             token: Secret::new("metro_rt_v2_x"),
             live: Arc::new(Live::default()),
+            tasks: TaskHost::new(
+                "rn-1",
+                "k",
+                Hosted::new("http://127.0.0.1:9").unwrap(),
+                Secret::new("metro_rt_v2_x"),
+                None,
+                Vec::new(),
+            ),
+            gate: Vec::new(),
         }
     }
 
@@ -2111,6 +2412,302 @@ mod tests {
         for bad in [ids(&[]), ids(&["s-b"]), ids(&["s-a", "s-b"])] {
             assert_eq!(one_space(&bad, "s-a"), Err(MCP_ONE_SPACE));
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reconnect_keeps_the_tasks_and_a_new_registration_stops_them() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let mut slot = Slot::default();
+        let a = slot
+            .tasks_for(&cx, "rn-1", &Secret::new("metro_rt_v2_a"))
+            .await;
+        let (dir, path) = job_folder(&s, "s-a").unwrap();
+        let args = |n| metro_runner_ext::tasks::StartArgs {
+            task_id: metro_runner_ext::tasks::task_id(n),
+            command: "sleep 300".into(),
+            label: None,
+        };
+        a.start("s-a", &args(1), &dir, &path).await.unwrap();
+        assert_eq!(slot.running_tasks(), 1);
+        let st = status(&slot, &marker, None);
+        assert_eq!(st["running_tasks"], 1);
+        assert_eq!(st["platform"], tasks::host_platform().to_value());
+        assert!(st["tools"].to_string().contains("workspace.task_start"));
+        // The crash state file lives in this runner's identity folder.
+        let id = identity_handle(&s.root, &s.session, false).unwrap();
+        let journal = subdir(&id, tasks::JOURNAL_DIR, false).unwrap();
+        let record = format!("{}_{}.json", a.instance(), args(1).task_id);
+        assert!(matches!(
+            read_capped(&journal, &record, 1024),
+            Ok(Some(Some(_)))
+        ));
+
+        // Reconnect: the same runner id gets a new token; same table, same
+        // instance, the task still runs.
+        let old = slot.before_rotation("rn-1").await;
+        assert_eq!(old.unwrap().expose(), "metro_rt_v2_a");
+        let b = slot
+            .tasks_for(&cx, "rn-1", &Secret::new("metro_rt_v2_b"))
+            .await;
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(b.running(), 1);
+        // A failed rotation resumes with the earlier token.
+        let old = slot.before_rotation("rn-1").await;
+        slot.after_failed_rotation(old).await;
+        assert_eq!(b.running(), 1);
+
+        // Another runner id (a new registration): the old tasks are told to
+        // stop at once and end in the background.
+        assert!(slot.before_rotation("rn-2").await.is_none());
+        assert!(slot.tasks.is_none());
+        slot.draining().wait(EXIT_WAIT).await;
+        assert_eq!(a.running(), 0);
+        let c = slot
+            .tasks_for(&cx, "rn-2", &Secret::new("metro_rt_v2_c"))
+            .await;
+        assert_ne!(c.instance(), a.instance());
+        // One that ignores SIGTERM takes the whole grace period to end.
+        let stubborn = metro_runner_ext::tasks::StartArgs {
+            command: "trap '' TERM; while :; do sleep 1; done".into(),
+            ..args(2)
+        };
+        c.start("s-a", &stubborn, &dir, &path).await.unwrap();
+        assert_eq!(slot.running_tasks(), 1);
+        // Sign-out, switch, exit, Delete: everything stops, without holding
+        // up the caller (and the tools manager's lock).
+        let t0 = std::time::Instant::now();
+        slot.stop().await;
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        assert_eq!(slot.running_tasks(), 0);
+        let st = status(&slot, &marker, None);
+        assert_eq!(st["stopping_tasks"], 1);
+        // App exit waits for it, bounded.
+        slot.draining().wait(EXIT_WAIT).await;
+        assert!(t0.elapsed() >= metro_runner_ext::tasks::STOP_GRACE);
+        assert_eq!(c.running(), 0);
+        assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
+    }
+
+    /// What the fake server saw: task reports `(instance, started,
+    /// finished)` and claims (when).
+    #[cfg(target_os = "linux")]
+    #[derive(Clone, Default)]
+    struct Seen {
+        reports: Vec<(String, std::time::Instant, std::time::Instant)>,
+        claims: Vec<std::time::Instant>,
+    }
+
+    /// A server whose task channel takes `delay` to answer reports that
+    /// hold a stopped task (a table's last reports while it shuts down).
+    #[cfg(target_os = "linux")]
+    async fn handoff_server(delay: Duration) -> (String, Arc<Mutex<Seen>>) {
+        use axum::routing::post;
+        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let (s1, s2) = (seen.clone(), seen.clone());
+        let app = axum::Router::new()
+            .route(
+                "/v1/runner/tasks",
+                post(move |body: axum::body::Bytes| {
+                    let seen = s1.clone();
+                    async move {
+                        let t0 = std::time::Instant::now();
+                        let v: Value = serde_json::from_slice(&body).unwrap();
+                        if body.windows(15).any(|w| w == b"runner_shutdown") {
+                            tokio::time::sleep(delay).await;
+                        }
+                        let instance = v["instance"].as_str().unwrap().to_owned();
+                        seen.lock().unwrap().reports.push((
+                            instance,
+                            t0,
+                            std::time::Instant::now(),
+                        ));
+                        axum::Json(json!({}))
+                    }
+                }),
+            )
+            .route(
+                "/v1/runner/claim",
+                post(move || {
+                    let seen = s2.clone();
+                    async move {
+                        seen.lock().unwrap().claims.push(std::time::Instant::now());
+                        axum::http::StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .route(
+                "/v1/runner/capabilities",
+                post(|| async { axum::http::StatusCode::OK }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_immediate_sign_in_waits_for_the_old_tables_last_report() {
+        let t = tempfile::tempdir().unwrap();
+        let (url, seen) = handoff_server(Duration::from_millis(1500)).await;
+        let mut s = spec(t.path());
+        s.hosted = Hosted::new(&url).unwrap();
+        s.session = BoundSession::signed_in(&url, &Secret::new("s"), "alice").unwrap();
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let token = Secret::new("metro_rt_v2_x");
+        let mut slot = Slot::default();
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let old = slot.tasks.clone().unwrap();
+        let (dir, path) = job_folder(&s, "s-a").unwrap();
+        let args = metro_runner_ext::tasks::StartArgs {
+            task_id: metro_runner_ext::tasks::task_id(1),
+            command: "sleep 300".into(),
+            label: None,
+        };
+        old.start("s-a", &args, &dir, &path).await.unwrap();
+        // Sign-out, then at once sign-in to the same runner.
+        slot.stop().await;
+        let signed_in = std::time::Instant::now();
+        // One more sign-out while this replacement is still waiting must
+        // not jump ahead with its own final report.
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let interrupted_instance = slot.tasks.as_ref().unwrap().instance().to_owned();
+        slot.stop().await;
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let new = slot.tasks.clone().unwrap();
+        assert_ne!(new.instance(), old.instance());
+        // Let the old table finish and the new one report and claim.
+        slot.draining().wait(EXIT_WAIT).await;
+        let old_instance = old.instance().to_owned();
+        drop(old);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let seen = seen.lock().unwrap().clone();
+        let old_done = seen
+            .reports
+            .iter()
+            .filter(|(i, _, _)| *i == old_instance)
+            .map(|(_, _, end)| *end)
+            .max()
+            .unwrap();
+        assert!(
+            old_done > signed_in + Duration::from_millis(1400),
+            "the last report was slow"
+        );
+        let new_first = seen
+            .reports
+            .iter()
+            .filter(|(i, _, _)| i == new.instance())
+            .map(|(_, start, _)| *start)
+            .min()
+            .expect("the new table reported");
+        assert!(new_first >= old_done, "the new table reported too early");
+        assert!(
+            seen.reports
+                .iter()
+                .all(|(instance, start, _)| instance != &interrupted_instance || *start >= old_done)
+        );
+        let claims: Vec<_> = seen.claims.iter().filter(|c| **c > signed_in).collect();
+        assert!(!claims.is_empty(), "the new claim loop runs");
+        assert!(
+            claims.iter().all(|c| **c >= old_done),
+            "a claim came too early"
+        );
+        drop(seen);
+        slot.stop().await;
+        slot.draining().wait(EXIT_WAIT).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_drained_table_is_freed() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let mut slot = Slot::default();
+        let host = slot
+            .tasks_for(&cx, "rn-1", &Secret::new("metro_rt_v2_a"))
+            .await;
+        let weak = Arc::downgrade(&host);
+        drop(host);
+        slot.stop().await;
+        assert_eq!(slot.draining().len(), 1);
+        slot.draining().wait(EXIT_WAIT).await;
+        for _ in 0..100 {
+            if slot.draining().is_empty() && weak.upgrade().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(slot.draining().is_empty());
+        assert!(weak.upgrade().is_none(), "no strong reference kept");
+        assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_start_job_runs_in_the_space_folder_and_answers_json() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let id = metro_runner_ext::tasks::task_id(5);
+        let (ok, out) = call(
+            &s,
+            "workspace.task_start",
+            json!({"task_id": id, "command": "pwd; exit 4", "label": "where"}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        let r = metro_runner_ext::tasks::StartResult::parse(out.as_bytes()).unwrap();
+        assert_eq!(r.task_id, id);
+        assert_eq!(r.exit_code, Some(4));
+        let default = spaces_path(&s.root_path, "http://127.0.0.1:9", "alice").join("s-a");
+        assert_eq!(r.tail, format!("{}\n", default.display()));
+        for bad in [
+            json!({"task_id": "tk-1", "command": "true"}),
+            json!({"task_id": metro_runner_ext::tasks::task_id(6), "command": " "}),
+            json!({"task_id": metro_runner_ext::tasks::task_id(6), "command": "true", "x": 1}),
+        ] {
+            let (ok, out) = call(&s, "workspace.task_start", bad.clone()).await;
+            assert!(!ok, "{bad}: {out}");
+        }
+        // The same id again.
+        let (ok, out) = call(
+            &s,
+            "workspace.task_start",
+            json!({"task_id": id, "command": "true"}),
+        )
+        .await;
+        assert!(!ok && out.contains("already holds"), "{out}");
+        s.tasks.shutdown().await;
     }
 
     #[test]

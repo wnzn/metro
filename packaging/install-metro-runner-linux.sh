@@ -670,6 +670,10 @@ install_service() {
         printf 'ExecStart="%s" run\n' "$root/$PROG.sh"
         echo "Restart=on-failure"
         echo "RestartSec=10"
+        # SIGTERM to the runner only: it stops its background tasks itself
+        # (runner_shutdown) and reports them; whatever is left gets SIGKILL
+        # when the stop times out.
+        echo "KillMode=mixed"
         echo "NoNewPrivileges=yes"
         echo
         echo "[Install]"

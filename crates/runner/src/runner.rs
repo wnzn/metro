@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::client::{Claim, Job, Liveness, ServerClient, valid_space_id};
 use crate::config::Config;
 use crate::spaces::SpaceRoots;
+use crate::tasks::TaskTable;
 use crate::tools::{Registry, ToolResult};
 use crate::util::{Backoff, sleep_interruptible};
 
@@ -62,6 +63,27 @@ impl Drop for Heartbeat {
     }
 }
 
+/// Run `update` (a self-update) with a hook it calls right before the
+/// process is replaced: the new process is a new instance, so the tasks are
+/// stopped first (`runner_shutdown`, last report; owner decision §9 Q5). If
+/// `update` returns, the switch didn't happen: take starts again.
+fn around_switch(
+    tasks: Option<&Arc<TaskTable>>,
+    client: &ServerClient,
+    update: impl FnOnce(&mut dyn FnMut()),
+) {
+    let mut stopped = false;
+    update(&mut || {
+        if let Some(t) = tasks {
+            stopped = true;
+            t.shut_down_server(client);
+        }
+    });
+    if stopped && let Some(t) = tasks {
+        t.reopen();
+    }
+}
+
 pub const RESULT_MAX_ATTEMPTS: u32 = 8;
 pub const RESULT_MAX_ELAPSED: Duration = Duration::from_secs(300);
 
@@ -78,9 +100,14 @@ pub enum Dispatch {
 }
 
 impl Dispatch {
-    fn run(&self, job: &Job) -> ToolResult {
+    fn run(&self, job: &Job, tasks: Option<&Arc<TaskTable>>) -> ToolResult {
+        let tasks = tasks.filter(|_| job.tool == metro_runner_ext::tasks::START_JOB);
+        let call = |r: &Registry| match tasks {
+            Some(t) => r.start_task(t, job.space_id.as_deref(), &job.arguments),
+            None => r.dispatch(&job.tool, &job.arguments),
+        };
         match self {
-            Dispatch::Dedicated(r) => r.dispatch(&job.tool, &job.arguments),
+            Dispatch::Dedicated(r) => call(r),
             Dispatch::PerSpace { cfg, roots } => {
                 // parse_claim_for already refused these; checked again so no
                 // code path can reach the base without a valid Space id.
@@ -97,7 +124,7 @@ impl Dispatch {
                         ));
                     }
                 };
-                Registry::for_space(cfg.clone(), Arc::new(ws)).dispatch(&job.tool, &job.arguments)
+                call(&Registry::for_space(cfg.clone(), Arc::new(ws)))
             }
         }
     }
@@ -116,6 +143,8 @@ pub struct Runner {
     /// MCP servers and skills to report, and why MCP is off, if it is.
     pub caps: Option<(Arc<crate::caps::Capabilities>, Option<String>)>,
     pub reporter: crate::caps::Reporter,
+    /// Background tasks (`tasks_v1`), when this runner offers them.
+    pub tasks: Option<Arc<TaskTable>>,
 }
 
 /// Outcome of a single loop iteration, for tests and logging.
@@ -161,6 +190,38 @@ impl Runner {
             update_request: None,
             caps: None,
             reporter: crate::caps::Reporter::default(),
+            tasks: None,
+        }
+    }
+
+    /// Run background tasks in `table` and start its task channel thread
+    /// (independent of the claim loop, so stops and reads work while a long
+    /// `workspace.shell` job runs).
+    pub fn with_tasks(mut self, table: Arc<TaskTable>) -> Self {
+        let client = self.client.clone();
+        let t = table.clone();
+        let spawned = std::thread::Builder::new()
+            .name("metro-tasks".into())
+            .spawn(move || t.run_server_channel(&client));
+        if let Err(e) = spawned {
+            // Tasks nobody reports on can't be stopped: refuse them.
+            let why = format!("the task channel thread can't start ({e})");
+            eprintln!("metro-runner: warning: background tasks are off: {why}");
+            table.turn_off(why);
+            if let Some((_, features)) = &mut self.updates.host {
+                *features = Default::default();
+            }
+        }
+        self.tasks = Some(table);
+        self
+    }
+
+    /// Stop every background task (`runner_shutdown`) and send the last
+    /// report. At shutdown, and before a self-update replaces the process.
+    fn shut_down_tasks(&self) {
+        if let Some(t) = &self.tasks {
+            let client = self.client.clone();
+            t.shut_down_server(&client);
         }
     }
 
@@ -199,7 +260,12 @@ impl Runner {
             // Between jobs only: the loop runs one job at a time, so nothing
             // is in flight here. On success this process is replaced.
             if let Some(version) = self.update_request.take() {
-                self.updates.on_request(&version);
+                let tasks = self.tasks.clone();
+                let client = self.client.clone();
+                let updates = &mut self.updates;
+                around_switch(tasks.as_ref(), &client, |hook| {
+                    updates.on_request_with(&version, hook)
+                });
             }
             match step {
                 Step::Idle => {
@@ -213,13 +279,31 @@ impl Runner {
             }
         }
         eprintln!("metro-runner: shutdown requested, exiting");
+        self.shut_down_tasks();
     }
 
     pub fn step(&mut self) -> Step {
+        let mut body = self.updates.body();
+        let advertised = if let Some(t) = &self.tasks {
+            let mut value = serde_json::from_str(&body).expect("runner presence is JSON");
+            let advertised = t.paging_advertisement(&mut value);
+            if advertised {
+                body = value.to_string();
+            }
+            advertised
+        } else {
+            false
+        };
         let claimed = self
             .client
-            .claim_with(&self.updates.body())
-            .map(|(claim, update)| {
+            .claim_with_paging(&body)
+            .map(|(claim, update, offer)| {
+                if advertised
+                    && let Some(t) = &self.tasks
+                    && let Some(offer) = offer
+                {
+                    t.accept_paging_offer(offer);
+                }
                 self.updates.claim_succeeded();
                 self.update_request = update;
                 claim
@@ -241,7 +325,7 @@ impl Runner {
                 let serial = crate::JOBS.begin();
                 let beat = (job.tool == "workspace.shell")
                     .then(|| Heartbeat::start(self.client.clone(), job.id.clone(), serial));
-                let r = self.dispatch.run(&job);
+                let r = self.dispatch.run(&job, self.tasks.as_ref());
                 drop(beat);
                 crate::JOBS.end(serial);
                 eprintln!(
@@ -308,5 +392,60 @@ impl Runner {
         }
         eprintln!("metro-runner: job {id}: giving up on reporting result");
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use metro_runner_ext::tasks::{StartArgs, StartState, task_id};
+
+    fn start(t: &Arc<TaskTable>, ws: &std::path::Path, n: u64) -> StartState {
+        let p = crate::exec::prepare_task(
+            "sleep 60",
+            ws,
+            &crate::config::Sandbox::None,
+            &task_id(n),
+            t.instance(),
+        )
+        .unwrap();
+        let args = StartArgs {
+            task_id: task_id(n),
+            command: "sleep 60".into(),
+            label: None,
+        };
+        t.start("s-1", &args, p).map(|r| r.state).unwrap()
+    }
+
+    #[test]
+    fn a_self_update_stops_tasks_before_the_switch_and_reopens_if_it_fails() {
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let t = TaskTable::with_grace(
+            "ri-00000000000000c1".into(),
+            Ok(None),
+            Duration::from_millis(300),
+        );
+        assert_eq!(start(&t, ws.path(), 1), StartState::Running);
+        // Nothing listens there: the last report fails, which is fine.
+        let client = ServerClient::with("http://127.0.0.1:9", "tok", Duration::from_secs(1));
+        let mut seen_at_exec = None;
+        around_switch(Some(&t), &client, |hook| {
+            hook();
+            // Where the exec happens: every task already ended.
+            seen_at_exec = Some(t.running());
+            // ...and the exec failed: return.
+        });
+        assert_eq!(seen_at_exec, Some(0));
+        assert_eq!(start(&t, ws.path(), 2), StartState::Running, "reopened");
+        t.stop_all(metro_runner_ext::tasks::EndedReason::Requested);
+        assert!(t.wait_all_ended(Duration::from_secs(5)));
+
+        // An update that never reaches the switch stops nothing.
+        assert_eq!(start(&t, ws.path(), 3), StartState::Running);
+        around_switch(Some(&t), &client, |_| {});
+        assert_eq!(t.running(), 1);
+        t.stop_all(metro_runner_ext::tasks::EndedReason::Requested);
+        assert!(t.wait_all_ended(Duration::from_secs(5)));
     }
 }

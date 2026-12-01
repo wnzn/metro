@@ -16,8 +16,12 @@ github.event.before..github.sha). It prints one answer per segment, and
               tests (their e2e builds and windows-distribution.yml `updates`).
 
 Each path gets the union of the segments of every rule in RULES it matches. A
-path no rule knows runs everything. Documentation (Markdown and images under
-docs/, top-level Markdown, Markdown under ops/, apps/desktop/, packaging/ and
+path no rule knows runs everything. Markdown directly under docs/ is compiled
+into metro-server for the agents' Metro docs tools
+(crates/server/src/metro_docs.rs), so it runs `rust` and `containers`;
+docs/acceptance.md and docs/development.md aren't bundled. Other
+documentation (those two, Markdown in docs/ subfolders, images under docs/,
+top-level Markdown, Markdown under ops/, apps/desktop/, packaging/ and
 .github/), the desktop
 developer scripts in apps/desktop/dev/, ops/ (its own workflow,
 check-runner-stack.yml, tests it), .gitignore and .env.example are known and
@@ -56,6 +60,11 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     (r"Cargo\.toml|apps/desktop/nsh\.json", ALL),
     # Known, and read by no ci.yml job.
     (r"docs/.+\.(?:md|png|jpe?g|gif|svg|webp)|[^/]+\.md|ops/.+\.md|apps/desktop/.+\.md", NONE),
+    # Compiled into metro-server (crates/server/src/metro_docs.rs, include_str!)
+    # and copied into the Docker build context. The two names below are
+    # crates/server/build.rs's EXCLUDED list (verification records and the
+    # source-build guide); test_ci_changes.py checks they agree.
+    (r"docs/(?!(?:acceptance|development)\.md\Z)[^/]+\.md", {"rust", "containers"}),
     # Prose next to the packaging scripts and workflows: no script, test or
     # build reads them (crates/ Markdown stays a build input: include_str!).
     (r"packaging/.+\.md|\.github/.+\.md", NONE),

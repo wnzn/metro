@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+use metro_runner_ext::tasks::paging;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -30,10 +31,14 @@ pub const MAX_SPACE_ID_LEN: usize = 64;
 pub const UPDATE_HEADER: &str = "x-metro-runner-update";
 
 fn update_header(headers: &ureq::http::HeaderMap) -> Option<String> {
-    let mut values = headers.get_all(UPDATE_HEADER).iter();
+    let value = one_header(headers, UPDATE_HEADER)?;
+    (value.len() <= 32 && metro_release::Version::parse(value).is_some()).then(|| value.to_owned())
+}
+
+fn one_header<'a>(headers: &'a ureq::http::HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
-    (values.next().is_none() && value.len() <= 32 && metro_release::Version::parse(value).is_some())
-        .then(|| value.to_owned())
+    values.next().is_none().then_some(value)
 }
 
 pub const MAX_CLAIM_BODY: u64 = 8 * 1024 * 1024;
@@ -110,6 +115,7 @@ pub struct ServerClient {
     base: String,
     auth: String,
     credential: Credential,
+    timeout: Duration,
 }
 
 impl ServerClient {
@@ -147,22 +153,40 @@ impl ServerClient {
             base: base.trim_end_matches('/').to_string(),
             auth: format!("Bearer {token}"),
             credential: Credential::from_token(token),
+            timeout,
         }
     }
 
     fn post(
         &self,
         path: &str,
-        body: String,
+        body: impl AsRef<[u8]>,
+    ) -> Result<ureq::http::Response<ureq::Body>, ClientError> {
+        self.post_with_timeout(path, body.as_ref(), None)
+    }
+
+    fn post_with_timeout(
+        &self,
+        path: &str,
+        body: &[u8],
+        timeout: Option<Duration>,
     ) -> Result<ureq::http::Response<ureq::Body>, ClientError> {
         let url = format!("{}{}", self.base, path);
-        self.agent
+        let req = self
+            .agent
             .post(&url)
             .header("Authorization", &self.auth)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
-            .send(body)
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION);
+        let req = match timeout {
+            Some(timeout) => req
+                .config()
+                .timeout_global(Some(timeout.min(self.timeout)))
+                .build(),
+            None => req,
+        };
+        req.send(body)
             // Transport errors (connect, timeout, reset) are transient.
             .map_err(|e| retryable(format!("POST {path}: {e}")))
     }
@@ -176,11 +200,20 @@ impl ServerClient {
     /// Also returns the server's `X-Metro-Runner-Update` version, if any:
     /// the only thing a server ever says about updates.
     pub fn claim_with(&self, body: &str) -> Result<(Claim, Option<String>), ClientError> {
-        let mut resp = self.post("/v1/runner/claim", body.to_owned())?;
+        self.claim_with_paging(body)
+            .map(|(claim, update, _)| (claim, update))
+    }
+
+    pub(crate) fn claim_with_paging(
+        &self,
+        body: &str,
+    ) -> Result<(Claim, Option<String>, Option<u64>), ClientError> {
+        let mut resp = self.post("/v1/runner/claim", body)?;
         let status = resp.status().as_u16();
         let update = update_header(resp.headers());
+        let offer = one_header(resp.headers(), paging::OFFER_HEADER).and_then(paging::parse_offer);
         match status {
-            204 => Ok((Claim::Idle, update)),
+            204 => Ok((Claim::Idle, update, offer)),
             200 => {
                 let body = resp
                     .body_mut()
@@ -188,7 +221,7 @@ impl ServerClient {
                     .limit(MAX_CLAIM_BODY)
                     .read_to_string()
                     .map_err(|e| retryable(format!("claim: reading body: {e}")))?;
-                Ok((parse_claim_for(&body, self.credential)?, update))
+                Ok((parse_claim_for(&body, self.credential)?, update, offer))
             }
             _ => Err(status_error("claim", status, &mut resp)),
         }
@@ -226,7 +259,7 @@ impl ServerClient {
         if !valid_job_id(id) {
             return Err(fatal(format!("invalid job id {id:?}")));
         }
-        let mut resp = self.post(&format!("/v1/runner/jobs/{id}/heartbeat"), "{}".into())?;
+        let mut resp = self.post(&format!("/v1/runner/jobs/{id}/heartbeat"), "{}")?;
         let status = resp.status().as_u16();
         let _ = resp
             .body_mut()
@@ -245,7 +278,7 @@ impl ServerClient {
     /// POST /v1/runner/capabilities with the report ([`crate::caps`]).
     pub fn post_capabilities(&self, body: &str) -> crate::caps::Sent {
         use crate::caps::Sent;
-        let mut resp = match self.post("/v1/runner/capabilities", body.to_owned()) {
+        let mut resp = match self.post("/v1/runner/capabilities", body) {
             Ok(r) => r,
             Err(e) => return Sent::Failed(e.message),
         };
@@ -262,6 +295,77 @@ impl ServerClient {
             404 | 405 => Sent::Unsupported,
             _ => Sent::Failed(status_error("capabilities", status, &mut resp).message),
         }
+    }
+}
+
+impl ServerClient {
+    /// POST /v1/runner/tasks with a task report ([`crate::tasks`]). The
+    /// status (or the transport failure) is fed to the task table's
+    /// `Supervision`, which decides; a failure is retried and never stops a
+    /// task.
+    pub fn post_tasks(&self, body: &str) -> crate::tasks::Exchange {
+        self.task_exchange(
+            metro_runner_ext::tasks::TASKS_PATH,
+            body.as_bytes(),
+            false,
+            None,
+        )
+        .0
+    }
+
+    pub(crate) fn post_paged_tasks(
+        &self,
+        open: bool,
+        body: &[u8],
+        timeout: Option<Duration>,
+    ) -> (crate::tasks::Exchange, bool) {
+        let path = if open {
+            paging::OPEN_PATH
+        } else {
+            paging::REPORT_PATH
+        };
+        self.task_exchange(path, body, true, timeout)
+    }
+
+    fn task_exchange(
+        &self,
+        path: &str,
+        body: &[u8],
+        paged: bool,
+        timeout: Option<Duration>,
+    ) -> (crate::tasks::Exchange, bool) {
+        use crate::tasks::Exchange;
+        use metro_runner_ext::tasks::MAX_REPORT_BYTES;
+        // This client always sends configured-origin authenticated requests
+        // and never follows redirects.
+        let mut resp = match self.post_with_timeout(path, body, timeout) {
+            Ok(r) => r,
+            Err(e) => return (Exchange::failed(e.message), false),
+        };
+        // The status line decides; only a 200's body (the orders) is read,
+        // bounded. A 401 whose body can't be read is still a 401.
+        let status = resp.status().as_u16();
+        if status != 200 {
+            let fenced = paged
+                && status == paging::SUPERSEDED_STATUS
+                && one_header(resp.headers(), paging::FENCE_HEADER)
+                    == Some(paging::SUPERSEDED_MARKER);
+            return (Exchange::answered(status, Vec::new()), fenced);
+        }
+        (
+            match resp
+                .body_mut()
+                .with_config()
+                .limit(MAX_REPORT_BYTES as u64)
+                .read_to_vec()
+            {
+                Ok(bytes) => Exchange::answered(status, bytes),
+                // A 200 we couldn't read (or larger than the receive limit) is
+                // a transport problem: retried.
+                Err(e) => Exchange::failed(format!("tasks: reading body: {e}")),
+            },
+            false,
+        )
     }
 }
 
@@ -499,6 +603,116 @@ mod tests {
             } else {
                 assert!(result.unwrap_err().retryable, "{status}");
             }
+        }
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn only_one_exact_fence_on_the_paged_endpoint_marks_a_response() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cases = [
+            (true, 410, "", false),
+            (
+                true,
+                410,
+                "Metro-Tasks-Fence: superseded\r\nMetro-Tasks-Fence: superseded\r\n",
+                false,
+            ),
+            (
+                true,
+                410,
+                "Metro-Tasks-Fence: superseded, superseded\r\n",
+                false,
+            ),
+            (true, 410, "Metro-Tasks-Fence: Superseded\r\n", false),
+            (true, 410, "Metro-Tasks-Fence: superseded\r\n", true),
+            (false, 410, "Metro-Tasks-Fence: superseded\r\n", false),
+            (true, 503, "Metro-Tasks-Fence: superseded\r\n", false),
+        ];
+        let server = std::thread::spawn(move || {
+            for (paged, status, headers, _) in cases {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(&s);
+                let mut line = String::new();
+                input.read_line(&mut line).unwrap();
+                let path = if paged {
+                    paging::REPORT_PATH
+                } else {
+                    metro_runner_ext::tasks::TASKS_PATH
+                };
+                assert!(line.starts_with(&format!("POST {path} ")));
+                let mut authorized = false;
+                loop {
+                    line.clear();
+                    assert!(input.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    authorized |= line.eq_ignore_ascii_case("Authorization: Bearer test-token\r\n");
+                }
+                assert!(authorized);
+                write!(s, "HTTP/1.1 {status} response\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let client = ServerClient::with(
+            &format!("http://{addr}"),
+            "test-token",
+            Duration::from_secs(3),
+        );
+        for (paged, status, _, expected) in cases {
+            let path = if paged {
+                paging::REPORT_PATH
+            } else {
+                metro_runner_ext::tasks::TASKS_PATH
+            };
+            let (response, marked) = client.task_exchange(path, &[], paged, None);
+            assert_eq!(response.status, Some(status));
+            assert_eq!(marked, expected);
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn task_reports_are_classified_by_status_even_when_the_body_breaks() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        // Each answer promises more body than it sends, then hangs up.
+        let answers = [
+            "401 Unauthorized",
+            "404 Not Found",
+            "413 Payload Too Large",
+            "503 Service Unavailable",
+            "200 OK",
+        ];
+        let handle = std::thread::spawn(move || {
+            for status in answers {
+                let (mut s, _) = server.accept().unwrap();
+                // The whole request (it ends with the report's last brace).
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !got.ends_with(b"[]}") {
+                    let n = s.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    got.extend_from_slice(&buf[..n]);
+                }
+                write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{{\"st"
+                )
+                .unwrap();
+            }
+        });
+        let client = ServerClient::with_proxy(&base, "tok", Duration::from_secs(5), None);
+        let body = r#"{"instance":"ri-0000000000000001","gen":0,"tasks":[]}"#;
+        for expected in [Some(401), Some(404), Some(413), Some(503), None] {
+            let ex = client.post_tasks(body);
+            assert_eq!(ex.status, expected);
+            assert!(ex.body.is_empty());
         }
         handle.join().unwrap();
     }

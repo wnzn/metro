@@ -112,7 +112,8 @@ class VendorFixture(HTTPServer):
         if self.chat_calls == 0:
             names = {tool["function"]["name"] for tool in request.get("tools", [])
                      if tool.get("type") == "function"}
-            require(names == {"react_to_message"}, "unexpected tools on the device Chat route")
+            require(names == {"metro_docs_find", "metro_docs_read", "react_to_message"},
+                    "unexpected tools on the device Chat route")
             message = tool_reply(self.tool_id, {
                 "name": "react_to_message", "arguments": json.dumps({"emoji": "👀"}),
             })

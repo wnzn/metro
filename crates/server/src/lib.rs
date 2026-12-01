@@ -33,6 +33,7 @@ pub mod library_search;
 pub mod mentions;
 pub mod messages;
 pub mod meta;
+pub mod metro_docs;
 pub mod model_routing;
 pub mod monitoring;
 pub mod notifications;
@@ -56,6 +57,8 @@ mod space_context;
 pub mod space_prefs;
 pub mod spaces;
 pub mod steering;
+pub mod task_wakes;
+pub mod tasks;
 pub mod thread_deletion;
 pub mod tools;
 pub mod updates;
@@ -127,6 +130,9 @@ pub struct AppState {
     /// People's desktop apps that run the agent browser, and their jobs
     /// (memory only).
     pub browser: crate::browser::Hosts,
+    /// Background tasks: live output tails, report times and read orders
+    /// (memory only), and the runner host cache.
+    pub tasks: Arc<crate::tasks::Tasks>,
     /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
     pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
@@ -174,10 +180,11 @@ impl AppState {
             page_builds: Arc::new(Semaphore::new(crate::pages::generate::MAX_PAGE_BUILDS)),
             chat_runs: Arc::default(),
             compaction: Arc::default(),
-            decisions: Arc::default(),
+            decisions: Arc::new(crate::decisions::Pending::with_epoch(&db.epoch)),
             steering: Arc::default(),
             shell: Arc::default(),
             browser: crate::browser::Hosts::default(),
+            tasks: Arc::new(crate::tasks::Tasks::new()),
             web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
@@ -455,6 +462,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::admin_users::web_router())
         .merge(human)
         .merge(runner)
+        // Background tasks: the runner's task channel (its own body limit)
+        // and the members' list and Stop.
+        .merge(crate::tasks::router())
         .merge(root)
         .with_state(state)
 }

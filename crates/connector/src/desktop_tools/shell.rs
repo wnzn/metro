@@ -16,7 +16,8 @@
 //!   running).
 //!
 //! The server decides whether a command may run before it queues the job;
-//! this module only runs it.
+//! this module only runs it. Background tasks ([`super::tasks`]) start
+//! through the same `platform` shell and process tree.
 
 use std::fs::File;
 use std::path::Path;
@@ -29,6 +30,9 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 
+#[cfg(target_os = "linux")]
+mod proc_view;
+
 pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
 pub const MAX_TIMEOUT_SECS: u64 = 600;
 pub const MAX_STREAM_BYTES: usize = 64 * 1024;
@@ -36,6 +40,34 @@ pub const MAX_STREAM_BYTES: usize = 64 * 1024;
 pub const MAX_COMMAND_BYTES: usize = 16 * 1024;
 /// How long output is still read after the process group was killed.
 const DRAIN: Duration = Duration::from_secs(2);
+
+/// The shell's observed status is independent of process-group cleanup.
+#[derive(Default)]
+pub(super) struct TaskObservation {
+    status: Mutex<Option<std::process::ExitStatus>>,
+    #[cfg(all(test, unix))]
+    force_unknown_probe: bool,
+}
+
+impl TaskObservation {
+    #[cfg(all(test, unix))]
+    pub fn with_unknown_probe() -> Self {
+        Self {
+            force_unknown_probe: true,
+            ..Self::default()
+        }
+    }
+
+    fn record(&self, status: Option<std::process::ExitStatus>) {
+        if let Some(status) = status {
+            *self.status.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+        }
+    }
+
+    pub fn status(&self) -> Option<std::process::ExitStatus> {
+        *self.status.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -183,15 +215,18 @@ pub async fn run(
         End::Stopped
     } else {
         tokio::select! {
-            s = child.wait() => s.map(End::Exited).unwrap_or(End::Failed),
+            s = platform::wait_then_kill_group(&mut child, &tree) => {
+                s.map(End::Exited).unwrap_or(End::Failed)
+            }
             _ = tokio::time::sleep(req.timeout) => End::TimedOut,
             _ = stop.changed() => End::Stopped,
             _ = cancelled => End::Cancelled,
         }
     };
-    // Whatever is still running in the group goes, in every case.
-    tree.kill();
-    let _ = child.kill().await;
+    // Whatever is still running in the group goes, in every case, while the
+    // shell isn't reaped yet (its pid keeps the group id from being reused);
+    // then the tree is disarmed so nothing signals that id again.
+    let _ = platform::kill_before_wait(&mut child, &tree);
     let _ = child.wait().await;
     for r in readers.into_iter().flatten() {
         let abort = r.abort_handle();
@@ -250,7 +285,36 @@ pub(super) mod platform {
     use std::os::fd::AsRawFd;
     use std::path::Path;
 
+    /// `workspace.shell`: the shell also dies with this runner's thread
+    /// (Linux `PR_SET_PDEATHSIG`).
     pub fn command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        build(command, dir, dir_path, true)
+    }
+
+    /// A background task ([`super::super::tasks`]): the same shell,
+    /// environment and process group, without the parent-death signal. A
+    /// task must not die with whichever runtime thread spawned it, and after
+    /// a crash its group leader has to stay alive so that the next start can
+    /// recognise the group (pid and start time) and kill all of it.
+    pub fn task_command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        // Only the fixed wrapper runs before the runner persists the process
+        // identity. EOF (including a runner crash) leaves the command unrun.
+        let mut cmd = build(
+            "IFS= read -r go && [ \"$go\" = go ] && exec /bin/sh -c \"$1\" </dev/null",
+            dir,
+            dir_path,
+            false,
+        );
+        cmd.arg("/bin/sh").arg(command);
+        cmd
+    }
+
+    fn build(
+        command: &str,
+        dir: &File,
+        dir_path: &Path,
+        death_signal: bool,
+    ) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new("/bin/sh");
         cmd.arg("-c").arg(command).env_clear();
         match std::env::var_os("PATH").filter(|v| !v.is_empty()) {
@@ -272,38 +336,372 @@ pub(super) mod platform {
                     return Err(std::io::Error::last_os_error());
                 }
                 #[cfg(target_os = "linux")]
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                if death_signal && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = death_signal;
                 Ok(())
             });
         }
         cmd
     }
 
-    /// The child's process group (its pid, from `process_group(0)`).
-    pub struct Tree(Option<libc::pid_t>);
+    /// The child's process group (its pid, from `process_group(0)`), or 0
+    /// once disarmed.
+    ///
+    /// The group is signalled only while its leader is verified to still be
+    /// this process's own unreaped child ([`leader`]): running, or exited
+    /// but not yet reaped. Either way its pid, and so the group id, can't
+    /// belong to anyone else. The check and the signal can't be separated by
+    /// a reap: the leader is reaped only by polling its `Child` in the task
+    /// that owns it, and this check and `kill` run synchronously in between.
+    /// A leader that is no longer ours (`ECHILD`: already reaped) disarms
+    /// the tree; nothing is ever signalled after that.
+    pub struct Tree(std::sync::atomic::AtomicI32);
+
+    /// What `waitid(WNOHANG | WNOWAIT)` says about the group leader.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Leader {
+        Running,
+        /// Exited and not yet reaped: verified, still ours.
+        ExitedUnreaped,
+        /// No longer our child to wait for (reaped, or an error): never
+        /// signal its group.
+        NotOurs,
+    }
+
+    pub fn leader(pid: libc::pid_t) -> Leader {
+        observe_leader(pid).0
+    }
+
+    fn observe_leader(pid: libc::pid_t) -> (Leader, Option<std::process::ExitStatus>) {
+        loop {
+            // SAFETY: a zeroed siginfo_t is a valid out-parameter.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: waitid on our own child; WNOWAIT leaves it unreaped,
+            // WNOHANG doesn't block.
+            let r = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if r == 0 {
+                if info.si_signo != libc::SIGCHLD {
+                    return (Leader::Running, None);
+                }
+                use std::os::unix::process::ExitStatusExt;
+                // SAFETY: waitid wrote a SIGCHLD record for our child.
+                let status = unsafe { info.si_status() };
+                let raw = match info.si_code {
+                    libc::CLD_EXITED => Some((status & 0xff) << 8),
+                    libc::CLD_KILLED => Some(status & 0x7f),
+                    libc::CLD_DUMPED => Some((status & 0x7f) | 0x80),
+                    _ => None,
+                };
+                return (
+                    Leader::ExitedUnreaped,
+                    raw.map(std::process::ExitStatus::from_raw),
+                );
+            }
+            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                return (Leader::NotOurs, None);
+            }
+        }
+    }
 
     impl Tree {
         pub fn new(child: &tokio::process::Child) -> std::io::Result<Tree> {
-            Ok(Tree(
-                child.id().map(|p| p as libc::pid_t).filter(|p| *p > 1),
-            ))
+            let pg = child
+                .id()
+                .and_then(|p| libc::pid_t::try_from(p).ok())
+                .filter(|p| *p > 1)
+                .ok_or_else(|| std::io::Error::other("the command already ended"))?;
+            Ok(Tree(std::sync::atomic::AtomicI32::new(pg)))
+        }
+
+        /// The process group id, while armed.
+        pub fn group(&self) -> Option<libc::pid_t> {
+            Some(self.0.load(std::sync::atomic::Ordering::SeqCst)).filter(|p| *p > 1)
+        }
+
+        /// Ask the whole group to end (`SIGTERM`).
+        pub fn terminate(&self) {
+            self.signal(libc::SIGTERM);
         }
 
         pub fn kill(&self) {
-            if let Some(pg) = self.0 {
-                // SAFETY: signals the process group created for this child.
-                unsafe {
-                    libc::kill(-pg, libc::SIGKILL);
-                }
+            self.signal(libc::SIGKILL);
+        }
+
+        /// Never signal the group again. Call before the leader is reaped:
+        /// after reaping, its id may belong to someone else.
+        pub fn disarm(&self) {
+            self.0.store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn signal(&self, sig: libc::c_int) -> bool {
+            let Some(pg) = self.group() else { return false };
+            if leader(pg) == Leader::NotOurs {
+                self.disarm();
+                return false;
             }
+            // SAFETY: the group's leader is our unreaped child (checked just
+            // above, with no reap possible in between), so the id is ours.
+            (unsafe { libc::kill(-pg, sig) } == 0)
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         }
     }
 
     impl Drop for Tree {
         fn drop(&mut self) {
             self.kill();
+        }
+    }
+
+    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) -> bool {
+        let signalled = tree.signal(libc::SIGKILL);
+        // `kill` disarms on ownership loss. Do not fall back to signalling
+        // the numeric child pid in that case.
+        if tree.group().is_some() {
+            let _ = child.start_kill();
+        }
+        tree.disarm();
+        signalled
+    }
+
+    /// How often an exit is looked for without reaping.
+    const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+    /// Wait for the shell to exit, kill what is left in its group while the
+    /// shell is verified unreaped, disarm the tree, then reap it. If the
+    /// shell is no longer ours (already reaped), nothing is signalled.
+    pub async fn wait_then_kill_group(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        let signalled = if let Some(pg) = tree.group() {
+            loop {
+                match leader(pg) {
+                    Leader::Running => tokio::time::sleep(EXIT_POLL).await,
+                    Leader::ExitedUnreaped => break tree.signal(libc::SIGKILL),
+                    Leader::NotOurs => break false,
+                }
+            }
+        } else {
+            false
+        };
+        tree.disarm();
+        let status = child.wait().await?;
+        if signalled {
+            Ok(status)
+        } else {
+            Err(std::io::Error::other(
+                "could not confirm process-group cleanup",
+            ))
+        }
+    }
+
+    /// Wait for a task's leader without reaping it, then check its group.
+    /// Unlike foreground shell jobs, task shutdown requires confirmation.
+    pub async fn wait_then_confirm_task(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+        observation: &super::TaskObservation,
+    ) -> bool {
+        if let Some(pg) = tree.group() {
+            loop {
+                let (state, status) = observe_leader(pg);
+                observation.record(status);
+                if state != Leader::Running {
+                    break;
+                }
+                tokio::time::sleep(EXIT_POLL).await;
+            }
+        }
+        kill_then_confirm_task(child, tree, observation).await
+    }
+
+    pub async fn kill_then_confirm_task(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+        observation: &super::TaskObservation,
+    ) -> bool {
+        let Some(pg) = tree.group() else {
+            return false;
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let confirmed = tree.signal(libc::SIGKILL)
+            && confirm_group(pg, deadline, observation, |pg, deadline| async move {
+                #[cfg(test)]
+                if observation.force_unknown_probe {
+                    return None;
+                }
+                live_group(pg, deadline).await
+            })
+            .await;
+        // Reap only after the check. Never revisit this numeric PGID after
+        // reaping (not even on a timeout). An unexited child is left with
+        // Tokio's kill-on-drop/reaper, but is not reported as confirmed.
+        let (state, status) = observe_leader(pg);
+        observation.record(status);
+        tree.disarm();
+        if state != Leader::ExitedUnreaped {
+            return false;
+        }
+        let reaped = child.wait().await.ok();
+        observation.record(reaped);
+        confirmed && reaped.is_some()
+    }
+
+    async fn confirm_group<F, Fut>(
+        pg: libc::pid_t,
+        deadline: tokio::time::Instant,
+        observation: &super::TaskObservation,
+        mut probe: F,
+    ) -> bool
+    where
+        F: FnMut(libc::pid_t, tokio::time::Instant) -> Fut,
+        Fut: std::future::Future<Output = Option<bool>>,
+    {
+        let result = tokio::time::timeout_at(deadline, async {
+            let mut empty = false;
+            loop {
+                let (state, status) = observe_leader(pg);
+                observation.record(status);
+                match state {
+                    Leader::NotOurs => return false,
+                    Leader::Running => {}
+                    Leader::ExitedUnreaped => {
+                        // SAFETY: reads the group of our still-unreaped child.
+                        if unsafe { libc::getpgid(pg) } != pg {
+                            return false;
+                        }
+                        match probe(pg, deadline).await {
+                            None => return false, // Cannot inspect the full group.
+                            Some(true) => empty = false,
+                            Some(false) if empty => {
+                                // Check ownership again after both scans. Keep
+                                // the zombie pinned until the caller reaps it.
+                                return tokio::time::Instant::now() < deadline
+                                    && leader(pg) == Leader::ExitedUnreaped
+                                    && unsafe { libc::getpgid(pg) } == pg;
+                            }
+                            Some(false) => empty = true,
+                        }
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        result.unwrap_or(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn live_group(pg: libc::pid_t, deadline: tokio::time::Instant) -> Option<bool> {
+        let deadline = deadline.into_std();
+        tokio::task::spawn_blocking(move || super::proc_view::live_group(pg, deadline))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    async fn live_group(_pg: libc::pid_t, _deadline: tokio::time::Instant) -> Option<bool> {
+        None // No complete process-group view available.
+    }
+
+    #[cfg(test)]
+    mod task_confirmation_tests {
+        use super::*;
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn task_cleanup_checks_a_real_group_before_reaping() {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", "sleep 60 & exit 0"])
+                .process_group(0)
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let tree = Tree::new(&child).unwrap();
+            let pg = tree.group().unwrap();
+            while leader(pg) == Leader::Running {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            let obs = super::super::TaskObservation::default();
+            assert_eq!(
+                live_group(
+                    pg,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(1)
+                )
+                .await,
+                Some(true)
+            );
+            assert!(wait_then_confirm_task(&mut child, &tree, &obs).await);
+            assert!(obs.status().unwrap().success());
+            assert_eq!(leader(pg), Leader::NotOurs);
+            assert!(tree.group().is_none());
+        }
+
+        #[tokio::test]
+        async fn an_exited_leader_is_not_confirmation_while_a_descendant_is_live() {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", "exit 0"])
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let pg = child.id().unwrap() as libc::pid_t;
+            while leader(pg) == Leader::Running {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(leader(pg), Leader::ExitedUnreaped);
+            let now = tokio::time::Instant::now();
+            let mut probes = 0;
+            let obs = super::super::TaskObservation::default();
+            assert!(
+                !confirm_group(
+                    pg,
+                    now + std::time::Duration::from_millis(70),
+                    &obs,
+                    |_, _| {
+                        probes += 1;
+                        std::future::ready(Some(true))
+                    }
+                )
+                .await
+            );
+            assert!(probes > 0);
+            assert_eq!(
+                leader(pg),
+                Leader::ExitedUnreaped,
+                "identity remained pinned"
+            );
+            assert!(
+                confirm_group(
+                    pg,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+                    &obs,
+                    |_, _| { std::future::ready(Some(false)) }
+                )
+                .await
+            );
+            child.wait().await.unwrap();
+            assert!(
+                !confirm_group(
+                    pg,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+                    &obs,
+                    |_, _| -> std::future::Ready<Option<bool>> {
+                        panic!("must not probe an unowned group")
+                    }
+                )
+                .await
+            );
         }
     }
 }
@@ -316,8 +714,9 @@ pub(super) mod platform {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -347,6 +746,12 @@ pub(super) mod platform {
         }
         cmd.env("TERM", "dumb").env("METRO_SPACE_ROOT", dir_path);
         cmd
+    }
+
+    /// A background task: the same as `workspace.shell` (Windows has no
+    /// parent-death signal; the job object ends the task if this app dies).
+    pub fn task_command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        self::command(command, dir, dir_path)
     }
 
     /// A job object holding the command and everything it starts; closing
@@ -392,6 +797,77 @@ pub(super) mod platform {
                 TerminateJobObject(self.0, 1);
             }
         }
+
+        /// Windows has no graceful signal for a process without a console:
+        /// the same as [`Tree::kill`].
+        pub fn terminate(&self) {
+            self.kill();
+        }
+
+        pub async fn confirm_empty(&self) -> bool {
+            loop {
+                let empty = {
+                    // SAFETY: initialized output storage and a valid job handle.
+                    let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                        unsafe { std::mem::zeroed() };
+                    let status = unsafe {
+                        QueryInformationJobObject(
+                            self.0,
+                            JobObjectBasicAccountingInformation,
+                            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if status == 0 {
+                        return false;
+                    }
+                    info.ActiveProcesses == 0
+                };
+                if empty {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+
+    /// Wait for the shell to exit, then end what is left in its job.
+    pub async fn wait_then_kill_group(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+    ) -> std::io::Result<std::process::ExitStatus> {
+        let s = child.wait().await;
+        tree.kill();
+        s
+    }
+
+    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) -> bool {
+        tree.kill();
+        let _ = child.start_kill();
+        true // The supervisor checks the job's active count after reaping.
+    }
+
+    pub async fn wait_then_confirm_task(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+        observation: &super::TaskObservation,
+    ) -> bool {
+        let status = wait_then_kill_group(child, tree).await.ok();
+        observation.record(status);
+        status.is_some()
+            && tokio::time::timeout(std::time::Duration::from_secs(2), tree.confirm_empty())
+                .await
+                .unwrap_or(false)
+    }
+
+    pub async fn kill_then_confirm_task(
+        child: &mut tokio::process::Child,
+        tree: &Tree,
+        observation: &super::TaskObservation,
+    ) -> bool {
+        kill_before_wait(child, tree);
+        wait_then_confirm_task(child, tree, observation).await
     }
 
     impl Drop for Tree {
@@ -598,6 +1074,62 @@ mod tests {
             .parse()
             .unwrap();
         wait_gone(pid).await;
+    }
+
+    #[tokio::test]
+    async fn the_group_is_killed_before_the_shell_is_reaped_then_disarmed() {
+        let (_t, f, p) = dir();
+        let mut cmd = platform::command("sleep 60 & echo $! > bg.pid; exit 5", &f, &p);
+        let mut child = cmd.spawn().unwrap();
+        let tree = platform::Tree::new(&child).unwrap();
+        let pg = tree.group().unwrap();
+        let s = platform::wait_then_kill_group(&mut child, &tree)
+            .await
+            .unwrap();
+        assert_eq!(s.code(), Some(5));
+        // Disarmed: a later kill or drop signals nothing (the id may be
+        // reused once reaped).
+        assert_eq!(tree.group(), None);
+        let pid: i32 = std::fs::read_to_string(p.join("bg.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        wait_gone(pid).await;
+        assert!(pg > 1);
+    }
+
+    #[tokio::test]
+    async fn a_leader_that_is_not_ours_is_never_signalled() {
+        let (_t, f, p) = dir();
+        // Exited, not reaped: verified ours.
+        let mut child = platform::command("exit 0", &f, &p).spawn().unwrap();
+        let tree = platform::Tree::new(&child).unwrap();
+        let pg = tree.group().unwrap();
+        for _ in 0..100 {
+            if platform::leader(pg) == platform::Leader::ExitedUnreaped {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(platform::leader(pg), platform::Leader::ExitedUnreaped);
+        // Reaped behind the tree's back: no longer ours, so a kill signals
+        // nothing and disarms it.
+        child.wait().await.unwrap();
+        assert_eq!(platform::leader(pg), platform::Leader::NotOurs);
+        tree.kill();
+        assert_eq!(tree.group(), None);
+        // A running one is ours.
+        let mut child = platform::command("sleep 60", &f, &p).spawn().unwrap();
+        let tree = platform::Tree::new(&child).unwrap();
+        assert_eq!(
+            platform::leader(tree.group().unwrap()),
+            platform::Leader::Running
+        );
+        let s = platform::wait_then_kill_group(&mut child, &tree);
+        tree.kill();
+        let s = s.await.unwrap();
+        assert!(!s.success());
     }
 
     #[tokio::test]

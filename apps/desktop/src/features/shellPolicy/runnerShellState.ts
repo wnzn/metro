@@ -10,11 +10,13 @@
 // - Every answer is applied only if the session, account and request are
 //   still current.
 
-import { batch, signal } from "nsh";
+import { batch, effect, signal } from "nsh";
 import { ApiError } from "../../api/client";
 import type { RunnerShellPolicy, ShellApprover, ShellMode, ShellPolicy } from "../../api/shell";
-import { apiClient, disconnect, isAborted, onSessionEnd, readHostedAccess, sessionGuard } from "../../store";
+import { apiClient, disconnect, isAborted, onSessionEnd, readHostedAccess, sessionGuard, settingsOpen, settingsSection } from "../../store";
 import { runnerSessionKey } from "../../runnersState";
+import { CLASSIFY_UNAVAILABLE } from "./copy";
+import { noteSettingsPolicySaved, registeredPolicyKey } from "./settingsPolicyChanges";
 
 type Entry = { policy: RunnerShellPolicy | null; loading: boolean; error: string | null };
 
@@ -23,6 +25,13 @@ const notices = signal<Record<string, { ok: boolean; message: string }>>({});
 /** `default:<runner id>` or `space:<runner id>:<space id>` while it saves. */
 export const runnerShellBusy = signal<string | null>(null);
 const seq = new Map<string, number>();
+
+// A new visit to Runners must not inherit an earlier visit's permission to
+// invalidate the composer, even when the same runner is still selected.
+let settingsVisit: symbol | null = null;
+effect(() => {
+  settingsVisit = settingsOpen() && settingsSection() === "runners" ? Symbol() : null;
+});
 
 onSessionEnd(() => {
   seq.clear();
@@ -64,7 +73,7 @@ function readError(error: unknown): string {
 
 function saveError(error: unknown, organization: boolean): string {
   const status = error instanceof ApiError ? error.status : null;
-  if (status === 400) return organization ? "Organization runners can't use “Ask when Decisions flags it”. Nothing was saved." : "The server refused this policy. Nothing was saved.";
+  if (status === 400) return organization ? `${CLASSIFY_UNAVAILABLE} Nothing was saved.` : "The server refused this policy. Nothing was saved.";
   if (status === 403) return "Only whoever manages this runner can change this.";
   if (status === 404) return "This runner isn't attached to that Space any more, or is no longer available. Nothing was saved.";
   return "The server did not confirm the change. Check the policy before trying again.";
@@ -85,19 +94,25 @@ export async function loadRunnerShell(runnerId: string): Promise<void> {
   }
 }
 
-async function save(runnerId: string, busy: string, send: () => Promise<RunnerShellPolicy>, done: string) {
+async function save(runnerId: string, busy: string, send: () => Promise<RunnerShellPolicy>, done: string, spaceId?: string) {
   const c = apiClient();
   const current = runnerShell(runnerId)?.policy;
   if (!c || !current || runnerShellBusy()) return;
   const valid = guard(runnerId);
+  const visit = settingsVisit;
   runnerShellBusy.set(busy);
   notice(runnerId, null);
   try {
     const policy = await send();
     if (!valid()) return;
+    if (policy.runnerId !== runnerId) throw new ApiError("protocol", "The server did not confirm the requested runner.");
     batch(() => {
       put(runnerId, { policy, loading: false, error: null });
       notice(runnerId, { ok: true, message: done });
+      if (visit && visit === settingsVisit) {
+        noteSettingsPolicySaved(policy.spaces.filter(s => s.spaceName !== null && (spaceId === undefined || s.spaceId === spaceId))
+          .map(s => s.spaceId), registeredPolicyKey(runnerId));
+      }
     });
   } catch (error) {
     if (!valid() || isAborted(error)) return;
@@ -124,5 +139,5 @@ export function saveRunnerShellSpace(runnerId: string, spaceId: string, policy: 
   const c = apiClient();
   if (!c || !runnerShell(runnerId)?.policy?.spaces.some((s) => s.spaceId === spaceId)) return Promise.resolve();
   return save(runnerId, `space:${runnerId}:${spaceId}`, () => c.setRunnerSpaceShellPolicy(runnerId, spaceId, policy),
-    policy.mode === null && policy.approver === null ? "This Space now inherits the default." : "Space override saved.");
+    policy.mode === null && policy.approver === null ? "This Space now inherits the default." : "Space override saved.", spaceId);
 }

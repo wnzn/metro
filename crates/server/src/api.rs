@@ -458,8 +458,12 @@ pub async fn issue_runner_token(
     let token = new_runner_token().map_err(ApiError::internal)?;
     let hash = runner_token_hash(&token);
     let space_id = space.id.clone();
-    let Some(generation) = db(&state, move |db| db.set_runner_token(&space_id, &hash)).await?
-    else {
+    let (generation, ended) = db(&state, move |db| {
+        db.set_runner_token_ended(&space_id, &hash)
+    })
+    .await?;
+    state.tasks.announce(&ended);
+    let Some(generation) = generation else {
         return Err(ApiError::conflict(
             "this Space uses a registered runner; its token is managed from the runner \
              (POST /v1/runners/{id}/token). Detach it first to pair a dedicated runner",
@@ -485,7 +489,10 @@ pub async fn revoke_runner_token(
     }
     let space = owner_of(&state, &sid, &who).await?;
     let space_id = space.id.clone();
-    let Some(generation) = db(&state, move |db| db.clear_runner_token(&space_id)).await? else {
+    let (generation, ended) = db(&state, move |db| db.clear_runner_token_ended(&space_id)).await?;
+    // Its background tasks were stopped (`runner_changed`).
+    state.tasks.announce(&ended);
+    let Some(generation) = generation else {
         return Err(ApiError::conflict(
             "this Space uses a registered runner; detach it with DELETE /v1/spaces/{sid}/runner",
         ));
@@ -1631,27 +1638,34 @@ pub async fn stop_run(
 pub async fn runner_claim(
     State(state): State<AppState>,
     runner: Runner,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let update = crate::updates::on_claim(&state, &runner, crate::updates::claim_body(&body)).await;
+    let body = crate::updates::claim_body(&body);
+    let Some(token) = crate::tasks::presented_token(&headers) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let update = crate::updates::on_claim(&state, &runner, runner_token_hash(token), body).await;
     let protocol = runner.protocol;
-    let jobs = state.jobs.clone();
-    let claimed = db(&state, move |db| {
-        db.with_runner_queue_access(&runner.spaces, |spaces| {
-            jobs.claim_at(&runner.claimer(), spaces)
-        })
-    })
-    .await;
-    let mut response = match claimed {
-        Ok(Some(mut job)) => {
+    let (job, offer) = match crate::tasks::paging::claim(&state, runner, &headers, body).await {
+        Ok(claimed) => claimed,
+        Err(e) => return e.into_response(),
+    };
+    let mut response = match job {
+        Some(mut job) => {
             if protocol < 2 {
                 job.space_id = None;
             }
             (StatusCode::OK, Json(job)).into_response()
         }
-        Ok(None) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => return e.into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
     };
+    if let Some(epoch) = offer {
+        response.headers_mut().insert(
+            metro_runner_ext::tasks::paging::OFFER_HEADER,
+            HeaderValue::from(epoch),
+        );
+    }
     if let Some(version) = update
         && let Ok(value) = HeaderValue::from_str(&version)
     {
@@ -1673,6 +1687,7 @@ pub async fn runner_result(
     State(state): State<AppState>,
     runner: Runner,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
     body: JsonBody<JobResult>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let Json(body) = body?;
@@ -1686,14 +1701,7 @@ pub async fn runner_result(
         ok: body.ok,
         output: body.output,
     };
-    let jobs = state.jobs.clone();
-    match db(&state, move |db| {
-        db.with_runner_queue_access(&runner.spaces, |spaces| {
-            jobs.complete_at(&runner.claimer(), spaces, &id, outcome)
-        })
-    })
-    .await?
-    {
+    match crate::tasks::paging::complete(&state, runner, &headers, id, outcome).await? {
         Ok(()) => Ok(Json(json!({"accepted": true}))),
         // A retried delivery of a result we already have: acknowledge it so
         // the runner stops retrying, but say it was not used.

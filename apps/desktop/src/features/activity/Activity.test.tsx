@@ -10,7 +10,7 @@ import { launched } from "../../../test/launched";
 import { readShellApproval } from "../../api/shell";
 
 type F = ReturnType<typeof world>;
-type Act = { id: string; name: string; source: "agent" | "demo"; phase?: string };
+type Act = { id: string; name: string; source: "agent" | "demo"; phase?: string; woken_by?: string[]; steered?: number; agent?: unknown };
 
 async function signedIntoAcme(f: F, user: "alice" | "bob" = "alice", options: { reducedMotion?: boolean } = {}) {
   const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width: 1200, height: 800, ...options });
@@ -46,6 +46,7 @@ const shown = (app: App, s: string) => app.shows(s);
 
 function shellApproval(f: F, options: {
   room?: string; canDecide?: boolean; refuse?: number; actor?: string; command?: string;
+  background?: boolean;
   listOverride?: { command?: string; room_id?: string; run_id?: string };
 } = {}) {
   const room = options.room ?? "lobby";
@@ -61,6 +62,7 @@ function shellApproval(f: F, options: {
     reason_code: "policy",
     reason: "Shell commands on this runner need approval.",
     expires_at: new Date(Date.now() + 600_000).toISOString(),
+    ...(options.background ? { background: true } : {}),
   };
   post(f, { kind: "activity", actor: "agent", text: "", activity: phase(activity, "started") }, key);
   post(f, { kind: "tool_call", actor: "agent", text: `workspace.shell ${JSON.stringify({ command: pending.command, timeout_secs: 120 })}`, activity }, key);
@@ -96,6 +98,71 @@ function shellApproval(f: F, options: {
   };
   return { pending, decisions, resolve, reads: () => reads };
 }
+
+test("task endings, wake headers and command mode changes are scoped transcript activity", async () => {
+  const f = world();
+  const taskId = "tk-0000000000000001";
+  const task = {
+    task_id: taskId, state: "stopped", label: "dev server", command: "not shown", stop_reason: "person",
+    stopped_by: { kind: "person", id: "bob", name: "Bob" }, runtime_ms: 734000, tail: "bounded output", wake: "run",
+  };
+  const ended = post(f, { kind: "task_ended", actor: "system", text: JSON.stringify(task) });
+  const wake = turn("wake");
+  post(f, { kind: "activity", actor: "agent", text: "", activity: { ...phase(wake, "started"), woken_by: [taskId] } });
+  post(f, { kind: "activity", actor: "agent", text: "", activity: phase(wake, "completed") });
+  const live = post(f, { kind: "task_ended", actor: "system",
+    text: JSON.stringify({ ...task, task_id: "tk-0000000000000002", label: "builder", tail: "" }) });
+  post(f, { kind: "steered", actor: "agent", text: "", activity: { ...turn("live"), steered: live.id,
+    agent: { id: "ag-1", name: "Builder", handle: "builder" } } });
+  const mode = post(f, { kind: "shell_mode_changed", actor: "system", text: JSON.stringify({
+    from: "approve", to: "allow", effective: "approve", downgraded_reason: "built_in_multiple_spaces", by: { id: "alice", name: "Alice" },
+  }) });
+  const forged = post(f, { kind: "task_ended", actor: "bob", text: JSON.stringify({ ...task, label: "forged activity" }) });
+  const app = await signedIntoAcme(f);
+  await app.waitFor(`id:task-ended:${ended.id}`);
+  expect(app.shows("text:stopped by Bob · ran 12 min")).toBe(true);
+  expect(app.shows("text:not shown")).toBe(false);
+  expect(app.shows(`id:task-ended:${forged.id}`)).toBe(false);
+  expect(app.shows(`id:reply:${ended.id}`)).toBe(false);
+  expect(app.shows("id:activity-wake:agent:wake")).toBe(true);
+  expect(app.shows(`id:task-told:${ended.id}`)).toBe(false);
+  expect(app.shows("text:Told @builder while it was working")).toBe(true);
+  expect(app.shows(`id:steered:${live.id}`)).toBe(false);
+  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:Allow all`)).toBe(true);
+  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:/works as Ask every time/`)).toBe(true);
+  expect(app.shows("text:bounded output")).toBe(false);
+  await app.press(`id:task-output-toggle:${ended.id}`);
+  await app.waitFor("text:bounded output");
+  await app.press(`id:task-output-toggle:${ended.id}`);
+  expect(app.shows("text:bounded output")).toBe(false);
+});
+
+test("background shell approval has the same decision controls and explains its lifetime", async () => {
+  const f = world();
+  shellApproval(f, { background: true });
+  const app = await signedIntoAcme(f);
+  await app.waitFor("id:shell-approve:sa-0123456789abcdef");
+  expect(app.shows("id:shell-deny:sa-0123456789abcdef")).toBe(true);
+  expect(app.shows("id:shell-approval-background:sa-0123456789abcdef")).toBe(true);
+  expect(app.shows("text:Keeps running after this run until it exits or someone stops it.")).toBe(true);
+});
+
+test("a cross-room task delivery receipt annotates only its origin task row", async () => {
+  const f = world();
+  f.addRoom("acme", { id: "build", name: "Build", parent_room_id: "lobby" });
+  const ended = post(f, { kind: "task_ended", actor: "system", text: JSON.stringify({
+    task_id: "tk-0000000000000001", state: "exited", label: "dev server", exit_code: 0, wake: "run",
+  }) });
+  const agent = { id: "ag-0123456789abcdef", name: "Builder", handle: "builder" };
+  const originReceipt = { ...turn("cross-room-run", agent.name), steered: ended.id, agent };
+  const delivery = post(f, { kind: "steered", actor: "agent", text: "", activity: { ...originReceipt, name: "Build" } }, "acme/build");
+  const receipt = post(f, { kind: "steered", actor: "agent", text: "", activity: originReceipt });
+  const app = await signedIntoAcme(f);
+  await app.waitFor(`id:task-ended:${ended.id} >> text:Told @builder while it was working`);
+  expect(app.shows(`id:reply:${receipt.id}`)).toBe(false);
+  expect(app.shows(`id:steered:${delivery.id}`)).toBe(false);
+  expect(app.shows("id:activity:agent:cross-room-run")).toBe(false);
+});
 
 test("shell approval uses the server eligibility, posts one decision and displays the approver", async () => {
   const f = world();

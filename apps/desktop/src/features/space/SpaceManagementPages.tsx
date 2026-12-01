@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
+import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
@@ -133,6 +134,10 @@ export function RunnerPage() {
             }>
               <Badge testID="space-runner-status" tone={badge().tone} label={badge().label} />
             </SettingRow>
+            <If when={runner()}>
+              {(assigned) => <SettingRow label="Runner platform" testID="runner-platform-row"
+                description={`${assigned().name} · ${runnerPlatformLabel(assigned().platform)}`} />}
+            </If>
             <If when={runner()}>
               <SettingRow label={TEST_RUNNER_LABEL} testID="test-runner-row" description={`${TEST_RUNNER_DESCRIPTION}.${sameRoom() ? ` The listing is posted in # ${sameRoom()!.name}.` : ""}`}>
                 <TestRunnerAction spaceId={spaceSettingsFor()} paired={!!runner()} />

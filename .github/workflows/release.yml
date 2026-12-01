@@ -340,6 +340,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-connector --lib openai_oauth::store::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test built-in task Job Objects and platform reports on native Windows
+        run: |
+          $profileArgs = @(if ($env:PROFILE_FLAG) { $env:PROFILE_FLAG })
+          $tests = @(
+            'desktop_tools::tasks::tests::windows_tasks_run_in_cmd_and_stop_ends_the_job',
+            'desktop_tools::tasks::tests::windows_platform_is_reported_with_cmd'
+          )
+          foreach ($test in $tests) {
+            $output = cargo test --locked @profileArgs --target x86_64-pc-windows-msvc -p metro-connector --lib -- --exact $test
+            $status = $LASTEXITCODE
+            Write-Output $output
+            if ($status -ne 0) { exit $status }
+            if (-not ($output -match '^test result: ok\. 1 passed; 0 failed; 0 ignored;')) {
+              throw "Expected exactly one passing native Windows test: $test"
+            }
+          }
       # "Use locally" on Windows: the launcher's LocalServer starts the real
       # metro-server (socket handed over on stdin), the bridge binds the
       # session, and local tools or the installed runner answer Test runner,
