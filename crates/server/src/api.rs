@@ -1642,7 +1642,10 @@ pub async fn runner_claim(
     body: axum::body::Bytes,
 ) -> Response {
     let body = crate::updates::claim_body(&body);
-    let update = crate::updates::on_claim(&state, &runner, body).await;
+    let Some(token) = crate::tasks::presented_token(&headers) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let update = crate::updates::on_claim(&state, &runner, runner_token_hash(token), body).await;
     let protocol = runner.protocol;
     let (job, offer) = match crate::tasks::paging::claim(&state, runner, &headers, body).await {
         Ok(claimed) => claimed,

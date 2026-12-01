@@ -995,3 +995,37 @@ fn paging_keeps_original_group_even_if_tasks_end_in_the_same_millisecond() {
     assert_ne!(first[0].id, next[0].id);
     assert_eq!(next[0].state, TaskState::Exited);
 }
+
+#[test]
+fn an_existing_cursor_cannot_keep_expired_rows_visible_after_policy_decreases() {
+    let f = fixture();
+    let a = f.started("alice", "a");
+    let b = f.started("alice", "b");
+    let conn = f.db.lock();
+    let now = now_ms();
+    for (id, hours) in [(a, 1), (b, 12)] {
+        conn.execute(
+            "UPDATE runner_tasks SET state = 'exited', ended_at = ?2 WHERE id = ?1",
+            params![id, now - hours * 3_600_000i64],
+        )
+        .unwrap();
+    }
+    let (_, cursor) = list_page_at(&conn, &f.sid, ListFilter::Ended, None, None, 1, now).unwrap();
+    let cursor = Cursor::parse(&cursor.unwrap().encode()).unwrap();
+    conn.execute(
+        "UPDATE admin_settings SET ended_tasks_visible_hours = 6",
+        [],
+    )
+    .unwrap();
+    let (rows, _) = list_page_at(
+        &conn,
+        &f.sid,
+        ListFilter::Ended,
+        None,
+        Some(&cursor),
+        1,
+        now,
+    )
+    .unwrap();
+    assert!(rows.is_empty());
+}
