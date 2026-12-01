@@ -732,8 +732,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_ci_compiles_each_profile_once(self):
         rust = [s.get("run", "") for s in self.ci["jobs"]["rust"]["steps"]]
-        build = rust.index("cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
-                           "--bin metro-tui")
+        # The updater fixture builds separately with its own target directory and features.
+        expected = ("cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
+                    "--bin metro-tui --bin metro-desktop")
+        builds = [line.strip() for run in rust if "tests/e2e/updates.py" not in run
+                  for line in run.splitlines() if line.lstrip().startswith("cargo build ")]
+        self.assertEqual(builds, [expected])
+        build = rust.index(expected)
         self.assertLess(build, rust.index("cargo test --locked --workspace"))
         self.assertEqual([r for r in rust if "--release" in r], [])
         linux = steps_text(self.release["jobs"]["desktop-linux"])
@@ -785,15 +790,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn(" libasound2-dev ", host)
 
     def test_ci_runs_the_terminal_client_in_a_real_pty(self):
-        rust = self.ci["jobs"]["rust"]
-        builds = [s["run"] for s in rust["steps"] if "--bin metro-runner" in str(s.get("run", ""))]
-        self.assertEqual(builds, ["cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector "
-                                  "--bin metro-tui"])
-        pty = [s for s in rust["steps"] if "pty_qa.py" in str(s.get("run", ""))]
-        self.assertEqual(len(pty), 1)
-        self.assertLessEqual(pty[0]["timeout-minutes"], 10)
-        self.assertIn("python3 -B crates/tui/tests/pty_qa.py --bin-dir target/debug", pty[0]["run"])
-        self.assertIn("timeout --kill-after=", pty[0]["run"])
+        rust = self.ci["jobs"]["rust"]["steps"]
+        build, = [i for i, s in enumerate(rust) if s.get("run", "").startswith("cargo build ")]
+        (index, pty), = [(i, s) for i, s in enumerate(rust) if "pty_qa.py" in s.get("run", "")]
+        self.assertLess(build, index)
+        self.assertLessEqual(pty["timeout-minutes"], 10)
+        self.assertIn("python3 -B crates/tui/tests/pty_qa.py --bin-dir target/debug", pty["run"])
+        self.assertIn("timeout --kill-after=", pty["run"])
+
+    def test_ci_built_in_runner_task_fixture_uses_the_normal_build(self):
+        rust = self.ci["jobs"]["rust"]["steps"]
+        build, = [i for i, s in enumerate(rust) if s.get("run", "").startswith("cargo build ")]
+        (index, fixture), = [(i, s) for i, s in enumerate(rust)
+                             if "METRO_TEST_BUILTIN_DESKTOP_BIN" in s.get("run", "")]
+        self.assertLess(build, index)
+        self.assertEqual(fixture["run"],
+                         "METRO_TEST_BUILTIN_DESKTOP_BIN=target/debug/metro-desktop "
+                         "python3 tests/e2e/tasks.py --timeout 90")
+        self.assertEqual(set(fixture), {"name", "run"})
 
     def test_ci_feature_fixtures_use_the_normal_build_once(self):
         jobs = self.ci["jobs"]
