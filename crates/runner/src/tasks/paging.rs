@@ -48,7 +48,6 @@ struct Pending {
     successor: Position,
     walked: u64,
     final_page: bool,
-    ends: Vec<SentTail>,
 }
 
 enum Kind {
@@ -234,7 +233,6 @@ impl TaskTable {
             }
         };
         let now = Instant::now();
-        let mut ends = Vec::new();
         let mut issue = None;
         {
             let mut g = lock(&self.inner);
@@ -257,7 +255,6 @@ impl TaskTable {
                         let p = a.pending.take().unwrap();
                         a.next = p.successor;
                         a.page_retry.reset();
-                        ends = p.ends;
                         if p.final_page {
                             a.scan = None;
                             a.page_at = now + REPORT_EVERY;
@@ -299,22 +296,11 @@ impl TaskTable {
                 }
                 Kind::Open => unreachable!(),
             }
-            // Expired terminal entries are retired only after their
-            // terminal representation was enumerated and acknowledged.
-            for sent in &ends {
-                if g.tasks
-                    .get(&sent.id)
-                    .filter(|entry| entry.generation == sent.generation)
-                    .and_then(|e| e.end.as_ref())
-                    .is_some_and(|end| end.at.elapsed() >= wire::RETAIN_ENDED)
-                {
-                    g.remove(&sent.id);
-                }
-            }
         }
         // Orders are independent of progress. This transport cannot be
         // replaced; the sending lock holds until all effects are applied.
-        self.apply_guarded(orders, ends, |g| !g.paging.is_legacy() && !g.refused);
+        // A page ACK is cursor progress, not a per-task terminal receipt.
+        self.apply_guarded(orders, Vec::new(), |g| !g.paging.is_legacy() && !g.refused);
         issue.map_or(Ok(()), Err)
     }
 
@@ -412,7 +398,6 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
         // for JSON false before knowing whether a following entry exists.
         let mut size = bounded(&request, limit)?.len() + 1;
         let mut walked = scan.after;
-        let mut ends = Vec::new();
         let mut it = registrations.range((
             std::ops::Bound::Excluded(scan.after),
             std::ops::Bound::Included(scan.cutoff),
@@ -436,25 +421,15 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
                     ring.total(),
                     Some(ring.tail()),
                 ),
-                Some(end) => {
-                    let mut t = ReportedTask::ended(
-                        id,
-                        &e.space_id,
-                        e.started_at,
-                        ring.total(),
-                        if e.end_acked {
-                            String::new()
-                        } else {
-                            ring.tail()
-                        },
-                        end.ended,
-                        end.ended_at,
-                    );
-                    if e.end_acked {
-                        t.tail = None;
-                    }
-                    t
-                }
+                Some(end) => ReportedTask::ended(
+                    id,
+                    &e.space_id,
+                    e.started_at,
+                    ring.total(),
+                    ring.tail(),
+                    end.ended,
+                    end.ended_at,
+                ),
             };
             let bytes = serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
             let extra = bytes + usize::from(!page.tasks.is_empty());
@@ -464,14 +439,6 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
                 }
                 page.final_page = false;
                 break;
-            }
-            if e.end.is_some() {
-                ends.push(SentTail {
-                    id: id.clone(),
-                    generation: e.generation,
-                    seq: ring.seq(),
-                    ended: true,
-                });
             }
             size += extra;
             walked = registration;
@@ -489,7 +456,6 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
             successor,
             walked,
             final_page,
-            ends,
         });
     }
     Ok(Outbound {
@@ -634,6 +600,14 @@ mod tests {
             for n in 1..=count {
                 register(&t, n, &bytes, n == 1);
             }
+            lock(&t.inner)
+                .tasks
+                .get_mut(&wire::task_id(1))
+                .unwrap()
+                .end
+                .as_mut()
+                .unwrap()
+                .at = Instant::now() - wire::RETAIN_ENDED;
             open(&t, false);
             let mut sum = 0;
             let mut seen = BTreeSet::new();
@@ -677,8 +651,8 @@ mod tests {
             if count > 100 {
                 assert!(sum > wire::MAX_REPORT_BYTES);
             }
-            // Without any additional output the next scan refreshes all
-            // live tails, but not an already acknowledged final tail.
+            // The next scan refreshes live tails and repeats the expired
+            // terminal record: a page ACK does not settle that obligation.
             due_page(&t);
             t.paged_once(
                 &|_, body| {
@@ -686,8 +660,9 @@ mod tests {
                     let p = req.request.page.as_ref().unwrap();
                     assert_eq!(p.position.snapshot, 2);
                     assert_eq!(p.generation, count + 1);
-                    assert!(p.tasks[0].tail.is_none());
-                    assert!(p.tasks.iter().skip(1).all(|e| e.tail.is_some()));
+                    assert_eq!(p.tasks[0].id, wire::task_id(1));
+                    assert!(p.tasks[0].ended.is_some());
+                    assert!(p.tasks.iter().all(|e| e.tail.is_some()));
                     acknowledge(&req)
                 },
                 budget,
