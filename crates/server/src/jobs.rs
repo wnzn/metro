@@ -333,10 +333,20 @@ impl JobQueue {
     /// generation the caller holds for it), now claimed by `claimer`. `None`
     /// when there is none; Spaces whose generation has been superseded are
     /// skipped.
+    #[cfg(test)]
     pub(crate) fn claim_at(
         &self,
         claimer: &str,
         spaces: &[(String, RunnerVersion)],
+    ) -> Option<ClaimedJob> {
+        self.claim_reporting_at(claimer, spaces, true)
+    }
+
+    pub(crate) fn claim_reporting_at(
+        &self,
+        claimer: &str,
+        spaces: &[(String, RunnerVersion)],
+        allow_task_starts: bool,
     ) -> Option<ClaimedJob> {
         let mut inner = self.lock();
         let mut best: Option<(u64, String, u64)> = None;
@@ -355,14 +365,22 @@ impl JobQueue {
                 }
                 q.queue.pop_front();
             }
-            if let Some(job) = q.queue.front().and_then(|id| inner.jobs.get(id))
+            if let Some(job) = q
+                .queue
+                .iter()
+                .filter_map(|id| inner.jobs.get(id))
+                .find(|job| allow_task_starts || job.tool != metro_runner_ext::tasks::START_JOB)
                 && best.as_ref().is_none_or(|(seq, _, _)| job.seq < *seq)
             {
                 best = Some((job.seq, space.clone(), version.generation));
             }
         }
-        let (_, space, generation) = best?;
-        let id = inner.spaces.get_mut(&space)?.queue.pop_front()?;
+        let (seq, space, generation) = best?;
+        let queue = &inner.spaces.get(&space)?.queue;
+        let offset = queue
+            .iter()
+            .position(|id| inner.jobs.get(id).is_some_and(|job| job.seq == seq))?;
+        let id = inner.spaces.get_mut(&space)?.queue.remove(offset)?;
         let job = inner.jobs.get_mut(&id)?;
         job.state = State::Claimed {
             at: Instant::now(),
