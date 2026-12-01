@@ -541,6 +541,10 @@ pub mod kind {
     pub const BROWSER_APPROVAL: &str = "browser_approval";
     /// How a browser approval ended. JSON text; run activity.
     pub const BROWSER_APPROVAL_RESOLVED: &str = "browser_approval_resolved";
+    /// A background task ended ([`crate::tasks`]), in the room or thread
+    /// where it started; JSON text. Activity only: never a message, model
+    /// history, indexed, searched or unread.
+    pub const TASK_ENDED: &str = "task_ended";
 }
 
 /// Actors the server writes for non-human events.
@@ -712,6 +716,7 @@ impl Db {
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;
+        crate::tasks::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -1014,6 +1019,16 @@ impl Db {
     /// `None` when a registered runner is attached: a dedicated token can
     /// never replace or rotate it.
     pub fn set_runner_token(&self, space_id: &str, hash: &[u8]) -> anyhow::Result<Option<u64>> {
+        Ok(self.set_runner_token_ended(space_id, hash)?.0)
+    }
+
+    /// [`Db::set_runner_token`], with any background tasks the moved fence
+    /// stopped (announce them after this returns).
+    pub fn set_runner_token_ended(
+        &self,
+        space_id: &str,
+        hash: &[u8],
+    ) -> anyhow::Result<(Option<u64>, crate::tasks::EndedTasks)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let attached: bool = tx.query_row(
@@ -1022,7 +1037,7 @@ impl Db {
             |r| r.get(0),
         )?;
         if attached {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         let generation: i64 = tx.query_row(
             "UPDATE spaces SET runner_token_hash = ?2,
@@ -1032,14 +1047,25 @@ impl Db {
             params![space_id, hash],
             |r| r.get(0),
         )?;
+        // A rotation keeps the fence (nothing ends); a new token moves it.
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(Some(generation as u64))
+        Ok((Some(generation as u64), ended))
     }
 
     /// Remove `space_id`'s dedicated runner token and return the new
     /// generation. `None` when a registered runner is attached instead
     /// (detach it with [`Db::detach_runner`]).
     pub fn clear_runner_token(&self, space_id: &str) -> anyhow::Result<Option<u64>> {
+        Ok(self.clear_runner_token_ended(space_id)?.0)
+    }
+
+    /// [`Db::clear_runner_token`], with the background tasks it stopped
+    /// (announce them after this returns).
+    pub fn clear_runner_token_ended(
+        &self,
+        space_id: &str,
+    ) -> anyhow::Result<(Option<u64>, crate::tasks::EndedTasks)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let attached: bool = tx.query_row(
@@ -1048,7 +1074,7 @@ impl Db {
             |r| r.get(0),
         )?;
         if attached {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         let generation: i64 = tx.query_row(
             "UPDATE spaces SET runner_token_hash = NULL, runner_drop_before = runner_generation + 1,
@@ -1057,8 +1083,9 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(Some(generation as u64))
+        Ok((Some(generation as u64), ended))
     }
 
     /// The Space and runner generation a dedicated runner token hash belongs to.

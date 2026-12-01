@@ -458,8 +458,12 @@ pub async fn issue_runner_token(
     let token = new_runner_token().map_err(ApiError::internal)?;
     let hash = runner_token_hash(&token);
     let space_id = space.id.clone();
-    let Some(generation) = db(&state, move |db| db.set_runner_token(&space_id, &hash)).await?
-    else {
+    let (generation, ended) = db(&state, move |db| {
+        db.set_runner_token_ended(&space_id, &hash)
+    })
+    .await?;
+    state.tasks.announce(&ended);
+    let Some(generation) = generation else {
         return Err(ApiError::conflict(
             "this Space uses a registered runner; its token is managed from the runner \
              (POST /v1/runners/{id}/token). Detach it first to pair a dedicated runner",
@@ -485,7 +489,10 @@ pub async fn revoke_runner_token(
     }
     let space = owner_of(&state, &sid, &who).await?;
     let space_id = space.id.clone();
-    let Some(generation) = db(&state, move |db| db.clear_runner_token(&space_id)).await? else {
+    let (generation, ended) = db(&state, move |db| db.clear_runner_token_ended(&space_id)).await?;
+    // Its background tasks were stopped (`runner_changed`).
+    state.tasks.announce(&ended);
+    let Some(generation) = generation else {
         return Err(ApiError::conflict(
             "this Space uses a registered runner; detach it with DELETE /v1/spaces/{sid}/runner",
         ));
@@ -1631,9 +1638,19 @@ pub async fn stop_run(
 pub async fn runner_claim(
     State(state): State<AppState>,
     runner: Runner,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let update = crate::updates::on_claim(&state, &runner, crate::updates::claim_body(&body)).await;
+    let Some(token) = crate::tasks::presented_token(&headers) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let update = crate::updates::on_claim(
+        &state,
+        &runner,
+        runner_token_hash(token),
+        crate::updates::claim_body(&body),
+    )
+    .await;
     let protocol = runner.protocol;
     let jobs = state.jobs.clone();
     let claimed = db(&state, move |db| {

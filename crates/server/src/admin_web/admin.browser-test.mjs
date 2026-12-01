@@ -48,6 +48,7 @@ const mock = {
   failUsers: false,
   slowUsers: 0,
   settings: { pages_per_space: 50, versions_per_page: 200,
+    ended_tasks_visible_hours: 24, ended_tasks_kept_days: 7,
     prompts: { room: "", chat: "Be brief.", page: "" },
     prompt_defaults: { room: "Room default <b>text</b>", chat: "Chat default", page: "Page default" },
     prompt_max_chars: 40 },
@@ -427,10 +428,36 @@ await test("Page limits load, validate with accessible errors, and save only cha
   mock.settings.versions_per_page = 14;
   await type("pages-per-space", "25");
   await submit("page-limits-form");
-  await waitFor("document.getElementById('page-limits-status').textContent === 'Page limits saved.'");
+  await waitFor("document.getElementById('page-limits-status').textContent === 'Limits and retention saved.'");
   assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ pages_per_space: 25 }), "sent more than the edited limit");
   assert(await evaluate(value("versions-per-page")) === "14", "ignored the server's saved settings");
   assert(!(await evaluate(vis("page-limits-error"))), "old error still visible");
+});
+
+await test("Ended-task retention validates, saves and reloads", async () => {
+  assert(await evaluate(value("ended-tasks-visible-hours")) === "24", "wrong visible hours");
+  assert(await evaluate(value("ended-tasks-kept-days")) === "7", "wrong kept days");
+  const before = mock.settingsPatches.length;
+  await type("ended-tasks-visible-hours", "169");
+  await type("ended-tasks-kept-days", "0");
+  await submit("page-limits-form");
+  const err = await text("page-limits-error");
+  assert(err.includes("ended_tasks_visible_hours must be 1..=168"), "missing hours bounds");
+  assert(err.includes("ended_tasks_kept_days must be 1..=90"), "missing days bounds");
+  assert(mock.settingsPatches.length === before, "invalid retention sent");
+  await type("ended-tasks-visible-hours", "48");
+  await type("ended-tasks-kept-days", "10");
+  await submit("page-limits-form");
+  await waitFor("document.getElementById('page-limits-status').textContent === 'Limits and retention saved.'");
+  assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({
+    ended_tasks_visible_hours: 48, ended_tasks_kept_days: 10,
+  }), "wrong retention patch");
+  await click("#sign-out");
+  await goto(base + "/admin");
+  await signIn(ADMIN);
+  await waitFor(vis("page-limits-form"));
+  assert(await evaluate(value("ended-tasks-visible-hours")) === "48", "saved hours not reloaded");
+  assert(await evaluate(value("ended-tasks-kept-days")) === "10", "saved days not reloaded");
 });
 
 await test("Page limits offer recovery from load and save errors without losing edits", async () => {
@@ -455,7 +482,7 @@ await test("Page limits offer recovery from load and save errors without losing 
   assert(mock.settings.versions_per_page === 14, "fixture wrote a failed edit");
   mock.failSettingsPatch = 0;
   await submit("page-limits-form");
-  await waitFor("document.getElementById('page-limits-status').textContent === 'Page limits saved.'");
+  await waitFor("document.getElementById('page-limits-status').textContent === 'Limits and retention saved.'");
   assert(mock.settings.versions_per_page === 9, "retry did not save");
 });
 
@@ -792,7 +819,7 @@ await test("a forbidden Page limits request signs out; a late read cannot restor
 
   mock.slowSettingsGet = 400;
   await signIn(ADMIN);
-  await waitFor("document.getElementById('page-limits-status').textContent === 'Loading Page limits…'");
+  await waitFor("document.getElementById('page-limits-status').textContent === 'Loading limits and retention…'");
   await click("#sign-out");
   await sleep(500);
   mock.slowSettingsGet = 0;

@@ -68,6 +68,8 @@ async fn main() -> anyhow::Result<()> {
     // The daily verified release check (release builds, METRO_UPDATE_CHECK on).
     metro_server::updates::spawn(state.clone());
     metro_server::pages::spawn_cleanup(state.clone());
+    // Background tasks: lost runners, fenced-off tasks, retention.
+    metro_server::tasks::spawn(state.clone());
 
     // Read before the stdin watcher starts: on Windows the inherited
     // socket's description is the first line of stdin.

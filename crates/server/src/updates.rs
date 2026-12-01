@@ -41,6 +41,7 @@ use axum::routing::{get, post};
 use metro_release::fetch::{AsyncFetcher, CheckOutcome, Source};
 use metro_release::images::Images;
 use metro_release::{Channel, ReleaseVerifier, Version};
+use metro_runner_ext::tasks::{Features, Platform};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -90,6 +91,10 @@ pub struct Presence {
     pub install: Option<&'static str>,
     pub self_update: bool,
     pub update: Option<ReportedUpdate>,
+    /// The runner's host (0.7.4; validated by [`Platform::sanitize`]).
+    pub platform: Option<Platform>,
+    /// Known features it announced (unknown names are ignored).
+    pub features: Features,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -422,15 +427,44 @@ pub fn parse_presence(body: &[u8], now: i64) -> Presence {
             code: code_value(u.get("code")),
         })
     });
+    p.platform = r.get("platform").and_then(Platform::sanitize);
+    p.features = r
+        .get("features")
+        .map(Features::sanitize)
+        .unwrap_or_default();
     p
 }
 
 /// Called on every claim: record presence, settle a pending request, and
 /// return the version to put in [`UPDATE_HEADER`], if any.
-pub async fn on_claim(state: &AppState, runner: &Runner, body: &[u8]) -> Option<String> {
+pub async fn on_claim(
+    state: &AppState,
+    runner: &Runner,
+    token_hash: Vec<u8>,
+    body: &[u8],
+) -> Option<String> {
     let key = runner_key(runner);
-    let now = now_ms();
+    let observed = chrono::Utc::now();
+    let now = observed.timestamp_millis();
     let presence = parse_presence(body, now);
+    // The host report is durable (shown for an offline runner, and in
+    // prompts right after a restart); written only when it changed.
+    let generation = match &runner.credential {
+        RunnerCredential::Dedicated => runner.spaces.first().map(|s| s.1 as i64),
+        RunnerCredential::Registered { .. } => None,
+    };
+    crate::runner_caps::record_host(
+        state,
+        &key,
+        generation,
+        token_hash,
+        presence.platform.clone(),
+        presence.features,
+        observed
+            .timestamp_nanos_opt()
+            .unwrap_or(now.saturating_mul(1_000_000)),
+    )
+    .await;
     let settled = {
         let updates = &state.updates;
         let mut inner = updates.lock();
