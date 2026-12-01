@@ -1,0 +1,89 @@
+//! Lists Metro's docs for `crate::metro_docs`: every `docs/*.md` except
+//! [`EXCLUDED`] and older release notes. The newest `released-<version>.md`
+//! is chosen here, so a release needs no manual bump.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+/// `docs/` files never bundled: verification records, and source builds
+/// (user docs never ask anyone to compile).
+const EXCLUDED: &[&str] = &["acceptance.md", "development.md"];
+
+fn version(file: &str) -> Option<Vec<u64>> {
+    file.strip_prefix("released-")?
+        .strip_suffix(".md")?
+        .split('.')
+        .map(|p| p.parse().ok())
+        .collect()
+}
+
+fn main() {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let dir = Path::new(&manifest).join("../../docs");
+    // A directory: Cargo reruns when anything in it changes.
+    println!("cargo::rerun-if-changed={}", dir.display());
+    let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| {
+        panic!(
+            "metro-server compiles Metro's docs from {} ({e}); copy docs/ into the build",
+            dir.display()
+        )
+    });
+    let mut files: Vec<String> = entries
+        .map(|e| {
+            e.expect("reading docs/")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 file name")
+        })
+        .filter(|f| f.ends_with(".md"))
+        .collect();
+    files.sort();
+    let releases: Vec<&String> = files
+        .iter()
+        .filter(|f| f.starts_with("released-"))
+        .collect();
+    for f in &releases {
+        assert!(
+            version(f).is_some(),
+            "docs/{f}: expected released-<major>.<minor>.<patch>.md"
+        );
+    }
+    let newest = releases
+        .iter()
+        .max_by_key(|f| version(f))
+        .expect("docs/ has no released-<version>.md")
+        .to_string();
+
+    let mut out = String::new();
+    writeln!(
+        out,
+        "/// The current release's notes, the only `released-*.md` bundled."
+    )
+    .unwrap();
+    writeln!(out, "pub const RELEASE_NOTES: &str = {newest:?};").unwrap();
+    writeln!(out, "/// `docs/` files deliberately not bundled.").unwrap();
+    writeln!(out, "pub const EXCLUDED: &[&str] = &{EXCLUDED:?};").unwrap();
+    writeln!(out, "const DOCS: &[Doc] = &[").unwrap();
+    for f in &files {
+        if EXCLUDED.contains(&f.as_str()) || (f.starts_with("released-") && *f != newest) {
+            continue;
+        }
+        let status = if *f == newest {
+            "ReleaseNotes"
+        } else if f == "next-source.md" {
+            "Unreleased"
+        } else {
+            "Current"
+        };
+        let path = dir.join(f);
+        let path = path.to_str().expect("UTF-8 path");
+        writeln!(
+            out,
+            "    Doc {{ file: {f:?}, status: Status::{status}, text: include_str!({path:?}) }},"
+        )
+        .unwrap();
+    }
+    writeln!(out, "];").unwrap();
+    let dest = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("metro_docs_list.rs");
+    std::fs::write(dest, out).expect("writing metro_docs_list.rs");
+}

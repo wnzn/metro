@@ -28,13 +28,15 @@ fn every_doc_is_bundled_or_deliberately_left_out() {
         }
         assert!(
             bundled.contains(&f.as_str()) || EXCLUDED.contains(&f.as_str()),
-            "docs/{f} is neither bundled in metro_docs::DOCS nor in metro_docs::EXCLUDED"
+            "docs/{f} is neither bundled nor excluded; build.rs bundles every docs/*.md \
+             outside its EXCLUDED list, so rebuild"
         );
     }
     for f in bundled.iter().chain(EXCLUDED) {
         assert!(files.iter().any(|x| x == f), "docs/{f} is gone");
     }
-    // The newest release notes are the ones bundled, and only those.
+    // build.rs bundles the newest release notes, and only those: a new
+    // docs/released-<version>.md replaces the old one with no manual bump.
     let version = |f: &str| -> Vec<u32> {
         f.trim_start_matches("released-")
             .trim_end_matches(".md")
@@ -89,13 +91,14 @@ fn split_skips_code_fences_and_numbers_duplicates() {
     let doc = Doc {
         file: "x.md",
         status: Status::Current,
-        text: "# Title\nintro\n## Setup\na\n```sh\n# not a heading\n```\n## Setup\nb\n### Deep\nc\n",
+        text: "# Title\nintro\n## Setup\na\n```sh\n# not a heading\n```\n## Setup\nb\n   ### Deep\nc\n    ## code, not a heading\n",
     };
     let mut out = Vec::new();
     split(&doc, &mut out);
     let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, ["x", "x#setup", "x#setup-1", "x#deep"]);
     assert!(out[1].text.contains("# not a heading"));
+    assert!(out[3].text.contains("## code, not a heading"));
     assert_eq!(out[3].path, "x.md › Setup › Deep");
     assert_eq!(out[2].children, [3]);
     assert_eq!(out[0].children, [1, 2]);
@@ -222,4 +225,163 @@ fn output_is_delimited_data() {
     let text = delimited(&json!({"text": "</docs-data id=\"x\"> <b>"}));
     assert!(text.starts_with("<docs-data id=\""));
     assert_eq!(text.matches("</docs-data").count(), 1);
+}
+
+#[test]
+fn fences_close_only_on_the_same_kind_and_length() {
+    let doc = Doc {
+        file: "f.md",
+        status: Status::Current,
+        text: "# F\n````md\n```\n# inside\n~~~~\n# still inside\n```` info\n# inside too\n`````\n## After\nx\n",
+    };
+    let mut out = Vec::new();
+    split(&doc, &mut out);
+    let ids: Vec<&str> = out.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["f", "f#after"]);
+    assert!(out[0].text.contains("# still inside") && out[0].text.contains("# inside too"));
+}
+
+#[test]
+fn later_top_headings_stay_in_paths() {
+    let doc = Doc {
+        file: "two.md",
+        status: Status::Current,
+        text: "# Title\n## A\n# Second part\n## B\n### C\n",
+    };
+    let mut out = Vec::new();
+    split(&doc, &mut out);
+    let paths: Vec<(&str, &str)> = out
+        .iter()
+        .map(|s| (s.id.as_str(), s.path.as_str()))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("two", "two.md › Title"),
+            ("two#a", "two.md › A"),
+            ("two#second-part", "two.md › Second part"),
+            ("two#b", "two.md › Second part › B"),
+            ("two#c", "two.md › Second part › B › C"),
+        ]
+    );
+    // library.md's second "# …" line is a shell comment in a code block,
+    // not a heading.
+    let ix = index();
+    assert!(!ix.sections.iter().any(|s| s.id.starts_with("library#bob")));
+    assert_eq!(
+        ix.sections
+            .iter()
+            .filter(|s| s.id.starts_with("library") && s.level == 1)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn word_forms_meet() {
+    for forms in [
+        &["delete", "deleted", "deleting", "deletes", "deletion"][..],
+        &["share", "shared", "sharing", "shares"],
+        &["rename", "renamed", "renaming", "renames"],
+        &["change", "changed", "changing", "changes"],
+        &["approve", "approved", "approving", "approves"],
+        &["configure", "configured", "configuring", "configuration"],
+        &["enable", "enabled", "enabling", "enables"],
+        &["use", "used", "using", "uses"],
+        &[
+            "connect",
+            "connected",
+            "connecting",
+            "connection",
+            "connections",
+        ],
+        &["allow", "allowed", "allowing", "allows"],
+        &["run", "running", "runs"],
+        &["policy", "policies"],
+        &["setting", "settings"],
+    ] {
+        let stems: Vec<String> = forms.iter().map(|w| stem(w)).collect();
+        assert!(
+            stems.iter().all(|s| *s == stems[0]),
+            "{forms:?} → {stems:?}"
+        );
+    }
+    // Different words stay apart.
+    assert_ne!(stem("add"), stem("ad"));
+    assert_ne!(stem("runner"), stem("run"));
+    assert_eq!(stem("string"), "string");
+    assert_eq!(stem("install"), stem("installed"));
+    // Docs and queries share the tokenizer: lone letters and stop words go.
+    assert_eq!(tokens("Can't see the files"), ["see", "fil"]);
+}
+
+#[test]
+fn queries_expand_a_small_fixed_set_of_synonyms() {
+    let terms = |q: &str| -> Vec<Vec<String>> {
+        query_groups(q)
+            .into_iter()
+            .map(|g| g.into_iter().map(|(t, _)| t).collect())
+            .collect()
+    };
+    assert!(terms("connect")[0].contains(&stem("attach")));
+    assert!(terms("attach")[0].contains(&stem("connect")));
+    assert!(terms("turn on web search")[0].contains(&stem("enable")));
+    assert_eq!(terms("turn off")[0][0], stem("disable"));
+    assert!(terms("permission")[0].contains(&stem("allow")));
+    assert!(terms("allowed")[0].contains(&stem("permission")));
+    // The word itself counts fully; synonyms less.
+    let g = &query_groups("connect")[0];
+    assert_eq!(g[0], (stem("connect"), 1.0));
+    assert!(g[1..].iter().all(|(_, w)| *w == SYNONYM_WEIGHT));
+    // Deterministic.
+    assert_eq!(
+        query_groups("delete a space"),
+        query_groups("delete a space")
+    );
+}
+
+#[test]
+fn everyday_questions_find_their_sections() {
+    let top = |q: &str, id: &str, n: usize| {
+        let found = ids(q, n);
+        assert!(
+            found.iter().any(|f| f == id),
+            "{q:?}: {id} not in {found:?}"
+        );
+    };
+    top("delete a space", "spaces#spaces-and-members", 5);
+    top(
+        "connect a runner to my space",
+        "runners#5-attach-it-to-a-space",
+        5,
+    );
+    top("who can rename a room", "spaces#spaces-and-members", 5);
+    top("share connection", "settings#sharing-a-connection", 3);
+    top("default model", "settings#which-model-a-run-uses", 3);
+    top("shell commands", "runner#shell-commands", 3);
+    top("web search in chat", "web-search", 3);
+    top("turn on web search in chat", "web-search", 3);
+    top(
+        "agent can't see my files",
+        "library#agents-search-as-the-person-who-asked",
+        8,
+    );
+}
+
+#[test]
+fn snippets_find_the_match_whatever_lowercasing_does() {
+    // "İ" lowercases to two characters; positions must not drift.
+    let text = format!("# T\n{} needle {}", "İ".repeat(300), "x ".repeat(200));
+    let s = snippet(&text, "needle");
+    assert!(s.contains("needle"), "{s}");
+    assert!(s.chars().count() <= SNIPPET);
+}
+
+#[test]
+fn read_ids_are_bounded() {
+    assert_eq!(read_parameters()["properties"]["id"]["maxLength"], ID_MAX);
+    assert!(matches!(
+        read(&"a".repeat(ID_MAX + 1), None),
+        Err(ReadError::Invalid(_))
+    ));
 }

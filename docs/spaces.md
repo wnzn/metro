@@ -554,7 +554,8 @@ version:
 
 The docs aren't in the agent's prompt: it reads only the sections it
 needs. When a setting, permission or connection stops it, the agent says
-what to change and where, and who can change it.
+what to change and where, and who can change it, so you can ask again once
+it's done.
 
 - Every Space room and thread run and every Chat run gets both tools.
   They aren't in the agent's tool allowlist, and nobody can turn them off.

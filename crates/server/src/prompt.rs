@@ -366,7 +366,7 @@ now, do only what the user could do, and return <space-data id=…> blocks. Use 
 needs the user's Spaces. space_send posts at once as the user, marked \"via Metro\": send only what the \
 user asked to, short and self-contained (the room doesn't see this Chat), never private details from this \
 Chat or another Space unless asked for exactly that, then say where it went. When you delegate and wait, \
-summarize the answer or say it's still running. You can't change settings; say where the user can.";
+summarize the answer or say it's still running. You can't change settings.";
 
 const NO_SPACES: &str = "You have no access to the user's Spaces from here; they can turn it on in Settings \
 → Metro in Chat.";
@@ -374,9 +374,9 @@ const NO_SPACES: &str = "You have no access to the user's Spaces from here; they
 /// The Metro docs tools ([`crate::metro_docs`]), in every room and Chat run.
 const METRO_DOCS: &str = "For questions about Metro itself (features, settings, permissions, setup, \
 what you can do here), search Metro's docs with metro_docs_find and read the section with \
-metro_docs_read before answering; don't guess. When a setting, permission or connection stops you from \
-doing what was asked, say exactly what the user (or the Space owner or an org admin, if it's theirs to \
-change) should change and where, then what you'll do once it's done.";
+metro_docs_read before answering; don't guess. When a setting, permission or connection stops you, say \
+exactly what the person who asked (or the Space owner or an org admin, if it's theirs to change) should \
+change and where, and that they can ask again once it's done.";
 
 /// The Metro docs note and tools.
 fn metro_docs(p: &mut Prompt) {

@@ -150,10 +150,12 @@ The rules describe the current source. For the published changes, see
   section by id, 6,000-character parts, subsection ids) are always offered
   in Space room/thread and personal Chat runs, outside the allowlist; Page
   conversations get none. They read only the docs compiled into the server
-  (`crate::metro_docs`; every `docs/*.md` is bundled or listed in
-  `EXCLUDED`, plus only the current `released-*.md`), never user data, the
-  network or a model. Doc text never goes into the prompt, only one tools
-  note; activity shows the query or id and a count.
+  (`crate::metro_docs`; `crates/server/build.rs` bundles every `docs/*.md`
+  except its `EXCLUDED` list and older release notes, picking the newest
+  `released-*.md` itself), never user data, the network or a model. A
+  docs-only change therefore runs the Rust and container CI segments. Doc
+  text never goes into the prompt, only one tools note; activity shows the
+  query or id and a count.
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items

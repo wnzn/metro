@@ -37,6 +37,8 @@ pub const LIMIT_DEFAULT: usize = 5;
 pub const SNIPPET: usize = 240;
 /// Most characters of a section one `read` returns.
 pub const CHUNK: usize = 6_000;
+/// Longest section id `read` takes, in characters.
+pub const ID_MAX: usize = 200;
 /// Most ids an unknown-id error suggests.
 const CLOSEST: usize = 5;
 
@@ -58,45 +60,10 @@ struct Doc {
     text: &'static str,
 }
 
-macro_rules! doc {
-    ($file:literal, $status:expr) => {
-        Doc {
-            file: $file,
-            status: $status,
-            text: include_str!(concat!("../../../docs/", $file)),
-        }
-    };
-}
-
-/// The docs agents can read. `docs/` files left out are in [`EXCLUDED`],
-/// or are older release notes ([`RELEASE_NOTES`] is the current one).
-const DOCS: &[Doc] = &[
-    doc!("install.md", Status::Current),
-    doc!("deploy.md", Status::Current),
-    doc!("settings.md", Status::Current),
-    doc!("spaces.md", Status::Current),
-    doc!("messages.md", Status::Current),
-    doc!("library.md", Status::Current),
-    doc!("pages.md", Status::Current),
-    doc!("schedules.md", Status::Current),
-    doc!("voice.md", Status::Current),
-    doc!("web-search.md", Status::Current),
-    doc!("runners.md", Status::Current),
-    doc!("runner.md", Status::Current),
-    doc!("terminal.md", Status::Current),
-    doc!("auth.md", Status::Current),
-    doc!("updates.md", Status::Current),
-    doc!("system-one.md", Status::Current),
-    doc!("next-source.md", Status::Unreleased),
-    doc!("released-0.7.3.md", Status::ReleaseNotes),
-];
-
-/// The current release's notes, the only `released-*.md` bundled.
-pub const RELEASE_NOTES: &str = "released-0.7.3.md";
-
-/// `docs/` files deliberately not bundled: verification records, and
-/// source builds (user docs never ask anyone to compile).
-pub const EXCLUDED: &[&str] = &["acceptance.md", "development.md"];
+// The bundled docs, listed by `build.rs`: every `docs/*.md` except
+// `EXCLUDED` and older release notes. It defines `DOCS`, `EXCLUDED` and
+// `RELEASE_NOTES` (the newest `released-<version>.md`, chosen at build time).
+include!(concat!(env!("OUT_DIR"), "/metro_docs_list.rs"));
 
 /// One section: a heading and the text under it up to its next heading.
 #[derive(Debug)]
@@ -115,6 +82,10 @@ struct Section {
     /// Term frequencies (heading terms weighted), and their sum.
     terms: HashMap<String, f32>,
     len: f32,
+    /// The heading's and text's terms in order, for proximity.
+    seq: Vec<String>,
+    /// The terms of the doc's file name (`web-search` → web, search).
+    doc_terms: Vec<String>,
 }
 
 struct Index {
@@ -130,6 +101,8 @@ const HEADING_WEIGHT: f32 = 4.0;
 /// Ancestor headings count a little, so "Agent browser › Policy" matches
 /// "browser policy".
 const ANCESTOR_WEIGHT: f32 = 1.0;
+/// Extra weight of bold words, on top of their body count.
+const BOLD_WEIGHT: f32 = 1.0;
 
 fn index() -> &'static Index {
     static INDEX: OnceLock<Index> = OnceLock::new();
@@ -165,8 +138,15 @@ fn build(docs: &[Doc]) -> Index {
     }
 }
 
+/// Leading spaces of `line`, if at most three (CommonMark's block indent).
+fn indent(line: &str) -> Option<&str> {
+    let n = line.len() - line.trim_start_matches(' ').len();
+    (n <= 3).then(|| &line[n..])
+}
+
 /// `line` as a Markdown ATX heading: level and text.
 fn heading(line: &str) -> Option<(usize, String)> {
+    let line = indent(line)?;
     let hashes = line.bytes().take_while(|b| *b == b'#').count();
     if !(1..=6).contains(&hashes) {
         return None;
@@ -177,6 +157,14 @@ fn heading(line: &str) -> Option<(usize, String)> {
     }
     let text = rest.trim().trim_end_matches('#').trim();
     (!text.is_empty()).then(|| (hashes, text.to_owned()))
+}
+
+/// `line` as a code fence: its character, length and what follows it.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let line = indent(line)?;
+    let c = line.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = line.chars().take_while(|x| *x == c).count();
+    (n >= 3).then(|| (c, n, &line[n..]))
 }
 
 /// GitHub's anchor for a heading: lowercase, punctuation dropped, spaces
@@ -201,47 +189,55 @@ fn label(doc: &Doc) -> String {
     }
 }
 
+/// An open section while splitting.
+struct Open {
+    level: usize,
+    heading: String,
+    index: usize,
+    /// The doc's title (its first top heading), left out of paths.
+    title: bool,
+}
+
 fn split(doc: &Doc, out: &mut Vec<Section>) {
     let stem = doc.file.trim_end_matches(".md");
     let first = out.len();
     let mut slugs: HashMap<String, usize> = HashMap::new();
-    // (level, heading) of the open sections, outermost first.
-    let mut stack: Vec<(usize, String, usize)> = Vec::new();
-    let mut fence: Option<&str> = None;
+    let mut stack: Vec<Open> = Vec::new();
+    // The open code fence: its character and length.
+    let mut open_fence: Option<(char, usize)> = None;
     let mut current: Option<usize> = None;
     let mut preamble = String::new();
     for line in doc.text.lines() {
-        let trimmed = line.trim_start();
-        if let Some(f) = fence {
-            if trimmed.starts_with(f) {
-                fence = None;
+        if let Some((c, n)) = open_fence {
+            // Only a fence of the same character, at least as long, with
+            // nothing after it, closes the block.
+            if fence(line)
+                .is_some_and(|(fc, fnum, rest)| fc == c && fnum >= n && rest.trim().is_empty())
+            {
+                open_fence = None;
             }
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = Some(&trimmed[..3]);
+        } else if let Some((c, n, _)) = fence(line) {
+            open_fence = Some((c, n));
         } else if let Some((level, text)) = heading(line) {
             let base = slug(&text);
             let n = slugs.entry(base.clone()).or_default();
             let anchor = if *n == 0 { base } else { format!("{base}-{n}") };
             *n += 1;
-            let id = if level == 1 && !out[first..].iter().any(|s| s.level == 1) {
+            let title = level == 1 && !out[first..].iter().any(|s| s.level == 1);
+            let id = if title {
                 stem.to_owned()
             } else {
                 format!("{stem}#{anchor}")
             };
-            while stack.last().is_some_and(|(l, _, _)| *l >= level) {
+            while stack.last().is_some_and(|o| o.level >= level) {
                 stack.pop();
             }
             let mut path = vec![label(doc)];
-            path.extend(
-                stack
-                    .iter()
-                    .filter(|(l, _, _)| *l > 1)
-                    .map(|(_, h, _)| h.clone()),
-            );
+            path.extend(stack.iter().filter(|o| !o.title).map(|o| o.heading.clone()));
             path.push(text.clone());
             let index = out.len();
-            if let Some((_, _, parent)) = stack.last() {
-                out[*parent].children.push(index);
+            if let Some(parent) = stack.last() {
+                out[parent.index].children.push(index);
             }
             out.push(Section {
                 id,
@@ -253,8 +249,15 @@ fn split(doc: &Doc, out: &mut Vec<Section>) {
                 children: Vec::new(),
                 terms: HashMap::new(),
                 len: 0.0,
+                seq: Vec::new(),
+                doc_terms: tokens(stem),
             });
-            stack.push((level, text, index));
+            stack.push(Open {
+                level,
+                heading: text,
+                index,
+                title,
+            });
             current = Some(index);
             continue;
         }
@@ -295,8 +298,15 @@ fn split(doc: &Doc, out: &mut Vec<Section>) {
         for t in tokens(&s.text) {
             *terms.entry(t).or_default() += 1.0;
         }
+        // Bold lead-ins ("**Deleting** is permanent…") work as small headings.
+        for bold in s.text.split("**").skip(1).step_by(2) {
+            for t in tokens(bold) {
+                *terms.entry(t).or_default() += BOLD_WEIGHT;
+            }
+        }
         s.len = terms.values().sum();
         s.terms = terms;
+        s.seq = tokens(&s.text);
     }
 }
 
@@ -306,39 +316,145 @@ const STOP: &[&str] = &[
     "to", "what", "when", "where", "which", "who", "why", "with", "you", "your",
 ];
 
-/// Lowercase words with light stemming, stop words dropped.
+/// A lowercase word worth indexing: not a stop word, and not a lone letter.
+fn keep(word: &str) -> bool {
+    !STOP.contains(&word) && (word.chars().count() > 1 || word.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Lowercase words with light stemming, stop words dropped. Docs and
+/// queries go through the same steps, so word forms meet.
 fn tokens(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty() && !STOP.contains(w))
-        .map(stem)
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .filter(|w| keep(w))
+        .map(|w| stem(&w))
         .collect()
 }
 
+fn has_vowel(s: &str) -> bool {
+    s.chars().any(|c| "aeiouy".contains(c))
+}
+
+/// A light English stemmer (lowercase ASCII words; others unchanged), so
+/// "delete", "deleted", "deleting" and "deletion" meet, as do "share",
+/// "shared", "sharing", and "configure" and "configuration".
 fn stem(word: &str) -> String {
-    let n = word.chars().count();
-    if n > 4 && word.ends_with("ies") {
-        return format!("{}y", &word[..word.len() - 3]);
+    let mut w = word.to_owned();
+    if !w.is_ascii() || w.len() < 3 {
+        return w;
     }
-    if n > 5 && word.ends_with("ing") {
-        return word[..word.len() - 3].to_owned();
+    // Plurals.
+    if w.len() > 4 && w.ends_with("ies") {
+        w.truncate(w.len() - 3);
+        w.push('y');
+    } else if w.ends_with("sses") {
+        w.truncate(w.len() - 2);
+    } else if w.len() > 3
+        && w.ends_with('s')
+        && !w.ends_with("ss")
+        && !w.ends_with("us")
+        && !w.ends_with("is")
+    {
+        w.pop();
     }
-    if n > 4 && word.ends_with("ed") && !word.ends_with("eed") {
-        return word[..word.len() - 2].to_owned();
+    // One derivational or inflectional suffix, keeping a vowel in the stem.
+    let mut stripped = false;
+    for (suffix, min) in [
+        ("ation", 8),
+        ("ing", 5),
+        ("ied", 4),
+        ("ed", 4),
+        ("ion", 7),
+        ("al", 7),
+    ] {
+        if w.len() < min || !w.ends_with(suffix) {
+            continue;
+        }
+        let stem = &w[..w.len() - suffix.len()];
+        if (suffix == "ion" && !(stem.ends_with('t') || stem.ends_with('s')))
+            || (suffix == "ed" && stem.ends_with('e'))
+            || !has_vowel(stem)
+        {
+            continue;
+        }
+        w = if suffix == "ied" {
+            format!("{stem}y")
+        } else {
+            stem.to_owned()
+        };
+        stripped = true;
+        break;
     }
-    if n > 3 && word.ends_with('s') && !word.ends_with("ss") && !word.ends_with("us") {
-        return word[..word.len() - 1].to_owned();
+    // "running" → "run", "stopped" → "stop"; not "install" or "add".
+    if stripped && w.len() >= 4 {
+        let b = w.as_bytes();
+        let (x, y) = (b[b.len() - 2], b[b.len() - 1]);
+        if x == y && !b"aeiouylsz".contains(&y) {
+            w.pop();
+        }
     }
-    word.to_owned()
+    // "delete" and "delet(ed)" meet.
+    if w.len() >= 3 && w.ends_with('e') && !w.ends_with("ee") {
+        w.pop();
+    }
+    w
+}
+
+/// Words people use for what the docs call something else. Each group's
+/// words stand in for each other in a query, at [`SYNONYM_WEIGHT`].
+const SYNONYMS: &[&[&str]] = &[
+    &["connect", "attach", "pair"],
+    &["enable", "activate"],
+    &["allow", "permission", "permit"],
+    &["delete", "remove"],
+    &["see", "access", "view"],
+    &["file", "library", "document"],
+];
+const SYNONYM_WEIGHT: f32 = 0.6;
+
+/// Phrases rewritten before a query is split into words.
+const PHRASES: &[(&str, &str)] = &[
+    ("turn on", "enable"),
+    ("switch on", "enable"),
+    ("turn off", "disable"),
+    ("switch off", "disable"),
+];
+
+/// The query as groups of weighted terms: one group per query word, with
+/// its synonyms. A section matches a group when it has any of its terms.
+fn query_groups(query: &str) -> Vec<Vec<(String, f32)>> {
+    let mut text = query.to_lowercase();
+    for (phrase, word) in PHRASES {
+        text = text.replace(phrase, word);
+    }
+    let mut seen = Vec::new();
+    let mut groups = Vec::new();
+    for t in tokens(&text) {
+        if seen.contains(&t) {
+            continue;
+        }
+        seen.push(t.clone());
+        let mut group = vec![(t.clone(), 1.0)];
+        for syn in SYNONYMS {
+            if syn.iter().any(|w| stem(w) == t) {
+                for w in syn.iter().map(|w| stem(w)).filter(|w| *w != t) {
+                    if !group.iter().any(|(g, _)| *g == w) {
+                        group.push((w, SYNONYM_WEIGHT));
+                    }
+                }
+            }
+        }
+        groups.push(group);
+    }
+    groups
 }
 
 /// Sections for `query`, best first (ties in docs order).
 fn rank(ix: &Index, query: &str) -> Vec<(usize, f32)> {
-    let mut q = tokens(query);
-    q.sort();
-    q.dedup();
+    let groups = query_groups(query);
     let n = ix.sections.len() as f32;
-    let (k1, b) = (1.2_f32, 0.75_f32);
+    let (k1, b) = (2.0_f32, 0.5_f32);
     let mut scored: Vec<(usize, f32)> = ix
         .sections
         .iter()
@@ -346,24 +462,97 @@ fn rank(ix: &Index, query: &str) -> Vec<(usize, f32)> {
         .filter_map(|(i, s)| {
             let mut score = 0.0;
             let mut hits = 0;
-            for t in &q {
-                let Some(tf) = s.terms.get(t) else { continue };
-                hits += 1;
-                let df = *ix.df.get(t).unwrap_or(&0) as f32;
-                let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
-                score += idf * tf * (k1 + 1.0) / (tf + k1 * (1.0 - b + b * s.len / ix.avg_len));
+            for group in &groups {
+                let best = group
+                    .iter()
+                    .filter_map(|(t, weight)| {
+                        let tf = *s.terms.get(t)?;
+                        let df = *ix.df.get(t).unwrap_or(&0) as f32;
+                        let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
+                        Some(
+                            weight * idf * tf * (k1 + 1.0)
+                                / (tf + k1 * (1.0 - b + b * s.len / ix.avg_len)),
+                        )
+                    })
+                    .fold(None, |m: Option<f32>, x| Some(m.map_or(x, |m| m.max(x))));
+                if let Some(best) = best {
+                    hits += 1;
+                    score += best;
+                }
             }
-            // Sections that match more of the query come first.
-            (hits > 0).then(|| (i, score * (1.0 + hits as f32 / q.len() as f32)))
+            // Sections that match more of the query come first, and those
+            // where query words stand close together ("delete the Space").
+            let near = 1.0 + PROXIMITY * near(&s.seq, &groups);
+            // A doc named after a query word is about it (spaces.md, runners.md).
+            let topic = groups
+                .iter()
+                .filter(|g| g.iter().any(|(t, _)| s.doc_terms.contains(t)))
+                .count();
+            let near = near * (1.0 + DOC_TOPIC * topic as f32 / groups.len() as f32);
+            (hits > 0).then(|| (i, score * near * (1.0 + hits as f32 / groups.len() as f32)))
         })
         .collect();
     scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     scored
 }
 
+/// How much query words close together count; see [`near`].
+const PROXIMITY: f32 = 0.5;
+/// How much a doc named after query words counts; see [`rank`].
+const DOC_TOPIC: f32 = 0.5;
+/// How close, in terms, words count as together.
+const WINDOW: usize = 3;
+
+/// 0..=1: how often terms of different query groups stand within
+/// [`WINDOW`] terms of each other in `seq` (three times or more is 1).
+fn near(seq: &[String], groups: &[Vec<(String, f32)>]) -> f32 {
+    if groups.len() < 2 {
+        return 0.0;
+    }
+    let group_of = |t: &String| groups.iter().position(|g| g.iter().any(|(w, _)| w == t));
+    let mut last: Vec<Option<usize>> = vec![None; groups.len()];
+    let mut count = 0;
+    for (pos, t) in seq.iter().enumerate() {
+        let Some(g) = group_of(t) else { continue };
+        if last
+            .iter()
+            .enumerate()
+            .any(|(other, at)| other != g && at.is_some_and(|at| pos - at <= WINDOW))
+        {
+            count += 1;
+        }
+        last[g] = Some(pos);
+    }
+    (count.min(3) as f32) / 3.0
+}
+
+/// The words of `chars`: start and end, as indexes into `chars`.
+fn word_spans(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (i, c) in chars.iter().enumerate() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                spans.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, chars.len()));
+    }
+    spans
+}
+
 /// About [`SNIPPET`] characters of `text` around its best match.
 fn snippet(text: &str, query: &str) -> String {
-    let q = tokens(query);
+    let q: Vec<String> = query_groups(query)
+        .into_iter()
+        .flatten()
+        .map(|(t, _)| t)
+        .collect();
     // The paragraph (after the heading) with the most query terms.
     let body: Vec<&str> = text.splitn(2, '\n').collect();
     let body = body.get(1).copied().unwrap_or("");
@@ -386,16 +575,15 @@ fn snippet(text: &str, query: &str) -> String {
     if chars.len() <= SNIPPET {
         return flat;
     }
-    // Start a little before the first query word in the paragraph.
-    let lower = flat.to_lowercase();
-    let at = query
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 2)
-        .filter_map(|w| lower.find(w))
-        .min()
-        .map(|byte| lower[..byte].chars().count())
-        .unwrap_or(0);
+    // Start a little before the first query word, found word by word on
+    // the same characters, so positions never drift.
+    let at = word_spans(&chars)
+        .into_iter()
+        .find(|(s, e)| {
+            let w: String = chars[*s..*e].iter().collect::<String>().to_lowercase();
+            keep(&w) && q.contains(&stem(&w))
+        })
+        .map_or(0, |(s, _)| s);
     let start = at.saturating_sub(60).min(chars.len() - (SNIPPET - 2));
     let end = (start + SNIPPET - 2).min(chars.len());
     let mut out = String::new();
@@ -483,10 +671,10 @@ impl ReadError {
 
 /// The result of `metro_docs_read`, as JSON.
 pub fn read(id: &str, offset: Option<usize>) -> Result<Value, ReadError> {
-    if id.trim().is_empty() || id.chars().count() > 200 {
-        return Err(ReadError::Invalid(
-            "id must be 1..=200 characters".to_owned(),
-        ));
+    if id.trim().is_empty() || id.chars().count() > ID_MAX {
+        return Err(ReadError::Invalid(format!(
+            "id must be 1..={ID_MAX} characters"
+        )));
     }
     let ix = index();
     let key = normalize(id);
@@ -562,7 +750,7 @@ pub fn read_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "id": {"type": "string"},
+            "id": {"type": "string", "maxLength": ID_MAX},
             "offset": {"type": "integer", "minimum": 0}
         },
         "required": ["id"],

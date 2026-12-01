@@ -14,7 +14,8 @@ and tell you what to change when a setting or permission stops them.
   outside the agent's tool allowlist. Page conversations don't.
 - The docs aren't put in the prompt. The prompt only tells the agent to
   look things up instead of guessing and, when something blocks it, to
-  say what to change, where and who can change it.
+  say what to change, where and who can change it, so the person can ask
+  again once it's done.
 - The tools read only the bundled docs: no messages, files or settings,
   no network and no model call. Activity shows the search or section id
   and a count, not the docs' text.

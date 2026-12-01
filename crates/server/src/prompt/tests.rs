@@ -502,6 +502,11 @@ fn metro_docs_are_offered_in_room_and_chat_but_never_inlined() {
         // No doc text or index in the prompt.
         assert!(!text.contains("settings.md") && !text.contains("settings#"));
     }
+    // One place says where to change things: the docs note, for whoever
+    // asked (rooms have many people), promising no follow-up.
+    assert!(METRO_DOCS.contains("the person who asked") && !METRO_DOCS.contains("the user"));
+    assert!(METRO_DOCS.contains("they can ask again once it's done"));
+    assert!(!SPACES.contains("say where the user can"));
     // The note is in the tools segment, never the locked core.
     let p = everything(&a);
     let seg = p.segments().iter().find(|s| s.text == METRO_DOCS).unwrap();
