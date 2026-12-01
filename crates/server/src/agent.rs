@@ -1372,7 +1372,8 @@ async fn start_room_run_inner(
             // too in case the caller goes away before receiving the result.
             let origin = crate::orchestration::RunOrigin {
                 agent_id: Some(agent.id.clone()),
-                trigger_event_id: Some(trigger_id),
+                trigger_event_id: batch.is_empty().then_some(trigger_id),
+                wake_event_id: (!batch.is_empty()).then_some(trigger_id),
             };
             let (info, cancel) = match runs.start_for(&sid, &rid, &user_id, &task, origin) {
                 Ok(started) => started,

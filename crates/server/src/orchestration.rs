@@ -98,12 +98,16 @@ pub struct RunInfo {
     /// The task, cut to [`MAX_TASK_PREVIEW_CHARS`] characters.
     pub task: String,
     pub status: RunStatus,
-    /// Every registered run answers a message in a Space room or thread.
+    /// Every registered run works in a Space room or thread.
     pub kind: RunKind,
     /// The Space agent working the run, when known.
     pub agent_id: Option<String>,
-    /// The stored event the run answers, when known: what a retry answers.
+    /// The stored event a retry answers, when known. Absent for task wakes.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger_event_id: Option<i64>,
+    /// Task-end event for live-preview redaction only, never a retry target.
+    #[serde(skip)]
+    wake_event_id: Option<i64>,
     /// Provider counters, hydrated only for an authorized API viewer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<crate::usage::Totals>,
@@ -123,6 +127,7 @@ pub enum RunKind {
 pub struct RunOrigin {
     pub agent_id: Option<String>,
     pub trigger_event_id: Option<i64>,
+    pub wake_event_id: Option<i64>,
 }
 
 /// Whether run `run`'s task preview may still be shown: it copies the start
@@ -130,7 +135,7 @@ pub struct RunOrigin {
 /// thread anchor). Readers call this at read time, as the viewer.
 pub fn trigger_live(conn: &rusqlite::Connection, run: &RunInfo) -> rusqlite::Result<bool> {
     use rusqlite::OptionalExtension;
-    let Some(id) = run.trigger_event_id else {
+    let Some(id) = run.trigger_event_id.or(run.wake_event_id) else {
         return Ok(true);
     };
     let kind: Option<String> = conn
@@ -334,6 +339,7 @@ impl RunRegistry {
             kind: RunKind::Room,
             agent_id: origin.agent_id,
             trigger_event_id: origin.trigger_event_id,
+            wake_event_id: origin.wake_event_id,
             usage: None,
             started_at: crate::db::now_ms(),
         };
@@ -449,6 +455,21 @@ impl RunRegistry {
             .iter()
             .find(|e| e.info.id == id)
             .map(|e| e.info.clone())
+    }
+
+    /// Serialize a synchronous publication with Stop and run settlement.
+    /// A caller using the database must already hold its lock (DB → runs),
+    /// and must not acquire it or await anything inside `publish`.
+    pub(crate) fn while_running<T>(&self, id: &str, publish: impl FnOnce() -> T) -> Option<T> {
+        let inner = self.lock();
+        if !inner
+            .entries
+            .iter()
+            .any(|e| e.info.id == id && e.info.status == RunStatus::Running)
+        {
+            return None;
+        }
+        Some(publish())
     }
 
     /// Cancel a running run: mark it `cancelled` and signal its receiver.

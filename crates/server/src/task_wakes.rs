@@ -8,7 +8,7 @@ use rig_agent::agent::{DispatchAction, DispatchEvent};
 use rig_agent::prelude::*;
 use rig_core::effect::EffectKind;
 use rig_core::message::Message;
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use tokio::sync::Notify;
 
 use crate::AppState;
@@ -303,13 +303,25 @@ struct Input {
     event: Event,
 }
 
-/// Recheck after awaiting a routing slot, so a removed member's task data
-/// isn't handed to Decisions on the strength of an earlier read.
-fn ready_in(
+struct RoutingInput {
+    prefs: crate::space_prefs::SpacePrefs,
+    settings: crate::model_routing::RoutingSettings,
+}
+
+impl RoutingInput {
+    fn needs_slot(&self, agent: &str) -> bool {
+        self.prefs.routing
+            && self.prefs.default_model.is_none()
+            && !self.prefs.agent_models.contains_key(agent)
+            && self.settings.wants_case_routing()
+    }
+}
+
+fn routing_in(
     conn: &Connection,
     epoch: &str,
     pending: &Pending,
-) -> rusqlite::Result<Option<Result<(), Refusal>>> {
+) -> anyhow::Result<Option<Result<RoutingInput, Refusal>>> {
     if !owned(conn, epoch, pending)? {
         return Ok(None);
     }
@@ -321,9 +333,65 @@ fn ready_in(
     } else if crate::space_agents::get_in(conn, &g.space, &g.agent)?.is_none() {
         Err(Refusal::AgentDeleted)
     } else {
-        Ok(())
+        Ok(RoutingInput {
+            prefs: crate::space_prefs::load_in(conn, &g.space, &g.user)?,
+            settings: crate::model_routing::load(conn, &g.user)?,
+        })
     };
     Ok(Some(result))
+}
+
+async fn routing_input(
+    state: &AppState,
+    p: Pending,
+) -> anyhow::Result<Option<Result<RoutingInput, Refusal>>> {
+    let epoch = state.decisions.epoch().to_owned();
+    state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction()?;
+            routing_in(&tx, &epoch, &p)
+        })
+        .await
+}
+
+async fn route_wake(
+    state: &AppState,
+    p: &Pending,
+    event: &Event,
+    mut input: RoutingInput,
+) -> anyhow::Result<Option<Result<crate::model_routing::Route, Refusal>>> {
+    let g = &p.group;
+    let _slot = if input.needs_slot(&g.agent) {
+        let slot = state.decisions.slot(&g.user).await;
+        // The queued decision was only a hint. Re-read access, the claim
+        // and both preference levels together after acquiring the slot.
+        match routing_input(state, p.clone()).await? {
+            None => return Ok(None),
+            Some(Err(why)) => return Ok(Some(Err(why))),
+            Some(Ok(live)) => input = live,
+        }
+        Some(slot)
+    } else {
+        None
+    };
+    if state.decisions.shutting_down() {
+        return Ok(None);
+    }
+    let text = crate::agent::wake_routing_text(event);
+    let route = crate::space_prefs::route_for(
+        state,
+        &g.user,
+        &g.space,
+        &input.prefs,
+        &input.settings,
+        &g.agent,
+        &text,
+        crate::model_routing::AddressedBy::Wake,
+    )
+    .await;
+    Ok(Some(Ok(route)))
 }
 
 struct Watch {
@@ -393,47 +461,15 @@ impl Watch {
             Some(Ok(input)) => input,
         };
         let g = &self.pending.group;
-        let prefs = crate::space_prefs::load(state, &g.space, &g.user).await?;
-        let settings = crate::model_routing::preferences(state, &g.user).await?;
-        let route = {
-            let _slot = if prefs.routing
-                && prefs.default_model.is_none()
-                && !prefs.agent_models.contains_key(&g.agent)
-                && settings.wants_case_routing()
-            {
-                Some(state.decisions.slot(&g.user).await)
-            } else {
-                None
-            };
-            if state.decisions.shutting_down() {
-                return Ok(None);
-            }
-            let p = self.pending.clone();
-            let live = state
-                .db
-                .call(move |db| {
-                    let mut conn = db.lock();
-                    let tx = conn.transaction()?;
-                    Ok(ready_in(&tx, &db.epoch, &p)?)
-                })
-                .await?;
-            match live {
-                None => return Ok(None),
-                Some(Err(why)) => return Ok(Some(why)),
-                Some(Ok(())) => {}
-            }
-            let routing_text = crate::agent::wake_routing_text(&input.event);
-            crate::space_prefs::route_for(
-                state,
-                &g.user,
-                &g.space,
-                &prefs,
-                &settings,
-                &g.agent,
-                &routing_text,
-                crate::model_routing::AddressedBy::Wake,
-            )
-            .await
+        let routing = match routing_input(state, self.pending.clone()).await? {
+            None => return Ok(None),
+            Some(Err(why)) => return Ok(Some(why)),
+            Some(Ok(live)) => live,
+        };
+        let route = match route_wake(state, &self.pending, &input.event, routing).await? {
+            None => return Ok(None),
+            Some(Err(why)) => return Ok(Some(why)),
+            Some(Ok(route)) => route,
         };
         crate::agent::start_wake_run(
             state,
@@ -647,7 +683,21 @@ pub(crate) struct Deliver {
     inbox: Arc<Inbox>,
     turn: Activity,
     render: crate::steering::Render,
-    delivered: tokio::sync::Mutex<Vec<(usize, Arc<Message>)>>,
+    delivered: History,
+}
+
+type History = Arc<Mutex<Vec<(usize, Arc<Message>)>>>;
+
+/// Dropping the awaiting hook (e.g. on timeout) abandons an offer that
+/// hasn't crossed the publication boundary. A detached DB worker must
+/// not settle an abandoned offer.
+#[derive(Default)]
+struct Abandon(Arc<Mutex<bool>>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    }
 }
 
 impl Deliver {
@@ -675,34 +725,69 @@ impl Deliver {
         (inbox, hook)
     }
 
-    async fn accept(&self, offer: Offer) -> anyhow::Result<Option<Event>> {
+    async fn accept(&self, offer: Offer, at: usize) -> anyhow::Result<()> {
         let g = self.inbox.group.clone();
         let decisions = self.state.decisions.clone();
         let runs = self.state.runs.clone();
+        let (render, history) = (self.render.clone(), self.delivered.clone());
+        let abandon = Abandon::default();
+        let abandoned = abandon.0.clone();
         let mut marker = self.turn.clone();
         marker.steered = Some(offer.event);
         self.state
             .db
             .call(move |db| {
-                if !runs
-                    .get(&marker.id)
-                    .is_some_and(|r| r.status == crate::orchestration::RunStatus::Running)
-                {
-                    return Ok(None);
-                }
-                deliver_in(&mut db.lock(), &g, &decisions, &offer, &marker)
+                let mut conn = db.lock();
+                let Some((tx, event)) =
+                    prepare_delivery(&mut conn, &g, &decisions, &offer, &marker)?
+                else {
+                    return Ok(());
+                };
+                let publication = event.as_ref().map(|event| (at, Arc::new(render(event))));
+                publish(&runs, &marker.id, tx, &abandoned, &history, publication)
             })
             .await
     }
 }
 
-fn deliver_in(
-    conn: &mut Connection,
+/// The delivery boundary is committing the marker/claim and publishing the
+/// rendered event into this turn's history, under the same lifecycle lock.
+/// Before this boundary, Stop or a dropped hook rolls back and the inbox
+/// hands back a durable wake. Afterwards the handoff is complete even if
+/// Stop prevents the next provider call or the hook never polls again.
+fn publish(
+    runs: &crate::orchestration::RunRegistry,
+    run: &str,
+    tx: Transaction<'_>,
+    abandoned: &Mutex<bool>,
+    history: &History,
+    publication: Option<(usize, Arc<Message>)>,
+) -> anyhow::Result<()> {
+    runs.while_running(run, move || {
+        let abandoned = abandoned.lock().unwrap_or_else(|e| e.into_inner());
+        if *abandoned {
+            return Ok(());
+        }
+        let mut history = history.lock().unwrap_or_else(|e| e.into_inner());
+        if publication.is_some() {
+            history.reserve(1);
+        }
+        tx.commit()?;
+        if let Some(message) = publication {
+            history.push(message);
+        }
+        Ok(())
+    })
+    .unwrap_or(Ok(()))
+}
+
+fn prepare_delivery<'a>(
+    conn: &'a mut Connection,
     g: &Group,
     decisions: &crate::decisions::Pending,
     offer: &Offer,
     marker: &Activity,
-) -> anyhow::Result<Option<Event>> {
+) -> anyhow::Result<Option<(Transaction<'a>, Option<Event>)>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if decisions.shutting_down() {
         return Ok(None);
@@ -728,8 +813,7 @@ fn deliver_in(
                 &Refusal::NotMember(crate::tasks::display_name_in(&tx, &g.user)?),
             )?;
         }
-        tx.commit()?;
-        return Ok(None);
+        return Ok(Some((tx, None)));
     }
     Db::append_event_in(
         &tx,
@@ -741,8 +825,7 @@ fn deliver_in(
         &Addressed::room(),
         Some(marker),
     )?;
-    tx.commit()?;
-    Ok(Some(event))
+    Ok(Some((tx, Some(event))))
 }
 
 impl AgentHook for Deliver {
@@ -759,17 +842,15 @@ impl AgentHook for Deliver {
             let Some((request, stream)) = request else {
                 return DispatchAction::Proceed;
             };
-            let mut delivered = self.delivered.lock().await;
             let at = request.chat_history.len();
             let mut offers = self.inbox.take();
             offers.sort_by_key(|offer| offer.event);
             for offer in offers {
-                match self.accept(offer).await {
-                    Ok(Some(event)) => delivered.push((at, Arc::new((self.render)(&event)))),
-                    Ok(None) => {}
-                    Err(error) => tracing::error!(%error, "delivering background task end"),
+                if let Err(error) = self.accept(offer, at).await {
+                    tracing::error!(%error, "delivering background task end");
                 }
             }
+            let delivered = self.delivered.lock().unwrap_or_else(|e| e.into_inner());
             if delivered.is_empty() {
                 return DispatchAction::Proceed;
             }

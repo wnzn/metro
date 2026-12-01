@@ -237,7 +237,7 @@ pub fn init(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn load(conn: &Connection, user_id: &str) -> anyhow::Result<RoutingSettings> {
+pub(crate) fn load(conn: &Connection, user_id: &str) -> anyhow::Result<RoutingSettings> {
     let raw: Option<String> = conn
         .query_row(
             "SELECT settings FROM model_routing_settings WHERE user_id = ?1",

@@ -156,6 +156,240 @@ fn claim(db: &Db, p: &Pending, notices: &Notices, commit: bool) -> Vec<(String, 
     batch
 }
 
+fn deliver_in(
+    conn: &mut Connection,
+    g: &Group,
+    decisions: &crate::decisions::Pending,
+    offer: &Offer,
+    marker: &Activity,
+) -> anyhow::Result<Option<Event>> {
+    let Some((tx, event)) = prepare_delivery(conn, g, decisions, offer, marker)? else {
+        return Ok(None);
+    };
+    tx.commit()?;
+    Ok(event)
+}
+
+#[tokio::test]
+async fn stop_while_live_delivery_waits_for_db_leaves_one_fallback_and_no_marker() {
+    let f = Fixture::new(Db::open_in_memory().unwrap());
+    let state = f
+        .state(Some(crate::ModelConfig {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: String::new(),
+        }))
+        .await;
+    let (run, _cancel) = state
+        .runs
+        .start(&f.group.space, &f.group.room, "alice", "Live run")
+        .unwrap();
+    let inboxes = state.tasks.notices.clone();
+    let inbox = inboxes.open(&run.id, f.group.clone());
+    let a = f.end(&f.group, &run.id, "delayed", None);
+    inboxes.announce(&a);
+    let offer = inbox.take().remove(0);
+    let mut marker = Activity::agent(&run.id, "Builder");
+    marker.steered = a.event_id;
+    let (db, decisions, runs, group) = (
+        f.db.clone(),
+        state.decisions.clone(),
+        state.runs.clone(),
+        f.group.clone(),
+    );
+    let (entered, waiting) = std::sync::mpsc::channel();
+    let worker = {
+        let db_guard = f.db.lock();
+        let worker = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            let mut conn = db.lock();
+            let (tx, event) = prepare_delivery(&mut conn, &group, &decisions, &offer, &marker)
+                .unwrap()
+                .expect("live claim still exists");
+            let history = History::default();
+            let publication = event.map(|e| (0, Arc::new(Message::user(e.text))));
+            publish(
+                &runs,
+                &marker.id,
+                tx,
+                &Mutex::new(false),
+                &history,
+                publication,
+            )
+            .unwrap();
+            assert!(history.lock().unwrap().is_empty());
+        });
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        state.runs.stop(&run.id).unwrap();
+        drop(db_guard);
+        worker
+    };
+    worker.await.unwrap();
+    assert_eq!(pending(&f.db).len(), 1);
+    assert!(f.events(&f.group.room, kind::STEERED).is_empty());
+    drop(inbox);
+    drain(&state).await.unwrap();
+    drain(&state).await.unwrap();
+    let starts: Vec<_> = f
+        .events(&f.group.room, kind::ACTIVITY)
+        .into_iter()
+        .filter_map(|e| e.activity)
+        .filter_map(|a| a.woken_by)
+        .collect();
+    assert_eq!(starts, [vec![a.task_id]]);
+    assert!(pending(&f.db).is_empty());
+    assert!(f.events(&f.group.room, kind::STEERED).is_empty());
+}
+
+#[test]
+fn cancellation_rolls_back_before_publication_and_needs_no_hook_poll_after_it() {
+    let f = Fixture::new(Db::open_in_memory().unwrap());
+    let runs = crate::orchestration::RunRegistry::new();
+    let (run, _cancel) = runs
+        .start(&f.group.space, &f.group.room, "alice", "Live")
+        .unwrap();
+    let a = f.end(&f.group, &run.id, "unpolled", None);
+    let offer = Offer {
+        task: a.task_id,
+        source_room: a.room_id,
+        event: a.event_id.unwrap(),
+        durable: true,
+    };
+    let mut marker = Activity::agent(&run.id, "Builder");
+    marker.steered = a.event_id;
+    let history = History::default();
+    let decisions = crate::decisions::Pending::with_epoch(&f.db.epoch);
+    for abandoned_before_publish in [true, false] {
+        let abandon = Abandon::default();
+        let token = abandon.0.clone();
+        let mut hook = Some(abandon);
+        let mut conn = f.db.lock();
+        let (tx, event) = prepare_delivery(&mut conn, &f.group, &decisions, &offer, &marker)
+            .unwrap()
+            .unwrap();
+        if abandoned_before_publish {
+            drop(hook.take());
+        }
+        let publication = event.map(|e| (0, Arc::new(Message::user(e.text))));
+        publish(&runs, &marker.id, tx, &token, &history, publication).unwrap();
+        // No await/result processing from the hook, on either side of commit.
+        drop(hook);
+        drop(conn);
+        assert_eq!(
+            history.lock().unwrap().len(),
+            usize::from(!abandoned_before_publish)
+        );
+        assert_eq!(pending(&f.db).len(), usize::from(abandoned_before_publish));
+        assert_eq!(
+            f.events(&f.group.room, kind::STEERED).len(),
+            usize::from(!abandoned_before_publish)
+        );
+    }
+    runs.stop(&run.id).unwrap();
+}
+
+#[tokio::test]
+async fn a_queued_wake_respects_live_routing_switches_and_model_overrides() {
+    use crate::model_routing::{RouteCase, RouteSource, RoutingSettings};
+    use std::{
+        future::{Future, poll_fn},
+        task::Poll,
+    };
+    let f = Fixture::new(Db::open_in_memory().unwrap());
+    let state = f.state(None).await;
+    let a = f.end(&f.group, "original", "queued", None);
+    let p = pending(&f.db).remove(0);
+    let event = task_event(
+        &f.db.lock(),
+        &f.group.space,
+        &f.group.room,
+        a.event_id.unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    let set_routing = |enabled| {
+        let settings = RoutingSettings {
+            enabled,
+            classifier_id: Some("missing-classifier".into()),
+            cases: vec![RouteCase {
+                key: "coding".into(),
+                label: "Coding".into(),
+                description: "Code".into(),
+                connection_id: "pc_case".into(),
+            }],
+            ..Default::default()
+        };
+        f.db.lock()
+            .execute(
+                "INSERT OR REPLACE INTO model_routing_settings (user_id, settings, updated_at)
+             VALUES (?1, ?2, 0)",
+                params![f.group.user, serde_json::to_string(&settings).unwrap()],
+            )
+            .unwrap();
+    };
+    let set_prefs = |routing, default_model: Option<Value>, agent_models: Value| {
+        f.db.lock().execute(
+            "INSERT OR REPLACE INTO space_member_prefs (space_id, user_id, routing, default_model, agent_models, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+            params![f.group.space, f.group.user, routing, default_model.map(|v| v.to_string()), agent_models.to_string()],
+        ).unwrap();
+    };
+    for (expected, globally_disabled) in [
+        (RouteSource::Default, false),
+        (RouteSource::Default, true),
+        (RouteSource::SpaceDefault, false),
+        (RouteSource::AgentDefault, false),
+    ] {
+        set_routing(true);
+        set_prefs(true, None, json!({}));
+        let initial = routing_input(&state, p.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(initial.needs_slot(&f.group.agent));
+        let slots = {
+            let mut slots = Vec::new();
+            for _ in 0..crate::decisions::PER_USER {
+                slots.push(state.decisions.slot(&f.group.user).await);
+            }
+            slots
+        };
+        let mut queued = Box::pin(route_wake(&state, &p, &event, initial));
+        poll_fn(|cx| {
+            assert!(queued.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        let space_override = json!({"provider_connection_id": "pc_space"});
+        let agent_override = json!({ (&f.group.agent): {"provider_connection_id": "pc_agent"} });
+        match expected {
+            RouteSource::Default if globally_disabled => set_routing(false),
+            RouteSource::Default => set_prefs(false, None, json!({})),
+            RouteSource::SpaceDefault => set_prefs(true, Some(space_override), json!({})),
+            RouteSource::AgentDefault => set_prefs(true, Some(space_override), agent_override),
+            _ => unreachable!(),
+        }
+        drop(slots);
+        // A classifier call with the deliberately absent connection would
+        // return a blocked route. Neither switching off nor overrides use it.
+        let route = queued.await.unwrap().unwrap().unwrap();
+        assert!(route.blocked.is_none());
+        assert_eq!(route.note.source, expected);
+        match expected {
+            RouteSource::AgentDefault => {
+                assert_eq!(route.connection_id.as_deref(), Some("pc_agent"))
+            }
+            RouteSource::SpaceDefault => {
+                assert_eq!(route.connection_id.as_deref(), Some("pc_space"))
+            }
+            _ => assert!(route.connection_id.is_none()),
+        }
+    }
+}
+
 #[test]
 fn overlap_only_the_claimant_settles_and_later_old_writes_wait_for_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -523,11 +757,19 @@ async fn refuses_a_wake_when_its_space_is_at_the_run_limit() {
 #[tokio::test]
 async fn a_batched_wake_has_one_started_marker_and_can_wake_again() {
     let (requests, mut model_calls) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let release = Arc::new(Notify::new());
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let unblock = release.clone();
     let model_endpoint = axum::Router::new().route("/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
             let requests = requests.clone();
+            let wait = first.swap(false, std::sync::atomic::Ordering::Relaxed);
+            let release = release.clone();
             async move {
                 requests.send(body).unwrap();
+                if wait {
+                    release.notified().await;
+                }
                 axum::Json(json!({
                     "id":"stub","object":"chat.completion","created":1,"model":"fixture",
                     "choices": [{"index":0,"message":{"role":"assistant","content":"METRO_NO_REPLY"},"finish_reason":"stop"}],
@@ -538,7 +780,11 @@ async fn a_batched_wake_has_one_started_marker_and_can_wake_again() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listen = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, model_endpoint).await.unwrap() });
-    let f = Fixture::new(Db::open_in_memory().unwrap());
+    let mut f = Fixture::new(Db::open_in_memory().unwrap());
+    f.group.room =
+        f.db.create_room(&f.group.space, "Other room", None, 10, 10)
+            .unwrap()
+            .id;
     let state = f
         .state(Some(crate::ModelConfig {
             model: "fixture".into(),
@@ -579,13 +825,87 @@ async fn a_batched_wake_has_one_started_marker_and_can_wake_again() {
         state.runs.get(&marker.id).unwrap().task,
         "Background task \"First\" ended"
     );
-    assert_eq!(
-        state.runs.get(&marker.id).unwrap().trigger_event_id,
-        a.event_id
-    );
+    assert_eq!(state.runs.get(&marker.id).unwrap().trigger_event_id, None);
+    // A client on Lobby may see the wake in the all-runs view without any
+    // of its transcript loaded. There is no retry target in any view.
+    assert!(f.events(LOBBY_ID, kind::TASK_ENDED).is_empty());
+    state.runs.stop(&marker.id).unwrap();
+    unblock.notify_one();
+    let who = Human {
+        id: "alice".into(),
+        name: "Alice".into(),
+    };
+    let listed = crate::api::list_runs(
+        axum::extract::State(state.clone()),
+        who.clone(),
+        Ok(axum::extract::Query(
+            serde_json::from_value(json!({})).unwrap(),
+        )),
+    )
+    .await
+    .ok()
+    .unwrap()
+    .0;
+    let single = crate::api::get_run(
+        axum::extract::State(state.clone()),
+        who.clone(),
+        axum::extract::Path(marker.id.clone()),
+    )
+    .await
+    .ok()
+    .unwrap()
+    .0;
+    for view in [&listed["runs"][0], &single] {
+        assert_eq!(view["room_id"], f.group.room);
+        assert_eq!(view["id"], marker.id);
+        assert!(view.get("trigger_event_id").is_none());
+        assert!(view.get("wake_event_id").is_none());
+    }
+    let refusal = crate::run_retry::retry_run(
+        axum::extract::State(state.clone()),
+        who.clone(),
+        axum::extract::Path(marker.id.clone()),
+        axum::body::Bytes::from_static(b"{}"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.status(), axum::http::StatusCode::CONFLICT);
     assert!(pending(&f.db).is_empty());
     let c = f.end(&f.group, &marker.id, "Chained", None);
     drain(&state).await.unwrap();
     assert_eq!(started(&f)[1].woken_by.as_ref().unwrap(), &[c.task_id]);
     assert!(f.events(&f.group.room, kind::MESSAGE).is_empty());
+    let message = Db::append_event_in(
+        &f.db.lock(),
+        &f.group.space,
+        LOBBY_ID,
+        kind::MESSAGE,
+        &who.author(),
+        "Please answer",
+        &Addressed::room(),
+        None,
+    )
+    .unwrap();
+    let (ordinary, _cancel) = state
+        .runs
+        .start_for(
+            &f.group.space,
+            LOBBY_ID,
+            &who.id,
+            &message.text,
+            crate::orchestration::RunOrigin {
+                agent_id: Some(f.group.agent.clone()),
+                trigger_event_id: Some(message.id),
+                wake_event_id: None,
+            },
+        )
+        .unwrap();
+    state.runs.stop(&ordinary.id).unwrap();
+    let retried = crate::run_retry::retry(&state, &who, &ordinary.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(retried).unwrap()["trigger_event_id"],
+        message.id
+    );
 }
