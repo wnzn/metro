@@ -1528,6 +1528,16 @@ async fn execute_room_run(
             if let Some(tool) = search_tool {
                 builder = builder.dynamic_tools(vec![tool]);
             }
+            // Metro's own docs: read-only, in every room run.
+            builder = builder.dynamic_tools(crate::metro_docs::tools(
+                state,
+                crate::web_tools::WebScope::Room {
+                    space_id: space_id.to_owned(),
+                    room_id: room.id.clone(),
+                },
+                initiator,
+                turn,
+            ));
             if paired && !allowed.is_empty() {
                 let bound = RunnerBinding {
                     state: state.clone(),
@@ -2748,6 +2758,21 @@ async fn execute_personal_run(
             &earlier,
         );
         builder = builder.dynamic_tools(crate::meta::tools(&ctx));
+    }
+    // Metro's own docs: read-only, in every Chat run (not page-only
+    // conversations, whose prompt offers no tools).
+    if let PersonalLane::Chat { thread } = &lane {
+        builder = builder.dynamic_tools(crate::metro_docs::tools(
+            &state,
+            crate::web_tools::WebScope::PersonalChat {
+                thread: thread.clone(),
+            },
+            &Author {
+                id: Some(user_id.clone()),
+                name: String::new(),
+            },
+            &turn,
+        ));
     }
     // Steered messages add theirs ([`crate::steering::Steer`]).
     let mut web_provenance = None;

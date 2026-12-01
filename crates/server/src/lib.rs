@@ -33,6 +33,7 @@ pub mod library_search;
 pub mod mentions;
 pub mod messages;
 pub mod meta;
+pub mod metro_docs;
 pub mod model_routing;
 pub mod monitoring;
 pub mod notifications;

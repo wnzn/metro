@@ -173,6 +173,11 @@ A Space has one or more **agents**, at most 16. Each has:
   turn it off again. See
   [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
 
+  *In the source, not released:* every Space agent can also look up
+  Metro's own docs with `metro_docs_find` and `metro_docs_read`. They
+  aren't in the allowlist and can't be turned off; see
+  [Metro's docs for agents](#metros-docs-for-agents).
+
 Exactly one agent is the Space's **default**. Every Space starts with one
 default agent, named *Metro*, with the handle `agent` and the default tools; Spaces
 created before agents existed get the same one, so they behave as before.
@@ -515,6 +520,8 @@ clients hide them.
   for `POST /v1/chat/messages` and compatibility behavior.
   Read the transcript with `GET /v1/chat/events?after=<id>`.
 - The Chat agent can acknowledge a message with `react_to_message`.
+  *In the source, not released:* it can also read
+  [Metro's docs](#metros-docs-for-agents).
   Web tools require a separate [opt-in](web-search.md). Chat never uses a
   runner directly and has no workspace or agent-thread management tools.
   In 0.5.x it cannot read Space transcripts or post in Spaces.
@@ -531,6 +538,34 @@ clients hide them.
   ([schedules.md](schedules.md)). All of these check your membership.
   *Since 0.7.0,* these controls are in the **Runs** tab
   of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
+
+## Metro's docs for agents
+
+*In the source, not released.* Space agents and the Chat agent can answer
+questions about Metro itself, such as how a setting works, who may change
+it or why they can't do something yet. They look the answer up in Metro's
+docs, which are built into the server, so they match the server's
+version:
+
+- `metro_docs_find` searches the docs and returns the best matching
+  sections, each with an id, its heading path and a short snippet.
+- `metro_docs_read` reads one section by id, in parts of at most 6,000
+  characters, and lists its subsections.
+
+The docs aren't in the agent's prompt: it reads only the sections it
+needs. When a setting, permission or connection stops it, the agent says
+what to change and where, and who can change it.
+
+- Every Space room and thread run and every Chat run gets both tools.
+  They aren't in the agent's tool allowlist, and nobody can turn them off.
+  Page conversations still have no tools.
+- They read only the bundled docs: the user and operator guides, the
+  current release notes and the unreleased changes, labelled *in the
+  source, not released*. They never read your messages, files or
+  settings, never use the network and never call a model. Verification
+  records and the source-build guide aren't included.
+- The run's activity shows the search or the section id and a short
+  summary, such as *3 sections*, never the docs' text.
 
 ## Runs
 

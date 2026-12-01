@@ -462,3 +462,53 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
         assert!(note.contains(fix), "{note}");
     }
 }
+
+#[test]
+fn metro_docs_are_offered_in_room_and_chat_but_never_inlined() {
+    let a = agent("");
+    let schema: usize = crate::metro_docs::definitions()
+        .iter()
+        .map(|(n, d, v)| n.len() + d.len() + v.to_string().len())
+        .sum();
+    let mut bare_room = room(RoomInput {
+        base: "",
+        agent: &a,
+        context: "",
+        place: Place::ReplyThread,
+        runner: Runner::Unpaired,
+        caps: &RunCaps::legacy(),
+        threads: false,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        pages: Vec::new(),
+        search: false,
+        reaction: false,
+    });
+    // The docs tools are the only schemas of a run offered nothing else.
+    assert_eq!(bare_room.tool_bytes(), schema);
+    bare_room.finish(false, 0, "abcdefabcdef");
+    let mut bare_chat = chat(ChatInput {
+        base: "",
+        spaces: false,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        reaction: false,
+    });
+    assert_eq!(bare_chat.tool_bytes(), schema);
+    bare_chat.finish(false, 0, "abcdefabcdef");
+    for text in [everything(&a).text(), bare_room.text(), bare_chat.text()] {
+        assert_eq!(text.matches(METRO_DOCS).count(), 1, "{text}");
+        assert_eq!(text.matches("metro_docs_find").count(), 1);
+        // No doc text or index in the prompt.
+        assert!(!text.contains("settings.md") && !text.contains("settings#"));
+    }
+    // The note is in the tools segment, never the locked core.
+    let p = everything(&a);
+    let seg = p.segments().iter().find(|s| s.text == METRO_DOCS).unwrap();
+    assert_eq!(seg.label, Label::Tools);
+    assert!(!core(RunKind::Room).contains("metro_docs"));
+    // Page conversations have no tools, these included.
+    let page = page("");
+    assert_eq!(page.tool_bytes(), 0);
+    assert!(!page.text().contains("metro_docs"));
+}

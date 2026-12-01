@@ -371,6 +371,19 @@ summarize the answer or say it's still running. You can't change settings; say w
 const NO_SPACES: &str = "You have no access to the user's Spaces from here; they can turn it on in Settings \
 → Metro in Chat.";
 
+/// The Metro docs tools ([`crate::metro_docs`]), in every room and Chat run.
+const METRO_DOCS: &str = "For questions about Metro itself (features, settings, permissions, setup, \
+what you can do here), search Metro's docs with metro_docs_find and read the section with \
+metro_docs_read before answering; don't guess. When a setting, permission or connection stops you from \
+doing what was asked, say exactly what the user (or the Space owner or an org admin, if it's theirs to \
+change) should change and where, then what you'll do once it's done.";
+
+/// The Metro docs note and tools.
+fn metro_docs(p: &mut Prompt) {
+    p.push(Label::Tools, METRO_DOCS);
+    p.offer(&crate::metro_docs::definitions());
+}
+
 const PAGE_TOOLS: &str = "You have no tools, and no access to the user's Spaces or Chat from here.";
 
 /// The web tools at run start, from the asking person's web devices.
@@ -567,6 +580,7 @@ pub fn room(input: RoomInput<'_>) -> Prompt {
         p.push(Label::Tools, REACTION);
         p.offer(&reaction_tool());
     }
+    metro_docs(&mut p);
     p
 }
 
@@ -591,6 +605,7 @@ pub fn chat(input: ChatInput<'_>) -> Prompt {
         p.push(Label::Tools, REACTION);
         p.offer(&reaction_tool());
     }
+    metro_docs(&mut p);
     p
 }
 

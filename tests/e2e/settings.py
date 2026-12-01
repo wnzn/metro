@@ -110,7 +110,8 @@ class ModelFixture(HTTPServer):
         if self.chat_calls == 1:
             tools = {item["function"]["name"] for item in payload.get("tools", [])
                      if item.get("type") == "function"}
-            require(tools == {"react_to_message"}, "personal Chat exposed the wrong tools")
+            require(tools == {"metro_docs_find", "metro_docs_read", "react_to_message"},
+                    "personal Chat exposed the wrong tools")
             message = tool_reply(self.call_id, {
                 "name": "react_to_message", "arguments": json.dumps({"emoji": "👀"}),
             })

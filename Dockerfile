@@ -4,6 +4,8 @@ FROM rust-base AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
+# Compiled into metro-server for the agents' Metro docs tools.
+COPY docs/ ./docs/
 # `release` only from the official release image build; anything else is a
 # source build that never checks for or offers updates (metro-release).
 ARG METRO_RELEASE_CHANNEL=

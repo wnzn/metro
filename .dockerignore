@@ -3,6 +3,9 @@
 !Cargo.lock
 !crates/
 !crates/**
+# Metro's docs, compiled into metro-server (crates/server/src/metro_docs.rs).
+!docs/
+!docs/*.md
 # The web app's sources (the `web` stage packages them; not dev/ or tests' output).
 !apps/
 !apps/desktop/
