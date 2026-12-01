@@ -312,27 +312,23 @@ fn main() -> ExitCode {
 /// usable state file, task starts are refused with the reason.
 fn task_table(cfg: &Config) -> Arc<tasks::TaskTable> {
     let instance = metro_runner_ext::tasks::instance_id(metro_runner::util::random_u64());
-    let state = tasks::state_dir(cfg, |k| std::env::var(k).ok())
-        .and_then(|dir| {
-            tasks::StateFile::open(&dir, &tasks::state_key(&cfg.server_url, &cfg.workspace))
-        })
-        .map(|(file, prev)| {
-            if let Some(prev) = prev {
-                let docker = match &cfg.sandbox {
-                    Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
-                    Sandbox::None => None,
-                };
-                file.set_stale(tasks::sweep(&prev, docker));
-            }
-            if let Err(e) = file.write(&instance, Vec::new()) {
-                eprintln!("metro-runner: warning: could not write the task state file: {e}");
-            }
-            eprintln!(
-                "metro-runner: background tasks on (instance {instance}, state {})",
-                file.path().display()
-            );
-            Some(file)
-        });
+    let state = tasks::open_state(cfg, |k| std::env::var(k).ok()).map(|(file, prev)| {
+        if let Some(prev) = prev {
+            let docker = match &cfg.sandbox {
+                Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
+                Sandbox::None => None,
+            };
+            file.set_stale(tasks::sweep(&prev, docker));
+        }
+        if let Err(e) = file.write(&instance, Vec::new()) {
+            eprintln!("metro-runner: warning: could not write the task state file: {e}");
+        }
+        eprintln!(
+            "metro-runner: background tasks on (instance {instance}, state {})",
+            file.path().display()
+        );
+        Some(file)
+    });
     if let Err(e) = &state {
         eprintln!("metro-runner: warning: background tasks are off: {e}");
     }

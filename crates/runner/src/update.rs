@@ -1209,11 +1209,7 @@ impl SelfUpdate {
         eprintln!("metro-runner: update to {version} requested; verifying it");
         match updater.prepare(version) {
             Ok(switch) => {
-                eprintln!("metro-runner: {version} verified and passed its start check; switching");
-                before_switch();
-                let e = switch.exec();
-                eprintln!("metro-runner: could not start {version}: {e}; keeping this version");
-                self.report = Some(Report::failed(version, "exec_failed"));
+                self.report = Some(switch_after(version, switch, before_switch));
             }
             Err(e) => {
                 eprintln!("metro-runner: update to {version} failed: {e}");
@@ -1223,9 +1219,51 @@ impl SelfUpdate {
     }
 }
 
+/// What replaces the process (a [`Switch`]; a fake in tests).
+trait Exec {
+    /// Only returns on failure.
+    fn exec(self) -> io::Error;
+}
+
+impl Exec for Switch {
+    fn exec(self) -> io::Error {
+        Switch::exec(self)
+    }
+}
+
+/// The verified switch: `before_switch` (stop the background tasks), then
+/// the exec. Only returns if the exec failed, with the report for that.
+fn switch_after(version: &str, switch: impl Exec, before_switch: &mut dyn FnMut()) -> Report {
+    eprintln!("metro-runner: {version} verified and passed its start check; switching");
+    before_switch();
+    let e = switch.exec();
+    eprintln!("metro-runner: could not start {version}: {e}; keeping this version");
+    Report::failed(version, "exec_failed")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tasks_hook_runs_right_before_the_exec() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct Fake(Rc<RefCell<Vec<&'static str>>>);
+        impl Exec for Fake {
+            fn exec(self) -> io::Error {
+                self.0.borrow_mut().push("exec");
+                io::Error::new(io::ErrorKind::NotFound, "no binary")
+            }
+        }
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let o = order.clone();
+        let report = switch_after("0.9.1", Fake(order.clone()), &mut || {
+            o.borrow_mut().push("stop tasks")
+        });
+        assert_eq!(*order.borrow(), ["stop tasks", "exec"]);
+        assert_eq!(report, Report::failed("0.9.1", "exec_failed"));
+    }
 
     #[test]
     fn detect_layouts() {

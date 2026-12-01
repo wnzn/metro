@@ -228,3 +228,85 @@ fn bad_start_arguments_never_spawn() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(!marker.exists());
 }
+
+#[test]
+fn a_registered_runner_runs_tasks_in_the_claiming_spaces_root() {
+    let ws = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(ws.path()).unwrap();
+    let job = |id: &str, args: Value| {
+        serde_json::json!({
+            "id": id, "tool": "workspace.task_start", "space_id": "s-1", "arguments": args
+        })
+        .to_string()
+    };
+    let jobs = Arc::new(Mutex::new(vec![
+        job(
+            "job-a",
+            serde_json::json!({"task_id": TK, "command": "pwd; echo hi > made"}),
+        ),
+        // The Space comes from the claim only: a `space_id` argument is refused.
+        job(
+            "job-b",
+            serde_json::json!({
+                "task_id": "tk-00000000000000b2", "command": "echo x > made2",
+                "space_id": "s-2"
+            }),
+        ),
+    ]));
+    let j = jobs.clone();
+    let srv = MockServer::start(move |req, _| match req.path.as_str() {
+        "/v1/runner/claim" => {
+            let next = {
+                let mut q = j.lock().unwrap();
+                (!q.is_empty()).then(|| q.remove(0))
+            };
+            match next {
+                Some(body) => Resp::new(200, &body),
+                None => Resp::new(204, ""),
+            }
+        }
+        "/v1/runner/tasks" => Resp::new(200, "{}"),
+        _ => Resp::new(204, ""),
+    });
+    let cfg = config(&base, &[("METRO_RUNNER_TOKEN", "metro_rt_v2_test")]);
+    let client = ServerClient::with(&srv.url, cfg.token.expose(), Duration::from_secs(5));
+    let roots = metro_runner::spaces::SpaceRoots::open(&cfg.workspace).unwrap();
+    let table = TaskTable::with_grace(
+        "ri-00000000000000a4".into(),
+        Ok(None),
+        Duration::from_millis(500),
+    );
+    let mut r = Runner::per_space(
+        client,
+        Arc::new(cfg),
+        Arc::new(roots),
+        Duration::from_millis(10),
+    )
+    .with_tasks(table.clone());
+
+    let step = r.step();
+    let root = base.join("spaces/s-1");
+    let result = |id: &str| -> Value {
+        let reqs = srv.requests();
+        let q = reqs
+            .iter()
+            .find(|q| q.path == format!("/v1/runner/jobs/{id}/result"))
+            .unwrap();
+        serde_json::from_str(&q.body).unwrap()
+    };
+    let a = result("job-a");
+    assert!(matches!(step, Step::Ran { ok: true, .. }), "{a}");
+    let started = StartResult::parse(a["output"].as_str().unwrap().as_bytes()).unwrap();
+    assert_eq!(started.tail, format!("{}\n", root.display()));
+    assert!(wait_for(|| root.join("made").exists()));
+
+    assert!(matches!(r.step(), Step::Ran { ok: false, .. }));
+    let refused = result("job-b");
+    assert!(
+        refused["output"].as_str().unwrap().contains("space_id"),
+        "{refused}"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!base.join("spaces/s-2").exists());
+    assert!(!root.join("made2").exists());
+}

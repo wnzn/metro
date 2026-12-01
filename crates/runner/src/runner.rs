@@ -63,6 +63,27 @@ impl Drop for Heartbeat {
     }
 }
 
+/// Run `update` (a self-update) with a hook it calls right before the
+/// process is replaced: the new process is a new instance, so the tasks are
+/// stopped first (`runner_shutdown`, last report; owner decision §9 Q5). If
+/// `update` returns, the switch didn't happen: take starts again.
+fn around_switch(
+    tasks: Option<&Arc<TaskTable>>,
+    client: &ServerClient,
+    update: impl FnOnce(&mut dyn FnMut()),
+) {
+    let mut stopped = false;
+    update(&mut || {
+        if let Some(t) = tasks {
+            stopped = true;
+            t.shut_down(&|body| client.post_tasks(body));
+        }
+    });
+    if stopped && let Some(t) = tasks {
+        t.reopen();
+    }
+}
+
 pub const RESULT_MAX_ATTEMPTS: u32 = 8;
 pub const RESULT_MAX_ELAPSED: Duration = Duration::from_secs(300);
 
@@ -179,10 +200,15 @@ impl Runner {
     pub fn with_tasks(mut self, table: Arc<TaskTable>) -> Self {
         let client = self.client.clone();
         let t = table.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("metro-tasks".into())
-            .spawn(move || t.run_channel(&|body| client.post_tasks(body)))
-            .expect("spawn the task channel");
+            .spawn(move || t.run_channel(&|body| client.post_tasks(body)));
+        if let Err(e) = spawned {
+            // Tasks nobody reports on can't be stopped: refuse them.
+            let why = format!("the task channel thread can't start ({e})");
+            eprintln!("metro-runner: warning: background tasks are off: {why}");
+            table.turn_off(why);
+        }
         self.tasks = Some(table);
         self
     }
@@ -231,21 +257,12 @@ impl Runner {
             // Between jobs only: the loop runs one job at a time, so nothing
             // is in flight here. On success this process is replaced.
             if let Some(version) = self.update_request.take() {
-                // The new process is a new instance: stop the tasks first
-                // (owner decision §9 Q5: the runner's manager was warned).
-                let mut stopped = false;
                 let tasks = self.tasks.clone();
                 let client = self.client.clone();
-                self.updates.on_request_with(&version, &mut || {
-                    if let Some(t) = &tasks {
-                        stopped = true;
-                        t.shut_down(&|body| client.post_tasks(body));
-                    }
+                let updates = &mut self.updates;
+                around_switch(tasks.as_ref(), &client, |hook| {
+                    updates.on_request_with(&version, hook)
                 });
-                // Still here: the switch failed; take tasks again.
-                if stopped && let Some(t) = &self.tasks {
-                    t.reopen();
-                }
             }
             match step {
                 Step::Idle => {
@@ -355,5 +372,60 @@ impl Runner {
         }
         eprintln!("metro-runner: job {id}: giving up on reporting result");
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use metro_runner_ext::tasks::{StartArgs, StartState, task_id};
+
+    fn start(t: &Arc<TaskTable>, ws: &std::path::Path, n: u64) -> StartState {
+        let p = crate::exec::prepare_task(
+            "sleep 60",
+            ws,
+            &crate::config::Sandbox::None,
+            &task_id(n),
+            t.instance(),
+        )
+        .unwrap();
+        let args = StartArgs {
+            task_id: task_id(n),
+            command: "sleep 60".into(),
+            label: None,
+        };
+        t.start("s-1", &args, p).map(|r| r.state).unwrap()
+    }
+
+    #[test]
+    fn a_self_update_stops_tasks_before_the_switch_and_reopens_if_it_fails() {
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let t = TaskTable::with_grace(
+            "ri-00000000000000c1".into(),
+            Ok(None),
+            Duration::from_millis(300),
+        );
+        assert_eq!(start(&t, ws.path(), 1), StartState::Running);
+        // Nothing listens there: the last report fails, which is fine.
+        let client = ServerClient::with("http://127.0.0.1:9", "tok", Duration::from_secs(1));
+        let mut seen_at_exec = None;
+        around_switch(Some(&t), &client, |hook| {
+            hook();
+            // Where the exec happens: every task already ended.
+            seen_at_exec = Some(t.running());
+            // ...and the exec failed: return.
+        });
+        assert_eq!(seen_at_exec, Some(0));
+        assert_eq!(start(&t, ws.path(), 2), StartState::Running, "reopened");
+        t.stop_all(metro_runner_ext::tasks::EndedReason::Requested);
+        assert!(t.wait_all_ended(Duration::from_secs(5)));
+
+        // An update that never reaches the switch stops nothing.
+        assert_eq!(start(&t, ws.path(), 3), StartState::Running);
+        around_switch(Some(&t), &client, |_| {});
+        assert_eq!(t.running(), 1);
+        t.stop_all(metro_runner_ext::tasks::EndedReason::Requested);
+        assert!(t.wait_all_ended(Duration::from_secs(5)));
     }
 }
