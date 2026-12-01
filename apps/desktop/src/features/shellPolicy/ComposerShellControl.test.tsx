@@ -1,0 +1,332 @@
+import { expect, open, test } from "nsh/test";
+import { BASE, header, TOKENS, world } from "../../../test/fakeServer";
+import { launched } from "../../../test/launched";
+import type { ShellMode, ShellModeChoice } from "../../api/shell";
+import { pagesFixture, TEAM } from "../pages/test/fixtureServer";
+
+const CHIP = "id:composer-command-policy";
+const modeLabel = (label: string) => `label:/^Agent commands: ${label}/`;
+const runnerPath = "/v1/spaces/acme/runner";
+const modePath = "/v1/spaces/acme/shell-mode";
+const wildcard = (method: string) => `${method} ${BASE}/v1/*`;
+
+function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", f = world()) {
+  f.addRoom("acme", { id: "delegated", name: "Delegated", parent_room_id: "lobby" });
+  f.addRoom("side", { id: "work", name: "Workshop" });
+  const anchor = f.post("acme/lobby", { kind: "message", actor: "bob", text: "Parent message" });
+  let oldServer = false, detached = false, canChange = true, heldWrite = false, heldRoom = false;
+  let revision = 1;
+  let override: ShellMode | null = kind === "personal" ? "allow" : null;
+  let fail: number | null = null;
+  const writes: { mode: ShellModeChoice; room_id: string; policy_revision: string }[] = [];
+  let reads = 0;
+  const isAlice = (req: Parameters<typeof header>[0]) => header(req, "authorization") === `Bearer ${TOKENS.alice}`;
+  if (kind !== "dedicated") {
+    f.state.spaces.get("acme")!.runnerToken = null;
+    f.state.attached.set("acme", f.addRunner("Build box", kind, "alice").id);
+  }
+  function shell(manager: boolean) {
+    const mode = override ?? "approve";
+    const downgraded = kind === "personal" && mode === "allow";
+    return {
+      shell_mode: mode, effective_mode: downgraded ? "approve" : mode, approver: "members",
+      source: kind === "dedicated" ? "dedicated" : override ? "space_override" : "runner_default",
+      runner_name: kind === "dedicated" ? "Dedicated Space runner" : "Build box",
+      downgraded_reason: downgraded ? "built_in_multiple_spaces" : null,
+      ...(oldServer ? {} : {
+        policy_revision: `fence/${revision}`, can_change: manager && canChange, has_override: kind !== "dedicated" && !!override,
+        runner_default_mode: kind === "dedicated" ? null : "approve",
+        changer: { kind: kind === "organization" ? "org_admins" : kind === "dedicated" ? "space_owner" : "runner_owner",
+          name: kind === "organization" ? null : "Alice" },
+      }),
+    };
+  }
+  const get = f.network[wildcard("GET")]!, put = f.network[wildcard("PUT")]!, post = f.network[wildcard("POST")]!;
+  f.network[wildcard("GET")] = req => {
+    const path = new URL(req.url).pathname;
+    if (path === "/v1/dms") return { status: 200, body: { dms: [
+      { id: "dm-one", unread: 0, peer: { id: "bob", display_name: "Bob", avatar_version: null } },
+    ] } };
+    if (path === "/v1/dms/dm-one/events") return { status: 200, body: { events: [], reactions: [] } };
+    const answer = get(req) as { status: number; body: Record<string, unknown> };
+    if (heldRoom && path === "/v1/spaces/acme/rooms/lobby/events") return { ...answer, delay: 2000 };
+    if (path !== runnerPath || answer.status !== 200) return answer;
+    reads++;
+    return { ...answer, body: { ...answer.body,
+      runner: detached ? null : answer.body.runner,
+      shell: detached ? null : shell(isAlice(req)),
+    } };
+  };
+  f.network[wildcard("PUT")] = req => {
+    if (new URL(req.url).pathname !== modePath) return put(req);
+    const body = JSON.parse(req.body ?? "{}") as (typeof writes)[number];
+    writes.push(body);
+    if (detached) return { status: 409, body: { shell: null } };
+    if (!canChange || !isAlice(req)) return { status: 403, body: { error: "Only the manager can change this." } };
+    if (fail) return { status: fail, body: { error: "Policy change refused" } };
+    if (body.policy_revision !== `fence/${revision}`) return {
+      status: 409, body: { code: "stale_shell_policy", shell: shell(true) },
+    };
+    override = body.mode === "inherit" ? null : body.mode;
+    revision++;
+    return { status: 200, body: { shell: shell(true) }, ...(heldWrite ? { delay: 2000 } : {}) };
+  };
+  f.network[wildcard("POST")] = req => {
+    if (new URL(req.url).pathname !== `/v1/spaces/acme/rooms/lobby/events/${anchor.id}/thread`) return post(req);
+    const room = { id: "reply-room", name: "Reply thread", parent_room_id: "lobby", anchor_event_id: anchor.id };
+    f.addRoom("acme", room);
+    return { status: 201, body: room };
+  };
+  return {
+    f, anchor, writes, reads: () => reads,
+    legacy: () => { oldServer = true; }, detach: () => { detached = true; },
+    restrict: () => { canChange = false; },
+    fail: (status: number) => { fail = status; }, holdWrite: () => { heldWrite = true; },
+    holdRoom: () => { heldRoom = true; },
+    outsideChange: (mode: ShellMode) => { override = mode; revision++; },
+  };
+}
+
+async function signIn({ f }: ReturnType<typeof fixture>, user = "alice", width = 1280) {
+  const app = await open("../../../App.tsx", { modules: launched(), network: f.network as any,
+    platform: "linux", width, height: 840, clock: {} });
+  await connect(app, user);
+  return app;
+}
+
+async function connect(app: Awaited<ReturnType<typeof open>>, user: string) {
+  await app.clear("id:server-url");
+  await app.type("id:server-url", BASE);
+  await app.type("id:access-token", TOKENS[user]!);
+  await app.press("id:connect");
+  await app.waitFor("id:nav-chat");
+}
+
+test("a verified Space room saves only the mode and reviewed revision, preserving the draft and approver", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  await app.type("id:composer", "Don't send this");
+  await app.press(CHIP);
+  await app.waitFor("text:Waiting approvals stay until someone decides them.");
+  await app.waitFor("text:/Approver: Any Space member/");
+  await app.press(`${CHIP}:off`);
+  await app.waitFor(modeLabel("Deny all"));
+  expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/1" }]);
+  expect(app.value("id:composer")).toBe("Don't send this");
+  await app.press(CHIP);
+  await app.waitFor("text:/Approver: Any Space member/");
+  await app.press(`${CHIP}:footer`);
+  await app.waitFor("id:space-settings-tab:runner");
+  await app.waitFor("id:space-shell-effective");
+});
+
+test("no control in Chat or DMs, without a runner, or before room verification", async () => {
+  const f = fixture();
+  f.holdRoom();
+  const app = await signIn(f);
+  await app.waitFor("id:composer");
+  expect(app.shows(CHIP)).toBe(false);
+  await app.waitFor("id:dm:dm-one");
+  await app.press("id:dm:dm-one");
+  await app.waitFor("id:dm-composer");
+  expect(app.shows(CHIP)).toBe(false);
+  await app.press("id:space:side");
+  await app.waitFor("id:composer");
+  expect(app.shows(CHIP)).toBe(false);
+  await app.press("id:space:acme");
+  await app.waitFor("id:composer");
+  expect(app.shows(CHIP)).toBe(false);
+  await app.waitFor("text:Parent message");
+  await app.waitFor(CHIP);
+});
+
+test("on an old server the Space runner is visible but the policy chip is not", async () => {
+  const f = fixture();
+  f.legacy();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor("text:Parent message");
+  await app.waitUntil(() => f.reads() > 0);
+  await app.wait(100);
+  expect(app.shows(CHIP)).toBe(false);
+});
+
+test("leaving a verified Space for Pages or a personal Chat thread hides the control", async () => {
+  const pages = pagesFixture();
+  const f = fixture("dedicated", { ...pages.f, network: pages.network });
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press("id:nav-pages");
+  await app.press(`id:open-page:${TEAM}`);
+  await app.waitFor("id:page-renderer");
+  expect(app.shows(CHIP)).toBe(false);
+  await app.press("id:nav-chat");
+  await app.press("id:new-chat-thread");
+  await app.type("id:new-chat-thread-title", "Personal conversation");
+  await app.press("id:create-chat-thread");
+  await app.waitFor("id:chat-thread-actions");
+  expect(app.shows(CHIP)).toBe(false);
+});
+
+test("a read-only member can see who changes the mode but cannot pick an option", async () => {
+  const f = fixture("personal");
+  const app = await signIn(f, "bob");
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  await app.waitFor("text:Only Alice, the runner's owner, can change this.");
+  for (const option of ["inherit", "allow", "approve", "classify", "off"]) expect(app.enabled(`${CHIP}:${option}`)).toBe(false);
+  expect(f.writes).toEqual([]);
+});
+
+test("built-in runner shows its effective mode and why; clearing the override keeps the approver", async () => {
+  const f = fixture("personal");
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(`${CHIP}:downgraded`);
+  await app.waitFor(modeLabel("Ask every time"));
+  await app.press(CHIP);
+  await app.waitFor("text:/A built-in runner allows commands only/");
+  await app.waitFor("text:Use runner default (Ask every time)");
+  await app.press(`${CHIP}:inherit`);
+  await app.waitFor(`${CHIP}:downgraded`, { state: "gone" });
+  await app.press(CHIP);
+  expect(app.shows(`${CHIP}:inherit`)).toBe(false);
+  await app.waitFor("text:/Approver: Any Space member/");
+  await app.press(`${CHIP}:allow`);
+  await app.waitFor(`${CHIP}:downgraded`);
+  await app.waitFor(modeLabel("Ask every time"));
+  expect(f.writes).toEqual([
+    { mode: "inherit", room_id: "lobby", policy_revision: "fence/1" },
+    { mode: "allow", room_id: "lobby", policy_revision: "fence/2" },
+  ]);
+});
+
+test("organization runner managers cannot choose Decisions checks", async () => {
+  const f = fixture("organization");
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  await app.waitFor("text:Organization runners can't use Decisions checks.");
+  expect(app.enabled(`${CHIP}:classify`)).toBe(false);
+  expect(app.enabled(`${CHIP}:off`)).toBe(true);
+  expect(f.writes).toEqual([]);
+});
+
+test("an agent-created thread and a narrow reply pane each send their own room id", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.press("id:room:delegated");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  await app.press(`${CHIP}:off`);
+  await app.waitFor(modeLabel("Deny all"));
+  await app.press("id:room:lobby");
+  await app.press(`id:reply:${f.anchor.id}`);
+  await app.waitFor(`id:thread-aside >> ${CHIP}`);
+  await app.setViewport(440, 840);
+  await app.waitFor(`id:thread-dialog >> ${CHIP}`);
+  await app.press(CHIP);
+  await app.waitFor(`${CHIP}:allow`);
+  await app.keyboard.press("escape");
+  await app.waitFor(`${CHIP}:allow`, { state: "gone" });
+  expect(app.shows("id:thread-dialog")).toBe(true);
+  await app.press(CHIP);
+  await app.waitFor(`${CHIP}:allow`);
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  await app.keyboard.press("return");
+  await app.waitUntil(() => f.writes.length === 2);
+  expect(f.writes[0]).toEqual({ mode: "off", room_id: "delegated", policy_revision: "fence/1" });
+  expect(f.writes[1]).toEqual({ mode: "approve", room_id: "reply-room", policy_revision: "fence/2" });
+  await app.waitFor(modeLabel("Ask every time"));
+});
+
+test("409 shows the refreshed choice, and only a new explicit pick uses the new revision", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  const reads = f.reads();
+  f.outsideChange("classify");
+  await app.press(`${CHIP}:off`);
+  await app.waitFor("text:The runner or its policy changed. Here's the current setting.");
+  await app.waitFor(modeLabel("Decisions checks"));
+  expect(f.reads()).toBeGreaterThan(reads);
+  expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/1" }]);
+  await app.press(`${CHIP}:off`);
+  await app.waitFor(modeLabel("Deny all"));
+  expect(f.writes[1]).toEqual({ mode: "off", room_id: "lobby", policy_revision: "fence/2" });
+});
+
+for (const failure of [403, 404, 409, 500]) {
+  test(`a refused save (${failure}) does not retry or show the unconfirmed choice`, async () => {
+    const f = fixture();
+    const app = await signIn(f);
+    await app.press("id:space:acme");
+    await app.waitFor(CHIP);
+    await app.press(CHIP);
+    if (failure === 403) f.restrict();
+    else if (failure === 409) f.detach();
+    else f.fail(failure);
+    await app.press(`${CHIP}:off`);
+    if (failure === 409 || failure === 404) {
+      await app.waitFor("id:composer-command-policy-unavailable");
+      expect(app.shows(CHIP)).toBe(false);
+    } else {
+      await app.waitFor(`${CHIP}:error`);
+      await app.waitFor(modeLabel("Ask every time"));
+      expect(app.enabled(`${CHIP}:off`)).toBe(failure !== 403);
+    }
+    expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/1" }]);
+  });
+}
+
+test("a delayed save reply does not overwrite the policy after navigating to another room and back", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  f.holdWrite();
+  await app.press(`${CHIP}:off`);
+  await app.waitFor("label:Saving…");
+  expect(app.enabled(`${CHIP}:allow`)).toBe(false);
+  await app.press("id:room:delegated");
+  f.outsideChange("classify");
+  await app.press("id:room:lobby");
+  await app.waitFor(modeLabel("Decisions checks"));
+  await app.wait(2100);
+  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(f.writes).toHaveLength(1);
+});
+
+test("a manager's late reply cannot replace the next account's read-only policy", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  f.holdWrite();
+  await app.press(`${CHIP}:off`);
+  await app.waitFor("label:Saving…");
+  await app.press("id:account-menu");
+  await app.press("id:disconnect");
+  await app.waitFor("id:connect");
+  f.outsideChange("classify");
+  await connect(app, "bob");
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Decisions checks"));
+  await app.wait(2100);
+  await app.press(CHIP);
+  await app.waitFor("text:Only the Space owner (Alice) can change this.");
+  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(app.enabled(`${CHIP}:allow`)).toBe(false);
+  expect(f.writes).toHaveLength(1);
+});

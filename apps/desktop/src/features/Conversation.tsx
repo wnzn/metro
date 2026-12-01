@@ -964,6 +964,8 @@ export function Composer(props: {
   above?: JSX.Element;
   /** Tools at the bottom left of the box, after the paperclip (the @ button). */
   tools?: JSX.Element;
+  /** Space command policy, beside the model picker. */
+  modelAccessory?: JSX.Element;
   /** Return while a suggestion list is open: return true when it picked one (nothing is sent). */
   onSubmitIntercept?: () => boolean;
   /** The caret moved in the field (its box in the window anchors mention suggestions). */
@@ -1099,6 +1101,7 @@ export function Composer(props: {
               />
               {props.tools}
               <If when={!command()}><ComposerModelControls /></If>
+              {props.modelAccessory}
             </>
           }
           trailing={

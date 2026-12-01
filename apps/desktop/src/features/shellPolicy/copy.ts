@@ -5,18 +5,24 @@ import type { ShellApprover, ShellDowngrade, ShellMode } from "../../api/shell";
 import type { PickerItem } from "../../ui";
 
 export const MODE_LABEL: Record<ShellMode, string> = {
-  off: "Off",
+  off: "Deny all",
   approve: "Ask every time",
-  classify: "Ask when Decisions flags it",
-  allow: "Always allow",
+  classify: "Decisions checks",
+  allow: "Allow all",
 };
+
+const classifyHelp = (owner: string) =>
+  `Decisions checks each command on the ${owner}'s connection. Flagged or unclear ones wait for an approver.`;
 
 export const MODE_HELP: Record<ShellMode, string> = {
   off: "Agents can't run commands.",
   approve: "Each command waits for an approver.",
-  classify: "Decisions checks each command on the runner owner's connection. Flagged or unclear ones wait for an approver.",
+  classify: classifyHelp("runner owner"),
   allow: "Commands run without asking.",
 };
+
+export const modeHelp = (mode: ShellMode, dedicated: boolean) =>
+  mode === "classify" && dedicated ? classifyHelp("Space owner") : MODE_HELP[mode];
 
 export const APPROVER_LABEL: Record<ShellApprover, string> = {
   owner: "Runner owner",
@@ -41,7 +47,7 @@ export function downgradeText(reason: ShellDowngrade): string {
     : "Organization runners can't use Decisions checks, so each command asks.";
 }
 
-export const CLASSIFY_UNAVAILABLE = "Not available for organization runners.";
+export const CLASSIFY_UNAVAILABLE = "Organization runners can't use Decisions checks.";
 
 export function modeItems(organization: boolean, inherit?: ShellMode): PickerItem[] {
   const items: PickerItem[] = (["off", "approve", "classify", "allow"] as const).map((mode) => ({
