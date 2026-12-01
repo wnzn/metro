@@ -5,7 +5,7 @@
 
 import { batch, cleanup, Clipboard, effect, openUrl, signal } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { orgAdmin, sessionGuard } from "../store";
+import { apiClient, orgAdmin, sessionGuard } from "../store";
 import {
   cancelRunnerAction,
   confirmRunnerAction,
@@ -294,13 +294,16 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
   const failure = () => u()?.lastResult?.state === "failed" && u()?.lastResult?.target === target() && !u()?.pending ? u()?.lastResult : null;
   const error = () => runnerUpdateErrors()[r().id];
   const eligible = () => selfUpdateTarget(r());
+  const checkingTasks = signal(false);
+  const observedTasks = signal<number | null>(null);
   const taskWarning = () => {
-    const count = r().canManage ? r().runningTasks : undefined;
-    return count === undefined ? "Any background tasks on this runner will stop."
-      : count === 0 ? "No running background tasks reported."
-      : `Updating stops ${count} background ${count === 1 ? "task" : "tasks"}.`;
+    if (checkingTasks()) return "Checking this runner’s background tasks…";
+    const count = observedTasks();
+    return count === null ? "Any background tasks on this runner will stop."
+      : count === 0 ? "No background tasks were reported at the last check."
+      : `At the last check, this runner reported ${count} background ${count === 1 ? "task" : "tasks"} that an update would stop.`;
   };
-  const intent = signal<{ target: string; scope: string } | null>(null);
+  const intent = signal<{ target: string; scope: string; runnerId: string } | null>(null);
   const confirmOpen = signal(false);
   const submitting = signal(false);
   const lostOffer = signal(false);
@@ -322,31 +325,58 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
   // Keep the captured target, not the live offer, wired to the mounted
   // panel. Eligibility is rechecked before sending and never retargets it.
   const confirmationKey = () => JSON.stringify([runnerSessionKey(), r().id, intent()]);
-  const changeConfirmation = (open: boolean) => {
+  const closeConfirmation = () => batch(() => {
+    confirmOpen.set(false);
+    checkingTasks.set(false);
+    observedTasks.set(null);
+  });
+  const matches = (request: NonNullable<ReturnType<typeof intent>>) => request === intent() && confirmOpen() &&
+    request.scope === props.scope && request.runnerId === r().id && request.target === eligible();
+  const changeConfirmation = async (open: boolean) => {
     if (!open) {
-      confirmOpen.set(false);
+      closeConfirmation();
       return;
     }
     const target = eligible();
-    if (!target || runnerUpdateBusy() || runnerBusy()) return;
+    const c = apiClient();
+    if (!c || !target || confirmOpen() || runnerUpdateBusy() || runnerBusy()) return;
+    const valid = sessionGuard();
+    const request = { target, scope: props.scope, runnerId: r().id };
     batch(() => {
       lostOffer.set(false);
-      intent.set({ target, scope: props.scope });
+      intent.set(request);
+      observedTasks.set(null);
+      checkingTasks.set(true);
       confirmOpen.set(true);
+    });
+    // A separate read for this intent: don't reuse or overwrite the live
+    // roster, and don't borrow another runner's or Space's count.
+    let count: number | null = null;
+    try {
+      const live = (await c.listRunners()).find(row => row.id === request.runnerId);
+      if (live && registrationScope(live) === request.scope && selfUpdateTarget(live) === target) {
+        count = live.runningTasks ?? null;
+      }
+    } catch {
+      // Missing/failed inventory gets generic copy, never a cached count.
+    }
+    if (!mounted || !valid() || apiClient() !== c || !matches(request)) return;
+    batch(() => {
+      observedTasks.set(count);
+      checkingTasks.set(false);
     });
   };
   const confirm = async () => {
     const request = intent();
-    if (!request || !confirmOpen() || submitting() || runnerUpdateBusy() || runnerBusy()
-        || request.scope !== props.scope || request.target !== eligible()) return;
+    if (!request || !matches(request) || checkingTasks() || submitting() || runnerUpdateBusy() || runnerBusy()) return;
     const valid = sessionGuard();
     submitting.set(true);
     try {
-      await requestRunnerUpdate(r().id, request.target);
+      await requestRunnerUpdate(request.runnerId, request.target);
     } finally {
       if (mounted && valid() && request === intent()) {
         batch(() => {
-          confirmOpen.set(false);
+          closeConfirmation();
           submitting.set(false);
         });
       }
@@ -354,10 +384,10 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
   };
   effect(() => {
     const request = intent();
-    if (confirmOpen() && !submitting() && (request?.scope !== props.scope || request?.target !== eligible())) {
+    if (confirmOpen() && !submitting() && (!request || !matches(request))) {
       batch(() => {
         lostOffer.set(!eligible());
-        confirmOpen.set(false);
+        closeConfirmation();
       });
     }
   });
@@ -415,8 +445,8 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
       <ConfirmInline testID={`runner-update:${r().id}`}
         triggerLabel={eligible() || confirmOpen() ? (failure() || error() ? "Try again…" : "Update…") : ""}
         confirmLabel="Update runner" variant="primary" scopeKey={confirmationKey()}
-        open={confirmOpen()} onOpenChange={changeConfirmation}
-        disabled={!eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"
+        open={confirmOpen()} onOpenChange={open => void changeConfirmation(open)}
+        disabled={checkingTasks() || !eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"
         message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. ${taskWarning()}`}
         returnFocusOnClose={restoreToResult} returnFocusAfterBusy={restoreToResult}
         onConfirm={() => void confirm()} />
