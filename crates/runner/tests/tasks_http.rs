@@ -28,7 +28,10 @@ fn live_docker_task_starts_after_create_and_confirms_stop() {
         return;
     };
     use metro_runner::exec::{ContainerRef, Prepared};
-    let table = TaskTable::new("ri-00000000000000c4".into(), Ok(None));
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _) = tasks::StateFile::open(&dir.path().join("journal"), "fixture").unwrap();
+    let path = state.path().to_owned();
+    let table = TaskTable::new("ri-00000000000000c4".into(), Ok(Some(state)));
     let command = "echo started; sleep 30";
     // Exercise the real daemon's create/attach/stop handshake without
     // depending on its bind-mount filesystem. Sandbox argv has its own test.
@@ -62,13 +65,29 @@ fn live_docker_task_starts_after_create_and_confirms_stop() {
         command: create,
         container: Some(container.clone()),
     };
-    struct Remove(metro_runner::exec::ContainerRef);
+    struct Remove {
+        journal: std::path::PathBuf,
+        extra: Vec<String>,
+    }
     impl Drop for Remove {
         fn drop(&mut self) {
-            metro_runner::exec::force_remove_container(&self.0);
+            if let Ok(bytes) = std::fs::read(&self.journal)
+                && let Ok(doc) = serde_json::from_slice::<Value>(&bytes)
+                && let Some(id) = doc["tasks"][0]["docker_id"].as_str()
+            {
+                self.extra.push(id.into());
+            }
+            for id in &self.extra {
+                let _ = std::process::Command::new("docker")
+                    .args(["rm", "-f", id])
+                    .output();
+            }
         }
     }
-    let _cleanup = Remove(container);
+    let mut cleanup = Remove {
+        journal: path.clone(),
+        extra: vec![],
+    };
     let result = table
         .start(
             "s-1",
@@ -99,13 +118,43 @@ fn live_docker_task_starts_after_create_and_confirms_stop() {
         "task never printed its output: {}; Docker inspect: {:?}",
         tail.lock().unwrap(),
         std::process::Command::new("docker")
-            .args(["inspect", "--format", "{{json .State}}", &_cleanup.0.name])
+            .args(["inspect", "--format", "{{json .State}}", &container.name])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     );
     assert!(!tail.lock().unwrap().contains("created"));
+    let state: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let original = state["tasks"][0]["docker_id"].as_str().unwrap();
+    cleanup.extra.push(original.into());
+    let docker = |args: &[&str]| {
+        let out = std::process::Command::new("docker")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    docker(&["rename", original, &format!("{}-original", container.name)]);
+    let replacement = docker(&[
+        "create",
+        "--pull=never",
+        "--name",
+        &container.name,
+        &image,
+        "true",
+    ]);
+    cleanup.extra.push(replacement.clone());
     table.stop(TK, EndedReason::Requested);
-    assert!(table.wait_all_ended(Duration::from_secs(15)));
+    assert!(table.wait_all_ended(Duration::from_secs(20)));
+    assert!(docker(&["ps", "-aq", "--filter", &format!("id={original}")]).is_empty());
+    assert_eq!(
+        docker(&["inspect", "--format", "{{.Id}}", &container.name]),
+        replacement
+    );
     table
         .report_once(&|body| {
             let report = TaskReport::parse(body.as_bytes()).unwrap();
@@ -222,6 +271,7 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
                 start_time: 1,
                 container: Some("metro-runner-1".into()),
                 docker_created: false,
+                docker_id: None,
             });
             fs::write(&journal, serde_json::to_vec(&doc).unwrap()).unwrap();
         }

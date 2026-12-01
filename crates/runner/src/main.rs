@@ -381,7 +381,8 @@ fn task_table(cfg: &Config, binding: &tasks::JournalBinding) -> Result<TaskStart
                 Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
                 Sandbox::None => None,
             };
-            let remaining = tasks::sweep(prev.clone(), docker);
+            let remaining = tasks::sweep(prev.clone(), docker, &file)
+                .map_err(|e| format!("can't persist Docker IDs for task recovery: {e}"))?;
             if !remaining.tasks.is_empty() || !remaining.stale_instances.is_empty() {
                 if remaining != prev {
                     file.write_doc(&remaining)

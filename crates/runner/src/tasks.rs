@@ -241,9 +241,8 @@ struct Proc {
     /// A stop sent SIGTERM; SIGKILL is due at this time ([`TaskTable::tick`]).
     kill_at: Option<Instant>,
     docker_stop_in_flight: bool,
-    /// A create acknowledgement was observed. Until then even an empty
-    /// listing cannot rule out an in-flight create.
-    docker_created: bool,
+    /// The verified, durable ID. Without it a name is for discovery only.
+    docker_id: Option<exec::ContainerId>,
 }
 
 #[derive(Debug)]
@@ -418,7 +417,8 @@ impl TaskTable {
                     pgid: e.proc.pid,
                     start_time: e.proc.start_time,
                     container: e.proc.container.as_ref().map(|c| c.name.clone()),
-                    docker_created: e.proc.docker_created,
+                    docker_created: false,
+                    docker_id: e.proc.docker_id.clone(),
                 })
                 .collect();
             f.write(&self.instance, tasks)?;
@@ -609,7 +609,7 @@ impl TaskTable {
                     exited: false,
                     kill_at: None,
                     docker_stop_in_flight: false,
-                    docker_created: false,
+                    docker_id: None,
                 },
                 stop: None,
                 forgotten: false,
@@ -724,18 +724,39 @@ impl TaskTable {
         })
     }
 
-    fn docker_created(&self, id: &str, mut gate: ChildStdin) {
+    fn record_docker_id(&self, g: &mut Inner, id: &str, container_id: &exec::ContainerId) -> bool {
+        let Some(e) = g.tasks.get_mut(id) else {
+            return false;
+        };
+        if let Some(existing) = &e.proc.docker_id {
+            return existing == container_id;
+        }
+        e.proc.docker_id = Some(container_id.clone());
+        if let Err(e) = self.write_state(g) {
+            g.tasks
+                .get_mut(id)
+                .expect("entry still locked")
+                .proc
+                .docker_id = None;
+            eprintln!("metro-runner: task {id}: cannot persist Docker container ID: {e}");
+            return false;
+        }
+        true
+    }
+
+    fn docker_created(&self, id: &str, container_id: exec::ContainerId, mut gate: ChildStdin) {
         let mut g = lock(&self.inner);
-        let Some(e) = g.tasks.get_mut(id) else { return };
-        e.proc.docker_created = true;
-        let may_start = !e.proc.exited
-            && e.stop.is_none()
+        let may_start = g
+            .tasks
+            .get(id)
+            .is_some_and(|e| !e.proc.exited && e.stop.is_none())
             && !g.closed
             && !g.refused
             && !crate::shutdown_requested();
-        if let Err(e) = self.write_state(&g) {
-            eprintln!("metro-runner: task {id}: cannot persist Docker create acknowledgement: {e}");
-        } else if may_start && let Err(e) = gate.write_all(b"go\n") {
+        if self.record_docker_id(&mut g, id, &container_id)
+            && may_start
+            && let Err(e) = writeln!(gate, "{}", container_id.as_str())
+        {
             eprintln!("metro-runner: task {id}: cannot release Docker start gate: {e}");
         }
         // With Stop, or on a journal failure, EOF closes the gate without
@@ -759,16 +780,19 @@ impl TaskTable {
             // and crash record until creation is settled and absence can
             // be confirmed. Idempotent `rm -f` is not create evidence.
             loop {
-                let settled = lock(&self.inner)
+                let mut docker_id = lock(&self.inner)
                     .tasks
                     .get(id)
-                    .is_some_and(|e| e.proc.docker_created);
-                if settled {
-                    if exec::container_absent(c) {
-                        break;
-                    }
-                    exec::force_remove_container(c);
-                } else if exec::remove_observed_container(c, &self.instance, id) {
+                    .and_then(|e| e.proc.docker_id.clone());
+                if docker_id.is_none()
+                    && let Some(observed) = exec::discover_task_container(c, &self.instance, id)
+                    && self.record_docker_id(&mut lock(&self.inner), id, &observed)
+                {
+                    docker_id = Some(observed);
+                }
+                if let Some(docker_id) = docker_id
+                    && exec::remove_task_container(&c.docker_bin, &docker_id)
+                {
                     break;
                 }
                 std::thread::sleep(wire::REPORT_EVERY);
@@ -912,7 +936,7 @@ impl TaskTable {
         if container.is_some() {
             let mut g = lock(&self.inner);
             let Some(e) = g.tasks.get_mut(&id).filter(|e| {
-                e.proc.docker_created && !e.proc.exited && !e.proc.docker_stop_in_flight
+                e.proc.docker_id.is_some() && !e.proc.exited && !e.proc.docker_stop_in_flight
             }) else {
                 return;
             };
@@ -939,7 +963,7 @@ impl TaskTable {
             .iter()
             .filter_map(|(id, e)| {
                 if e.stop.is_some()
-                    && e.proc.docker_created
+                    && e.proc.docker_id.is_some()
                     && !e.proc.exited
                     && !e.proc.docker_stop_in_flight
                 {
@@ -957,14 +981,20 @@ impl TaskTable {
     fn stop_task(&self, id: &str, container: Option<ContainerRef>) {
         if let Some(c) = &container {
             loop {
-                {
+                let docker_id = {
                     let g = lock(&self.inner);
-                    if g.tasks.get(id).is_none_or(|e| e.proc.exited) {
+                    let Some(docker_id) = g
+                        .tasks
+                        .get(id)
+                        .filter(|e| !e.proc.exited)
+                        .and_then(|e| e.proc.docker_id.clone())
+                    else {
                         return;
-                    }
-                }
-                exec::stop_container(c, self.grace);
-                if exec::remove_container(c) {
+                    };
+                    docker_id
+                };
+                exec::stop_task_container(&c.docker_bin, &docker_id, self.grace);
+                if exec::remove_task_container(&c.docker_bin, &docker_id) {
                     let g = lock(&self.inner);
                     if let Some(e) = g.tasks.get(id)
                         && !e.proc.exited
@@ -1325,7 +1355,7 @@ impl TaskTable {
                         .0;
                     if g.tasks.values().any(|e| {
                         e.stop.is_some()
-                            && e.proc.docker_created
+                            && e.proc.docker_id.is_some()
                             && !e.proc.exited
                             && e.proc.container.is_some()
                             && !e.proc.docker_stop_in_flight
@@ -1392,23 +1422,20 @@ fn gated_command(command: &std::process::Command) -> std::process::Command {
     prepare_gate(gate, command)
 }
 
-const CREATED: &[u8; 8] = b"created\n";
-
 fn gated_docker(command: &std::process::Command, c: &ContainerRef) -> std::process::Command {
     let mut gate = std::process::Command::new("/bin/sh");
     gate.args([
         "-c",
         concat!(
             "IFS= read -r release && [ \"$release\" = go ] || exit 125; ",
-            "docker=$1; name=$2; shift 2; ",
-            "\"$docker\" \"$@\" </dev/null >/dev/null || exit $?; ",
-            "printf 'created\\n' || exit 125; ",
-            "IFS= read -r release && [ \"$release\" = go ] || exit 125; ",
-            "exec \"$docker\" start --attach \"$name\" </dev/null"
+            "docker=$1; shift; ",
+            "created=$(\"$docker\" \"$@\" </dev/null) || exit $?; ",
+            "printf '%s\\n' \"$created\" || exit 125; ",
+            "IFS= read -r approved && [ \"$approved\" = \"$created\" ] || exit 125; ",
+            "exec \"$docker\" start --attach \"$approved\" </dev/null"
         ),
         "metro-docker-gate",
         &c.docker_bin,
-        &c.name,
     ]);
     gate.args(command.get_args());
     prepare_gate(gate, command)
@@ -1456,9 +1483,13 @@ fn spawn_reader(
                 return;
             };
             if let Some((id, gate)) = docker_gate {
-                let mut ack = [0; CREATED.len()];
-                if r.read_exact(&mut ack).is_ok() && &ack == CREATED {
-                    table.docker_created(&id, gate);
+                let mut ack = [0; 65];
+                if r.read_exact(&mut ack).is_ok()
+                    && ack[64] == b'\n'
+                    && let Ok(text) = std::str::from_utf8(&ack[..64])
+                    && let Ok(container_id) = exec::ContainerId::try_from(text.to_owned())
+                {
+                    table.docker_created(&id, container_id, gate);
                 }
             }
             let mut buf = [0u8; 8192];
@@ -1823,9 +1854,12 @@ pub struct StateTask {
     pub start_time: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
-    /// Missing (older journals) is conservatively treated as pending.
+    /// Legacy acknowledgement, not identity evidence. Kept for decoding
+    /// and preserving older journals, but never sufficient for cleanup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub docker_created: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_id: Option<exec::ContainerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1937,6 +1971,7 @@ impl StateFile {
                 !wire::valid_task_id(&t.id)
                     || t.pid <= 1
                     || t.pid != t.pgid
+                    || (t.docker_id.is_some() && t.container.is_none())
                     || t.container
                         .as_ref()
                         .is_some_and(|n| !valid_container_name(n))
@@ -2150,78 +2185,64 @@ fn kill_recorded_group(pid: i32, start_time: u64) -> bool {
 
 /// Try every recorded cleanup, leaving unresolved work in the same journal.
 /// Docker must confirm absence; a transport or daemon failure proves nothing.
-pub fn sweep(prev: StateDoc, docker_bin: Option<&str>) -> StateDoc {
+pub fn sweep(prev: StateDoc, docker_bin: Option<&str>, file: &StateFile) -> io::Result<StateDoc> {
     let scope = process_scope();
-    sweep_in_scope(prev, docker_bin, scope.as_deref())
+    sweep_in_scope(prev, docker_bin, scope.as_deref(), |doc| {
+        file.write_doc(doc)
+    })
 }
 
-fn sweep_in_scope(mut prev: StateDoc, docker_bin: Option<&str>, current: Option<&str>) -> StateDoc {
+fn sweep_in_scope(
+    mut prev: StateDoc,
+    docker_bin: Option<&str>,
+    current: Option<&str>,
+    persist: impl FnOnce(&StateDoc) -> io::Result<()>,
+) -> io::Result<StateDoc> {
     let scope = compare_scopes(prev.process_scope.as_deref(), current);
+    if let Some(docker) = docker_bin {
+        let mut acquired = false;
+        for t in &mut prev.tasks {
+            if let Some(name) = &t.container
+                && t.docker_id.is_none()
+            {
+                let c = ContainerRef {
+                    docker_bin: docker.into(),
+                    name: name.clone(),
+                };
+                t.docker_id = exec::discover_task_container(&c, &prev.instance, &t.id);
+                acquired |= t.docker_id.is_some();
+            }
+        }
+        // Never remove newly discovered IDs before the journal survives a
+        // crash. Keep them there even when the following absence check fails.
+        if acquired {
+            persist(&prev)?;
+        }
+    }
     prev.tasks.retain(|t| {
-        let Some(name) = &t.container else {
+        if t.container.is_none() {
             return match scope {
                 Scope::PreviousBoot => false, // Only host processes are covered.
                 Scope::Same => !kill_recorded_group(t.pid, t.start_time),
                 Scope::Unverified => true,
             };
-        };
-        let Some(docker_bin) = docker_bin else {
+        }
+        let (Some(docker), Some(id)) = (docker_bin, &t.docker_id) else {
+            // No ID (even with a legacy create acknowledgement), or no
+            // daemon configured to confirm absence.
             return true;
         };
-        let c = ContainerRef {
-            docker_bin: docker_bin.into(),
-            name: name.clone(),
-        };
-        if !t.docker_created {
-            // A delayed create may still reach the daemon after this
-            // listing, even when its original client is already gone.
-            if !exec::remove_observed_container(&c, &prev.instance, &t.id) {
-                return true;
-            }
-        } else if !exec::container_absent(&c) {
-            exec::force_remove_container(&c);
-            if !exec::container_absent(&c) {
-                return true;
-            }
+        if !exec::remove_task_container(docker, id) {
+            return true;
         }
         if scope == Scope::Same {
             kill_recorded_group(t.pid, t.start_time);
         }
         false
     });
-    if let Some(docker) = docker_bin {
-        // Old instance-only records have no per-create acknowledgement.
-        // Remove anything visible, but absence cannot settle those records.
-        for instance in &prev.stale_instances {
-            sweep_instance(docker, instance);
-        }
-    }
-    prev
-}
-
-fn sweep_instance(docker: &str, instance: &str) {
-    let filter = format!("label={}={instance}", exec::INSTANCE_LABEL);
-    let task_filter = format!("label={}", exec::TASK_LABEL);
-    let list = || {
-        exec::docker_cli(
-            docker,
-            &["ps", "-aq", "--filter", &task_filter, "--filter", &filter],
-            Duration::from_secs(30),
-        )
-    };
-    let Some(out) = list() else { return };
-    let Ok(text) = std::str::from_utf8(&out) else {
-        return;
-    };
-    for id in text.lines() {
-        if !(12..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            continue;
-        }
-        exec::force_remove_container(&ContainerRef {
-            docker_bin: docker.into(),
-            name: id.into(),
-        });
-    }
+    // Legacy instance-only records have no task ID to verify ownership
+    // against. Preserve them without acting on any matching name or label.
+    Ok(prev)
 }
 
 // ---------------------------------------------------------------------------
@@ -2808,7 +2829,7 @@ mod tests {
                             exited: false,
                             kill_at: None,
                             docker_stop_in_flight: false,
-                            docker_created: false,
+                            docker_id: None,
                         },
                         stop: None,
                         forgotten: false,
@@ -2921,7 +2942,7 @@ mod tests {
                 exited: true,
                 kill_at: None,
                 docker_stop_in_flight: false,
-                docker_created: false,
+                docker_id: None,
             },
             stop: None,
             forgotten: false,
@@ -3089,7 +3110,7 @@ mod tests {
                 exited: false,
                 kill_at: None,
                 docker_stop_in_flight: false,
-                docker_created: false,
+                docker_id: None,
             },
             stop: None,
             forgotten: false,
@@ -3294,10 +3315,11 @@ mod tests {
         // with a wrong start time is never signalled.
         let mut wrong = doc.clone();
         wrong.tasks[0].start_time += 1;
-        assert_eq!(sweep(wrong.clone(), None), wrong);
+        let state = t.state.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(sweep(wrong.clone(), None, state).unwrap(), wrong);
         std::thread::sleep(Duration::from_millis(100));
         assert!(alive(leader) && alive(grandchild));
-        if !sweep(doc.clone(), None).tasks.is_empty() {
+        if !sweep(doc.clone(), None, state).unwrap().tasks.is_empty() {
             // Old kernels cannot signal a group by pidfd; do not fall back
             // to numeric signalling in recovery.
             assert!(alive(leader));
@@ -3336,6 +3358,7 @@ mod tests {
                 start_time: 1,
                 container: Some("metro-runner-1".into()),
                 docker_created: true,
+                docker_id: Some("a".repeat(64).try_into().unwrap()),
             }],
         };
         for healthy in [false, false, true] {
@@ -3350,9 +3373,12 @@ mod tests {
             .unwrap();
             fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
             let (file, previous) = StateFile::open(dir.path(), "sweep").unwrap();
-            let previous = previous.unwrap_or_else(|| doc.clone());
+            let previous = previous.unwrap_or_else(|| {
+                file.write_doc(&doc).unwrap();
+                doc.clone()
+            });
             assert_eq!(previous, doc);
-            let remaining = sweep(previous, docker.to_str());
+            let remaining = sweep(previous, docker.to_str(), &file).unwrap();
             if healthy {
                 assert!(remaining.tasks.is_empty());
                 assert_eq!(remaining.stale_instances, doc.stale_instances);
@@ -3375,10 +3401,10 @@ mod tests {
         fs::write(&present, "").unwrap();
         fs::write(&cli, format!(
             "#!/bin/sh\ncase \"$1\" in\n\
-             create) exit 0;;\n\
-             start) while :; do sleep 1; done;;\n\
-             stop) : > '{attempted}'; [ -f '{healthy}' ];;\n\
-             rm) [ -f '{healthy}' ] && rm -f '{present}';;\n\
+             create) printf '%064d\\n' 1;;\n\
+             start) [ \"$3\" = \"$(printf '%064d' 1)\" ] || exit 2; while :; do sleep 1; done;;\n\
+             stop) [ \"$4\" = \"$(printf '%064d' 1)\" ] || exit 2; : > '{attempted}'; [ -f '{healthy}' ];;\n\
+             rm) [ \"$3\" = \"$(printf '%064d' 1)\" ] && [ -f '{healthy}' ] && rm -f '{present}';;\n\
              ps) [ -f '{healthy}' ] || exit 1; if [ -f '{present}' ]; then echo abcdefabcdef; fi;;\n\
              esac\n",
             attempted = attempted.display(), healthy = healthy.display(), present = present.display(),
@@ -3420,6 +3446,143 @@ mod tests {
     }
 
     #[test]
+    fn docker_recovery_persists_legacy_id_before_removing_and_retries_confirmation_by_id() {
+        use std::os::unix::fs::PermissionsExt;
+        let _exclusive = crate::test_gate::exclusive();
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = dir.path().join("docker");
+        let tid = wire::task_id(48);
+        let cid = "a".repeat(64);
+        let replacement = "b".repeat(64);
+        let (file, _) = StateFile::open(dir.path(), "legacy").unwrap();
+        let journal = file.path().to_owned();
+        file.write(
+            RI,
+            vec![StateTask {
+                id: tid.clone(),
+                pid: i32::MAX,
+                pgid: i32::MAX,
+                start_time: 1,
+                container: Some("metro-runner-5".into()),
+                docker_created: true,
+                docker_id: None,
+            }],
+        )
+        .unwrap();
+        fs::write(&cli, format!(
+            "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
+             inspect) if [ -f owned ]; then echo '{cid} /metro-runner-5 {RI} {tid}'; \
+                  elif [ -f replacement ]; then echo '{replacement} /metro-runner-5 {RI} tk-00000000000000ff'; \
+                  else exit 1; fi;;\n\
+             ps) [ \"$4\" = 'id={cid}' ] || {{ : > wrong_target; exit 2; }}; \
+                  [ ! -f blind ] || exit 1; if [ -f owned ]; then echo '{cid}'; fi;;\n\
+             rm) [ \"$3\" = '{cid}' ] || {{ : > wrong_target; exit 2; }}; \
+                  grep -Fq '{cid}' '{}' || {{ : > unjournalled; exit 2; }}; \
+                  rm -f owned; : > replacement; : > blind; : > removed;;\n\
+             esac\n",
+            dir.path().display(), journal.display(),
+        )).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let touch = |n| fs::write(dir.path().join(n), "").unwrap();
+        let original = file.read().unwrap().unwrap();
+        // A legacy acknowledgement cannot authorize deletion by name.
+        touch("replacement");
+        assert_eq!(
+            sweep(original.clone(), cli.to_str(), &file).unwrap(),
+            original
+        );
+        assert!(!dir.path().join("removed").exists());
+        assert!(dir.path().join("replacement").exists());
+        fs::remove_file(dir.path().join("replacement")).unwrap();
+        touch("owned");
+        // The daemon returns the right ID, but the journal cannot commit.
+        let obstruction = journal.with_extension("json.tmp");
+        fs::create_dir(&obstruction).unwrap();
+        assert!(sweep(original.clone(), cli.to_str(), &file).is_err());
+        assert_eq!(file.read().unwrap().unwrap(), original);
+        assert!(dir.path().join("owned").exists());
+        assert!(!dir.path().join("removed").exists());
+        fs::remove_dir(obstruction).unwrap();
+
+        // The verified ID is present on disk before rm. The daemon removes
+        // it, then the first post-rm listing fails and a replacement exists.
+        let unresolved = sweep(original, cli.to_str(), &file).unwrap();
+        assert!(dir.path().join("removed").exists());
+        assert!(dir.path().join("blind").exists());
+        assert!(!dir.path().join("owned").exists());
+        assert_eq!(
+            unresolved.tasks[0].docker_id.as_ref().unwrap().as_str(),
+            cid
+        );
+        assert_eq!(file.read().unwrap().unwrap(), unresolved);
+        drop(file); // Interrupt before committing the sweep result.
+
+        fs::remove_file(dir.path().join("blind")).unwrap();
+        let (file, recovered) = StateFile::open(dir.path(), "legacy").unwrap();
+        let recovered = sweep(recovered.unwrap(), cli.to_str(), &file).unwrap();
+        assert!(recovered.tasks.is_empty());
+        assert!(dir.path().join("replacement").exists());
+        assert!(!dir.path().join("wrong_target").exists());
+        assert!(!dir.path().join("unjournalled").exists());
+    }
+
+    #[test]
+    fn docker_create_id_write_failure_releases_neither_start_nor_remove() {
+        use std::os::unix::fs::PermissionsExt;
+        let _exclusive = crate::test_gate::exclusive();
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let (file, _) = StateFile::open(dir.path(), "live-write").unwrap();
+        let journal = file.path().to_owned();
+        let t = TaskTable::with_grace(RI.into(), Ok(Some(file)), Duration::from_millis(100));
+        let cli = dir.path().join("docker");
+        let tid = wire::task_id(49);
+        let cid = "d".repeat(64);
+        fs::write(&cli, format!(
+            "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
+             create) for i in $(seq 1 100); do if [ -f release ]; then : > owned; echo '{cid}'; exit 0; fi; sleep .1; done; exit 1;;\n\
+             start) : > started;;\n\
+             inspect) : > inspected; [ -f owned ] || exit 1; echo '{cid} /metro-runner-6 {RI} {tid}';;\n\
+             rm) [ \"$3\" = '{cid}' ] && grep -Fq '{cid}' '{}' || {{ : > unjournalled; exit 2; }}; rm -f owned; : > removed;;\n\
+             ps) if [ -f owned ]; then echo '{cid}'; fi;;\n\
+             esac\n",
+            dir.path().display(), journal.display(),
+        )).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut command = std::process::Command::new(&cli);
+        command.arg("create");
+        let r = t
+            .start(
+                "s-1",
+                &args(49, "unused"),
+                Prepared {
+                    command,
+                    container: Some(ContainerRef {
+                        docker_bin: cli.to_string_lossy().into_owned(),
+                        name: "metro-runner-6".into(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(r.state, StartState::Running);
+        let obstruction = journal.with_extension("json.tmp");
+        fs::create_dir(&obstruction).unwrap();
+        fs::write(dir.path().join("release"), "").unwrap();
+        assert!(wait_for(|| dir.path().join("inspected").exists(), 5));
+        let doc: StateDoc = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        assert!(doc.tasks[0].docker_id.is_none());
+        assert!(dir.path().join("owned").exists());
+        assert!(!dir.path().join("removed").exists());
+        assert!(!dir.path().join("started").exists());
+        fs::remove_dir(obstruction).unwrap();
+        assert!(t.wait_all_ended(Duration::from_secs(8)));
+        assert!(dir.path().join("removed").exists());
+        assert!(!dir.path().join("unjournalled").exists());
+        assert!(!dir.path().join("started").exists());
+    }
+
+    #[test]
     fn docker_stop_during_delayed_create_never_releases_start() {
         use std::os::unix::fs::PermissionsExt;
         let _spawning = crate::test_gate::spawning();
@@ -3435,7 +3598,7 @@ mod tests {
             format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
              create) : > pending; for i in $(seq 1 100); do \
-                 if [ -f release ]; then : > present; exit 0; fi; sleep .1; done; exit 1;;\n\
+                 if [ -f release ]; then : > present; printf '%064d\\n' 2; exit 0; fi; sleep .1; done; exit 1;;\n\
              start) : > started;;\n\
              stop) : > stopped;;\n\
              rm) : > removed; [ -e present ] && rm present;;\n\
@@ -3464,7 +3627,7 @@ mod tests {
         assert_eq!(result.state, StartState::Running);
         let doc: StateDoc = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
         assert!(ws.path().join("pending").exists());
-        assert!(!doc.tasks[0].docker_created);
+        assert!(doc.tasks[0].docker_id.is_none());
         table.stop(&result.task_id, EndedReason::Requested);
         assert!(!table.wait_all_ended(Duration::from_millis(200)));
         assert!(!ws.path().join("removed").exists());
@@ -3517,6 +3680,7 @@ mod tests {
                     start_time: 1,
                     container: Some("metro-runner-3".into()),
                     docker_created: false,
+                    docker_id: None,
                 }],
             )
             .unwrap();
@@ -3527,7 +3691,7 @@ mod tests {
             }
             let (file, doc) = StateFile::open(dir.path(), "crash").unwrap();
             let doc = doc.unwrap();
-            let recovered = sweep(doc.clone(), cli.to_str());
+            let recovered = sweep(doc.clone(), cli.to_str(), &file).unwrap();
             if late {
                 assert!(recovered.tasks.is_empty());
                 assert!(!dir.path().join("present").exists());
@@ -3589,7 +3753,7 @@ mod tests {
         assert!(ended(&t, 47).is_none());
         assert!(!dir.path().join("removed").exists());
         let doc: StateDoc = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
-        assert!(!doc.tasks[0].docker_created);
+        assert!(doc.tasks[0].docker_id.is_none());
         fs::write(dir.path().join("present"), "").unwrap();
         assert!(t.wait_all_ended(Duration::from_secs(8)));
         assert!(dir.path().join("removed").exists());
@@ -3615,11 +3779,13 @@ mod tests {
                 start_time: 1,
                 container: None,
                 docker_created: false,
+                docker_id: None,
             }],
         };
         let other_boot = format!("{host}@{now}:20");
         assert!(
-            sweep_in_scope(doc.clone(), None, Some(&other_boot))
+            sweep_in_scope(doc.clone(), None, Some(&other_boot), |_| unreachable!())
+                .unwrap()
                 .tasks
                 .is_empty()
         );
@@ -3628,9 +3794,15 @@ mod tests {
             format!("{now}:20"),
             "corrupt".into(),
         ] {
-            assert_eq!(sweep_in_scope(doc.clone(), None, Some(&ambiguous)), doc);
+            assert_eq!(
+                sweep_in_scope(doc.clone(), None, Some(&ambiguous), |_| unreachable!()).unwrap(),
+                doc
+            );
         }
-        assert_eq!(sweep_in_scope(doc.clone(), None, None), doc);
+        assert_eq!(
+            sweep_in_scope(doc.clone(), None, None, |_| unreachable!()).unwrap(),
+            doc
+        );
     }
 
     #[test]

@@ -89,6 +89,33 @@ pub struct ContainerRef {
     pub name: String,
 }
 
+/// A full immutable Docker ID. A name or shortened ID cannot be used for
+/// a background task's lifecycle operations.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct ContainerId(String);
+
+impl TryFrom<String> for ContainerId {
+    type Error = &'static str;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        if s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            Ok(Self(s))
+        } else {
+            Err("expected a full Docker container ID")
+        }
+    }
+}
+
+impl ContainerId {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 fn filtered_env(allow: &[&str]) -> BTreeMap<String, String> {
     allow
         .iter()
@@ -475,74 +502,60 @@ impl Drop for ChildGuard {
 
 /// `docker rm -f <name>`, bounded in time. Best effort; logs on failure.
 pub fn force_remove_container(c: &ContainerRef) {
-    remove_container(c);
+    docker_cli(&c.docker_bin, &["rm", "-f", &c.name], DOCKER_RM_TIMEOUT);
 }
 
-pub(crate) fn remove_container(c: &ContainerRef) -> bool {
-    docker_cli(&c.docker_bin, &["rm", "-f", &c.name], DOCKER_RM_TIMEOUT).is_some()
-}
-
-pub(crate) fn container_absent(c: &ContainerRef) -> bool {
-    let filter = format!("name=^/{}$", c.name);
+fn task_container_absent(docker: &str, id: &ContainerId) -> bool {
+    let filter = format!("id={}", id.as_str());
     docker_cli(
-        &c.docker_bin,
+        docker,
         &["ps", "-aq", "--filter", &filter],
         DOCKER_RM_TIMEOUT,
     )
     .is_some_and(|out| out.is_empty())
 }
 
-/// An absent-name `rm -f` can succeed. Positively identify the task's
-/// exact named, labelled container before treating a pending create as
-/// settled. Check removal by the immutable container ID, not its name.
-pub(crate) fn remove_observed_container(c: &ContainerRef, instance: &str, task: &str) -> bool {
+/// Read-only discovery for pre-ID journals and interrupted creates. A
+/// same-name replacement with different labels is not ours.
+pub(crate) fn discover_task_container(
+    c: &ContainerRef,
+    instance: &str,
+    task: &str,
+) -> Option<ContainerId> {
     const FORMAT: &str = "{{.Id}} {{.Name}} {{index .Config.Labels \"dev.metro.runner.instance\"}} {{index .Config.Labels \"dev.metro.task\"}}";
-    let Some(out) = docker_cli(
+    let out = docker_cli(
         &c.docker_bin,
         &["inspect", "--type=container", "--format", FORMAT, &c.name],
         DOCKER_RM_TIMEOUT,
-    ) else {
-        return false;
-    };
-    let Ok(out) = std::str::from_utf8(&out) else {
-        return false;
-    };
+    )?;
+    let out = std::str::from_utf8(&out).ok()?;
     let mut parts = out.split_ascii_whitespace();
-    let Some(id) = parts
-        .next()
-        .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-    else {
-        return false;
-    };
+    let id = ContainerId::try_from(parts.next()?.to_owned()).ok()?;
     if parts.next() != Some(format!("/{}", c.name).as_str())
         || parts.next() != Some(instance)
         || parts.next() != Some(task)
         || parts.next().is_some()
     {
-        return false;
+        return None;
     }
-    let observed = ContainerRef {
-        docker_bin: c.docker_bin.clone(),
-        name: id.into(),
-    };
-    let filter = format!("id={id}");
-    remove_container(&observed)
-        && docker_cli(
-            &c.docker_bin,
-            &["ps", "-aq", "--filter", &filter],
-            DOCKER_RM_TIMEOUT,
-        )
-        .is_some_and(|out| out.is_empty())
-        && container_absent(c)
+    Some(id)
 }
 
-/// `docker stop -t <grace> <name>` (SIGTERM, then SIGKILL after `grace`),
-/// bounded in time. Best effort; logs on failure.
-pub fn stop_container(c: &ContainerRef, grace: Duration) {
+/// Only call once the ID is durable. Check absence even when an earlier
+/// remove may have succeeded; daemon/transport failure never means absent.
+pub(crate) fn remove_task_container(docker: &str, id: &ContainerId) -> bool {
+    if task_container_absent(docker, id) {
+        return true;
+    }
+    docker_cli(docker, &["rm", "-f", id.as_str()], DOCKER_RM_TIMEOUT);
+    task_container_absent(docker, id)
+}
+
+pub(crate) fn stop_task_container(docker: &str, id: &ContainerId, grace: Duration) {
     let secs = grace.as_secs().max(1).to_string();
     docker_cli(
-        &c.docker_bin,
-        &["stop", "-t", &secs, &c.name],
+        docker,
+        &["stop", "-t", &secs, id.as_str()],
         grace + DOCKER_RM_TIMEOUT,
     );
 }
