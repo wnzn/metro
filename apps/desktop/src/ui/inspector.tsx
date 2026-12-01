@@ -25,8 +25,8 @@ import moreIcon from "./icons/more.svg";
 import plusIcon from "./icons/plus.svg";
 import agentIcon from "./icons/agent.svg";
 import copyIcon from "./icons/copy.svg";
-import { Action } from "./primitives";
-import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, toneSurfaceClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
+import { Action, Badge } from "./primitives";
+import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -673,7 +673,7 @@ export function FloatingLayer(props: Testable & { rect: LayerRect | null; childr
 // ---------------------------------------------------------------- background tasks
 
 /** One action on a task card. `stop` is destructive; `open` and `run` are plain. */
-export type TaskCardAction = {
+export type BackgroundTaskCardAction = {
   id: string;
   kind: "stop" | "open" | "run";
   label: string;
@@ -687,7 +687,7 @@ export type TaskCardAction = {
 };
 
 /** What a task card shows of the output: the last few lines, the rest on request. */
-export type TaskCardTail = {
+export type BackgroundTaskCardTail = {
   /** The last lines (6), always shown while the tail is open. */
   text: string;
   /** The whole retained tail, shown by Show more. Absent when `text` is all there is. */
@@ -699,14 +699,14 @@ export type TaskCardTail = {
 };
 
 /**
- * A background task: its title, status badge, who and when, the command and
+ * A background task card: its title, status badge, who and when, the command and
  * the tail of its output. Pure presentation: the feature passes the words
  * (every label, the tone of the status, the meta pieces) and gets presses
  * back. The command shows two lines and expands; the tail shows its last
  * lines and expands; a folded tail opens on press. A change of the status
  * label is announced politely, while the card exists.
  */
-export function TaskCard(props: Testable & {
+export function BackgroundTaskCard(props: Testable & {
   title: string;
   command?: string;
   status: { tone: Tone; label: string };
@@ -714,8 +714,12 @@ export function TaskCard(props: Testable & {
   meta?: readonly string[];
   /** Something drawn before the meta line (an agent avatar). */
   metaLeading?: JSX.Element;
-  tail?: TaskCardTail;
-  actions?: readonly TaskCardAction[];
+  tail?: BackgroundTaskCardTail;
+  actions?: readonly BackgroundTaskCardAction[];
+  /** Announce status label changes (politely). The feature sets it only while the tab is visible. Default false. */
+  announceChanges?: boolean;
+  /** Force the full-command toggle on or off; by default it shows for commands of 40+ characters or with a newline. */
+  commandLong?: boolean;
   /** Labels of the card's own disclosures. */
   labels?: { showCommand?: string; hideCommand?: string; showMore?: string; showLess?: string; showOutput?: string; hideOutput?: string };
 }) {
@@ -728,14 +732,14 @@ export function TaskCard(props: Testable & {
   });
   const tailShown = () => tailOpen() ?? !props.tail?.folded;
   const id = (part: string) => props.testID ? `${props.testID}:${part}` : undefined;
-  const multiline = () => (props.command?.includes("\n") ?? false) || (props.command?.length ?? 0) > 80;
+  const multiline = () => props.commandLong ?? ((props.command?.includes("\n") ?? false) || (props.command?.length ?? 0) >= 40);
 
   let previous = props.status.label;
   let first = true;
   effect(() => {
     const label = props.status.label;
     if (first) { first = false; previous = label; return; }
-    if (label !== previous) { previous = label; announce(`${props.title}: ${label}`); }
+    if (label !== previous) { previous = label; if (props.announceChanges) announce(`${props.title}: ${label}`); }
   });
 
   return (
@@ -747,12 +751,7 @@ export function TaskCard(props: Testable & {
     >
       <View class="flex-row items-start gap-(--space-2)">
         <Text class={cx(textClass.sm, "flex-1 min-w-0 font-semibold text-foreground")} style={{ numberOfLines: 2 }} testID={id("title")}>{props.title}</Text>
-        <View
-          class={cx("flex-row items-center shrink-0 min-h-[20px] rounded-(--radius-sm) px-[6px]", toneSurfaceClassOf(props.status.tone))}
-          testID={id("status")}
-        >
-          <Text class={cx(textClass.xs, "font-medium", toneTextClassOf(props.status.tone))} style={{ numberOfLines: 1 }}>{props.status.label}</Text>
-        </View>
+        <Badge tone={props.status.tone} label={props.status.label} testID={id("status")} />
       </View>
       <If when={props.meta?.length || props.metaLeading}>
         <View class="flex-row flex-wrap items-center gap-(--space-1)" testID={id("meta")}>
@@ -815,19 +814,7 @@ export function TaskCard(props: Testable & {
   );
 }
 
-const toneSurfaceClassOf = (tone: Tone) => toneSurfaceClass[tone];
-const toneTextClassOf = (tone: Tone) => toneTextClass[tone];
-
 /** A quiet text button that discloses more (or less): Show more, Show full command. */
 function TaskDisclosure(props: { label: string; expanded: boolean; onPress: () => void; testID?: string }) {
-  return (
-    <Button
-      class={cx("self-start rounded-(--radius-sm) px-[2px] hover:bg-muted", focusRingClass)}
-      onPress={props.onPress}
-      accessibilityLabel={props.label}
-      testID={props.testID}
-    >
-      <Text class={cx(textClass.xs, "text-link")}>{props.label}</Text>
-    </Button>
-  );
+  return <Action variant="ghost" compact label={props.label} expanded={props.expanded} onPress={props.onPress} testID={props.testID} />;
 }

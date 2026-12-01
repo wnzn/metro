@@ -4,10 +4,10 @@
 // the words, the current choice and what each item may do, and gets the
 // pressed value back. Every class lives here.
 
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Button, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Icon } from "./chrome";
-import { cx, focusRingClass, popoverClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
+import { cx, focusRingClass, popoverClass, popoverItemClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 /** One choice in the menu. `value` comes back in `onSelect`; "" may stand for "use the runner default". */
@@ -28,9 +28,14 @@ export type PolicyOption = {
  * The closed chip and its menu. `value` is the effective mode's short label
  * ("Ask every time"). `tone` "warning" marks a mode that runs unattended;
  * `downgraded` adds a small warning dot (the effective mode differs from the
- * chosen one). `readOnly` keeps the menu openable but disables every item
+ * chosen one) and appends `downgradedLabel` ("works as Ask every time") to the
+ * chip's spoken label, so the state isn't color or dot only. `readOnly` keeps the menu openable but disables every item
  * (the current one stays marked) and shows `readOnlyNote`. `busy` while a
- * save is out: the chip is off and says so. `error` shows inline in the menu.
+ * save is out: the chip stays enabled (focus is kept) but ignores presses
+ * that would open the menu, and the items are disabled. `error` shows inline
+ * in the menu. The menu stays open after a pick (`closeOnSelect` is off) so an
+ * error is seen; the feature closes it on success with `open={false}` (it
+ * owns its open state otherwise, `onOpenChange` reports every change).
  * Keyboard: the chip is a focus stop; Return, Space or Down open the menu,
  * arrows move, Return or Space pick, Escape closes and returns focus (NSH's
  * Menu). Item testIDs are `${testID}:${value}`; footer actions
@@ -41,6 +46,11 @@ export function ComposerPolicyTrigger(props: {
   value: string;
   tone?: Extract<Tone, "neutral" | "warning">;
   downgraded?: boolean;
+  /** Spoken with the chip when `downgraded`: "works as Ask every time". */
+  downgradedLabel?: string;
+  /** Controlled open state; leave out and the component keeps its own. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Spoken name of the chip: "Agent commands: Ask every time. Change for this Space". */
   accessibilityLabel: string;
   /** Hover text: "Agent commands on this Space's runner". */
@@ -64,8 +74,20 @@ export function ComposerPolicyTrigger(props: {
 }) {
   const id = (part: string) => props.testID ? `${props.testID}:${part}` : undefined;
   const warn = () => props.tone === "warning";
+  const own = signal(false);
+  const isOpen = () => props.open ?? own();
+  const spoken = () => {
+    const base = props.busy ? props.busyLabel ?? props.accessibilityLabel : props.accessibilityLabel;
+    return props.downgraded ? `${base}, ${props.downgradedLabel ?? "reduced from the chosen mode"}` : base;
+  };
   return (
     <Menu
+      open={isOpen()}
+      onOpenChange={(e) => {
+        if (e.open && (props.busy || props.disabled)) return;
+        own.set(e.open);
+        props.onOpenChange?.(e.open);
+      }}
       placement="top"
       align="start"
       offset={6}
@@ -78,9 +100,9 @@ export function ComposerPolicyTrigger(props: {
             "group flex-row min-w-0 max-w-[220px] h-[28px] items-center gap-(--space-1) rounded-(--radius-sm) px-(--space-2) hover:bg-muted aria-expanded:bg-muted disabled:opacity-50",
             focusRingClass, transitionClass,
           )}
-          disabled={props.disabled || props.busy}
+          disabled={props.disabled}
           testID={props.testID}
-          accessibilityLabel={props.busy ? props.busyLabel ?? props.accessibilityLabel : props.accessibilityLabel}
+          accessibilityLabel={spoken()}
           tooltip={<Text class={tooltipClass}>{props.tooltip ?? "Agent commands"}</Text>}
         >
           <Icon name="server" size={14} color="muted" />
@@ -103,10 +125,11 @@ export function ComposerPolicyTrigger(props: {
         {o => (
           <>
             <MenuItem
-              class={cx("group flex-row items-start gap-(--space-2) rounded-(--radius-sm) px-(--space-2) py-[7px] hover:bg-muted focus:bg-accent disabled:opacity-60", transitionClass)}
+              class={cx(popoverItemClass, "flex-row items-start gap-(--space-2)")}
+              closeOnSelect={false}
               role="menuitemradio"
               checked={!!o().checked}
-              disabled={props.readOnly || o().disabled || !!o().disabledReason}
+              disabled={props.readOnly || props.busy || o().disabled || !!o().disabledReason}
               onSelect={() => props.onSelect(o().value)}
               testID={id(o().value)}
               accessibilityLabel={[o().label, o().detail, o().disabledReason].filter(Boolean).join(". ")}
