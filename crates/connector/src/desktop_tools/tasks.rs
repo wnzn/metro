@@ -250,8 +250,15 @@ impl Ring {
     }
 
     fn answer(&self, order: &ReadOrder) -> ReadAnswer {
+        self.answer_prefix(order, wire::READ_MAX)
+    }
+
+    fn answer_prefix(&self, order: &ReadOrder, max_bytes: u32) -> ReadAnswer {
         let (total, dropped) = (self.total, self.dropped());
         let (from, to) = order.range(total, dropped);
+        // The original max determines where a null-offset tail begins.
+        // Only shorten its end so the caller can resume at `to`.
+        let to = to.min(from + u64::from(max_bytes));
         ReadAnswer::ok(order, from, &self.bytes(from, to), total, dropped)
     }
 }
@@ -972,22 +979,15 @@ impl Shared {
             {
                 continue;
             }
-            // Limit the raw range before cleaning and serializing. Once
-            // queued, this exact answer is kept until acknowledgement.
-            let shortened;
-            let order = if !t.paged && order.max > LEGACY_READ_MAX {
-                shortened = ReadOrder {
-                    max: LEGACY_READ_MAX,
-                    ..order.clone()
-                };
-                &shortened
-            } else {
-                order
-            };
             let a = match t.tasks.get(&order.task_id) {
                 Some(task) => {
                     Self::expire_task(task);
-                    lock(&task.out).answer(order)
+                    let ring = lock(&task.out);
+                    if t.paged {
+                        ring.answer(order)
+                    } else {
+                        ring.answer_prefix(order, LEGACY_READ_MAX)
+                    }
                 }
                 None => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
             };

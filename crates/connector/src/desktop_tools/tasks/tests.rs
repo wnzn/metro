@@ -1438,6 +1438,48 @@ async fn legacy_ack_with_repeated_read_does_not_requeue_or_wake() {
 }
 
 #[tokio::test]
+async fn legacy_null_offset_read_pages_from_the_original_tail_start_to_eof() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw: Vec<_> = (0..100_000).map(|i| b'a' + (i % 23) as u8).collect();
+    {
+        let mut table = lock(&s.table);
+        bare_task(&mut table, 1);
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+    }
+    let total = raw.len() as u64;
+    let start = total - u64::from(wire::READ_MAX);
+    let mut next = start;
+    let mut text = Vec::new();
+    // Include an empty read at EOF after consuming the whole interval.
+    for i in 0..=wire::READ_MAX.div_ceil(LEGACY_READ_MAX) {
+        s.apply_orders(TaskOrders {
+            reads: vec![ReadOrder {
+                id: wire::read_id(u64::from(i) + 1),
+                task_id: tid(1),
+                offset: (i != 0).then_some(next),
+                max: wire::READ_MAX,
+            }],
+            ..Default::default()
+        });
+        let sent = s.snapshot().unwrap();
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        let [answer] = report.reads.as_slice() else {
+            panic!("expected exactly one read answer");
+        };
+        let end = (next + u64::from(LEGACY_READ_MAX)).min(total);
+        assert_eq!((answer.from, answer.to), (Some(next), Some(end)));
+        assert_eq!((answer.total, answer.dropped), (Some(total), Some(0)));
+        text.extend_from_slice(answer.text.as_ref().unwrap().as_bytes());
+        next = end;
+        s.apply(LegacyReply::parse(b"{}").unwrap(), sent);
+    }
+    assert_eq!(next, total);
+    assert_eq!(text, raw[start as usize..]);
+}
+
+#[tokio::test]
 async fn paged_reads_keep_the_full_requested_range() {
     let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
     host.stop_channel().await;
