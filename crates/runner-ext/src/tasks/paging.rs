@@ -1,13 +1,14 @@
 //! Opt-in `tasks_paged_v1` wire contract. See design §3.8 for transaction,
 //! authentication, replay, and sweep requirements. This module does no I/O.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, Write};
 use std::marker::PhantomData;
 
 use super::*;
-use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde_json::value::RawValue;
 
 pub const FEATURE: &str = "tasks_paged_v1";
 pub const OFFER_HEADER: &str = "Metro-Tasks-Paging";
@@ -19,6 +20,8 @@ pub const MAX_READ_ANSWERS: usize = MAX_READS_PER_ORDER;
 /// rotating batch of independent orders.
 pub const MAX_STOP_ORDERS: usize = 2 * MAX_PAGE_TASKS;
 pub const SUPERSEDED_STATUS: u16 = 410;
+pub const FENCE_HEADER: &str = "Metro-Tasks-Fence";
+pub const SUPERSEDED_MARKER: &str = "superseded";
 
 /// Add the opt-in to the claim's `runner` object after publishing v1 presence.
 pub fn advertise(runner: &mut Map<String, Value>, instance: &str) -> Result<(), String> {
@@ -410,13 +413,41 @@ pub fn decide_page(
     PageDecision::Accept
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Disposition {
     Ack { accepted: Position },
     Conflict,
     SweepPending,
     Control,
+}
+
+impl<'de> Deserialize<'de> for Disposition {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Kind {
+            Ack,
+            Conflict,
+            SweepPending,
+            Control,
+        }
+        #[derive(Deserialize)]
+        struct Fields {
+            kind: Kind,
+            accepted: Option<Position>,
+        }
+        let Fields { kind, accepted } = object_only(d)?;
+        match (kind, accepted) {
+            (Kind::Ack, Some(accepted)) => Ok(Self::Ack { accepted }),
+            (Kind::Conflict, None) => Ok(Self::Conflict),
+            (Kind::SweepPending, None) => Ok(Self::SweepPending),
+            (Kind::Control, None) => Ok(Self::Control),
+            _ => Err(D::Error::custom(
+                "invalid accepted position for disposition",
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,16 +489,16 @@ impl Reply {
     /// when progress is unknown or invalid. Never advance without a matching
     /// acknowledgement (including its expected successor).
     pub fn parse(body: &[u8]) -> Result<(Option<Progress>, TaskOrders), String> {
-        let v: Value = parse_object(body, "paging reply")?;
-        let progress = v
+        let fields = reply_fields(body, &["progress", "orders"])?;
+        let progress = fields
             .get("progress")
-            .filter(|p| p.is_object())
-            .and_then(|p| serde_json::from_value::<Progress>(p.clone()).ok())
+            .and_then(|f| *f)
+            .and_then(|p| parse_object::<Progress>(p.get().as_bytes(), "paging progress").ok())
             .filter(|p| p.validate().is_ok());
-        let orders = match v.get("orders").filter(|o| o.is_object()) {
-            Some(o) => TaskOrders::parse(&encode_bounded(o)?)?,
-            None => TaskOrders::default(),
-        };
+        let orders = fields
+            .get("orders")
+            .and_then(|f| *f)
+            .map_or_else(TaskOrders::default, parse_reply_orders);
         Ok((progress, orders))
     }
 
@@ -482,12 +513,87 @@ impl Reply {
     }
 }
 
-/// Like v1, except an authenticated server's 410 fences this local instance.
-pub fn outcome(status: u16) -> ReportOutcome {
-    if status == SUPERSEDED_STATUS {
+/// Classify a response from the negotiated paged endpoint. Pass a fence
+/// marker only when the authenticated origin returned exactly one such
+/// header. A bare (or ambiguously marked) 410 is retryable, not a stop.
+pub fn outcome(status: u16, fence_marker: Option<&str>) -> ReportOutcome {
+    if status == SUPERSEDED_STATUS && fence_marker == Some(SUPERSEDED_MARKER) {
         ReportOutcome::StopAll
     } else {
         ReportOutcome::of_status(status)
+    }
+}
+
+/// Keep slices of known fields so nested duplicate keys cannot be silently
+/// collapsed by Value. Mark any repeated known field unusable, independently
+/// of its siblings. Unknown fields are not retained.
+fn reply_fields<'a>(
+    body: &'a [u8],
+    names: &[&str],
+) -> Result<BTreeMap<String, Option<&'a RawValue>>, String> {
+    struct Fields<'a>(&'a [&'a str]);
+    impl<'de> Visitor<'de> for Fields<'_> {
+        type Value = BTreeMap<String, Option<&'de RawValue>>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut fields = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if self.0.contains(&key.as_str()) {
+                    let raw = map.next_value::<&RawValue>()?;
+                    fields
+                        .entry(key)
+                        .and_modify(|value| *value = None)
+                        .or_insert(Some(raw));
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(fields)
+        }
+    }
+    check_body(body, "paging reply")?;
+    let mut d = serde_json::Deserializer::from_slice(body);
+    let fields = d
+        .deserialize_map(Fields(names))
+        .map_err(|e| json_error("paging reply", e))?;
+    d.end().map_err(|e| json_error("paging reply", e))?;
+    Ok(fields)
+}
+
+fn parse_reply_orders(raw: &RawValue) -> TaskOrders {
+    let Ok(fields) = reply_fields(raw.get().as_bytes(), &["stop", "forget", "reads"]) else {
+        return TaskOrders::default();
+    };
+    let list = |key: &str| -> Vec<&RawValue> {
+        fields
+            .get(key)
+            .and_then(|f| *f)
+            .and_then(|f| serde_json::from_str(f.get()).ok())
+            .unwrap_or_default()
+    };
+    let ids = |key| {
+        let mut seen = BTreeSet::new();
+        list(key)
+            .into_iter()
+            .filter_map(|raw| serde_json::from_str::<String>(raw.get()).ok())
+            .filter(|id| valid_task_id(id) && seen.insert(id.clone()))
+            .collect()
+    };
+    let mut seen = BTreeSet::new();
+    let reads = list("reads")
+        .into_iter()
+        .filter_map(|raw| parse_object::<ReadOrder>(raw.get().as_bytes(), "paging read order").ok())
+        .filter(|r| r.validate().is_ok() && seen.insert(r.id.clone()))
+        .take(MAX_READS_PER_ORDER)
+        .collect();
+    TaskOrders {
+        stop: ids("stop"),
+        forget: ids("forget"),
+        reads,
     }
 }
 
@@ -640,7 +746,16 @@ mod tests {
             sweep_pending: true,
         };
         assert_eq!(OpenReply::parse(&reply.encode().unwrap()).unwrap(), reply);
-        assert_eq!(outcome(SUPERSEDED_STATUS), ReportOutcome::StopAll);
+        assert_eq!(
+            outcome(SUPERSEDED_STATUS, Some(SUPERSEDED_MARKER)),
+            ReportOutcome::StopAll
+        );
+        assert_eq!(outcome(SUPERSEDED_STATUS, None), ReportOutcome::Retry);
+        assert_eq!(
+            outcome(SUPERSEDED_STATUS, Some("superseded, superseded")),
+            ReportOutcome::Retry
+        );
+        assert_eq!(outcome(503, Some(SUPERSEDED_MARKER)), ReportOutcome::Retry);
         assert_eq!(
             ReportOutcome::of_status(SUPERSEDED_STATUS),
             ReportOutcome::Retry
@@ -847,5 +962,68 @@ mod tests {
         );
         reply.orders.stop.push(task_id(MAX_STOP_ORDERS as u64));
         assert!(reply.encode().is_err());
+    }
+
+    #[test]
+    fn ambiguous_progress_never_acknowledges_or_loses_orders() {
+        let id = task_id(1);
+        let rd = read_id(2);
+        let orders =
+            format!(r#"{{"stop":["{id}"],"reads":[{{"id":"{rd}","task_id":"{id}","max":1}}]}}"#);
+        let next = r#"{"snapshot":2,"page":0}"#;
+        let accepted = r#"{"snapshot":1,"page":0}"#;
+        let ack = format!(r#"{{"kind":"ack","accepted":{accepted}}}"#);
+        let ok = format!(r#""next":{next},"sweep_pending":false,"disposition":{ack}"#);
+        let conflict = r#"{"kind":"conflict"}"#;
+        let bad = [
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{conflict}}},"progress":{{{ok}}}"#
+            ),
+            format!(r#""progress":{{"disposition":{conflict},{ok}}}"#),
+            format!(r#""progress":{{"next":{next},{ok}}}"#),
+            format!(r#""progress":{{"sweep_pending":true,{ok}}}"#),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"conflict","kind":"ack","accepted":{accepted}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{accepted},"accepted":{accepted}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{{"snapshot":3,"snapshot":2,"page":0}},"sweep_pending":false,"disposition":{ack}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{{"snapshot":1,"page":1,"page":0}}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"conflict","accepted":null,"accepted":null}}}}"#
+            ),
+        ];
+        for fields in bad {
+            let body = format!(r#"{{{fields},"orders":{orders}}}"#);
+            let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+            assert!(progress.is_none(), "{body}");
+            assert_eq!(parsed.stop, std::slice::from_ref(&id), "{body}");
+            assert_eq!(parsed.reads[0].id, rd, "{body}");
+        }
+
+        let body = format!(r#"{{"progress":{{{ok}}},"orders":{orders},"orders":{{}}}}"#);
+        let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+        assert_eq!(
+            progress.unwrap().disposition,
+            Disposition::Ack {
+                accepted: Position::FIRST
+            }
+        );
+        assert_eq!(parsed, TaskOrders::default());
+
+        let body = format!(
+            r#"{{"progress":{{{ok}}},"orders":{{"stop":[],"stop":["{id}"],"forget":["{id}"],"reads":[{{"id":"{rd}","task_id":"{id}","max":2,"max":1}},{{"id":"{rd}","task_id":"{id}","max":1}}]}}}}"#
+        );
+        let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+        assert!(progress.is_some());
+        assert!(parsed.stop.is_empty());
+        assert_eq!(parsed.forget, [id]);
+        assert_eq!(parsed.reads.len(), 1);
+        assert_eq!(parsed.reads[0].id, rd);
     }
 }
