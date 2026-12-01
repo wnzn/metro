@@ -272,6 +272,15 @@ def check_processes(children, model):
         require(code is None, f"{label} exited with status {code}")
 
 
+def proc_identity(pid):
+    """Linux procfs start time; ignore zombies and distinguish recycled PIDs."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except FileNotFoundError:
+        return None
+    return fields[19] if fields[0] not in {"Z", "X"} else None
+
+
 def wait_for_server(port, children, model, deadline):
     while True:
         check_processes(children, model)

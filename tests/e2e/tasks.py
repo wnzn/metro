@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+"""Background tasks through the real server and standalone runner on Linux.
+
+Only a loopback scripted model is used. Commands use files in a temporary
+workspace as barriers so delivery does not depend on a task's sleep duration.
+Optional gates: METRO_TEST_TASK_DOCKER_IMAGE (pinned Node Alpine image,
+already present locally), or METRO_TEST_BUILTIN_DESKTOP_BIN (Linux launcher).
+"""
+
+from collections import deque
+from contextlib import ExitStack, closing
+from functools import partial
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from urllib.parse import urlencode, urlsplit
+
+from smoke import (
+    HOST, SPACES, OpenAIModel, check_processes, clean_env, content_parts, create_space,
+    issue_token, main, proc_identity, read_events, remaining, request, require, start_child, start_server,
+    temp_state, terminate, text_reply, tool_reply,
+)
+
+
+TASK_TOOLS = {"workspace_task_" + name for name in ("start", "list", "output", "stop")}
+TASK_ID = re.compile(r"\btk-[a-f0-9]{16}\b")
+
+
+def wait_for(children, model, deadline, probe, what):
+    while True:
+        check_processes(children, model)
+        found = probe()
+        if found:
+            return found
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"timed out waiting for {what}")
+        time.sleep(min(0.05, remaining(deadline)))
+
+
+def text(message):
+    return "\n".join(content_parts(message.get("content")))
+
+
+class TaskModel(OpenAIModel):
+    def __init__(self):
+        super().__init__()
+        self.steps = deque()
+
+    def respond(self, request):
+        require(self.steps, "unexpected extra completion (possibly a duplicate wake)")
+        return self.steps.popleft()(request)
+
+    def call(self, name, **arguments):
+        return tool_reply(f"task-test-{self.stage}", {
+            "name": name, "arguments": json.dumps(arguments),
+        })
+
+    def first(self, tag, response, *, legacy=False, docker=False):
+        def respond(request):
+            messages = request["messages"]
+            require(tag in text(messages[-1]), f"{tag}: missing the triggering message")
+            system = "\n".join(text(m) for m in messages if m["role"] == "system")
+            tools = {t["function"]["name"] for t in request.get("tools", [])}
+            if legacy:
+                require(not TASK_TOOLS & tools, "task tools offered to a legacy runner")
+                require("it needs Metro 0.7.4" in system, "missing legacy-runner explanation")
+            else:
+                require(TASK_TOOLS <= tools, "runner task tools not offered")
+                phrase = ("workspace_shell has no network access, background tasks do."
+                          if docker else "This Space's runner is Linux")
+                require(phrase in system, "runner platform or network rule missing from prompt")
+            return response()
+        return respond
+
+    def result(self, response, *needles):
+        def respond(request):
+            results = [text(m) for m in request["messages"] if m["role"] == "tool"]
+            require(results and all(n in results[-1] for n in needles),
+                    f"missing expected strings in latest tool result: {needles}")
+            return response(results[-1])
+        return respond
+
+    def notice(self, ids, response, *, wake, tail=None):
+        def respond(request):
+            messages = request["messages"]
+            users = "\n".join(text(m) for m in messages if m["role"] == "user")
+            system = "\n".join(text(m) for m in messages if m["role"] == "system")
+            require((("because a background task ended" in system) == wake),
+                    "task notice used the wrong delivery path")
+            require(ids and '"kind":"task_ended"' in users and all(tid in users for tid in ids),
+                    "structured task notice missing from the model request")
+            if tail:
+                require(f"<task-output id=\"{ids[0]}\">" in users and tail in users,
+                        "task notice omitted the output tail")
+            return response()
+        return respond
+
+
+def run_tasks(server, runner, timeout):
+    require(sys.platform == "linux" and Path("/proc/self/stat").is_file(),
+            "the task gate requires Linux procfs for process-tree checks")
+    alice, bob, outsider = (secrets.token_hex(24) for _ in range(3))
+    with temp_state() as directory, ExitStack() as stack:
+        state = Path(directory)
+        workspace = state / "workspace"
+        workspace.mkdir()
+        model = TaskModel()
+        deadline = time.monotonic() + timeout
+        env = clean_env(directory)
+        port, children = start_server(stack, server, state, env,
+                                      {"alice": alice, "bob": bob, "outsider": outsider},
+                                      model, deadline)
+        call = partial(request, port, deadline)
+        sid = create_space(call, alice, "Background task gate")
+        space = f"{SPACES}/{sid}"
+        room = f"{space}/rooms/lobby"
+        call(alice, "POST", f"{space}/members", body={"user_id": "bob"})
+        token = issue_token(call, alice, f"{space}/runner-token", "issue standalone token")
+        runner_env = env | {
+            "METRO_RUNNER_TOKEN": token,
+            "METRO_SERVER_URL": f"http://{HOST}:{port}",
+            "METRO_WORKSPACE": str(workspace),
+            "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
+        }
+
+        def start_runner():
+            child = start_child(stack, "runner", runner, state, runner_env)
+            children.append(child)
+            return child
+
+        standalone = start_runner()
+
+        wait = partial(wait_for, children, model, deadline)
+
+        def events(after=0, *, where=room):
+            return read_events(call, alice, where, after)
+
+        def since(after, pred, what, *, where=room):
+            return wait(lambda: next((e for e in events(after, where=where) if pred(e)), None),
+                        what)
+
+        def mark(where=room):
+            return max((e["id"] for e in events(where=where)), default=0)
+
+        def ask(tag, who=alice, *, where=room):
+            call(who, "POST", f"{where}/messages", body={"text": f"@agent {tag}",
+                                                       "invoke_agent": True})
+
+        def reply(after, tag, *, where=room):
+            return since(after, lambda e: e["kind"] == "agent" and e["text"] == tag, tag,
+                         where=where)
+
+        def list_tasks(who=alice, **params):
+            return call(who, "GET", f"{space}/tasks?{urlencode({'room_id': 'lobby'} | params)}",
+                        read_json=True)
+
+        def row(label):
+            return next((t for t in list_tasks()["tasks"] if t["label"] == label), None)
+
+        def end(after, task, *, where=room):
+            e = since(after, lambda e: e["kind"] == "task_ended"
+                      and json.loads(e["text"])["task_id"] == task["id"],
+                      f"{task['label']} to end", where=where)
+            return e, json.loads(e["text"])
+
+        def wake_marks(evs, tid):
+            return [e for e in evs if tid in (e.get("activity") or {}).get("woken_by", [])]
+
+        def assert_wake(after, task):
+            wakes = wake_marks(events(after), task["id"])
+            require(len(wakes) == 1, "expected exactly one new wake run")
+            activity = wakes[0]["activity"]
+            require(activity["id"] != task["run_id"]
+                    and activity["agent"]["id"] == task["agent"]["id"],
+                    "wake didn't use the task's original agent in a distinct run")
+            runs = call(alice, "GET", "/v1/runs", read_json=True)["runs"]
+            require(any(r["id"] == activity["id"] and r["actor"] == task["started_by"]["id"]
+                        and r["room_id"] == task["room_id"] for r in runs),
+                    "wake didn't act as the task's starter in its source room")
+
+        def begin(label, command, *, who=alice, where=room, allow_quick=False):
+            after = mark(where)
+            ack = f"accepted {label}"
+            model.steps.extend([
+                model.first(label, lambda: model.call("workspace_task_start",
+                                                     label=label, command=command)),
+                model.result(lambda result: text_reply(ack) if TASK_ID.search(result)
+                             else text_reply("missing task id"),
+                             label, *(() if allow_quick else ("Started background task",))),
+            ])
+            ask(label, who, where=where)
+            return after, ack
+
+        def wait_row(label, state="running"):
+            def find():
+                task = row(label)
+                return task if task and task["state"] == state else None
+            return wait(find, f"{label} in state {state}")
+
+        def gated(tag, output, exit_code=0):
+            return (f"printf '{output}\\n'; "
+                    f"while [ ! -f release-{tag} ]; do sleep 0.05; done; exit {exit_code}")
+
+        def release(tag):
+            (workspace / f"release-{tag}").touch()
+
+        def process_tree(tag):
+            return f"sleep 120 & echo \"$!\" > child-{tag}; echo \"$$\" > parent-{tag}; wait"
+
+        def identities(tag):
+            ids = []
+            for name in ("child", "parent"):
+                pid = wait(lambda: (workspace / f"{name}-{tag}").read_text().strip()
+                           if (workspace / f"{name}-{tag}").exists() else "",
+                           f"{name} PID for {tag}")
+                identity = proc_identity(int(pid))
+                require(identity, f"{name} for {tag} already gone before Stop")
+                ids.append((int(pid), identity))
+            return ids
+
+        def gone(ids):
+            wait(lambda: all(proc_identity(p) != identity for p, identity in ids),
+                 "the task's shell and child to be gone")
+
+        caps = wait(lambda: (lambda r: r if r and r["tasks"] == "supported" else None)(
+            call(alice, "GET", f"{space}/capabilities", read_json=True)["runner"]),
+            "standalone task capability")
+        platform = caps["platform"]
+        require(platform["os"] == "linux"
+                and all(platform[key] for key in ("os_version", "arch", "shell")),
+                "real runner did not report OS, version, architecture and shell")
+
+        legacy = f"{SPACES}/{create_space(call, alice, 'Legacy task capability')}"
+        legacy_room = f"{legacy}/rooms/lobby"
+        old_token = issue_token(call, alice, f"{legacy}/runner-token", "issue legacy token")
+        call(old_token, "POST", "/v1/runner/claim", body={"version": "0.7.3"})
+        old_caps = call(alice, "GET", f"{legacy}/capabilities", read_json=True)["runner"]
+        require(old_caps["tasks"] == "unsupported", "old claim incorrectly supports tasks")
+        model.steps.append(model.first("legacy probe", lambda: text_reply("legacy checked"),
+                                       legacy=True))
+        ask("legacy probe", where=legacy_room)
+        reply(0, "legacy checked", where=legacy_room)
+
+        # Start under the default policy. The originating run completes, but
+        # the task and its whole process tree are still live.
+        after, ack = begin("stop fixture", "printf 'ready\\n'; " + process_tree("stop"))
+        approval = since(after, lambda e: e["kind"] == "shell_approval", "task approval")
+        approve = json.loads(approval["text"])["approval_id"]
+        require(not (workspace / "child-stop").exists(), "task ran before approval")
+        call(alice, "POST", f"{space}/shell-approvals/{approve}", body={"decision": "approve"})
+        reply(after, ack)
+        task = wait_row("stop fixture")
+        ids = identities("stop")
+        page = wait(lambda: (lambda p: p if any(t["id"] == task["id"] and "ready" in
+                                               (t["tail"] or "") for t in p["tasks"]) else None)(
+            list_tasks(bob, state="running")), "member's live task output")
+        require(page["counts"] == {"running": 1, "running_here": 1}
+                and task["started_by"]["id"] == "alice" and task["room_id"] == "lobby",
+                "member's task count or origin was wrong")
+        model.steps.extend([
+            model.first("list running fixtures", lambda: model.call("workspace_task_list")),
+            model.result(lambda _: text_reply("task tools listed the task"), task["id"],
+                         "stop fixture", "running"),
+        ])
+        ask("list running fixtures", bob)
+        reply(after, "task tools listed the task")
+        stop = f"{space}/tasks/{task['id']}/stop"
+        call(outsider, "GET", f"{space}/tasks", expect=(404,))
+        call(outsider, "POST", stop, body={}, expect=(404,))
+        call(alice, "POST", f"{legacy}/tasks/{task['id']}/stop", body={}, expect=(404,))
+        model.steps.append(model.notice([task["id"]], lambda: text_reply("stop wake"),
+                                        wake=True, tail="ready"))
+        call(bob, "POST", stop, body={}, expect=(202,))
+        _, payload = end(after, task)
+        require(payload["state"] == "stopped" and payload["stop_reason"] == "person"
+                and payload["stopped_by"]["id"] == "bob", "wrong Stop attribution")
+        gone(ids)
+        reply(after, "stop wake")
+        assert_wake(after, task)
+        call(bob, "POST", stop, body={}, expect=(409,))
+
+        call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
+        # Observe that the actual task environment lacks the runner token.
+        # Only print a sentinel, so a regression cannot put a secret in the transcript.
+        after, ack = begin("failure fixture", 'if [ "${METRO_RUNNER_TOKEN+x}" = x ]; then '
+                           "echo token-present; else echo clean-env; fi; "
+                           + gated("failure", "failure-tail", 3))
+        reply(after, ack)
+        task = wait_row("failure fixture")
+        model.steps.extend([
+            model.notice([task["id"]], lambda: model.call("workspace_task_output",
+                                                         task_id=task["id"], offset=0),
+                         wake=True, tail="failure-tail"),
+            model.result(lambda result: text_reply("failure wake") if "token-present" not in result
+                         else text_reply("unexpected environment"), "clean-env\nfailure-tail"),
+        ])
+        release("failure")
+        _, payload = end(after, task)
+        require(payload["state"] == "exited" and payload["exit_code"] == 3, "wrong exit status")
+        reply(after, "failure wake")
+        assert_wake(after, task)
+
+        # Same live run is held in a foreground tool until the task has
+        # ended. Its next completion gets the notice, not a second run.
+        after = mark()
+        live_id = []
+        def hold(result):
+            live_id.append(TASK_ID.search(result).group())
+            return model.call("workspace_shell", command="while [ ! -f unblock ]; do sleep 0.05; done")
+
+        model.steps.extend([
+            model.first("live fixture", lambda: model.call("workspace_task_start",
+                                                           label="live fixture",
+                                                           command=gated("live", "live-tail"))),
+            model.result(hold, "Started background task"),
+            model.notice(live_id, lambda: text_reply("live delivery"), wake=False, tail="live-tail"),
+        ])
+        ask("live fixture")
+        task = wait_row("live fixture")
+        since(after, lambda e: e["kind"] == "tool_call" and "workspace.shell" in e["text"],
+              "the starting run's foreground tool call")
+        release("live")
+        ended, _ = end(after, task)
+        (workspace / "unblock").touch()
+        reply(after, "live delivery")
+        receipts = [e for e in events(after) if e["kind"] == "steered"
+                    and e["activity"]["steered"] == ended["id"]]
+        require(len(receipts) == 1 and receipts[0]["activity"]["id"] == task["run_id"]
+                and not wake_marks(events(after), task["id"]), "live notice was duplicated or rerouted")
+
+        # Immediate exit returns either a start result with a following notice
+        # or the already-ended result. Both orders must produce one end event
+        # and must not start a second run.
+        after, ack = begin("quick fixture", "printf 'quick-tail\\n'; exit 0", allow_quick=True)
+        reply(after, ack)
+        task = wait_row("quick fixture", "exited")
+        _, payload = end(after, task)
+        require(payload["exit_code"] == 0 and "quick-tail" in (payload["tail"] or ""),
+                "quick exit lost its result")
+        require(not wake_marks(events(after), task["id"]), "quick exit started a duplicate run")
+
+        # Membership is checked again at termination, and a member can stop
+        # the task even after the starter loses access.
+        after, ack = begin("removed fixture", gated("removed", "left-running"), who=bob)
+        reply(after, ack)
+        task = wait_row("removed fixture")
+        call(alice, "DELETE", f"{space}/members", body={"user_id": "bob"})
+        require(not row("removed fixture")["started_by"]["member"],
+                "removed starter is still shown as a member")
+        stop = f"{space}/tasks/{task['id']}/stop"
+        call(bob, "GET", f"{space}/tasks", expect=(404,))
+        call(bob, "POST", stop, body={}, expect=(404,))
+        call(alice, "POST", stop, body={}, expect=(202,))
+        end(after, task)
+        since(after, lambda e: e["kind"] == "error" and "no longer a member" in e["text"]
+              and "removed fixture" in e["text"], "the removed starter's visible refusal note")
+        require(not wake_marks(events(after), task["id"]), "removed member's agent was woken")
+
+        # Keep the host and credential, but replace a crashed runner. The
+        # real journal sweep must kill the orphan and report it lost.
+        after, ack = begin("restart fixture", process_tree("crash"))
+        reply(after, ack)
+        task = wait_row("restart fixture")
+        ids = identities("crash")
+        model.steps.append(model.notice([task["id"]], lambda: text_reply("restart wake"), wake=True))
+        child, _ = standalone
+        child.kill()
+        child.wait(timeout=remaining(deadline))
+        children.remove(standalone)
+        start_runner()
+        _, payload = end(after, task)
+        require(payload["state"] == "lost" and payload["stop_reason"] == "runner_restarted",
+                "replacement runner did not report a restart loss")
+        gone(ids)
+        reply(after, "restart wake")
+        assert_wake(after, task)
+
+        after, ack = begin("chain source", gated("chain-source", "first-tail"))
+        reply(after, ack)
+        task = wait_row("chain source")
+        model.steps.extend([
+            model.notice([task["id"]], lambda: model.call("workspace_task_start",
+                         label="chain child", command=gated("chain-child", "second-tail")), wake=True),
+            model.result(lambda _: text_reply("chain child started"), "Started background task"),
+        ])
+        release("chain-source")
+        reply(after, "chain child started")
+        assert_wake(after, task)
+        chain_child = wait_row("chain child")
+        require(chain_child["run_id"] == wake_marks(events(after), task["id"])[0]["activity"]["id"],
+                "the new task did not originate in the wake run")
+        model.steps.append(model.notice([chain_child["id"]], lambda: text_reply("chain child ended"),
+                                        wake=True, tail="second-tail"))
+        release("chain-child")
+        reply(after, "chain child ended")
+        assert_wake(after, chain_child)
+
+        after, ack = begin("agent stop target", process_tree("agent"))
+        reply(after, ack)
+        task = wait_row("agent stop target")
+        ids = identities("agent")
+        model.steps.extend([
+            model.first("agent stop request", lambda: model.call("workspace_task_stop",
+                                                                task_id=task["id"])),
+            model.result(lambda _: text_reply("agent stop finished"), "stopped by"),
+        ])
+        ask("agent stop request")
+        reply(after, "agent stop finished")
+        _, payload = end(after, task)
+        require(payload["state"] == "stopped" and payload["stop_reason"] == "agent"
+                and payload["wake"] == "none" and not wake_marks(events(after), task["id"]),
+                "agent Stop didn't suppress the redundant wake")
+        gone(ids)
+
+        after = mark()
+        call(alice, "POST", f"{room}/messages", body={"text": "thread deletion anchor"})
+        anchor_event = since(after, lambda e: e["kind"] == "message"
+                             and e["text"] == "thread deletion anchor", "thread anchor")
+        thread = call(alice, "POST", f"{room}/events/{anchor_event['id']}/thread", body={},
+                      read_json=True)
+        thread_path = f"{space}/rooms/{thread['id']}"
+        after, ack = begin("thread task", process_tree("thread"), where=thread_path)
+        reply(after, ack, where=thread_path)
+        ids = identities("thread")
+        thread_task = wait_row("thread task")
+        require(thread_task["room_id"] == thread["id"] and thread_task["thread"],
+                "task didn't keep its source thread")
+        after = mark()
+        call(alice, "DELETE", thread_path)
+        gone(ids)
+        call(alice, "GET", f"{thread_path}/events", expect=(404,))
+        require(row("thread task") is None and not any(e["kind"] == "task_ended" for e in events(after)),
+                "deleted thread left a task row or posted an end to its parent")
+
+        detach = []
+        after = mark()
+        for i in (1, 2):
+            label = f"detach fixture {i}"
+            started, ack = begin(label, process_tree(f"detach{i}"))
+            reply(started, ack)
+            detach.append((wait_row(label), identities(f"detach{i}")))
+        model.steps.append(model.notice([t["id"] for t, _ in detach],
+                                        lambda: text_reply("batched detach wake"), wake=True))
+        call(alice, "DELETE", f"{space}/runner-token")
+        for task, ids in detach:
+            _, payload = end(after, task)
+            require(payload["state"] == "stopped" and payload["stop_reason"] == "runner_changed",
+                    "detach did not end every task as stopped")
+            gone(ids)
+        reply(after, "batched detach wake")
+        batches = wake_marks(events(after), detach[0][0]["id"])
+        require(len(batches) == 1 and batches == wake_marks(events(after), detach[1][0]["id"]),
+                "detach wakes weren't batched into one run")
+
+        # People list pagination is in the base. The runner's report paging
+        # is not proven by these small legacy-compatible fixtures. Use
+        # METRO_TEST_BUILTIN_DESKTOP_BIN for negotiated built-in smoke;
+        # real standalone negotiated/multipage coverage awaits its sender.
+        first = list_tasks(state="ended", limit=1)
+        require(len(first["tasks"]) == 1 and first["next_cursor"], "missing task list cursor")
+        second = list_tasks(state="ended", limit=1, cursor=first["next_cursor"])
+        require(len(second["tasks"]) == 1 and first["tasks"][0]["id"] != second["tasks"][0]["id"]
+                and first["counts"] == second["counts"] == {"running": 0, "running_here": 0},
+                "task list cursor repeated a row or changed totals")
+
+        ends = [json.loads(e["text"])["task_id"] for e in events() if e["kind"] == "task_ended"]
+        require(len(ends) == len(set(ends)) == 11, "a task end event was missing or duplicated")
+        require(not model.steps, "the scripted model did not receive every expected turn")
+        check_processes(children, model)
+    print("PASS: runner OS and legacy capability; approval, running count and output; "
+          "member Stop and process tree; exit, wake and live delivery; quick exit; "
+          "membership revocation; crash recovery; wake chains; agent Stop; "
+          "thread deletion; batched detach; task list cursor.")
+
+
+def run_docker_network(server, runner, timeout):
+    """Docker CI only: real default-bridge HTTP vs. a networkless shell."""
+    image = os.environ["METRO_TEST_TASK_DOCKER_IMAGE"]
+    require(re.fullmatch(r"[a-z0-9/._-]+@sha256:[a-f0-9]{64}", image),
+            "the Docker test needs a pinned Node Alpine fixture image")
+    deadline = time.monotonic() + timeout
+    alice = secrets.token_hex(24)
+    with temp_state() as directory, ExitStack() as stack:
+        fixture = "metro-task-http-" + secrets.token_hex(8)
+
+        def docker(*args):
+            result = subprocess.run(["docker", *args], capture_output=True, text=True,
+                                    timeout=remaining(deadline), check=False)
+            require(result.returncode == 0, f"Docker fixture: {args[0]} failed")
+            return result.stdout.strip()
+
+        stack.callback(subprocess.run, ["docker", "rm", "-f", fixture],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        docker("run", "--pull=never", "-d", "--name", fixture, "--network", "bridge", image,
+               "node", "-e", "require('node:http').createServer((_, res) => "
+               "res.end('metro-task-http-ok\\n')).listen(8080, '0.0.0.0')")
+        host = ipaddress.IPv4Address(docker(
+            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", fixture))
+        require(host.is_private and not host.is_loopback, "fixture is not on a private bridge")
+        fetch = f"wget -qO- -T 3 http://{host}:8080/"
+        state = Path(directory)
+        workspace = state / "workspace"
+        workspace.mkdir()
+        model = TaskModel()
+        env = clean_env(directory)
+        port, children = start_server(stack, server, state, env, {"alice": alice}, model, deadline)
+        call = partial(request, port, deadline)
+        space = f"{SPACES}/{create_space(call, alice, 'Docker task network')}"
+        room = f"{space}/rooms/lobby"
+        token = issue_token(call, alice, f"{space}/runner-token", "issue Docker runner token")
+        children.append(start_child(stack, "docker runner", runner, state, env | {
+            "METRO_RUNNER_TOKEN": token,
+            "METRO_SERVER_URL": f"http://{HOST}:{port}",
+            "METRO_WORKSPACE": str(workspace),
+            "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
+            "METRO_SANDBOX": "docker",
+            "METRO_SANDBOX_IMAGE": image,
+        }))
+        while True:
+            check_processes(children, model)
+            caps = call(alice, "GET", f"{space}/capabilities", read_json=True)["runner"]
+            if caps and caps["tasks"] == "supported":
+                require(caps["platform"]["sandbox"] == "docker", "runner is not sandboxed")
+                break
+            time.sleep(min(0.1, remaining(deadline)))
+        call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
+
+        test_task_id = []
+
+        def check_no_network(result):
+            require("exit: 0" in result and "shell-network-denied" in result
+                    and "metro-task-http-ok" not in result and "unexpected-shell-network" not in result,
+                    "foreground shell was not isolated from the HTTP fixture")
+            return model.call("workspace_task_start", command=fetch, label="Docker HTTP probe")
+
+        def started(result):
+            match = TASK_ID.search(result)
+            require(match, "Docker task start did not return an id")
+            test_task_id.append(match.group())
+            return text_reply("Docker probes dispatched")
+
+        model.steps.extend([
+            model.first("Docker network probe", lambda: model.call("workspace_shell",
+                command=f"if {fetch}; then echo unexpected-shell-network; "
+                        "else echo shell-network-denied; fi"), docker=True),
+            model.result(check_no_network),
+            model.result(started, "Docker HTTP probe"),
+            # A quick HTTP result may be returned by start itself, delivered
+            # live, or wake a finished run. The API verifies the actual output.
+            model.notice(test_task_id, lambda: text_reply("Docker task ended"), wake=True),
+        ])
+        call(alice, "POST", f"{room}/messages", body={"text": "@agent Docker network probe",
+                                                   "invoke_agent": True})
+        while True:
+            check_processes(children, model)
+            page = call(alice, "GET", f"{space}/tasks", read_json=True)
+            task = next((t for t in page["tasks"] if t["id"] in test_task_id
+                         and t["state"] == "exited"), None)
+            if task and any(e["kind"] == "agent" and e["text"] == "Docker probes dispatched"
+                            for e in read_events(call, alice, room)):
+                require(task["exit_code"] == 0 and "metro-task-http-ok" in (task["tail"] or ""),
+                        "background task couldn't reach the local HTTP fixture")
+                break
+            time.sleep(min(0.1, remaining(deadline)))
+    print("PASS: Docker background task reached a private HTTP fixture; foreground shell could not.")
+
+
+def run_builtin_paging(server, timeout):
+    """Opt-in Linux gate: real desktop launcher/bridge, with a UI stand-in."""
+    require(sys.platform == "linux", "the built-in paging gate uses the Linux launcher layout")
+    binary = Path(os.environ["METRO_TEST_BUILTIN_DESKTOP_BIN"]).resolve()
+    require(binary.is_file() and os.access(binary, os.X_OK), "missing metro-desktop launcher")
+    alice = secrets.token_hex(24)
+    deadline = time.monotonic() + timeout
+    with temp_state() as directory, ExitStack() as stack:
+        state = Path(directory)
+        model = TaskModel()
+        env = clean_env(directory)
+        port, children = start_server(stack, server, state, env, {"alice": alice}, model, deadline)
+        call = partial(request, port, deadline)
+        wait = partial(wait_for, children, model, deadline)
+        space = f"{SPACES}/{create_space(call, alice, 'Built-in paging gate')}"
+        room = f"{space}/rooms/lobby"
+
+        # The launcher and the built-in runner are not simulated. The UI
+        # child only deposits its bridge coordinates in a mode-600 file and
+        # stays alive; all binding and setup use the real authenticated API.
+        app = state / "app"
+        ui = app / "ui" / "Metro"
+        ui.parent.mkdir(parents=True)
+        launcher = app / "Metro"
+        shutil.copy2(binary, launcher)
+        ui.write_text(
+            '#!/bin/sh\nset -eu\numask 077\n'
+            'printf "%s\\n%s\\n" "$METRO_DESKTOP_BRIDGE_URL" "$METRO_DESKTOP_BRIDGE_TOKEN" '
+            '> "$METRO_TEST_BRIDGE_FILE.tmp"\n'
+            'mv "$METRO_TEST_BRIDGE_FILE.tmp" "$METRO_TEST_BRIDGE_FILE"\n'
+            'exec sleep 120\n', encoding="utf-8")
+        ui.chmod(0o700)
+        bridge_file = state / "bridge"
+        children.append(start_child(stack, "desktop launcher", launcher, state, env | {
+            "METRO_DESKTOP_HOME": str(state / "desktop"),
+            "METRO_TEST_BRIDGE_FILE": str(bridge_file),
+        }))
+        wait(bridge_file.is_file, "launcher bridge")
+        require(bridge_file.stat().st_mode & 0o077 == 0, "bridge file isn't private")
+        url, token = bridge_file.read_text().splitlines()
+        bridge_file.unlink()
+        address = urlsplit(url)
+        require(address.scheme == "http" and address.hostname == HOST and address.port,
+                "launcher bridge is not on loopback")
+        bridge = partial(request, address.port, deadline, token)
+        bridge("POST", "/v1/session", body={"server_url": f"http://{HOST}:{port}",
+                                          "session_token": alice})
+        bridge("POST", "/v1/local-tools/runner/setup", body={})
+        inventory = call(alice, "GET", "/v1/runners", read_json=True)["runners"]
+        require(len(inventory) == 1 and inventory[0]["built_in"],
+                "launcher did not register its built-in runner")
+        rid = inventory[0]["id"]
+        call(alice, "POST", f"{space}/runner/attach-if-empty", body={"runner_id": rid})
+        policy = call(alice, "GET", f"{space}/runner", read_json=True)["shell"]
+        call(alice, "PUT", f"{space}/shell-mode", body={
+            "mode": "allow", "room_id": "lobby", "policy_revision": policy["policy_revision"],
+        })
+
+        def supported():
+            host = call(alice, "GET", f"{space}/capabilities", read_json=True)["runner"]
+            return host and host["online"] and host["tasks"] == "supported"
+
+        wait(supported, "built-in runner task capability")
+        tasks = []
+
+        def read_output(result):
+            match = TASK_ID.search(result)
+            require(match, "built-in task start omitted the id")
+            tid = match.group()
+            tasks.append(tid)
+            return model.call("workspace_task_output", task_id=tid, offset=0)
+
+        model.steps.extend([
+            model.first("built-in paging probe", lambda: model.call("workspace_task_start",
+                command="echo built-in-paged-output; sleep 120", label="Built-in task fixture")),
+            model.result(read_output, "Started background task"),
+            model.result(lambda _: text_reply("built-in read succeeded"), "built-in-paged-output"),
+        ])
+        call(alice, "POST", f"{room}/messages", body={"text": "@agent built-in paging probe",
+                                                   "invoke_agent": True})
+        wait(lambda: any(e["kind"] == "agent" and e["text"] == "built-in read succeeded"
+                         for e in read_events(call, alice, room)), "built-in workspace_task_output")
+        tid, = tasks
+        # Observe negotiation without inserting fixture rows or changing
+        # server state. Merely executing on a built-in runner could fall
+        # back to the legacy report and would not prove this contract.
+        def received_page():
+            with closing(sqlite3.connect(f"{(state / 'metro.sqlite').as_uri()}?mode=ro", uri=True)) as db:
+                return db.execute(
+                    "SELECT 1 FROM runner_tasks t JOIN runner_task_paging p "
+                    "ON t.runner_key = p.runner_key AND t.paging_seen_epoch = p.epoch "
+                    "WHERE t.id = ? AND p.runner_key = ? AND p.receipt_snapshot IS NOT NULL",
+                    (tid, f"runner:{rid}")).fetchone()
+
+        wait(received_page, "accepted paged report containing the built-in task")
+        model.steps.append(model.notice([tid], lambda: text_reply("built-in Stop received"),
+                                        wake=True, tail="built-in-paged-output"))
+        call(alice, "POST", f"{space}/tasks/{tid}/stop", body={}, expect=(202,))
+        wait(lambda: any(e["kind"] == "agent" and e["text"] == "built-in Stop received"
+                         for e in read_events(call, alice, room)), "built-in Stop wake")
+        task, = call(alice, "GET", f"{space}/tasks", read_json=True)["tasks"]
+        require(task["id"] == tid and task["state"] == "stopped"
+                and task["stopped_by"]["id"] == "alice", "built-in task didn't stop as requested")
+        check_processes(children, model)
+    print("PASS: real Linux desktop launcher and built-in runner negotiated paging, "
+          "reported the task, read output, handled Stop and woke the starter.")
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
+    if "METRO_TEST_BUILTIN_DESKTOP_BIN" in os.environ:
+        raise SystemExit(main(run_builtin_paging, binaries=("metro-server",), description=__doc__))
+    gate = run_docker_network if "METRO_TEST_TASK_DOCKER_IMAGE" in os.environ else run_tasks
+    raise SystemExit(main(gate, description=__doc__))

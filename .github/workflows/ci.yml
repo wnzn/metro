@@ -98,7 +98,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # Some tests start the real target/debug/metro-server, so build first.
       - name: Locked debug build of every binary the tests and end-to-end tests run
-        run: cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector --bin metro-tui
+        run: cargo build --locked --bin metro-server --bin metro-runner --bin metro-connector --bin metro-tui --bin metro-desktop
       - run: cargo test --locked --workspace
       - run: ./examples/workspace/check.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -116,6 +116,10 @@ jobs:
         run: python3 tests/e2e/threads.py --timeout 60
       - name: End-to-end runner write and shell test with a local model double
         run: python3 tests/e2e/shell.py --timeout 60
+      - name: End-to-end background tasks with a real runner and a local model double
+        run: python3 tests/e2e/tasks.py --timeout 120
+      - name: End-to-end built-in runner task-report negotiation (Linux launcher)
+        run: METRO_TEST_BUILTIN_DESKTOP_BIN=target/debug/metro-desktop python3 tests/e2e/tasks.py --timeout 90
       - name: End-to-end messaging test with loopback models
         run: python3 tests/e2e/messaging.py --bin-dir target/debug --timeout 60
       - name: End-to-end Metro in Chat test with a local model double
@@ -261,9 +265,18 @@ jobs:
           docker cp "$id:/usr/local/bin/metro-server" "$dir/metro-server"
           docker cp "$id:/usr/share/metro/web" "$dir/web"
           docker rm "$id"
+          id="$(docker create metro-runner:ci)"
+          docker cp "$id:/usr/local/bin/metro-runner" "$dir/metro-runner"
+          docker rm "$id"
           CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           export CHROME
-          node tests/e2e/webapp.browser-test.mjs --server-bin "$dir/metro-server" --web-dir "$dir/web"
+          node tests/e2e/webapp.browser-test.mjs --server-bin "$dir/metro-server" --runner-bin "$dir/metro-runner" --web-dir "$dir/web"
+      - name: Docker runner gives background tasks network access but not foreground shell
+        env:
+          METRO_TEST_TASK_DOCKER_IMAGE: node@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf
+        run: |
+          docker pull "$METRO_TEST_TASK_DOCKER_IMAGE"
+          python3 tests/e2e/tasks.py --bin-dir "$RUNNER_TEMP/webapp" --timeout 90
       - name: Compose files validate; the default stack is server-only
         run: |
           set -eu
