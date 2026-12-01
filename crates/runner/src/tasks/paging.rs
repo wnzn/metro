@@ -1,6 +1,6 @@
 //! Local half of the negotiated, full-snapshot task channel (§3.8).
 use super::*;
-use protocol::{Disposition, OpenReply, OpenRequest, Page, Position, Reply, Request};
+use protocol::{Disposition, OpenReply, OpenRequest, Page, Position, Reply, Request, SentTerminal};
 use wire::REPORT_EVERY;
 use wire::paging as protocol;
 
@@ -56,6 +56,8 @@ struct Pending {
     successor: Position,
     walked: u64,
     final_page: bool,
+    terminals: Vec<SentTerminal>,
+    ended: Vec<(String, u64)>,
 }
 
 enum Kind {
@@ -132,8 +134,10 @@ impl TaskTable {
     pub(super) fn run_paged_control(self: &Arc<Self>, client: &crate::client::ServerClient) {
         let post = |open, body: &[u8]| client.post_paged_tasks(open, body, Some(CONTROL_TIMEOUT));
         while !crate::shutdown_requested() {
-            let g = lock(&self.inner);
-            if g.closed || g.refused || !g.paging.ready(Instant::now(), Lane::Control) {
+            let mut g = lock(&self.inner);
+            let now = Instant::now();
+            g.compact_due_output(now);
+            if g.closed || g.refused || !g.paging.ready(now, Lane::Control) {
                 drop(self.changed.wait_timeout(g, PAGE_PACE));
                 continue;
             }
@@ -293,7 +297,7 @@ impl TaskTable {
         body: &[u8],
         generation: u64,
     ) -> Result<(), String> {
-        let (progress, orders) = match Reply::parse(body) {
+        let mut reply = match Reply::parse_with_terminal(body) {
             Ok(reply) => reply,
             Err(e) => {
                 self.delay_paged(&kind);
@@ -301,6 +305,8 @@ impl TaskTable {
             }
         };
         let now = Instant::now();
+        let progress = reply.progress;
+        let orders = std::mem::take(&mut reply.orders);
         let mut issue = None;
         // An ACK is cursor progress, not a per-task terminal receipt.
         // Progress and independent orders land together, unless the other
@@ -312,6 +318,7 @@ impl TaskTable {
             let Mode::Active(a) = &mut g.paging else {
                 return false;
             };
+            let mut accepted = None;
             if let Some(progress) = progress {
                 // A sweep can start only when publishing a final page
                 // advances `next`; at the same cursor it can only finish.
@@ -341,6 +348,7 @@ impl TaskTable {
                             a.scan.as_mut().unwrap().after = p.walked;
                             a.page_at = now + PAGE_PACE;
                         }
+                        accepted = Some(p);
                     } else {
                         a.page_at = now + REPORT_EVERY.max(a.page_retry.next_delay());
                         a.control_at = a.control_at.min(now);
@@ -376,6 +384,26 @@ impl TaskTable {
                     }
                 }
                 Kind::Open => unreachable!(),
+            }
+            if let Some(p) = accepted {
+                g.confirm_terminals(reply.confirmed_terminals(
+                    p.position,
+                    p.successor,
+                    &p.terminals,
+                ));
+                // Release expired, proven terminals only after their
+                // registration was enumerated by this snapshot.
+                for (id, generation) in p.ended {
+                    if g.tasks.get(&id).is_some_and(|e| {
+                        e.generation == generation
+                            && e.end_acked
+                            && e.end
+                                .as_ref()
+                                .is_some_and(|end| end.at.elapsed() >= wire::RETAIN_ENDED)
+                    }) {
+                        g.remove(&id);
+                    }
+                }
             }
             true
         });
@@ -511,6 +539,8 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
         // for JSON false before knowing whether a following entry exists.
         let mut size = bounded(&request, limit)?.len() + 1;
         let mut walked = scan.after;
+        let mut terminals = Vec::new();
+        let mut ended = Vec::new();
         let mut it = registrations.range((
             std::ops::Bound::Excluded(scan.after),
             std::ops::Bound::Included(scan.cutoff),
@@ -525,6 +555,7 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
                 page.final_page = false;
                 break;
             }
+            e.compact_expired_output();
             let ring = lock(&e.ring);
             let entry = match &e.end {
                 None => ReportedTask::running(
@@ -534,15 +565,25 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
                     ring.total(),
                     Some(ring.tail()),
                 ),
-                Some(end) => ReportedTask::ended(
-                    id,
-                    &e.space_id,
-                    e.started_at,
-                    ring.total(),
-                    ring.tail(),
-                    end.ended,
-                    end.ended_at,
-                ),
+                Some(end) => {
+                    let mut entry = ReportedTask::ended(
+                        id,
+                        &e.space_id,
+                        e.started_at,
+                        ring.total(),
+                        if e.end_acked {
+                            String::new()
+                        } else {
+                            ring.tail()
+                        },
+                        end.ended,
+                        end.ended_at,
+                    );
+                    if e.end_acked {
+                        entry.tail = None;
+                    }
+                    entry
+                }
             };
             let bytes = serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
             let extra = bytes + usize::from(!page.tasks.is_empty());
@@ -552,6 +593,12 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
                 }
                 page.final_page = false;
                 break;
+            }
+            if entry.is_ended() {
+                ended.push((id.clone(), e.generation));
+                if let Some(terminal) = SentTerminal::from_entry(&entry, e.generation) {
+                    terminals.push(terminal);
+                }
             }
             size += extra;
             walked = registration;
@@ -569,6 +616,8 @@ fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<O
             successor,
             walked,
             final_page,
+            terminals,
+            ended,
         });
     }
     Ok(Outbound {
@@ -701,6 +750,196 @@ mod tests {
             false,
             TaskOrders::default(),
         )
+    }
+
+    #[test]
+    fn deferred_legacy_and_paged_ends_survive_ring_expiry_until_replayed_receipt() {
+        let t = table();
+        let raw = vec![0xff; wire::TAIL_BYTES * 2];
+        let full = register(&t, 1, &raw, true);
+        let empty = register(&t, 2, b"", true);
+        let expected = wire::tail_from_raw(&raw);
+        let check = |tasks: &[ReportedTask]| {
+            assert_eq!(tasks.len(), 2);
+            assert_eq!(tasks[0].id, full);
+            assert_eq!(tasks[0].tail.as_deref(), Some(expected.as_str()));
+            assert_eq!(tasks[0].output_bytes, raw.len() as u64);
+            assert_eq!(tasks[1].id, empty);
+            assert_eq!(tasks[1].tail.as_deref(), Some(""));
+        };
+        // The start's origin has not bound. A plain legacy reply is not
+        // proof; even a receipt from a v1 callback after handover is inert.
+        t.report_once(&|body| {
+            check(&TaskReport::parse(body.as_bytes()).unwrap().tasks);
+            Exchange::answered(200, b"{}".to_vec())
+        })
+        .unwrap()
+        .unwrap();
+        t.report_once(&|body| {
+            check(&TaskReport::parse(body.as_bytes()).unwrap().tasks);
+            t.accept_paging_offer(0);
+            Exchange::answered(
+                200,
+                serde_json::to_vec(&serde_json::json!({
+                    "terminal_ids": [&full, &empty],
+                }))
+                .unwrap(),
+            )
+        })
+        .unwrap()
+        .unwrap();
+        open(&t, false);
+        // Cursor progress still earns no receipt while the origin is unbound.
+        due_page(&t);
+        t.paged_once(
+            &|_, body| {
+                let req = protocol::Request::parse(body).unwrap();
+                check(&req.request.page.as_ref().unwrap().tasks);
+                acknowledge(&req)
+            },
+            wire::MAX_REPORT_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+
+        {
+            let mut g = lock(&t.inner);
+            let now = Instant::now();
+            for id in [&full, &empty] {
+                let entry = g.tasks.get_mut(id).unwrap();
+                assert!(!entry.end_acked);
+                entry.end.as_mut().unwrap().at = now - wire::RETAIN_ENDED;
+                let generation = entry.generation;
+                g.output_expiries.insert((now, generation), id.clone());
+            }
+            g.compact_due_output(now);
+            let ring = lock(&g.tasks[&full].ring);
+            assert_eq!(ring.buf.len(), wire::TAIL_BYTES);
+            assert_eq!(ring.buf.capacity(), wire::TAIL_BYTES);
+        }
+        due_page(&t);
+        t.paged_once(&|_, body| {
+            let req = protocol::Request::parse(body).unwrap();
+            let page = req.request.page.unwrap();
+            check(&page.tasks);
+            let (snapshot, index) = (page.position.snapshot, page.position.page);
+            let successor = page.position.after(true).unwrap().snapshot;
+            let body = format!(r#"{{"progress":{{"next":{{"snapshot":{successor},"page":0}},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{{"snapshot":{snapshot},"page":{index}}},"terminal_ids":["{full}"],"terminal_ids":["{full}"]}}}},"orders":{{}}}}"#);
+            (Exchange::answered(200, body.into_bytes()), false)
+        }, wire::MAX_REPORT_BYTES).unwrap().unwrap();
+        {
+            let g = lock(&t.inner);
+            assert!(g.tasks.values().all(|e| !e.end_acked));
+        }
+        let committed = std::cell::OnceCell::new();
+        due_page(&t);
+        assert!(
+            t.paged_once(
+                &|_, body| {
+                    let req = protocol::Request::parse(body).unwrap();
+                    let page = req.request.page.unwrap();
+                    check(&page.tasks);
+                    let ack = Reply {
+                        progress: Progress {
+                            disposition: Disposition::Ack {
+                                accepted: page.position,
+                            },
+                            next: page.position.after(true).unwrap(),
+                            sweep_pending: false,
+                        },
+                        orders: TaskOrders::default(),
+                    };
+                    let ids =
+                        protocol::TerminalIds::try_new(vec![full.clone(), empty.clone()]).unwrap();
+                    committed
+                        .set((body.to_vec(), ack.encode_with_terminal(&ids).unwrap()))
+                        .unwrap();
+                    (Exchange::failed("lost response after durability"), false)
+                },
+                wire::MAX_REPORT_BYTES
+            )
+            .unwrap()
+            .is_err()
+        );
+        assert_eq!(lock(&t.inner).tasks.len(), 2);
+        due_page(&t);
+        t.paged_once(
+            &|_, body| {
+                let (original, ack) = committed.get().unwrap();
+                assert_eq!(body, original);
+                (Exchange::answered(200, ack.clone()), false)
+            },
+            wire::MAX_REPORT_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(lock(&t.inner).tasks.is_empty());
+    }
+
+    #[test]
+    fn a_receipt_cannot_clear_a_replacement_registration() {
+        let t = table();
+        let id = register(&t, 1, b"old", true);
+        open(&t, false);
+        due_page(&t);
+        t.paged_once(
+            &|_, body| {
+                let req = protocol::Request::parse(body).unwrap();
+                let page = req.request.page.unwrap();
+                assert_eq!(page.tasks[0].tail.as_deref(), Some("old"));
+                lock(&t.inner).remove(&id);
+                assert_eq!(register(&t, 1, b"new", true), id);
+                let reply = Reply {
+                    progress: Progress {
+                        disposition: Disposition::Ack {
+                            accepted: page.position,
+                        },
+                        next: page.position.after(true).unwrap(),
+                        sweep_pending: false,
+                    },
+                    orders: TaskOrders::default(),
+                };
+                let ids = protocol::TerminalIds::try_new(vec![id.clone()]).unwrap();
+                (
+                    Exchange::answered(200, reply.encode_with_terminal(&ids).unwrap()),
+                    false,
+                )
+            },
+            wire::MAX_REPORT_BYTES,
+        )
+        .unwrap()
+        .unwrap();
+        let g = lock(&t.inner);
+        assert!(!g.tasks[&id].end_acked);
+        assert_eq!(lock(&g.tasks[&id].ring).tail(), "new");
+    }
+
+    #[test]
+    fn a_legacy_report_rotates_deferred_tails_without_omitting_tasks() {
+        let t = table();
+        let ids: BTreeSet<_> = (1..=160)
+            .map(|n| register(&t, n, &vec![b'"'; wire::TAIL_BYTES], true))
+            .collect();
+        let seen = std::cell::RefCell::new(BTreeSet::new());
+        for _ in 0..4 {
+            t.report_once(&|body| {
+                let report = TaskReport::parse(body.as_bytes()).unwrap();
+                assert!(body.len() <= wire::MAX_REPORT_BYTES);
+                assert_eq!(report.tasks.len(), ids.len());
+                assert!(report.tasks.iter().any(|task| task.tail.is_none()));
+                seen.borrow_mut().extend(
+                    report
+                        .tasks
+                        .into_iter()
+                        .filter(|task| task.tail.is_some())
+                        .map(|task| task.id),
+                );
+                Exchange::answered(200, b"{}".to_vec())
+            })
+            .unwrap()
+            .unwrap();
+        }
+        assert_eq!(seen.into_inner(), ids);
     }
 
     #[test]
@@ -984,6 +1223,7 @@ mod tests {
     #[test]
     fn a_control_fence_invalidates_an_outstanding_page_callback() {
         let t = table();
+        let id = register(&t, 1, b"final", true);
         open(&t, false);
         due_page(&t);
         t.paged_on(
@@ -1007,7 +1247,22 @@ mod tests {
                     .unwrap()
                     .is_err()
                 );
-                acknowledge(&req)
+                let page = req.request.page.unwrap();
+                let reply = Reply {
+                    progress: Progress {
+                        disposition: Disposition::Ack {
+                            accepted: page.position,
+                        },
+                        next: page.position.after(page.final_page).unwrap(),
+                        sweep_pending: false,
+                    },
+                    orders: TaskOrders::default(),
+                };
+                let ids = protocol::TerminalIds::try_new(vec![id.clone()]).unwrap();
+                (
+                    Exchange::answered(200, reply.encode_with_terminal(&ids).unwrap()),
+                    false,
+                )
             },
             wire::MAX_REPORT_BYTES,
             false,
@@ -1016,6 +1271,7 @@ mod tests {
         .unwrap();
         let mut g = lock(&t.inner);
         assert!(g.refused);
+        assert!(!g.tasks[&id].end_acked);
         let a = active(&mut g);
         assert_eq!(a.next, Position::FIRST);
         assert!(a.pending.is_some());

@@ -268,17 +268,34 @@ struct Entry {
     end: Option<End>,
     /// The tail change counter the server last acknowledged.
     acked_seq: Option<u64>,
-    /// A report holding its end and final tail was acknowledged.
+    /// A receipt confirmed its exact terminal outcome and explicit final tail.
     end_acked: bool,
 }
 
-/// A tail a report carried: acknowledged once the report is accepted.
+impl Entry {
+    fn compact_expired_output(&self) {
+        if self
+            .end
+            .as_ref()
+            .is_some_and(|end| end.at.elapsed() >= wire::RETAIN_ENDED)
+        {
+            let mut ring = lock(&self.ring);
+            if ring.cap > wire::TAIL_BYTES {
+                // Keep only the bytes needed to reproduce the exact final
+                // wire tail, including the case of an empty final tail.
+                ring.buf = ring.last(wire::TAIL_BYTES).into();
+                ring.cap = wire::TAIL_BYTES;
+            }
+        }
+    }
+}
+
+/// A running tail a legacy report carried.
 #[derive(Debug)]
 struct SentTail {
     id: String,
     generation: u64,
     seq: u64,
-    ended: bool,
 }
 
 #[derive(Debug, Default)]
@@ -287,8 +304,12 @@ struct Inner {
     // Walk snapshots by generation, so registrations after the cutoff
     // don't add unbounded work to any page.
     registrations: BTreeMap<u64, String>,
+    /// Do not tie full-output expiry to page or receipt delivery.
+    output_expiries: BTreeMap<(Instant, u64), String>,
     generation: u64,
     paging: paging::Mode,
+    /// Rotate which owed final tails get first use of a tight v1 budget.
+    legacy_tail_after: Option<String>,
     /// Read answers for the next report.
     reads: BTreeMap<String, PendingRead>,
     /// Something changed: report now.
@@ -302,6 +323,35 @@ struct Inner {
 }
 
 impl Inner {
+    fn compact_due_output(&mut self, now: Instant) {
+        // An outage or a slow page can leave many ended records. Bound
+        // maintenance under the shared lock so control retains its lane.
+        for _ in 0..wire::paging::MAX_PAGE_TASKS {
+            let Some((&(deadline, generation), _)) = self.output_expiries.first_key_value() else {
+                break;
+            };
+            if deadline > now {
+                break;
+            }
+            let (_, id) = self.output_expiries.pop_first().unwrap();
+            if let Some(entry) = self.tasks.get(&id).filter(|e| e.generation == generation) {
+                entry.compact_expired_output();
+            }
+        }
+    }
+
+    fn confirm_terminals(&mut self, confirmed: Vec<&wire::paging::SentTerminal>) {
+        for sent in confirmed {
+            if let Some(e) = self
+                .tasks
+                .get_mut(sent.id())
+                .filter(|e| e.generation == sent.registration_generation() && e.end.is_some())
+            {
+                e.end_acked = true;
+            }
+        }
+    }
+
     fn insert(&mut self, id: String, entry: Entry) {
         self.registrations.insert(entry.generation, id.clone());
         self.tasks.insert(id, entry);
@@ -310,12 +360,18 @@ impl Inner {
     fn remove(&mut self, id: &str) {
         if let Some(e) = self.tasks.remove(id) {
             self.registrations.remove(&e.generation);
+            if let Some(end) = e.end {
+                self.output_expiries
+                    .remove(&(end.at + wire::RETAIN_ENDED, e.generation));
+            }
         }
     }
 
     fn retain(&mut self, keep: impl FnMut(&String, &mut Entry) -> bool) {
         self.tasks.retain(keep);
         self.registrations
+            .retain(|_, id| self.tasks.contains_key(id));
+        self.output_expiries
             .retain(|_, id| self.tasks.contains_key(id));
     }
 }
@@ -892,10 +948,17 @@ impl TaskTable {
                 ended_at: now_ms().max(e.started_at),
                 at: Instant::now(),
             });
-            // Forgotten by the server, or reporting is refused: nothing
-            // will ever read it.
-            if e.forgotten || g.refused {
+            // Refusal stops tasks and reporting, but is not a terminal
+            // receipt. Only an authoritative Forget can discard an owed end.
+            if e.forgotten {
                 g.remove(id);
+            } else {
+                let e = &g.tasks[id];
+                let expiry = (
+                    e.end.as_ref().unwrap().at + wire::RETAIN_ENDED,
+                    e.generation,
+                );
+                g.output_expiries.insert(expiry, id.to_owned());
             }
             g.dirty = true;
             self.update_state(&g);
@@ -1113,7 +1176,6 @@ impl TaskTable {
             );
             g.refused = true;
             g.reads.clear();
-            g.retain(|_, e| e.end.is_none());
             self.begin_stop_all(&mut g, EndedReason::ServerUnknown)
         };
         for (id, container) in started {
@@ -1134,36 +1196,30 @@ impl TaskTable {
             Some(end) => !e.forgotten && (!e.end_acked || end.at.elapsed() < wire::RETAIN_ENDED),
             None => true,
         });
-        loop {
+        {
             let mut sent = Vec::new();
             let tasks: Vec<ReportedTask> = g
                 .tasks
                 .iter()
                 .filter(|(_, e)| !e.forgotten)
                 .map(|(id, e)| {
+                    e.compact_expired_output();
                     let r = lock(&e.ring);
                     match &e.end {
                         Some(end) => {
-                            // An ended entry carries its final tail until a
-                            // report holding it was acknowledged.
+                            // An ended entry carries its final tail until
+                            // the server confirms it with a receipt.
                             let mut t = ReportedTask::ended(
                                 id,
                                 &e.space_id,
                                 e.started_at,
                                 r.total(),
-                                r.tail(),
+                                if e.end_acked { String::new() } else { r.tail() },
                                 end.ended,
                                 end.ended_at,
                             );
                             if e.end_acked {
                                 t.tail = None;
-                            } else {
-                                sent.push(SentTail {
-                                    id: id.clone(),
-                                    generation: e.generation,
-                                    seq: r.seq(),
-                                    ended: true,
-                                });
                             }
                             t
                         }
@@ -1174,7 +1230,6 @@ impl TaskTable {
                                     id: id.clone(),
                                     generation: e.generation,
                                     seq: r.seq(),
-                                    ended: false,
                                 });
                             }
                             ReportedTask::running(
@@ -1197,28 +1252,56 @@ impl TaskTable {
             match report.shrink_to_fit() {
                 Ok(deferred) => {
                     sent.retain(|s| !deferred.tails.contains(&s.id));
-                    return Some((report, sent));
+                    if deferred.tails.iter().any(|id| g.tasks[id].end.is_some()) {
+                        Self::rotate_legacy_terminals(g, &mut report);
+                    }
+                    Some((report, sent))
                 }
                 Err(e) => {
-                    // Never discard an unacknowledged end.
-                    let oldest = g
-                        .tasks
-                        .iter()
-                        .filter(|(_, e)| e.end_acked)
-                        .filter_map(|(id, e)| e.end.as_ref().map(|end| (end.at, id.clone())))
-                        .min();
-                    match oldest {
-                        Some((_, id)) => {
-                            g.remove(&id);
-                        }
-                        None => {
-                            eprintln!("metro-runner: warning: task report not sent: {e}");
-                            return None;
-                        }
-                    }
+                    eprintln!("metro-runner: warning: task report not sent: {e}");
+                    None
                 }
             }
         }
+    }
+
+    fn rotate_legacy_terminals(g: &mut Inner, report: &mut TaskReport) {
+        // Preserve shrink_to_fit's running-tail/read priority. When even
+        // the final tails don't all fit, give each owed task a turn rather
+        // than omitting the largest tail forever.
+        let start = report.tasks.partition_point(|entry| {
+            g.legacy_tail_after
+                .as_ref()
+                .is_some_and(|id| entry.id <= *id)
+        });
+        for entry in report.tasks.iter_mut().filter(|entry| entry.is_ended()) {
+            entry.tail = None;
+        }
+        let available = wire::MAX_REPORT_BYTES - report.to_json().len();
+        let mut remaining = available;
+        let (before, after) = report.tasks.split_at_mut(start);
+        for entry in after
+            .iter_mut()
+            .chain(before)
+            .filter(|entry| entry.is_ended())
+        {
+            let local = &g.tasks[&entry.id];
+            if local.end_acked {
+                continue;
+            }
+            let tail = lock(&local.ring).tail();
+            let cost = ",\"tail\":".len() + serde_json::to_string(&tail).expect("json").len();
+            if cost > available {
+                continue;
+            }
+            if cost > remaining {
+                break;
+            }
+            remaining -= cost;
+            g.legacy_tail_after = Some(entry.id.clone());
+            entry.tail = Some(tail);
+        }
+        debug_assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
     }
 
     /// Apply a `200` answer.
@@ -1252,11 +1335,7 @@ impl TaskTable {
                     .get_mut(&s.id)
                     .filter(|e| e.generation == s.generation)
                 {
-                    if s.ended {
-                        e.end_acked = true;
-                    } else {
-                        e.acked_seq = Some(s.seq);
-                    }
+                    e.acked_seq = Some(s.seq);
                 }
             }
             let forget: BTreeSet<&String> = orders.forget.iter().collect();
@@ -1295,7 +1374,10 @@ impl TaskTable {
                     continue;
                 }
                 let answer = match g.tasks.get(&order.task_id) {
-                    Some(e) if !e.forgotten => lock(&e.ring).answer(order),
+                    Some(e) if !e.forgotten => {
+                        e.compact_expired_output();
+                        lock(&e.ring).answer(order)
+                    }
                     _ => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
                 };
                 g.reads.insert(
@@ -1327,10 +1409,18 @@ impl TaskTable {
             return None;
         }
         let mut sup = lock(&self.sending);
-        let (report, sent) = {
+        let (report, sent, terminals) = {
             let mut g = lock(&self.inner);
             g.reads.retain(|_, r| r.expires > Instant::now());
-            self.take_report(&mut g)?
+            let (report, sent) = self.take_report(&mut g)?;
+            let terminals: Vec<_> = report
+                .tasks
+                .iter()
+                .filter_map(|entry| {
+                    wire::paging::SentTerminal::from_entry(entry, g.tasks[&entry.id].generation)
+                })
+                .collect();
+            (report, sent, terminals)
         };
         let now = Instant::now();
         if sup.must_stop_all(now) {
@@ -1344,20 +1434,21 @@ impl TaskTable {
             return self.refuse(&why, true).then_some(Err(why));
         }
         let orders = match outcome {
-            wire::ReportOutcome::Orders => TaskOrders::parse(&ex.body),
+            wire::ReportOutcome::Orders => wire::paging::LegacyReply::parse(&ex.body),
             _ => Err(match (ex.status, ex.error) {
                 (Some(s), _) => format!("HTTP {s}"),
                 (None, e) => e.unwrap_or_else(|| "transport failure".into()),
             }),
         };
         match orders {
-            Ok(o) => {
+            Ok(mut reply) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
-                self.apply_guarded(o, sent, u64::MAX, |g| {
+                self.apply_guarded(std::mem::take(&mut reply.orders), sent, u64::MAX, |g| {
                     if !g.paging.is_legacy() {
                         return false;
                     }
+                    g.confirm_terminals(reply.confirmed_terminals(&terminals));
                     for answer in report.reads {
                         if let Some(r) = g.reads.get_mut(&answer.id) {
                             r.answer = None;
@@ -2798,7 +2889,8 @@ mod tests {
         let grandchild = read_pid(&pidf);
         let (post, seen) = posting(vec![Exchange::answered(401, vec![])]);
         assert!(matches!(t.report_once(&post), Some(Err(_))));
-        assert!(wait_for(|| lock(&t.inner).tasks.is_empty(), 5));
+        assert!(wait_for(|| t.running() == 0, 5));
+        assert!(lock(&t.inner).tasks.values().all(|e| !e.end_acked));
         assert!(wait_for(|| !alive(grandchild), 2));
         // No more reports...
         assert_eq!(t.report_once(&post), None);
@@ -2860,14 +2952,21 @@ mod tests {
     }
 
     #[test]
-    fn ended_tails_are_sent_until_acknowledged() {
+    fn ended_tails_are_sent_until_a_legacy_receipt() {
         let _spawning = crate::test_gate::spawning();
         let ws = tempfile::tempdir().unwrap();
         let t = table(Duration::from_millis(500));
         start(&t, ws.path(), 30, "echo done");
         assert!(wait_for(|| ended(&t, 30).is_some(), 5));
-        let (post, seen) = posting(vec![Exchange::answered(503, vec![])]);
+        let id = wire::task_id(30);
+        let receipt = serde_json::json!({"terminal_ids": [&id]});
+        let (post, seen) = posting(vec![
+            Exchange::answered(503, vec![]),
+            Exchange::answered(200, b"{}".to_vec()),
+            Exchange::answered(200, receipt.to_string().into_bytes()),
+        ]);
         assert!(matches!(t.report_once(&post), Some(Err(_))));
+        assert_eq!(t.report_once(&post), Some(Ok(())));
         assert_eq!(t.report_once(&post), Some(Ok(())));
         assert_eq!(t.report_once(&post), Some(Ok(())));
         let s = lock(&seen);
@@ -2877,8 +2976,9 @@ mod tests {
             Some("done\n"),
             "not acknowledged yet"
         );
-        assert_eq!(s[2].tasks[0].tail, None, "acknowledged");
-        assert_eq!(s[2].tasks[0].state, ReportedState::Ended);
+        assert_eq!(s[2].tasks[0].tail.as_deref(), Some("done\n"), "bare 200");
+        assert_eq!(s[3].tasks[0].tail, None, "confirmed by receipt");
+        assert_eq!(s[3].tasks[0].state, ReportedState::Ended);
     }
 
     #[test]
@@ -3989,7 +4089,7 @@ mod tests {
             reports[0].tasks[0].output_bytes,
             reports[1].tasks[0].output_bytes
         );
-        assert!(reports[1].tasks[0].tail.is_none());
+        assert_eq!(reports[1].tasks[0].tail.as_deref(), Some("out\n"));
     }
 
     #[test]
