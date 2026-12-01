@@ -53,6 +53,7 @@ use metro_runner_ext::tasks::{
     ReportedState, ReportedTask, Sandbox, StartArgs, StartResult, StartState, TaskOrders,
     TaskReport,
 };
+use wire::paging::{LegacyReply, SentTerminal};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
@@ -249,8 +250,15 @@ impl Ring {
     }
 
     fn answer(&self, order: &ReadOrder) -> ReadAnswer {
+        self.answer_prefix(order, wire::READ_MAX)
+    }
+
+    fn answer_prefix(&self, order: &ReadOrder, max_bytes: u32) -> ReadAnswer {
         let (total, dropped) = (self.total, self.dropped());
         let (from, to) = order.range(total, dropped);
+        // The original max determines where a null-offset tail begins.
+        // Only shorten its end so the caller can resume at `to`.
+        let to = to.min(from + u64::from(max_bytes));
         ReadAnswer::ok(order, from, &self.bytes(from, to), total, dropped)
     }
 }
@@ -459,10 +467,8 @@ struct Task {
     space_id: String,
     started_at: i64,
     out: Arc<Mutex<Ring>>,
-    /// What the server acknowledged: the output version and whether the
-    /// task was ended in that report. A running report's acknowledgement
-    /// never stands for the ended one (its final tail is still due).
-    acked: Option<(u64, bool)>,
+    running_ack: Option<u64>,
+    terminal_confirmed: bool,
     end: Option<TaskEnd>,
     stop: watch::Sender<Option<EndedReason>>,
     done: watch::Receiver<Option<bool>>,
@@ -470,21 +476,16 @@ struct Task {
     registration: Option<u64>,
 }
 
-impl Task {
-    /// Ended, and the server acknowledged a report holding its end.
-    fn end_acknowledged(&self) -> bool {
-        self.end.is_some() && matches!(self.acked, Some((_, true)))
-    }
-}
-
 #[derive(Default)]
 struct Table {
     generation: u64,
     paged: bool,
     scan: Option<paging::Scan>,
+    legacy_payload: LegacyPayloadOrder,
     tasks: BTreeMap<String, Task>,
     /// Read answers for the next report.
     answers: Vec<ReadAnswer>,
+    recent_read_acks: VecDeque<String>,
     /// Why new starts are refused, if they are.
     refuse: Option<&'static str>,
 }
@@ -546,10 +547,23 @@ fn task_bound(id: &str, task: &Task) -> usize {
     )
 }
 
-// Room for at least one final tail even when every task ends together.
+// Legacy reads are pageable by raw byte offset. A cleaned byte can expand
+// to three UTF-8 bytes, or to two JSON bytes when escaped. Leave room for
+// the answer metadata and the reads array as well.
+const LEGACY_READ_MAX: u32 = 2048;
+const LEGACY_READ_ENVELOPE: usize = 3 * LEGACY_READ_MAX as usize + 512;
+const RECENT_READ_ACKS: usize = 4 * wire::MAX_READS_PER_ORDER;
+
+// Room for at least one tail or legacy read even when all tasks end.
 // Clean text can at most double when JSON escapes its quotes, slashes, LF
 // and tabs. Without this slack, unacknowledged tails could never be sent.
-const BARE_BUDGET: usize = wire::MAX_REPORT_BYTES - (2 * wire::TAIL_BYTES + 10);
+const TAIL_ENVELOPE: usize = 2 * wire::TAIL_BYTES + 10;
+const BARE_BUDGET: usize = wire::MAX_REPORT_BYTES
+    - if TAIL_ENVELOPE > LEGACY_READ_ENVELOPE {
+        TAIL_ENVELOPE
+    } else {
+        LEGACY_READ_ENVELOPE
+    };
 
 /// The bare report's size bound with every entry now held.
 fn bound_now(t: &Table) -> usize {
@@ -584,7 +598,7 @@ fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
     let mut droppable: Vec<(Instant, String, usize)> = t
         .tasks
         .iter()
-        .filter(|(_, x)| x.end_acknowledged())
+        .filter(|(_, x)| x.terminal_confirmed)
         .map(|(i, x)| {
             let e = x.end.as_ref().expect("ended");
             (e.since, i.clone(), task_bound(i, x))
@@ -618,9 +632,33 @@ fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
 /// to put back if it doesn't.
 struct Sent {
     body: String,
-    /// `(task, output version, ended in this report)` for each tail sent.
-    tails: Vec<(String, u64, bool)>,
+    /// `(task, registration, output version)` for each running tail sent.
+    running: Vec<(String, u64, u64)>,
+    terminals: Vec<SentTerminal>,
     answers: Vec<ReadAnswer>,
+}
+
+const LEGACY_GROUPS: usize = 3;
+
+#[derive(Clone, Default)]
+struct LegacyPayloadOrder {
+    first: usize,
+    after: [Option<String>; LEGACY_GROUPS],
+}
+
+enum LegacyPayload<'a> {
+    Tail {
+        entry: usize,
+        text: String,
+        running: Option<(u64, u64)>, // registration, output version
+    },
+    Read(&'a ReadAnswer),
+}
+
+struct LegacyItem<'a> {
+    id: &'a str,
+    bytes: usize,
+    payload: LegacyPayload<'a>,
 }
 
 /// The token reports use (`None` while paused, or after the server refused
@@ -713,7 +751,7 @@ impl Shared {
             return false;
         }
         lock(&task.out).expire();
-        task.end_acknowledged()
+        task.terminal_confirmed
     }
 
     fn busy(&self) -> bool {
@@ -724,47 +762,49 @@ impl Shared {
     /// The full report now. `None`: even the bare task list doesn't fit
     /// (starts are refused well before that).
     fn snapshot(&self) -> Option<Sent> {
-        let t = lock(&self.table);
+        let mut t = lock(&self.table);
         if bound_now(&t) > wire::MAX_REPORT_BYTES {
             return None;
         }
-        let mut tails = Vec::new();
+        let mut groups: [Vec<LegacyItem<'_>>; LEGACY_GROUPS] = std::array::from_fn(|_| Vec::new());
         let tasks: Vec<ReportedTask> = t
             .tasks
             .iter()
-            .filter(|(_, task)| task.registration.is_some())
-            .map(|(id, task)| {
+            .filter_map(|(id, task)| Some((id, task, task.registration?)))
+            .enumerate()
+            .map(|(entry, (id, task, registration))| {
                 let ring = lock(&task.out);
-                // Only a changed tail; an ended task's final tail until a
-                // report holding it *as ended* was acknowledged.
-                let ended = task.end.is_some();
-                let changed = task.acked != Some((ring.version, ended));
-                if changed {
-                    tails.push((id.clone(), ring.version, ended));
-                }
-                match &task.end {
-                    None => ReportedTask::running(
+                let running = task.end.is_none();
+                if if running {
+                    task.running_ack != Some(ring.version)
+                } else {
+                    !task.terminal_confirmed
+                } {
+                    let text = ring.tail();
+                    groups[usize::from(running)].push(LegacyItem {
                         id,
-                        &task.space_id,
-                        task.started_at,
-                        ring.total,
-                        changed.then(|| ring.tail()),
-                    ),
-                    Some(e) => {
-                        let mut r = ReportedTask::ended(
-                            id,
-                            &task.space_id,
-                            task.started_at,
-                            ring.total,
-                            ring.tail(),
-                            e.ended,
-                            e.at,
-                        );
-                        if !changed {
-                            r.tail = None;
-                        }
-                        r
-                    }
+                        bytes: ",\"tail\":".len()
+                            + serde_json::to_string(&text).expect("json").len(),
+                        payload: LegacyPayload::Tail {
+                            entry,
+                            text,
+                            running: running.then_some((registration, ring.version)),
+                        },
+                    });
+                }
+                let (state, ended, ended_at) = match &task.end {
+                    Some(e) => (ReportedState::Ended, Some(e.ended), Some(e.at)),
+                    None => (ReportedState::Running, None, None),
+                };
+                ReportedTask {
+                    id: id.clone(),
+                    space_id: task.space_id.clone(),
+                    state,
+                    started_at: task.started_at,
+                    output_bytes: ring.total,
+                    tail: None,
+                    ended,
+                    ended_at,
                 }
             })
             .collect();
@@ -772,43 +812,142 @@ impl Shared {
             instance: self.instance.clone(),
             generation: t.generation,
             tasks,
-            reads: t.answers.clone(),
+            reads: Vec::new(),
         };
-        match report.shrink_to_fit() {
-            Ok(deferred) => {
-                tails.retain(|(id, _, _)| !deferred.tails.contains(id));
-                Some(Sent {
-                    body: report.to_json(),
-                    tails,
-                    answers: report.reads,
-                })
+        let bare_room = wire::MAX_REPORT_BYTES.checked_sub(report.to_json().len())?;
+        groups[2].extend(t.answers.iter().map(|answer| LegacyItem {
+            id: &answer.id,
+            bytes: serde_json::to_vec(answer).expect("json").len(),
+            payload: LegacyPayload::Read(answer),
+        }));
+        groups[2].sort_unstable_by_key(|item| item.id);
+        // Every group periodically sees the entire bare-snapshot budget.
+        // Within a group resume after the last item packed, even if the
+        // peer never sends terminal receipts or live tails keep changing.
+        let mut order = t.legacy_payload.clone();
+        groups.rotate_left(order.first);
+        let mut room = bare_room;
+        let mut running = Vec::new();
+        let mut terminals = Vec::new();
+        for (i, mut group) in groups.into_iter().enumerate() {
+            let cursor = &mut order.after[(order.first + i) % LEGACY_GROUPS];
+            let split = cursor
+                .as_deref()
+                .map_or(0, |id| group.partition_point(|item| item.id <= id));
+            if split != group.len() {
+                group.rotate_left(split);
             }
-            Err(_) => None,
+            for item in group {
+                let is_read = matches!(item.payload, LegacyPayload::Read(_));
+                let first_overhead = if is_read { ",\"reads\":[]".len() } else { 0 };
+                if item.bytes + first_overhead > bare_room {
+                    continue; // Not even the bare snapshot can carry this one.
+                }
+                let overhead = if is_read && !report.reads.is_empty() {
+                    1
+                } else {
+                    first_overhead
+                };
+                let cost = item.bytes + overhead;
+                if cost > room {
+                    break; // Don't keep passing over a larger item for smaller ones.
+                }
+                room -= cost;
+                *cursor = Some(item.id.into());
+                match item.payload {
+                    LegacyPayload::Tail {
+                        entry,
+                        text,
+                        running: live,
+                    } => {
+                        let entry = &mut report.tasks[entry];
+                        entry.tail = Some(text);
+                        if let Some((registration, version)) = live {
+                            running.push((entry.id.clone(), registration, version));
+                        } else {
+                            terminals.extend(SentTerminal::from_entry(
+                                entry,
+                                t.tasks[item.id].registration?,
+                            ));
+                        }
+                    }
+                    LegacyPayload::Read(answer) => report.reads.push(answer.clone()),
+                }
+            }
         }
+        let body = report.to_json();
+        if body.len() > wire::MAX_REPORT_BYTES {
+            return None;
+        }
+        order.first = (order.first + 1) % LEGACY_GROUPS;
+        t.legacy_payload = order;
+        Some(Sent {
+            body,
+            running,
+            terminals,
+            answers: report.reads,
+        })
     }
 
-    fn apply(&self, orders: TaskOrders, sent: Sent) {
+    fn apply(&self, reply: LegacyReply, sent: Sent) {
         {
             let mut t = lock(&self.table);
-            t.answers
-                .retain(|answer| !sent.answers.iter().any(|a| a.id == answer.id));
-            Self::ack(&mut t, sent.tails);
+            Self::ack_reads(&mut t, sent.answers.into_iter().map(|answer| answer.id));
+            for (id, registration, version) in sent.running {
+                if let Some(task) = t.tasks.get_mut(&id)
+                    && task.registration == Some(registration)
+                    && task.end.is_none()
+                {
+                    task.running_ack = Some(version);
+                }
+            }
+            Self::confirm_terminals(&mut t, reply.confirmed_terminals(&sent.terminals));
         }
-        self.apply_orders(orders);
+        self.apply_orders(reply.orders);
     }
 
-    fn ack(t: &mut Table, tails: Vec<(String, u64, bool)>) {
-        for (id, version, ended) in tails {
-            if let Some(task) = t.tasks.get_mut(&id) {
-                task.acked = Some((version, ended));
+    fn confirm_terminals(t: &mut Table, confirmed: Vec<&SentTerminal>) {
+        for terminal in confirmed {
+            if let Some(task) = t.tasks.get_mut(terminal.id())
+                && task.registration == Some(terminal.registration_generation())
+                && task.end.is_some()
+            {
+                task.terminal_confirmed = true;
             }
+        }
+    }
+
+    fn ack_reads(t: &mut Table, ids: impl IntoIterator<Item = String>) {
+        for id in ids {
+            t.answers.retain(|answer| answer.id != id);
+            t.recent_read_acks.retain(|previous| previous != &id);
+            if t.recent_read_acks.len() == RECENT_READ_ACKS {
+                t.recent_read_acks.pop_front();
+            }
+            t.recent_read_acks.push_back(id);
         }
     }
 
     fn apply_orders(&self, orders: TaskOrders) {
+        self.apply_orders_for(orders, &[]);
+    }
+
+    fn apply_orders_for(&self, orders: TaskOrders, registrations: &[(String, u64)]) {
         let mut t = lock(&self.table);
+        let replaced = |t: &Table, id: &str| {
+            registrations
+                .binary_search_by(|(sent, _)| sent.as_str().cmp(id))
+                .is_ok_and(|i| {
+                    t.tasks
+                        .get(id)
+                        .is_some_and(|task| task.registration != Some(registrations[i].1))
+                })
+        };
         let forget: HashSet<&String> = orders.forget.iter().collect();
         for id in &orders.stop {
+            if replaced(&t, id) {
+                continue;
+            }
             if let Some(task) = t.tasks.get(id).filter(|task| task.end.is_none()) {
                 let reason = if forget.contains(id) {
                     EndedReason::ServerUnknown
@@ -819,6 +958,9 @@ impl Shared {
             }
         }
         for id in &orders.forget {
+            if replaced(&t, id) {
+                continue;
+            }
             match t.tasks.get_mut(id) {
                 Some(task) if task.end.is_some() => {
                     t.tasks.remove(id);
@@ -827,27 +969,32 @@ impl Shared {
                 None => {}
             }
         }
-        let asked = !orders.reads.is_empty();
         for order in &orders.reads {
             if t.answers.len() == wire::MAX_READS_PER_ORDER {
                 break; // The server keeps asking for outstanding reads.
             }
-            if t.answers.iter().any(|a| a.id == order.id) {
+            if replaced(&t, &order.task_id)
+                || t.recent_read_acks.contains(&order.id)
+                || t.answers.iter().any(|a| a.id == order.id)
+            {
                 continue;
             }
             let a = match t.tasks.get(&order.task_id) {
                 Some(task) => {
                     Self::expire_task(task);
-                    lock(&task.out).answer(order)
+                    let ring = lock(&task.out);
+                    if t.paged {
+                        ring.answer(order)
+                    } else {
+                        ring.answer_prefix(order, LEGACY_READ_MAX)
+                    }
                 }
                 None => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
             };
             t.answers.push(a);
         }
-        drop(t);
-        if asked {
-            self.wake.notify_one();
-        }
+        // The transport is already running. Use its normal cadence for
+        // answers; even fresh IDs from a looping peer cannot self-wake it.
     }
 
     /// A task's process is gone and its output read: record how it ended.
@@ -860,7 +1007,7 @@ impl Shared {
                     at: now_ms().max(task.started_at),
                     since: Instant::now(),
                 });
-                task.acked = None;
+                task.running_ack = None;
                 if task.forget_on_end {
                     t.tasks.remove(id);
                 }
@@ -1001,8 +1148,8 @@ impl Shared {
         };
         match packet {
             Packet::Legacy(sent) => {
-                if let Some(orders) = body.as_deref().and_then(|b| TaskOrders::parse(b).ok()) {
-                    self.apply(orders, sent);
+                if let Some(reply) = body.as_deref().and_then(|b| LegacyReply::parse(b).ok()) {
+                    self.apply(reply, sent);
                     return Step::Sent;
                 }
             }
@@ -1492,7 +1639,8 @@ impl TaskHost {
                             space_id: space_id.to_owned(),
                             started_at,
                             out: out.clone(),
-                            acked: None,
+                            running_ack: None,
+                            terminal_confirmed: false,
                             end: None,
                             stop: stop_tx,
                             done: done_rx.clone(),

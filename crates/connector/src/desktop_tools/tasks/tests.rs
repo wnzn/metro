@@ -135,14 +135,11 @@ fn legacy(host: &TaskHost, token: &str) {
 
 /// Orders as the server would send them, applied now.
 fn order(host: &TaskHost, orders: TaskOrders) {
-    host.shared.apply(
-        orders,
-        Sent {
-            body: String::new(),
-            tails: Vec::new(),
-            answers: Vec::new(),
-        },
-    );
+    host.shared.apply_orders(orders);
+}
+
+fn legacy_receipt(id: &str) -> LegacyReply {
+    LegacyReply::parse(&serde_json::to_vec(&json!({"terminal_ids": [id]})).unwrap()).unwrap()
 }
 
 fn stop(ids: &[&str], forget: &[&str]) -> TaskOrders {
@@ -220,7 +217,8 @@ fn bare_task(t: &mut Table, n: u64) {
             space_id: SID.into(),
             started_at: now_ms(),
             out: Arc::default(),
-            acked: None,
+            running_ack: None,
+            terminal_confirmed: false,
             end: None,
             stop,
             done,
@@ -230,14 +228,14 @@ fn bare_task(t: &mut Table, n: u64) {
     );
 }
 
-fn end(t: &mut Table, n: u64, acked: bool) {
+fn end(t: &mut Table, n: u64, confirmed: bool) {
     let x = t.tasks.get_mut(&tid(n)).unwrap();
     x.end = Some(TaskEnd {
         ended: Ended::exited_code(0),
         at: x.started_at,
         since: Instant::now(),
     });
-    x.acked = acked.then_some((0, true));
+    x.terminal_confirmed = confirmed;
 }
 
 #[test]
@@ -495,7 +493,7 @@ async fn a_quick_exit_is_answered_with_its_code_and_leftovers_die() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn tails_are_sent_when_changed_and_ended_ones_until_acknowledged() {
+async fn tails_are_sent_when_changed_and_ended_ones_until_receipted() {
     let (hosted, f) = fake().await;
     let host = host(hosted);
     let dir = folder();
@@ -515,12 +513,18 @@ async fn tails_are_sent_when_changed_and_ended_ones_until_acknowledged() {
     assert_eq!(ended_tail(&f, &id).as_deref(), Some("one\n"));
     assert_eq!(e["ended"]["how"], "stopped");
     assert_eq!(e["ended"]["reason"], "requested");
-    // Then retained without the tail.
+    // A receipt-free 200 keeps the final tail owed.
     let n = reports(&f).len();
-    until("a later report", 10, || reports(&f).len() > n + 1).await;
-    let e = last_entry(&f, &id).unwrap();
-    assert_eq!(e["state"], "ended");
-    assert!(e.get("tail").is_none(), "{e}");
+    until("a later report", 10, || reports(&f).len() > n).await;
+    assert_eq!(last_entry(&f, &id).unwrap()["tail"], "one\n");
+    lock(&f)
+        .script
+        .push_back((200, json!({"terminal_ids": [id]})));
+    // Only the receipt lets subsequent reports omit the final tail.
+    until("a terminal report without the tail", 10, || {
+        last_entry(&f, &id).is_some_and(|e| e["state"] == "ended" && e.get("tail").is_none())
+    })
+    .await;
     host.shutdown().await;
 }
 
@@ -956,7 +960,7 @@ async fn an_ack_of_a_running_report_never_stands_for_the_end() {
     // ...the task ends before the answer arrives...
     order(&host, stop(&[&id], &[]));
     until("the end", 10, || host.ended(&id).is_some()).await;
-    host.shared.apply(TaskOrders::default(), sent);
+    host.shared.apply(legacy_receipt(&id), sent);
     // ...so the ended report still carries the final tail.
     let next = host.shared.snapshot().unwrap();
     let v: Value = serde_json::from_str(&next.body).unwrap();
@@ -968,8 +972,8 @@ async fn an_ack_of_a_running_report_never_stands_for_the_end() {
         .unwrap();
     assert_eq!(e["state"], "ended");
     assert_eq!(e["tail"], "last\n");
-    // Once that one is acknowledged, the tail isn't sent again.
-    host.shared.apply(TaskOrders::default(), next);
+    // Once the exact terminal entry is receipted, the tail isn't sent again.
+    host.shared.apply(legacy_receipt(&id), next);
     let v: Value = serde_json::from_str(&host.shared.snapshot().unwrap().body).unwrap();
     assert!(v["tasks"][0].get("tail").is_none(), "{v}");
     host.shutdown().await;
@@ -1247,9 +1251,385 @@ async fn expired_unacknowledged_output_keeps_only_the_tail_and_absolute_end_offs
         assert_eq!((answer.from, answer.to, answer.dropped), (end, end, end));
         assert_eq!(answer.text.as_deref(), Some(""));
     }
-    host.shared.apply(TaskOrders::default(), report);
+    host.shared
+        .apply(LegacyReply::parse(b"{}").unwrap(), report);
+    host.shared.expire();
+    let retry = host.shared.snapshot().unwrap();
+    assert_eq!(
+        TaskReport::parse(retry.body.as_bytes()).unwrap().tasks[0].tail,
+        Some(tail.clone())
+    );
+    // A delayed receipt for the old local registration releases nothing.
+    lock(&host.shared.table)
+        .tasks
+        .get_mut(&id)
+        .unwrap()
+        .registration = Some(1);
+    host.shared.apply(legacy_receipt(&id), retry);
+    host.shared.expire();
+    let retry = host.shared.snapshot().unwrap();
+    assert_eq!(
+        TaskReport::parse(retry.body.as_bytes()).unwrap().tasks[0].tail,
+        Some(tail)
+    );
+    host.shared.apply(legacy_receipt(&id), retry);
     host.shared.expire();
     assert!(!lock(&host.shared.table).tasks.contains_key(&id));
+}
+
+#[tokio::test]
+async fn four_large_legacy_reads_drain_beside_a_near_full_snapshot() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw = vec![0xff; wire::RING_BYTES + 32];
+    let count = {
+        let mut table = lock(&s.table);
+        for n in 1..=3 {
+            bare_task(&mut table, n);
+        }
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+        lock(&table.tasks[&tid(3)].out).push(b"ok");
+        // Fill most of the mandatory budget with owed terminal metadata.
+        // Equal-length IDs and the same outcome make the entry size stable.
+        bare_task(&mut table, 4);
+        end(&mut table, 4, false);
+        let entry = task_bound(&tid(4), &table.tasks[&tid(4)]);
+        let extra = (BARE_BUDGET - bound_now(&table)) / entry;
+        for n in 5..5 + extra as u64 {
+            bare_task(&mut table, n);
+            end(&mut table, n, false);
+        }
+        assert!(bound_now(&table) <= BARE_BUDGET);
+        table.tasks.len()
+    };
+    let bare = s.snapshot().unwrap();
+    let mut report = TaskReport::parse(bare.body.as_bytes()).unwrap();
+    for task in &mut report.tasks {
+        task.tail = None;
+    }
+    let room = wire::MAX_REPORT_BYTES - report.to_json().len();
+    assert!((LEGACY_READ_ENVELOPE..wire::READ_MAX as usize).contains(&room));
+    let order_for = |n, task, offset, max| ReadOrder {
+        id: wire::read_id(n),
+        task_id: tid(task),
+        offset,
+        max,
+    };
+    let large: Vec<_> = (1..=4)
+        .map(|n| order_for(n, 1, Some(0), wire::READ_MAX))
+        .collect();
+    let later = [
+        order_for(5, 2, None, wire::READ_MAX),
+        order_for(6, 3, Some(0), 32),
+    ];
+    s.apply_orders(TaskOrders {
+        reads: large.clone(),
+        ..Default::default()
+    });
+    assert_eq!(lock(&s.table).answers.len(), 4);
+    let mut seen = BTreeMap::new();
+    let mut missed_ack = false;
+    for _ in 0..24 {
+        let sent = s.snapshot().unwrap();
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        assert_eq!(report.tasks.len(), count);
+        if !missed_ack && !report.reads.is_empty() {
+            // Losing a reply must not reconstruct a buffered answer from
+            // newer output, even if the server repeats the read.
+            lock(&lock(&s.table).tasks[&tid(1)].out).push(b"changed");
+            s.apply_orders(TaskOrders {
+                reads: large.clone(),
+                ..Default::default()
+            });
+            for answer in &report.reads {
+                assert_eq!(
+                    lock(&s.table).answers.iter().find(|a| a.id == answer.id),
+                    Some(answer)
+                );
+            }
+            missed_ack = true;
+            continue;
+        }
+        for answer in report.reads {
+            assert!(seen.insert(answer.id.clone(), answer).is_none());
+        }
+        // Old peer: no terminal receipts, and later reads are retried when
+        // the first four occupy the queue.
+        let reply = json!({"reads": later});
+        s.apply(
+            LegacyReply::parse(&serde_json::to_vec(&reply).unwrap()).unwrap(),
+            sent,
+        );
+        if seen.len() == 6 {
+            break;
+        }
+    }
+    assert!(missed_ack);
+    for n in 1..=4 {
+        let answer = &seen[&wire::read_id(n)];
+        assert_eq!(answer.from, Some(32));
+        assert_eq!(answer.to, Some(32 + u64::from(LEGACY_READ_MAX)));
+        assert_eq!(answer.total, Some(raw.len() as u64));
+        assert_eq!(answer.dropped, Some(32));
+        assert_eq!(
+            answer.text.as_ref().unwrap().len(),
+            3 * LEGACY_READ_MAX as usize
+        );
+    }
+    let empty = &seen[&wire::read_id(5)];
+    assert_eq!(
+        (empty.from, empty.to, empty.total, empty.dropped),
+        (Some(0), Some(0), Some(0), Some(0))
+    );
+    assert_eq!(empty.text.as_deref(), Some(""));
+    assert_eq!(seen[&wire::read_id(6)].text.as_deref(), Some("ok"));
+    assert!(lock(&s.table).answers.is_empty());
+}
+
+#[tokio::test]
+async fn legacy_ack_with_repeated_read_does_not_requeue_or_wake() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    // Drain the initial legacy-mode notification, if still outstanding.
+    let woke = || async {
+        tokio::select! {
+            biased;
+            _ = s.wake.notified() => true,
+            _ = std::future::ready(()) => false,
+        }
+    };
+    let _ = woke().await;
+    let task = tid(1);
+    {
+        let mut table = lock(&s.table);
+        bare_task(&mut table, 1);
+        bare_task(&mut table, 2);
+        end(&mut table, 2, false);
+    }
+    let order = ReadOrder {
+        id: wire::read_id(1),
+        task_id: task.clone(),
+        offset: None,
+        max: 32,
+    };
+    s.apply_orders(TaskOrders {
+        reads: vec![order.clone()],
+        ..Default::default()
+    });
+    assert!(!woke().await, "orders use the normal report cadence");
+    let reply =
+        serde_json::to_vec(&json!({"stop": [task], "forget": [tid(2)], "reads": [order]})).unwrap();
+    for expected in [1, 0, 0] {
+        let sent = s.snapshot().unwrap();
+        assert_eq!(sent.answers.len(), expected);
+        s.apply(LegacyReply::parse(&reply).unwrap(), sent);
+        assert!(!woke().await);
+    }
+    let table = lock(&s.table);
+    assert_eq!(
+        *table.tasks[&task].stop.borrow(),
+        Some(EndedReason::Requested)
+    );
+    assert!(!table.tasks.contains_key(&tid(2)));
+    assert_eq!(table.recent_read_acks.len(), 1);
+}
+
+#[tokio::test]
+async fn legacy_null_offset_read_pages_from_the_original_tail_start_to_eof() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw: Vec<_> = (0..100_000).map(|i| b'a' + (i % 23) as u8).collect();
+    {
+        let mut table = lock(&s.table);
+        bare_task(&mut table, 1);
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+    }
+    let total = raw.len() as u64;
+    let start = total - u64::from(wire::READ_MAX);
+    let mut next = start;
+    let mut text = Vec::new();
+    // Include an empty read at EOF after consuming the whole interval.
+    for i in 0..=wire::READ_MAX.div_ceil(LEGACY_READ_MAX) {
+        s.apply_orders(TaskOrders {
+            reads: vec![ReadOrder {
+                id: wire::read_id(u64::from(i) + 1),
+                task_id: tid(1),
+                offset: (i != 0).then_some(next),
+                max: wire::READ_MAX,
+            }],
+            ..Default::default()
+        });
+        let sent = s.snapshot().unwrap();
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        let [answer] = report.reads.as_slice() else {
+            panic!("expected exactly one read answer");
+        };
+        let end = (next + u64::from(LEGACY_READ_MAX)).min(total);
+        assert_eq!((answer.from, answer.to), (Some(next), Some(end)));
+        assert_eq!((answer.total, answer.dropped), (Some(total), Some(0)));
+        text.extend_from_slice(answer.text.as_ref().unwrap().as_bytes());
+        next = end;
+        s.apply(LegacyReply::parse(b"{}").unwrap(), sent);
+    }
+    assert_eq!(next, total);
+    assert_eq!(text, raw[start as usize..]);
+}
+
+#[tokio::test]
+async fn paged_reads_keep_the_full_requested_range() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw = vec![0xff; wire::READ_MAX as usize];
+    {
+        let mut table = lock(&s.table);
+        table.paged = true;
+        bare_task(&mut table, 1);
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+    }
+    s.apply_orders(TaskOrders {
+        reads: vec![ReadOrder {
+            id: wire::read_id(1),
+            task_id: tid(1),
+            offset: None,
+            max: wire::READ_MAX,
+        }],
+        ..Default::default()
+    });
+    let table = lock(&s.table);
+    assert_eq!(table.answers[0].from, Some(0));
+    assert_eq!(table.answers[0].to, Some(raw.len() as u64));
+    assert_eq!(table.answers[0].text.as_ref().unwrap().len(), 3 * raw.len());
+}
+
+#[tokio::test]
+async fn saturated_legacy_reports_make_progress_on_all_three_payload_groups() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let tail = vec![b'"'; wire::TAIL_BYTES];
+    {
+        let mut table = lock(&s.table);
+        for n in 1..=200 {
+            bare_task(&mut table, n);
+            lock(&table.tasks[&tid(n)].out).push(&tail);
+            if n <= 100 {
+                end(&mut table, n, false);
+            }
+        }
+    }
+    let raw = vec![b'"'; wire::READ_MAX as usize];
+    let reads: Vec<_> = (1..=wire::MAX_READS_PER_ORDER as u64)
+        .map(|n| {
+            ReadAnswer::ok(
+                &ReadOrder {
+                    id: wire::read_id(n),
+                    task_id: tid(200),
+                    offset: Some(0),
+                    max: wire::READ_MAX,
+                },
+                0,
+                &raw,
+                u64::from(wire::READ_MAX),
+                0,
+            )
+        })
+        .collect();
+    let (mut terminal_seen, mut running_seen, mut reads_seen) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for turn in 0..9 {
+        {
+            let mut table = lock(&s.table);
+            // Keep all three groups saturated: no terminal receipts, new
+            // live output and new demand as each read slot becomes free.
+            for n in 101..=200 {
+                lock(&table.tasks[&tid(n)].out).push(b"\"");
+            }
+            for read in &reads {
+                if !table.answers.iter().any(|queued| queued.id == read.id) {
+                    table.answers.push(read.clone());
+                }
+            }
+        }
+        let sent = s.snapshot().unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert_eq!(report.tasks.len(), 200);
+        assert!(report.tasks.iter().any(|entry| entry.tail.is_none()));
+        let terminals: Vec<_> = report
+            .tasks
+            .iter()
+            .filter(|e| e.is_ended() && e.tail.is_some())
+            .collect();
+        let running: Vec<_> = report
+            .tasks
+            .iter()
+            .filter(|e| !e.is_ended() && e.tail.is_some())
+            .collect();
+        match turn % 3 {
+            0 => assert!(!terminals.is_empty()),
+            1 => assert!(!running.is_empty()),
+            _ => assert!(!report.reads.is_empty()),
+        }
+        assert_eq!(sent.terminals.len(), terminals.len());
+        assert_eq!(sent.running.len(), running.len());
+        assert_eq!(sent.answers, report.reads);
+        terminal_seen.extend(terminals.into_iter().map(|e| e.id.clone()));
+        running_seen.extend(running.into_iter().map(|e| e.id.clone()));
+        reads_seen.extend(report.reads.into_iter().map(|answer| answer.id));
+        s.apply(LegacyReply::parse(b"{}").unwrap(), sent);
+    }
+    assert_eq!(terminal_seen.len(), 100);
+    assert_eq!(running_seen.len(), 100);
+    assert_eq!(reads_seen.len(), reads.len());
+    assert!(
+        lock(&s.table)
+            .tasks
+            .values()
+            .all(|task| !task.terminal_confirmed)
+    );
+}
+
+#[tokio::test]
+async fn receipt_free_legacy_reports_rotate_final_tails_without_dropping_metadata() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let tail = vec![b'"'; wire::TAIL_BYTES];
+    {
+        let mut t = lock(&s.table);
+        for n in 1..=150 {
+            bare_task(&mut t, n);
+            lock(&t.tasks[&tid(n)].out).push(&tail);
+            end(&mut t, n, false);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        let sent = s.snapshot().unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert_eq!(report.tasks.len(), 150);
+        assert!(report.tasks.iter().any(|e| e.tail.is_none()));
+        let omitted = report.tasks.iter().find(|e| e.tail.is_none()).unwrap();
+        // A claimed receipt for an entry whose tail did not fit is not proof.
+        let reply = legacy_receipt(&omitted.id);
+        for entry in report.tasks.into_iter().filter(|e| e.tail.is_some()) {
+            seen.insert(entry.id);
+        }
+        s.apply(reply, sent);
+    }
+    assert_eq!(seen.len(), 150);
+    assert!(
+        lock(&s.table)
+            .tasks
+            .values()
+            .all(|task| !task.terminal_confirmed)
+    );
 }
 
 // ---------------------------------------------------------------------------
