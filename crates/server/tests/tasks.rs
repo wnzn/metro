@@ -445,7 +445,15 @@ async fn output_reads_go_over_the_task_channel() {
     let sid = s.space(ALICE, "Web").await;
     let (token, _) = s.runner(ALICE, &sid).await;
     s.claim(&token, linux()).await;
-    let (id, _) = s.start_task(&sid, "alice").await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, ""),
+    )
+    .await
+    .unwrap();
     s.report(
         &token,
         json!({"instance": INSTANCE, "gen": 1, "tasks": [running(&id, &sid, Some("tail"))]}),
@@ -842,7 +850,15 @@ async fn a_foreign_forget_order_leaves_the_owners_live_tail_intact() {
     let foreign = s.space(BOB, "Other").await;
     let (owner_token, _) = s.runner(ALICE, &sid).await;
     let (foreign_token, _) = s.runner(BOB, &foreign).await;
-    let (id, _) = s.start_task(&sid, "alice").await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, ""),
+    )
+    .await
+    .unwrap();
     let report = json!({"instance": INSTANCE, "gen": 1, "tasks": [
         running(&id, &sid, Some("owner's live tail"))
     ]});
