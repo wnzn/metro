@@ -66,7 +66,7 @@ fn last_entry(f: &FakeRef, id: &str) -> Option<Value> {
 }
 
 /// The final tail an ended report carried for `id`, if one did.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn ended_tail(f: &FakeRef, id: &str) -> Option<String> {
     reports(f).iter().find_map(|(_, r)| {
         r["tasks"].as_array().unwrap().iter().find_map(|t| {
@@ -377,7 +377,7 @@ fn pid_in(f: &Folder, name: &str) -> i32 {
         .unwrap()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn start_returns_at_once_and_shutdown_stops_with_runner_shutdown() {
     let (hosted, f) = fake().await;
@@ -449,7 +449,7 @@ async fn start_returns_at_once_and_shutdown_stops_with_runner_shutdown() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_quick_exit_is_answered_with_its_code_and_leftovers_die() {
     let (hosted, f) = fake().await;
@@ -487,7 +487,7 @@ async fn a_quick_exit_is_answered_with_its_code_and_leftovers_die() {
     host.shutdown().await;
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn tails_are_sent_when_changed_and_ended_ones_until_acknowledged() {
     let (hosted, f) = fake().await;
@@ -548,7 +548,7 @@ async fn stop_ends_the_whole_group_and_forget_drops_the_record() {
     host.shutdown().await;
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_task_that_ignores_term_is_killed_after_the_grace() {
     let (hosted, _f) = fake().await;
@@ -678,7 +678,7 @@ async fn reads_are_answered_in_the_next_report() {
     host.shutdown().await;
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_refused_credential_stops_every_task_until_a_new_token() {
     for status in [401, 404, 405, 400, 413, 422] {
@@ -761,7 +761,7 @@ async fn reconnecting_the_same_runner_keeps_its_tasks() {
     host.shutdown().await;
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_journal_records_live_tasks_and_recovers_only_matching_processes() {
     use std::os::unix::{fs::PermissionsExt, process::CommandExt};
@@ -917,7 +917,7 @@ async fn a_refusal_counts_even_when_its_body_breaks_off() {
     assert_eq!(h.post_tasks(&token, "{}").await.unwrap(), (200, None));
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_401_with_a_broken_body_still_stops_every_task() {
     let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1039,12 +1039,20 @@ async fn the_command_and_report_wait_for_the_crash_record() {
     assert!(!job.is_finished());
     release.send(()).unwrap();
     let started = job.await.unwrap();
+    #[cfg(target_os = "linux")]
     assert_eq!(started.exit_code, Some(0));
     assert!(report.generation < started.generation);
     let final_report = TaskReport::parse(host.shared.snapshot().unwrap().body.as_bytes()).unwrap();
     assert_eq!(final_report.generation, started.generation);
     assert_eq!(std::fs::read(dir.path.join("marker")).unwrap(), b"ready\n");
-    host.shutdown().await;
+    #[cfg(target_os = "linux")]
+    assert!(host.shutdown().await);
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert!(!host.shutdown().await);
+        let record = format!("{}_{}.json", host.instance(), started.task_id);
+        assert!(state.path.join(journal::DIR).join(record).exists());
+    }
 }
 
 #[cfg(unix)]
@@ -1076,7 +1084,7 @@ async fn aborting_a_start_job_leaves_a_supervised_task() {
     host.shutdown().await;
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_slow_ordinary_report_does_not_prevent_the_final_report_or_stop_confirmation() {
     let ordinary = Arc::new(Notify::new());

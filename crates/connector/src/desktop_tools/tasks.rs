@@ -981,9 +981,9 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     }
     .await;
     if let Err(e) = persisted {
-        let signalled = platform::kill_before_wait(&mut child, &tree);
-        let reaped = child.wait().await.is_ok();
-        let confirmed = signalled && reaped && containment_stopped(&tree).await;
+        let confirmed = platform::kill_then_confirm_task(&mut child, &tree)
+            .await
+            .is_ok();
         if !confirmed {
             shared.unconfirmed.store(true, Ordering::Release);
         }
@@ -1011,10 +1011,10 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     shared.wake.notify_one();
     let _ = ready.send(Ok(generation));
     // The group is only ever signalled while the shell is verified unreaped
-    // (its pid keeps the group id from being reused); `wait_then_kill_group`
-    // kills what the shell left behind, disarms the tree, then reaps.
+    // (its pid keeps the group id from being reused). Task cleanup checks
+    // for live group members while that identity remains pinned.
     let exited = tokio::select! {
-        s = platform::wait_then_kill_group(&mut child, &tree) => Some(s),
+        s = platform::wait_then_confirm_task(&mut child, &tree) => Some(s),
         _ = stop.wait_for(Option::is_some) => None,
     };
     let status = match exited {
@@ -1023,24 +1023,12 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
             tree.terminate();
             let graceful = tokio::time::timeout(
                 wire::STOP_GRACE,
-                platform::wait_then_kill_group(&mut child, &tree),
+                platform::wait_then_confirm_task(&mut child, &tree),
             )
             .await;
             match graceful {
                 Ok(s) => s,
-                Err(_) => {
-                    // Still unreaped (nothing reaped it yet): kill the
-                    // group, disarm, then reap.
-                    let signalled = platform::kill_before_wait(&mut child, &tree);
-                    let status = child.wait().await;
-                    if signalled {
-                        status
-                    } else {
-                        Err(std::io::Error::other(
-                            "could not confirm process-group cleanup",
-                        ))
-                    }
-                }
+                Err(_) => platform::kill_then_confirm_task(&mut child, &tree).await,
             }
         }
     };
@@ -1051,7 +1039,7 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
             let _ = r.await;
         }
     }
-    let confirmed = status.is_ok() && containment_stopped(&tree).await;
+    let confirmed = status.is_ok();
     drop(tree);
     // A stop asked for while it was ending still counts as a stop.
     let reason = *stop.borrow();
@@ -1081,20 +1069,6 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     let _ = done.send(Some(confirmed));
     if confirmed {
         let _ = shared.journal(&id, proc, false).await;
-    }
-}
-
-async fn containment_stopped(tree: &platform::Tree) -> bool {
-    #[cfg(windows)]
-    {
-        tokio::time::timeout(DRAIN, tree.confirm_empty())
-            .await
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = tree;
-        true // Unix signalling and reaping were checked together.
     }
 }
 

@@ -2481,7 +2481,7 @@ mod tests {
 
     /// What the fake server saw: task reports `(instance, started,
     /// finished)` and claims (when).
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[derive(Clone, Default)]
     struct Seen {
         reports: Vec<(String, std::time::Instant, std::time::Instant)>,
@@ -2490,7 +2490,7 @@ mod tests {
 
     /// A server whose task channel takes `delay` to answer reports that
     /// hold a stopped task (a table's last reports while it shuts down).
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     async fn handoff_server(delay: Duration) -> (String, Arc<Mutex<Seen>>) {
         use axum::routing::post;
         let seen: Arc<Mutex<Seen>> = Arc::default();
@@ -2536,7 +2536,7 @@ mod tests {
         (format!("http://{addr}"), seen)
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_immediate_sign_in_waits_for_the_old_tables_last_report() {
         let t = tempfile::tempdir().unwrap();
@@ -2652,7 +2652,7 @@ mod tests {
         assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_start_job_runs_in_the_space_folder_and_answers_json() {
         let t = tempfile::tempdir().unwrap();

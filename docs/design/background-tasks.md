@@ -405,7 +405,13 @@ take effect at that exchange.
   `WNOHANG | WNOWAIT`: running, or exited and not yet reaped; the zombie
   keeps the pid and so the group id). A leader that is no longer its child
   (`ECHILD`) is never signalled again. After the shell exits, the group is
-  killed, the tree disarmed, and only then is the shell reaped. The
+  killed. For background tasks on Linux the runner then checks for live
+  group members while the leader is still unreaped; this requires a visible
+  `/proc` in the runner's PID namespace. It disarms before reaping and
+  never signals that numeric group afterward. If it times out or can't
+  inspect the group (including on macOS), it reports cleanup as unconfirmed
+  and preserves the recovery record. Foreground shell jobs do not wait for
+  this additional check. The
   desktop stores one private, size-bounded record per Unix process in
   its identity folder's `task-journal-v3/`; there is no aggregate
   journal admission limit. A fixed wrapper waits on a private pipe until

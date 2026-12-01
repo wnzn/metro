@@ -112,7 +112,7 @@ fn boot_kind(record: Option<&str>) -> Boot {
     };
     if !valid(record) || !valid(current) {
         Boot::Ambiguous
-    } else if record == current {
+    } else if record.eq_ignore_ascii_case(current) {
         Boot::Current
     } else {
         Boot::Previous
@@ -145,12 +145,15 @@ fn read(dir: &File, file: &str) -> io::Result<Option<Record>> {
         return Ok(None);
     };
     version(&bytes, &[3])?;
-    let record: Record = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let mut record: Record = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if record.v != 3
         || name(&record.instance, &record.id)? != file
         || !valid_process(&record.process)
     {
         return Err(invalid());
+    }
+    if let Some(boot) = &mut record.boot_id {
+        boot.make_ascii_lowercase();
     }
     Ok(Some(record))
 }
@@ -236,7 +239,7 @@ fn migrate(identity: &File, dir: &File) -> io::Result<()> {
                 v: 3,
                 instance: instance.clone(),
                 id: t.id,
-                boot_id: old.boot_id.clone(),
+                boot_id: old.boot_id.as_ref().map(|id| id.to_ascii_lowercase()),
                 process,
             });
         }
@@ -261,7 +264,7 @@ impl StateFile {
         let _guard = lock(&self.store_lock);
         let identity = (self.open)(true)?;
         let dir = subdir(&identity, DIR, true)?;
-        let boot = boot_id().map(str::to_owned);
+        let boot = boot_id().map(str::to_ascii_lowercase);
         if cfg!(target_os = "linux") && boot_kind(boot.as_deref()) != Boot::Current {
             return Err(io::Error::other("missing Linux boot identity"));
         }
@@ -286,9 +289,14 @@ impl StateFile {
         let identity = (self.open)(false)?;
         let dir = subdir(&identity, DIR, false)?;
         let file = name(instance, id)?;
-        if read(&dir, &file)?
-            .is_some_and(|r| r.process == process && r.boot_id.as_deref() == boot_id())
-        {
+        if read(&dir, &file)?.is_some_and(|r| {
+            r.process == process
+                && match (r.boot_id.as_deref(), boot_id()) {
+                    (None, None) => true,
+                    (record, Some(_)) => boot_kind(record) == Boot::Current,
+                    _ => false,
+                }
+        }) {
             remove(&dir, &file)?;
             sync_directory(&dir)?;
         }
@@ -436,6 +444,58 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(r.process, PROCESS);
+        }
+    }
+
+    #[test]
+    fn mixed_case_current_boot_is_migrated_and_swept_as_current() {
+        use std::os::unix::process::CommandExt;
+
+        let (t, identity, sf) = identity();
+        let dir = subdir(&identity, DIR, true).unwrap();
+        let instance = wire::instance_id(12);
+        let id = wire::task_id(1);
+        let current = boot_id().unwrap();
+        let upper = current.to_ascii_uppercase();
+        assert!(boot_kind(Some(&upper)) == Boot::Current);
+        std::fs::write(t.path().join(LEGACY), legacy(Some(&upper), &instance)).unwrap();
+        migrate(&identity, &dir).unwrap();
+        assert!(t.path().join(ARCHIVE).exists());
+        assert!(!t.path().join(PREVIOUS_BOOT).exists());
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = i64::from(child.id());
+        let (pgid, start_time) = super::super::proc_identity(pid).unwrap();
+        let file = name(&instance, &id).unwrap();
+        let path = t.path().join(DIR).join(&file);
+        // A preexisting shard can also contain uppercase UUID characters.
+        let raw = Record {
+            v: 3,
+            instance,
+            id,
+            boot_id: Some(upper),
+            process: ProcRecord {
+                pid,
+                pgid,
+                start_time,
+            },
+        };
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+        let can_signal = super::super::pidfd::open(pid as libc::pid_t).is_some_and(|fd| fd.alive());
+        let count = sf.sweep().unwrap();
+        let survived_as_record = path.exists();
+        let _ = child.kill(); // Cleanup even on hosts without pidfds.
+        let _ = child.wait();
+        assert!(
+            survived_as_record,
+            "current-boot shards must not be dropped"
+        );
+        if can_signal {
+            assert_eq!(count, 1);
         }
     }
 }
