@@ -827,11 +827,24 @@ fn prepare_delivery<'a>(
         return Ok(Some((tx, None)));
     }
     // Keep the receiving run's activity and make its receipt visible next
-    // to the task end. Both markers commit with the one model handoff; no
-    // task text or extra destination metadata is copied to either room.
-    for room in
-        std::iter::once(g.room.as_str()).chain(cross_room.then_some(offer.source_room.as_str()))
-    {
+    // to the task end. The origin needs the agent badge and event link, not
+    // the receiving thread's display name or any other turn details.
+    let origin_receipt = cross_room.then(|| {
+        let name = marker
+            .agent
+            .as_ref()
+            .map_or(Activity::AGENT_NAME, |a| a.name.as_str());
+        let mut receipt = Activity::agent(&marker.id, name);
+        receipt.agent.clone_from(&marker.agent);
+        receipt.steered = Some(event.id);
+        receipt
+    });
+    let receipts = std::iter::once((g.room.as_str(), marker)).chain(
+        origin_receipt
+            .as_ref()
+            .map(|receipt| (offer.source_room.as_str(), receipt)),
+    );
+    for (room, receipt) in receipts {
         Db::append_event_in(
             &tx,
             &g.space,
@@ -840,7 +853,7 @@ fn prepare_delivery<'a>(
             &Author::server(actor::AGENT),
             "",
             &Addressed::room(),
-            Some(marker),
+            Some(receipt),
         )?;
     }
     Ok(Some((tx, Some(event))))

@@ -529,7 +529,11 @@ fn agent_stop_only_reaches_the_stopping_run_if_the_result_did_not_tell_it() {
     let offers = stopper.take();
     assert_eq!(offers.len(), 1);
     assert_eq!(Some(offers[0].event), c.event_id);
-    let mut marker = Activity::agent("stopper", "Builder");
+    let badge = crate::space_agents::get_in(&f.db.lock(), &listener.space, &listener.agent)
+        .unwrap()
+        .unwrap()
+        .badge();
+    let mut marker = Activity::agent("stopper", "Receiving thread name").with_agent(badge.clone());
     marker.steered = c.event_id;
     let decisions = crate::decisions::Pending::with_epoch(&f.db.epoch);
     assert!(
@@ -537,10 +541,12 @@ fn agent_stop_only_reaches_the_stopping_run_if_the_result_did_not_tell_it() {
             .unwrap()
             .is_some()
     );
-    for room in [&listener.room, &f.group.room] {
+    let mut origin = Activity::agent("stopper", &badge.name).with_agent(badge);
+    origin.steered = c.event_id;
+    for (room, expected) in [(&listener.room, &marker), (&f.group.room, &origin)] {
         let receipts = f.events(room, kind::STEERED);
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].activity.as_ref(), Some(&marker));
+        assert_eq!(receipts[0].activity.as_ref(), Some(expected));
         assert!(receipts[0].text.is_empty());
     }
     assert!(pending(&f.db).is_empty());
