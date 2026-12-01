@@ -209,7 +209,7 @@ export function Inspector(props: { place: InspectorPlace }) {
     mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
   });
   effect(() => {
-    if (props.place !== "space" || !taskRoom() || appSettingsOpen()) return;
+    if (props.place !== "space" || !taskRoom() || appSettingsOpen() || !appInUse()) return;
     const show = (t: TaskInspectorTarget) => untracked(() => {
       if (taskInspectorNavigation() !== show || !appInUse() || !tasks.requestReveal(t)) return;
       if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, "space");

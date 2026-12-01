@@ -1,14 +1,11 @@
-import { signal } from "nsh";
 import type { RoomEvent } from "../../api/client";
-import type { ShellMode } from "../../api/shell";
 import { Column, Icon, InlineLink, Label, Row } from "../../ui";
 import { CommandBlock, DisclosureToggle } from "../../ui/activity";
 import { toneForEvent } from "../eventKinds";
+import { taskInspectorNavigation as showTaskInInspector } from "../inspector/taskNavigation";
+import { MODE_LABEL } from "../shellPolicy/copy";
 import { disclosureKey, disclosureScope, isOpen, toggle } from "./disclosure";
 import { readShellModeChange, readTaskEnd, taskEndSummary } from "./taskActivity";
-
-/** L7a supplies the verified Tasks-tab navigation action, not the transcript. */
-export const showTaskInInspector = signal<((target: { spaceId: string; roomId: string; taskId: string }) => void) | null>(null);
 
 export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; spaceId: string; roomId: string }) {
   const task = () => readTaskEnd(props.event.text);
@@ -46,10 +43,6 @@ export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; space
   );
 }
 
-// Keep these in sync with the composer mode vocabulary (§10.2).
-const MODE: Record<ShellMode, string> = {
-  off: "Deny all", approve: "Ask every time", classify: "Decisions checks", allow: "Allow all",
-};
 export function ShellModeChangedRow(props: { event: RoomEvent }) {
   const change = () => readShellModeChange(props.event.text);
   const reason = (code: unknown) => code === "built_in_multiple_spaces" ? "the built-in runner serves more than one Space"
@@ -60,9 +53,9 @@ export function ShellModeChangedRow(props: { event: RoomEvent }) {
       <If when={change()} else={<Label variant="caption" color="muted">Agent command mode changed.</Label>}>
         {(c) => <>
           <Label variant="caption" color="muted">{`${c().by} set agent commands to`}</Label>
-          <Label variant="strong">{MODE[c().to]}</Label>
+          <Label variant="strong">{MODE_LABEL[c().to]}</Label>
           <If when={c().effective !== c().to}>
-            <Label variant="caption" color="warning">{`(works as ${MODE[c().effective]}${reason(c().reason) ? `: ${reason(c().reason)}` : ""})`}</Label>
+            <Label variant="caption" color="warning">{`(works as ${MODE_LABEL[c().effective]}${reason(c().reason) ? `: ${reason(c().reason)}` : ""})`}</Label>
           </If>
         </>}
       </If>

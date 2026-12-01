@@ -147,6 +147,23 @@ test("background shell approval has the same decision controls and explains its 
   expect(app.shows("text:Keeps running after this run until it exits or someone stops it.")).toBe(true);
 });
 
+test("a cross-room task delivery receipt annotates only its origin task row", async () => {
+  const f = world();
+  f.addRoom("acme", { id: "build", name: "Build", parent_room_id: "lobby" });
+  const ended = post(f, { kind: "task_ended", actor: "system", text: JSON.stringify({
+    task_id: "tk-0000000000000001", state: "exited", label: "dev server", exit_code: 0, wake: "run",
+  }) });
+  const agent = { id: "ag-0123456789abcdef", name: "Builder", handle: "builder" };
+  const originReceipt = { ...turn("cross-room-run", agent.name), steered: ended.id, agent };
+  const delivery = post(f, { kind: "steered", actor: "agent", text: "", activity: { ...originReceipt, name: "Build" } }, "acme/build");
+  const receipt = post(f, { kind: "steered", actor: "agent", text: "", activity: originReceipt });
+  const app = await signedIntoAcme(f);
+  await app.waitFor(`id:task-ended:${ended.id} >> text:Told @builder while it was working`);
+  expect(app.shows(`id:reply:${receipt.id}`)).toBe(false);
+  expect(app.shows(`id:steered:${delivery.id}`)).toBe(false);
+  expect(app.shows("id:activity:agent:cross-room-run")).toBe(false);
+});
+
 test("shell approval uses the server eligibility, posts one decision and displays the approver", async () => {
   const f = world();
   const { pending, decisions } = shellApproval(f);

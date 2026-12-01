@@ -10,25 +10,6 @@ export const isBackgroundTaskId = (id: unknown): id is string => typeof id === "
 export type TaskSupport = "supported" | "unsupported" | "unknown";
 export const parseTaskSupport = (v: unknown): TaskSupport => v === "supported" || v === "unsupported" ? v : "unknown";
 
-export type RunnerPlatform = {
-  os: "linux" | "macos" | "windows" | "other";
-  osVersion: string | null;
-  arch: string | null;
-  shell: "/bin/sh" | "cmd.exe" | null;
-  sandbox: "none" | "docker" | null;
-};
-
-export function parseRunnerPlatform(v: unknown): RunnerPlatform | null {
-  if (!record(v)) return null;
-  const { os, shell, sandbox } = v;
-  if (os !== "linux" && os !== "macos" && os !== "windows" && os !== "other") return null;
-  return {
-    os, osVersion: text(v.os_version, 64), arch: text(v.arch, 16),
-    shell: shell === "/bin/sh" || shell === "cmd.exe" ? shell : null,
-    sandbox: sandbox === "none" || sandbox === "docker" ? sandbox : null,
-  };
-}
-
 const STATES = ["starting", "running", "stopping", "exited", "stopped", "lost"] as const;
 export type TaskState = typeof STATES[number];
 export const taskIsLive = (state: TaskState) => state === "starting" || state === "running" || state === "stopping";

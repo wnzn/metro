@@ -171,6 +171,10 @@ test("a saved configuration keeps what it can read and defaults the rest", () =>
 
 const tasksPath = "/v1/spaces/acme/tasks";
 const tid = (n: number) => `tk-${n.toString(16).padStart(16, "0")}`;
+const postTaskEnd = (f: F, n: number) => f.post("acme/lobby", {
+  kind: "task_ended", actor: "system",
+  text: JSON.stringify({ task_id: tid(n), label: "Background build", state: "exited", exit_code: 0, wake: "run" }),
+});
 const taskRow = (n: number, label: string, fields: Record<string, unknown> = {}) => ({
   id: tid(n), label, room_id: "lobby", room_name: "lobby",
   command: "make watch", state: "running", runner_offline: false,
@@ -223,7 +227,7 @@ test("Tasks strip uses Space totals, and pages put this room and ended tasks in 
   await openTab(app, "tasks");
   await app.waitFor("id:tasks-here >> text:Here after ended");
   await app.waitFor("id:tasks-elsewhere >> text:Elsewhere first");
-  await app.waitFor("text:Linux · Ubuntu · x86_64 · /bin/sh · container · tasks have network access");
+  await app.waitFor("text:Linux · Ubuntu · x86_64 · /bin/sh · runs in a container · tasks have network access");
   expect(app.shows(`id:task:${tid(3)}`)).toBe(false);
   await app.press("id:tasks-ended:toggle");
   await app.waitFor(`id:task:${tid(3)}:status >> text:Failed · exit 3`);
@@ -502,6 +506,7 @@ test("Tasks Show run does not select a late destination over newer room navigati
 
 test("Tasks transcript link ignores other scopes, enables a hidden tab and focuses its exact ended task on a later page", async () => {
   const f = world();
+  const ended = postTaskEnd(f, 1);
   const log = standard(f, {
     [`GET ${tasksPath}`]: (_, url) => ok(url.searchParams.get("cursor") === "page two"
       ? tasksPage([taskRow(1, "Requested ended task", { state: "exited", exit_code: 0 })])
@@ -515,7 +520,12 @@ test("Tasks transcript link ignores other scopes, enables a hidden tab and focus
   await app.keyboard.press("alt+3");
   expect(app.shows("id:inspector")).toBe(false);
   expect(log.some(r => r.path.endsWith("/tasks"))).toBe(false);
-  await app.keyboard.press("alt+1");
+  const link = `id:show-task:${ended.id}`;
+  await app.waitFor(link);
+  await app.setLifecycle("inactive");
+  await app.waitFor(link, { state: "gone" });
+  await app.setLifecycle("active");
+  await app.press(link);
   await app.waitFor("id:inspector-tab:tasks");
   await app.waitFor(`id:task-focus:${tid(1)} >> text:Requested ended task`);
   expect(app.shows(`id:task-focus:${tid(2)}`)).toBe(false);
@@ -569,6 +579,7 @@ test("Tasks Load more after a failed seek cannot focus a cached task that is no 
 
 test("Tasks transcript focus is consumed once and does not refocus when the card moves to Ended", async () => {
   const f = world();
+  const ended = postTaskEnd(f, 1);
   let running = true;
   standard(f, {
     [`GET ${tasksPath}`]: () => ok(tasksPage([
@@ -576,9 +587,11 @@ test("Tasks transcript focus is consumed once and does not refocus when the card
       taskRow(2, "Already ended task", { state: "exited" }),
     ])),
   });
-  const app = await signIn(f, { taskLinks: true, clock: true });
+  const app = await signIn(f, { width: 1560, clock: true });
   await inAcme(app);
-  await app.keyboard.press("alt+1");
+  await openTab(app, "tasks");
+  await app.waitFor(`id:tasks-here >> id:task:${tid(1)}`);
+  await app.press(`id:show-task:${ended.id}`);
   await app.waitFor(`id:tasks-here >> id:task-focus:${tid(1)}`);
   await app.press("id:tasks-ended:toggle");
   await app.waitFor("text:Already ended task");
@@ -593,6 +606,7 @@ test("Tasks transcript focus is consumed once and does not refocus when the card
 
 test("Tasks transcript link clears its pending cursor and old handler when the verified scope changes", async () => {
   const f = world();
+  const ended = postTaskEnd(f, 1);
   const log = standard(f, {
     [`GET ${tasksPath}`]: (_, url) => url.searchParams.has("cursor")
       ? { ...ok(tasksPage([taskRow(1, "Acme target", { state: "exited" })])), delay: 2_500 }
@@ -601,11 +615,13 @@ test("Tasks transcript link clears its pending cursor and old handler when the v
   });
   const app = await signIn(f, { taskLinks: true, clock: true });
   await inAcme(app);
+  await app.waitFor(`id:show-task:${ended.id}`);
   await app.keyboard.press("alt+8");
-  await app.keyboard.press("alt+1");
+  await app.press(`id:show-task:${ended.id}`);
   await app.waitUntil(() => log.some(r => r.path === tasksPath && r.search.endsWith("&cursor=next")));
   await app.press("id:space:side");
   await app.waitFor("text:side lobby only");
+  expect(app.shows(`id:show-task:${ended.id}`)).toBe(false);
   await app.waitFor("id:tasks-ended:toggle");
   await app.wait(3_000);
   expect(app.shows("id:tasks-seeking")).toBe(false);

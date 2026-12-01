@@ -2,8 +2,8 @@ import "../../../App";
 import { effect, keymap, Storage } from "nsh";
 import { taskInspectorNavigation } from "./taskNavigation";
 
-// Stand in for the transcript while L7c is reviewed. The keys ask for the
-// exact same navigation action, without adding any fixture UI to Metro.
+// Exercise malformed and stale navigation requests that the live transcript
+// cannot produce, without adding any fixture UI to Metro.
 const id = (n: number) => `tk-${n.toString(16).padStart(16, "0")}`;
 const show = (spaceId: string, roomId: string, n: number) => taskInspectorNavigation()?.({ spaceId, roomId, taskId: id(n) });
 let old: ReturnType<typeof taskInspectorNavigation> = null;
