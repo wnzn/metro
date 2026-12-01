@@ -591,17 +591,24 @@ fn background_tasks_are_explained_once_when_offered_and_say_why_when_not() {
          message, so tell the room only what is useful to it, and don't restart a task someone \
          stopped unless asked."
     );
-    // Measured: the note and the host sentence's task part, and the four
-    // schemas (update by the measured amounts).
+    // Measured: the locked notice guidance, tools note and the host
+    // sentence's task part, and the four schemas.
     assert_eq!(note.len(), 636);
     assert_eq!(task_schemas, 1_656);
     assert_eq!(offered.tool_bytes(), off.tool_bytes() + task_schemas);
     assert_eq!(
         offered.text().len(),
-        off.text().len() + note.len() + 2 + " and background tasks run".len() - " runs".len()
+        off.text().len()
+            + TASK_NOTICE_DATA.len()
+            + 2
+            + note.len()
+            + 2
+            + " and background tasks run".len()
+            - " runs".len()
     );
     let off_text = off.text();
     assert!(!off_text.contains("background task"), "{off_text}");
+    assert!(!off_text.contains("task_ended"), "{off_text}");
     assert!(!off_text.contains("workspace_task_"));
     // The note lives in the tools segment.
     let seg = offered.segments().iter().find(|s| s.text == note).unwrap();

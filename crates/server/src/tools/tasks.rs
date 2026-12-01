@@ -924,10 +924,13 @@ impl TaskBinding {
             .map_err(internal)?
         {
             StopOutcome::NotFound => Err(Failure::other("no such task in this Space")),
-            StopOutcome::Ended(s) => Ok(format!(
-                "Background task {task_id} had already ended ({}).",
-                s.as_str()
-            )),
+            StopOutcome::Ended(s) => {
+                self.state.tasks.notices.stop_result(&self.turn.id, task_id);
+                Ok(format!(
+                    "Background task {task_id} had already ended ({}).",
+                    s.as_str()
+                ))
+            }
             StopOutcome::Stopping | StopOutcome::AlreadyStopping => {
                 let row = crate::tasks::wait_ended(&self.state, &self.space_id, task_id, STOP_WAIT)
                     .await
@@ -940,6 +943,7 @@ impl TaskBinding {
                         quoted(&row)
                     )),
                     Some(row) => {
+                        self.state.tasks.notices.stop_result(&self.turn.id, task_id);
                         let facts = self.facts(&row).await;
                         let tail = row.final_tail.clone().unwrap_or_default();
                         let out = if tail.is_empty() {

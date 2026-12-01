@@ -552,6 +552,8 @@ pub enum AddressedBy {
     Classifier,
     /// The creator's scheduled prompt.
     Schedule,
+    /// A background task ended for the person who started it.
+    Wake,
     /// A parent agent's delegation.
     Thread,
 }

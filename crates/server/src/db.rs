@@ -305,10 +305,13 @@ pub struct Activity {
     /// person's message ([`crate::meta`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_post: Option<crate::meta::SpacePost>,
-    /// Only on a `steered` event: the person's message delivered into this
-    /// running turn ([`crate::steering`]).
+    /// Only on a `steered` event: the message or task end delivered into
+    /// this running turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steered: Option<i64>,
+    /// Only on a wake run's `started` marker, in task-end event order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woken_by: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -352,6 +355,7 @@ impl Activity {
             meta: None,
             space_post: None,
             steered: None,
+            woken_by: None,
         }
     }
 
@@ -384,6 +388,7 @@ impl Activity {
             meta: None,
             space_post: None,
             steered: None,
+            woken_by: None,
         }
     }
 
@@ -399,6 +404,7 @@ impl Activity {
             meta: None,
             space_post: None,
             steered: None,
+            woken_by: None,
             ..self.clone()
         }
     }
@@ -413,6 +419,7 @@ impl Activity {
             meta: None,
             space_post: None,
             steered: None,
+            woken_by: None,
             ..self.clone()
         }
     }
@@ -427,6 +434,7 @@ impl Activity {
             meta: Some(note),
             space_post: None,
             steered: None,
+            woken_by: None,
             ..self.clone()
         }
     }
@@ -623,6 +631,7 @@ impl std::error::Error for LegacyHistory {}
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    pub(crate) epoch: Arc<str>,
     pub(crate) notify_counts: Arc<Mutex<crate::notifications::CountCache>>,
 }
 
@@ -717,6 +726,8 @@ impl Db {
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;
         crate::tasks::init(&conn)?;
+        let epoch = format!("epoch_{}", uuid::Uuid::new_v4().simple());
+        crate::task_wakes::init(&conn, &epoch)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -789,6 +800,7 @@ impl Db {
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            epoch: epoch.into(),
             notify_counts: Arc::default(),
         })
     }
@@ -1600,7 +1612,7 @@ impl Db {
         let mut stmt = conn.prepare_cached(
             "SELECT id, kind, actor, actor_id, text, mentions, audience, activity, created_at FROM space_events
              WHERE space_id = ?1 AND room_id = ?2 AND id < ?3
-               AND kind NOT IN ('activity', 'reasoning_summary', 'page_draft', 'compaction', 'steered')
+               AND kind NOT IN ('activity', 'reasoning_summary', 'page_draft', 'compaction', 'steered', 'task_ended')
              ORDER BY id DESC LIMIT ?4",
         )?;
         let rows = stmt.query_map(params![space_id, room_id, before, limit as i64], row_event)?;
