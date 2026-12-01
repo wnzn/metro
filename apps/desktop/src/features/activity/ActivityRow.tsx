@@ -22,7 +22,7 @@ import { webSearchSettingsAction } from "../../webSearch";
 import { WEB_PROVIDERS } from "../../api/webSearch";
 import { visibleCommand } from "../../api/shell";
 import type { WebToolNote } from "../../api/webSearch";
-import { Action, Badge, Column, Label, Row } from "../../ui";
+import { Action, Badge, Column, InlineLink, Label, Row } from "../../ui";
 import { AgentMark, CodeOutput, DisclosureToggle, SummaryParts, ThinkingIndicator, TimelineEntry } from "../../ui/activity";
 import { stepPhase } from "./classify";
 import { disclosureKey, disclosureScope, isOpen, toggle } from "./disclosure";
@@ -38,6 +38,7 @@ const ownWebFailure = (note: WebToolNote) => !!note.starterId && note.starterId 
 export function ActivityGroupRow(props: {
   group: ActivityGroup;
   roomId?: string;
+  showWake?: () => void;
   /** The agent working this turn, once events name one per agent; else the group's own name. */
   agentName?: string;
   /** Its picture (an avatar element); else the agent glyph. */
@@ -126,6 +127,11 @@ export function ActivityGroupRow(props: {
           )}
         </If>
       </Row>
+      <If when={g().wokenBy?.length && mainPlace() === "space"}>
+        <If when={props.showWake} else={<Label variant="caption" color="muted">Woken by a background task</Label>}>
+          {(show) => <InlineLink label="Woken by a background task" testID={`activity-wake:${id()}`} onPress={() => show()()} />}
+        </If>
+      </If>
       <If when={g().compactionMiss}>
         <Label variant="caption" color="muted" testID={`activity-compaction:${id()}`}>{COMPACTION_MISS}</Label>
       </If>

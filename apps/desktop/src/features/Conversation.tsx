@@ -121,6 +121,8 @@ import { failureText } from "./activity/failure";
 import { disclosureKey, disclosureScope } from "./activity/disclosure";
 import { DEFAULT_AGENT_NAME, groupTranscript, isSystemEvent } from "./activity/group";
 import { ShellApprovalCard } from "./activity/ShellApprovalCard";
+import { ShellModeChangedRow, TaskEndedRow } from "./activity/TaskActivityRow";
+import { taskActivityKind } from "./activity/taskActivity";
 import { readShellApproval, readShellResolution } from "../api/shell";
 import type { ShellResolution } from "../api/shell";
 import { PageDraftCard } from "./pages/PageDraftCard";
@@ -216,8 +218,10 @@ export type DraftIdea = { id: string; label: string; apply: () => void };
 
 export function Transcript(props: TranscriptActions & { emptyText: string; emptyTitle?: string; ideas?: DraftIdea[]; testID?: string }) {
   const chat = () => mainPlace() === "chat";
+  const inSpace = () => !props.direct && mainPlace() === "space";
+  const eventScope = () => props.roomId ? roomEventScope(props.roomId) : composerScope();
   const events = computed(() => (props.direct?.events() ?? (props.roomId ? eventsInRoom(props.roomId) : activeEvents()))
-    .filter(e => e.kind !== "compaction" || !props.direct && e.compaction));
+    .filter(e => e.kind === "compaction" ? !props.direct && e.compaction : !taskActivityKind(e.kind) || inSpace()));
   const rows = computed(() => transcriptRows(groupTranscript(events()), events(), clock()));
   const shellResolutions = computed(() => {
     const out = new Map<string, ShellResolution>();
@@ -235,7 +239,7 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
   effect(() => {
     const target = focusTarget();
     if (!target) reached = null;
-    if (!target || reached === target || target.scope !== (props.roomId ? roomEventScope(props.roomId) : composerScope())) return;
+    if (!target || reached === target || target.scope !== eventScope()) return;
     const index = rows().findIndex(row => row.type === "event" && row.event.id === target.eventId);
     if (index >= 0) {
       reached = target;
@@ -270,7 +274,8 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
         </If>
       }
     >
-      {(row) => <TranscriptRowView row={row} actions={props} shellResolutions={shellResolutions} />}
+      {(row) => <TranscriptRowView row={row} actions={props} shellResolutions={shellResolutions}
+        onShowWake={eventId => { if (inSpace()) focusTarget.set({ scope: eventScope(), eventId }); }} />}
     </FeedList>
   );
 }
@@ -282,7 +287,7 @@ type Of<T extends TranscriptRow["type"]> = Extract<TranscriptRow, { type: T }>;
  * one collapsed group; people's messages, the agent's replies, errors and
  * status stay in full.
  */
-function TranscriptRowView(props: { row: () => TranscriptRow; actions: TranscriptActions; shellResolutions: () => ReadonlyMap<string, ShellResolution> }) {
+function TranscriptRowView(props: { row: () => TranscriptRow; actions: TranscriptActions; shellResolutions: () => ReadonlyMap<string, ShellResolution>; onShowWake: (eventId: number) => void }) {
   const row = props.row;
   const as = <T extends TranscriptRow["type"]>(type: T) => (row().type === type ? (row() as Of<T>) : null);
   const shellResolutionFor = (e: RoomEvent) => {
@@ -293,11 +298,13 @@ function TranscriptRowView(props: { row: () => TranscriptRow; actions: Transcrip
     const entry = as("event"), where = mainPlace();
     if (!entry) return null;
     if (entry.event.compaction) return entry;
+    if (taskActivityKind(entry.event.kind)) return entry;
     // Run activity, never a message: a card wherever it appears (decisions only in a Space).
     if (entry.event.kind === "shell_approval" && isSystemEvent(entry.event)) return entry;
     if (entry.event.kind === "page_draft" && (where === "space" || where === "chat")) return entry;
     return where === "chat" && entry.event.kind === "space_post" && entry.event.activity?.spacePost ? entry : null;
   };
+  const roomId = () => props.actions.roomId ?? activeRoomId();
   return (
     <If
       when={as("day")}
@@ -306,13 +313,21 @@ function TranscriptRowView(props: { row: () => TranscriptRow; actions: Transcrip
           <If when={card()} else={<MessageRow row={() => row() as Of<"event">} actions={props.actions} />}>
             {entry => <If when={entry().event.compaction} else={
               <MessageFrame gutter={<StampGutter stamp={entry().stamp} id={entry().event.id} />} continued>
-                <If when={entry().event.kind === "shell_approval"} else={
+                <If when={taskActivityKind(entry().event.kind)} else={<If when={entry().event.kind === "shell_approval"} else={
                   <If when={entry().event.kind === "space_post"} else={<PageDraftCard event={entry().event} />}>
                     <SpacePostRow event={entry().event} />
                   </If>
                 }>
                   <ShellApprovalCard event={entry().event} resolution={shellResolutionFor(entry().event)}
-                    roomId={props.actions.roomId ?? activeRoomId()} />
+                    roomId={roomId()} />
+                </If>}>
+                  <If when={entry().event.kind === "shell_mode_changed"} else={
+                    <If when={activeSpace()?.id && roomId()}>
+                      <TaskEndedRow event={entry().event} delivery={entry().taskDelivery} spaceId={activeSpace()!.id} roomId={roomId()!} />
+                    </If>
+                  }>
+                    <ShellModeChangedRow event={entry().event} />
+                  </If>
                 </If>
               </MessageFrame>
             }><CompactionMarker event={entry().event} stamp={entry().stamp}
@@ -324,6 +339,7 @@ function TranscriptRowView(props: { row: () => TranscriptRow; actions: Transcrip
               <ActivityGroupRow
                 group={g().group}
                 roomId={props.actions.roomId}
+                showWake={g().wakeEventId === undefined ? undefined : () => props.onShowWake(g().wakeEventId!)}
                 agentName={g().group.agent?.name}
                 agentAvatar={g().group.agent && activeSpace()?.id ? <SpaceAgentAvatar spaceId={activeSpace()!.id} agent={g().group.agent!} size="sm" /> : undefined}
               />

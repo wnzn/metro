@@ -21,6 +21,8 @@
 
 import { batch, signal } from "nsh";
 import { BridgeError, scrub } from "../../device/bridge";
+import { readRunnerPlatform, readTaskCount } from "../../api/runnerPlatform";
+import type { RunnerPlatform } from "../../api/runnerPlatform";
 import { beginSpaceRunnerObservation, isSpaceRunnerAccessDenied, onSpaceRunnerObserved } from "../../spaceRunnerObservations";
 import { apiClient, connectedTo, me, onSessionEnd, readHostedAccess, sessionGuard, spaces } from "../../store";
 import { localRunnerCall } from "../localtools/localTools";
@@ -50,6 +52,9 @@ export type InstalledRunner = {
   tools: string[];
   canSetUp: boolean;
   canReconnect: boolean;
+  platform?: RunnerPlatform;
+  runningTasks?: number;
+  stoppingTasks?: number;
 };
 
 export type RunnerFolder = {
@@ -76,6 +81,9 @@ export function parseInstalledRunner(v: unknown): InstalledRunner | null {
   const r = v.runner;
   const runner = isObj(r) && typeof r.id === "string" && typeof r.name === "string" ? { id: r.id, name: scrub(r.name) } : null;
   const tools = Array.isArray(v.tools) ? v.tools.filter((t): t is string => typeof t === "string") : [];
+  const platform = readRunnerPlatform(v.platform);
+  const runningTasks = readTaskCount(v.running_tasks);
+  const stoppingTasks = readTaskCount(v.stopping_tasks);
   return {
     state: v.state as InstalledRunnerState,
     detail: typeof v.detail === "string" ? scrub(v.detail) : null,
@@ -84,6 +92,9 @@ export function parseInstalledRunner(v: unknown): InstalledRunner | null {
     tools,
     canSetUp: v.can_set_up === true,
     canReconnect: v.can_reconnect === true,
+    ...(platform ? { platform } : {}),
+    ...(runningTasks !== null ? { runningTasks } : {}),
+    ...(stoppingTasks !== null ? { stoppingTasks } : {}),
   };
 }
 

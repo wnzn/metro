@@ -30,10 +30,27 @@ async function openSettingsFor(app: App, space = "acme") {
 
 const calls = (w: W, method: string, path: string) => w.s.log.filter((r) => r.method === method && r.path === path);
 
+test("Space runner status displays the assigned legacy or reported host", async () => {
+  for (const platform of [null, { os: "linux", os_version: "Ubuntu 24.04.1 LTS", arch: "x86_64", shell: "/bin/sh", sandbox: "docker" }]) {
+    const w = spaceWorld();
+    const runner = { kind: "dedicated", visibility: "dedicated", name: "Laptop", platform };
+    w.network = {
+      [`GET ${BASE}/v1/spaces/acme/runner`]: () => ({ status: 200, body: { runner } }),
+      ...w.network,
+    };
+    const app = await signIn(w);
+    await openSettingsFor(app);
+    await app.press("id:space-settings-tab:runner");
+    await app.waitFor(platform
+      ? "text:Laptop · Linux · Ubuntu 24.04.1 LTS · x86_64 · /bin/sh · runs in a container"
+      : "text:Laptop · OS not reported (the runner is older than Metro 0.7.4).");
+  }
+});
+
 for (const defaults of ["legacy", "empty", "current"] as const) {
   test(`new agents use the server's tool defaults (${defaults})`, async () => {
     const w = spaceWorld();
-    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read", "space_search"];
+    w.s.toolCatalog = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "workspace.tasks", "threads", "pages_list", "page_read", "page_propose", "web_search", "web_fetch", "skill.read", "space_search"];
     const current = ["workspace.list", "workspace.read", "workspace.write", "workspace.shell", "threads", "web_search", "web_fetch", "skill.read", "space_search"];
     w.s.defaultTools = defaults === "legacy" ? undefined : defaults === "empty" ? [] : current;
     const app = await signIn(w);
@@ -45,6 +62,7 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.type("id:agent-description", "Checks tool defaults.");
     expect(app.shows("id:agent-tools:workspace >> text:Write files")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Run shell commands")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Background tasks")).toBe(true);
     expect(app.shows("id:agent-tools:workspace >> text:Read skills")).toBe(true);
     expect(app.shows("id:agent-tools:search >> text:Search this Space")).toBe(true);
     if (defaults === "empty") {

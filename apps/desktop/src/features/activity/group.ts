@@ -15,6 +15,7 @@ import type { ActivityPhase, ActivityRoute, EventAgent, RoomEvent } from "../../
 import { activityOf, toolName } from "./classify";
 import type { Activity } from "./classify";
 import { webRefusal } from "./web";
+import { systemTaskActivity, taskActivityKind } from "./taskActivity";
 
 /** "live": started and not ended yet. "ended": no outcome was recorded (it is never shown as ongoing). */
 export type GroupOutcome = "live" | "completed" | "failed" | "cancelled" | "interrupted" | "ended";
@@ -41,6 +42,7 @@ export type ActivityGroup = {
   /** The server's id for the turn (a Space run's `run_…`); null for an uncorrelated event. */
   activityId: string | null;
   compactionMiss?: boolean;
+  wokenBy?: readonly string[];
   /** When its first and last events were recorded (ms), when the server dated them. */
   firstMs: number | null;
   lastMs: number | null;
@@ -90,9 +92,13 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
   const groups = new Map<string, ActivityGroup & { started: boolean; ended: boolean; terminal: GroupOutcome | null }>();
   const memberOf = new Map<number, string>(); // event id -> group key, for events folded into a group
   for (const e of events) {
-    // A message delivered into a running turn: shown on that message, not here.
+    // A notice delivered into a running turn: shown on its target, not here.
     if (e.kind === "steered") {
       memberOf.set(e.id, "");
+      continue;
+    }
+    if (taskActivityKind(e.kind)) {
+      if (!systemTaskActivity(e)) memberOf.set(e.id, "");
       continue;
     }
     // How a shell approval ended: shown on its approval card, not as a row.
@@ -182,6 +188,7 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
       if (meta.phase === "started") {
         g.started = true;
         if (meta.source === "agent" && meta.route) g.route = meta.route; // Demo never calls a model
+        if (e.actor === "agent" && !e.actorId && meta.source === "agent" && meta.wokenBy?.length) g.wokenBy = meta.wokenBy;
       }
       else if (meta.phase) {
         g.terminal = TERMINAL[meta.phase];
@@ -223,7 +230,7 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
     // A turn that ended with nothing to inspect leaves no empty shell, unless
     // its route is worth saying (a use case, a chosen model, a System One or
     // scheduled start): then it stays one row, with nothing else in it.
-    if (!g.compactionMiss && g.steps.length === 0 && !routeBadge(g.route) && (g.outcome === "completed" || g.outcome === "ended")) continue;
+    if (!g.compactionMiss && !g.wokenBy?.length && g.steps.length === 0 && !routeBadge(g.route) && (g.outcome === "completed" || g.outcome === "ended")) continue;
     placed.add(key);
     const { started: _s, ended: _e, terminal: _t, ...group } = g;
     items.push({ type: "group", key: `group:${key}`, group });

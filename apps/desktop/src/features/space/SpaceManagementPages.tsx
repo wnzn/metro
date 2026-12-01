@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
+import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
@@ -128,7 +129,7 @@ export function RunnerPage() {
           <SettingsGroup title="Status" testID="runner-card">
             <SettingRow label="Runner" testID="runner-status-row" description={
               runnerError() ? "Metro couldn't confirm the assignment." : runner() === undefined ? "Checking this Space's runner." :
-                runner() ? "This Space sends jobs to this runner. The assignment doesn't mean it's connected." :
+                runner() ? `${runner()!.name} · ${runnerPlatformLabel(runner()!.platform)}` :
                   "Agents can still answer, but without runner workspace tools."
             }>
               <Badge testID="space-runner-status" tone={badge().tone} label={badge().label} />
