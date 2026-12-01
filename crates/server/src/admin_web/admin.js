@@ -432,11 +432,13 @@
   const limitFields = [
     { key: "pages_per_space", input: $("pages-per-space") },
     { key: "versions_per_page", input: $("versions-per-page") },
+    { key: "ended_tasks_visible_hours", input: $("ended-tasks-visible-hours"), retention: true },
+    { key: "ended_tasks_kept_days", input: $("ended-tasks-kept-days"), retention: true },
   ];
 
   function showPageLimits(data) {
     if (!data || !limitFields.every(({ key }) => Number.isInteger(data[key]))) {
-      throw new ApiError(0, "The server didn't return both Page limits as whole numbers.");
+      throw new ApiError(0, "The server didn't return limits and retention as whole numbers.");
     }
     state.pageLimits = data;
     for (const { input, key } of limitFields) input.value = String(data[key]);
@@ -463,7 +465,7 @@
     state.pageLimitsBusy = true;
     el.pageLimitsRetry.setAttribute("aria-disabled", "true");
     hideAlert(el.pageLimitsError);
-    el.pageLimitsStatus.textContent = "Loading Page limits…";
+    el.pageLimitsStatus.textContent = "Loading limits and retention…";
     try {
       const data = await api("GET", PAGE_LIMITS);
       if (session !== s) return;
@@ -473,7 +475,7 @@
       if (moveFocus) limitFields[0].input.focus();
     } catch (e) {
       if (e instanceof SessionGone || session !== s || handleForbidden(e)) return;
-      showAlert(el.pageLimitsError, "Couldn't load Page limits: " + errorText(e));
+      showAlert(el.pageLimitsError, "Couldn't load limits and retention: " + errorText(e));
       el.pageLimitsRetry.hidden = false;
     } finally {
       if (session === s) {
@@ -492,20 +494,21 @@
     el.pageLimitsStatus.textContent = "";
     const patch = {};
     const invalid = [];
-    for (const { input, key } of limitFields) {
+    for (const { input, key, retention } of limitFields) {
       const value = input.valueAsNumber;
       if (!input.validity.valid || !Number.isInteger(value)) {
         input.setAttribute("aria-invalid", "true");
-        invalid.push(input);
+        invalid.push({ input, key, retention });
       } else if (value !== state.pageLimits[key]) {
         patch[key] = value;
       }
     }
     if (invalid.length) {
-      showAlert(el.pageLimitsError, invalid.map((input) =>
-        input.labels[0].textContent + ": enter a whole number from " + input.min + " to " + input.max + "."
+      showAlert(el.pageLimitsError, invalid.map(({ input, key, retention }) => retention
+        ? `${key} must be ${input.min}..=${input.max}`
+        : input.labels[0].textContent + ": enter a whole number from " + input.min + " to " + input.max + "."
       ).join(" "));
-      invalid[0].focus();
+      invalid[0].input.focus();
       return;
     }
     if (Object.keys(patch).length === 0) {
@@ -514,17 +517,17 @@
     }
     state.pageLimitsBusy = true;
     el.pageLimitsSave.setAttribute("aria-disabled", "true");
-    el.pageLimitsStatus.textContent = "Saving Page limits…";
+    el.pageLimitsStatus.textContent = "Saving limits and retention…";
     for (const { input } of limitFields) input.readOnly = true;
     try {
       const data = await api("PATCH", PAGE_LIMITS, patch);
       if (session !== s) return;
       showPageLimits(data);
-      el.pageLimitsStatus.textContent = "Page limits saved.";
+      el.pageLimitsStatus.textContent = "Limits and retention saved.";
     } catch (e) {
       if (e instanceof SessionGone || session !== s || handleForbidden(e)) return;
       el.pageLimitsStatus.textContent = "";
-      showAlert(el.pageLimitsError, "Couldn't save Page limits: " + errorText(e) + " Select Save Page limits to retry.");
+      showAlert(el.pageLimitsError, "Couldn't save limits and retention: " + errorText(e) + " Select Save limits and retention to retry.");
     } finally {
       if (session === s) {
         state.pageLimitsBusy = false;

@@ -53,7 +53,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, broadcast, oneshot};
 
 use crate::AppState;
-use crate::api::{ApiError, ApiResult, db, member_of};
+use crate::api::{ApiError, ApiResult, db};
 use crate::auth::{Human, Runner, RunnerCredential};
 use crate::db::{Addressed, Author, Db, ThreadGone, actor, kind, now_ms, rfc3339_utc};
 
@@ -85,6 +85,54 @@ const EVENT_TAIL_BYTES: usize = 2_048;
 const TITLE_BYTES: usize = 60;
 
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
+    init_tables(conn)?;
+    // Added during 0.7.4 development: databases that already have the
+    // table gain them.
+    for column in [
+        "start_ack",
+        "final_tail_confirmed",
+        "created_rev",
+        "ended_rev",
+    ] {
+        let present: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('runner_tasks') WHERE name = ?1)",
+            [column],
+            |r| r.get(0),
+        )?;
+        if !present {
+            conn.execute_batch(&format!(
+                "ALTER TABLE runner_tasks ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+            ))?;
+            if column == "start_ack" {
+                // Earlier dev builds used instance as their only sign of a
+                // confirmed start. Preserve their live rows on upgrade.
+                conn.execute(
+                    "UPDATE runner_tasks SET start_ack = 1 WHERE instance IS NOT NULL",
+                    [],
+                )?;
+            }
+        }
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS runner_task_revision (
+             singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL
+         );
+         INSERT OR IGNORE INTO runner_task_revision VALUES (1, 0);
+         CREATE TRIGGER IF NOT EXISTS runner_task_created AFTER INSERT ON runner_tasks BEGIN
+             UPDATE runner_task_revision SET revision = revision + 1;
+             UPDATE runner_tasks SET created_rev = (SELECT revision FROM runner_task_revision)
+             WHERE id = NEW.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS runner_task_ended AFTER UPDATE OF ended_at ON runner_tasks
+         WHEN OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL BEGIN
+             UPDATE runner_task_revision SET revision = revision + 1;
+             UPDATE runner_tasks SET ended_rev = (SELECT revision FROM runner_task_revision)
+             WHERE id = NEW.id;
+         END;",
+    )
+}
+
+fn init_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS runner_tasks (
              id             TEXT PRIMARY KEY NOT NULL,
@@ -111,7 +159,13 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
              final_tail     TEXT,
              created_at     INTEGER NOT NULL,
              started_at     INTEGER,
-             ended_at       INTEGER
+             ended_at       INTEGER,
+             -- The start job's result was processed (the start tool told the
+             -- agent what happened); until then a reported end waits.
+             start_ack      INTEGER NOT NULL DEFAULT 0,
+             -- `final_tail` came from the runner's end report, not the last
+             -- running tail Metro happened to hold.
+             final_tail_confirmed INTEGER NOT NULL DEFAULT 0
          );
          CREATE INDEX IF NOT EXISTS runner_tasks_space ON runner_tasks (space_id, state, created_at);
          CREATE INDEX IF NOT EXISTS runner_tasks_runner ON runner_tasks (runner_key, state);
@@ -229,11 +283,16 @@ pub struct TaskRow {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
+    /// The start job's result was processed.
+    pub start_ack: bool,
+    /// `final_tail` is the runner's own final tail (not provisional).
+    pub final_tail_confirmed: bool,
 }
 
 const COLUMNS: &str = "id, space_id, room_id, started_by, agent_id, run_id, label, command, \
      runner_key, fence, instance, reg_gen, state, exit_code, signal, stop_reason, stop_by_user, \
-     stop_by_run, stop_by_agent, output_bytes, final_tail, created_at, started_at, ended_at";
+     stop_by_run, stop_by_agent, output_bytes, final_tail, created_at, started_at, ended_at, \
+     start_ack, final_tail_confirmed";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     let state: String = r.get(12)?;
@@ -268,6 +327,8 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         created_at: r.get(21)?,
         started_at: r.get(22)?,
         ended_at: r.get(23)?,
+        start_ack: r.get(24)?,
+        final_tail_confirmed: r.get(25)?,
     })
 }
 
@@ -362,8 +423,10 @@ struct Waiting {
 
 #[derive(Default)]
 struct Inner {
-    /// Per live task: the last tail and output size a report gave.
-    live: HashMap<String, Live>,
+    /// Per (runner key, live task): the last tail and output size a report
+    /// from that runner gave. Keyed by runner too, so orders to one runner
+    /// never touch another's entries.
+    live: HashMap<(String, String), Live>,
     /// Per runner key: when its last task report arrived.
     reports: HashMap<String, i64>,
     /// Per runner key: read orders not yet sent.
@@ -375,9 +438,6 @@ struct Inner {
     report_written: HashMap<String, (String, i64)>,
     /// Per runner key: `forget` ids a response had no room for.
     deferred_forget: HashMap<String, Vec<String>>,
-    /// Per runner key: the host row last written (see
-    /// [`crate::runner_caps::record_host`]).
-    hosts: HashMap<String, crate::runner_caps::Host>,
 }
 
 /// Background task state kept in memory (lost on restart, by design).
@@ -390,13 +450,10 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    pub fn new(hosts: HashMap<String, crate::runner_caps::Host>) -> Tasks {
+    pub fn new() -> Tasks {
         Tasks {
             started_at: now_ms(),
-            inner: Mutex::new(Inner {
-                hosts,
-                ..Default::default()
-            }),
+            inner: Mutex::new(Inner::default()),
             ended_ids: broadcast::channel(256).0,
             ended: Notify::new(),
         }
@@ -428,14 +485,23 @@ impl Tasks {
         }
         {
             let mut inner = self.lock();
-            for e in ended {
-                inner.live.remove(&e.task_id);
-            }
+            let ids: HashSet<&str> = ended.iter().map(|e| e.task_id.as_str()).collect();
+            inner.live.retain(|(_, id), _| !ids.contains(id.as_str()));
         }
         for e in ended {
             let _ = self.ended_ids.send(e.task_id.clone());
         }
         self.ended.notify_waiters();
+    }
+
+    /// Read orders queued for `key` and not yet sent, and reads waiting
+    /// for an answer from it (diagnostics and tests).
+    pub fn pending_reads(&self, key: &str) -> (usize, usize) {
+        let inner = self.lock();
+        (
+            inner.reads.get(key).map_or(0, VecDeque::len),
+            inner.waiting.values().filter(|w| w.key == key).count(),
+        )
     }
 
     /// When `key` last sent a task report, if it has since this process
@@ -444,11 +510,12 @@ impl Tasks {
         self.lock().reports.get(key).copied()
     }
 
-    /// The in-memory tail and output size of a live task.
-    pub fn live_output(&self, task_id: &str) -> Option<(Option<String>, u64)> {
+    /// The in-memory tail and output size of a live task, as its runner
+    /// (`runner_key`) last reported them.
+    pub fn live_output(&self, runner_key: &str, task_id: &str) -> Option<(Option<String>, u64)> {
         self.lock()
             .live
-            .get(task_id)
+            .get(&(runner_key.to_owned(), task_id.to_owned()))
             .map(|l| (l.tail.clone(), l.output_bytes))
     }
 
@@ -461,25 +528,11 @@ impl Tasks {
             .max(started_at.unwrap_or(0));
         now - last >= OFFLINE_AFTER_MS
     }
+}
 
-    pub fn host(&self, key: &str) -> Option<crate::runner_caps::Host> {
-        self.lock().hosts.get(key).cloned()
-    }
-
-    /// Remember the host row written for `key`; `true` if it changed.
-    pub(crate) fn host_changed(&self, key: &str, host: &crate::runner_caps::Host) -> bool {
-        self.lock()
-            .hosts
-            .get(key)
-            .is_none_or(|h| !h.same_report(host))
-    }
-
-    pub(crate) fn set_host(&self, key: &str, host: crate::runner_caps::Host) {
-        self.lock().hosts.insert(key.to_owned(), host);
-    }
-
-    pub(crate) fn forget_host(&self, key: &str) {
-        self.lock().hosts.remove(key);
+impl Default for Tasks {
+    fn default() -> Self {
+        Tasks::new()
     }
 }
 
@@ -591,18 +644,75 @@ pub enum Started {
     Gone,
 }
 
-/// The `workspace.task_start` job answered (`runner_key` is the credential
-/// that claimed it).
+/// Process the `workspace.task_start` result in the caller's transaction
+/// (`runner_key` is the credential that claimed the job). Marks the start
+/// acknowledged: from now on a reported end wakes the agent. An early exit
+/// ends it here without a wake (the tool result says so).
+pub fn start_result_in(
+    tx: &Connection,
+    task_id: &str,
+    runner_key: &str,
+    r: &StartResult,
+) -> anyhow::Result<(Started, Option<TaskEnded>)> {
+    if r.task_id != task_id {
+        anyhow::bail!("the start result names another task");
+    }
+    r.validate().map_err(anyhow::Error::msg)?;
+    let Some(row) = get_in(tx, task_id)? else {
+        return Ok((Started::Gone, None));
+    };
+    if row.runner_key != runner_key {
+        return Ok((Started::Gone, None));
+    }
+    if !row.state.is_live() {
+        return Ok((Started::Ended(row), None));
+    }
+    // A report may have observed it first; the start result's generation
+    // is the exact one.
+    tx.execute(
+        "UPDATE runner_tasks SET instance = ?2, reg_gen = ?3, start_ack = 1,
+             started_at = coalesce(started_at, ?4),
+             state = CASE WHEN state = 'starting' THEN 'running' ELSE state END
+         WHERE id = ?1",
+        params![task_id, r.instance, r.generation as i64, now_ms()],
+    )?;
+    let ended = if r.state == StartState::Exited {
+        end_in(
+            tx,
+            task_id,
+            End {
+                how: Outcome::Exited {
+                    code: r.exit_code,
+                    signal: r.signal.map(i64::from),
+                },
+                tail: Some(r.tail.clone()),
+                tail_confirmed: true,
+                output_bytes: Some(r.output_bytes),
+                wake: Some(Wake::None),
+            },
+        )?
+    } else {
+        None
+    };
+    let row = get_in(tx, task_id)?.expect("row");
+    Ok((
+        if ended.is_some() {
+            Started::Ended(row)
+        } else {
+            Started::Running(row)
+        },
+        ended,
+    ))
+}
+
+/// [`start_result_in`] in its own immediate transaction, then the memory
+/// and announcement it implies.
 pub async fn start_succeeded(
     state: &AppState,
     task_id: &str,
     runner_key: &str,
     result: StartResult,
 ) -> anyhow::Result<Started> {
-    if result.task_id != task_id {
-        anyhow::bail!("the start result names another task");
-    }
-    result.validate().map_err(anyhow::Error::msg)?;
     let (id, key) = (task_id.to_owned(), runner_key.to_owned());
     let r = result.clone();
     let (started, ended) = state
@@ -610,66 +720,21 @@ pub async fn start_succeeded(
         .call(move |db| {
             let mut conn = db.lock();
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(row) = get_in(&tx, &id)? else {
-                return Ok((Started::Gone, None));
-            };
-            if row.runner_key != key || !row.state.is_live() {
-                return Ok((
-                    if row.state.is_live() {
-                        Started::Gone
-                    } else {
-                        Started::Ended(row)
-                    },
-                    None,
-                ));
-            }
-            let now = now_ms();
-            // A report may have confirmed it first; the start result's
-            // generation is the exact one.
-            tx.execute(
-                "UPDATE runner_tasks SET instance = ?2, reg_gen = ?3,
-                     started_at = coalesce(started_at, ?4),
-                     state = CASE WHEN state = 'starting' THEN 'running' ELSE state END
-                 WHERE id = ?1",
-                params![id, r.instance, r.generation as i64, now],
-            )?;
-            let ended = if r.state == StartState::Exited {
-                end_in(
-                    &tx,
-                    &id,
-                    End {
-                        how: Outcome::Exited {
-                            code: r.exit_code,
-                            signal: r.signal.map(i64::from),
-                        },
-                        tail: Some(r.tail.clone()),
-                        output_bytes: Some(r.output_bytes),
-                        wake: Some(Wake::None),
-                    },
-                )?
-            } else {
-                None
-            };
-            let row = get_in(&tx, &id)?.expect("row");
+            let out = start_result_in(&tx, &id, &key, &r)?;
             tx.commit()?;
-            Ok((
-                if ended.is_some() {
-                    Started::Ended(row)
-                } else {
-                    Started::Running(row)
-                },
-                ended,
-            ))
+            Ok(out)
         })
         .await?;
     if matches!(started, Started::Running(_)) {
-        state.tasks.lock().live.insert(
-            task_id.to_owned(),
-            Live {
+        state
+            .tasks
+            .lock()
+            .live
+            .entry((runner_key.to_owned(), task_id.to_owned()))
+            .or_insert(Live {
                 tail: Some(result.tail),
                 output_bytes: result.output_bytes,
-            },
-        );
+            });
     }
     if let Some(e) = ended {
         state.tasks.announce(&[e]);
@@ -685,8 +750,8 @@ pub async fn start_failed(state: &AppState, task_id: &str) -> anyhow::Result<()>
         .db
         .call(move |db| {
             db.lock().execute(
-                "DELETE FROM runner_tasks WHERE id = ?1 AND instance IS NULL
-                   AND state IN ('starting', 'stopping')",
+                "DELETE FROM runner_tasks WHERE id = ?1 AND start_ack = 0
+                   AND state IN ('starting', 'running', 'stopping')",
                 [id],
             )?;
             Ok(())
@@ -748,6 +813,9 @@ pub struct End {
     /// The final tail (cleaned, at most [`wire::TAIL_BYTES`]); `None` keeps
     /// whatever the caller knew.
     pub tail: Option<String>,
+    /// `tail` is the runner's own final tail; otherwise it is the last
+    /// running tail Metro held (provisional: a later real one replaces it).
+    pub tail_confirmed: bool,
     pub output_bytes: Option<u64>,
     /// Forces the event's `wake`; `None` decides as [`end_in`] says.
     pub wake: Option<Wake>,
@@ -952,6 +1020,7 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
         &format!(
             "UPDATE runner_tasks SET state = ?2, stop_reason = ?3, exit_code = ?4, signal = ?5,
                  final_tail = coalesce(?6, final_tail),
+                 final_tail_confirmed = CASE WHEN ?6 IS NULL THEN final_tail_confirmed ELSE ?9 END,
                  output_bytes = coalesce(?7, output_bytes), ended_at = ?8
              WHERE id = ?1 AND state IN {LIVE}"
         ),
@@ -963,7 +1032,8 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
             signal,
             tail,
             end.output_bytes.map(|b| b.min(wire::MAX_SAFE_INT) as i64),
-            now
+            now,
+            end.tail_confirmed
         ],
     )?;
     if changed == 0 {
@@ -971,8 +1041,8 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
     }
     let row = get_in(tx, id)?.expect("row just updated");
     let mut wake = end.wake.unwrap_or_else(|| {
-        if row.instance.is_none() {
-            // The start result never arrived: the start tool reports the
+        if !row.start_ack {
+            // The start result wasn't processed: the start tool reports the
             // outcome itself, so no wake.
             Wake::None
         } else if row.stop_reason.as_deref() == Some(reason::AGENT) {
@@ -1173,6 +1243,25 @@ pub async fn wait_ended(
 // Reading output (lane L5's `workspace_task_output`)
 // ---------------------------------------------------------------------------
 
+struct ReadGuard {
+    tasks: std::sync::Arc<Tasks>,
+    key: String,
+    read_id: String,
+}
+
+impl Drop for ReadGuard {
+    fn drop(&mut self) {
+        let mut inner = self.tasks.lock();
+        inner.waiting.remove(&self.read_id);
+        if let Some(q) = inner.reads.get_mut(&self.key) {
+            q.retain(|o| o.id != self.read_id);
+            if q.is_empty() {
+                inner.reads.remove(&self.key);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadOutcome {
     /// The runner answered.
@@ -1203,10 +1292,82 @@ pub async fn read_output(
     offset: Option<u64>,
     max: u32,
 ) -> anyhow::Result<ReadOutcome> {
-    let (s, t) = (sid.to_owned(), tid.to_owned());
-    let Some(row) = state
+    read_output_checked(state, sid, tid, offset, max, |_| Ok(())).await
+}
+
+/// Like [`read_output`], with an admission guard for callers whose access
+/// can change. The guard, task lookup, and order admission share a short
+/// immediate transaction. The guard's error propagates without queuing
+/// anything, including when the read would only return a stored tail.
+pub async fn read_output_checked(
+    state: &AppState,
+    sid: &str,
+    tid: &str,
+    offset: Option<u64>,
+    max: u32,
+    guard: impl FnOnce(&Connection) -> anyhow::Result<()> + Send + 'static,
+) -> anyhow::Result<ReadOutcome> {
+    let (sid, tid) = (sid.to_owned(), tid.to_owned());
+    let tasks = state.tasks.clone();
+    let Some((row, pending)) = state
         .db
-        .call(move |db| Ok(get_in_space(&db.lock(), &s, &t)?))
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            guard(&tx)?;
+            let Some(row) = get_in_space(&tx, &sid, &tid)? else {
+                return Ok(None);
+            };
+            let retained = row
+                .ended_at
+                .is_none_or(|e| now_ms() - e < wire::RETAIN_ENDED.as_millis() as i64);
+            if row.instance.is_none() || row.state == TaskState::Lost || !retained {
+                tx.commit()?;
+                return Ok(Some((row, None)));
+            }
+            let order = ReadOrder {
+                id: wire::read_id(random_u64()?),
+                task_id: row.id.clone(),
+                offset: offset.map(|o| o.min(wire::MAX_SAFE_INT)),
+                max: max.clamp(1, wire::READ_MAX),
+            };
+            let mut inner = tasks.lock();
+            let room = inner
+                .reads
+                .get(&row.runner_key)
+                .is_none_or(|q| q.len() < MAX_QUEUED_READS);
+            // Same DB -> queue locking order as reconciliation. Nothing is
+            // inserted until commit succeeds, and the queue stays locked
+            // from the capacity check through publication.
+            tx.commit()?;
+            if !room {
+                return Ok(Some((row, None)));
+            }
+            let (send, recv) = oneshot::channel();
+            let id = order.id.clone();
+            inner
+                .reads
+                .entry(row.runner_key.clone())
+                .or_default()
+                .push_back(order);
+            inner.waiting.insert(
+                id.clone(),
+                Waiting {
+                    key: row.runner_key.clone(),
+                    task_id: row.id.clone(),
+                    tx: send,
+                },
+            );
+            let cleanup = ReadGuard {
+                tasks: tasks.clone(),
+                key: row.runner_key.clone(),
+                read_id: id,
+            };
+            drop(inner);
+            // If the caller cancelled during the blocking call, dropping
+            // its return value also drops the queue guard.
+            Ok(Some((row, Some((recv, cleanup)))))
+        })
         .await?
     else {
         return Ok(ReadOutcome::NoSuchTask);
@@ -1214,7 +1375,7 @@ pub async fn read_output(
     let stored = |row: &TaskRow, st: &Tasks| {
         let (tail, bytes) = match row.final_tail.clone() {
             Some(t) => (Some(t), row.output_bytes),
-            None => match st.live_output(&row.id) {
+            None => match st.live_output(&row.runner_key, &row.id) {
                 Some((tail, b)) => (tail, b as i64),
                 None => (None, row.output_bytes),
             },
@@ -1225,44 +1386,10 @@ pub async fn read_output(
             output_bytes: bytes,
         }
     };
-    let retained = row
-        .ended_at
-        .is_none_or(|e| now_ms() - e < wire::RETAIN_ENDED.as_millis() as i64);
-    if row.instance.is_none() || row.state == TaskState::Lost || !retained {
+    let Some((rx, _cleanup)) = pending else {
         return Ok(stored(&row, &state.tasks));
-    }
-    let order = ReadOrder {
-        id: wire::read_id(random_u64()?),
-        task_id: row.id.clone(),
-        offset: offset.map(|o| o.min(wire::MAX_SAFE_INT)),
-        max: max.clamp(1, wire::READ_MAX),
     };
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut inner = state.tasks.lock();
-        let queue = inner.reads.entry(row.runner_key.clone()).or_default();
-        if queue.len() >= MAX_QUEUED_READS {
-            drop(inner);
-            return Ok(stored(&row, &state.tasks));
-        }
-        queue.push_back(order.clone());
-        inner.waiting.insert(
-            order.id.clone(),
-            Waiting {
-                key: row.runner_key.clone(),
-                task_id: row.id.clone(),
-                tx,
-            },
-        );
-    }
     let answer = tokio::time::timeout(READ_WAIT, rx).await;
-    {
-        let mut inner = state.tasks.lock();
-        inner.waiting.remove(&order.id);
-        if let Some(q) = inner.reads.get_mut(&row.runner_key) {
-            q.retain(|o| o.id != order.id);
-        }
-    }
     match answer {
         Ok(Ok(a)) if a.ok => Ok(ReadOutcome::Output {
             from: a.from.unwrap_or(0),
@@ -1326,6 +1453,7 @@ fn end_runner_changed(tx: &Connection, ids: &[String]) -> anyhow::Result<Vec<Tas
                     signal: None,
                 },
                 tail: None,
+                tail_confirmed: false,
                 output_bytes: None,
                 wake: None,
             },
@@ -1397,6 +1525,8 @@ pub(crate) struct Reconciled {
     pub live: Vec<(String, Option<String>, u64)>,
     /// A row changed state or was confirmed.
     pub changed: bool,
+    /// Tasks this reporting instance may serve reads for.
+    readable: HashSet<String>,
 }
 
 impl Reconciled {
@@ -1523,7 +1653,7 @@ pub(crate) fn reconcile_in(
                 }
                 out.changed |= row.instance.is_none() || row.state == TaskState::Starting;
                 if row.instance.is_none() {
-                    let started = t.started_at.clamp(row.created_at, now);
+                    let started = t.started_at.min(now).max(row.created_at);
                     tx.execute(
                         "UPDATE runner_tasks SET instance = ?2, reg_gen = ?3,
                              started_at = coalesce(started_at, ?4),
@@ -1543,12 +1673,17 @@ pub(crate) fn reconcile_in(
                 out.live
                     .push((row.id.clone(), t.tail.clone(), t.output_bytes));
             }
-            (ReportedState::Running, _) => out.refuse(&t.id),
+            (ReportedState::Running, _) => {
+                out.refuse(&t.id);
+                continue;
+            }
             // Ended, or a state this version doesn't know (stored as lost).
-            // Ended before the start result was processed: leave it live,
-            // so `start_succeeded` ends it without a wake (the tool result
-            // says so), or a later report ends it once confirmed.
-            (_, s) if s.is_live() && row.instance.is_none() => {
+            // Ended before the start result was processed (whether or not a
+            // report saw it running): leave it live, so the start result
+            // ends it without a wake (the tool result says so), or, if the
+            // start result says it runs, a later report ends it and wakes.
+            // Exactly one of them tells the agent.
+            (_, s) if s.is_live() && !row.start_ack => {
                 out.live
                     .push((row.id.clone(), t.tail.clone(), t.output_bytes));
             }
@@ -1570,6 +1705,9 @@ pub(crate) fn reconcile_in(
                         signal: t.ended.and_then(|e| e.signal).map(i64::from),
                     }
                 };
+                // The runner's own final tail, else the last running tail
+                // (provisional: a later real one replaces it).
+                let tail_confirmed = t.tail.is_some();
                 let tail = t
                     .tail
                     .clone()
@@ -1580,6 +1718,7 @@ pub(crate) fn reconcile_in(
                     End {
                         how,
                         tail,
+                        tail_confirmed,
                         output_bytes: Some(t.output_bytes),
                         wake: None,
                     },
@@ -1589,17 +1728,24 @@ pub(crate) fn reconcile_in(
             }
             (_, _) => {
                 // Already ended here: idempotent. A late final tail fills a
-                // missing one.
+                // missing or provisional one, once.
                 if let Some(tail) = &t.tail
-                    && row.final_tail.is_none()
+                    && !row.final_tail_confirmed
                     && wire::is_clean_text(tail)
                 {
                     tx.execute(
-                        "UPDATE runner_tasks SET final_tail = ?2 WHERE id = ?1 AND final_tail IS NULL",
+                        "UPDATE runner_tasks SET final_tail = ?2, final_tail_confirmed = 1
+                         WHERE id = ?1 AND final_tail_confirmed = 0",
                         params![row.id, wire::tail_of(tail, wire::TAIL_BYTES)],
                     )?;
                 }
             }
+        }
+        if get_in(tx, &t.id)?.is_some_and(|current| {
+            current.instance.as_deref() == Some(report.instance.as_str())
+                && current.state != TaskState::Lost
+        }) {
+            out.readable.insert(t.id.clone());
         }
     }
     // Lost: rows of this credential the report can't account for.
@@ -1625,6 +1771,7 @@ pub(crate) fn reconcile_in(
                 End {
                     how: lost(why),
                     tail: known.get(&row.id).and_then(|l| l.tail.clone()),
+                    tail_confirmed: false,
                     output_bytes: known.get(&row.id).map(|l| l.output_bytes),
                     wake: None,
                 },
@@ -1657,6 +1804,100 @@ pub(crate) fn record_report_in(
     Ok(())
 }
 
+/// The runner token this request presented (the extractor accepted it).
+fn presented_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+    let v = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let v = v.to_str().ok()?.trim();
+    let (scheme, token) = v.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim())
+        .filter(|t| t.starts_with(crate::auth::RUNNER_TOKEN_PREFIX))
+}
+
+/// What authenticated a report, rechecked in the reconciling transaction.
+#[derive(Clone, Debug)]
+pub(crate) struct ReportAuth {
+    pub credential: RunnerCredential,
+    /// The presented token's hash.
+    pub token_hash: Vec<u8>,
+    /// The Spaces and runner generations it was authenticated for.
+    pub spaces: Vec<(String, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReportRefused {
+    /// The token no longer belongs to this credential (rotated, revoked,
+    /// reissued): `401`.
+    Credential,
+    /// Its Spaces or their runner generations changed since it was
+    /// authenticated: `409` (the runner retries).
+    AssignmentChanged,
+}
+
+/// Recheck, in the caller's transaction, that the presented token still
+/// is this credential and that it serves exactly the Spaces and
+/// generations it was authenticated for; then reconcile. A refusal changes
+/// nothing.
+pub(crate) fn reconcile_report_in(
+    tx: &Connection,
+    auth: &ReportAuth,
+    key: &str,
+    report: &ParsedReport,
+    known: &HashMap<String, Live>,
+) -> anyhow::Result<Result<Reconciled, ReportRefused>> {
+    let mut now_serving: Vec<(String, u64)> = match &auth.credential {
+        RunnerCredential::Registered { runner_id } => {
+            let owner: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM runners WHERE token_hash = ?1",
+                    [&auth.token_hash],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if owner.as_deref() != Some(runner_id.as_str()) {
+                return Ok(Err(ReportRefused::Credential));
+            }
+            let mut stmt = tx.prepare_cached(
+                "SELECT s.id, s.runner_generation FROM space_runners a
+                 JOIN spaces s ON s.id = a.space_id WHERE a.runner_id = ?1",
+            )?;
+            stmt.query_map([runner_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+            })?
+            .collect::<Result<_, _>>()?
+        }
+        RunnerCredential::Dedicated => {
+            let Some(space) = tx
+                .query_row(
+                    "SELECT id, runner_generation FROM spaces WHERE runner_token_hash = ?1",
+                    [&auth.token_hash],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)),
+                )
+                .optional()?
+            else {
+                return Ok(Err(ReportRefused::Credential));
+            };
+            vec![space]
+        }
+    };
+    let mut authenticated = auth.spaces.clone();
+    now_serving.sort();
+    authenticated.sort();
+    if now_serving != authenticated {
+        // Still this credential, but what it serves moved on: the runner
+        // reports again and is authenticated afresh.
+        return Ok(Err(ReportRefused::AssignmentChanged));
+    }
+    let dedicated = auth.spaces.first().map(|s| s.0.clone());
+    let served = served_in(tx, &auth.credential, dedicated.as_deref())?;
+    Ok(Ok(reconcile_in(tx, key, &served, report, known)?))
+}
+
 fn key_of(runner: &Runner) -> String {
     crate::updates::runner_key(runner)
 }
@@ -1668,6 +1909,7 @@ fn key_of(runner: &Runner) -> String {
 async fn post_report(
     State(state): State<AppState>,
     runner: Runner,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Response> {
     let report = parse_report(&body).map_err(|e| {
@@ -1683,11 +1925,21 @@ async fn post_report(
         report
             .tasks
             .iter()
-            .filter_map(|t| inner.live.get(&t.id).map(|l| (t.id.clone(), l.clone())))
+            .filter_map(|t| {
+                inner
+                    .live
+                    .get(&(key.clone(), t.id.clone()))
+                    .map(|l| (t.id.clone(), l.clone()))
+            })
             .collect()
     };
-    let credential = runner.credential.clone();
-    let dedicated = runner.spaces.first().map(|s| s.0.clone());
+    let auth = ReportAuth {
+        credential: runner.credential.clone(),
+        token_hash: crate::auth::runner_token_hash(
+            presented_token(&headers).ok_or_else(ApiError::unauthorized)?,
+        ),
+        spaces: runner.spaces.clone(),
+    };
     let (k, r) = (key.clone(), report.clone());
     let now = now_ms();
     let due = state
@@ -1696,108 +1948,133 @@ async fn post_report(
         .report_written
         .get(&key)
         .is_none_or(|(i, at)| *i != report.instance || now - at >= REPORT_WRITE_EVERY_MS);
-    let (done, written) = db(&state, move |db| {
+    let tasks = state.tasks.clone();
+    let response = db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let served = served_in(&tx, &credential, dedicated.as_deref())?;
-        let out = reconcile_in(&tx, &k, &served, &r, &known)?;
-        let write = due || out.changed;
-        if write {
+        let done = match reconcile_report_in(&tx, &auth, &k, &r, &known)? {
+            Ok(out) => out,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let written = due || done.changed;
+        if written {
             record_report_in(&tx, &k, &r.instance, now)?;
         }
+        // Select only reads for tasks that this instance still serves in
+        // the authenticated assignment snapshot. Keep the queue locked
+        // through commit; no answer or order is released on rollback.
+        let mut inner = tasks.lock();
+        let eligible: HashSet<_> = inner
+            .reads
+            .get(&k)
+            .into_iter()
+            .flatten()
+            .filter(|o| done.readable.contains(&o.task_id))
+            .take(wire::MAX_READS_PER_ORDER)
+            .map(|o| o.id.clone())
+            .collect();
         tx.commit()?;
-        Ok((out, write))
+        let key = k;
+        let report = r;
+        let mut orders = TaskOrders {
+            stop: done.stop,
+            forget: done.forget,
+            reads: Vec::new(),
+        };
+        {
+            inner.reports.insert(key.clone(), now);
+            if written {
+                inner
+                    .report_written
+                    .insert(key.clone(), (report.instance.clone(), now));
+            }
+            for (id, tail, bytes) in done.live {
+                let l = inner.live.entry((key.clone(), id)).or_default();
+                if tail.is_some() {
+                    l.tail = tail;
+                }
+                l.output_bytes = bytes;
+            }
+            // A forget order can name an unverified or foreign entry.
+            // Only committed ends and the sweeper invalidate the cache.
+            if let Some(earlier) = inner.deferred_forget.remove(&key) {
+                orders.forget.extend(earlier);
+                orders.forget.sort();
+                orders.forget.dedup();
+            }
+            for id in &report.rejected_reads {
+                // Dropping the sender fails the wait (the stored tail is used).
+                if inner.waiting.get(id).is_some_and(|w| w.key == key) {
+                    inner.waiting.remove(id);
+                }
+            }
+            for a in report.reads {
+                let ours = inner.waiting.get(&a.id).is_some_and(|w| {
+                    w.key == key && w.task_id == a.task_id && done.readable.contains(&a.task_id)
+                });
+                if ours && let Some(w) = inner.waiting.remove(&a.id) {
+                    let _ = w.tx.send(a);
+                }
+            }
+            if let Some(q) = inner.reads.get_mut(&key) {
+                q.retain(|o| {
+                    if eligible.contains(&o.id) {
+                        orders.reads.push(o.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if q.is_empty() {
+                    inner.reads.remove(&key);
+                }
+            }
+        }
+        let (forget, reads) = (orders.forget.clone(), orders.reads.clone());
+        let (response, deferred_forget, deferred_reads) = match orders.into_response() {
+            OrdersResponse::Send {
+                body,
+                deferred_forget,
+                deferred_reads,
+            } => (
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+                    body,
+                )
+                    .into_response(),
+                deferred_forget,
+                deferred_reads,
+            ),
+            OrdersResponse::TooLarge => (
+                StatusCode::from_u16(wire::ORDERS_TOO_LARGE_STATUS)
+                    .unwrap_or(StatusCode::PAYLOAD_TOO_LARGE)
+                    .into_response(),
+                forget,
+                reads,
+            ),
+        };
+        if !deferred_forget.is_empty() {
+            inner.deferred_forget.insert(key.clone(), deferred_forget);
+        }
+        if !deferred_reads.is_empty() {
+            let q = inner.reads.entry(key).or_default();
+            for o in deferred_reads.into_iter().rev() {
+                q.push_front(o);
+            }
+        }
+        drop(inner);
+        tasks.announce(&done.ended);
+        Ok(Ok(response))
     })
     .await?;
-    let mut orders = TaskOrders {
-        stop: done.stop,
-        forget: done.forget,
-        reads: Vec::new(),
-    };
-    {
-        let mut inner = state.tasks.lock();
-        inner.reports.insert(key.clone(), now);
-        if written {
-            inner
-                .report_written
-                .insert(key.clone(), (report.instance.clone(), now));
-        }
-        for (id, tail, bytes) in done.live {
-            let l = inner.live.entry(id).or_default();
-            if tail.is_some() {
-                l.tail = tail;
-            }
-            l.output_bytes = bytes;
-        }
-        for id in &orders.forget {
-            inner.live.remove(id);
-        }
-        if let Some(earlier) = inner.deferred_forget.remove(&key) {
-            orders.forget.extend(earlier);
-            orders.forget.sort();
-            orders.forget.dedup();
-        }
-        for id in &report.rejected_reads {
-            // Dropping the sender fails the wait (the stored tail is used).
-            if inner.waiting.get(id).is_some_and(|w| w.key == key) {
-                inner.waiting.remove(id);
-            }
-        }
-        for a in report.reads {
-            let ours = inner
-                .waiting
-                .get(&a.id)
-                .is_some_and(|w| w.key == key && w.task_id == a.task_id);
-            if ours && let Some(w) = inner.waiting.remove(&a.id) {
-                let _ = w.tx.send(a);
-            }
-        }
-        if let Some(q) = inner.reads.get_mut(&key) {
-            while orders.reads.len() < wire::MAX_READS_PER_ORDER {
-                let Some(o) = q.pop_front() else { break };
-                orders.reads.push(o);
-            }
-            if q.is_empty() {
-                inner.reads.remove(&key);
-            }
-        }
+    match response {
+        Ok(response) => Ok(response),
+        Err(ReportRefused::Credential) => Err(ApiError::unauthorized()),
+        Err(ReportRefused::AssignmentChanged) => Err(ApiError::conflict(
+            "this runner's Spaces changed while the report was read; report again",
+        )),
     }
-    state.tasks.announce(&done.ended);
-    let (forget, reads) = (orders.forget.clone(), orders.reads.clone());
-    let (response, deferred_forget, deferred_reads) = match orders.into_response() {
-        OrdersResponse::Send {
-            body,
-            deferred_forget,
-            deferred_reads,
-        } => (
-            (
-                StatusCode::OK,
-                [(axum::http::header::CONTENT_TYPE, "application/json")],
-                body,
-            )
-                .into_response(),
-            deferred_forget,
-            deferred_reads,
-        ),
-        OrdersResponse::TooLarge => (
-            StatusCode::from_u16(wire::ORDERS_TOO_LARGE_STATUS)
-                .unwrap_or(StatusCode::PAYLOAD_TOO_LARGE)
-                .into_response(),
-            forget,
-            reads,
-        ),
-    };
-    let mut inner = state.tasks.lock();
-    if !deferred_forget.is_empty() {
-        inner.deferred_forget.insert(key.clone(), deferred_forget);
-    }
-    if !deferred_reads.is_empty() {
-        let q = inner.reads.entry(key).or_default();
-        for o in deferred_reads.into_iter().rev() {
-            q.push_front(o);
-        }
-    }
-    Ok(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -1832,7 +2109,8 @@ pub(crate) struct SweepInput {
     pub since: i64,
     /// How long a start may take before its row is deleted.
     pub start_grace_ms: i64,
-    pub known: HashMap<String, Live>,
+    /// Live output by (runner key, task id).
+    pub known: HashMap<(String, String), Live>,
 }
 
 /// One sweep at `now`, in the caller's transaction: fenced-off tasks end
@@ -1847,7 +2125,7 @@ pub(crate) fn sweep_in(
 ) -> anyhow::Result<(Vec<TaskEnded>, HashSet<String>)> {
     let mut ended = end_runner_changed(tx, &fenced_off_in(tx, None)?)?;
     tx.execute(
-        "DELETE FROM runner_tasks WHERE instance IS NULL AND state IN ('starting', 'stopping')
+        "DELETE FROM runner_tasks WHERE start_ack = 0 AND state IN ('starting', 'running', 'stopping')
            AND created_at < ?1",
         [now - input.start_grace_ms],
     )?;
@@ -1878,13 +2156,14 @@ pub(crate) fn sweep_in(
         if now - last < LOST_AFTER_MS {
             continue;
         }
-        let known = input.known.get(&row.id);
+        let known = input.known.get(&(row.runner_key.clone(), row.id.clone()));
         if let Some(e) = end_in(
             tx,
             &row.id,
             End {
                 how: lost(reason::RUNNER_UNREACHABLE),
                 tail: known.and_then(|l| l.tail.clone()),
+                tail_confirmed: false,
                 output_bytes: known.map(|l| l.output_bytes),
                 wake: None,
             },
@@ -1939,7 +2218,7 @@ pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
         .await?;
     {
         let mut inner = state.tasks.lock();
-        inner.live.retain(|id, _| live_ids.contains(id));
+        inner.live.retain(|(_, id), _| live_ids.contains(id));
         let now = now_ms();
         // Keys that stopped reporting long ago.
         inner.reports.retain(|_, at| now - *at < LOST_AFTER_MS * 30);
@@ -1995,7 +2274,7 @@ pub(crate) fn view_in(
 ) -> anyhow::Result<Value> {
     let room = Db::room_in(conn, &t.space_id, &t.room_id)?;
     let (tail, output_bytes) = if t.state.is_live() {
-        match tasks.live_output(&t.id) {
+        match tasks.live_output(&t.runner_key, &t.id) {
             Some((tail, b)) => (tail, b as i64),
             None => (None, t.output_bytes),
         }
@@ -2036,11 +2315,18 @@ pub(crate) fn view_in(
 pub const PAGE_DEFAULT: usize = 50;
 pub const PAGE_MAX: usize = 200;
 
-/// Where a page of the tasks list resumes: the sort key of the last row
-/// sent (group: live 0, ended 1; here: the asked room 0, else 1; the
-/// negated sort time; the id). Opaque to clients.
+/// Where a page of the tasks list resumes. A traversal is bound to the
+/// moment its first page was read (`at`): a task belongs to the live group
+/// if it was live then (live now, or ended after `at`), else to the ended
+/// group, and only tasks created by `at` are listed. Within a group the
+/// sort key (room first, then time, then id) never changes, so tasks that
+/// start or end between pages are neither repeated nor skipped. Opaque to
+/// clients.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
+    at: i64,
+    revision: i64,
+    since: i64,
     group: i64,
     here: i64,
     neg_time: i64,
@@ -2049,16 +2335,25 @@ pub struct Cursor {
 
 impl Cursor {
     pub fn encode(&self) -> String {
-        format!("{}.{}.{}.{}", self.group, self.here, self.neg_time, self.id)
+        format!(
+            "{}.{}.{}.{}.{}.{}.{}",
+            self.at, self.revision, self.since, self.group, self.here, self.neg_time, self.id
+        )
     }
 
     pub fn parse(s: &str) -> Option<Cursor> {
-        let mut it = s.splitn(4, '.');
+        let mut it = s.splitn(7, '.');
+        let at = it.next()?.parse().ok().filter(|t| *t > 0)?;
+        let revision = it.next()?.parse().ok().filter(|r| *r >= 0)?;
+        let since = it.next()?.parse().ok().filter(|t| *t <= at)?;
         let group = it.next()?.parse().ok().filter(|g| matches!(g, 0 | 1))?;
         let here = it.next()?.parse().ok().filter(|h| matches!(h, 0 | 1))?;
         let neg_time = it.next()?.parse().ok()?;
         let id = it.next().filter(|i| wire::valid_task_id(i))?.to_owned();
         Some(Cursor {
+            at,
+            revision,
+            since,
             group,
             here,
             neg_time,
@@ -2067,11 +2362,14 @@ impl Cursor {
     }
 }
 
-/// One page of the Space's tasks: live ones (newest first), then ended
-/// ones within `ended_tasks_visible_hours` (most recently ended first); in
-/// each group the tasks of room `here` come first. Returns the rows and the
-/// cursor of the next page, if there is one. Nothing is left out: every
-/// task is reachable by paging.
+/// One page of the Space's tasks: those live when the traversal began
+/// (newest first), then those ended within `ended_tasks_visible_hours` of
+/// it (most recently ended first); in each group the tasks of room `here`
+/// come first. `after` continues a traversal (its first page is read at
+/// `now`). Returns the rows (with their current state) and the cursor of
+/// the next page, if there is one. Nothing is capped: every task is
+/// reachable by paging; tasks created after the first page wait for a new
+/// traversal.
 pub fn list_page_in(
     conn: &Connection,
     sid: &str,
@@ -2080,8 +2378,29 @@ pub fn list_page_in(
     after: Option<&Cursor>,
     limit: usize,
 ) -> anyhow::Result<(Vec<TaskRow>, Option<Cursor>)> {
-    let hours = crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours;
-    let since = now_ms() - i64::from(hours) * 3_600_000;
+    list_page_at(conn, sid, filter, here, after, limit, now_ms())
+}
+
+fn list_page_at(
+    conn: &Connection,
+    sid: &str,
+    filter: ListFilter,
+    here: Option<&str>,
+    after: Option<&Cursor>,
+    limit: usize,
+    now: i64,
+) -> anyhow::Result<(Vec<TaskRow>, Option<Cursor>)> {
+    let at = after.map_or(now, |c| c.at);
+    let (revision, since) = match after {
+        Some(c) => (c.revision, c.since),
+        None => (
+            conn.query_row("SELECT revision FROM runner_task_revision", [], |r| {
+                r.get(0)
+            })?,
+            at - i64::from(crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours)
+                * 3_600_000,
+        ),
+    };
     let (live, ended) = match filter {
         ListFilter::Live => (true, false),
         ListFilter::Ended => (false, true),
@@ -2091,13 +2410,14 @@ pub fn list_page_in(
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLUMNS}, grp, here, neg_time FROM (
              SELECT *,
-                 CASE WHEN state IN {LIVE} THEN 0 ELSE 1 END AS grp,
+                 CASE WHEN ended_at IS NULL OR ended_rev > ?11 THEN 0 ELSE 1 END AS grp,
                  CASE WHEN room_id IS ?2 THEN 0 ELSE 1 END AS here,
-                 -(CASE WHEN state IN {LIVE} THEN created_at ELSE ended_at END) AS neg_time
+                 -(CASE WHEN ended_at IS NULL OR ended_rev > ?11 THEN created_at ELSE ended_at END)
+                     AS neg_time
              FROM runner_tasks
-             WHERE space_id = ?1
-               AND ((?3 AND state IN {LIVE}) OR (?4 AND state IN {ENDED} AND ended_at >= ?5)))
-         WHERE ?6 IS NULL OR (grp, here, neg_time, id) > (?6, ?7, ?8, ?9)
+             WHERE space_id = ?1 AND created_rev <= ?11)
+         WHERE ((?3 AND grp = 0) OR (?4 AND grp = 1 AND ended_at >= ?5))
+           AND (?6 IS NULL OR (grp, here, neg_time, id) > (?6, ?7, ?8, ?9))
          ORDER BY grp, here, neg_time, id
          LIMIT ?10"
     ))?;
@@ -2113,14 +2433,18 @@ pub fn list_page_in(
             after.map(|c| c.neg_time),
             after.map(|c| c.id.as_str()),
             (limit + 1) as i64,
+            revision,
         ],
         |r| {
             Ok((
                 row_of(r)?,
                 Cursor {
-                    group: r.get(24)?,
-                    here: r.get(25)?,
-                    neg_time: r.get(26)?,
+                    at,
+                    revision,
+                    since,
+                    group: r.get(26)?,
+                    here: r.get(27)?,
+                    neg_time: r.get(28)?,
                     id: r.get(0)?,
                 },
             ))
@@ -2148,17 +2472,78 @@ struct ListQuery {
     limit: Option<usize>,
 }
 
+/// What `GET /v1/spaces/{sid}/tasks` reads, in one snapshot.
+fn tasks_page_in(
+    conn: &Connection,
+    state: &AppState,
+    sid: &str,
+    filter: ListFilter,
+    here: Option<&str>,
+    after: Option<&Cursor>,
+    limit: usize,
+) -> anyhow::Result<Value> {
+    let now = now_ms();
+    let runner = runner_view_in(conn, state, sid, now)?;
+    let (running, running_here): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(room_id = ?2), 0) FROM runner_tasks
+         WHERE space_id = ?1 AND state IN ('running', 'stopping')",
+        params![sid, here],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (rows, next) = list_page_at(conn, sid, filter, here, after, limit, now)?;
+    let tasks = rows
+        .iter()
+        .map(|t| view_in(conn, t, &state.tasks, now))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(json!({
+        "runner": runner,
+        "counts": {"running": running, "running_here": running_here},
+        "tasks": tasks,
+        "next_cursor": next.map(|c| c.encode()),
+    }))
+}
+
 /// `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all&cursor=&limit=`
 /// (members). Pages of `limit` tasks (default [`PAGE_DEFAULT`], at most
 /// [`PAGE_MAX`]); `next_cursor` is null on the last page. `counts` are
-/// always the Space's totals.
+/// always the Space's totals. Membership, the runner, counts and rows are
+/// read in one snapshot; not a member there is 404.
 async fn get_tasks(
     State(state): State<AppState>,
     who: Human,
     Path(sid): Path<String>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
-    let space = member_of(&state, &sid, &who).await?;
+    if crate::config::validate_id(&sid).is_err() {
+        return Err(ApiError::not_found("no such Space"));
+    }
+    let st = state.clone();
+    db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        if !is_member_in(&tx, &sid, &who.id)? {
+            return Ok(Err(ApiError::not_found("no such Space")));
+        }
+        let (filter, after, limit) = match list_options(&q) {
+            Ok(options) => options,
+            Err(err) => return Ok(Err(err)),
+        };
+        let page = tasks_page_in(
+            &tx,
+            &st,
+            &sid,
+            filter,
+            q.room_id.as_deref(),
+            after.as_ref(),
+            limit,
+        )?;
+        tx.commit()?;
+        Ok(Ok(Json(page)))
+    })
+    .await?
+}
+
+fn list_options(q: &ListQuery) -> ApiResult<(ListFilter, Option<Cursor>, usize)> {
     let filter = match q.state.as_deref() {
         None | Some("all") => ListFilter::All,
         Some("running") => ListFilter::Live,
@@ -2178,39 +2563,7 @@ async fn get_tasks(
             )));
         }
     };
-    let st = state.clone();
-    let sid = space.id.clone();
-    let here = q.room_id.clone();
-    let (runner, counts, tasks, next) = db(&state, move |db| {
-        let conn = db.lock();
-        let now = now_ms();
-        let runner = runner_view_in(&conn, &st, &sid, now)?;
-        let (running, running_here): (i64, i64) = conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(room_id = ?2), 0) FROM runner_tasks
-             WHERE space_id = ?1 AND state IN ('running', 'stopping')",
-            params![sid, here],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let (rows, next) =
-            list_page_in(&conn, &sid, filter, here.as_deref(), after.as_ref(), limit)?;
-        let views = rows
-            .iter()
-            .map(|t| view_in(&conn, t, &st.tasks, now))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        Ok((
-            runner,
-            json!({"running": running, "running_here": running_here}),
-            views,
-            next.map(|c| c.encode()),
-        ))
-    })
-    .await?;
-    Ok(Json(json!({
-        "runner": runner,
-        "counts": counts,
-        "tasks": tasks,
-        "next_cursor": next,
-    })))
+    Ok((filter, after, limit))
 }
 
 /// The `runner` object of the tasks list: null without a runner.
@@ -2242,11 +2595,11 @@ async fn post_stop(
     body: axum::body::Bytes,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     crate::api::empty_object(&body)?;
-    let space = member_of(&state, &sid, &who).await?;
-    if !wire::valid_task_id(&tid) {
+    if crate::config::validate_id(&sid).is_err() || !wire::valid_task_id(&tid) {
         return Err(ApiError::not_found("no such task"));
     }
-    match request_stop(&state, &space.id, &tid, Stopper::Person(who.id.clone()))
+    // Membership is checked in the transaction that requests the stop.
+    match request_stop(&state, &sid, &tid, Stopper::Person(who.id.clone()))
         .await
         .map_err(ApiError::internal)?
     {

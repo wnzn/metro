@@ -133,9 +133,8 @@ runner serves and placed in system prompts, so it is validated strictly in
 - `shell`: `/bin/sh` or `cmd.exe`, else null. `sandbox`: `none` or `docker`.
 - `features`: known values only (`tasks_v1`); unknown ones are ignored.
 
-Stored durably in a new table, written only when the value changes (the
-server keeps the last written value per key in memory to avoid a write per
-claim):
+Stored durably in a new table. The database compares the values and orders
+observations even when two server processes briefly overlap:
 
 ```sql
 CREATE TABLE IF NOT EXISTS runner_hosts (
@@ -143,7 +142,8 @@ CREATE TABLE IF NOT EXISTS runner_hosts (
     platform    TEXT NOT NULL,               -- validated JSON object
     features    TEXT NOT NULL,               -- JSON array
     generation  INTEGER,                     -- dedicated token: runner generation, like runner_capabilities
-    reported_at INTEGER NOT NULL
+    reported_at INTEGER NOT NULL,            -- milliseconds; when the values changed
+    observed_at INTEGER NOT NULL             -- nanoseconds; latest accepted observation
 );
 ```
 
@@ -163,9 +163,9 @@ Semantics (implemented in L4):
   (never claimed on this database), or, for a dedicated token, no row for
   the Space's current runner generation (a new token claims afresh).
 - Every read (capabilities, runner views, the tasks list, runs) goes
-  through the database, so every server process on it agrees. A per-process
-  memory copy only throttles writes: a claim writes when the values differ
-  from what *this* process last wrote.
+  through the database, so every server process on it agrees. An unchanged
+  report advances `observed_at` but leaves `reported_at` unchanged. The
+  write refuses older observations and superseded dedicated generations.
 
 ### 2.3 Where it shows
 
@@ -400,6 +400,11 @@ take effect at that exchange.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)
 
+In the reconciliation transaction, Metro rechecks the presented token
+and the runner generations seen at authentication. A token refused since
+authentication gets `401`; a still-valid token with a changed assignment
+snapshot gets `409` and retries. Neither changes rows or gets read orders.
+
 For each reported task, the server checks the row exists, its `runner_key`
 is this credential's key, its Space is served by this credential now, and
 the Space's current fence (`spaces.runner_drop_before`) equals the row's
@@ -411,8 +416,8 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
 - `ended` → in one transaction: set the ended state and fields, store
   `final_tail` (≤ 4 KiB), write the `task_ended` event, insert the
   `pending_wakes` row (§4). Ended rows the runner still reports are ignored
-  (idempotent), except that an ended row whose `final_tail` is still null
-  takes the first tail reported for it later (the runner deferred it, §3.4).
+  (idempotent), except that a missing or provisional `final_tail` takes the
+  first confirmed final tail reported later (the runner deferred it, §3.4).
 - `failed` (any reason), an unknown `how` and an unknown state are stored as
   `lost` / `runner_lost`, keeping any exit code or signal reported.
 - Rows in `stopping` are listed in `stop` on every response until they end.
@@ -431,11 +436,12 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
   After a server start the baseline is the start time. If that runner reports
   the task again later, the row is ended, so the runner is told to stop it.
 
-An end reported for a row the start result hasn't confirmed yet
-(`instance` still null) is not recorded: the row stays live, so the start
+An end reported for a row whose start result hasn't been processed yet
+(`start_ack` false, independent of whether the runner observed it) is not
+recorded: the row stays live, so the start
 result ends it without a wake (the tool result already says it ended), or,
 if the start result says it runs, the next report ends it and wakes the
-agent. Any end of a row whose `instance` is still null (an assignment
+agent. Any end of a row whose `start_ack` is false (an assignment
 change, the sweeper) writes `wake: "none"`: the start tool reports it.
 
 Report times are shared through the database (`runner_task_reports`:
@@ -651,9 +657,11 @@ transaction:
   out others. There is no cap: the list is paged, `limit` tasks per page
   (default 50, 1–200), and `next_cursor` (opaque; null on the last page)
   passed back as `cursor` gives the next page, so every task is reachable.
-  A cursor is keyset-based (it resumes after the last row's sort key), so
-  tasks starting or ending between pages never repeat a row in the same
-  group. `counts` are always the Space's totals (`running` counts running
+  A cursor uses the first page's database revision: new tasks wait for
+  a fresh traversal, and tasks ending between pages keep their original
+  sort group but display their current state. Continue with the same room
+  and state filters. Deleted or purged records do not appear. `counts` are
+  always the Space's totals (`running` counts running
   and stopping tasks), whatever the page. `tail` is the in-memory tail for live tasks (null
   after a server restart until the next report) and `final_tail` for ended
   ones.
@@ -696,6 +704,10 @@ says so (§5.5) and nothing is offered.
 Every call rechecks membership, the allowlist and the runner's assignment.
 A `task_id` from another Space is "no such task". Tool results go through the
 existing `tool_result` events and `max_tool_output_to_model` truncation.
+For output reads, L5 passes those checks as the admission guard to
+`tasks::read_output_checked`. The guard and the task lookup share the
+order's transaction. A refusal queues nothing; the runner wait happens
+after commit, and dropping that wait removes its pending order.
 
 ### 5.4 Events (activity only; never messages, model history or indexed)
 
