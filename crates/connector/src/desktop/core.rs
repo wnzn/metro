@@ -85,10 +85,11 @@ mod tests {
         fn begin_shutdown(&self) -> crate::desktop::local::BoxFut<'_, ()> {
             Box::pin(async { self.0.lock().unwrap().push("tools.begin_shutdown") })
         }
-        fn finish_background(&self) -> crate::desktop::local::BoxFut<'_, ()> {
+        fn finish_background(&self) -> crate::desktop::local::BoxFut<'_, bool> {
             Box::pin(async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 self.0.lock().unwrap().push("tools.finish_background");
+                true
             })
         }
     }
@@ -1101,14 +1102,17 @@ impl Desktop {
         self.close_session().await;
         // Background tasks of this computer's runner, stopping since the
         // sign-out above: let them end and send their last report.
-        if let Some(t) = &self.cfg.tools {
-            t.finish_background().await;
-        }
-        if let Some(h) = &self.cfg.local {
+        let tasks_confirmed = if let Some(t) = &self.cfg.tools {
+            t.finish_background().await
+        } else {
+            true
+        };
+        let server_confirmed = if let Some(h) = &self.cfg.local {
             h.shutdown_confirmed().await
         } else {
             true
-        }
+        };
+        tasks_confirmed && server_confirmed
     }
 
     // ---------------------------------------------------------------- connections

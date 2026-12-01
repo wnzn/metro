@@ -485,7 +485,7 @@ async fn launch(
     drop(desktop);
     if let (Some(req), Some(u)) = (apply_request, updater) {
         if !stopped {
-            return Err((EventKind::LauncherStartFailed, "the update was not started because the local workspace did not stop. Close Metro and try again.".into()));
+            return Err((EventKind::LauncherStartFailed, "the update was not started because Metro couldn't confirm that background tasks and the local workspace stopped. Close Metro and try again.".into()));
         }
         return Ok(
             match update::apply(&u, req, root, lock.expect("primary updater")).await {
@@ -688,6 +688,7 @@ mod shutdown_tests {
     /// or (`stuck`) the background tasks never finish.
     struct Slow {
         stuck: bool,
+        confirmed: bool,
     }
 
     impl ToolsHook for Slow {
@@ -708,13 +709,15 @@ mod shutdown_tests {
                 SESSION_CLOSE_WAIT - Duration::from_secs(1),
             ))
         }
-        fn finish_background(&self) -> BoxFut<'_, ()> {
+        fn finish_background(&self) -> BoxFut<'_, bool> {
             let stuck = self.stuck;
+            let confirmed = self.confirmed;
             Box::pin(async move {
                 if stuck {
                     std::future::pending::<()>().await;
                 }
-                tokio::time::sleep(EXIT_WAIT - Duration::from_secs(1)).await
+                tokio::time::sleep(EXIT_WAIT - Duration::from_secs(1)).await;
+                confirmed
             })
         }
     }
@@ -731,22 +734,22 @@ mod shutdown_tests {
         }
     }
 
-    fn desktop(t: &tempfile::TempDir, stuck: bool) -> Arc<Desktop> {
+    fn desktop(t: &tempfile::TempDir, stuck: bool, confirmed: bool) -> Arc<Desktop> {
         let root = t.path().join("desktop");
         metro_connector::desktop::store::prepare_private_dir(&root).unwrap();
         let mut cfg = DesktopConfig::new(
             root,
             true,
-            Some(Arc::new(Slow { stuck }) as Arc<dyn LocalWorkspaceHost>),
+            Some(Arc::new(Slow { stuck, confirmed }) as Arc<dyn LocalWorkspaceHost>),
         );
-        cfg.tools = Some(Arc::new(Slow { stuck }));
+        cfg.tools = Some(Arc::new(Slow { stuck, confirmed }));
         Desktop::new(cfg)
     }
 
     #[tokio::test(start_paused = true)]
     async fn exit_waits_for_session_close_task_drain_and_local_server() {
         let t = tempfile::tempdir().unwrap();
-        let d = desktop(&t, false);
+        let d = desktop(&t, false, true);
         let t0 = tokio::time::Instant::now();
         // About 37 s of work: more than the old 15 s budget, within the new.
         assert!(super::stop_desktop(&d).await);
@@ -757,9 +760,18 @@ mod shutdown_tests {
     #[tokio::test(start_paused = true)]
     async fn exit_gives_up_at_the_deadline() {
         let t = tempfile::tempdir().unwrap();
-        let d = desktop(&t, true);
+        let d = desktop(&t, true, true);
         let t0 = tokio::time::Instant::now();
         assert!(!super::stop_desktop(&d).await);
         assert_eq!(t0.elapsed(), SHUTDOWN_DEADLINE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_inner_drain_failure_refuses_update_even_before_the_launcher_deadline() {
+        let t = tempfile::tempdir().unwrap();
+        let d = desktop(&t, false, false);
+        let t0 = tokio::time::Instant::now();
+        assert!(!super::stop_desktop(&d).await);
+        assert!(t0.elapsed() < SHUTDOWN_DEADLINE);
     }
 }

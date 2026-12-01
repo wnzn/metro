@@ -27,8 +27,8 @@
 //!   and transport failures are retried and never stop anything. There is
 //!   no lease (owner decision): tasks keep running while the server can't
 //!   be reached, and a Stop or a refusal takes effect at the next answer.
-//! - **Crash cleanup** (Unix): `tasks-state.json` (mode 600) in the runner's
-//!   identity folder records each running task's process group, pid and
+//! - **Crash cleanup** (Unix): bounded mode-600 files in the runner's
+//!   identity folder record each running task's process group, pid and
 //!   start time. Linux uses matching records from the current boot and only
 //!   signals through a pidfd. Without a stable handle recovery does not
 //!   signal; see design §3.5. Windows uses a job object.
@@ -36,6 +36,10 @@
 //!   (`platform`, with `features: ["tasks_v1"]`).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+
+mod journal;
+#[cfg(all(test, unix))]
+pub(super) use journal::DIR as JOURNAL_DIR;
 use std::fs::File;
 use std::path::Path;
 use std::process::Stdio;
@@ -48,7 +52,7 @@ use metro_runner_ext::tasks::{
     ReportedState, ReportedTask, Sandbox, StartArgs, StartResult, StartState, TaskOrders,
     TaskReport,
 };
-use serde_json::{Value, json};
+
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
 
@@ -62,11 +66,6 @@ const DRAIN: Duration = Duration::from_secs(2);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(8);
 /// How long a shutdown's last report may take.
 const LAST_REPORT_WAIT: Duration = Duration::from_secs(5);
-/// The crash state file in the runner's identity folder.
-pub const STATE_FILE: &str = "tasks-state.json";
-const STATE_TMP: &str = "tasks-state.json.tmp";
-const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
-
 const SHUTTING_DOWN: &str = "this computer's runner is stopping, so it starts no new tasks";
 const REFUSED: &str = "the Metro server no longer accepts this computer's runner for background \
      tasks, so it starts no new ones (its tasks were stopped)";
@@ -201,6 +200,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Ring {
     buf: VecDeque<u8>,
     total: u64,
+    expired_tail: Option<String>,
     /// Bumped on every write: the tail changed.
     version: u64,
 }
@@ -229,9 +229,19 @@ impl Ring {
     }
 
     fn tail(&self) -> String {
+        if let Some(tail) = &self.expired_tail {
+            return tail.clone();
+        }
         let n = self.buf.len().min(wire::TAIL_BYTES);
         let raw: Vec<u8> = self.buf.range(self.buf.len() - n..).copied().collect();
         wire::tail_from_raw(&raw)
+    }
+
+    fn expire(&mut self) {
+        if self.expired_tail.is_none() {
+            self.expired_tail = Some(self.tail());
+            self.buf = VecDeque::new();
+        }
     }
 
     fn answer(&self, order: &ReadOrder) -> ReadAnswer {
@@ -267,18 +277,13 @@ pub struct StateFile {
 }
 
 /// A running task's process group as recorded for crash cleanup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProcRecord {
     pid: i64,
     pgid: i64,
     start_time: u64,
 }
-
-/// Every table's running tasks, by instance: `{"v": 2, "instances": {"ri-…":
-/// [{"id", "pid", "pgid", "start_time"}]}}`. A table only ever replaces its
-/// own entry, so a table still stopping its tasks (an earlier registration)
-/// and the next one share the file safely.
-type StateMap = BTreeMap<String, Vec<(String, ProcRecord)>>;
 
 /// Instances whose table is alive in this process: never swept.
 static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -295,139 +300,9 @@ fn boot_id() -> Option<&'static str> {
     .as_deref()
 }
 
-fn records(list: &Value) -> Vec<(String, ProcRecord)> {
-    list.as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|t| {
-            let n = |k: &str| t.get(k).and_then(Value::as_i64);
-            Some((
-                t.get("id")?.as_str()?.to_owned(),
-                ProcRecord {
-                    pid: n("pid")?,
-                    pgid: n("pgid")?,
-                    start_time: t.get("start_time")?.as_u64()?,
-                },
-            ))
-        })
-        .collect()
-}
-
-impl StateFile {
-    /// The file as stored (an unreadable one counts as empty). Call with
-    /// `store_lock` held.
-    fn load(dir: &File) -> StateMap {
-        let Ok(Some(Some(bytes))) = super::store::read_capped(dir, STATE_FILE, MAX_STATE_BYTES)
-        else {
-            return StateMap::new();
-        };
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-            return StateMap::new();
-        };
-        // Process start times are measured since boot. Never use an old
-        // or unmarked journal to identify a process in this boot.
-        #[cfg(target_os = "linux")]
-        if boot_id().is_none() || boot_id() != v["boot_id"].as_str() {
-            return StateMap::new();
-        }
-        if let Some(m) = v.get("instances").and_then(Value::as_object) {
-            return m.iter().map(|(k, l)| (k.clone(), records(l))).collect();
-        }
-        // The first layout: one instance.
-        match v.get("instance").and_then(Value::as_str) {
-            Some(i) => StateMap::from([(i.to_owned(), records(&v["tasks"]))]),
-            None => StateMap::new(),
-        }
-    }
-
-    /// Call with `store_lock` held.
-    fn store(dir: &File, map: &StateMap) -> std::io::Result<()> {
-        let instances: serde_json::Map<String, Value> = map
-            .iter()
-            .map(|(i, entries)| {
-                let list: Vec<Value> = entries
-                    .iter()
-                    .map(|(id, p)| {
-                        json!({"id": id, "pid": p.pid, "pgid": p.pgid, "start_time": p.start_time})
-                    })
-                    .collect();
-                (i.clone(), Value::from(list))
-            })
-            .collect();
-        let state = json!({"v": 2, "instances": instances});
-        #[cfg(target_os = "linux")]
-        let state = {
-            let mut state = state;
-            let boot = boot_id().ok_or_else(|| std::io::Error::other("missing Linux boot id"))?;
-            state["boot_id"] = json!(boot);
-            state
-        };
-        let data = serde_json::to_vec(&state).expect("serializable");
-        if data.len() as u64 > MAX_STATE_BYTES {
-            return Err(std::io::Error::other("the task journal is too large"));
-        }
-        let r = super::store::write_atomic(dir, STATE_FILE, STATE_TMP, &data);
-        if r.is_err() {
-            eprintln!("metro-desktop: couldn't save the background tasks' state file");
-        }
-        r
-    }
-
-    /// Replace `instance`'s entry with what `entries` returns, which is
-    /// called with `store_lock` held, so a later snapshot is always written
-    /// after an earlier one (never overwritten by it). Blocking.
-    fn update(
-        &self,
-        instance: &str,
-        entries: impl FnOnce() -> Vec<(String, ProcRecord)>,
-    ) -> std::io::Result<()> {
-        let _g = lock(&self.store_lock);
-        let entries = entries();
-        let dir = (self.open)(true)?;
-        let mut map = Self::load(&dir);
-        let before = map.get(instance).cloned();
-        if entries.is_empty() {
-            map.remove(instance);
-        } else {
-            map.insert(instance.to_owned(), entries.clone());
-        }
-        if before != map.get(instance).cloned() {
-            Self::store(&dir, &map)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    fn read(&self) -> StateMap {
-        let _g = lock(&self.store_lock);
-        (self.open)(false)
-            .map(|d| Self::load(&d))
-            .unwrap_or_default()
-    }
-
-    /// Kill what tables no longer alive in this process left running (the
-    /// app crashed or was killed) and drop their entries. Blocking.
-    fn sweep(&self) -> usize {
-        let _g = lock(&self.store_lock);
-        let Ok(dir) = (self.open)(false) else {
-            return 0;
-        };
-        let mut map = Self::load(&dir);
-        let live = lock(&LIVE).clone();
-        let dead: Vec<String> = map.keys().filter(|i| !live.contains(*i)).cloned().collect();
-        if dead.is_empty() {
-            return 0;
-        }
-        let mut killed = 0;
-        for i in dead {
-            for (_, p) in map.remove(&i).unwrap_or_default() {
-                killed += usize::from(kill_if_same(&p));
-            }
-        }
-        let _ = Self::store(&dir, &map);
-        killed
-    }
+#[cfg(not(target_os = "linux"))]
+fn boot_id() -> Option<&'static str> {
+    None
 }
 
 /// `(process group, start time)` of a live process, for crash cleanup.
@@ -586,9 +461,8 @@ struct Task {
     acked: Option<(u64, bool)>,
     end: Option<TaskEnd>,
     stop: watch::Sender<Option<EndedReason>>,
-    done: watch::Receiver<bool>,
+    done: watch::Receiver<Option<bool>>,
     forget_on_end: bool,
-    proc: Option<ProcRecord>,
     published: bool,
 }
 
@@ -753,6 +627,7 @@ struct Shared {
     hosted: Hosted,
     table: Mutex<Table>,
     closing: AtomicBool,
+    unconfirmed: AtomicBool,
     wake: Notify,
     /// The runner token reports use and what its exchanges meant. Held for
     /// the whole of each report.
@@ -767,31 +642,29 @@ impl Drop for Shared {
 }
 
 impl Shared {
-    /// Record the running tasks' process groups in the state file, on a
-    /// blocking thread. The table is read with the file's lock held, so
-    /// writes land in the order of the snapshots they hold.
-    async fn save_state(self: &Arc<Self>) -> std::io::Result<()> {
-        if self.state.is_none() {
+    async fn journal(
+        &self,
+        id: &str,
+        process: Option<ProcRecord>,
+        save: bool,
+    ) -> std::io::Result<()> {
+        let (Some(sf), Some(process)) = (self.state.clone(), process) else {
             return Ok(());
-        }
-        let me = self.clone();
+        };
+        let (instance, id) = (self.instance.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
-            let Some(sf) = &me.state else { return Ok(()) };
-            sf.update(&me.instance, || {
-                lock(&me.table)
-                    .tasks
-                    .iter()
-                    .filter(|(_, t)| t.end.is_none())
-                    .filter_map(|(id, t)| t.proc.map(|p| (id.clone(), p)))
-                    .collect()
-            })
+            if save {
+                sf.save(&instance, &id, process)
+            } else {
+                sf.forget(&instance, &id, process)
+            }
         })
         .await
-        .unwrap_or_else(|_| Err(std::io::Error::other("the state file writer failed")))
+        .unwrap_or_else(|_| Err(std::io::Error::other("the task journal writer failed")))
     }
 
     /// Ask every running task to stop; `refuse` new starts from now on.
-    fn stop_everything(&self, refuse: &'static str) -> Vec<watch::Receiver<bool>> {
+    fn stop_everything(&self, refuse: &'static str) -> Vec<watch::Receiver<Option<bool>>> {
         let mut t = lock(&self.table);
         t.refuse = Some(refuse);
         let dones = t
@@ -808,14 +681,22 @@ impl Shared {
         dones
     }
 
-    /// Ended tasks past their retention.
+    /// Release the full output at the retention deadline, even if the
+    /// terminal report still needs its bounded tail and metadata.
     fn expire(&self) {
-        lock(&self.table).tasks.retain(|_, t| {
-            !t.end_acknowledged()
-                || t.end
-                    .as_ref()
-                    .is_none_or(|e| e.since.elapsed() < wire::RETAIN_ENDED)
-        });
+        lock(&self.table).tasks.retain(|_, t| !Self::expire_task(t));
+    }
+
+    fn expire_task(task: &Task) -> bool {
+        if task
+            .end
+            .as_ref()
+            .is_none_or(|e| e.since.elapsed() < wire::RETAIN_ENDED)
+        {
+            return false;
+        }
+        lock(&task.out).expire();
+        task.end_acknowledged()
     }
 
     fn busy(&self) -> bool {
@@ -943,7 +824,10 @@ impl Shared {
                 continue;
             }
             let a = match t.tasks.get(&order.task_id) {
-                Some(task) => lock(&task.out).answer(order),
+                Some(task) => {
+                    Self::expire_task(task);
+                    lock(&task.out).answer(order)
+                }
                 None => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
             };
             t.answers.push(a);
@@ -955,7 +839,7 @@ impl Shared {
     }
 
     /// A task's process is gone and its output read: record how it ended.
-    fn finish(&self, id: &str, ended: Ended) {
+    fn finish(self: &Arc<Self>, id: &str, ended: Ended) {
         {
             let mut t = lock(&self.table);
             if let Some(task) = t.tasks.get_mut(id) {
@@ -964,13 +848,25 @@ impl Shared {
                     at: now_ms().max(task.started_at),
                     since: Instant::now(),
                 });
-                task.proc = None;
                 task.acked = None;
                 if task.forget_on_end {
                     t.tasks.remove(id);
                 }
             }
         }
+        // Independent of the ordinary report loop, which can be offline or
+        // waiting for HTTP. Do not keep the table alive just for the timer.
+        let shared = Arc::downgrade(self);
+        let id = id.to_owned();
+        tokio::spawn(async move {
+            tokio::time::sleep(wire::RETAIN_ENDED).await;
+            if let Some(shared) = shared.upgrade() {
+                let mut table = lock(&shared.table);
+                if table.tasks.get(&id).is_some_and(Self::expire_task) {
+                    table.tasks.remove(&id);
+                }
+            }
+        });
         self.wake.notify_one();
     }
 }
@@ -1040,13 +936,14 @@ async fn channel(shared: Arc<Shared>, gate: Gate) {
 /// What a task's supervisor owns.
 struct Supervised {
     id: String,
+    proc: Option<ProcRecord>,
     child: tokio::process::Child,
     tree: platform::Tree,
     stop: watch::Receiver<Option<EndedReason>>,
-    done: watch::Sender<bool>,
+    done: watch::Sender<Option<bool>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
     /// The start job waiting for the task's record to be saved.
-    ready: tokio::sync::oneshot::Sender<Result<(), String>>,
+    ready: tokio::sync::oneshot::Sender<Result<u64, String>>,
 }
 
 /// Owns the task's process from the moment it is registered (a spawned
@@ -1060,6 +957,7 @@ struct Supervised {
 async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     let Supervised {
         id,
+        proc,
         mut child,
         tree,
         mut stop,
@@ -1068,41 +966,50 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
         ready,
     } = sv;
     let persisted = async {
-        shared.save_state().await?;
+        shared.journal(&id, proc, true).await?;
+        if stop.borrow().is_some() {
+            return Err(std::io::Error::other("the runner stopped before launch"));
+        }
         if cfg!(unix) {
             let mut input = child
                 .stdin
                 .take()
                 .ok_or_else(|| std::io::Error::other("missing task execution gate"))?;
-            if stop.borrow().is_some() {
-                return Err(std::io::Error::other("the runner stopped before launch"));
-            }
             input.write_all(b"go\n").await?;
         }
         Ok::<(), std::io::Error>(())
     }
     .await;
     if let Err(e) = persisted {
-        platform::kill_before_wait(&mut child, &tree);
-        let _ = child.wait().await;
+        let signalled = platform::kill_before_wait(&mut child, &tree);
+        let reaped = child.wait().await.is_ok();
+        let confirmed = signalled && reaped && containment_stopped(&tree).await;
+        if !confirmed {
+            shared.unconfirmed.store(true, Ordering::Release);
+        }
         for r in readers {
             r.abort();
         }
         lock(&shared.table).tasks.remove(&id);
-        let _ = shared.save_state().await;
+        let _ = done.send(Some(confirmed));
+        if confirmed {
+            let _ = shared.journal(&id, proc, false).await;
+        }
         shared.wake.notify_one();
-        let _ = done.send(true);
         let _ = ready.send(Err(format!(
             "couldn't save the task's record for crash cleanup ({:?}); it was stopped",
             e.kind()
         )));
         return;
     }
-    if let Some(task) = lock(&shared.table).tasks.get_mut(&id) {
-        task.published = true;
-    }
+    let generation = {
+        let mut table = lock(&shared.table);
+        table.tasks.get_mut(&id).expect("reserved task").published = true;
+        table.generation += 1;
+        table.generation
+    };
     shared.wake.notify_one();
-    let _ = ready.send(Ok(()));
+    let _ = ready.send(Ok(generation));
     // The group is only ever signalled while the shell is verified unreaped
     // (its pid keeps the group id from being reused); `wait_then_kill_group`
     // kills what the shell left behind, disarms the tree, then reaps.
@@ -1124,8 +1031,15 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
                 Err(_) => {
                     // Still unreaped (nothing reaped it yet): kill the
                     // group, disarm, then reap.
-                    platform::kill_before_wait(&mut child, &tree);
-                    child.wait().await
+                    let signalled = platform::kill_before_wait(&mut child, &tree);
+                    let status = child.wait().await;
+                    if signalled {
+                        status
+                    } else {
+                        Err(std::io::Error::other(
+                            "could not confirm process-group cleanup",
+                        ))
+                    }
                 }
             }
         }
@@ -1137,12 +1051,15 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
             let _ = r.await;
         }
     }
+    let confirmed = status.is_ok() && containment_stopped(&tree).await;
     drop(tree);
     // A stop asked for while it was ending still counts as a stop.
     let reason = *stop.borrow();
-    let ended = match status {
-        Err(_) => Ended::wait_failed(),
-        Ok(s) => {
+    if !confirmed {
+        shared.unconfirmed.store(true, Ordering::Release);
+    }
+    let ended = match (confirmed, status) {
+        (true, Ok(s)) => {
             let (code, signal) = exit_parts(&s);
             match reason {
                 Some(r) => Ended {
@@ -1158,10 +1075,27 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
                 },
             }
         }
+        _ => Ended::wait_failed(),
     };
     shared.finish(&id, ended);
-    let _ = shared.save_state().await;
-    let _ = done.send(true);
+    let _ = done.send(Some(confirmed));
+    if confirmed {
+        let _ = shared.journal(&id, proc, false).await;
+    }
+}
+
+async fn containment_stopped(tree: &platform::Tree) -> bool {
+    #[cfg(windows)]
+    {
+        tokio::time::timeout(DRAIN, tree.confirm_empty())
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tree;
+        true // Unix signalling and reaping were checked together.
+    }
 }
 
 fn exit_parts(s: &std::process::ExitStatus) -> (Option<i64>, Option<i32>) {
@@ -1184,14 +1118,14 @@ fn exit_parts(s: &std::process::ExitStatus) -> (Option<i64>, Option<i32>) {
 
 /// What a new table waits for before it reports (and its runner before it
 /// claims): earlier tables of the same runner sending their last report.
-/// Each turns true, or closes, when done.
-pub type Gate = Vec<watch::Receiver<bool>>;
+/// Each returns a completion value, or closes, when its drain is done.
+pub type Gate = Vec<watch::Receiver<Option<bool>>>;
 
 /// Until every table in `gate` is done (each is bounded by its own drain
 /// deadline).
 pub async fn pass(gate: Gate) {
     for mut g in gate {
-        let _ = g.wait_for(|d| *d).await;
+        let _ = g.wait_for(Option::is_some).await;
     }
 }
 
@@ -1225,7 +1159,7 @@ impl TaskHost {
             // Off the runtime; this table's own entries are never swept (it
             // is live), so its first writes may come before or after.
             tokio::task::spawn_blocking(move || {
-                let killed = sf.sweep();
+                let killed = sf.sweep().unwrap_or(0);
                 if killed > 0 {
                     eprintln!(
                         "metro-desktop: stopped {killed} background task(s) left running by an \
@@ -1239,6 +1173,7 @@ impl TaskHost {
             hosted,
             table: Mutex::new(Table::default()),
             closing: AtomicBool::new(false),
+            unconfirmed: AtomicBool::new(false),
             wake: Notify::new(),
             cred: tokio::sync::Mutex::new(Cred {
                 token: Some(token),
@@ -1344,14 +1279,13 @@ impl TaskHost {
         }
         let out = Arc::new(Mutex::new(Ring::default()));
         let (stop_tx, stop_rx) = watch::channel(None);
-        let (done_tx, mut done_rx) = watch::channel(false);
+        let (done_tx, mut done_rx) = watch::channel(None);
         let started_at = now_ms();
         let registered = {
             let mut t = lock(&self.shared.table);
             match admit(&mut t, &args.task_id, space_id) {
                 Err(e) => Err(e),
                 Ok(()) => {
-                    t.generation += 1;
                     t.tasks.insert(
                         args.task_id.clone(),
                         Task {
@@ -1363,22 +1297,18 @@ impl TaskHost {
                             stop: stop_tx,
                             done: done_rx.clone(),
                             forget_on_end: false,
-                            proc,
                             published: false,
                         },
                     );
-                    Ok(t.generation)
+                    Ok(())
                 }
             }
         };
-        let generation = match registered {
-            Ok(g) => g,
-            Err(e) => {
-                platform::kill_before_wait(&mut child, &tree);
-                let _ = child.wait().await;
-                return Err(e);
-            }
-        };
+        if let Err(e) = registered {
+            platform::kill_before_wait(&mut child, &tree);
+            let _ = child.wait().await;
+            return Err(e);
+        }
         let readers = [
             child
                 .stdout
@@ -1397,6 +1327,7 @@ impl TaskHost {
             self.shared.clone(),
             Supervised {
                 id: args.task_id.clone(),
+                proc,
                 child,
                 tree,
                 stop: stop_rx,
@@ -1407,12 +1338,12 @@ impl TaskHost {
         ));
         self.shared.wake.notify_one();
         // Acknowledged only once its crash record is saved.
-        match ready_rx.await {
-            Ok(Ok(())) => {}
+        let generation = match ready_rx.await {
+            Ok(Ok(generation)) => generation,
             Ok(Err(e)) => return Err(e),
             Err(_) => return Err("lost track of the task while starting it".into()),
-        }
-        let _ = tokio::time::timeout(wire::START_WAIT, done_rx.wait_for(|d| *d)).await;
+        };
+        let _ = tokio::time::timeout(wire::START_WAIT, done_rx.wait_for(Option::is_some)).await;
         let t = lock(&self.shared.table);
         let ring = lock(&out);
         let (state, exit_code, signal) = match t.tasks.get(&args.task_id).map(|x| &x.end) {
@@ -1440,40 +1371,50 @@ impl TaskHost {
         self.shared.stop_everything(SHUTTING_DOWN);
     }
 
-    /// Stop every task (`runner_shutdown`), wait for them to end (at most
-    /// about 8 s), send one last report (at most 5 s) and stop reporting.
-    pub async fn shutdown(&self) {
+    /// Stop every task (`runner_shutdown`), wait for their supervisors (at
+    /// most about 8 s) and attempt the final report (at most 5 s).
+    /// `true` confirms local process cleanup, not report delivery.
+    pub async fn shutdown(&self) -> bool {
+        self.shutdown_with(SHUTDOWN_WAIT, LAST_REPORT_WAIT).await
+    }
+
+    async fn shutdown_with(&self, wait: Duration, report_wait: Duration) -> bool {
         self.shared.closing.store(true, Ordering::Release);
         let dones = self.shared.stop_everything(SHUTTING_DOWN);
-        let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
+        let deadline = tokio::time::Instant::now() + wait;
+        let final_deadline = deadline + report_wait;
+        // Cancel the ordinary request before taking its credential lock.
+        // A cancelled HTTP request may still reach the server; instance
+        // fencing is the server's job, not this ordering.
+        self.stop_channel().await;
+        let mut confirmed = true;
         for mut d in dones {
-            let _ = tokio::time::timeout_at(deadline, d.wait_for(|x| *x)).await;
+            confirmed &= matches!(
+                tokio::time::timeout_at(deadline, d.wait_for(Option::is_some)).await,
+                Ok(Ok(result)) if *result == Some(true)
+            );
         }
+        confirmed &= !self.shared.unconfirmed.load(Ordering::Acquire);
         // A replacement may itself be stopped before activation. It must
         // not put even an empty final report ahead of its predecessor.
         if self
             .gate
             .iter()
-            .any(|g| !*g.borrow() && g.has_changed().is_ok())
+            .any(|g| g.borrow().is_none() && g.has_changed().is_ok())
         {
-            self.stop_channel().await;
-            return;
+            return confirmed;
         }
-        // Give an already submitted report a chance to finish first. The
-        // channel cannot submit another once `closing` is set.
-        let cred = tokio::time::timeout(Duration::from_secs(1), self.shared.cred.lock()).await;
-        self.stop_channel().await;
-        let Ok(mut cred) = cred else { return };
-        let Some(token) = cred.token.take() else {
-            return;
-        };
-        if let Some(sent) = self.shared.snapshot() {
-            let _ = tokio::time::timeout(
-                LAST_REPORT_WAIT,
-                self.shared.hosted.post_tasks(&token, &sent.body),
-            )
-            .await;
-        }
+        let final_deadline = final_deadline.min(tokio::time::Instant::now() + report_wait);
+        let _ = tokio::time::timeout_at(final_deadline, async {
+            let Some(token) = self.shared.cred.lock().await.token.take() else {
+                return;
+            };
+            if let Some(sent) = self.shared.snapshot() {
+                let _ = self.shared.hosted.post_tasks(&token, &sent.body).await;
+            }
+        })
+        .await;
+        confirmed
     }
 
     async fn stop_channel(&self) {

@@ -79,10 +79,10 @@ pub trait ToolsHook: Send + Sync + 'static {
     fn begin_shutdown(&self) -> BoxFut<'_, ()> {
         Box::pin(async {})
     }
-    /// App exit, after `stop_all`: wait (bounded) for work `stop_all` left
-    /// finishing in the background, such as background tasks being stopped.
-    fn finish_background(&self) -> BoxFut<'_, ()> {
-        Box::pin(async {})
+    /// App exit: wait (bounded) for work left by `stop_all`. `true` confirms
+    /// that owned processes stopped, regardless of final-report delivery.
+    fn finish_background(&self) -> BoxFut<'_, bool> {
+        Box::pin(async { true })
     }
 }
 

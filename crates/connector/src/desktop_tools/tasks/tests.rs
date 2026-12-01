@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::{Value, json};
 
 use std::collections::VecDeque;
 
@@ -206,7 +207,7 @@ fn ring_keeps_the_last_mebibyte_with_absolute_offsets() {
 /// A table entry without a process, for admission tests.
 fn bare_task(t: &mut Table, n: u64) {
     let (stop, _) = watch::channel(None);
-    let (_, done) = watch::channel(false);
+    let (_, done) = watch::channel(None);
     t.tasks.insert(
         tid(n),
         Task {
@@ -218,7 +219,6 @@ fn bare_task(t: &mut Table, n: u64) {
             stop,
             done,
             forget_on_end: false,
-            proc: None,
             published: true,
         },
     );
@@ -763,26 +763,14 @@ async fn reconnecting_the_same_runner_keeps_its_tasks() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_ones() {
-    use std::os::unix::process::CommandExt;
-    let t = tempfile::tempdir().unwrap();
-    let root = Arc::new(super::super::store::open_root(&t.path().join("tools")).unwrap());
-    let sf = {
-        let root = root.clone();
-        StateFile {
-            open: Arc::new(move |create| super::super::store::subdir(&root, "id", create)),
-            store_lock: Arc::default(),
-        }
+async fn the_journal_records_live_tasks_and_recovers_only_matching_processes() {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    let state = folder();
+    let file = state.file.try_clone().unwrap();
+    let sf = StateFile {
+        open: Arc::new(move |_| file.try_clone()),
+        store_lock: Arc::default(),
     };
-    let read_file = || -> Value {
-        let dir = super::super::store::subdir(&root, "id", false).unwrap();
-        let b = super::super::store::read_capped(&dir, STATE_FILE, MAX_STATE_BYTES)
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        serde_json::from_slice(&b).unwrap()
-    };
-    // Two leftovers of an earlier run, each in its own group.
     let spawn = || {
         std::process::Command::new("sleep")
             .arg("60")
@@ -791,78 +779,24 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
             .unwrap()
     };
     let (mut a, mut b, mut c) = (spawn(), spawn(), spawn());
-    let (pa, pb, pc) = (a.id() as i64, b.id() as i64, c.id() as i64);
-    let start_of = |p| proc_identity(p).map(|(_, s)| s);
-    let (sa, sb) = (start_of(pa), start_of(pb));
-    if cfg!(any(target_os = "linux", target_os = "macos")) {
-        assert!(sa.is_some() && sb.is_some());
-    }
-    let entries = vec![
-        (
-            tid(20),
-            ProcRecord {
-                pid: pa,
-                pgid: pa,
-                start_time: sa.unwrap_or(0),
-            },
-        ),
-        // A reused pid: the start time differs, so it is left alone.
-        (
-            tid(21),
-            ProcRecord {
-                pid: pb,
-                pgid: pb,
-                start_time: sb.unwrap_or(0) + 1,
-            },
-        ),
-    ];
+    let process = |child: &std::process::Child, delta| {
+        let pid = i64::from(child.id());
+        let (pgid, start_time) = proc_identity(pid).unwrap();
+        ProcRecord {
+            pid,
+            pgid,
+            start_time: start_time + delta,
+        }
+    };
     let dead = wire::instance_id(1);
-    #[cfg(target_os = "linux")]
-    {
-        let dir = (sf.open)(true).unwrap();
-        let stale = json!({"v": 2, "boot_id": "previous-boot", "instances": {
-            (dead.clone()): [{"id": tid(20), "pid": pa, "pgid": pa, "start_time": sa.unwrap()}]
-        }});
-        super::super::store::write_atomic(
-            &dir,
-            STATE_FILE,
-            STATE_TMP,
-            &serde_json::to_vec(&stale).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(sf.sweep(), 0);
-        assert!(a.try_wait().unwrap().is_none());
-    }
-    sf.update(&dead, || entries.clone()).unwrap();
-    // A table still alive in this process (one stopping its tasks) is never
-    // swept, whatever it holds.
     let alive = wire::instance_id(2);
     lock(&LIVE).insert(alive.clone());
-    let kept = vec![(
-        tid(23),
-        ProcRecord {
-            pid: pc,
-            pgid: pc,
-            start_time: start_of(pc).unwrap_or(0),
-        },
-    )];
-    sf.update(&alive, || kept.clone()).unwrap();
-    assert_eq!(
-        sf.read(),
-        StateMap::from([(dead.clone(), entries), (alive.clone(), kept.clone())])
-    );
-
-    let (hosted, _f) = fake().await;
-    let host = TaskHost::new(
-        "rn-1",
-        "k",
-        hosted,
-        Secret::new("metro_rt_v2_a"),
-        Some(sf.clone()),
-        Vec::new(),
-    );
+    sf.save(&dead, &tid(20), process(&a, 0)).unwrap();
+    sf.save(&dead, &tid(21), process(&b, 1)).unwrap();
+    sf.save(&alive, &tid(23), process(&c, 0)).unwrap();
+    sf.sweep().unwrap();
     #[cfg(target_os = "linux")]
-    if pidfd::open(pa as libc::pid_t).is_some() {
+    if pidfd::open(a.id() as libc::pid_t).is_some() {
         use std::os::unix::process::ExitStatusExt;
         until("verified orphan to be reaped", 5, || {
             a.try_wait().unwrap().is_some()
@@ -871,50 +805,47 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
         assert_eq!(a.wait().unwrap().signal(), Some(libc::SIGKILL));
     }
     #[cfg(target_os = "macos")]
-    assert!(a.try_wait().unwrap().is_none(), "no stable signal handle");
-    assert!(b.try_wait().unwrap().is_none(), "the other one still runs");
-    assert!(
-        c.try_wait().unwrap().is_none(),
-        "a live table's one still runs"
-    );
+    assert!(a.try_wait().unwrap().is_none());
+    assert!(b.try_wait().unwrap().is_none());
+    assert!(c.try_wait().unwrap().is_none());
+    let journal = state.path.join(journal::DIR);
+    assert!(journal.join(format!("{dead}_{}.json", tid(21))).exists());
     for p in [&mut a, &mut b, &mut c] {
         let _ = p.kill();
         let _ = p.wait();
     }
-    // The dead table's entry is gone; the live one's stays.
-    until("the sweep", 5, || !sf.read().contains_key(&dead)).await;
-    assert_eq!(sf.read(), StateMap::from([(alive.clone(), kept)]));
     lock(&LIVE).remove(&alive);
 
-    // A running task is recorded, and dropped once it ends.
+    let (hosted, _f) = fake().await;
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        Some(sf),
+        Vec::new(),
+    );
     let dir = folder();
     let id = tid(22);
     start(&host, &dir, &id, "sleep 300").await;
-    let v = read_file();
-    assert_eq!(v["v"], 2);
-    if cfg!(any(target_os = "linux", target_os = "macos")) {
-        let e = &v["instances"][host.instance()][0];
-        assert_eq!(e["id"], id);
-        assert_eq!(e["pid"], e["pgid"]);
-        assert_eq!(
-            proc_identity(e["pid"].as_i64().unwrap()).map(|(_, s)| s),
-            e["start_time"].as_u64()
-        );
-    }
+    let file = journal.join(format!("{}_{id}.json", host.instance()));
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(v["v"], 3);
+    let p = &v["process"];
+    assert_eq!(
+        proc_identity(p["pid"].as_i64().unwrap()),
+        Some((
+            p["pgid"].as_i64().unwrap(),
+            p["start_time"].as_u64().unwrap()
+        ))
+    );
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     order(&host, stop(&[&id], &[]));
-    until("the end", 10, || host.ended(&id).is_some()).await;
-    until("the entry to go", 5, || {
-        read_file()["instances"].get(host.instance()).is_none()
-    })
-    .await;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let p = t.path().join("tools").join("id").join(STATE_FILE);
-        let mode = std::fs::metadata(p).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
-    host.shutdown().await;
+    until("the record to go", 5, || !file.exists()).await;
+    assert!(host.shutdown().await);
 }
 
 /// A server that answers every request with `status` headers and then
@@ -1107,7 +1038,11 @@ async fn the_command_and_report_wait_for_the_crash_record() {
     assert!(report.tasks.is_empty());
     assert!(!job.is_finished());
     release.send(()).unwrap();
-    assert_eq!(job.await.unwrap().exit_code, Some(0));
+    let started = job.await.unwrap();
+    assert_eq!(started.exit_code, Some(0));
+    assert!(report.generation < started.generation);
+    let final_report = TaskReport::parse(host.shared.snapshot().unwrap().body.as_bytes()).unwrap();
+    assert_eq!(final_report.generation, started.generation);
     assert_eq!(std::fs::read(dir.path.join("marker")).unwrap(), b"ready\n");
     host.shutdown().await;
 }
@@ -1139,6 +1074,113 @@ async fn aborting_a_start_job_leaves_a_supervised_task() {
     until("the end", 10, || host.ended(&id).is_some()).await;
     assert_eq!(host.running(), 0);
     host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_ordinary_report_does_not_prevent_the_final_report_or_stop_confirmation() {
+    let ordinary = Arc::new(Notify::new());
+    let last = Arc::new(Mutex::new(None));
+    let app = axum::Router::new().route(
+        wire::TASKS_PATH,
+        axum::routing::post({
+            let (ordinary, last) = (ordinary.clone(), last.clone());
+            move |body: axum::body::Bytes| {
+                let (ordinary, last) = (ordinary.clone(), last.clone());
+                async move {
+                    let report = TaskReport::parse(&body).unwrap();
+                    if report.tasks.is_empty() {
+                        ordinary.notify_one();
+                        std::future::pending::<()>().await;
+                    }
+                    *lock(&last) = Some(report);
+                    // The process stopped regardless of report delivery.
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let host = host(Hosted::new(&format!("http://{addr}")).unwrap());
+    tokio::time::timeout(Duration::from_secs(5), ordinary.notified())
+        .await
+        .unwrap();
+    let dir = folder();
+    start(&host, &dir, &tid(54), "sleep 300").await;
+    assert!(
+        host.shutdown_with(Duration::from_secs(2), Duration::from_secs(2))
+            .await
+    );
+    let report = lock(&last);
+    let entry = &report.as_ref().unwrap().tasks[0];
+    assert_eq!(
+        entry.ended.unwrap().reason,
+        Some(EndedReason::RunnerShutdown)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn passing_the_inner_process_deadline_does_not_confirm_shutdown() {
+    let (hosted, _) = fake().await;
+    let host = host(hosted);
+    let dir = folder();
+    let id = tid(55);
+    start(&host, &dir, &id, "trap '' TERM; while :; do sleep 1; done").await;
+    assert!(
+        !host
+            .shutdown_with(Duration::from_millis(40), Duration::from_secs(1))
+            .await
+    );
+    assert_eq!(host.running(), 1);
+    until("process to be reaped", 10, || host.running() == 0).await;
+}
+
+#[tokio::test]
+async fn expired_unacknowledged_output_keeps_only_the_tail_and_absolute_end_offset() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    let id = tid(56);
+    let output = vec![b'x'; wire::RING_BYTES + 12];
+    {
+        let mut table = lock(&host.shared.table);
+        bare_task(&mut table, 56);
+        lock(&table.tasks[&id].out).push(&output);
+        end(&mut table, 56, false);
+        table
+            .tasks
+            .get_mut(&id)
+            .unwrap()
+            .end
+            .as_mut()
+            .unwrap()
+            .since = Instant::now() - wire::RETAIN_ENDED;
+    }
+    host.shared.expire();
+    let report = host.shared.snapshot().unwrap();
+    let tail = TaskReport::parse(report.body.as_bytes()).unwrap().tasks[0]
+        .tail
+        .clone()
+        .unwrap();
+    assert_eq!(tail, "x".repeat(wire::TAIL_BYTES));
+    {
+        let table = lock(&host.shared.table);
+        let ring = lock(&table.tasks[&id].out);
+        assert_eq!(ring.buf.capacity(), 0);
+        let answer = ring.answer(&ReadOrder {
+            id: wire::read_id(9),
+            task_id: id.clone(),
+            offset: Some(0),
+            max: 60,
+        });
+        let end = Some(output.len() as u64);
+        assert_eq!((answer.from, answer.to, answer.dropped), (end, end, end));
+        assert_eq!(answer.text.as_deref(), Some(""));
+    }
+    host.shared.apply(TaskOrders::default(), report);
+    host.shared.expire();
+    assert!(!lock(&host.shared.table).tasks.contains_key(&id));
 }
 
 // ---------------------------------------------------------------------------

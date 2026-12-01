@@ -1104,9 +1104,9 @@ impl DesktopTools {
     /// [`runner::EXIT_WAIT`]) for this computer's runner's background tasks
     /// to stop and send their last report. The manager's lock isn't held
     /// meanwhile.
-    pub async fn finish_background(&self) {
+    pub async fn finish_background(&self) -> bool {
         let draining = self.inner.lock().await.runner.draining();
-        draining.wait(runner::EXIT_WAIT).await;
+        draining.wait(runner::EXIT_WAIT).await
     }
 
     /// The id of the personal runner this computer serves right now.

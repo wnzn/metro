@@ -236,8 +236,10 @@ Docker containers for tasks get the extra labels
   docker `docker stop -t 5` then `docker rm -f` then the client's group;
   Windows `TerminateJobObject` (no graceful signal without a console; stated
   in docs).
-- Ended tasks keep their buffer for `RETAIN_ENDED` so the woken agent can
-  read more output, then are dropped.
+- Ended tasks keep their full buffer for `RETAIN_ENDED` so the woken agent
+  can read more output. Afterward the desktop keeps only the bounded tail
+  and metadata if the terminal acknowledgement is still owed. Reads then
+  return an empty range at the original end (`from = to = dropped = total`).
 - Output text sent anywhere is lossy UTF-8 with control characters other
   than `\n` and `\t`, and invisible or bidirectional formatting characters
   (every Unicode `Cf` character, supplementary-plane tags included, plus
@@ -392,8 +394,8 @@ take effect at that exchange.
   its runner starts. Windows needs no sweep: the job object ends the task
   when the app dies, except for the known job-assignment race.
 - **Desktop crash recovery is narrower than a live stop.** It opens a
-  Linux pidfd for a journal from this boot, checks the recorded identity and signals through that
-  handle only. Linux 6.9+ can direct a pidfd signal to the group. Where
+  Linux pidfd for a journal from this boot, checks the recorded identity and
+  signals through that handle only. Linux 6.9+ can direct a pidfd signal to the group. Where
   pidfds work but group signalling does not, Metro stops only the leader;
   descendants may remain. On macOS or if no pidfd is available, the
   desktop does not signal a recovered PID or group: a separate identity
@@ -404,20 +406,33 @@ take effect at that exchange.
   keeps the pid and so the group id). A leader that is no longer its child
   (`ECHILD`) is never signalled again. After the shell exits, the group is
   killed, the tree disarmed, and only then is the shell reaped. The
-  desktop records every live table's tasks per instance in one
-  `tasks-state.json` (`{"v": 2, "instances": {…}}`). On Unix a fixed
-  wrapper waits on a private pipe until the process identity has been
-  saved; EOF leaves the command unrun. A failed save stops and reaps the
-  child without announcing a start. Only instances no longer alive in
-  the app are swept.
+  desktop stores one private, size-bounded record per Unix process in
+  its identity folder's `task-journal-v3/`; there is no aggregate
+  journal admission limit. A fixed wrapper waits on a private pipe until
+  the record and directory entries are synced; EOF leaves the command
+  unrun. A failed save stops and reaps the child without publishing a
+  registration generation. Publishing and assigning `gen` happen together.
+  Only instances no longer alive in the app are swept. The desktop keeps
+  current-boot orphan records which may still describe surviving processes.
+  It preserves corrupt, unsupported and ambiguous legacy journals without
+  signalling from them. A verified previous-boot legacy journal can be
+  archived without signalling. A valid current-boot legacy journal is
+  archived only after all migrated records are durable; intermediate
+  failures do not lose the original.
 - **Handoff (desktop).** A table that is stopping (sign-out, switch, a new
   registration) does so in the background. A new table for the same
   server, account and runner sends no report, and its claim loop takes no
   job, until the old table's last report is done (bounded by its drain
   deadline). App exit starts stopping tasks first and gives the whole exit
   (session close, task drain and last report, local server stop) one
-  deadline. A timed-out request can still have reached the server; strict
-  ordering in that case requires server-side instance fencing.
+  deadline. The desktop cancels and joins the ordinary report loop
+  before attempting the final report. A cancelled or timed-out request
+  can still have reached the server; strict ordering requires server-side
+  instance fencing. The launcher allows an update only when local task
+  cleanup and local server shutdown are confirmed. An unconfirmed local
+  stop is a failure even if the drain attempt returned before the launcher
+  deadline; failed delivery of the final report alone is not a process
+  failure.
 - Self-update replaces the process: graceful shutdown first. See §9, Q5.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)

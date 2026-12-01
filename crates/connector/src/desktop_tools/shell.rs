@@ -195,7 +195,7 @@ pub async fn run(
     // Whatever is still running in the group goes, in every case, while the
     // shell isn't reaped yet (its pid keeps the group id from being reused);
     // then the tree is disarmed so nothing signals that id again.
-    platform::kill_before_wait(&mut child, &tree);
+    let _ = platform::kill_before_wait(&mut child, &tree);
     let _ = child.wait().await;
     for r in readers.into_iter().flatten() {
         let abort = r.abort_handle();
@@ -397,17 +397,16 @@ pub(super) mod platform {
             self.0.store(0, std::sync::atomic::Ordering::SeqCst);
         }
 
-        fn signal(&self, sig: libc::c_int) {
-            let Some(pg) = self.group() else { return };
+        fn signal(&self, sig: libc::c_int) -> bool {
+            let Some(pg) = self.group() else { return false };
             if leader(pg) == Leader::NotOurs {
                 self.disarm();
-                return;
+                return false;
             }
             // SAFETY: the group's leader is our unreaped child (checked just
             // above, with no reap possible in between), so the id is ours.
-            unsafe {
-                libc::kill(-pg, sig);
-            }
+            (unsafe { libc::kill(-pg, sig) } == 0)
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         }
     }
 
@@ -417,14 +416,15 @@ pub(super) mod platform {
         }
     }
 
-    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) {
-        tree.kill();
+    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) -> bool {
+        let signalled = tree.signal(libc::SIGKILL);
         // `kill` disarms on ownership loss. Do not fall back to signalling
         // the numeric child pid in that case.
         if tree.group().is_some() {
             let _ = child.start_kill();
         }
         tree.disarm();
+        signalled
     }
 
     /// How often an exit is looked for without reaping.
@@ -437,20 +437,26 @@ pub(super) mod platform {
         child: &mut tokio::process::Child,
         tree: &Tree,
     ) -> std::io::Result<std::process::ExitStatus> {
-        if let Some(pg) = tree.group() {
+        let signalled = if let Some(pg) = tree.group() {
             loop {
                 match leader(pg) {
                     Leader::Running => tokio::time::sleep(EXIT_POLL).await,
-                    Leader::ExitedUnreaped => {
-                        tree.kill();
-                        break;
-                    }
-                    Leader::NotOurs => break,
+                    Leader::ExitedUnreaped => break tree.signal(libc::SIGKILL),
+                    Leader::NotOurs => break false,
                 }
             }
-        }
+        } else {
+            false
+        };
         tree.disarm();
-        child.wait().await
+        let status = child.wait().await?;
+        if signalled {
+            Ok(status)
+        } else {
+            Err(std::io::Error::other(
+                "could not confirm process-group cleanup",
+            ))
+        }
     }
 }
 
@@ -462,8 +468,9 @@ pub(super) mod platform {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -550,6 +557,33 @@ pub(super) mod platform {
         pub fn terminate(&self) {
             self.kill();
         }
+
+        pub async fn confirm_empty(&self) -> bool {
+            loop {
+                let empty = {
+                    // SAFETY: initialized output storage and a valid job handle.
+                    let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+                        unsafe { std::mem::zeroed() };
+                    let status = unsafe {
+                        QueryInformationJobObject(
+                            self.0,
+                            JobObjectBasicAccountingInformation,
+                            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                            std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                            std::ptr::null_mut(),
+                        )
+                    };
+                    if status == 0 {
+                        return false;
+                    }
+                    info.ActiveProcesses == 0
+                };
+                if empty {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
     }
 
     /// Wait for the shell to exit, then end what is left in its job.
@@ -562,9 +596,10 @@ pub(super) mod platform {
         s
     }
 
-    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) {
+    pub fn kill_before_wait(child: &mut tokio::process::Child, tree: &Tree) -> bool {
         tree.kill();
         let _ = child.start_kill();
+        true // The supervisor checks the job's active count after reaping.
     }
 
     impl Drop for Tree {

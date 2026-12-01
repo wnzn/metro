@@ -67,7 +67,7 @@
 //! <local-tools root>/runner/<sha256(server, account)[..16]>/
 //!   runner.json        600: state, runner id + name, the runner token
 //!   folders.json       600: the folder chosen per Space, if any
-//!   tasks-state.json   600: running tasks' process groups (crash cleanup)
+//!   task-journal-v3/  600 files: process identities for crash recovery
 //!   spaces/<sid>/      the default folder of a job for <sid>
 //! ```
 
@@ -732,6 +732,7 @@ pub struct Slot {
 #[derive(Default)]
 pub struct Draining {
     entries: Mutex<(u64, Vec<DrainEntry>)>,
+    unconfirmed: std::sync::atomic::AtomicBool,
 }
 
 struct DrainEntry {
@@ -739,8 +740,8 @@ struct DrainEntry {
     /// `(server, account, runner id)` of the table.
     key: String,
     host: std::sync::Weak<TaskHost>,
-    /// Turns true (or closes) once its last report is done or given up.
-    done: watch::Receiver<bool>,
+    /// Becomes `Some(local_processes_stopped)` when the attempt ends.
+    done: watch::Receiver<Option<bool>>,
 }
 
 /// How long app exit waits for tasks being stopped: the shutdown's own
@@ -763,7 +764,7 @@ impl Draining {
 
     fn add(self: &Arc<Self>, host: Arc<TaskHost>) {
         host.begin_shutdown();
-        let (tx, rx) = watch::channel(false);
+        let (tx, rx) = watch::channel(None);
         let key = host.handoff_key().to_owned();
         let weak = Arc::downgrade(&host);
         let mut e = self.entries();
@@ -771,12 +772,19 @@ impl Draining {
         let seq = e.0;
         let me = Arc::downgrade(self);
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(EXIT_WAIT, host.shutdown()).await;
+            let confirmed = matches!(
+                tokio::time::timeout(EXIT_WAIT, host.shutdown()).await,
+                Ok(true)
+            );
             drop(host);
             if let Some(d) = me.upgrade() {
+                if !confirmed {
+                    d.unconfirmed
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
                 d.entries().1.retain(|x| x.seq != seq);
             }
-            let _ = tx.send(true);
+            let _ = tx.send(Some(confirmed));
         });
         e.1.push(DrainEntry {
             seq,
@@ -819,14 +827,19 @@ impl Draining {
     }
 
     /// App exit: wait (at most `bound`) until every table being stopped has
-    /// stopped its tasks and sent its last report. Individual drains have
-    /// their own deadline. Call without holding the tools manager's lock.
-    pub async fn wait(&self, bound: Duration) {
+    /// finished its drain attempt. The result confirms local process
+    /// cleanup, not report delivery. Call without the tools manager's lock.
+    pub async fn wait(&self, bound: Duration) -> bool {
         let waits: Vec<_> = self.entries().1.iter().map(|x| x.done.clone()).collect();
         let deadline = tokio::time::Instant::now() + bound;
+        let mut confirmed = true;
         for mut done in waits {
-            let _ = tokio::time::timeout_at(deadline, done.wait_for(|d| *d)).await;
+            confirmed &= matches!(
+                tokio::time::timeout_at(deadline, done.wait_for(Option::is_some)).await,
+                Ok(Ok(result)) if *result == Some(true)
+            );
         }
+        confirmed && !self.unconfirmed.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
@@ -2413,8 +2426,10 @@ mod tests {
         assert!(st["tools"].to_string().contains("workspace.task_start"));
         // The crash state file lives in this runner's identity folder.
         let id = identity_handle(&s.root, &s.session, false).unwrap();
+        let journal = subdir(&id, tasks::JOURNAL_DIR, false).unwrap();
+        let record = format!("{}_{}.json", a.instance(), args(1).task_id);
         assert!(matches!(
-            read_capped(&id, tasks::STATE_FILE, 1 << 20),
+            read_capped(&journal, &record, 1024),
             Ok(Some(Some(_)))
         ));
 
