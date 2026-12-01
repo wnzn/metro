@@ -239,6 +239,27 @@ test("Windows MSI uses the in-app flow and confirms the handoff before asking to
   ]);
 });
 
+test("a desktop update warns about the built-in runner's live task count before applying", async () => {
+  const f = scenario({ ...available(), phase: "ready" });
+  const statusPath = `GET ${BRIDGE}/v1/local-tools/runner`;
+  let count = 2;
+  f.network = { [statusPath]: () => ok({ available: true, state: "online", running_tasks: count, stopping_tasks: 1 }), ...f.network };
+  const app = await harness(f);
+  await app.press("id:h-alice");
+  await app.waitFor("text:alice");
+  await app.press("id:update-restart");
+  await app.waitFor("text:Updating restarts Metro and stops 2 background tasks.");
+  expect(f.count("apply")).toBe(0);
+  await app.press("id:update-task-restart:cancel");
+  expect(f.count("apply")).toBe(0);
+  count = 1;
+  await app.press("id:update-restart");
+  await app.waitFor("text:Updating restarts Metro and stops 1 background task.");
+  await app.press("id:update-task-restart:confirm");
+  await app.waitFor("text:/Metro is restarting/");
+  expect(f.calls.find(c => c.step === "apply")?.body).toEqual({ version: NEXT, confirm_interrupt: false });
+});
+
 test("Windows Installer outcomes show safe messages and allow retry after a fresh check", async () => {
   for (const [failure_code, message] of [
     ["installer_cancelled", "The update was cancelled. Metro wasn't changed."],

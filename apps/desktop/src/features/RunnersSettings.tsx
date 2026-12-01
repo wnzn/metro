@@ -24,6 +24,7 @@ import {
 import type { RegisteredRunner, RunnerVisibility } from "../settings";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, PageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
 import { pinnedRunnerImage, requestRunnerUpdate, runnerAttachBusy, runnerAttachFeedback, runnerSessionKey, runnerUpdateBusy, runnerUpdateErrors, runnerUpdateTarget, selfUpdateTarget, watchInstalledRunner } from "../runnersState";
+import { runnerPlatformLabel } from "./runnerPlatformLabel";
 import { TokenReveal } from "./TokenReveal";
 import { createAttachSelection, InstalledRunnerSection } from "./installedRunner/InstalledRunnerSection";
 import { installedBusy, installedRunner, ownedInstalledRunner, refreshAfterInstalledRunnerDeletion } from "./installedRunner/installedRunner";
@@ -186,7 +187,7 @@ function RunnerRow(props: { runner: RegisteredRunner }) {
       <RunnerManagement runner={r()}>
         {(management) => (
           <>
-            <SettingRow label={r().name} description={runnerStatus(r())}>
+            <SettingRow label={r().name} description={`${runnerStatus(r())}\n${runnerPlatformLabel(r().platform)}`}>
               <Row align="center" gap={2} wrap justify="end">
                 <If when={r().visibility === "organization"}>
                   <Badge tone="agent" label="Organization" />
@@ -409,7 +410,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
         confirmLabel="Update runner" variant="primary" scopeKey={confirmationKey()}
         open={confirmOpen()} onOpenChange={changeConfirmation}
         disabled={!eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"
-        message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. Jobs pause for a moment.`}
+        message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. Any background tasks on this runner will stop.`}
         returnFocusOnClose={restoreToResult} returnFocusAfterBusy={restoreToResult}
         onConfirm={() => void confirm()} />
     </Column>

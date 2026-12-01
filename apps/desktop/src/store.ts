@@ -2551,8 +2551,13 @@ export async function stopRun(run: Run): Promise<void> {
 }
 
 export function canRetryRun(run: Run) {
-  return run.kind === "room" && run.actor === me() && !!run.triggerEventId && !!run.agentId &&
-    (run.status === "failed" || run.status === "cancelled") && spaces().some(s => s.id === run.spaceId);
+  if (run.kind !== "room" || run.actor !== me() || !run.triggerEventId || !run.agentId ||
+      (run.status !== "failed" && run.status !== "cancelled") || !spaces().some(s => s.id === run.spaceId)) return false;
+  // Wake runs don't have a retryable message. Also recognize a loaded wake
+  // when the peer still includes its task end as the trigger id.
+  const events = eventsByScope()[scopeKey(run.spaceId, run.roomId)] ?? EMPTY_EVENTS;
+  return !events.some(e => (e.id === run.triggerEventId && e.kind === "task_ended") ||
+    (e.kind === "activity" && e.activity?.id === run.id && e.activity.wokenBy?.length));
 }
 
 export async function retryRun(run: Run): Promise<boolean> {
