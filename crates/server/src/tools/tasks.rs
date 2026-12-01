@@ -25,11 +25,11 @@ use std::time::Duration;
 use metro_runner_ext::tasks::{self as wire, StartResult};
 use rig_core::message::ToolName;
 use rig_core::tool::{DynamicTool, ToolExecutionError, ToolOutput};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
-use crate::db::{Activity, Author, actor, kind, now_ms};
+use crate::db::{Activity, Author, Db, actor, kind, now_ms};
 use crate::jobs::JobError;
 use crate::runner_caps::TasksSupport;
 use crate::tasks::{
@@ -81,9 +81,8 @@ impl TaskTool {
     pub fn description(self) -> &'static str {
         match self {
             TaskTool::Start => {
-                "Start one shell command in the background in the workspace root on the runner's \
-                 machine and return its task id at once, with its first output. Depending on the \
-                 runner's policy a person may have to approve it first."
+                "Run a command from the workspace root. Returns the task ID and any initial \
+                 output, or the exit status if it already ended."
             }
             TaskTool::List => {
                 "List this Space's background tasks, this room's first: id, label, state, room, \
@@ -178,8 +177,8 @@ impl Call {
     fn recorded(&self) -> Value {
         match self {
             Call::Start { command, label } => match label {
-                Some(l) => json!({"command": command, "label": l}),
-                None => json!({"command": command}),
+                Some(l) => json!({"command_bytes": command.len(), "label": escape_data(l, false)}),
+                None => json!({"command_bytes": command.len()}),
             },
             Call::List { all, cursor } => {
                 let state = if *all { "all" } else { "running" };
@@ -192,8 +191,12 @@ impl Call {
                 task_id,
                 offset,
                 max,
-            } => json!({"task_id": task_id, "offset": offset, "max_bytes": max}),
-            Call::Stop { task_id } => json!({"task_id": task_id}),
+            } => {
+                json!({"task_id": wire::valid_task_id(task_id).then_some(task_id), "offset": offset, "max_bytes": max})
+            }
+            Call::Stop { task_id } => {
+                json!({"task_id": wire::valid_task_id(task_id).then_some(task_id)})
+            }
         }
     }
 }
@@ -212,7 +215,10 @@ fn parse(tool: TaskTool, args: &Value) -> Result<Call, String> {
         TaskTool::Stop => &["task_id"],
     };
     if let Some(extra) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(format!("unknown argument `{extra}`"));
+        return Err(format!(
+            "unknown argument {}",
+            quoted_data(&truncate(extra, 80))
+        ));
     }
     // An id that can't be a task is "no such task", not an argument error.
     let task_id = || -> Result<String, String> {
@@ -283,53 +289,88 @@ fn parse(tool: TaskTool, args: &Value) -> Result<Call, String> {
 
 // ---- Rendering ----
 
-/// `text` with every ASCII-case-insensitive `task-output` broken by a
-/// non-breaking hyphen (U+2011), so untrusted output can never open or
-/// close a `task-output` block.
-pub(crate) fn defang(text: &str) -> String {
-    const NEEDLE: &str = "task-output";
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains(NEEDLE) {
-        return text.to_owned();
+/// Angle syntax and invisible formatting must never look like Metro's
+/// delimiters or alter how surrounding text reads.
+fn escape_data(text: &str, multiline: bool) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '<' => out.push_str(r"\u003c"),
+            '>' => out.push_str(r"\u003e"),
+            c if escape_control(c, multiline) => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            c => out.push(c),
+        }
     }
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut i = 0;
-    while let Some(rel) = lower[i..].find(NEEDLE) {
-        let at = i + rel;
-        out.push_str(&text[i..at]);
-        out.push_str(&text[at..at + 4]);
-        out.push('\u{2011}');
-        out.push_str(&text[at + 5..at + NEEDLE.len()]);
-        i = at + NEEDLE.len();
-    }
-    out.push_str(&text[i..]);
     out
 }
 
-/// Untrusted task output for the model: `<task-output id="tk-…">`, the
-/// defanged text (cut at the start so its newest part stays) and
-/// `</task-output>`, at most `max` bytes in all. Lane L6's `task_turn`
-/// renders tails with it too.
-pub fn output_block(task_id: &str, text: &str, max: usize) -> String {
-    let open = format!("<task-output id=\"{task_id}\">\n");
-    let close = "\n</task-output>";
-    let body = defang(text);
-    let room = max.saturating_sub(open.len() + close.len() + 64);
-    let body = if body.len() > room {
-        let kept = wire::tail_of(&body, room);
-        format!(
-            "[{} earlier bytes not shown]\n{kept}",
-            body.len() - kept.len()
-        )
-    } else {
-        body
-    };
-    format!("{open}{body}{close}")
+fn escape_control(c: char, multiline: bool) -> bool {
+    wire::is_format_char(c) || (c.is_control() && !(multiline && matches!(c, '\t' | '\n')))
 }
 
-/// A task's title in quotes (JSON-escaped: labels and commands are data).
+/// Untrusted task output, within `max` bytes including both delimiters.
+/// If even the delimiters won't fit, no block is emitted. Lane L6's
+/// `task_turn` uses the same framing for tails.
+pub fn output_block(task_id: &str, text: &str, max: usize) -> String {
+    if !wire::valid_task_id(task_id) {
+        return String::new();
+    }
+    let open = format!("<task-output id=\"{task_id}\">\n");
+    let close = "\n</task-output>";
+    let Some(room) = max.checked_sub(open.len() + close.len()) else {
+        return String::new();
+    };
+    let body = escape_data(text, true);
+    if body.len() <= room {
+        return format!("{open}{body}{close}");
+    }
+    let marker = "[Earlier output omitted from this result]\n";
+    let Some(mut available) = room.checked_sub(marker.len()) else {
+        return String::new();
+    };
+    // Cut on a source character boundary so an escape isn't cut in half.
+    let mut start = text.len();
+    for (i, c) in text.char_indices().rev() {
+        let len = match c {
+            '<' | '>' => 6,
+            c if escape_control(c, true) => format!("\\u{{{:x}}}", c as u32).len(),
+            c => c.len_utf8(),
+        };
+        let Some(left) = available.checked_sub(len) else {
+            break;
+        };
+        available = left;
+        start = i;
+    }
+    let kept = escape_data(&text[start..], true);
+    format!("{open}{marker}{kept}{close}")
+}
+
+fn with_output(header: &str, task_id: &str, text: &str, max: usize) -> String {
+    let block = output_block(task_id, text, max.saturating_sub(header.len() + 1));
+    if block.is_empty() {
+        metro_runner_ext::clip(
+            &format!("{header} [Output not shown: result size limit.]"),
+            max,
+        )
+        .to_owned()
+    } else {
+        format!("{header}\n{block}")
+    }
+}
+
+fn quoted_data(text: &str) -> String {
+    escape_data(
+        &serde_json::to_string(text).expect("string serialization"),
+        false,
+    )
+}
+
 fn quoted(t: &TaskRow) -> String {
-    serde_json::to_string(&t.title()).unwrap_or_default()
+    quoted_data(&t.title())
 }
 
 /// "45 s", "12 min", "1 h 4 min".
@@ -350,6 +391,7 @@ struct Facts {
     thread: bool,
     agent: Option<String>,
     started_by: String,
+    starter_member: bool,
     stopped_by: Option<String>,
 }
 
@@ -379,6 +421,11 @@ fn facts_in(conn: &Connection, t: &TaskRow) -> anyhow::Result<Facts> {
         room: room.map(|r| r.name),
         agent: handle(&t.agent_id)?,
         started_by: crate::tasks::display_name_in(conn, &t.started_by)?,
+        starter_member: conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM space_members WHERE space_id = ?1 AND user_id = ?2)",
+            params![t.space_id, t.started_by],
+            |r| r.get(0),
+        )?,
         stopped_by,
     })
 }
@@ -391,7 +438,11 @@ fn describe(t: &TaskRow, f: &Facts) -> String {
         (None, Some(s)) => format!("signal {s}"),
         (None, None) => String::new(),
     };
-    let by = |f: &Facts| f.stopped_by.clone().unwrap_or_else(|| "someone".to_owned());
+    let by = |f: &Facts| {
+        f.stopped_by
+            .as_deref()
+            .map_or_else(|| "someone".to_owned(), quoted_data)
+    };
     match t.state {
         TaskState::Starting => "starting".to_owned(),
         TaskState::Running => "running".to_owned(),
@@ -427,19 +478,26 @@ fn describe(t: &TaskRow, f: &Facts) -> String {
 /// One compact line of `workspace_task_list`.
 fn list_line(t: &TaskRow, f: &Facts, output_bytes: i64, now: i64) -> String {
     let place = match &f.room {
-        Some(name) if f.thread => format!("thread #{name}"),
-        Some(name) => format!("#{name}"),
+        Some(name) if f.thread => format!("thread {}", quoted_data(name)),
+        Some(name) => format!("#{}", quoted_data(name)),
         None => "a deleted room".to_owned(),
     };
     let start = t.started_at.unwrap_or(t.created_at);
     let ran = runtime(t.ended_at.unwrap_or(now) - start);
     format!(
-        "- {} {}: {} · {place} · {} · started by {} · {} {ran} · {output_bytes} bytes of output",
+        "- {} {}: {} · {place} · {} · started by {}{} · {} {ran} · {output_bytes} bytes of output",
         t.id,
         quoted(t),
         describe(t, f),
-        f.agent.as_deref().unwrap_or("a deleted agent"),
-        f.started_by,
+        f.agent
+            .as_deref()
+            .map_or_else(|| "a deleted agent".to_owned(), quoted_data),
+        quoted_data(&f.started_by),
+        if f.starter_member {
+            ""
+        } else {
+            " (left the Space)"
+        },
         if t.state.is_live() {
             "running for"
         } else {
@@ -504,6 +562,7 @@ pub(crate) fn tools(b: TaskBinding) -> Vec<DynamicTool> {
 }
 
 /// A failed call: why, as the model gets it and the room records it.
+#[derive(Debug)]
 struct Failure {
     text: String,
 }
@@ -514,12 +573,35 @@ impl Failure {
     }
 }
 
+type Assignment = (String, i64);
+
+#[derive(Debug)]
+struct AccessChanged;
+
+impl std::fmt::Display for AccessChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("background task access changed (room access, agent tools or runner)")
+    }
+}
+
+impl std::error::Error for AccessChanged {}
+
+fn boundary_error(e: anyhow::Error, operation: &'static str) -> Failure {
+    if e.is::<AccessChanged>() {
+        Failure::other(AccessChanged.to_string())
+    } else {
+        tracing::error!(error = %format!("{e:#}"), operation, "background task tool");
+        Failure::other(format!("Metro couldn't {operation}"))
+    }
+}
+
 impl TaskBinding {
     async fn call(&self, tool: TaskTool, args: Value) -> Result<ToolOutput, ToolExecutionError> {
         let call = parse(tool, &args).map_err(ToolExecutionError::invalid_args)?;
-        self.precheck()
+        let assignment = self
+            .access(None, None)
             .await
-            .map_err(ToolExecutionError::permission_denied)?;
+            .map_err(|f| ToolExecutionError::permission_denied(f.text))?;
         let caller = Author::server(actor::AGENT);
         let max_event = self.state.config.limits.max_event_text;
         self.state
@@ -538,24 +620,28 @@ impl TaskBinding {
         let max = self.state.config.limits.max_tool_output_to_model;
         // Waiting for a person or the runner isn't the run's time.
         let _paused = (tool != TaskTool::List).then(|| self.clock.pause());
+        let read_task = match &call {
+            Call::Output { task_id, .. } => Some(task_id.clone()),
+            _ => None,
+        };
         let result = match call {
-            Call::Start { command, label } => self.start(command, label, max).await,
-            Call::List { all, cursor } => self.list(all, cursor.as_deref()).await,
+            Call::Start { command, label } => self.start(command, label, max, &assignment).await,
+            Call::List { all, cursor } => self.list(all, cursor.as_deref(), &assignment).await,
             Call::Output {
                 task_id,
                 offset,
                 max: bytes,
-            } => self.output(&task_id, offset, bytes, max).await,
-            Call::Stop { task_id } => self.stop(&task_id, max).await,
+            } => self.output(&task_id, offset, bytes, max, &assignment).await,
+            Call::Stop { task_id } => self.stop(&task_id, max, &assignment).await,
         };
         let (author, text) = match &result {
-            Ok(text) => (
+            Ok(_) => (
                 if matches!(tool, TaskTool::Start | TaskTool::Output) {
                     actor::RUNNER
                 } else {
                     actor::SYSTEM
                 },
-                format!("{} ok\n{text}", tool.event_name()),
+                format!("{} ok", tool.event_name()),
             ),
             Err(f) => (
                 actor::SYSTEM,
@@ -573,7 +659,17 @@ impl TaskBinding {
             )
             .await;
         match result {
-            Ok(text) => Ok(ToolOutput::text(truncate(&text, max))),
+            Ok(text) => {
+                // Activity logging yielded; check once more at delivery.
+                if let Some(task_id) = read_task {
+                    self.access(Some(&assignment), Some(&task_id))
+                        .await
+                        .map_err(|f| ToolExecutionError::permission_denied(f.text))?;
+                }
+                Ok(ToolOutput::text(
+                    metro_runner_ext::clip(&text, max).to_owned(),
+                ))
+            }
             Err(f) => Err(ToolExecutionError::other(format!(
                 "{} failed: {}",
                 tool.event_name(),
@@ -582,33 +678,52 @@ impl TaskBinding {
         }
     }
 
-    /// Membership, the allowlist and the Space's runner, as they are now.
-    async fn precheck(&self) -> Result<(), String> {
-        crate::agent::ensure_member(&self.state, &self.space_id, &self.initiator).await?;
-        let (sid, aid) = (self.space_id.clone(), self.agent_id.clone());
-        let allowed = self
-            .state
-            .db
-            .call(move |db| Ok(crate::space_agents::get_in(&db.lock(), &sid, &aid)?))
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %format!("{e:#}"), "reading the agent's tools");
-                "the agent's tools could not be checked".to_owned()
-            })?
-            .is_some_and(|a| a.allows(crate::space_agents::TASKS_TOOL));
-        if !allowed {
-            return Err("background tasks are turned off for this agent".to_owned());
-        }
-        match crate::runner_caps::tasks_support(&self.state, &self.space_id)
-            .await
-            .0
+    /// Run inside the operation's transaction, not on separate snapshots.
+    fn access_in(
+        &self,
+        conn: &Connection,
+        expected: Option<&Assignment>,
+    ) -> anyhow::Result<Assignment> {
+        let sid = &self.space_id;
+        let user = self.initiator.id.as_deref().ok_or(AccessChanged)?;
+        if !Db::room_member_in(conn, sid, &self.room_id, user)?
+            || !crate::space_agents::get_in(conn, sid, &self.agent_id)?
+                .is_some_and(|a| a.allows(crate::space_agents::TASKS_TOOL))
         {
-            TasksSupport::Supported => Ok(()),
-            TasksSupport::NoRunner => Err("this Space has no runner".to_owned()),
-            TasksSupport::Unknown | TasksSupport::Unsupported => {
-                Err("this Space's runner can't run background tasks now".to_owned())
-            }
+            return Err(AccessChanged.into());
         }
+        let assignment = crate::tasks::assignment_in(conn, sid)?.ok_or(AccessChanged)?;
+        if expected.is_some_and(|bound| bound != &assignment)
+            || crate::runner_caps::tasks_support_in(conn, sid)?.0 != TasksSupport::Supported
+        {
+            return Err(AccessChanged.into());
+        }
+        Ok(assignment)
+    }
+
+    async fn access(
+        &self,
+        expected: Option<&Assignment>,
+        task_id: Option<&str>,
+    ) -> Result<Assignment, Failure> {
+        let b = self.clone();
+        let expected = expected.cloned();
+        let task_id = task_id.map(str::to_owned);
+        self.state
+            .db
+            .call(move |db| {
+                let mut conn = db.lock();
+                let tx = conn.transaction()?;
+                let assignment = b.access_in(&tx, expected.as_ref())?;
+                let found = match task_id {
+                    Some(id) => crate::tasks::get_in_space(&tx, &b.space_id, &id)?.is_some(),
+                    None => true,
+                };
+                Ok(found.then_some(assignment))
+            })
+            .await
+            .map_err(|e| boundary_error(e, "check background task access"))?
+            .ok_or_else(|| Failure::other("no such task in this Space"))
     }
 
     fn user(&self) -> String {
@@ -620,6 +735,7 @@ impl TaskBinding {
         command: String,
         label: Option<String>,
         max: usize,
+        assignment: &Assignment,
     ) -> Result<String, Failure> {
         let call = crate::shell::ShellCall {
             space_id: &self.space_id,
@@ -632,76 +748,81 @@ impl TaskBinding {
         };
         let fence = crate::shell::authorize(&self.state, &call)
             .await
-            .map_err(|why| Failure::other(format!("not run: {why}")))?;
-        // Approved under `fence`: recheck membership and insert the row
-        // only while the assignment is still that one.
-        crate::agent::ensure_member(&self.state, &self.space_id, &self.initiator)
-            .await
-            .map_err(|why| Failure::other(format!("not run: {why}")))?;
-        let inserted = crate::tasks::insert_starting(
-            &self.state,
-            NewTask {
-                space_id: self.space_id.clone(),
-                room_id: self.room_id.clone(),
-                started_by: self.user(),
-                agent_id: self.agent_id.clone(),
-                run_id: self.turn.id.clone(),
-                label: label.clone(),
-                command: command.clone(),
-                expected_fence: Some(fence),
-            },
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %format!("{e:#}"), "recording a background task");
-            Failure::other("not run: Metro couldn't record the task")
-        })?;
-        let (task_id, runner_key, fence) = match inserted {
-            Inserted::Task {
-                id,
-                runner_key,
-                fence,
-            } => (id, runner_key, fence),
-            Inserted::NoRunner => return Err(Failure::other("not run: this Space has no runner")),
-            Inserted::FenceMoved => {
-                return Err(Failure::other(
-                    "not run: the Space's runner changed after the command was allowed",
-                ));
-            }
-            Inserted::NotMember => {
-                return Err(Failure::other(
-                    "not run: the person who started this run can no longer read this room",
-                ));
-            }
-            Inserted::Invalid(why) => return Err(Failure::other(format!("not run: {why}"))),
-        };
-        let args = wire::StartArgs {
-            task_id: task_id.clone(),
-            command: command.clone(),
-            label,
+            .map_err(|why| Failure::other(format!("not run: {}", quoted_data(&why))))?;
+        if fence != assignment.1 {
+            return Err(Failure::other(AccessChanged.to_string()));
         }
-        .to_value();
-        let outcome = crate::tools::queue_job(
-            &self.state,
-            &self.space_id,
-            wire::START_JOB,
-            args,
-            Some(fence),
-            None,
-        )
-        .await;
+        // A claim takes the same DB write lock before touching the queue.
+        // Queue failure rolls back insertion; commit failure drops the waiter
+        // and abandons the job before a claim can see it.
+        let b = self.clone();
+        let expected = assignment.clone();
+        let pending = self
+            .state
+            .db
+            .call(move |db| {
+                let mut conn = db.lock();
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                b.access_in(&tx, Some(&expected))?;
+                let new = NewTask {
+                    space_id: b.space_id.clone(),
+                    room_id: b.room_id.clone(),
+                    started_by: b.user(),
+                    agent_id: b.agent_id.clone(),
+                    run_id: b.turn.id.clone(),
+                    label,
+                    command,
+                    expected_fence: Some(fence),
+                };
+                let Inserted::Task { id, runner_key, .. } =
+                    crate::tasks::insert_starting_in(&tx, &new)?
+                else {
+                    return Err(AccessChanged.into());
+                };
+                let version =
+                    crate::db::read_runner_queue_version(&tx, &b.space_id)?.ok_or(AccessChanged)?;
+                let args = wire::StartArgs {
+                    task_id: id.clone(),
+                    command: new.command,
+                    label: new.label,
+                }
+                .to_value();
+                let waiter = b.state.jobs.enqueue_leased(
+                    &b.space_id,
+                    version,
+                    wire::START_JOB,
+                    args,
+                    None,
+                )?;
+                tx.commit()?;
+                Ok((id, runner_key, waiter))
+            })
+            .await;
+        let (task_id, runner_key, waiter) = match pending {
+            Ok(value) => value,
+            Err(e) => {
+                if let Some(e) = e.downcast_ref::<JobError>() {
+                    self.state
+                        .monitor_space(&self.space_id, crate::monitoring::Code::from(e))
+                        .await;
+                    return Err(Failure::other(e.to_string()));
+                }
+                return Err(boundary_error(e, "queue the background task"));
+            }
+        };
+        let outcome = waiter.await;
         let parsed = match outcome {
             Ok(o) if o.ok => StartResult::parse(o.output.as_bytes())
-                .map_err(|e| format!("the runner's answer was unusable ({e})")),
-            Ok(o) => Err(truncate(&o.output, max / 2)),
+                .map_err(|_| "the runner's answer was unusable".to_owned()),
+            Ok(_) => Err("the runner reported that the task could not start".to_owned()),
             Err(e) => {
                 self.state
                     .monitor_space(&self.space_id, crate::monitoring::Code::from(&e))
                     .await;
                 Err(match e {
-                    JobError::NotClaimed => {
-                        crate::runners::not_claimed_reason(&self.state, &self.space_id).await
-                    }
+                    JobError::NotClaimed => quoted_data(
+                        &crate::runners::not_claimed_reason(&self.state, &self.space_id).await,
+                    ),
                     e => e.to_string(),
                 })
             }
@@ -730,6 +851,7 @@ impl TaskBinding {
                 return Err(f);
             }
         };
+        self.access(Some(assignment), None).await?;
         match started {
             crate::tasks::Started::Running(row) => {
                 let tail = self
@@ -738,29 +860,28 @@ impl TaskBinding {
                     .live_output(&row.id)
                     .and_then(|(t, _)| t)
                     .unwrap_or_default();
-                let first = if tail.is_empty() {
-                    "No output yet.".to_owned()
-                } else {
-                    format!("First output:\n{}", output_block(&row.id, &tail, max / 2))
-                };
-                Ok(format!(
-                    "Started background task {} {}: `{}`. It keeps running after this run until \
-                     it exits or someone stops it. {first}",
+                let header = format!(
+                    "Started background task {} {}: {}.",
                     row.id,
                     quoted(&row),
-                    echo(&row.command),
-                ))
+                    quoted_data(&echo(&row.command))
+                );
+                Ok(if tail.is_empty() {
+                    format!("{header} No output yet.")
+                } else {
+                    with_output(&format!("{header} First output:"), &row.id, &tail, max)
+                })
             }
             crate::tasks::Started::Ended(row) => {
                 let facts = self.facts(&row).await;
                 let tail = row.final_tail.clone().unwrap_or_default();
-                Ok(format!(
-                    "Background task {} {} already ended: {}. Its output:\n{}",
+                let header = format!(
+                    "Background task {} {} already ended: {}. Its output:",
                     row.id,
                     quoted(&row),
-                    describe(&row, &facts),
-                    output_block(&row.id, &tail, max / 2)
-                ))
+                    describe(&row, &facts)
+                );
+                Ok(with_output(&header, &row.id, &tail, max))
             }
             crate::tasks::Started::Gone => Err(Failure::other(
                 "the task was removed before it started (its room was deleted or the Space's \
@@ -782,10 +903,17 @@ impl TaskBinding {
     }
 
     /// One page of [`crate::tasks::list_page_in`], this room's tasks first.
-    async fn list(&self, all: bool, cursor: Option<&str>) -> Result<String, Failure> {
+    async fn list(
+        &self,
+        all: bool,
+        cursor: Option<&str>,
+        assignment: &Assignment,
+    ) -> Result<String, Failure> {
         let (sid, here) = (self.space_id.clone(), self.room_id.clone());
         let after = cursor.and_then(crate::tasks::Cursor::parse);
         let st = self.state.clone();
+        let b = self.clone();
+        let expected = assignment.clone();
         let filter = if all {
             crate::tasks::ListFilter::All
         } else {
@@ -795,10 +923,12 @@ impl TaskBinding {
             .state
             .db
             .call(move |db| {
-                let conn = db.lock();
+                let mut conn = db.lock();
+                let tx = conn.transaction()?;
+                b.access_in(&tx, Some(&expected))?;
                 let now = now_ms();
                 let (rows, next) = crate::tasks::list_page_in(
-                    &conn,
+                    &tx,
                     &sid,
                     filter,
                     Some(&here),
@@ -812,16 +942,13 @@ impl TaskBinding {
                             Some((_, b)) if t.state.is_live() => b as i64,
                             _ => t.output_bytes,
                         };
-                        Ok(list_line(t, &facts_in(&conn, t)?, bytes, now))
+                        Ok(list_line(t, &facts_in(&tx, t)?, bytes, now))
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
                 Ok((lines, next))
             })
             .await
-            .map_err(|e| {
-                tracing::error!(error = %format!("{e:#}"), "listing background tasks");
-                Failure::other("the tasks could not be read")
-            })?;
+            .map_err(|e| boundary_error(e, "list background tasks"))?;
         let what = if all {
             "background tasks (running, then recently ended)"
         } else {
@@ -852,61 +979,30 @@ impl TaskBinding {
         offset: Option<u64>,
         bytes: u32,
         max: usize,
+        assignment: &Assignment,
     ) -> Result<String, Failure> {
         if !wire::valid_task_id(task_id) {
             return Err(Failure::other("no such task in this Space"));
         }
+        // L4 owns read-order queueing. Check immediately before requesting,
+        // then discard even an already received answer if access changed.
+        self.access(Some(assignment), Some(task_id)).await?;
         let read = crate::tasks::read_output(&self.state, &self.space_id, task_id, offset, bytes)
             .await
             .map_err(|e| {
                 tracing::error!(error = %format!("{e:#}"), "reading a task's output");
                 Failure::other("the output could not be read")
             })?;
-        Ok(match read {
-            ReadOutcome::NoSuchTask => return Err(Failure::other("no such task in this Space")),
-            ReadOutcome::Output {
-                from,
-                to,
-                total,
-                dropped,
-                text,
-                state,
-            } => {
-                let gone = if dropped > 0 {
-                    format!(
-                        " The first {dropped} bytes are gone (the runner keeps the last 1 MiB)."
-                    )
-                } else {
-                    String::new()
-                };
-                format!(
-                    "Task {task_id} ({}): bytes {from}..{to} of {total}.{gone}\n{}",
-                    state.as_str(),
-                    output_block(task_id, &text, max)
-                )
-            }
-            ReadOutcome::Stored {
-                tail,
-                state,
-                output_bytes,
-            } => match tail.filter(|t| !t.is_empty()) {
-                Some(t) => format!(
-                    "The runner no longer has task {task_id}'s full output ({}); the last {} of \
-                     its {output_bytes} bytes as Metro stored them:\n{}",
-                    state.as_str(),
-                    t.len(),
-                    output_block(task_id, &t, max)
-                ),
-                None => format!(
-                    "The runner no longer has task {task_id}'s output ({}), and Metro stored \
-                     none ({output_bytes} bytes in total).",
-                    state.as_str()
-                ),
-            },
-        })
+        self.access(Some(assignment), Some(task_id)).await?;
+        render_read(task_id, read, max)
     }
 
-    async fn stop(&self, task_id: &str, max: usize) -> Result<String, Failure> {
+    async fn stop(
+        &self,
+        task_id: &str,
+        max: usize,
+        assignment: &Assignment,
+    ) -> Result<String, Failure> {
         if !wire::valid_task_id(task_id) {
             return Err(Failure::other("no such task in this Space"));
         }
@@ -915,14 +1011,23 @@ impl TaskBinding {
             agent_id: self.agent_id.clone(),
             initiator: self.user(),
         };
-        let internal = |e: anyhow::Error| {
-            tracing::error!(error = %format!("{e:#}"), "stopping a background task");
-            Failure::other("the stop could not be recorded")
-        };
-        match crate::tasks::request_stop(&self.state, &self.space_id, task_id, by)
+        let b = self.clone();
+        let expected = assignment.clone();
+        let tid = task_id.to_owned();
+        let outcome = self
+            .state
+            .db
+            .call(move |db| {
+                let mut conn = db.lock();
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                b.access_in(&tx, Some(&expected))?;
+                let out = crate::tasks::request_stop_in(&tx, &b.space_id, &tid, &by)?;
+                tx.commit()?;
+                Ok(out)
+            })
             .await
-            .map_err(internal)?
-        {
+            .map_err(|e| boundary_error(e, "record the stop"))?;
+        match outcome {
             StopOutcome::NotFound => Err(Failure::other("no such task in this Space")),
             StopOutcome::Ended(s) => Ok(format!(
                 "Background task {task_id} had already ended ({}).",
@@ -931,7 +1036,8 @@ impl TaskBinding {
             StopOutcome::Stopping | StopOutcome::AlreadyStopping => {
                 let row = crate::tasks::wait_ended(&self.state, &self.space_id, task_id, STOP_WAIT)
                     .await
-                    .map_err(internal)?;
+                    .map_err(|e| boundary_error(e, "read the stop result"))?;
+                self.access(Some(assignment), Some(task_id)).await?;
                 match row {
                     None => Err(Failure::other("no such task in this Space")),
                     Some(row) if row.state.is_live() => Ok(format!(
@@ -941,26 +1047,72 @@ impl TaskBinding {
                     )),
                     Some(row) => {
                         let facts = self.facts(&row).await;
-                        let tail = row.final_tail.clone().unwrap_or_default();
-                        let out = if tail.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                " Its last output:\n{}",
-                                output_block(&row.id, &tail, max / 2)
-                            )
-                        };
-                        Ok(format!(
-                            "Background task {} {} {}.{out}",
+                        let header = format!(
+                            "Background task {} {} {}.",
                             row.id,
                             quoted(&row),
                             describe(&row, &facts)
-                        ))
+                        );
+                        Ok(match row.final_tail.as_deref().filter(|t| !t.is_empty()) {
+                            Some(tail) => with_output(
+                                &format!("{header} Its last output:"),
+                                &row.id,
+                                tail,
+                                max,
+                            ),
+                            None => header,
+                        })
                     }
                 }
             }
         }
     }
+}
+
+fn render_read(task_id: &str, read: ReadOutcome, max: usize) -> Result<String, Failure> {
+    Ok(match read {
+        ReadOutcome::NoSuchTask => return Err(Failure::other("no such task in this Space")),
+        ReadOutcome::Output {
+            from,
+            to,
+            total,
+            dropped,
+            text,
+            state,
+        } => {
+            let gone = if dropped > 0 {
+                format!(" The first {dropped} bytes are gone (the runner keeps the last 1 MiB).")
+            } else {
+                String::new()
+            };
+            let header = format!(
+                "Task {task_id} ({}): runner read bytes {from}..{to} of {total}.{gone}",
+                state.as_str()
+            );
+            with_output(&header, task_id, &text, max)
+        }
+        ReadOutcome::Stored {
+            tail,
+            state,
+            output_bytes,
+        } => match tail.filter(|t| !t.is_empty()) {
+            Some(t) => with_output(
+                &format!(
+                    "The runner did not provide task {task_id}'s output ({}); \
+                        showing Metro's saved tail ({output_bytes} total runner bytes):",
+                    state.as_str()
+                ),
+                task_id,
+                &t,
+                max,
+            ),
+            None => format!(
+                "The runner did not provide task {task_id}'s output ({}), and Metro stored \
+                     none ({output_bytes} bytes in total).",
+                state.as_str()
+            ),
+        },
+    })
 }
 
 #[cfg(test)]

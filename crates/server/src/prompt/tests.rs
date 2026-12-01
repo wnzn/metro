@@ -594,7 +594,7 @@ fn background_tasks_are_explained_once_when_offered_and_say_why_when_not() {
     // Measured: the note and the host sentence's task part, and the four
     // schemas (update by the measured amounts).
     assert_eq!(note.len(), 636);
-    assert_eq!(task_schemas, 1_656);
+    assert_eq!(task_schemas, 1_564);
     assert_eq!(offered.tool_bytes(), off.tool_bytes() + task_schemas);
     assert_eq!(
         offered.text().len(),
