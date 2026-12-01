@@ -309,8 +309,18 @@ impl Db {
 
     /// Delete a registered runner: its token stops working and it is
     /// detached from every Space. Returns those Spaces with their new
-    /// generations, or `None` when it does not exist.
+    /// generations, or `None` when it does not exist. Background tasks it
+    /// ran are not announced: handlers use [`Db::delete_runner_ended`].
     pub fn delete_runner(&self, id: &str) -> anyhow::Result<Option<Bumped>> {
+        Ok(self.delete_runner_ended(id)?.map(|(b, _)| b))
+    }
+
+    /// [`Db::delete_runner`], with the background tasks it stopped (announce
+    /// them with [`crate::tasks::Tasks::announce`] after this returns).
+    pub fn delete_runner_ended(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<Option<(Bumped, crate::tasks::EndedTasks)>> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let exists: bool = tx.query_row(
@@ -326,11 +336,12 @@ impl Db {
         crate::runner_caps::runner_deleted(&tx, id)?;
         tx.execute("DELETE FROM space_runners WHERE runner_id = ?1", [id])?;
         tx.execute("DELETE FROM runners WHERE id = ?1", [id])?;
+        let mut ended = Vec::new();
         for (space, _) in &bumped {
-            crate::tasks::assignment_changed_in(&tx, space)?;
+            ended.extend(crate::tasks::assignment_changed_in(&tx, space)?);
         }
         tx.commit()?;
-        Ok(Some(bumped))
+        Ok(Some((bumped, ended)))
     }
 
     /// The registered runner a token hash belongs to, with the Spaces it is
@@ -443,7 +454,9 @@ impl Db {
         runner_id: &str,
         actor: &str,
     ) -> anyhow::Result<Attach> {
-        self.attach_runner_inner(space_id, runner_id, actor, false)
+        Ok(self
+            .attach_runner_ended(space_id, runner_id, actor, false)?
+            .0)
     }
 
     /// Attach only while the Space is still owned and has neither kind of runner.
@@ -453,16 +466,22 @@ impl Db {
         runner_id: &str,
         actor: &str,
     ) -> anyhow::Result<Attach> {
-        self.attach_runner_inner(space_id, runner_id, actor, true)
+        Ok(self
+            .attach_runner_ended(space_id, runner_id, actor, true)?
+            .0)
     }
 
-    fn attach_runner_inner(
+    /// [`Db::attach_runner`] (or, with `empty_only`,
+    /// [`Db::attach_runner_if_empty`]), with the background tasks a
+    /// replacement stopped (announce them after this returns).
+    pub fn attach_runner_ended(
         &self,
         space_id: &str,
         runner_id: &str,
         actor: &str,
         empty_only: bool,
-    ) -> anyhow::Result<Attach> {
+    ) -> anyhow::Result<(Attach, crate::tasks::EndedTasks)> {
+        let none = Vec::new;
         let mut conn = self.lock();
         // Reserve the write before observing either runner assignment, even
         // if a different SQLite connection is pairing the same Space.
@@ -479,7 +498,7 @@ impl Db {
                 |r| r.get(0),
             )?;
             if !owned {
-                return Ok(Attach::NoOwnedSpace);
+                return Ok((Attach::NoOwnedSpace, none()));
             }
         }
         let runner = tx
@@ -490,7 +509,7 @@ impl Db {
             )
             .optional()?;
         let Some(runner) = runner.filter(|r| r.visible_to(actor)) else {
-            return Ok(Attach::NoSuchRunner);
+            return Ok((Attach::NoSuchRunner, none()));
         };
         let dedicated: bool = tx.query_row(
             "SELECT runner_token_hash IS NOT NULL FROM spaces WHERE id = ?1",
@@ -498,7 +517,7 @@ impl Db {
             |r| r.get(0),
         )?;
         if dedicated {
-            return Ok(Attach::DedicatedPresent);
+            return Ok((Attach::DedicatedPresent, none()));
         }
         let current: Option<String> = tx
             .query_row(
@@ -508,10 +527,10 @@ impl Db {
             )
             .optional()?;
         if empty_only && current.is_some() {
-            return Ok(Attach::RegisteredPresent);
+            return Ok((Attach::RegisteredPresent, none()));
         }
         if current.as_deref() == Some(runner_id) {
-            return Ok(Attach::Unchanged(runner));
+            return Ok((Attach::Unchanged(runner), none()));
         }
         crate::shell::assignment_removed(&tx, space_id)?;
         tx.execute(
@@ -530,22 +549,33 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
-        crate::tasks::assignment_changed_in(&tx, space_id)?;
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(Attach::Attached(runner, generation as u64))
+        Ok((Attach::Attached(runner, generation as u64), ended))
     }
 
     /// Leave `space_id` without a runner: detach its registered runner, or
     /// revoke its dedicated token. Returns the new generation, or `None`
     /// when it had no runner.
     pub fn detach_runner(&self, space_id: &str) -> anyhow::Result<Option<u64>> {
-        let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        let generation = Self::remove_assignment(&tx, space_id)?;
-        tx.commit()?;
-        Ok(generation)
+        Ok(self.detach_runner_ended(space_id)?.0)
     }
 
+    /// [`Db::detach_runner`], with the background tasks it stopped
+    /// (announce them after this returns).
+    pub fn detach_runner_ended(
+        &self,
+        space_id: &str,
+    ) -> anyhow::Result<(Option<u64>, crate::tasks::EndedTasks)> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let mut ended = Vec::new();
+        let generation = Self::remove_assignment(&tx, space_id, &mut ended)?;
+        tx.commit()?;
+        Ok((generation, ended))
+    }
+
+    #[cfg(test)]
     fn detach_runner_if_current(
         &self,
         space_id: &str,
@@ -553,15 +583,28 @@ impl Db {
         revision: i64,
         dedicated_only: bool,
     ) -> anyhow::Result<GuardedAssignment> {
+        Ok(self
+            .detach_runner_if_current_ended(space_id, actor, revision, dedicated_only)?
+            .0)
+    }
+
+    fn detach_runner_if_current_ended(
+        &self,
+        space_id: &str,
+        actor: &str,
+        revision: i64,
+        dedicated_only: bool,
+    ) -> anyhow::Result<(GuardedAssignment, crate::tasks::EndedTasks)> {
+        let none = Vec::new;
         let mut conn = self.lock();
         // Acquire the write reservation before checking live ownership or
         // generation, including when another process uses this database.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         match Self::assignment_owner(&tx, space_id, actor)? {
-            None => return Ok(GuardedAssignment::NotMember),
-            Some((false, _)) => return Ok(GuardedAssignment::NotOwner),
+            None => return Ok((GuardedAssignment::NotMember, none())),
+            Some((false, _)) => return Ok((GuardedAssignment::NotOwner, none())),
             Some((true, generation)) if generation != revision => {
-                return Ok(GuardedAssignment::Changed);
+                return Ok((GuardedAssignment::Changed, none()));
             }
             Some((true, _)) => {}
         }
@@ -573,14 +616,15 @@ impl Db {
                 |row| row.get::<_, bool>(0),
             )?;
             if !dedicated {
-                return Ok(GuardedAssignment::Changed);
+                return Ok((GuardedAssignment::Changed, none()));
             }
         }
-        let Some(generation) = Self::remove_assignment(&tx, space_id)? else {
-            return Ok(GuardedAssignment::Changed);
+        let mut ended = Vec::new();
+        let Some(generation) = Self::remove_assignment(&tx, space_id, &mut ended)? else {
+            return Ok((GuardedAssignment::Changed, none()));
         };
         tx.commit()?;
-        Ok(GuardedAssignment::Applied(generation))
+        Ok((GuardedAssignment::Applied(generation), ended))
     }
 
     /// Issue only when empty, or rotate the exact dedicated revision. Live
@@ -634,7 +678,11 @@ impl Db {
         .optional()
     }
 
-    fn remove_assignment(tx: &Connection, space_id: &str) -> anyhow::Result<Option<u64>> {
+    fn remove_assignment(
+        tx: &Connection,
+        space_id: &str,
+        ended: &mut crate::tasks::EndedTasks,
+    ) -> anyhow::Result<Option<u64>> {
         crate::shell::assignment_removed(tx, space_id)?;
         let detached = tx.execute("DELETE FROM space_runners WHERE space_id = ?1", [space_id])?;
         let revoked = tx.execute(
@@ -652,14 +700,21 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
-        crate::tasks::assignment_changed_in(tx, space_id)?;
+        ended.extend(crate::tasks::assignment_changed_in(tx, space_id)?);
         Ok(Some(generation as u64))
     }
 }
 
 // ---- HTTP ----
 
-fn view(runner: &RegisteredRunner, who: &Human, state: &AppState) -> serde_json::Value {
+/// `platform`: what the runner last reported about its host
+/// ([`crate::runner_caps::platform_value`]), read from the database.
+fn view(
+    runner: &RegisteredRunner,
+    who: &Human,
+    state: &AppState,
+    platform: serde_json::Value,
+) -> serde_json::Value {
     let (presence, update) = crate::updates::runner_fields(state, &format!("runner:{}", runner.id));
     json!({
         "id": runner.id,
@@ -667,7 +722,7 @@ fn view(runner: &RegisteredRunner, who: &Human, state: &AppState) -> serde_json:
         "visibility": runner.visibility,
         "built_in": runner.built_in,
         "can_manage": runner.manageable_by(&who.id, state.config.is_org_admin(&who.id)),
-        "platform": crate::runner_caps::platform_of(state, &format!("runner:{}", runner.id), None),
+        "platform": platform,
         "presence": presence,
         "update": update,
     })
@@ -678,13 +733,12 @@ fn view(runner: &RegisteredRunner, who: &Human, state: &AppState) -> serde_json:
 /// are display data (see [`crate::updates`]).
 ///
 /// `platform` is what the runner last reported about its host (null when
-/// not reported); `generation` is a dedicated token's current runner
-/// generation (its report counts only for that generation).
+/// not reported), read by [`space_platform`].
 fn space_view(
     state: &AppState,
     space_id: &str,
     runner: &SpaceRunner,
-    generation: Option<i64>,
+    platform: serde_json::Value,
 ) -> serde_json::Value {
     match runner {
         SpaceRunner::None => serde_json::Value::Null,
@@ -696,10 +750,7 @@ fn space_view(
                 "name": "Dedicated Space runner",
                 "visibility": "dedicated",
                 "kind": "dedicated",
-                "platform": match generation {
-                    Some(g) => crate::runner_caps::platform_of(state, &key, Some(g)),
-                    None => serde_json::Value::Null,
-                },
+                "platform": platform,
                 "presence": presence,
                 "update": update,
             })
@@ -712,12 +763,24 @@ fn space_view(
                 "name": r.name,
                 "visibility": r.visibility,
                 "kind": "registered",
-                "platform": crate::runner_caps::platform_of(state, &format!("runner:{}", r.id), None),
+                "platform": platform,
                 "presence": presence,
                 "update": update,
             })
         }
     }
+}
+
+/// The platform the runner serving `space_id` last reported (a dedicated
+/// token's only for its current generation), from the database.
+async fn space_platform(state: &AppState, space_id: &str) -> ApiResult<serde_json::Value> {
+    let sid = space_id.to_owned();
+    api::db(state, move |db| {
+        Ok(crate::runner_caps::tasks_support_in(&db.lock(), &sid)?
+            .1
+            .map_or(serde_json::Value::Null, |p| p.to_value()))
+    })
+    .await
 }
 
 /// Why nobody picked up a job of `space_id` (`JobError::NotClaimed`), from
@@ -788,8 +851,21 @@ pub async fn list_runners(
     who: Human,
 ) -> ApiResult<Json<serde_json::Value>> {
     let uid = who.id.clone();
-    let runners = api::db(&state, move |db| db.list_runners(&uid)).await?;
-    let runners: Vec<_> = runners.iter().map(|r| view(r, &who, &state)).collect();
+    let (runners, platforms) = api::db(&state, move |db| {
+        let runners = db.list_runners(&uid)?;
+        let conn = db.lock();
+        let platforms = runners
+            .iter()
+            .map(|r| crate::runner_caps::platform_value(&conn, &format!("runner:{}", r.id), None))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok((runners, platforms))
+    })
+    .await?;
+    let runners: Vec<_> = runners
+        .iter()
+        .zip(platforms)
+        .map(|(r, p)| view(r, &who, &state, p))
+        .collect();
     Ok(Json(json!({"runners": runners, "attach_if_empty": true})))
 }
 
@@ -838,7 +914,7 @@ pub async fn create_runner(
             tracing::info!(runner = %runner.id, visibility = runner.visibility.as_str(), "runner registered");
             Ok(api::no_store(
                 StatusCode::CREATED,
-                json!({"runner": view(&runner, &who, &state), "token": token}),
+                json!({"runner": view(&runner, &who, &state, serde_json::Value::Null), "token": token}),
             ))
         }
         Err(LimitError::TooMany) => Err(ApiError::new(
@@ -904,13 +980,13 @@ pub async fn delete_runner(
 ) -> ApiResult<StatusCode> {
     let runner = managed_runner(&state, &id, &who).await?;
     let rid = runner.id.clone();
-    let bumped = api::db(&state, move |db| db.delete_runner(&rid))
+    let (bumped, ended) = api::db(&state, move |db| db.delete_runner_ended(&rid))
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, NO_RUNNER))?;
     for (space, generation) in &bumped {
         state.jobs.revoke(space, *generation);
     }
-    state.tasks.poke();
+    state.tasks.announce(&ended);
     tracing::info!(runner = %runner.id, detached = bumped.len(), "runner deleted");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -928,7 +1004,8 @@ pub async fn get_space_runner(
         api::db(&state, move |db| db.space_runner_for(&space_id, &who.id))
             .await?
             .ok_or_else(|| ApiError::not_found("no such Space"))?;
-    let mut body = json!({"runner": space_view(&state, &sid, &runner, Some(revision))});
+    let platform = space_platform(&state, &sid).await?;
+    let mut body = json!({"runner": space_view(&state, &sid, &runner, platform)});
     let space_id = sid.clone();
     let shell = api::db(&state, move |db| {
         Ok(crate::shell::policy_in(&db.lock(), &space_id)?)
@@ -987,15 +1064,12 @@ async fn attach_space_runner(
         return Err(ApiError::new(StatusCode::NOT_FOUND, NO_RUNNER));
     }
     let (space_id, rid, uid) = (space.id.clone(), body.runner_id, who.id.clone());
-    match api::db(&state, move |db| {
-        if empty_only {
-            db.attach_runner_if_empty(&space_id, &rid, &uid)
-        } else {
-            db.attach_runner(&space_id, &rid, &uid)
-        }
+    let (attached, ended) = api::db(&state, move |db| {
+        db.attach_runner_ended(&space_id, &rid, &uid, empty_only)
     })
-    .await?
-    {
+    .await?;
+    state.tasks.announce(&ended);
+    match attached {
         Attach::NoOwnedSpace => Err(ApiError::not_found("no such Space")),
         Attach::NoSuchRunner => Err(ApiError::new(StatusCode::NOT_FOUND, NO_RUNNER)),
         Attach::RegisteredPresent => Err(ApiError::new(
@@ -1007,16 +1081,19 @@ async fn attach_space_runner(
             "this Space has a dedicated runner token; revoke it first \
              (DELETE /v1/spaces/{sid}/runner-token or DELETE /v1/spaces/{sid}/runner)",
         )),
-        Attach::Unchanged(runner) => Ok(Json(
-            json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), None)}),
-        )),
+        Attach::Unchanged(runner) => {
+            let platform = space_platform(&state, &space.id).await?;
+            Ok(Json(
+                json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), platform)}),
+            ))
+        }
         Attach::Attached(runner, generation) => {
             // Whatever was queued or claimed for the previous runner fails,
             // and its background tasks were stopped.
             state.jobs.revoke(&space.id, generation);
-            state.tasks.poke();
             tracing::info!(space = %space.id, runner = %runner.id, generation, "runner attached");
-            let mut body = json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), None)});
+            let platform = space_platform(&state, &space.id).await?;
+            let mut body = json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), platform)});
             if empty_only {
                 body["assignment_revision"] = json!(generation.to_string());
             }
@@ -1035,9 +1112,10 @@ pub async fn delete_space_runner(
     api::empty_object(&body)?;
     let space = owner_of(&state, &sid, &who).await?;
     let space_id = space.id.clone();
-    if let Some(generation) = api::db(&state, move |db| db.detach_runner(&space_id)).await? {
+    let (generation, ended) = api::db(&state, move |db| db.detach_runner_ended(&space_id)).await?;
+    state.tasks.announce(&ended);
+    if let Some(generation) = generation {
         state.jobs.revoke(&space.id, generation);
-        state.tasks.poke();
         tracing::info!(space = %space.id, generation, "runner detached");
     }
     Ok(StatusCode::NO_CONTENT)
@@ -1088,13 +1166,13 @@ async fn remove_current_runner_assignment(
     let revision = assignment_revision(&body.assignment_revision)?;
     let space_id = space.id.clone();
     let actor = who.id.clone();
-    let generation = api::db(state, move |db| {
-        db.detach_runner_if_current(&space_id, &actor, revision, dedicated_only)
+    let (guarded, ended) = api::db(state, move |db| {
+        db.detach_runner_if_current_ended(&space_id, &actor, revision, dedicated_only)
     })
-    .await?
-    .generation()?;
+    .await?;
+    state.tasks.announce(&ended);
+    let generation = guarded.generation()?;
     state.jobs.revoke(&space.id, generation);
-    state.tasks.poke();
     tracing::info!(space = %space.id, generation, "runner removed (guarded)");
     Ok(StatusCode::NO_CONTENT)
 }

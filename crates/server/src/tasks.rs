@@ -61,6 +61,9 @@ use crate::db::{Addressed, Author, Db, ThreadGone, actor, kind, now_ms, rfc3339_
 /// (`runner_unreachable`). Fixed (owner decision), the same as the runner
 /// online window.
 pub const LOST_AFTER_MS: i64 = crate::updates::ONLINE_WINDOW_MS;
+/// How often a runner key's report time is written to the database when
+/// nothing changed.
+const REPORT_WRITE_EVERY_MS: i64 = 30_000;
 /// How often the sweeper runs.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// A live task whose runner hasn't reported for this long shows "Runner
@@ -111,7 +114,16 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
              ended_at       INTEGER
          );
          CREATE INDEX IF NOT EXISTS runner_tasks_space ON runner_tasks (space_id, state, created_at);
-         CREATE INDEX IF NOT EXISTS runner_tasks_runner ON runner_tasks (runner_key, state);",
+         CREATE INDEX IF NOT EXISTS runner_tasks_runner ON runner_tasks (runner_key, state);
+         -- When each runner key last reported, shared by every server
+         -- process on this database (written at most every
+         -- REPORT_WRITE_EVERY_MS, and on every state change), so a process
+         -- that no longer receives reports doesn't think the runner is gone.
+         CREATE TABLE IF NOT EXISTS runner_task_reports (
+             runner_key  TEXT PRIMARY KEY NOT NULL,
+             instance    TEXT NOT NULL,
+             reported_at INTEGER NOT NULL
+         );",
     )
 }
 
@@ -358,6 +370,9 @@ struct Inner {
     reads: HashMap<String, VecDeque<ReadOrder>>,
     /// Read orders sent or queued, by read id.
     waiting: HashMap<String, Waiting>,
+    /// Per runner key: the report time this process last wrote, and the
+    /// instance it was for.
+    report_written: HashMap<String, (String, i64)>,
     /// Per runner key: `forget` ids a response had no room for.
     deferred_forget: HashMap<String, Vec<String>>,
     /// Per runner key: the host row last written (see
@@ -403,12 +418,11 @@ impl Tasks {
         self.ended_ids.subscribe()
     }
 
-    /// Announce ends committed elsewhere (assignment-change handlers).
-    pub fn poke(&self) {
-        self.ended.notify_waiters();
-    }
-
-    fn announce(&self, ended: &[TaskEnded]) {
+    /// Announce tasks a committed transaction ended: drops their live
+    /// output, sends their ids to [`Tasks::subscribe_ended`] and fires
+    /// [`Tasks::ended`]. Every caller of a function that returns
+    /// [`EndedTasks`] calls this after commit.
+    pub fn announce(&self, ended: &[TaskEnded]) {
         if ended.is_empty() {
             return;
         }
@@ -739,6 +753,9 @@ pub struct End {
     pub wake: Option<Wake>,
 }
 
+/// Tasks a transaction ended, to [`Tasks::announce`] after it commits.
+pub type EndedTasks = Vec<TaskEnded>;
+
 /// A task that just ended, for whoever wakes the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskEnded {
@@ -954,7 +971,11 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
     }
     let row = get_in(tx, id)?.expect("row just updated");
     let mut wake = end.wake.unwrap_or_else(|| {
-        if row.stop_reason.as_deref() == Some(reason::AGENT) {
+        if row.instance.is_none() {
+            // The start result never arrived: the start tool reports the
+            // outcome itself, so no wake.
+            Wake::None
+        } else if row.stop_reason.as_deref() == Some(reason::AGENT) {
             Wake::None
         } else {
             Wake::Run
@@ -1132,11 +1153,15 @@ pub async fn wait_ended(
             Some(r) if r.state.is_live() => {}
             _ => return Ok(row),
         }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(row);
+        }
         loop {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
-                Err(_) => return Ok(row),
+                // Timed out (or closed): one last read below. It may have
+                // ended in a transaction this process didn't announce.
+                Err(_) | Ok(Err(broadcast::error::RecvError::Closed)) => break,
                 Ok(Ok(id)) if id != tid => continue,
-                Ok(Err(broadcast::error::RecvError::Closed)) => return Ok(row),
                 // Our id, or lagged: read again.
                 Ok(_) => break,
             }
@@ -1370,6 +1395,8 @@ pub(crate) struct Reconciled {
     pub ended: Vec<TaskEnded>,
     /// Valid live tasks with their reported tail (if sent) and output size.
     pub live: Vec<(String, Option<String>, u64)>,
+    /// A row changed state or was confirmed.
+    pub changed: bool,
 }
 
 impl Reconciled {
@@ -1494,6 +1521,7 @@ pub(crate) fn reconcile_in(
                     out.refuse(&t.id);
                     continue;
                 }
+                out.changed |= row.instance.is_none() || row.state == TaskState::Starting;
                 if row.instance.is_none() {
                     let started = t.started_at.clamp(row.created_at, now);
                     tx.execute(
@@ -1517,6 +1545,13 @@ pub(crate) fn reconcile_in(
             }
             (ReportedState::Running, _) => out.refuse(&t.id),
             // Ended, or a state this version doesn't know (stored as lost).
+            // Ended before the start result was processed: leave it live,
+            // so `start_succeeded` ends it without a wake (the tool result
+            // says so), or a later report ends it once confirmed.
+            (_, s) if s.is_live() && row.instance.is_none() => {
+                out.live
+                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+            }
             (_, s) if s.is_live() => {
                 if row
                     .instance
@@ -1557,6 +1592,7 @@ pub(crate) fn reconcile_in(
                 // missing one.
                 if let Some(tail) = &t.tail
                     && row.final_tail.is_none()
+                    && wire::is_clean_text(tail)
                 {
                     tx.execute(
                         "UPDATE runner_tasks SET final_tail = ?2 WHERE id = ?1 AND final_tail IS NULL",
@@ -1601,7 +1637,24 @@ pub(crate) fn reconcile_in(
         list.sort();
         list.dedup();
     }
+    out.changed |= !out.ended.is_empty();
     Ok(out)
+}
+
+/// Record that `key` reported (as `instance`) at `at`.
+pub(crate) fn record_report_in(
+    tx: &Connection,
+    key: &str,
+    instance: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO runner_task_reports (runner_key, instance, reported_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (runner_key) DO UPDATE SET instance = ?2,
+             reported_at = max(reported_at, ?3)",
+        params![key, instance, at],
+    )?;
+    Ok(())
 }
 
 fn key_of(runner: &Runner) -> String {
@@ -1636,16 +1689,26 @@ async fn post_report(
     let credential = runner.credential.clone();
     let dedicated = runner.spaces.first().map(|s| s.0.clone());
     let (k, r) = (key.clone(), report.clone());
-    let done = db(&state, move |db| {
+    let now = now_ms();
+    let due = state
+        .tasks
+        .lock()
+        .report_written
+        .get(&key)
+        .is_none_or(|(i, at)| *i != report.instance || now - at >= REPORT_WRITE_EVERY_MS);
+    let (done, written) = db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let served = served_in(&tx, &credential, dedicated.as_deref())?;
         let out = reconcile_in(&tx, &k, &served, &r, &known)?;
+        let write = due || out.changed;
+        if write {
+            record_report_in(&tx, &k, &r.instance, now)?;
+        }
         tx.commit()?;
-        Ok(out)
+        Ok((out, write))
     })
     .await?;
-    let now = now_ms();
     let mut orders = TaskOrders {
         stop: done.stop,
         forget: done.forget,
@@ -1654,6 +1717,11 @@ async fn post_report(
     {
         let mut inner = state.tasks.lock();
         inner.reports.insert(key.clone(), now);
+        if written {
+            inner
+                .report_written
+                .insert(key.clone(), (report.instance.clone(), now));
+        }
         for (id, tail, bytes) in done.live {
             let l = inner.live.entry(id).or_default();
             if tail.is_some() {
@@ -1743,6 +1811,11 @@ pub fn spawn(state: AppState) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
+            // Once graceful shutdown begins, a handed-over successor
+            // receives the reports: never mark tasks lost from here.
+            if state.decisions.shutting_down() {
+                break;
+            }
             if let Err(e) = sweep_once(&state).await {
                 tracing::error!(error = %format!("{e:#}"), "background task sweep");
             }
@@ -1784,11 +1857,22 @@ pub(crate) fn sweep_in(
         [],
     )?;
     for row in rows {
+        // Another server process on this database may be the one receiving
+        // the reports: its writes count too.
+        let stored: i64 = tx
+            .query_row(
+                "SELECT reported_at FROM runner_task_reports WHERE runner_key = ?1",
+                [&row.runner_key],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
         let last = input
             .reports
             .get(&row.runner_key)
             .copied()
             .unwrap_or(0)
+            .max(stored)
             .max(input.since)
             .max(row.started_at.unwrap_or(0));
         if now - last < LOST_AFTER_MS {
@@ -1808,6 +1892,10 @@ pub(crate) fn sweep_in(
             ended.push(e);
         }
     }
+    tx.execute(
+        "DELETE FROM runner_task_reports WHERE reported_at < ?1",
+        [now - 86_400_000],
+    )?;
     let keep = crate::admin_settings::task_retention(tx)?;
     tx.execute(
         &format!("DELETE FROM runner_tasks WHERE state IN {ENDED} AND ended_at < ?1"),
@@ -1822,8 +1910,12 @@ pub(crate) fn sweep_in(
     Ok((ended, live))
 }
 
-/// [`sweep_in`] now, then the memory it leaves behind.
+/// [`sweep_in`] now, then the memory it leaves behind. Does nothing once
+/// graceful shutdown has begun.
 pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
+    if state.decisions.shutting_down() {
+        return Ok(());
+    }
     let limits = &state.config.limits;
     let input = {
         let inner = state.tasks.lock();
@@ -1940,15 +2032,126 @@ pub(crate) fn view_in(
     }))
 }
 
+/// Tasks per page of `GET /v1/spaces/{sid}/tasks` by default, and at most.
+pub const PAGE_DEFAULT: usize = 50;
+pub const PAGE_MAX: usize = 200;
+
+/// Where a page of the tasks list resumes: the sort key of the last row
+/// sent (group: live 0, ended 1; here: the asked room 0, else 1; the
+/// negated sort time; the id). Opaque to clients.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    group: i64,
+    here: i64,
+    neg_time: i64,
+    id: String,
+}
+
+impl Cursor {
+    pub fn encode(&self) -> String {
+        format!("{}.{}.{}.{}", self.group, self.here, self.neg_time, self.id)
+    }
+
+    pub fn parse(s: &str) -> Option<Cursor> {
+        let mut it = s.splitn(4, '.');
+        let group = it.next()?.parse().ok().filter(|g| matches!(g, 0 | 1))?;
+        let here = it.next()?.parse().ok().filter(|h| matches!(h, 0 | 1))?;
+        let neg_time = it.next()?.parse().ok()?;
+        let id = it.next().filter(|i| wire::valid_task_id(i))?.to_owned();
+        Some(Cursor {
+            group,
+            here,
+            neg_time,
+            id,
+        })
+    }
+}
+
+/// One page of the Space's tasks: live ones (newest first), then ended
+/// ones within `ended_tasks_visible_hours` (most recently ended first); in
+/// each group the tasks of room `here` come first. Returns the rows and the
+/// cursor of the next page, if there is one. Nothing is left out: every
+/// task is reachable by paging.
+pub fn list_page_in(
+    conn: &Connection,
+    sid: &str,
+    filter: ListFilter,
+    here: Option<&str>,
+    after: Option<&Cursor>,
+    limit: usize,
+) -> anyhow::Result<(Vec<TaskRow>, Option<Cursor>)> {
+    let hours = crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours;
+    let since = now_ms() - i64::from(hours) * 3_600_000;
+    let (live, ended) = match filter {
+        ListFilter::Live => (true, false),
+        ListFilter::Ended => (false, true),
+        ListFilter::All => (true, true),
+    };
+    let limit = limit.clamp(1, PAGE_MAX);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS}, grp, here, neg_time FROM (
+             SELECT *,
+                 CASE WHEN state IN {LIVE} THEN 0 ELSE 1 END AS grp,
+                 CASE WHEN room_id IS ?2 THEN 0 ELSE 1 END AS here,
+                 -(CASE WHEN state IN {LIVE} THEN created_at ELSE ended_at END) AS neg_time
+             FROM runner_tasks
+             WHERE space_id = ?1
+               AND ((?3 AND state IN {LIVE}) OR (?4 AND state IN {ENDED} AND ended_at >= ?5)))
+         WHERE ?6 IS NULL OR (grp, here, neg_time, id) > (?6, ?7, ?8, ?9)
+         ORDER BY grp, here, neg_time, id
+         LIMIT ?10"
+    ))?;
+    let rows = stmt.query_map(
+        params![
+            sid,
+            here,
+            live,
+            ended,
+            since,
+            after.map(|c| c.group),
+            after.map(|c| c.here),
+            after.map(|c| c.neg_time),
+            after.map(|c| c.id.as_str()),
+            (limit + 1) as i64,
+        ],
+        |r| {
+            Ok((
+                row_of(r)?,
+                Cursor {
+                    group: r.get(24)?,
+                    here: r.get(25)?,
+                    neg_time: r.get(26)?,
+                    id: r.get(0)?,
+                },
+            ))
+        },
+    )?;
+    let mut rows = rows.collect::<Result<Vec<_>, _>>()?;
+    let next = if rows.len() > limit {
+        rows.truncate(limit);
+        rows.last().map(|(_, c)| c.clone())
+    } else {
+        None
+    };
+    Ok((rows.into_iter().map(|(t, _)| t).collect(), next))
+}
+
 #[derive(Deserialize)]
 struct ListQuery {
     #[serde(default)]
     room_id: Option<String>,
     #[serde(default)]
     state: Option<String>,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
-/// `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all` (members).
+/// `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all&cursor=&limit=`
+/// (members). Pages of `limit` tasks (default [`PAGE_DEFAULT`], at most
+/// [`PAGE_MAX`]); `next_cursor` is null on the last page. `counts` are
+/// always the Space's totals.
 async fn get_tasks(
     State(state): State<AppState>,
     who: Human,
@@ -1962,10 +2165,23 @@ async fn get_tasks(
         Some("ended") => ListFilter::Ended,
         Some(_) => return Err(ApiError::bad_request("state must be running, ended or all")),
     };
+    let after = match q.cursor.as_deref() {
+        None | Some("") => None,
+        Some(c) => Some(Cursor::parse(c).ok_or_else(|| ApiError::bad_request("invalid cursor"))?),
+    };
+    let limit = match q.limit {
+        None => PAGE_DEFAULT,
+        Some(n) if (1..=PAGE_MAX).contains(&n) => n,
+        Some(_) => {
+            return Err(ApiError::bad_request(format!(
+                "limit must be 1..={PAGE_MAX}"
+            )));
+        }
+    };
     let st = state.clone();
     let sid = space.id.clone();
     let here = q.room_id.clone();
-    let (runner, counts, mut tasks) = db(&state, move |db| {
+    let (runner, counts, tasks, next) = db(&state, move |db| {
         let conn = db.lock();
         let now = now_ms();
         let runner = runner_view_in(&conn, &st, &sid, now)?;
@@ -1975,32 +2191,26 @@ async fn get_tasks(
             params![sid, here],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let rows = list_in(&conn, &sid, filter)?;
+        let (rows, next) =
+            list_page_in(&conn, &sid, filter, here.as_deref(), after.as_ref(), limit)?;
         let views = rows
             .iter()
-            .map(|t| {
-                Ok((
-                    t.room_id.clone(),
-                    t.state.is_live(),
-                    view_in(&conn, t, &st.tasks, now)?,
-                ))
-            })
+            .map(|t| view_in(&conn, t, &st.tasks, now))
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok((
             runner,
             json!({"running": running, "running_here": running_here}),
             views,
+            next.map(|c| c.encode()),
         ))
     })
     .await?;
-    // `room_id` only orders the room's tasks first within each group.
-    if let Some(rid) = &q.room_id {
-        tasks.sort_by_key(|(room, live, _)| (!*live, room != rid));
-    }
-    let tasks: Vec<Value> = tasks.into_iter().map(|(_, _, v)| v).collect();
-    Ok(Json(
-        json!({"runner": runner, "counts": counts, "tasks": tasks}),
-    ))
+    Ok(Json(json!({
+        "runner": runner,
+        "counts": counts,
+        "tasks": tasks,
+        "next_cursor": next,
+    })))
 }
 
 /// The `runner` object of the tasks list: null without a runner.
