@@ -115,6 +115,7 @@ pub struct ServerClient {
     base: String,
     auth: String,
     credential: Credential,
+    timeout: Duration,
 }
 
 impl ServerClient {
@@ -152,6 +153,7 @@ impl ServerClient {
             base: base.trim_end_matches('/').to_string(),
             auth: format!("Bearer {token}"),
             credential: Credential::from_token(token),
+            timeout,
         }
     }
 
@@ -160,14 +162,31 @@ impl ServerClient {
         path: &str,
         body: impl AsRef<[u8]>,
     ) -> Result<ureq::http::Response<ureq::Body>, ClientError> {
+        self.post_with_timeout(path, body.as_ref(), None)
+    }
+
+    fn post_with_timeout(
+        &self,
+        path: &str,
+        body: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<ureq::http::Response<ureq::Body>, ClientError> {
         let url = format!("{}{}", self.base, path);
-        self.agent
+        let req = self
+            .agent
             .post(&url)
             .header("Authorization", &self.auth)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
-            .send(body.as_ref())
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION);
+        let req = match timeout {
+            Some(timeout) => req
+                .config()
+                .timeout_global(Some(timeout.min(self.timeout)))
+                .build(),
+            None => req,
+        };
+        req.send(body)
             // Transport errors (connect, timeout, reset) are transient.
             .map_err(|e| retryable(format!("POST {path}: {e}")))
     }
@@ -285,21 +304,27 @@ impl ServerClient {
     /// `Supervision`, which decides; a failure is retried and never stops a
     /// task.
     pub fn post_tasks(&self, body: &str) -> crate::tasks::Exchange {
-        self.task_exchange(metro_runner_ext::tasks::TASKS_PATH, body.as_bytes(), false)
-            .0
+        self.task_exchange(
+            metro_runner_ext::tasks::TASKS_PATH,
+            body.as_bytes(),
+            false,
+            None,
+        )
+        .0
     }
 
     pub(crate) fn post_paged_tasks(
         &self,
         open: bool,
         body: &[u8],
+        timeout: Option<Duration>,
     ) -> (crate::tasks::Exchange, bool) {
         let path = if open {
             paging::OPEN_PATH
         } else {
             paging::REPORT_PATH
         };
-        self.task_exchange(path, body, true)
+        self.task_exchange(path, body, true, timeout)
     }
 
     fn task_exchange(
@@ -307,12 +332,13 @@ impl ServerClient {
         path: &str,
         body: &[u8],
         paged: bool,
+        timeout: Option<Duration>,
     ) -> (crate::tasks::Exchange, bool) {
         use crate::tasks::Exchange;
         use metro_runner_ext::tasks::MAX_REPORT_BYTES;
         // This client always sends configured-origin authenticated requests
         // and never follows redirects.
-        let mut resp = match self.post(path, body) {
+        let mut resp = match self.post_with_timeout(path, body, timeout) {
             Ok(r) => r,
             Err(e) => return (Exchange::failed(e.message), false),
         };
@@ -641,7 +667,7 @@ mod tests {
             } else {
                 metro_runner_ext::tasks::TASKS_PATH
             };
-            let (response, marked) = client.task_exchange(path, &[], paged);
+            let (response, marked) = client.task_exchange(path, &[], paged, None);
             assert_eq!(response.status, Some(status));
             assert_eq!(marked, expected);
         }

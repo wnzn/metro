@@ -119,6 +119,120 @@ fn negotiates_paging_only_from_a_single_canonical_successful_claim_offer() {
 }
 
 #[test]
+fn a_healthy_slow_page_does_not_block_stop_and_read_control() {
+    use metro_runner_ext::tasks::{ReadOrder, TaskOrders, paging as protocol, read_id};
+    let ws = tempfile::tempdir().unwrap();
+    let slow = Duration::from_secs(11);
+    let page_started = Arc::new(Mutex::new(None::<Instant>));
+    let started = page_started.clone();
+    let claims = AtomicU16::new(0);
+    let (answered, answer) = std::sync::mpsc::channel();
+    let (advanced, advance) = std::sync::mpsc::channel();
+    let srv = MockServer::start_concurrent(move |req, _| {
+        assert_eq!(req.headers["authorization"], "Bearer test-token");
+        match req.path.as_str() {
+            "/v1/runner/claim" if claims.fetch_add(1, Ordering::SeqCst) == 0 => {
+                Resp::new(200, &start_job("echo ready; sleep 60"))
+            }
+            "/v1/runner/claim" => {
+                let mut r = Resp::new(204, "");
+                r.headers.push((protocol::OFFER_HEADER.into(), "0".into()));
+                r
+            }
+            "/v1/runner/tasks" => Resp::new(200, "{}"),
+            protocol::OPEN_PATH => Resp::new(
+                200,
+                r#"{"epoch":1,"next":{"snapshot":1,"page":0},"sweep_pending":false}"#,
+            ),
+            protocol::REPORT_PATH => {
+                let req = protocol::Request::parse(req.body.as_bytes())
+                    .unwrap()
+                    .request;
+                let mut orders = TaskOrders::default();
+                let (next, disposition, sweep_pending) = if let Some(page) = req.page {
+                    let next = page.position.after(page.final_page).unwrap();
+                    let first = page.position == protocol::Position::FIRST;
+                    if first {
+                        assert!(started.lock().unwrap().replace(Instant::now()).is_none());
+                        std::thread::sleep(slow);
+                    } else {
+                        let at = started.lock().unwrap().unwrap();
+                        assert!(at.elapsed() >= slow);
+                        let _ = advanced.send(page.position);
+                    }
+                    (
+                        next,
+                        protocol::Disposition::Ack {
+                            accepted: page.position,
+                        },
+                        first,
+                    )
+                } else {
+                    let at = *started.lock().unwrap();
+                    if let Some(at) = at {
+                        if let Some(read) = req.reads.first() {
+                            assert_eq!(read.id, read_id(1));
+                            assert_eq!(read.text.as_deref(), Some("ready\n"));
+                            let _ = answered.send(at.elapsed());
+                        }
+                        orders.stop.push(TK.into());
+                        orders.reads.push(ReadOrder {
+                            id: read_id(1),
+                            task_id: TK.into(),
+                            offset: None,
+                            max: 1024,
+                        });
+                    }
+                    let next = if at.is_some() {
+                        protocol::Position::FIRST.after(true).unwrap()
+                    } else {
+                        protocol::Position::FIRST
+                    };
+                    (next, protocol::Disposition::Control, false)
+                };
+                let reply = protocol::Reply {
+                    progress: protocol::Progress {
+                        disposition,
+                        next,
+                        sweep_pending,
+                    },
+                    orders,
+                };
+                Resp::new(200, &String::from_utf8(reply.encode().unwrap()).unwrap())
+            }
+            _ => Resp::new(204, ""),
+        }
+    });
+    let table = TaskTable::with_grace(
+        "ri-00000000000000a1".into(),
+        Ok(None),
+        Duration::from_millis(500),
+    );
+    let mut r =
+        runner_with_timeout(&srv.url, ws.path(), Duration::from_secs(20)).with_tasks(table.clone());
+    assert!(matches!(
+        r.step(),
+        Step::Ran {
+            ok: true,
+            reported: true,
+            ..
+        }
+    ));
+    assert_eq!(table.running(), 1);
+    assert_eq!(r.step(), Step::Idle);
+    let read_at = answer
+        .recv_timeout(Duration::from_secs(9))
+        .expect("read while page is pending");
+    assert!(read_at < Duration::from_secs(9));
+    assert!(wait_for(|| table.running() == 0));
+    assert!(page_started.lock().unwrap().unwrap().elapsed() < slow);
+    assert_eq!(
+        advance.recv_timeout(Duration::from_secs(15)).unwrap(),
+        protocol::Position::FIRST.after(true).unwrap()
+    );
+}
+
+#[test]
 fn live_docker_task_starts_after_create_and_confirms_stop() {
     let Ok(image) = std::env::var("METRO_TEST_DOCKER_IMAGE") else {
         return;
@@ -412,8 +526,12 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
 }
 
 fn runner(server: &str, ws: &std::path::Path) -> Runner {
+    runner_with_timeout(server, ws, Duration::from_secs(5))
+}
+
+fn runner_with_timeout(server: &str, ws: &std::path::Path, timeout: Duration) -> Runner {
     let cfg = config(ws, &[]);
-    let client = ServerClient::with(server, cfg.token.expose(), Duration::from_secs(5));
+    let client = ServerClient::with(server, cfg.token.expose(), timeout);
     let w = Workspace::open(&cfg.workspace).unwrap();
     let platform = tasks::host_platform(&cfg);
     Runner::new(

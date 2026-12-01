@@ -372,10 +372,11 @@ pub struct TaskTable {
     /// refused). `Ok(None)` only in tests.
     state: Result<Option<StateFile>, String>,
     grace: Duration,
-    /// One report at a time (the channel thread, the shutdown report); it
+    /// One legacy report or paged open/page at a time; it
     /// also holds what the exchanges so far mean ([`wire::Supervision`]: no
     /// lease, only a stop-all status stops the tasks).
     sending: Mutex<wire::Supervision>,
+    control_sending: Mutex<()>,
     /// Set when the runner can't supervise tasks (the channel thread
     /// couldn't start): every start is refused with this reason.
     off: Mutex<Option<String>>,
@@ -407,6 +408,7 @@ impl TaskTable {
             state,
             grace,
             sending: Mutex::new(wire::Supervision::new()),
+            control_sending: Mutex::new(()),
             off: Mutex::new(None),
             start_time_of: proc_start_time,
         })
@@ -1222,13 +1224,14 @@ impl TaskTable {
     /// Apply a `200` answer.
     #[cfg(test)]
     fn apply(self: &Arc<Self>, orders: TaskOrders, sent: Vec<SentTail>) {
-        self.apply_guarded(orders, sent, |_| true);
+        self.apply_guarded(orders, sent, u64::MAX, |_| true);
     }
 
     fn apply_guarded(
         self: &Arc<Self>,
-        orders: TaskOrders,
+        mut orders: TaskOrders,
         sent: Vec<SentTail>,
+        generation: u64,
         active: impl FnOnce(&mut Inner) -> bool,
     ) {
         let mut to_stop = Vec::new();
@@ -1237,6 +1240,12 @@ impl TaskTable {
             if !active(&mut g) {
                 return;
             }
+            // An order from an in-flight exchange must not act on a
+            // replacement registration created after that exchange began.
+            let eligible = |id: &str| g.tasks.get(id).is_none_or(|e| e.generation <= generation);
+            orders.stop.retain(|id| eligible(id));
+            orders.forget.retain(|id| eligible(id));
+            orders.reads.retain(|order| eligible(&order.task_id));
             for s in sent {
                 if let Some(e) = g
                     .tasks
@@ -1345,7 +1354,7 @@ impl TaskTable {
             Ok(o) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
-                self.apply_guarded(o, sent, |g| {
+                self.apply_guarded(o, sent, u64::MAX, |g| {
                     if !g.paging.is_legacy() {
                         return false;
                     }
@@ -1380,9 +1389,19 @@ impl TaskTable {
     }
 
     pub(crate) fn run_server_channel(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        let table = Arc::clone(self);
+        let control_client = client.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("metro-task-control".into())
+            .spawn(move || table.run_paged_control(&control_client))
+        {
+            let why = format!("the task control thread can't start ({e})");
+            self.turn_off(why.clone());
+            self.refuse(&why, false);
+        }
         self.run_channel_with(
             &|body| client.post_tasks(body),
-            Some(&|open, body| client.post_paged_tasks(open, body)),
+            Some(&|open, body| client.post_paged_tasks(open, body, None)),
         );
     }
 
@@ -1421,7 +1440,7 @@ impl TaskTable {
                     self.tick(&mut g);
                     let now = Instant::now();
                     if !g.closed && !g.refused {
-                        if g.paging.ready(now) && paged.is_some() {
+                        if g.paging.ready(now, paging::Lane::Page) && paged.is_some() {
                             break true;
                         }
                         if g.paging.is_legacy()
@@ -1452,7 +1471,12 @@ impl TaskTable {
                 }
             };
             if use_paged {
-                if let Some(Err(e)) = self.paged_once(paged.unwrap(), wire::MAX_REPORT_BYTES) {
+                if let Some(Err(e)) = self.paged_on(
+                    paging::Lane::Page,
+                    paged.unwrap(),
+                    wire::MAX_REPORT_BYTES,
+                    false,
+                ) {
                     eprintln!("metro-runner: task paging exchange failed: {e}");
                 }
                 continue;
@@ -1491,7 +1515,7 @@ impl TaskTable {
                 eprintln!("metro-runner: the last task report failed: {e}");
             }
         } else {
-            self.flush_paged(&|open, body| client.post_paged_tasks(open, body));
+            self.flush_paged(client);
         }
     }
 

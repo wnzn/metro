@@ -5,6 +5,13 @@ use wire::REPORT_EVERY;
 use wire::paging as protocol;
 
 const PAGE_PACE: Duration = Duration::from_millis(100);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lane {
+    Page,
+    Control,
+}
 
 #[derive(Debug, Default)]
 pub(super) enum Mode {
@@ -31,6 +38,7 @@ pub(super) struct Active {
     page_at: Instant,
     control_at: Instant,
     sweeping: bool,
+    sweep_at: Position,
     page_retry: Backoff,
     control_retry: Backoff,
 }
@@ -53,7 +61,7 @@ struct Pending {
 enum Kind {
     Open,
     Page,
-    Control(Vec<String>),
+    Control(Vec<(String, Instant)>),
 }
 
 struct Outbound {
@@ -72,11 +80,12 @@ impl Mode {
         matches!(self, Self::Legacy)
     }
 
-    pub(super) fn ready(&self, now: Instant) -> bool {
-        match self {
-            Self::Legacy => false,
-            Self::Opening(o) => now >= o.at,
-            Self::Active(a) => now >= a.control_at || (!a.sweeping && now >= a.page_at),
+    pub(super) fn ready(&self, now: Instant, lane: Lane) -> bool {
+        match (self, lane) {
+            (Self::Opening(o), Lane::Page) => now >= o.at,
+            (Self::Active(a), Lane::Page) => !a.sweeping && now >= a.page_at,
+            (Self::Active(a), Lane::Control) => now >= a.control_at,
+            _ => false,
         }
     }
 }
@@ -93,6 +102,10 @@ impl TaskTable {
     }
 
     pub(crate) fn accept_paging_offer(&self, base: u64) {
+        let off = lock(&self.off);
+        if off.is_some() {
+            return;
+        }
         let mut g = lock(&self.inner);
         if !g.paging.is_legacy() {
             return;
@@ -116,27 +129,72 @@ impl TaskTable {
         self.changed.notify_all();
     }
 
-    pub(super) fn paged_once(
+    pub(super) fn run_paged_control(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        let post = |open, body: &[u8]| client.post_paged_tasks(open, body, Some(CONTROL_TIMEOUT));
+        while !crate::shutdown_requested() {
+            let g = lock(&self.inner);
+            if g.closed || g.refused || !g.paging.ready(Instant::now(), Lane::Control) {
+                drop(self.changed.wait_timeout(g, PAGE_PACE));
+                continue;
+            }
+            drop(g);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.paged_on(Lane::Control, &post, wire::MAX_REPORT_BYTES, false)
+            }));
+            match result {
+                Ok(Some(Err(e))) => eprintln!("metro-runner: task control exchange failed: {e}"),
+                Err(_) => {
+                    eprintln!("metro-runner: task control failed; restarting it");
+                    self.delay_paged(&Kind::Control(Vec::new()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn paged_once(self: &Arc<Self>, post: &Post<'_>, limit: usize) -> Option<Result<(), String>> {
+        let lane = if lock(&self.inner)
+            .paging
+            .ready(Instant::now(), Lane::Control)
+        {
+            Lane::Control
+        } else {
+            Lane::Page
+        };
+        self.paged_on(lane, post, limit, false)
+    }
+
+    pub(super) fn paged_on(
         self: &Arc<Self>,
+        lane: Lane,
         post: &Post<'_>,
         limit: usize,
+        flushing: bool,
     ) -> Option<Result<(), String>> {
-        // Serialize open, pages, controls and the shutdown flush. In a
-        // standalone process the configured client/credential never changes.
-        let _sending = lock(&self.sending);
+        // One page/open and one control exchange can coexist. Neither their
+        // network waits nor a busy lane block the other lane or the flush.
+        let _page;
+        let _control;
+        match lane {
+            Lane::Page => _page = try_lock(&self.sending)?,
+            Lane::Control => _control = try_lock(&self.control_sending)?,
+        }
         let now = Instant::now();
-        let req = {
+        let (req, generation) = {
             let mut g = lock(&self.inner);
-            if g.refused || !g.paging.ready(now) {
+            if g.refused || (!flushing && g.closed) || !g.paging.ready(now, lane) {
                 return None;
             }
             g.reads.retain(|_, r| r.expires > now);
-            match outbound(&mut g, &self.instance, now, limit) {
-                Ok(req) => req,
+            match outbound(&mut g, &self.instance, lane, limit) {
+                Ok(req) => (req, g.generation),
                 Err(e) => {
                     if let Mode::Active(a) = &mut g.paging {
-                        a.page_at = now + REPORT_EVERY;
-                        a.control_at = now + REPORT_EVERY;
+                        match lane {
+                            Lane::Page => a.page_at = now + REPORT_EVERY,
+                            Lane::Control => a.control_at = now + REPORT_EVERY,
+                        }
                     }
                     return Some(Err(e));
                 }
@@ -166,7 +224,7 @@ impl TaskTable {
                 let result = if matches!(req.kind, Kind::Open) {
                     self.finish_open(&exchange.body)
                 } else {
-                    self.finish_exchange(req.kind, &exchange.body)
+                    self.finish_exchange(req.kind, &exchange.body, generation)
                 };
                 Some(result)
             }
@@ -206,6 +264,7 @@ impl TaskTable {
                 now + REPORT_EVERY
             },
             sweeping: reply.sweep_pending,
+            sweep_at: Position::FIRST,
             page_retry: backoff(),
             control_retry: backoff(),
         }));
@@ -214,7 +273,11 @@ impl TaskTable {
 
     fn delay_paged(&self, kind: &Kind) {
         let now = Instant::now();
-        match (&mut lock(&self.inner).paging, kind) {
+        let mut g = lock(&self.inner);
+        if g.refused {
+            return;
+        }
+        match (&mut g.paging, kind) {
             (Mode::Opening(o), Kind::Open) => o.at = now + o.retry.next_delay(),
             (Mode::Active(a), Kind::Page) => a.page_at = now + a.page_retry.next_delay(),
             (Mode::Active(a), Kind::Control(_)) => {
@@ -224,7 +287,12 @@ impl TaskTable {
         }
     }
 
-    fn finish_exchange(self: &Arc<Self>, kind: Kind, body: &[u8]) -> Result<(), String> {
+    fn finish_exchange(
+        self: &Arc<Self>,
+        kind: Kind,
+        body: &[u8],
+        generation: u64,
+    ) -> Result<(), String> {
         let (progress, orders) = match Reply::parse(body) {
             Ok(reply) => reply,
             Err(e) => {
@@ -234,13 +302,24 @@ impl TaskTable {
         };
         let now = Instant::now();
         let mut issue = None;
-        {
-            let mut g = lock(&self.inner);
+        // An ACK is cursor progress, not a per-task terminal receipt.
+        // Progress and independent orders land together, unless the other
+        // lane already fenced this instance. The local credential is fixed.
+        self.apply_guarded(orders, Vec::new(), generation, |g| {
+            if g.refused {
+                return false;
+            }
             let Mode::Active(a) = &mut g.paging else {
-                return Ok(());
+                return false;
             };
             if let Some(progress) = progress {
-                a.sweeping = progress.sweep_pending;
+                // A sweep can start only when publishing a final page
+                // advances `next`; at the same cursor it can only finish.
+                // An out-of-order response cannot restore an old sweep.
+                if (progress.next, !progress.sweep_pending) >= (a.sweep_at, !a.sweeping) {
+                    a.sweep_at = progress.next;
+                    a.sweeping = progress.sweep_pending;
+                }
             }
             match kind {
                 Kind::Page => {
@@ -277,8 +356,10 @@ impl TaskTable {
                     a.control_at = now + REPORT_EVERY;
                     if progress.is_some_and(|r| r.disposition == Disposition::Control) {
                         a.control_retry.reset();
-                        for id in ids {
-                            if let Some(read) = g.reads.get_mut(&id) {
+                        for (id, expires) in ids {
+                            if let Some(read) =
+                                g.reads.get_mut(&id).filter(|r| r.expires == expires)
+                            {
                                 read.answer = None;
                             }
                         }
@@ -296,18 +377,22 @@ impl TaskTable {
                 }
                 Kind::Open => unreachable!(),
             }
-        }
-        // Orders are independent of progress. This transport cannot be
-        // replaced; the sending lock holds until all effects are applied.
-        // A page ACK is cursor progress, not a per-task terminal receipt.
-        self.apply_guarded(orders, Vec::new(), |g| !g.paging.is_legacy() && !g.refused);
+            true
+        });
         issue.map_or(Ok(()), Err)
     }
 
-    pub(super) fn flush_paged(self: &Arc<Self>, post: &Post<'_>) {
+    pub(super) fn flush_paged(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        self.flush_paged_until(client, Instant::now() + SHUTDOWN_EXTRA);
+    }
+
+    fn flush_paged_until(
+        self: &Arc<Self>,
+        client: &crate::client::ServerClient,
+        deadline: Instant,
+    ) {
         // Best effort, like v1 shutdown, but finish the outstanding scan
         // and make a fresh terminal scan when the server is accepting pages.
-        let deadline = Instant::now() + SHUTDOWN_EXTRA;
         let mut target = None;
         while Instant::now() < deadline {
             {
@@ -329,17 +414,41 @@ impl TaskTable {
                     }
                 }
             }
-            if let Some(Err(e)) = self.paged_once(post, wire::MAX_REPORT_BYTES) {
-                eprintln!("metro-runner: the last paged task report failed: {e}");
-                return;
+            for lane in [Lane::Control, Lane::Page] {
+                let post = |open, body: &[u8]| {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return (Exchange::failed("shutdown flush deadline elapsed"), false);
+                    }
+                    let timeout = if lane == Lane::Control {
+                        remaining.min(CONTROL_TIMEOUT)
+                    } else {
+                        remaining
+                    };
+                    client.post_paged_tasks(open, body, Some(timeout))
+                };
+                if let Some(Err(e)) = self.paged_on(lane, &post, wire::MAX_REPORT_BYTES, true) {
+                    eprintln!("metro-runner: the last paged task report failed: {e}");
+                    if lane == Lane::Page {
+                        return;
+                    }
+                }
             }
-            std::thread::sleep(PAGE_PACE);
+            std::thread::sleep(PAGE_PACE.min(deadline.saturating_duration_since(Instant::now())));
         }
         eprintln!("metro-runner: timed out flushing the paged task snapshot");
     }
 }
 
-fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result<Outbound, String> {
+fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(g) => Some(g),
+        Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+fn outbound(g: &mut Inner, instance: &str, lane: Lane, limit: usize) -> Result<Outbound, String> {
     let Inner {
         paging,
         registrations,
@@ -364,7 +473,7 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
         page: None,
         reads: vec![],
     };
-    if now >= a.control_at {
+    if lane == Lane::Control {
         for answer in reads
             .values()
             .filter_map(|r| r.answer.as_ref())
@@ -376,7 +485,11 @@ fn outbound(g: &mut Inner, instance: &str, now: Instant, limit: usize) -> Result
                 break;
             }
         }
-        let ids = request.reads.iter().map(|r| r.id.clone()).collect();
+        let ids = request
+            .reads
+            .iter()
+            .map(|r| (r.id.clone(), reads[&r.id].expires))
+            .collect();
         return Ok(Outbound {
             bytes: bounded(&request, limit)?.into(),
             kind: Kind::Control(ids),
@@ -866,6 +979,135 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+    }
+
+    #[test]
+    fn a_control_fence_invalidates_an_outstanding_page_callback() {
+        let t = table();
+        open(&t, false);
+        due_page(&t);
+        t.paged_on(
+            Lane::Page,
+            &|_, body| {
+                let req = protocol::Request::parse(body).unwrap();
+                // The page is outstanding, so neither the main loop nor a
+                // shutdown flush may issue a second page.
+                assert!(
+                    t.paged_on(Lane::Page, &|_, _| panic!(), wire::MAX_REPORT_BYTES, true)
+                        .is_none()
+                );
+                due_control(&t);
+                assert!(
+                    t.paged_on(
+                        Lane::Control,
+                        &|_, _| (Exchange::answered(410, vec![]), true),
+                        wire::MAX_REPORT_BYTES,
+                        false,
+                    )
+                    .unwrap()
+                    .is_err()
+                );
+                acknowledge(&req)
+            },
+            wire::MAX_REPORT_BYTES,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let mut g = lock(&t.inner);
+        assert!(g.refused);
+        let a = active(&mut g);
+        assert_eq!(a.next, Position::FIRST);
+        assert!(a.pending.is_some());
+    }
+
+    #[test]
+    fn late_page_ack_cannot_restore_a_finished_sweep_or_stop_a_new_registration() {
+        let t = table();
+        open(&t, false);
+        let next = Position::FIRST.after(true).unwrap();
+        due_page(&t);
+        t.paged_on(
+            Lane::Page,
+            &|_, _| {
+                let id = register(&t, 1, b"", false);
+                due_control(&t);
+                t.paged_on(
+                    Lane::Control,
+                    &|_, _| response(Disposition::Control, next, false, TaskOrders::default()),
+                    wire::MAX_REPORT_BYTES,
+                    false,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(active(&mut lock(&t.inner)).next, Position::FIRST);
+                response(
+                    Disposition::Ack {
+                        accepted: Position::FIRST,
+                    },
+                    next,
+                    true,
+                    TaskOrders {
+                        stop: vec![id],
+                        ..TaskOrders::default()
+                    },
+                )
+            },
+            wire::MAX_REPORT_BYTES,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let mut g = lock(&t.inner);
+        assert!(g.tasks[&wire::task_id(1)].stop.is_none());
+        let a = active(&mut g);
+        assert_eq!(a.next, next);
+        assert!(!a.sweeping);
+    }
+
+    #[test]
+    fn shutdown_flush_neither_waits_for_a_busy_page_nor_stalls_on_a_response_body() {
+        use std::io::{BufRead, Write};
+        let t = table();
+        open(&t, false);
+        due_page(&t);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = crate::client::ServerClient::with(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "test-token",
+            Duration::from_secs(5),
+        );
+        {
+            let _busy = lock(&t.sending);
+            let at = Instant::now();
+            t.flush_paged_until(&client, at + Duration::from_millis(100));
+            assert!(at.elapsed() < Duration::from_millis(600));
+            assert!(active(&mut lock(&t.inner)).pending.is_none());
+        }
+        let (sent, headers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut input = std::io::BufReader::new(&stream);
+            loop {
+                let mut line = String::new();
+                assert!(input.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            sent.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        let at = Instant::now();
+        t.flush_paged_until(&client, at + Duration::from_millis(250));
+        assert!(at.elapsed() < Duration::from_secs(1));
+        headers.recv_timeout(Duration::from_secs(1)).unwrap();
+        let mut g = lock(&t.inner);
+        assert!(active(&mut g).pending.is_some());
+        assert_eq!(active(&mut g).next, Position::FIRST);
     }
 
     #[test]
