@@ -334,7 +334,6 @@ impl Exchange<'_> {
                 if row.runner_key != self.key
                     || row.space_id != entry.space_id
                     || !assigned(tx, &row, self.key)?
-                    || (!row.state.is_live() && entry.state == ReportedState::Running)
                 {
                     out.refuse(&entry.id);
                     continue;
@@ -344,6 +343,13 @@ impl Exchange<'_> {
                     continue;
                 }
                 if !origin.matches(self, &row) {
+                    out.refuse(&entry.id);
+                    continue;
+                }
+                if !row.registered_by(self.instance, page.generation) {
+                    continue;
+                }
+                if !row.state.is_live() && entry.state == ReportedState::Running {
                     out.refuse(&entry.id);
                     continue;
                 }
@@ -394,6 +400,9 @@ impl Exchange<'_> {
             }
             if !origin.matches(self, row) {
                 return Ok(EntryAccess::Refused);
+            }
+            if !row.registered_by(self.instance, page.generation) {
+                return Ok(EntryAccess::Deferred);
             }
             if row.state.is_live() {
                 tx.execute(

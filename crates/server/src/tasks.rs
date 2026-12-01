@@ -303,6 +303,17 @@ pub struct TaskRow {
     pub final_tail_confirmed: bool,
 }
 
+impl TaskRow {
+    /// A report's generation is the scan cutoff, not permission to affect a
+    /// later registration of the same task. The start result, not an early
+    /// running observation, supplies the exact registration generation.
+    fn registered_by(&self, instance: &str, generation: u64) -> bool {
+        self.start_ack
+            && self.instance.as_deref() == Some(instance)
+            && self.reg_gen.is_some_and(|g| g as u64 <= generation)
+    }
+}
+
 const COLUMNS: &str = "id, space_id, room_id, started_by, agent_id, run_id, label, command, \
      runner_key, fence, instance, reg_gen, state, exit_code, signal, stop_reason, stop_by_user, \
      stop_by_run, stop_by_agent, output_bytes, final_tail, created_at, started_at, ended_at, \
@@ -1707,17 +1718,31 @@ fn reconcile_entries_in(
                 continue;
             }
         }
+        if row
+            .instance
+            .as_deref()
+            .is_some_and(|i| i != report.instance)
+        {
+            if row.state.is_live() || t.state == ReportedState::Running {
+                out.refuse(&t.id);
+            }
+            continue;
+        }
+        // Defer same-instance entries outside this scan's cutoff: Stop or
+        // Forget here could kill the newer registration a later scan owns.
+        if row.reg_gen.is_some_and(|g| g as u64 > report.generation) {
+            continue;
+        }
+        let registered = row.registered_by(&report.instance, report.generation);
+        if t.state != ReportedState::Running && !registered {
+            // Before start_ack only the start result may report an end.
+            // A subsequent report can end a task that result says ran.
+            continue;
+        }
         match (t.state, row.state) {
             (ReportedState::Running, s) if s.is_live() => {
-                if row
-                    .instance
-                    .as_deref()
-                    .is_some_and(|i| i != report.instance)
-                {
-                    // Held by another instance than the one it was started on.
-                    out.refuse(&t.id);
-                    continue;
-                }
+                // Legacy may observe a running start early; its output is
+                // not authoritative until the exact registration is known.
                 out.changed |= row.instance.is_none() || row.state == TaskState::Starting;
                 if row.instance.is_none() {
                     let started = t.started_at.min(now).max(row.created_at);
@@ -1737,32 +1762,16 @@ fn reconcile_entries_in(
                 if row.state == TaskState::Stopping {
                     out.stop.push(row.id.clone());
                 }
-                out.live
-                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+                if registered {
+                    out.live
+                        .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+                }
             }
             (ReportedState::Running, _) => {
                 out.refuse(&t.id);
                 continue;
             }
-            // Ended, or a state this version doesn't know (stored as lost).
-            // Ended before the start result was processed (whether or not a
-            // report saw it running): leave it live, so the start result
-            // ends it without a wake (the tool result says so), or, if the
-            // start result says it runs, a later report ends it and wakes.
-            // Exactly one of them tells the agent.
-            (_, s) if s.is_live() && !row.start_ack => {
-                out.live
-                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
-            }
             (_, s) if s.is_live() => {
-                if row
-                    .instance
-                    .as_deref()
-                    .is_some_and(|i| i != report.instance)
-                {
-                    out.refuse(&t.id);
-                    continue;
-                }
                 let how = if t.state == ReportedState::Ended {
                     outcome_of(t.ended.as_ref(), s == TaskState::Stopping)
                 } else {
@@ -1814,7 +1823,7 @@ fn reconcile_entries_in(
             }
         }
         if let Some(current) = get_in(tx, &t.id)? {
-            if current.instance.as_deref() == Some(report.instance.as_str())
+            if current.registered_by(&report.instance, report.generation)
                 && current.state != TaskState::Lost
             {
                 out.readable.insert(t.id.clone());

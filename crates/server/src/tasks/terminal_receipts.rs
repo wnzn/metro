@@ -64,9 +64,7 @@ pub(super) fn matches_entry(
 ) -> rusqlite::Result<bool> {
     if entry.state != ReportedState::Ended
         || row.state.is_live()
-        || !row.start_ack
-        || row.instance.as_deref() != Some(report.instance.as_str())
-        || !registered_by(row, report)
+        || !row.registered_by(&report.instance, report.generation)
         || !row.final_tail_confirmed
         || !entry
             .tail
@@ -87,12 +85,8 @@ pub(super) fn permits_late_tail(
     report: &ParsedReport,
     entry: &ReportedTask,
 ) -> rusqlite::Result<bool> {
-    Ok(compatible_outcome(tx, row, entry)?
-        .is_none_or(|matches| matches && registered_by(row, report)))
-}
-
-fn registered_by(row: &TaskRow, report: &ParsedReport) -> bool {
-    row.reg_gen.is_some_and(|g| g as u64 <= report.generation)
+    Ok(row.registered_by(&report.instance, report.generation)
+        && compatible_outcome(tx, row, entry)?.unwrap_or(true))
 }
 
 fn compatible_outcome(

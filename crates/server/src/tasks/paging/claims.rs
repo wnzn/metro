@@ -164,11 +164,12 @@ pub(crate) fn bind_start_result(
          WHERE runner_tasks.id = ?1 AND p.runner_key = ?2 AND runner_tasks.start_ack = 0",
         params![row.id, row.runner_key],
     )?;
-    if origin.unbound_legacy(row)
+    if !row.start_ack
         && let Some(head) = head.filter(|h| h.session.instance.is_some() && h.next.page > 0)
     {
-        // The open scan may already have enumerated this task while its
-        // origin was still unknown. Don't assign omission authority to it.
+        // The open scan may already have enumerated this task before
+        // the exact registration was known (even for a bound claim).
+        // Don't give that snapshot omission authority.
         tx.execute(
             "UPDATE runner_tasks SET paging_defer_epoch = ?2, paging_defer_snapshot = ?3
              WHERE id = ?1",

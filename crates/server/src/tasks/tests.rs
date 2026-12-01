@@ -163,7 +163,7 @@ fn a_report_confirms_a_start_and_an_end_is_recorded_once() {
     assert_eq!(f.row(&id).unwrap().state, TaskState::Starting);
     let out = f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
     assert!(out.stop.is_empty() && out.forget.is_empty(), "{out:?}");
-    assert_eq!(out.live, vec![(id.clone(), Some("ready".into()), 5)]);
+    assert!(out.live.is_empty(), "pre-ack output isn't authoritative");
     let row = f.row(&id).unwrap();
     assert_eq!(row.state, TaskState::Running);
     assert_eq!(row.instance.as_deref(), Some(INSTANCE));
@@ -175,6 +175,8 @@ fn a_report_confirms_a_start_and_an_end_is_recorded_once() {
         Started::Running(_)
     ));
     assert!(f.row(&id).unwrap().start_ack);
+    let out = f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    assert_eq!(out.live, vec![(id.clone(), Some("ready".into()), 5)]);
 
     let end = json!({"how": "exited", "code": 1});
     let out = f.report(INSTANCE, 2, json!([ended(&id, &f.sid, end.clone())]));

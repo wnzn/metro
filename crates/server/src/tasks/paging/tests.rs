@@ -224,6 +224,160 @@ async fn terminal_reply(state: &AppState, token: &str, body: &str) -> Value {
 }
 
 #[tokio::test]
+async fn both_channels_defer_stale_registration_before_any_task_effect() {
+    for paged in [false, true] {
+        let state = state().await;
+        let sid = state.db.create_space("alice", "Web", 1).unwrap().id;
+        let token = crate::auth::new_runner_token().unwrap();
+        state
+            .db
+            .set_runner_token(&sid, &runner_token_hash(&token))
+            .unwrap()
+            .unwrap();
+        let (runner, headers) = dedicated_runner(&state.db, &token);
+        let key = key_of(&runner);
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        start_succeeded(
+            &state,
+            &id,
+            &key,
+            StartResult {
+                task_id: id.clone(),
+                instance: INSTANCE.into(),
+                generation: 2,
+                state: StartState::Running,
+                exit_code: None,
+                signal: None,
+                tail: "current".into(),
+                output_bytes: 7,
+            },
+        )
+        .await
+        .unwrap();
+        let epoch = paged.then(|| {
+            open_in(
+                &state.db.lock(),
+                &key,
+                &OpenRequest {
+                    instance: INSTANCE.into(),
+                    previous_epoch: 0,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .epoch
+        });
+        let row_before = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        let counts =
+            || {
+                let db = state.db.lock();
+                let ends = db.query_row(
+                "SELECT count(*) FROM space_events WHERE space_id = ?1 AND kind = 'task_ended'",
+                [&sid], |r| r.get::<_, i64>(0),
+            ).unwrap();
+                let wakes = db
+                    .query_row(
+                        "SELECT count(*) FROM pending_wakes WHERE task_id = ?1",
+                        [&id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap();
+                (ends, wakes)
+            };
+        let report =
+            async |snapshot, generation, task: &Value| {
+                let mut response =
+                    if let Some(epoch) = epoch {
+                        terminal_reply(&state, &token, &json!({
+                    "instance": INSTANCE, "epoch": epoch, "page": {
+                        "position": {"snapshot": snapshot, "page": 0}, "gen": generation,
+                        "final": true, "tasks": [task],
+                    },
+                }).to_string()).await
+                    } else {
+                        let res = post_report(
+                            State(state.clone()),
+                            runner.clone(),
+                            headers.clone(),
+                            json!({
+                                "instance": INSTANCE, "gen": generation, "tasks": [task],
+                            })
+                            .to_string()
+                            .into(),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(res.status(), StatusCode::OK);
+                        serde_json::from_slice(
+                            &axum::body::to_bytes(res.into_body(), wire::MAX_REPORT_BYTES)
+                                .await
+                                .unwrap(),
+                        )
+                        .unwrap()
+                    };
+                let ids = if paged {
+                    response["progress"]["disposition"]["terminal_ids"].take()
+                } else {
+                    response["terminal_ids"].take()
+                };
+                let orders = if paged {
+                    &response["orders"]
+                } else {
+                    &response
+                };
+                assert_eq!(orders["stop"], json!([]));
+                assert_eq!(orders["forget"], json!([]));
+                ids
+            };
+        let running = json!({"id": id, "space_id": sid, "state": "running",
+            "started_at": now_ms(), "tail": "stale", "output_bytes": 5});
+        assert!(report(1, 1, &running).await.is_null());
+        assert_eq!(
+            state.tasks.live_output(&key, &id),
+            Some((Some("current".into()), 7))
+        );
+        state.tasks.lock().live.remove(&(key.clone(), id.clone()));
+        assert!(report(1, 1, &running).await.is_null());
+        assert!(
+            state.tasks.live_output(&key, &id).is_none(),
+            "stale replay refilled the cache"
+        );
+        sweep_once(&state).await.unwrap();
+        let end = json!({"id": id, "space_id": sid, "state": "ended", "started_at": now_ms(),
+            "ended_at": now_ms(), "ended": {"how": "exited", "code": 0}, "tail": "", "output_bytes": 0});
+        assert!(report(2, 1, &end).await.is_null());
+        sweep_once(&state).await.unwrap();
+        assert_eq!(get_in(&state.db.lock(), &id).unwrap().unwrap(), row_before);
+        assert!(origin(&state.db.lock(), &id).unwrap().seen_epoch.is_none());
+        assert!(state.tasks.live_output(&key, &id).is_none());
+        assert_eq!(counts(), (0, 0));
+        for _ in 0..2 {
+            assert_eq!(report(3, 2, &end).await, json!([id]));
+            assert_eq!(counts(), (1, 1));
+        }
+        let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        assert_eq!(row.state, TaskState::Exited);
+        assert_eq!(row.final_tail.as_deref(), Some(""));
+    }
+}
+
+#[tokio::test]
 async fn terminal_receipts_replay_the_original_ids_through_binding_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("terminal-receipt.sqlite");
@@ -309,13 +463,13 @@ async fn terminal_receipts_replay_the_original_ids_through_binding_and_restart()
             })
         })
         .collect();
-    let page = |snapshot| {
+    let page = |snapshot, number, final_page, tasks: &[Value]| {
         json!({"instance": INSTANCE, "epoch": epoch, "page": {
-            "position": {"snapshot": snapshot, "page": 0}, "gen": 2, "final": true, "tasks": entries
+            "position": {"snapshot": snapshot, "page": number}, "gen": 2, "final": final_page, "tasks": tasks
         }})
         .to_string()
     };
-    let first = page(1);
+    let first = page(1, 0, false, &entries);
     let original = terminal_reply(&state, &token, &first).await;
     assert!(
         original["progress"]["disposition"]
@@ -327,6 +481,8 @@ async fn terminal_receipts_replay_the_original_ids_through_binding_and_restart()
     for id in &ids {
         let row = get_in(&state.db.lock(), id).unwrap().unwrap();
         assert!(row.state.is_live() && !row.start_ack);
+        assert!(origin(&state.db.lock(), id).unwrap().seen_epoch.is_none());
+        assert!(state.tasks.live_output(&key, id).is_none());
     }
     for ((id, job, wait), (status, tail)) in starts.into_iter().zip([
         (StartState::Exited, ""),
@@ -390,8 +546,14 @@ async fn terminal_receipts_replay_the_original_ids_through_binding_and_restart()
             .get("terminal_ids")
             .is_none()
     );
+    terminal_reply(&state, &token, &page(1, 1, true, &[])).await;
     sweep_once(&state).await.unwrap();
-    let second = page(2);
+    assert_eq!(
+        get_in(&state.db.lock(), &ids[1]).unwrap().unwrap().state,
+        TaskState::Running,
+        "a result binding after the partial page must survive that snapshot's sweep"
+    );
+    let second = page(2, 0, true, &entries);
     let confirmed = terminal_reply(&state, &token, &second).await;
     assert_eq!(
         confirmed["progress"]["disposition"]["terminal_ids"],
