@@ -358,9 +358,13 @@ heartbeats:
 
 Runners feed every exchange to `Supervision` (`record(status | transport
 failure)`, then `must_stop_all`), which applies these rules and records the
-last accepted (`200`) exchange. A supervision lease (stopping tasks after no
-accepted exchange for some time) is awaiting the owner's decision; it would
-be added there without changing its callers.
+last accepted (`200`) exchange.
+
+**No supervision lease** (owner decision, §9 Q8): a runner never stops its
+tasks because it can't reach the server. Tasks keep running through an
+outage; once the runner reaches the server again, any pending Stop (in
+`stop`) and any credential refusal (`401` and the other stop-all statuses)
+take effect at that exchange.
 
 ### 3.5 Shutdown and crash
 
@@ -1011,6 +1015,18 @@ All decided by the owner; nothing here is open.
    `workspace.shell` keeps `--network=none` (§3.2, §5.5, §6). Docs and the
    security notes say so.
 7. **Lost timeout:** fixed at 2 minutes (`LOST_AFTER`), not a setting.
+8. **No supervision lease:** background tasks keep running while the runner
+   can't reach the server; there is no timer on the runner that stops them.
+   Once it reconnects, any Stop or credential refusal takes effect (stop-all
+   on `401`, `404`/`405`, `400`/`413`/`422`, as in §3.4). Accepted risk:
+   during an outage nobody can stop a task from Metro (only on the runner's
+   machine), and revoking or rotating away a runner token, removing the
+   runner or deleting the Space only stops its tasks once the runner
+   reconnects. The server still marks them `lost` / `runner_unreachable`
+   after `LOST_AFTER` (2 minutes) and wakes the agent (§3.6, §4), so the
+   room learns of it; if the runner reconnects still holding them, it is
+   told to stop them. Docs (L9: `docs/runner.md`, `docs/runners.md`,
+   `docs/spaces.md`) must state this behaviour and the risk.
 
 ## 10. Composer control for the Space's command policy
 

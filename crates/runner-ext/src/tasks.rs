@@ -1556,10 +1556,12 @@ impl TaskOrders {
 /// it every exchange (an HTTP status, or a transport failure) and stop every
 /// task when [`Supervision::must_stop_all`] says so.
 ///
-/// Today only a [`ReportOutcome::StopAll`] status stops the tasks. The owner
-/// may add a supervision lease (stop every task when no authenticated
-/// exchange succeeded for a while); it would be decided here, from
-/// [`Supervision::last_authenticated`], with no change for its callers.
+/// Only a [`ReportOutcome::StopAll`] status stops the tasks. There is **no
+/// supervision lease**, by owner decision (design §9 Q8): transport failures
+/// and other statuses never stop tasks, however long they last, so tasks
+/// keep running through an outage and a Stop or a credential refusal takes
+/// effect at the next exchange the server answers.
+/// [`Supervision::last_authenticated`] is kept for status display.
 #[derive(Clone, Debug, Default)]
 pub struct Supervision {
     stop_all: bool,
