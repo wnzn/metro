@@ -64,13 +64,24 @@ fn arguments_are_checked() {
     }
     assert_eq!(
         parse(TaskTool::List, &Value::Null).unwrap(),
-        Call::List { all: false }
+        Call::List {
+            all: false,
+            cursor: None
+        }
     );
     assert_eq!(
-        parse(TaskTool::List, &json!({"state": "all"})).unwrap(),
-        Call::List { all: true }
+        parse(
+            TaskTool::List,
+            &json!({"state": "all", "cursor": "0.0.-5.tk-0123456789abcdef"})
+        )
+        .unwrap(),
+        Call::List {
+            all: true,
+            cursor: Some("0.0.-5.tk-0123456789abcdef".into())
+        }
     );
     assert!(parse(TaskTool::List, &json!({"state": "ended"})).is_err());
+    assert!(parse(TaskTool::List, &json!({"cursor": "nope"})).is_err());
     assert_eq!(
         parse(TaskTool::Output, &json!({"task_id": "tk-x"})).unwrap(),
         Call::Output {
@@ -127,7 +138,7 @@ fn definitions_match_the_tools() {
         .iter()
         .map(|(n, d, p)| n.len() + d.len() + p.to_string().len())
         .sum();
-    assert_eq!(bytes, 1_501);
+    assert_eq!(bytes, 1_656);
 }
 
 #[test]

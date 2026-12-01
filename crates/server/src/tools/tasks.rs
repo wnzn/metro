@@ -86,8 +86,9 @@ impl TaskTool {
                  runner's policy a person may have to approve it first."
             }
             TaskTool::List => {
-                "List this Space's background tasks: id, label, state, room, agent, who started \
-                 it, runtime, how it ended and output size."
+                "List this Space's background tasks, this room's first: id, label, state, room, \
+                 agent, who started it, runtime, how it ended and output size. Long lists come in \
+                 pages; pass the returned cursor for the next one."
             }
             TaskTool::Output => {
                 "Read a background task's merged stdout and stderr. Without offset, returns the \
@@ -116,7 +117,8 @@ impl TaskTool {
                 "type": "object",
                 "properties": {
                     "state": {"type": "string", "enum": ["running", "all"],
-                              "description": "running (default) or all, which adds recently ended tasks."}
+                              "description": "running (default) or all, which adds recently ended tasks."},
+                    "cursor": {"type": "string", "description": "From the previous page."}
                 },
                 "additionalProperties": false
             }),
@@ -159,6 +161,7 @@ enum Call {
     },
     List {
         all: bool,
+        cursor: Option<String>,
     },
     Output {
         task_id: String,
@@ -178,7 +181,13 @@ impl Call {
                 Some(l) => json!({"command": command, "label": l}),
                 None => json!({"command": command}),
             },
-            Call::List { all } => json!({"state": if *all { "all" } else { "running" }}),
+            Call::List { all, cursor } => {
+                let state = if *all { "all" } else { "running" };
+                match cursor {
+                    Some(c) => json!({"state": state, "cursor": c}),
+                    None => json!({"state": state}),
+                }
+            }
             Call::Output {
                 task_id,
                 offset,
@@ -198,7 +207,7 @@ fn parse(tool: TaskTool, args: &Value) -> Result<Call, String> {
     };
     let allowed: &[&str] = match tool {
         TaskTool::Start => &["command", "label"],
-        TaskTool::List => &["state"],
+        TaskTool::List => &["state", "cursor"],
         TaskTool::Output => &["task_id", "offset", "max_bytes"],
         TaskTool::Stop => &["task_id"],
     };
@@ -235,6 +244,13 @@ fn parse(tool: TaskTool, args: &Value) -> Result<Call, String> {
                 Some(Value::String(s)) if s == "running" => false,
                 Some(Value::String(s)) if s == "all" => true,
                 Some(_) => return Err("`state` must be running or all".into()),
+            },
+            cursor: match obj.get("cursor") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(c)) if crate::tasks::Cursor::parse(c).is_some() => {
+                    Some(c.clone())
+                }
+                Some(_) => return Err("`cursor` must be one this tool returned".into()),
             },
         },
         TaskTool::Output => Call::Output {
@@ -432,6 +448,13 @@ fn list_line(t: &TaskRow, f: &Facts, output_bytes: i64, now: i64) -> String {
     )
 }
 
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
 /// The command as a start result echoes it: its first line, clipped.
 fn echo(command: &str) -> String {
     let first = command.trim().lines().next().unwrap_or("").trim();
@@ -517,7 +540,7 @@ impl TaskBinding {
         let _paused = (tool != TaskTool::List).then(|| self.clock.pause());
         let result = match call {
             Call::Start { command, label } => self.start(command, label, max).await,
-            Call::List { all } => self.list(all).await,
+            Call::List { all, cursor } => self.list(all, cursor.as_deref()).await,
             Call::Output {
                 task_id,
                 offset,
@@ -758,21 +781,31 @@ impl TaskBinding {
             })
     }
 
-    async fn list(&self, all: bool) -> Result<String, Failure> {
-        let sid = self.space_id.clone();
+    /// One page of [`crate::tasks::list_page_in`], this room's tasks first.
+    async fn list(&self, all: bool, cursor: Option<&str>) -> Result<String, Failure> {
+        let (sid, here) = (self.space_id.clone(), self.room_id.clone());
+        let after = cursor.and_then(crate::tasks::Cursor::parse);
         let st = self.state.clone();
         let filter = if all {
             crate::tasks::ListFilter::All
         } else {
             crate::tasks::ListFilter::Live
         };
-        let lines = self
+        let (lines, next) = self
             .state
             .db
             .call(move |db| {
                 let conn = db.lock();
                 let now = now_ms();
-                crate::tasks::list_in(&conn, &sid, filter)?
+                let (rows, next) = crate::tasks::list_page_in(
+                    &conn,
+                    &sid,
+                    filter,
+                    Some(&here),
+                    after.as_ref(),
+                    crate::tasks::PAGE_DEFAULT,
+                )?;
+                let lines = rows
                     .iter()
                     .map(|t| {
                         let bytes = match st.tasks.live_output(&t.id) {
@@ -781,7 +814,8 @@ impl TaskBinding {
                         };
                         Ok(list_line(t, &facts_in(&conn, t)?, bytes, now))
                     })
-                    .collect::<anyhow::Result<Vec<_>>>()
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                Ok((lines, next))
             })
             .await
             .map_err(|e| {
@@ -793,14 +827,22 @@ impl TaskBinding {
         } else {
             "running background tasks"
         };
-        Ok(if lines.is_empty() {
-            format!("No {what} in this Space.")
-        } else {
-            format!(
-                "{} {what} in this Space:\n{}",
-                lines.len(),
+        let more = match next {
+            Some(c) => format!(
+                "\nMore tasks follow: call workspace_task_list again with cursor \"{}\".",
+                c.encode()
+            ),
+            None => String::new(),
+        };
+        Ok(match (lines.is_empty(), cursor) {
+            (true, None) => format!("No {what} in this Space."),
+            (true, Some(_)) => format!("No more {what} in this Space."),
+            (false, None) => format!(
+                "{} in this Space:\n{}{more}",
+                capitalized(what),
                 lines.join("\n")
-            )
+            ),
+            (false, Some(_)) => format!("More {what} in this Space:\n{}{more}", lines.join("\n")),
         })
     }
 

@@ -581,7 +581,7 @@ async fn task_start_is_approved_like_shell_and_list_output_and_stop_work() {
     s.ask(ALICE, &sid, "@agent list tasks").await;
     let reply = s.reply_after(&sid, 1).await;
     assert!(
-        reply.contains("1 background tasks (running, then recently ended)"),
+        reply.contains("Background tasks (running, then recently ended) in this Space:"),
         "{reply}"
     );
     assert!(reply.contains(&format!(
