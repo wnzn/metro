@@ -71,15 +71,13 @@ fn arguments_are_checked() {
             cursor: None
         }
     );
+    // L4 cursors carry the traversal timestamp, revision and retention cut.
+    let cursor = "10.0.1.0.0.-5.tk-0123456789abcdef";
     assert_eq!(
-        parse(
-            TaskTool::List,
-            &json!({"state": "all", "cursor": "0.0.-5.tk-0123456789abcdef"})
-        )
-        .unwrap(),
+        parse(TaskTool::List, &json!({"state": "all", "cursor": cursor})).unwrap(),
         Call::List {
             all: true,
-            cursor: Some("0.0.-5.tk-0123456789abcdef".into())
+            cursor: Some(cursor.into())
         }
     );
     assert!(parse(TaskTool::List, &json!({"state": "ended"})).is_err());
