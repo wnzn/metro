@@ -599,3 +599,170 @@ async fn retention_settings_are_admin_settings() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
 }
+
+fn start_result(id: &str, state: StartState, exit_code: Option<i64>, tail: &str) -> StartResult {
+    StartResult {
+        task_id: id.into(),
+        instance: INSTANCE.into(),
+        generation: 1,
+        state,
+        exit_code,
+        signal: None,
+        tail: tail.into(),
+        output_bytes: tail.len() as u64,
+    }
+}
+
+async fn task_ended_events(s: &Server, sid: &str) -> Vec<Value> {
+    let (_, events) = s
+        .get(ALICE, &format!("/v1/spaces/{sid}/rooms/{LOBBY_ID}/events"))
+        .await;
+    events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "task_ended")
+        .map(|e| serde_json::from_str(e["text"].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_quick_exit_reported_first_is_told_once_by_the_start_result() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    s.claim(&token, linux()).await;
+    let ended = |id: &str| {
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [{
+            "id": id, "space_id": sid, "state": "ended", "started_at": 1_764_633_600_000i64,
+            "output_bytes": 4, "tail": "done", "ended": {"how": "exited", "code": 0},
+            "ended_at": 1_764_633_600_500i64}]})
+    };
+
+    // Report first, then the start result: one event, no wake.
+    let (id, key) = s.start_task(&sid, "alice").await;
+    let (status, orders) = s.report(&token, ended(&id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orders["stop"], json!([]));
+    assert!(task_ended_events(&s, &sid).await.is_empty());
+    let started = tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Exited, Some(0), "done"),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(started, Started::Ended(_)), "{started:?}");
+    let events = task_ended_events(&s, &sid).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["wake"], "none");
+    s.report(&token, ended(&id)).await;
+    assert_eq!(task_ended_events(&s, &sid).await.len(), 1);
+
+    // The start result said running; the end reported later wakes.
+    let (id2, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id2,
+        &key,
+        start_result(&id2, StartState::Running, None, "up"),
+    )
+    .await
+    .unwrap();
+    s.report(&token, ended(&id2)).await;
+    let events = task_ended_events(&s, &sid).await;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1]["task_id"], id2.as_str());
+    assert_eq!(events[1]["wake"], "run");
+}
+
+#[tokio::test]
+async fn assignment_changes_announce_and_wait_ended_rereads_on_timeout() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    s.claim(&token, linux()).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, ""),
+    )
+    .await
+    .unwrap();
+    // Detaching over HTTP announces the stopped task.
+    let mut rx = s.state.tasks.subscribe_ended();
+    let (status, _) = s
+        .send(
+            reqwest::Method::DELETE,
+            ALICE,
+            &format!("/v1/spaces/{sid}/runner"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(rx.recv().await.unwrap(), id);
+
+    // An end nobody announces (another process): the wait reads it again
+    // when it times out.
+    let (token, _) = s.runner(ALICE, &sid).await;
+    s.claim(&token, linux()).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, ""),
+    )
+    .await
+    .unwrap();
+    let state = s.state.clone();
+    let (sid2, id2) = (sid.clone(), id.clone());
+    let wait = tokio::spawn(async move {
+        tasks::wait_ended(&state, &sid2, &id2, Duration::from_millis(500)).await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sid3 = sid.clone();
+    s.state
+        .db
+        .call(move |db| db.detach_runner(&sid3))
+        .await
+        .unwrap();
+    let row = wait.await.unwrap().unwrap().unwrap();
+    assert_eq!(row.state, TaskState::Stopped);
+}
+
+#[tokio::test]
+async fn the_list_pages_with_a_cursor() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    s.claim(&token, linux()).await;
+    for _ in 0..3 {
+        s.start_task(&sid, "alice").await;
+    }
+    let path = format!("/v1/spaces/{sid}/tasks");
+    let (_, page) = s.get(ALICE, &format!("{path}?limit=2")).await;
+    assert_eq!(page["tasks"].as_array().unwrap().len(), 2);
+    let next = page["next_cursor"].as_str().unwrap();
+    let (_, page2) = s.get(ALICE, &format!("{path}?limit=2&cursor={next}")).await;
+    assert_eq!(page2["tasks"].as_array().unwrap().len(), 1);
+    assert!(page2["next_cursor"].is_null());
+    let unique: std::collections::HashSet<&str> = page["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(page2["tasks"].as_array().unwrap())
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(unique.len(), 3);
+    for bad in ["limit=0", "limit=201", "cursor=nope"] {
+        let (status, _) = s.get(ALICE, &format!("{path}?{bad}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (_, all) = s.get(ALICE, &path).await;
+    assert_eq!(all["tasks"].as_array().unwrap().len(), 3);
+    assert!(all["next_cursor"].is_null());
+}

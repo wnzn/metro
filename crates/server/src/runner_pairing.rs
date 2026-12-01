@@ -133,11 +133,26 @@ impl Db {
         generation: u64,
         actor: &str,
     ) -> anyhow::Result<Option<u64>> {
+        Ok(self
+            .clear_runner_token_if_generation_ended(space_id, generation, actor)?
+            .map(|(g, _)| g))
+    }
+
+    /// [`Db::clear_runner_token_if_generation`], with the background tasks
+    /// it stopped (announce them after this returns).
+    pub fn clear_runner_token_if_generation_ended(
+        &self,
+        space_id: &str,
+        generation: u64,
+        actor: &str,
+    ) -> anyhow::Result<Option<(u64, crate::tasks::EndedTasks)>> {
         let Ok(generation) = i64::try_from(generation) else {
             return Ok(None);
         };
         let mut conn = self.lock();
-        let tx = conn.transaction()?;
+        // Reserve the write before checking the generation, also against
+        // other connections to this database.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let revoked = tx
             .query_row(
                 "UPDATE spaces
@@ -155,12 +170,13 @@ impl Db {
             )
             .optional()?
             .map(|g| g as u64);
-        if revoked.is_some() {
-            // The fence moved: its background tasks are stopped.
-            crate::tasks::assignment_changed_in(&tx, space_id)?;
-        }
+        let Some(revoked) = revoked else {
+            return Ok(None);
+        };
+        // The fence moved: its background tasks are stopped.
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(revoked)
+        Ok(Some((revoked, ended)))
     }
 }
 
@@ -238,8 +254,8 @@ async fn revoke_generation(
     let space = owner_of(state, sid, who).await?;
     let space_id = space.id.clone();
     let actor = who.id.clone();
-    let Some(new_generation) = db(state, move |db| {
-        db.clear_runner_token_if_generation(&space_id, generation, &actor)
+    let Some((new_generation, ended)) = db(state, move |db| {
+        db.clear_runner_token_if_generation_ended(&space_id, generation, &actor)
     })
     .await?
     else {
@@ -248,7 +264,7 @@ async fn revoke_generation(
         ));
     };
     state.jobs.revoke(&space.id, new_generation);
-    state.tasks.poke();
+    state.tasks.announce(&ended);
     tracing::info!(space = %space.id, generation = new_generation, "runner token revoked (guarded)");
     Ok(StatusCode::NO_CONTENT.into_response())
 }

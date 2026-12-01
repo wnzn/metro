@@ -153,6 +153,20 @@ the generation it was sent under, like `runner_capabilities`. It is kept
 durable so the UI can describe an offline runner and a run can be told the OS
 right after a server restart.
 
+Semantics (implemented in L4):
+
+- The row is **per runner key**, not per Space: a registered runner's report
+  describes it in every Space it serves. `tasks` is `supported` when the
+  row's `features` has `tasks_v1`, `unsupported` when a row exists without
+  it (a runner older than 0.7.4 claims with neither field, which is stored
+  as platform `null` and features `[]`), and `unknown` when there is no row
+  (never claimed on this database), or, for a dedicated token, no row for
+  the Space's current runner generation (a new token claims afresh).
+- Every read (capabilities, runner views, the tasks list, runs) goes
+  through the database, so every server process on it agrees. A per-process
+  memory copy only throttles writes: a claim writes when the values differ
+  from what *this* process last wrote.
+
 ### 2.3 Where it shows
 
 - `GET /v1/spaces/{sid}/capabilities` → `runner` gains
@@ -417,6 +431,21 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
   After a server start the baseline is the start time. If that runner reports
   the task again later, the row is ended, so the runner is told to stop it.
 
+An end reported for a row the start result hasn't confirmed yet
+(`instance` still null) is not recorded: the row stays live, so the start
+result ends it without a wake (the tool result already says it ended), or,
+if the start result says it runs, the next report ends it and wakes the
+agent. Any end of a row whose `instance` is still null (an assignment
+change, the sweeper) writes `wake: "none"`: the start tool reports it.
+
+Report times are shared through the database (`runner_task_reports`:
+runner key, instance, time), written on every report that changed a row
+and otherwise at most every 30 s. The sweeper takes the latest of that, its
+own memory, its start time and the task's start, so a process whose
+successor now receives the reports (the desktop and dev supervisor hand
+over the socket) never marks tasks `runner_unreachable` because of it. The
+sweeper stops once graceful shutdown begins.
+
 `starting` rows whose start job failed are deleted (the agent got the
 error; nothing else saw them). A `starting` row older than the job's lease
 plus 60 s is deleted. If a lost start result had in fact started the process,
@@ -532,6 +561,14 @@ dropped when the run ends. It works like `steering::Inbox`:
 - An offer not taken when the run ends is handed back, and the wake starts a
   run as in §4.3.
 
+Note for L6 (from L4): an end with `stop_reason = agent` writes
+`wake: "none"` and no `pending_wakes` row (L4 calls `wake_in` only for
+`wake: "run"`). Delivering it into the stopping run when that run is still
+live therefore comes from `TaskEnded.stop_by_run`, which every ending
+transaction returns and `Tasks::announce` publishes after commit (with
+`Tasks::ended()` and `subscribe_ended()`), not from `pending_wakes`. Every
+caller of a function returning `EndedTasks` announces after commit.
+
 ### 4.5 Wake chains
 
 There is **no wake-chain limit** (owner decision, §9 Q3). Every task end
@@ -588,7 +625,7 @@ transaction:
 
 ### 5.2 HTTP API (Space members; no admin bypass; outsiders and unknown ids 404)
 
-- `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all` →
+- `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all&cursor=&limit=` →
 
   ```json
   {"runner": {"tasks": "supported", "online": true, "last_report_at": "…"},
@@ -604,12 +641,20 @@ transaction:
      "stop_reason": null, "stopped_by": null,
      "created_at": "…", "started_at": "…", "ended_at": null,
      "output_bytes": 12345, "tail": "…≤4 KiB…"
-   }]}
+   }],
+   "next_cursor": "…" | null}
   ```
 
-  Running and stopping tasks first, newest first, then ended ones within the
-  retention window. `room_id` only orders the room's tasks first; it never
-  filters out others. `tail` is the in-memory tail for live tasks (null
+  Live tasks (starting, running, stopping) first, newest first, then ended
+  ones within the retention window, most recently ended first. `room_id`
+  only orders the room's tasks first within each group; it never filters
+  out others. There is no cap: the list is paged, `limit` tasks per page
+  (default 50, 1–200), and `next_cursor` (opaque; null on the last page)
+  passed back as `cursor` gives the next page, so every task is reachable.
+  A cursor is keyset-based (it resumes after the last row's sort key), so
+  tasks starting or ending between pages never repeat a row in the same
+  group. `counts` are always the Space's totals (`running` counts running
+  and stopping tasks), whatever the page. `tail` is the in-memory tail for live tasks (null
   after a server restart until the next report) and `final_tail` for ended
   ones.
 - `POST /v1/spaces/{sid}/tasks/{tid}/stop` body `{}`: **any current member**

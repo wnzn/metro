@@ -268,15 +268,17 @@ fn runner_of(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, O
         }))
 }
 
-/// The platform of runner `key` as stored (memory mirror; `generation` as
-/// in [`host_in`]).
-pub(crate) fn platform_of(state: &AppState, key: &str, generation: Option<i64>) -> Value {
-    state
-        .tasks
-        .host(key)
-        .filter(|h| generation.is_none() || h.generation == generation)
+/// The platform runner `key` last reported, as JSON (null when not
+/// reported; `generation` as in [`host_in`]). Read from the database, so
+/// every server process on it agrees.
+pub(crate) fn platform_value(
+    conn: &Connection,
+    key: &str,
+    generation: Option<i64>,
+) -> rusqlite::Result<Value> {
+    Ok(host_in(conn, key, generation)?
         .and_then(|h| h.platform)
-        .map_or(Value::Null, |p| p.to_value())
+        .map_or(Value::Null, |p| p.to_value()))
 }
 
 /// Record what a claim said about the runner's host, writing only when it

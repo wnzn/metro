@@ -1021,6 +1021,16 @@ impl Db {
     /// `None` when a registered runner is attached: a dedicated token can
     /// never replace or rotate it.
     pub fn set_runner_token(&self, space_id: &str, hash: &[u8]) -> anyhow::Result<Option<u64>> {
+        Ok(self.set_runner_token_ended(space_id, hash)?.0)
+    }
+
+    /// [`Db::set_runner_token`], with any background tasks the moved fence
+    /// stopped (announce them after this returns).
+    pub fn set_runner_token_ended(
+        &self,
+        space_id: &str,
+        hash: &[u8],
+    ) -> anyhow::Result<(Option<u64>, crate::tasks::EndedTasks)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let attached: bool = tx.query_row(
@@ -1029,7 +1039,7 @@ impl Db {
             |r| r.get(0),
         )?;
         if attached {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         let generation: i64 = tx.query_row(
             "UPDATE spaces SET runner_token_hash = ?2,
@@ -1040,15 +1050,24 @@ impl Db {
             |r| r.get(0),
         )?;
         // A rotation keeps the fence (nothing ends); a new token moves it.
-        crate::tasks::assignment_changed_in(&tx, space_id)?;
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(Some(generation as u64))
+        Ok((Some(generation as u64), ended))
     }
 
     /// Remove `space_id`'s dedicated runner token and return the new
     /// generation. `None` when a registered runner is attached instead
     /// (detach it with [`Db::detach_runner`]).
     pub fn clear_runner_token(&self, space_id: &str) -> anyhow::Result<Option<u64>> {
+        Ok(self.clear_runner_token_ended(space_id)?.0)
+    }
+
+    /// [`Db::clear_runner_token`], with the background tasks it stopped
+    /// (announce them after this returns).
+    pub fn clear_runner_token_ended(
+        &self,
+        space_id: &str,
+    ) -> anyhow::Result<(Option<u64>, crate::tasks::EndedTasks)> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let attached: bool = tx.query_row(
@@ -1057,7 +1076,7 @@ impl Db {
             |r| r.get(0),
         )?;
         if attached {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         let generation: i64 = tx.query_row(
             "UPDATE spaces SET runner_token_hash = NULL, runner_drop_before = runner_generation + 1,
@@ -1066,9 +1085,9 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
-        crate::tasks::assignment_changed_in(&tx, space_id)?;
+        let ended = crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
-        Ok(Some(generation as u64))
+        Ok((Some(generation as u64), ended))
     }
 
     /// The Space and runner generation a dedicated runner token hash belongs to.

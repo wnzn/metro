@@ -682,3 +682,154 @@ fn refusal_notes_name_no_connection_details() {
     );
     assert!(refusal_note("x", None, &Refusal::Restarted).starts_with("Metro restarted;"));
 }
+
+#[test]
+fn an_end_reported_before_the_start_result_waits_for_it() {
+    let f = fixture();
+    let id = f.start("alice", "true");
+    // The runner's report beats the start result: still live, no event.
+    let out = f.report(
+        INSTANCE,
+        1,
+        json!([ended(&id, &f.sid, json!({"how": "exited", "code": 0}))]),
+    );
+    assert!(out.ended.is_empty() && out.stop.is_empty() && out.forget.is_empty());
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Starting);
+    assert!(f.events(kind::TASK_ENDED).is_empty());
+    // A row the start tool still reports on ends without a wake when the
+    // assignment changes.
+    f.db.detach_runner(&f.sid).unwrap();
+    let e = &f.events(kind::TASK_ENDED)[0];
+    assert_eq!(e["state"], "stopped");
+    assert_eq!(e["wake"], "none");
+}
+
+#[test]
+fn a_report_time_written_by_another_process_keeps_tasks_alive() {
+    let f = fixture();
+    let id = f.start("alice", "a");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let now = now_ms();
+    // This process saw no report since long ago; another process did.
+    record_report_in(&f.db.lock(), &f.key, INSTANCE, now + LOST_AFTER_MS).unwrap();
+    let input = SweepInput {
+        reports: HashMap::new(),
+        since: now - 10 * LOST_AFTER_MS,
+        start_grace_ms: 70_000,
+        known: HashMap::new(),
+    };
+    let mut conn = f.db.lock();
+    let tx = conn.transaction().unwrap();
+    assert!(
+        sweep_in(&tx, now + LOST_AFTER_MS + 10_000, &input)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert_eq!(
+        sweep_in(&tx, now + 2 * LOST_AFTER_MS + 10_000, &input)
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn an_unclean_late_tail_is_ignored() {
+    let f = fixture();
+    let id = f.start("alice", "x");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let mut e = ended(&id, &f.sid, json!({"how": "exited", "code": 0}));
+    e.as_object_mut().unwrap().remove("tail");
+    f.report(INSTANCE, 2, json!([e.clone()]));
+    // Built directly: `parse_lenient` would already refuse it.
+    let mut parsed = parse_report(
+        json!({"instance": INSTANCE, "gen": 3, "tasks": [e]})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    parsed.tasks[0].tail = Some("bad\u{1b}[31m".into());
+    let mut conn = f.db.lock();
+    let tx = conn.transaction().unwrap();
+    let served = served_in(
+        &tx,
+        &RunnerCredential::Registered {
+            runner_id: f.runner_id.clone(),
+        },
+        None,
+    )
+    .unwrap();
+    reconcile_in(&tx, &f.key, &served, &parsed, &HashMap::new()).unwrap();
+    tx.commit().unwrap();
+    drop(conn);
+    assert_eq!(f.row(&id).unwrap().final_tail, None);
+}
+
+#[test]
+fn pages_cover_every_task_live_first_and_the_room_first() {
+    let f = fixture();
+    let room = f.db.create_room(&f.sid, "web", None, 50, 50).unwrap();
+    let mut ids = Vec::new();
+    for i in 0..5 {
+        let id = f.start("alice", &format!("cmd {i}"));
+        if i == 1 {
+            f.db.lock()
+                .execute(
+                    "UPDATE runner_tasks SET room_id = ?2 WHERE id = ?1",
+                    params![id, room.id],
+                )
+                .unwrap();
+        }
+        // Distinct creation times, newest last.
+        f.db.lock()
+            .execute(
+                "UPDATE runner_tasks SET created_at = ?2 WHERE id = ?1",
+                params![id, 1_000 + i],
+            )
+            .unwrap();
+        ids.push(id);
+    }
+    f.report(
+        INSTANCE,
+        1,
+        json!([running(&ids[0], &f.sid), running(&ids[1], &f.sid)]),
+    );
+    f.report(
+        INSTANCE,
+        2,
+        json!([
+            running(&ids[1], &f.sid),
+            ended(&ids[0], &f.sid, json!({"how": "exited", "code": 0}))
+        ]),
+    );
+    let conn = f.db.lock();
+    let mut seen = Vec::new();
+    let mut after = None;
+    loop {
+        let (rows, next) = list_page_in(
+            &conn,
+            &f.sid,
+            ListFilter::All,
+            Some(&room.id),
+            after.as_ref(),
+            2,
+        )
+        .unwrap();
+        seen.extend(rows.into_iter().map(|t| t.id));
+        let Some(c) = next else { break };
+        let again = Cursor::parse(&c.encode()).unwrap();
+        assert_eq!(again, c);
+        after = Some(again);
+    }
+    // Live: the room's task first, then the others newest first; then ended.
+    assert_eq!(
+        seen,
+        [&ids[1], &ids[4], &ids[3], &ids[2], &ids[0]]
+            .map(String::as_str)
+            .to_vec()
+    );
+    assert!(Cursor::parse("2.0.1.tk-0000000000000000").is_none());
+    assert!(Cursor::parse("0.0.1.nope").is_none());
+}
