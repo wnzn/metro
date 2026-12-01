@@ -255,14 +255,7 @@ impl Db {
 
     /// Organization runners and `user_id`'s personal runners.
     pub fn list_runners(&self, user_id: &str) -> anyhow::Result<Vec<RegisteredRunner>> {
-        let conn = self.lock();
-        let mut stmt = conn.prepare_cached(&format!(
-            "SELECT {RUNNER_COLUMNS} FROM runners
-             WHERE visibility = 'organization' OR owner_id = ?1
-             ORDER BY visibility = 'organization', created_at, rowid"
-        ))?;
-        let rows = stmt.query_map([user_id], row_runner)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(list_runners_in(&self.lock(), user_id)?)
     }
 
     pub fn get_runner(&self, id: &str) -> anyhow::Result<Option<RegisteredRunner>> {
@@ -706,6 +699,31 @@ impl Db {
 
 // ---- HTTP ----
 
+fn list_runners_in(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<RegisteredRunner>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {RUNNER_COLUMNS} FROM runners
+         WHERE visibility = 'organization' OR owner_id = ?1
+         ORDER BY visibility = 'organization', created_at, rowid"
+    ))?;
+    stmt.query_map([user_id], row_runner)?.collect()
+}
+
+/// The update-warning count, matching the built-in runner's live-process
+/// count: running or stopping, but only once observed on the runner.
+/// A token rotation preserves the logical runner and the assignment fence;
+/// detaching or replacing the runner invalidates the old fence.
+fn running_tasks_in(conn: &Connection, runner_id: &str, key: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM runner_tasks t
+         JOIN space_runners a ON a.space_id = t.space_id AND a.runner_id = ?1
+         JOIN spaces s ON s.id = t.space_id AND s.runner_drop_before = t.fence
+         WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
+           AND t.instance IS NOT NULL",
+        params![runner_id, key],
+        |row| row.get(0),
+    )
+}
+
 /// `platform`: what the runner last reported about its host
 /// ([`crate::runner_caps::platform_value`]), read from the database.
 fn view(
@@ -849,27 +867,44 @@ pub(crate) async fn managed_runner(
     Ok(runner)
 }
 
-pub async fn list_runners(
-    State(state): State<AppState>,
-    who: Human,
-) -> ApiResult<Json<serde_json::Value>> {
+pub async fn list_runners(State(state): State<AppState>, who: Human) -> ApiResult<Response> {
     let uid = who.id.clone();
-    let (runners, platforms) = api::db(&state, move |db| {
-        let runners = db.list_runners(&uid)?;
-        let conn = db.lock();
-        let platforms = runners
-            .iter()
-            .map(|r| crate::runner_caps::platform_value(&conn, &format!("runner:{}", r.id), None))
+    let is_org_admin = state.config.is_org_admin(&uid);
+    let inventory = api::db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        // Visibility, the update authorization predicate, and the count
+        // all use this snapshot. No Space membership bypass or task details.
+        let inventory = list_runners_in(&tx, &uid)?
+            .into_iter()
+            .map(|runner| {
+                let key = format!("runner:{}", runner.id);
+                let platform = crate::runner_caps::platform_value(&tx, &key, None)?;
+                let running_tasks = runner
+                    .manageable_by(&uid, is_org_admin)
+                    .then(|| running_tasks_in(&tx, &runner.id, &key))
+                    .transpose()?;
+                Ok((runner, platform, running_tasks))
+            })
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((runners, platforms))
+        tx.commit()?;
+        Ok(inventory)
     })
     .await?;
-    let runners: Vec<_> = runners
-        .iter()
-        .zip(platforms)
-        .map(|(r, p)| view(r, &who, &state, p))
+    let runners: Vec<_> = inventory
+        .into_iter()
+        .map(|(r, p, count)| {
+            let mut item = view(&r, &who, &state, p);
+            if let Some(count) = count {
+                item["running_tasks"] = json!(count);
+            }
+            item
+        })
         .collect();
-    Ok(Json(json!({"runners": runners, "attach_if_empty": true})))
+    Ok(api::no_store(
+        StatusCode::OK,
+        json!({"runners": runners, "attach_if_empty": true}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1236,6 +1271,35 @@ async fn change_dedicated_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_inventory_ignores_work_from_an_old_assignment_fence() {
+        let (db, sid) = db_with_space("alice");
+        let runner = db
+            .create_runner("alice", "fixture", Visibility::Personal, b"fixture-hash", 5)
+            .unwrap();
+        db.attach_runner(&sid, &runner.id, "alice").unwrap();
+        let key = format!("runner:{}", runner.id);
+        let conn = db.lock();
+        // Deliberately leave a running row from the previous fence. The
+        // inventory must not rely on detach reconciliation having run.
+        conn.execute(
+            "INSERT INTO runner_tasks (id, space_id, room_id, started_by, agent_id, run_id,
+                 command, runner_key, fence, instance, state, created_at)
+             SELECT 'tk-0000000000000001', id, 'lobby', 'alice', 'agent', 'run',
+                 'true', ?2, runner_drop_before - 1, 'ri-0000000000000001', 'running', 1
+             FROM spaces WHERE id = ?1",
+            params![sid, key],
+        )
+        .unwrap();
+        assert_eq!(running_tasks_in(&conn, &runner.id, &key).unwrap(), 0);
+        conn.execute(
+            "UPDATE runner_tasks SET fence = fence + 1 WHERE id = 'tk-0000000000000001'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(running_tasks_in(&conn, &runner.id, &key).unwrap(), 1);
+    }
 
     #[test]
     fn not_claimed_says_whether_the_runner_is_connected() {

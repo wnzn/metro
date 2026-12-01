@@ -1365,6 +1365,17 @@ All decided by the owner; nothing here is open.
    settings update action for a standalone runner. The runner stops tasks
    gracefully (`runner_shutdown`, which wakes the agent). A self-update the
    runner starts on its own waits for nothing.
+   For a registered runner, Settings → Runners refreshes `GET /v1/runners`
+   before confirmation. A runner row has `running_tasks` (a nonnegative
+   integer, including zero) only for its personal owner or an org admin
+   managing an organization runner. Missing means unavailable, not zero.
+   It counts server-known tasks with a bound instance in `running` or
+   `stopping` across that runner's current Space assignments and fences,
+   matching the built-in warning's count of processes that have not ended.
+   Unconfirmed starts and terminal tasks are excluded. Token rotation
+   preserves the logical runner; old assignment fences do not count.
+   No Space or task details are returned. The count is advisory, not an
+   update precondition or guarantee about how many tasks will stop.
 6. **Docker sandbox: background tasks get network access**, and
    `workspace.shell` keeps `--network=none` (§3.2, §5.5, §6). Docs and the
    security notes say so.
