@@ -1425,6 +1425,32 @@ const fixtureRelease = (install: string, action: string, extra = {}) => ({
   update: { latest: "0.5.0", available: true, action, pending: null, last_result: null, ...extra },
 });
 
+test("runner update warns from the selected runner's own inventory count", async () => {
+  const f = world();
+  const three = f.addRunner("Build box", "personal", "alice");
+  const zero = f.addRunner("Idle box", "personal", "alice");
+  const old = f.addRunner("Old box", "personal", "alice");
+  const broken = f.addRunner("Unknown count", "personal", "alice");
+  for (const [runner, count] of [[three, 3], [zero, 0], [old, undefined], [broken, 1.5]] as const) {
+    const release = { ...fixtureRelease("managed", "self_update"), ...(count === undefined ? {} : { running_tasks: count }) };
+    f.state.runnerRelease.set(runner.id, release);
+  }
+  const app = await openWith(f, null);
+  await signInToRunners(app, "alice");
+  for (const [runner, expected] of [
+    [three, "Updating stops 3 background tasks."], [zero, "No running background tasks reported."],
+    [old, "Any background tasks on this runner will stop."], [broken, "Any background tasks on this runner will stop."],
+  ] as const) {
+    const button = `id:runner-update:${runner.id}`;
+    await app.press(button);
+    await app.waitFor(`${button}:confirm`);
+    expect(text(app)).toContain(expected);
+    if (runner !== three) expect(text(app)).not.toContain("Updating stops 3 background tasks.");
+    await app.press(`${button}:cancel`);
+  }
+  expect(f.posts().filter(p => p.path.endsWith("/update"))).toEqual([]);
+});
+
 test("managed runner updates require confirmation, report denial and accepted progress, and retry only on another confirmation", async () => {
   const f = world();
   const mine = f.addRunner("Build box", "personal", "alice");

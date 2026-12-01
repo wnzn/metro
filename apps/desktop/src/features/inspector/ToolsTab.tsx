@@ -10,6 +10,7 @@ import { apiClient, openSettings, sessionGuard, settingsExtensionAvailable } fro
 import { Action, Badge, Column, Label, Row, Toggle } from "../../ui";
 import { InspectorBody, InspectorNote, InspectorSection, PresenceDot } from "../../ui/inspector";
 import { spaceAccess } from "../meta/state";
+import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { openSpaceSettings } from "../space/spaceSettingsState";
 import { countLabel } from "./ContextTab";
 import type { InspectorTarget, Loaded } from "./state";
@@ -164,6 +165,7 @@ function RunnerLine(props: { caps: SpaceCapabilities; spaceId: string }) {
             <Label variant="caption" color="muted">
               {`${runner().builtIn ? "Built into the desktop app" : runner().kind === "dedicated" ? "Dedicated to this Space" : "Registered runner"} · ${runner().online ? "online" : "offline"}`}
             </Label>
+            <Label variant="caption" color="muted" testID="tools-runner-platform">{runnerPlatformLabel(runner().platform)}</Label>
           </Column>
         </Row>
       )}

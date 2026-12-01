@@ -10,7 +10,35 @@ function parse(text: string) {
 
 const name = (v: unknown) => typeof v === "string" ? v.trim().replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200) : "";
 const integer = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) ? v : null;
-const handle = (v: unknown) => typeof v === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v) ? `@${v}` : "";
+const handle = (v: unknown) => typeof v === "string" && /^[a-z0-9_-]{1,32}$/.test(v) ? `@${v}` : "";
+const utf8 = new TextEncoder();
+const withinBytes = (v: string, max: number) => v.length <= max && utf8.encode(v).length <= max;
+
+// L4 caps command/tail at 2,000/2,048 UTF-8 bytes. Their JSON escaping
+// costs at most six bytes per input byte (<24 KiB combined). Leave >8 KiB
+// for the two actor records (including OIDC's 255-byte subject and
+// 512-byte display name), task label, agent metadata and fixed fields.
+export const MAX_TASK_END_EVENT_BYTES = 32 * 1024;
+
+function printable(v: unknown, max: number): v is string {
+  return typeof v === "string" && !!v && v.trim() === v && withinBytes(v, max) &&
+    !/[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufeff]/u.test(v);
+}
+
+function taskStopper(v: Record<string, unknown>): string {
+  if (v.state !== "stopped") return "";
+  const who = object(v.stopped_by);
+  if (v.stop_reason === "person" && who?.kind === "person" && printable(who.id, 255) && printable(who.name, 512)) {
+    return who.name;
+  }
+  if (v.stop_reason === "agent" && who?.kind === "agent" && typeof who.run_id === "string" && /^run_[a-f0-9]{32}$/.test(who.run_id)) {
+    const agent = object(who.agent);
+    if (typeof agent?.id === "string" && /^ag-[a-f0-9]{16}$/.test(agent.id) &&
+        printable(agent.name, 256) && [...agent.name].length <= 64) return handle(agent.handle);
+  }
+  // Null/deleted agents and unknown or malformed actors have no attribution.
+  return "";
+}
 
 export type TaskEnd = {
   id: string;
@@ -25,16 +53,16 @@ export type TaskEnd = {
 };
 
 export function readTaskEnd(text: string): TaskEnd | null {
+  if (!withinBytes(text, MAX_TASK_END_EVENT_BYTES)) return null;
   const v = parse(text);
   if (!v || typeof v.task_id !== "string" || !/^tk-[a-f0-9]{16}$/.test(v.task_id)) return null;
   if (v.state !== "exited" && v.state !== "lost" && v.state !== "stopped") return null;
-  const who = object(v.stopped_by);
   const ms = integer(v.runtime_ms);
-  const tail = typeof v.tail === "string" && v.tail.length <= 2048 && new TextEncoder().encode(v.tail).length <= 2048 ? v.tail : "";
+  const tail = typeof v.tail === "string" && withinBytes(v.tail, 2048) ? v.tail : "";
   return {
     id: v.task_id, label: name(v.label) || "Shell command", state: v.state, exitCode: integer(v.exit_code),
     signal: integer(v.signal), reason: v.stop_reason,
-    stoppedBy: who?.kind === "agent" ? handle(object(who.agent)?.handle) : name(who?.name),
+    stoppedBy: taskStopper(v),
     runtimeMs: ms !== null && ms >= 0 ? ms : null, tail,
   };
 }

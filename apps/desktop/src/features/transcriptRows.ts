@@ -79,7 +79,8 @@ export function transcriptRows(items: readonly TranscriptItem[], events: readonl
       rows.push({ type: "day", key: `day:${stamp.day}:${item.key}`, label: dayLabel(stamp.ms, clock) });
     }
     if (item.type === "group") {
-      const wakeEventId = item.group.wokenBy?.map(id => ended.get(id)).find(id => id !== undefined);
+      const wakeTask = item.group.wokenBy?.find(id => ended.has(id));
+      const wakeEventId = wakeTask === undefined ? undefined : ended.get(wakeTask);
       rows.push({ type: "group", key: item.key, group: item.group, stamp, wakeEventId });
       prev = { author: null, ms: stamp?.ms ?? null };
       continue;
