@@ -208,6 +208,9 @@ impl Runner {
             let why = format!("the task channel thread can't start ({e})");
             eprintln!("metro-runner: warning: background tasks are off: {why}");
             table.turn_off(why);
+            if let Some((_, features)) = &mut self.updates.host {
+                *features = Default::default();
+            }
         }
         self.tasks = Some(table);
         self

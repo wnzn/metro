@@ -469,7 +469,21 @@ impl Drop for ChildGuard {
 
 /// `docker rm -f <name>`, bounded in time. Best effort; logs on failure.
 pub fn force_remove_container(c: &ContainerRef) {
-    docker_cli(&c.docker_bin, &["rm", "-f", &c.name], DOCKER_RM_TIMEOUT);
+    remove_container(c);
+}
+
+pub(crate) fn remove_container(c: &ContainerRef) -> bool {
+    docker_cli(&c.docker_bin, &["rm", "-f", &c.name], DOCKER_RM_TIMEOUT).is_some()
+}
+
+pub(crate) fn container_absent(c: &ContainerRef) -> bool {
+    let filter = format!("name=^/{}$", c.name);
+    docker_cli(
+        &c.docker_bin,
+        &["ps", "-aq", "--filter", &filter],
+        DOCKER_RM_TIMEOUT,
+    )
+    .is_some_and(|out| out.is_empty())
 }
 
 /// `docker stop -t <grace> <name>` (SIGTERM, then SIGKILL after `grace`),
@@ -504,23 +518,57 @@ pub fn docker_cli(docker_bin: &str, args: &[&str], timeout: Duration) -> Option<
             return None;
         }
     };
-    let out = spawn_capture(ch.stdout.take().expect("piped"), 64 * 1024);
+    use std::os::fd::AsRawFd;
+    let mut pipe = ch.stdout.take().expect("piped");
+    let fd = pipe.as_raw_fd();
+    // SAFETY: this is the parent's read end of a pipe we own.
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
+        let _ = ch.kill();
+        let _ = ch.wait();
+        return None;
+    }
     let deadline = Instant::now() + timeout;
+    let mut output = Vec::new();
+    let mut status = None;
+    let mut eof = false;
+    let mut owns_child = true;
     loop {
-        match ch.try_wait() {
-            Ok(Some(status)) => {
-                let (bytes, _) = collect(&out, Duration::from_secs(2));
-                return status.success().then_some(bytes);
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = ch.kill();
-                let _ = ch.wait();
-                eprintln!("metro-runner: warning: {what} did not finish in time");
-                return None;
+        if !eof {
+            let mut buf = [0; 8192];
+            match pipe.read(&mut buf) {
+                Ok(0) => eof = true,
+                Ok(n) if output.len() + n <= 64 * 1024 => output.extend_from_slice(&buf[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                _ => break,
             }
         }
+        if status.is_none() {
+            status = match ch.try_wait() {
+                Ok(status) => status,
+                Err(_) => {
+                    owns_child = false;
+                    break;
+                }
+            };
+        }
+        if eof && let Some(status) = status {
+            return status.success().then_some(output);
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
+    if status.is_none() && owns_child {
+        let _ = ch.kill();
+        let _ = ch.wait();
+    }
+    eprintln!("metro-runner: warning: {what} did not provide a complete result");
+    None
 }
 
 /// Reads a stream to EOF, keeping at most `cap` bytes; reports the total.

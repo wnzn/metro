@@ -25,8 +25,10 @@
 //!   reached, and a Stop or a refusal takes effect at the next answer.
 //! - **Crash cleanup**: a mode-600 state file ([`StateFile`]) records each
 //!   running task's process group and start time; the next start kills the
-//!   recorded groups whose leader still has the same start time, and removes
-//!   docker task containers of earlier instances by label.
+//!   recorded groups only through a process-group pidfd signal (Linux 6.9+,
+//!   same boot/PID namespace and matching leader start time). Missing or
+//!   unverifiable leaders and unconfirmed Docker cleanup leave the journal
+//!   unresolved and disable the task channel until recovery succeeds.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -208,6 +210,10 @@ pub fn proc_start_time(pid: i32) -> Option<u64> {
         return None;
     }
     let s = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat_start_time(&s)
+}
+
+fn stat_start_time(s: &str) -> Option<u64> {
     // The command name (field 2) may hold spaces and parentheses.
     let rest = &s[s.rfind(')')? + 1..];
     // `rest` starts at field 3 (state); field 22 is the 20th from there.
@@ -228,6 +234,7 @@ struct Proc {
     exited: bool,
     /// A stop sent SIGTERM; SIGKILL is due at this time ([`TaskTable::tick`]).
     kill_at: Option<Instant>,
+    docker_stop_in_flight: bool,
 }
 
 #[derive(Debug)]
@@ -268,7 +275,7 @@ struct Inner {
     tasks: BTreeMap<String, Entry>,
     generation: u64,
     /// Read answers for the next report.
-    reads: Vec<ReadAnswer>,
+    reads: BTreeMap<String, PendingRead>,
     /// Something changed: report now.
     dirty: bool,
     /// The server refused the task channel (401, 404, ...): every task was
@@ -277,6 +284,13 @@ struct Inner {
     /// Shutting down (or about to replace the process): no new starts and
     /// no reports from the channel thread.
     closed: bool,
+}
+
+#[derive(Debug)]
+struct PendingRead {
+    expires: Instant,
+    // Keep an acknowledged ID until its expiry to suppress repeated orders.
+    answer: Option<ReadAnswer>,
 }
 
 /// One report exchange: the HTTP status and body, or a transport failure
@@ -388,7 +402,7 @@ impl TaskTable {
             let tasks = g
                 .tasks
                 .iter()
-                .filter(|(_, e)| !e.proc.exited)
+                .filter(|(_, e)| e.end.is_none())
                 .map(|(id, e)| StateTask {
                     id: id.clone(),
                     pid: e.proc.pid,
@@ -417,8 +431,26 @@ impl TaskTable {
     /// one with the largest `output_bytes` it can reach (the only field that
     /// grows), and the new one likewise. Capacity comes back as soon as a
     /// task ends.
-    fn fits_one_more(&self, g: &Inner, space_id: &str) -> bool {
+    fn fits_one_more(&self, g: &Inner, id: &str, space_id: &str) -> bool {
         let grows = wire::MAX_SAFE_INT;
+        // A live entry can grow and end before the next report. Reserve its
+        // largest reachable bare terminal encoding, not just its live row.
+        let reserve = |id: &str, sid: &str, started| {
+            let mut t = ReportedTask::ended(
+                id,
+                sid,
+                started,
+                grows,
+                String::new(),
+                Ended {
+                    code: Some(i64::from(i32::MIN)),
+                    ..Ended::stopped(EndedReason::RunnerShutdown)
+                },
+                grows as i64,
+            );
+            t.tail = None;
+            t
+        };
         let mut tasks: Vec<ReportedTask> = g
             .tasks
             .iter()
@@ -438,16 +470,10 @@ impl TaskTable {
                     t.tail = None;
                     t
                 }
-                None => ReportedTask::running(id, &e.space_id, e.started_at, grows, None),
+                None => reserve(id, &e.space_id, e.started_at),
             })
             .collect();
-        tasks.push(ReportedTask::running(
-            &wire::task_id(u64::MAX),
-            space_id,
-            now_ms(),
-            grows,
-            None,
-        ));
+        tasks.push(reserve(id, space_id, now_ms()));
         let r = TaskReport {
             instance: self.instance.clone(),
             generation: wire::MAX_SAFE_INT,
@@ -483,7 +509,7 @@ impl TaskTable {
         if g.tasks.contains_key(&id) {
             return Err(format!("this runner already holds task {id}"));
         }
-        if !self.fits_one_more(&g, space_id) {
+        if !self.fits_one_more(&g, &id, space_id) {
             // Ended tasks only keep their output readable: drop the oldest
             // of those the server has acknowledged as ended. An end it
             // hasn't seen yet is never dropped; then the start is refused.
@@ -497,7 +523,7 @@ impl TaskTable {
             let mut fits = false;
             for (_, old) in ended {
                 g.tasks.remove(&old);
-                if self.fits_one_more(&g, space_id) {
+                if self.fits_one_more(&g, &id, space_id) {
                     fits = true;
                     break;
                 }
@@ -527,23 +553,12 @@ impl TaskTable {
                 }
             })
             .map_err(no_thread)?;
-        let Prepared {
-            mut command,
-            container,
-        } = prepared;
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            // Its own group, so a stop and the end reach every process it
-            // started. No PR_SET_PDEATHSIG: if the runner crashes, the top
-            // process survives so the next start finds the group by its
-            // start time and kills all of it (see `sweep`).
-            .process_group(0);
-        let mut child = command
+        let Prepared { command, container } = prepared;
+        let mut child = gated_command(&command)
             .spawn()
             .map_err(|e| format!("workspace.task_start: failed to start process: {e}"))?;
         let pid = child.id() as i32;
+        let mut gate = child.stdin.take().expect("piped");
         // Crash cleanup needs the start time: without it, don't run it.
         let Some(start_time) = (self.start_time_of)(pid) else {
             drop(g);
@@ -551,12 +566,8 @@ impl TaskTable {
                 "metro-runner: task {id}: can't read /proc/{pid}/stat (needed for crash \
                  cleanup); stopping it"
             );
-            signal_group(pid, libc::SIGKILL);
-            let _ = child.kill();
+            drop(gate);
             let _ = child.wait();
-            if let Some(c) = &container {
-                exec::force_remove_container(c);
-            }
             return Err(
                 "workspace.task_start: the runner can't read the process start time it needs \
                  for crash cleanup, so the task was not started"
@@ -582,6 +593,7 @@ impl TaskTable {
                     container,
                     exited: false,
                     kill_at: None,
+                    docker_stop_in_flight: false,
                 },
                 stop: None,
                 forgotten: false,
@@ -592,17 +604,13 @@ impl TaskTable {
         );
         // No start is answered without its crash record on disk.
         if let Err(e) = self.write_state(&g) {
-            let container = g.tasks.remove(&id).and_then(|e| e.proc.container);
+            g.tasks.remove(&id);
             drop(g);
             eprintln!(
                 "metro-runner: task {id}: can't write the task state file ({e}); stopping it"
             );
-            signal_group(pid, libc::SIGKILL);
-            let _ = child.kill();
+            drop(gate);
             let _ = child.wait();
-            if let Some(c) = &container {
-                exec::force_remove_container(c);
-            }
             return Err(format!(
                 "workspace.task_start: the runner can't record the task for crash cleanup ({e}), \
                  so it was not started"
@@ -620,11 +628,20 @@ impl TaskTable {
         }
         if let Err(mpsc::SendError(mut child)) = child_tx.send(child) {
             g.tasks.remove(&id);
+            self.update_state(&g);
             drop(g);
-            signal_group(pid, libc::SIGKILL);
+            drop(gate);
             let _ = child.wait();
             return Err("workspace.task_start: the task's waiter is gone; not started".into());
         }
+        // The wrapper cannot execute the command on EOF or a partial write.
+        // Keep the waiter out of the table until we know the release result.
+        if let Err(e) = gate.write_all(b"go\n") {
+            return Err(format!(
+                "workspace.task_start: could not release start gate: {e}"
+            ));
+        }
+        drop(gate);
         // A start proves the server takes reports again.
         g.refused = false;
         g.dirty = true;
@@ -690,6 +707,14 @@ impl TaskTable {
             })
         };
         self.changed.notify_all();
+        if let Some(c) = &container {
+            // Client exit does not establish container exit. Keep the entry
+            // and crash record until the daemon can confirm absence.
+            while !exec::container_absent(c) {
+                exec::force_remove_container(c);
+                std::thread::sleep(wire::REPORT_EVERY);
+            }
+        }
         let status: Option<ExitStatus> = match seen {
             Ok(()) => {
                 // The leader is a zombie: its pid (the group id) can't be
@@ -720,9 +745,6 @@ impl TaskTable {
                 None
             }
         };
-        if let Some(c) = &container {
-            exec::force_remove_container(c);
-        }
         let until = Instant::now() + DRAIN_WAIT;
         while lock(&ring).open > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
@@ -796,7 +818,7 @@ impl TaskTable {
             return None;
         }
         let e = g.tasks.get_mut(id)?;
-        if !e.proc.exited {
+        if !e.proc.exited && e.proc.container.is_none() {
             signal_group(e.proc.pid, libc::SIGTERM);
             e.proc.kill_at = Some(Instant::now() + self.grace);
         }
@@ -821,21 +843,70 @@ impl TaskTable {
     /// start, the next tick still sends SIGKILL (and the docker client's
     /// SIGTERM is forwarded to the container).
     fn spawn_stopper(self: &Arc<Self>, id: String, container: Option<ContainerRef>) {
+        if container.is_some() {
+            let mut g = lock(&self.inner);
+            let Some(e) = g
+                .tasks
+                .get_mut(&id)
+                .filter(|e| !e.proc.exited && !e.proc.docker_stop_in_flight)
+            else {
+                return;
+            };
+            e.proc.docker_stop_in_flight = true;
+        }
         let table = self.clone();
+        let tid = id.clone();
         let r = std::thread::Builder::new()
             .name("metro-task-stop".into())
-            .spawn(move || table.stop_task(&id, container));
+            .spawn(move || table.stop_task(&tid, container));
         if let Err(e) = r {
+            if let Some(e) = lock(&self.inner).tasks.get_mut(&id) {
+                e.proc.docker_stop_in_flight = false;
+            }
             eprintln!(
                 "metro-runner: can't start a stop thread ({e}); the channel finishes the stop"
             );
         }
     }
 
+    fn retry_docker_stops(self: &Arc<Self>) {
+        let pending: Vec<_> = lock(&self.inner)
+            .tasks
+            .iter()
+            .filter_map(|(id, e)| {
+                if e.stop.is_some() && !e.proc.exited && !e.proc.docker_stop_in_flight {
+                    Some((id.clone(), Some(e.proc.container.clone()?)))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (id, container) in pending {
+            self.spawn_stopper(id, container);
+        }
+    }
+
     fn stop_task(&self, id: &str, container: Option<ContainerRef>) {
         if let Some(c) = &container {
-            exec::stop_container(c, self.grace);
-            exec::force_remove_container(c);
+            loop {
+                {
+                    let g = lock(&self.inner);
+                    if g.tasks.get(id).is_none_or(|e| e.proc.exited) {
+                        return;
+                    }
+                }
+                exec::stop_container(c, self.grace);
+                if exec::remove_container(c) {
+                    let g = lock(&self.inner);
+                    if let Some(e) = g.tasks.get(id)
+                        && !e.proc.exited
+                    {
+                        signal_group(e.proc.pid, libc::SIGKILL);
+                    }
+                    return;
+                }
+                std::thread::sleep(wire::REPORT_EVERY);
+            }
         }
         let mut g = lock(&self.inner);
         loop {
@@ -878,10 +949,11 @@ impl TaskTable {
     }
 
     /// Wait until no task runs, or `timeout`. True if none runs.
-    pub fn wait_all_ended(&self, timeout: Duration) -> bool {
+    pub fn wait_all_ended(self: &Arc<Self>, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut g = lock(&self.inner);
         loop {
+            self.retry_docker_stops();
+            let mut g = lock(&self.inner);
             self.tick(&mut g);
             if g.tasks.values().all(|e| e.end.is_some()) {
                 return true;
@@ -890,11 +962,11 @@ impl TaskTable {
             if now >= deadline {
                 return false;
             }
-            g = self
-                .changed
-                .wait_timeout(g, (deadline - now).min(Duration::from_millis(100)))
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
+            drop(
+                self.changed
+                    .wait_timeout(g, (deadline - now).min(Duration::from_millis(100)))
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
         }
     }
 
@@ -928,7 +1000,7 @@ impl TaskTable {
         }
         // Retention.
         g.tasks.retain(|_, e| match &e.end {
-            Some(end) => !e.forgotten && end.at.elapsed() < wire::RETAIN_ENDED,
+            Some(end) => !e.forgotten && (!e.end_acked || end.at.elapsed() < wire::RETAIN_ENDED),
             None => true,
         });
         loop {
@@ -987,31 +1059,21 @@ impl TaskTable {
                 instance: self.instance.clone(),
                 generation: g.generation,
                 tasks,
-                reads: std::mem::take(&mut g.reads),
+                reads: g.reads.values().filter_map(|r| r.answer.clone()).collect(),
             };
             match report.shrink_to_fit() {
                 Ok(deferred) => {
                     sent.retain(|s| !deferred.tails.contains(&s.id));
-                    g.reads.extend(deferred.reads);
-                    if !g.reads.is_empty() {
-                        g.dirty = true;
-                    }
                     return Some((report, sent));
                 }
                 Err(e) => {
-                    g.reads = report.reads;
-                    // Ended tasks only keep output readable: drop the oldest
-                    // acknowledged end first. (Starts are refused before the
-                    // bare list can outgrow a report, so an unacknowledged
-                    // end is dropped only if that guard was bypassed.)
+                    // Never discard an unacknowledged end.
                     let oldest = g
                         .tasks
                         .iter()
-                        .filter_map(|(id, e)| {
-                            e.end.as_ref().map(|end| (!e.end_acked, end.at, id.clone()))
-                        })
-                        .min()
-                        .map(|(_, at, id)| (at, id));
+                        .filter(|(_, e)| e.end_acked)
+                        .filter_map(|(id, e)| e.end.as_ref().map(|end| (end.at, id.clone())))
+                        .min();
                     match oldest {
                         Some((_, id)) => {
                             g.tasks.remove(&id);
@@ -1067,13 +1129,20 @@ impl TaskTable {
                 }
             }
             for order in &orders.reads {
+                if g.reads.contains_key(&order.id) {
+                    continue;
+                }
                 let answer = match g.tasks.get(&order.task_id) {
                     Some(e) if !e.forgotten => lock(&e.ring).answer(order),
                     _ => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
                 };
-                g.reads.push(answer);
-            }
-            if !orders.reads.is_empty() {
+                g.reads.insert(
+                    order.id.clone(),
+                    PendingRead {
+                        expires: Instant::now() + Duration::from_secs(10),
+                        answer: Some(answer),
+                    },
+                );
                 g.dirty = true;
             }
             if !orders.forget.is_empty() {
@@ -1092,9 +1161,13 @@ impl TaskTable {
         self: &Arc<Self>,
         post: &dyn Fn(&str) -> Exchange,
     ) -> Option<Result<(), String>> {
+        if lock(&self.off).is_some() {
+            return None;
+        }
         let mut sup = lock(&self.sending);
         let (report, sent) = {
             let mut g = lock(&self.inner);
+            g.reads.retain(|_, r| r.expires > Instant::now());
             self.take_report(&mut g)?
         };
         let now = Instant::now();
@@ -1102,12 +1175,10 @@ impl TaskTable {
             // Reporting was refused and a new start reopened it.
             *sup = wire::Supervision::new();
         }
-        let reads = report.reads.clone();
         let ex = post(&report.to_json());
-        let outcome = sup.record(ex.status, now);
-        if sup.must_stop_all(now) {
+        let outcome = sup.record(ex.status, Instant::now());
+        if sup.must_stop_all(Instant::now()) {
             let why = stop_all_reason(ex.status);
-            drop(sup);
             self.refuse(&why);
             return Some(Err(why));
         }
@@ -1122,16 +1193,19 @@ impl TaskTable {
             Ok(o) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
+                let mut g = lock(&self.inner);
+                for answer in report.reads {
+                    if let Some(r) = g.reads.get_mut(&answer.id) {
+                        r.answer = None;
+                    }
+                }
+                drop(g);
                 self.apply(o, sent);
                 Some(Ok(()))
             }
             // Retry (an unusable 200 body too); never stops a task.
             Err(why) => {
                 let mut g = lock(&self.inner);
-                // Answers go again with the next report.
-                let mut back = reads;
-                back.append(&mut g.reads);
-                g.reads = back;
                 g.dirty = true;
                 Some(Err(why))
             }
@@ -1158,6 +1232,7 @@ impl TaskTable {
         let mut next_at = Instant::now();
         let mut retry_at = Instant::now();
         loop {
+            self.retry_docker_stops();
             {
                 let mut g = lock(&self.inner);
                 loop {
@@ -1169,7 +1244,9 @@ impl TaskTable {
                     let due = !g.closed
                         && !g.refused
                         && ((g.dirty && now >= retry_at)
-                            || (!g.tasks.is_empty() && now >= next_at));
+                            || ((!g.tasks.is_empty()
+                                || g.reads.values().any(|r| r.answer.is_some()))
+                                && now >= next_at));
                     if due {
                         break;
                     }
@@ -1178,6 +1255,16 @@ impl TaskTable {
                         .wait_timeout(g, Duration::from_millis(100))
                         .unwrap_or_else(|p| p.into_inner())
                         .0;
+                    if g.tasks.values().any(|e| {
+                        e.stop.is_some()
+                            && !e.proc.exited
+                            && e.proc.container.is_some()
+                            && !e.proc.docker_stop_in_flight
+                    }) {
+                        drop(g);
+                        self.retry_docker_stops();
+                        g = lock(&self.inner);
+                    }
                 }
             }
             match self.report_once(post) {
@@ -1223,6 +1310,30 @@ impl TaskTable {
         lock(&self.inner).closed = false;
         self.changed.notify_all();
     }
+}
+
+fn gated_command(command: &std::process::Command) -> std::process::Command {
+    let mut gate = std::process::Command::new("/bin/sh");
+    gate.args([
+        "-c",
+        "IFS= read -r release && [ \"$release\" = go ] || exit 125; exec \"$@\" </dev/null",
+        "metro-task-gate",
+    ]);
+    gate.arg(command.get_program()).args(command.get_args());
+    gate.env_clear();
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            gate.env(key, value);
+        }
+    }
+    if let Some(dir) = command.get_current_dir() {
+        gate.current_dir(dir);
+    }
+    gate.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    gate
 }
 
 /// A reader thread: waits for its pipe, then drains it into `ring`.
@@ -1305,10 +1416,16 @@ pub fn open_state(
     cfg: &Config,
     get: impl Fn(&str) -> Option<String>,
 ) -> Result<(StateFile, Option<StateDoc>), String> {
+    let file = lock_state(cfg, get)?;
+    let prev = file.read()?;
+    Ok((file, prev))
+}
+
+pub fn lock_state(cfg: &Config, get: impl Fn(&str) -> Option<String>) -> Result<StateFile, String> {
     let dir = resolve(&state_dir(cfg, get)?)?;
     check_outside_spaces(cfg, &dir)?;
     let key = state_key(&cfg.server_url, &cfg.workspace);
-    let opened = StateFile::open(&dir, &key)?;
+    let opened = StateFile::lock(&dir, &key)?;
     // Created now: check the real path again.
     let real =
         fs::canonicalize(&dir).map_err(|e| format!("can't resolve {}: {e}", dir.display()))?;
@@ -1407,6 +1524,8 @@ pub struct StateTask {
 pub struct StateDoc {
     pub version: u32,
     pub instance: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_scope: Option<String>,
     /// Earlier instances whose docker containers couldn't be swept yet.
     #[serde(default)]
     pub stale_instances: Vec<String>,
@@ -1415,13 +1534,11 @@ pub struct StateDoc {
 
 const STATE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_STALE: usize = 16;
+pub const LOCK_BUSY: &str = "another runner process uses ";
 
 /// The open state file, locked for this process's lifetime.
 pub struct StateFile {
     path: PathBuf,
-    /// Instances still to sweep (kept in every write).
-    stale: Mutex<Vec<String>>,
     _lock: File,
 }
 
@@ -1438,6 +1555,13 @@ impl StateFile {
     /// and read what a previous process left. Fails when another process
     /// holds the lock.
     pub fn open(dir: &Path, key: &str) -> Result<(StateFile, Option<StateDoc>), String> {
+        let file = Self::lock(dir, key)?;
+        let prev = file.read()?;
+        Ok((file, prev))
+    }
+
+    fn lock(dir: &Path, key: &str) -> Result<Self, String> {
+        let created: Vec<_> = dir.ancestors().take_while(|p| !p.exists()).collect();
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -1448,13 +1572,22 @@ impl StateFile {
             return Err(format!("{} isn't a folder", dir.display()));
         }
         check_private(&meta, dir)?;
+        // Persist newly created directory entries too, so a power loss
+        // cannot unlink a journal whose own directory was synced.
+        for path in created {
+            if let Some(parent) = path.parent() {
+                File::open(parent)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|e| format!("can't sync {}: {e}", parent.display()))?;
+            }
+        }
         let lock_path = dir.join(format!("tasks-state-{key}.lock"));
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&lock_path)
             .map_err(|e| format!("can't open {}: {e}", lock_path.display()))?;
         let meta = lock
@@ -1464,17 +1597,22 @@ impl StateFile {
             return Err(format!("{} isn't a file", lock_path.display()));
         }
         check_private(&meta, &lock_path)?;
-        lock.try_lock().map_err(|_| {
-            format!(
-                "another runner process uses {} (one process per server and workspace)",
-                lock_path.display()
-            )
+        lock.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => format!("{LOCK_BUSY}{}", lock_path.display()),
+            std::fs::TryLockError::Error(e) => format!("can't lock {}: {e}", lock_path.display()),
         })?;
-        let path = dir.join(format!("tasks-state-{key}.json"));
+        Ok(Self {
+            path: dir.join(format!("tasks-state-{key}.json")),
+            _lock: lock,
+        })
+    }
+
+    pub fn read(&self) -> Result<Option<StateDoc>, String> {
+        let path = &self.path;
         let prev = match OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
         {
             Ok(f) => {
                 let meta = f
@@ -1483,49 +1621,59 @@ impl StateFile {
                 if !meta.is_file() {
                     return Err(format!("{} isn't a file", path.display()));
                 }
-                check_private(&meta, &path)?;
+                check_private(&meta, path)?;
                 let mut bytes = Vec::new();
-                f.take(MAX_STATE_BYTES).read_to_end(&mut bytes).ok();
-                match serde_json::from_slice::<StateDoc>(&bytes) {
-                    Ok(d) if d.version == STATE_VERSION => Some(d),
-                    _ => {
-                        eprintln!(
-                            "metro-runner: warning: ignoring an unreadable task state file {}",
-                            path.display()
-                        );
-                        None
-                    }
+                f.take(MAX_STATE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("can't read {}: {e}", path.display()))?;
+                if bytes.len() as u64 > MAX_STATE_BYTES {
+                    return Err(format!("task journal {} is oversized", path.display()));
                 }
+                let doc: StateDoc = serde_json::from_slice(&bytes)
+                    .map_err(|_| format!("task journal {} is malformed", path.display()))?;
+                if doc.version != STATE_VERSION
+                    || !wire::valid_instance(&doc.instance)
+                    || doc.stale_instances.iter().any(|i| !wire::valid_instance(i))
+                    || doc.tasks.iter().any(|t| {
+                        !wire::valid_task_id(&t.id)
+                            || t.pid <= 1
+                            || t.pid != t.pgid
+                            || t.container
+                                .as_ref()
+                                .is_some_and(|n| !valid_container_name(n))
+                    })
+                {
+                    return Err(format!(
+                        "task journal {} has an unsupported format",
+                        path.display()
+                    ));
+                }
+                Some(doc)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("can't read {}: {e}", path.display())),
         };
-        Ok((
-            StateFile {
-                path,
-                stale: Mutex::new(Vec::new()),
-                _lock: lock,
-            },
-            prev,
-        ))
+        Ok(prev)
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub fn set_stale(&self, stale: Vec<String>) {
-        *lock(&self.stale) = stale;
-    }
-
     /// Replace the file atomically (mode 600).
     pub fn write(&self, instance: &str, tasks: Vec<StateTask>) -> io::Result<()> {
-        let doc = StateDoc {
+        let scope = process_scope()
+            .ok_or_else(|| io::Error::other("cannot identify this boot and PID namespace"))?;
+        self.write_doc(&StateDoc {
             version: STATE_VERSION,
             instance: instance.to_owned(),
-            stale_instances: lock(&self.stale).clone(),
+            process_scope: Some(scope),
+            stale_instances: Vec::new(),
             tasks,
-        };
+        })
+    }
+
+    pub fn write_doc(&self, doc: &StateDoc) -> io::Result<()> {
         let tmp = self.path.with_extension("json.tmp");
         let _ = fs::remove_file(&tmp);
         let mut f = OpenOptions::new()
@@ -1534,137 +1682,135 @@ impl StateFile {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)?;
-        f.write_all(&serde_json::to_vec(&doc).expect("json"))?;
+        f.write_all(&serde_json::to_vec(doc).expect("json"))?;
         f.sync_all()?;
-        fs::rename(&tmp, &self.path)
+        fs::rename(&tmp, &self.path)?;
+        File::open(self.path.parent().expect("journal parent"))?.sync_all()
     }
 }
 
-/// Kill a recorded task's group if its leader is still the recorded process
-/// (same pid and start time). On Linux 5.3 and later the check and the
-/// signal are tied to one process: a pidfd pins the leader, its start time
-/// is checked after that, and the leader is stopped through the pidfd, so
-/// it can't exit and free its pid (the group id) before the group gets
-/// SIGKILL. The one remaining window is a leader that had already exited
-/// (a zombie) and is reaped and its pid reused in between. Without pidfd
-/// support it falls back to check, then signal (a slightly wider window of
-/// the same kind).
+fn process_scope() -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    if fs::read_link("/proc/self")
+        .ok()?
+        .to_str()?
+        .parse::<u32>()
+        .ok()?
+        != std::process::id()
+    {
+        return None; // This proc mount exposes a different PID namespace.
+    }
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let ns = fs::metadata("/proc/self/ns/pid").ok()?;
+    Some(format!("{}:{}", boot.trim(), ns.ino()))
+}
+
+fn valid_container_name(name: &str) -> bool {
+    name.strip_prefix("metro-runner-").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    })
+}
+
+/// Only signal an identity-bound process group. Linux 6.9 introduced
+/// PIDFD_SIGNAL_PROCESS_GROUP. An old kernel, missing leader, unreadable
+/// identity or mismatch leaves the record unresolved: none authorizes
+/// signalling a numeric group ID.
 fn kill_recorded_group(pid: i32, start_time: u64) -> bool {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    const PIDFD_SIGNAL_PROCESS_GROUP: libc::c_uint = 1 << 2;
     if pid <= 1 {
         return false;
     }
-    // SAFETY: pidfd_open takes a pid and flags; it returns a new fd or -1.
+    // Anchor the proc lookup to a directory handle before opening the pidfd.
+    // If that process vanishes before pidfd_open, stat through this handle
+    // fails even if the same numeric PID now names a different process.
+    let Ok(proc_dir) = File::open(format!("/proc/{pid}")) else {
+        return false;
+    };
+    // SAFETY: pidfd_open takes a pid and flags; success returns an owned fd.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     if fd < 0 {
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() == Some(libc::ESRCH) {
-            return false;
-        }
-        if proc_start_time(pid) == Some(start_time) {
-            signal_group(pid, libc::SIGKILL);
-            return true;
-        }
         return false;
     }
-    // SAFETY: a fresh fd we own.
+    // SAFETY: fresh fd from pidfd_open.
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    if proc_start_time(pid) != Some(start_time) {
+    let Ok(stat) = fs::read_to_string(format!("/proc/self/fd/{}/stat", proc_dir.as_raw_fd()))
+    else {
+        return false;
+    };
+    if stat_start_time(&stat) != Some(start_time) {
         return false;
     }
-    // SAFETY: pidfd_send_signal on our pidfd with no siginfo and no flags.
-    let r = unsafe {
+    // SAFETY: the kernel resolves the group through this pidfd, not a
+    // numeric PID lookup. EINVAL on an old kernel leaves the record intact.
+    unsafe {
         libc::syscall(
             libc::SYS_pidfd_send_signal,
             fd.as_raw_fd(),
-            libc::SIGSTOP,
+            libc::SIGKILL,
             std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if r != 0 {
-        return false;
+            PIDFD_SIGNAL_PROCESS_GROUP,
+        ) == 0
     }
-    signal_group(pid, libc::SIGKILL);
-    true
 }
 
-/// Clean up after a previous process: kill each recorded task's group
-/// whose leader still has the recorded start time (a reused pid never
-/// matches), and with docker remove task containers of earlier instances
-/// by label. Returns the instances whose containers couldn't be swept (to
-/// try again next start).
-pub fn sweep(prev: &StateDoc, docker_bin: Option<&str>) -> Vec<String> {
-    let mut killed = 0;
-    for t in &prev.tasks {
-        if t.pgid != t.pid || t.pid <= 1 {
-            continue;
-        }
-        if kill_recorded_group(t.pid, t.start_time) {
-            killed += 1;
-        }
-    }
-    if killed > 0 {
-        eprintln!("metro-runner: killed {killed} background task(s) left by a previous run");
-    }
-    let mut instances: Vec<String> = std::iter::once(prev.instance.clone())
-        .chain(prev.stale_instances.iter().cloned())
-        .filter(|i| wire::valid_instance(i))
-        .collect();
-    instances.dedup();
-    let had_containers = prev.tasks.iter().any(|t| t.container.is_some());
-    let Some(docker) = docker_bin else {
-        // Without docker configured only instances known to have had
-        // containers stay pending.
-        let mut keep: Vec<String> = prev.stale_instances.clone();
-        if had_containers {
-            keep.insert(0, prev.instance.clone());
-        }
-        keep.retain(|i| wire::valid_instance(i));
-        keep.truncate(MAX_STALE);
-        return keep;
-    };
-    let mut left = Vec::new();
-    for inst in instances {
-        let filter = format!("label={}={inst}", exec::INSTANCE_LABEL);
-        let task_filter = format!("label={}", exec::TASK_LABEL);
-        let Some(out) = exec::docker_cli(
-            docker,
-            &[
-                "ps",
-                "-a",
-                "-q",
-                "--filter",
-                &task_filter,
-                "--filter",
-                &filter,
-            ],
-            Duration::from_secs(30),
-        ) else {
-            left.push(inst);
-            continue;
+/// Try every recorded cleanup, leaving unresolved work in the same journal.
+/// Docker must confirm absence; a transport or daemon failure proves nothing.
+pub fn sweep(mut prev: StateDoc, docker_bin: Option<&str>) -> StateDoc {
+    let scope = process_scope();
+    let same_scope = scope.is_some() && prev.process_scope == scope;
+    prev.tasks.retain(|t| {
+        let Some(name) = &t.container else {
+            return !same_scope || !kill_recorded_group(t.pid, t.start_time);
         };
-        let ids: Vec<String> = String::from_utf8_lossy(&out)
-            .split_whitespace()
-            .filter(|s| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_owned)
-            .collect();
-        if ids.is_empty() {
-            continue;
+        let Some(docker_bin) = docker_bin else {
+            return true;
+        };
+        let c = ContainerRef {
+            docker_bin: docker_bin.into(),
+            name: name.clone(),
+        };
+        let removed = exec::remove_container(&c);
+        // Never kill a possibly still launching client solely on an empty
+        // listing. A successful remove proves a create had reached Docker.
+        let client_gone = fs::metadata(format!("/proc/{}", t.pid))
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        if !client_gone && !(removed && same_scope && kill_recorded_group(t.pid, t.start_time)) {
+            return true;
         }
-        let mut args = vec!["rm", "-f"];
-        args.extend(ids.iter().map(String::as_str));
-        if exec::docker_cli(docker, &args, Duration::from_secs(60)).is_none() {
-            left.push(inst);
-        } else {
-            eprintln!(
-                "metro-runner: removed {} task container(s) left by a previous run",
-                ids.len()
-            );
-        }
+        !exec::container_absent(&c)
+    });
+    if let Some(docker) = docker_bin {
+        prev.stale_instances
+            .retain(|inst| !sweep_instance(docker, inst));
     }
-    left.truncate(MAX_STALE);
-    left
+    prev
+}
+
+fn sweep_instance(docker: &str, instance: &str) -> bool {
+    let filter = format!("label={}={instance}", exec::INSTANCE_LABEL);
+    let task_filter = format!("label={}", exec::TASK_LABEL);
+    let list = || {
+        exec::docker_cli(
+            docker,
+            &["ps", "-aq", "--filter", &task_filter, "--filter", &filter],
+            Duration::from_secs(30),
+        )
+    };
+    let Some(out) = list() else { return false };
+    let Ok(text) = std::str::from_utf8(&out) else {
+        return false;
+    };
+    for id in text.lines() {
+        if !(12..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        exec::force_remove_container(&ContainerRef {
+            docker_bin: docker.into(),
+            name: id.into(),
+        });
+    }
+    list().is_some_and(|out| out.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -2235,7 +2381,7 @@ mod tests {
         {
             let mut g = lock(&t.inner);
             let mut n = 0u64;
-            while t.fits_one_more(&g, "s-1") {
+            while t.fits_one_more(&g, &wire::task_id(u64::MAX), "s-1") {
                 n += 1;
                 g.tasks.insert(
                     wire::task_id(n),
@@ -2250,6 +2396,7 @@ mod tests {
                             container: None,
                             exited: false,
                             kill_at: None,
+                            docker_stop_in_flight: false,
                         },
                         stop: None,
                         forgotten: false,
@@ -2263,6 +2410,54 @@ mod tests {
             let r = t.take_report(&mut g).unwrap().0;
             assert!(r.to_json().len() <= wire::MAX_REPORT_BYTES);
             assert_eq!(r.tasks.len() as u64, n);
+            for e in g.tasks.values_mut() {
+                end_fake(e);
+                let end = e.end.as_mut().unwrap();
+                end.ended = Ended {
+                    code: Some(i64::from(i32::MIN)),
+                    ..Ended::stopped(EndedReason::RunnerShutdown)
+                };
+                end.ended_at = wire::MAX_SAFE_INT as i64;
+                lock(&e.ring).total = wire::MAX_SAFE_INT;
+            }
+            let report = t.take_report(&mut g).unwrap().0;
+            assert_eq!(report.tasks.len() as u64, n);
+            assert!(report.tasks.iter().all(ReportedTask::is_ended));
+            assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
+
+            // This answer cannot coexist with the saturated bare list.
+            let order = ReadOrder {
+                id: wire::read_id(1),
+                task_id: wire::task_id(1),
+                offset: None,
+                max: wire::READ_MAX,
+            };
+            g.reads.insert(
+                order.id.clone(),
+                PendingRead {
+                    expires: Instant::now() + Duration::from_secs(10),
+                    answer: Some(ReadAnswer::ok(
+                        &order,
+                        0,
+                        &vec![0xff; wire::READ_MAX as usize],
+                        u64::from(wire::READ_MAX),
+                        0,
+                    )),
+                },
+            );
+            let report = t.take_report(&mut g).unwrap().0;
+            assert!(report.reads.is_empty());
+            assert!(!g.dirty, "deferrals wait for the normal report cadence");
+            g.reads.get_mut(&order.id).unwrap().expires = Instant::now();
+            drop(g);
+            let (post, _) = posting(vec![]);
+            t.report_once(&post).unwrap().unwrap();
+            let mut g = lock(&t.inner);
+            assert!(g.reads.is_empty());
+            // Keep the saturated fixture unacknowledged for start refusal.
+            for e in g.tasks.values_mut() {
+                e.end_acked = false;
+            }
         }
         let ws = tempfile::tempdir().unwrap();
         let p =
@@ -2313,6 +2508,7 @@ mod tests {
                 container: None,
                 exited: true,
                 kill_at: None,
+                docker_stop_in_flight: false,
             },
             stop: None,
             forgotten: false,
@@ -2327,7 +2523,7 @@ mod tests {
         let mut n = 0u64;
         {
             let mut g = lock(&t.inner);
-            while t.fits_one_more(&g, "s-1") {
+            while t.fits_one_more(&g, &wire::task_id(u64::MAX), "s-1") {
                 n += 1;
                 g.tasks.insert(wire::task_id(n), fake(n, false));
             }
@@ -2457,7 +2653,12 @@ mod tests {
                 .contains("writable")
         );
         fs::set_permissions(&json, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(StateFile::open(private.path(), "k").is_ok());
+        assert!(
+            StateFile::open(private.path(), "k")
+                .unwrap_err()
+                .contains("malformed")
+        );
+        assert_eq!(fs::read(&json).unwrap(), b"{}");
     }
 
     fn fake_running(n: u64) -> Entry {
@@ -2474,6 +2675,7 @@ mod tests {
                 container: None,
                 exited: false,
                 kill_at: None,
+                docker_stop_in_flight: false,
             },
             stop: None,
             forgotten: false,
@@ -2518,6 +2720,30 @@ mod tests {
     }
 
     #[test]
+    fn repeated_read_orders_do_not_requeue_a_pending_or_delivered_answer() {
+        let t = table(Duration::from_millis(300));
+        let order = ReadOrder {
+            id: wire::read_id(1),
+            task_id: wire::task_id(1),
+            offset: None,
+            max: 10,
+        };
+        let repeat = TaskOrders {
+            reads: vec![order.clone()],
+            ..TaskOrders::default()
+        };
+        t.apply(repeat.clone(), vec![]);
+        t.apply(repeat.clone(), vec![]);
+        let (post, seen) = posting(vec![orders(repeat)]);
+        t.report_once(&post).unwrap().unwrap();
+        t.report_once(&post).unwrap().unwrap();
+        let reports = lock(&seen);
+        assert_eq!(reports[0].reads.len(), 1);
+        assert!(reports[1].reads.is_empty());
+        assert!(lock(&t.inner).reads[&order.id].answer.is_none());
+    }
+
+    #[test]
     fn admission_uses_real_sizes() {
         let t = table(Duration::from_millis(300));
         let mut g = lock(&t.inner);
@@ -2526,15 +2752,15 @@ mod tests {
         for n in 1..=1500 {
             g.tasks.insert(wire::task_id(n), fake_running(n));
         }
-        assert!(t.fits_one_more(&g, "s-1"));
+        assert!(t.fits_one_more(&g, &wire::task_id(u64::MAX), "s-1"));
         let mut n = 1500;
-        while t.fits_one_more(&g, "s-1") {
+        while t.fits_one_more(&g, &wire::task_id(u64::MAX), "s-1") {
             for _ in 0..50 {
                 n += 1;
                 g.tasks.insert(wire::task_id(n), fake_running(n));
             }
         }
-        assert!(!t.fits_one_more(&g, "s-1"));
+        assert!(!t.fits_one_more(&g, &wire::task_id(u64::MAX), "s-1"));
         // (Ended entries are listed until acknowledged and retained; room
         // comes from dropping acknowledged ends at the next start, see
         // `making_room_drops_only_acknowledged_ends`.)
@@ -2552,7 +2778,7 @@ mod tests {
         // The state file can no longer be replaced.
         let json = state.join("tasks-state-k9.json");
         fs::create_dir(&json).unwrap();
-        let cmd = "sleep 61.9876";
+        let cmd = "echo ran > executed; sleep 61.9876";
         let p = exec::prepare_task(cmd, ws.path(), &crate::config::Sandbox::None, "x", RI).unwrap();
         let e = t.start("s-1", &args(61, cmd), p).unwrap_err();
         assert!(e.contains("crash cleanup"), "{e}");
@@ -2567,6 +2793,34 @@ mod tests {
                 })
         };
         assert!(wait_for(|| !alive(), 3));
+        assert!(!ws.path().join("executed").exists());
+    }
+
+    #[test]
+    fn start_gate_requires_release_and_eof_never_executes() {
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let marker = ws.path().join("executed");
+        let p = exec::prepare_task(
+            "echo ran > executed",
+            ws.path(),
+            &crate::config::Sandbox::None,
+            "unused",
+            RI,
+        )
+        .unwrap();
+        for release in [false, true] {
+            let mut child = gated_command(&p.command).spawn().unwrap();
+            let mut gate = child.stdin.take().unwrap();
+            assert!(child.try_wait().unwrap().is_none());
+            assert!(!marker.exists());
+            if release {
+                gate.write_all(b"go\n").unwrap();
+            }
+            drop(gate);
+            assert_eq!(child.wait().unwrap().success(), release);
+            assert_eq!(marker.exists(), release);
+        }
     }
 
     #[test]
@@ -2626,10 +2880,15 @@ mod tests {
         // with a wrong start time is never signalled.
         let mut wrong = doc.clone();
         wrong.tasks[0].start_time += 1;
-        assert!(sweep(&wrong, None).is_empty());
+        assert_eq!(sweep(wrong.clone(), None), wrong);
         std::thread::sleep(Duration::from_millis(100));
         assert!(alive(leader) && alive(grandchild));
-        assert!(sweep(&doc, None).is_empty());
+        if !sweep(doc.clone(), None).tasks.is_empty() {
+            // Old kernels cannot signal a group by pidfd; do not fall back
+            // to numeric signalling in recovery.
+            assert!(alive(leader));
+            t.stop(&wire::task_id(21), EndedReason::Requested);
+        }
         assert!(
             wait_for(|| !alive(grandchild), 3),
             "grandchild survived the sweep"
@@ -2645,11 +2904,17 @@ mod tests {
     }
 
     #[test]
-    fn sweep_keeps_docker_instances_without_docker() {
+    fn docker_recovery_keeps_unresolved_records_over_restarts() {
+        use std::os::unix::fs::PermissionsExt;
+        let _spawning = crate::test_gate::spawning();
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let docker = dir.path().join("docker");
         let doc = StateDoc {
-            version: 1,
+            version: STATE_VERSION,
             instance: RI.into(),
-            stale_instances: vec!["ri-00000000000000bb".into(), "bad".into()],
+            process_scope: process_scope(),
+            stale_instances: (10..35).map(wire::instance_id).collect(),
             tasks: vec![StateTask {
                 id: wire::task_id(1),
                 pid: i32::MAX,
@@ -2658,11 +2923,82 @@ mod tests {
                 container: Some("metro-runner-1".into()),
             }],
         };
-        assert_eq!(sweep(&doc, None), [RI, "ri-00000000000000bb"]);
-        // A docker CLI that fails keeps them for the next start.
+        for healthy in [false, false, true] {
+            fs::write(
+                &docker,
+                if healthy {
+                    "#!/bin/sh\nexit 0\n"
+                } else {
+                    "#!/bin/sh\nexit 1\n"
+                },
+            )
+            .unwrap();
+            fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+            let (file, previous) = StateFile::open(dir.path(), "sweep").unwrap();
+            let previous = previous.unwrap_or_else(|| doc.clone());
+            assert_eq!(previous, doc);
+            let remaining = sweep(previous, docker.to_str());
+            if healthy {
+                assert!(remaining.tasks.is_empty() && remaining.stale_instances.is_empty());
+            } else {
+                assert_eq!(remaining, doc);
+            }
+            file.write_doc(&remaining).unwrap();
+        }
+    }
+
+    #[test]
+    fn docker_stop_waits_for_daemon_confirmation() {
+        use std::os::unix::fs::PermissionsExt;
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let cli = ws.path().join("docker");
+        let healthy = ws.path().join("healthy");
+        let present = ws.path().join("present");
+        let attempted = ws.path().join("attempted");
+        fs::write(&present, "").unwrap();
+        fs::write(&cli, format!(
+            "#!/bin/sh\ncase \"$1\" in\n\
+             run) while :; do sleep 1; done;;\n\
+             stop) : > '{attempted}'; [ -f '{healthy}' ];;\n\
+             rm) [ -f '{healthy}' ] && rm -f '{present}';;\n\
+             ps) [ -f '{healthy}' ] || exit 1; if [ -f '{present}' ]; then echo abcdefabcdef; fi;;\n\
+             esac\n",
+            attempted = attempted.display(), healthy = healthy.display(), present = present.display(),
+        )).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let table = table(Duration::from_millis(100));
+        let mut command = std::process::Command::new(&cli);
+        command.arg("run");
+        let id = wire::task_id(42);
+        let result = table
+            .start(
+                "s-1",
+                &args(42, "unused"),
+                Prepared {
+                    command,
+                    container: Some(ContainerRef {
+                        docker_bin: cli.to_string_lossy().into_owned(),
+                        name: "metro-runner-1".into(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(result.state, StartState::Running);
+        table.stop(&id, EndedReason::Requested);
+        assert!(wait_for(|| attempted.exists(), 5));
+        {
+            let g = lock(&table.inner);
+            assert!(alive(g.tasks[&id].proc.pid));
+        }
+        assert!(ended(&table, 42).is_none());
+        assert!(present.exists());
+        fs::write(healthy, "").unwrap();
+        assert!(table.wait_all_ended(Duration::from_secs(10)));
+        assert!(!present.exists());
         assert_eq!(
-            sweep(&doc, Some("/nonexistent/docker")),
-            [RI, "ri-00000000000000bb"]
+            ended(&table, 42).unwrap().reason,
+            Some(EndedReason::Requested)
         );
     }
 

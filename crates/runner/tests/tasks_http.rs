@@ -22,6 +22,87 @@ use serde_json::Value;
 
 const TK: &str = "tk-00000000000000a1";
 
+#[test]
+fn startup_lock_excludes_a_second_process_even_with_a_bad_journal() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Child, Command, Stdio};
+
+    struct Running(Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let ws = tempfile::tempdir().unwrap();
+    let ws = fs::canonicalize(ws.path()).unwrap();
+    let state = tempfile::tempdir().unwrap();
+    fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    for bad in [
+        None,
+        Some("{\"version\":900,\"instance\":\"ri-00000000000000aa\",\"tasks\":[]}"),
+        Some("{"),
+    ] {
+        let srv = MockServer::start(|req, _| match req.path.as_str() {
+            "/v1/runner/tasks" => Resp::new(200, "{}"),
+            _ => Resp::new(204, ""),
+        });
+        let journal = state.path().join(format!(
+            "tasks-state-{}.json",
+            tasks::state_key(&srv.url, &ws)
+        ));
+        if let Some(bad) = bad {
+            fs::write(&journal, bad).unwrap();
+            fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let command = || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_metro-runner"));
+            cmd.env_clear()
+                .env("METRO_RUNNER_TOKEN", "test-token")
+                .env("METRO_SERVER_URL", &srv.url)
+                .env("METRO_WORKSPACE", &ws)
+                .env("METRO_POLL_INTERVAL_MS", "60000")
+                .env(tasks::STATE_DIR_ENV, state.path())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd
+        };
+        let _first = Running(command().spawn().unwrap());
+        let claim = || {
+            srv.requests()
+                .into_iter()
+                .find(|r| r.path == "/v1/runner/claim")
+        };
+        assert!(wait_for(|| claim().is_some()));
+        let presence: Value = serde_json::from_str(&claim().unwrap().body).unwrap();
+        let offers = presence["runner"]["features"].as_array().unwrap();
+        if let Some(bad) = bad {
+            assert!(offers.is_empty());
+            assert!(reports(&srv.requests()).is_empty());
+            assert_eq!(fs::read_to_string(&journal).unwrap(), bad);
+        } else {
+            assert_eq!(offers, &[serde_json::json!("tasks_v1")]);
+            assert!(wait_for(|| !reports(&srv.requests()).is_empty()));
+        }
+        let mut second = Running(command().spawn().unwrap());
+        let mut status = None;
+        assert!(wait_for(|| {
+            status = second.0.try_wait().unwrap();
+            status.is_some()
+        }));
+        assert_eq!(status.unwrap().code(), Some(75));
+        assert_eq!(
+            srv.requests()
+                .iter()
+                .filter(|r| r.path == "/v1/runner/claim")
+                .count(),
+            1
+        );
+    }
+}
+
 fn runner(server: &str, ws: &std::path::Path) -> Runner {
     let cfg = config(ws, &[]);
     let client = ServerClient::with(server, cfg.token.expose(), Duration::from_secs(5));

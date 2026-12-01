@@ -288,8 +288,17 @@ fn main() -> ExitCode {
     };
 
     let platform = tasks::host_platform(&cfg);
-    let table = task_table(&cfg);
-    let updates = self_update(install, &cfg).with_host(platform, tasks::FEATURES);
+    let (table, _disabled_lock) = match task_table(&cfg) {
+        Ok(state) => state,
+        Err(e) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+    };
+    let features = table
+        .as_ref()
+        .map_or_else(Default::default, |_| tasks::FEATURES);
+    let updates = self_update(install, &cfg).with_host(platform, features);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;
     let cfg_caps = cfg.caps.clone();
@@ -301,8 +310,10 @@ fn main() -> ExitCode {
     let caps = cfg_caps;
     runner = runner
         .with_updates(updates)
-        .with_capabilities(caps, mcp_disabled)
-        .with_tasks(table);
+        .with_capabilities(caps, mcp_disabled);
+    if let Some(table) = table {
+        runner = runner.with_tasks(table);
+    }
     runner.run();
     ExitCode::SUCCESS
 }
@@ -310,27 +321,42 @@ fn main() -> ExitCode {
 /// The background task table: a new instance, the locked state file, and
 /// the cleanup of whatever a previous (crashed) process left. Without a
 /// usable state file, task starts are refused with the reason.
-fn task_table(cfg: &Config) -> Arc<tasks::TaskTable> {
+type TaskStartup = (Option<Arc<tasks::TaskTable>>, Option<tasks::StateFile>);
+
+fn task_table(cfg: &Config) -> Result<TaskStartup, String> {
     let instance = metro_runner_ext::tasks::instance_id(metro_runner::util::random_u64());
-    let state = tasks::open_state(cfg, |k| std::env::var(k).ok()).map(|(file, prev)| {
-        if let Some(prev) = prev {
+    let file = match tasks::lock_state(cfg, |k| std::env::var(k).ok()) {
+        Ok(file) => file,
+        Err(e) if e.starts_with(tasks::LOCK_BUSY) => return Err(e),
+        Err(e) => {
+            eprintln!("metro-runner: warning: background tasks are off: {e}");
+            return Ok((None, None));
+        }
+    };
+    let recover = || -> Result<(), String> {
+        if let Some(prev) = file.read()? {
             let docker = match &cfg.sandbox {
                 Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
                 Sandbox::None => None,
             };
-            file.set_stale(tasks::sweep(&prev, docker));
+            let remaining = tasks::sweep(prev.clone(), docker);
+            if !remaining.tasks.is_empty() || !remaining.stale_instances.is_empty() {
+                if remaining != prev {
+                    file.write_doc(&remaining)
+                        .map_err(|e| format!("can't save recovery progress: {e}"))?;
+                }
+                return Err(format!(
+                    "cleanup remains unresolved in {}; retry on restart",
+                    file.path().display()
+                ));
+            }
         }
-        if let Err(e) = file.write(&instance, Vec::new()) {
-            eprintln!("metro-runner: warning: could not write the task state file: {e}");
-        }
-        eprintln!(
-            "metro-runner: background tasks on (instance {instance}, state {})",
-            file.path().display()
-        );
-        Some(file)
-    });
-    if let Err(e) = &state {
+        file.write(&instance, Vec::new())
+            .map_err(|e| format!("can't write the task journal: {e}"))
+    };
+    if let Err(e) = recover() {
         eprintln!("metro-runner: warning: background tasks are off: {e}");
+        return Ok((None, Some(file)));
     }
-    tasks::TaskTable::new(instance, state)
+    Ok((Some(tasks::TaskTable::new(instance, Ok(Some(file)))), None))
 }
