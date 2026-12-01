@@ -1,0 +1,1969 @@
+//! Background tasks: shell commands an agent starts on the Space's runner
+//! that keep running after the run (design: `docs/design/background-tasks.md`,
+//! §1, §3.6, §5.1, §5.2 and §6).
+//!
+//! - **Storage** (`runner_tasks`): one row per task, from `starting` through
+//!   `running` and `stopping` to an ended state (`exited`, `stopped`,
+//!   `lost`). A row is bound to the runner credential that serves its Space
+//!   (`runner_key`) and to the Space's assignment fence
+//!   (`spaces.runner_drop_before`) when it started.
+//! - **The task channel** (`POST /v1/runner/tasks`, runner credential): each
+//!   report is a full list of what the runner holds; [`reconcile_in`]
+//!   compares it with the rows and answers what to stop, forget and read.
+//!   Bad entries are refused one by one (they go in `stop` + `forget`), so a
+//!   whole report is refused (`400`, `413`) only when it can't be read at
+//!   all; a runner then stops everything (fail closed).
+//! - **Lost**: a report from a new runner instance, a report that omits a
+//!   task the same instance registered, or no report for [`LOST_AFTER_MS`]
+//!   (checked by the sweeper every [`SWEEP_EVERY`]).
+//! - **People** (`GET /v1/spaces/{sid}/tasks`, `POST .../tasks/{tid}/stop`):
+//!   any current member sees and stops the Space's tasks; outsiders and
+//!   unknown ids get 404; no admin bypass. Nothing here calls a model.
+//! - **Hooks**, each in its caller's transaction: Space deleted
+//!   ([`space_deleted`]), room or thread deleted ([`room_deleted`]), the
+//!   assignment fence moved ([`assignment_changed_in`]). A member leaving
+//!   changes nothing: their tasks keep running, any member can stop them, and
+//!   when one ends the room gets a note instead of a wake ([`end_in`]).
+//! - **Ended tasks** are listed for `ended_tasks_visible_hours` and deleted
+//!   after `ended_tasks_kept_days` ([`crate::admin_settings`]).
+//!
+//! Output tails of live tasks are kept in memory only ([`Tasks`]); an ended
+//! row keeps its `final_tail` (at most [`wire::TAIL_BYTES`]).
+//!
+//! Waking the agent is `crate::task_wakes` (lane L6): every end that should
+//! wake it calls [`wake_in`] inside the ending transaction, and after commit
+//! [`Tasks::ended`] fires. The `task_ended` event is written here.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use metro_runner_ext::tasks::{
+    self as wire, Ended, EndedHow, EndedReason, ReadAnswer, ReadOrder, ReportedState,
+    ReportedTask, StartResult, StartState, TaskOrders,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::{Notify, broadcast, oneshot};
+
+use crate::AppState;
+use crate::api::{ApiError, ApiResult, db, member_of};
+use crate::auth::{Human, Runner, RunnerCredential};
+use crate::db::{Addressed, Author, Db, ThreadGone, actor, kind, now_ms, rfc3339_utc};
+
+/// No report from a runner key for this long: its running tasks are lost
+/// (`runner_unreachable`). Fixed (owner decision), the same as the runner
+/// online window.
+pub const LOST_AFTER_MS: i64 = crate::updates::ONLINE_WINDOW_MS;
+/// How often the sweeper runs.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
+/// A live task whose runner hasn't reported for this long shows "Runner
+/// offline" (computed at read time, never stored).
+pub const OFFLINE_AFTER_MS: i64 = 15_000;
+/// A start that never reached the runner is deleted this long after the
+/// start job's lease (claim and run timeouts).
+const START_GRACE_MS: i64 = 60_000;
+/// How long `workspace_task_output` waits for the runner's answer.
+pub const READ_WAIT: Duration = Duration::from_secs(10);
+/// Read orders waiting for one runner key at once; more fall back to the
+/// stored tail.
+const MAX_QUEUED_READS: usize = 64;
+/// The command in a `task_ended` event, in bytes.
+const EVENT_COMMAND_BYTES: usize = 2_000;
+/// The output tail in a `task_ended` event, in bytes.
+const EVENT_TAIL_BYTES: usize = 2_048;
+/// A title made from a command, in bytes.
+const TITLE_BYTES: usize = 60;
+
+pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS runner_tasks (
+             id             TEXT PRIMARY KEY NOT NULL,
+             space_id       TEXT NOT NULL REFERENCES spaces (id),
+             room_id        TEXT NOT NULL,
+             started_by     TEXT NOT NULL,
+             agent_id       TEXT NOT NULL,
+             run_id         TEXT NOT NULL,
+             label          TEXT,
+             command        TEXT NOT NULL,
+             runner_key     TEXT NOT NULL,
+             fence          INTEGER NOT NULL,
+             instance       TEXT,
+             reg_gen        INTEGER,
+             state          TEXT NOT NULL CHECK (state IN
+                              ('starting','running','stopping','exited','stopped','lost')),
+             exit_code      INTEGER,
+             signal         INTEGER,
+             stop_reason    TEXT,
+             stop_by_user   TEXT,
+             stop_by_run    TEXT,
+             stop_by_agent  TEXT,
+             output_bytes   INTEGER NOT NULL DEFAULT 0,
+             final_tail     TEXT,
+             created_at     INTEGER NOT NULL,
+             started_at     INTEGER,
+             ended_at       INTEGER
+         );
+         CREATE INDEX IF NOT EXISTS runner_tasks_space ON runner_tasks (space_id, state, created_at);
+         CREATE INDEX IF NOT EXISTS runner_tasks_runner ON runner_tasks (runner_key, state);",
+    )
+}
+
+// ---------------------------------------------------------------------------
+// States and reasons
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaskState {
+    Starting,
+    Running,
+    Stopping,
+    Exited,
+    Stopped,
+    Lost,
+}
+
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskState::Starting => "starting",
+            TaskState::Running => "running",
+            TaskState::Stopping => "stopping",
+            TaskState::Exited => "exited",
+            TaskState::Stopped => "stopped",
+            TaskState::Lost => "lost",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<TaskState> {
+        Some(match s {
+            "starting" => TaskState::Starting,
+            "running" => TaskState::Running,
+            "stopping" => TaskState::Stopping,
+            "exited" => TaskState::Exited,
+            "stopped" => TaskState::Stopped,
+            "lost" => TaskState::Lost,
+            _ => return None,
+        })
+    }
+
+    /// Starting, running or stopping.
+    pub fn is_live(self) -> bool {
+        matches!(
+            self,
+            TaskState::Starting | TaskState::Running | TaskState::Stopping
+        )
+    }
+}
+
+const LIVE: &str = "('starting', 'running', 'stopping')";
+const ENDED: &str = "('exited', 'stopped', 'lost')";
+
+/// `stop_reason` values: why a task was `stopped` or `lost`.
+pub mod reason {
+    /// Stopped: a person pressed Stop.
+    pub const PERSON: &str = "person";
+    /// Stopped: an agent's `workspace_task_stop`.
+    pub const AGENT: &str = "agent";
+    /// Stopped: the Space's runner assignment changed (detach, replace,
+    /// revoke, runner deleted).
+    pub const RUNNER_CHANGED: &str = "runner_changed";
+    /// Stopped: the runner shut down.
+    pub const RUNNER_SHUTDOWN: &str = "runner_shutdown";
+    /// Lost: a new runner instance reported.
+    pub const RUNNER_RESTARTED: &str = "runner_restarted";
+    /// Lost: no report for `LOST_AFTER_MS`.
+    pub const RUNNER_UNREACHABLE: &str = "runner_unreachable";
+    /// Lost: the runner no longer has it, or couldn't account for it.
+    pub const RUNNER_LOST: &str = "runner_lost";
+}
+
+// ---------------------------------------------------------------------------
+// Rows
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRow {
+    pub id: String,
+    pub space_id: String,
+    /// The room or thread it was started in.
+    pub room_id: String,
+    /// Stable id of the person who started the run that started it.
+    pub started_by: String,
+    pub agent_id: String,
+    /// The run that started it.
+    pub run_id: String,
+    pub label: Option<String>,
+    pub command: String,
+    pub runner_key: String,
+    pub fence: i64,
+    pub instance: Option<String>,
+    pub reg_gen: Option<i64>,
+    pub state: TaskState,
+    pub exit_code: Option<i64>,
+    pub signal: Option<i64>,
+    pub stop_reason: Option<String>,
+    pub stop_by_user: Option<String>,
+    pub stop_by_run: Option<String>,
+    pub stop_by_agent: Option<String>,
+    pub output_bytes: i64,
+    pub final_tail: Option<String>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+}
+
+const COLUMNS: &str = "id, space_id, room_id, started_by, agent_id, run_id, label, command, \
+     runner_key, fence, instance, reg_gen, state, exit_code, signal, stop_reason, stop_by_user, \
+     stop_by_run, stop_by_agent, output_bytes, final_tail, created_at, started_at, ended_at";
+
+fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+    let state: String = r.get(12)?;
+    Ok(TaskRow {
+        id: r.get(0)?,
+        space_id: r.get(1)?,
+        room_id: r.get(2)?,
+        started_by: r.get(3)?,
+        agent_id: r.get(4)?,
+        run_id: r.get(5)?,
+        label: r.get(6)?,
+        command: r.get(7)?,
+        runner_key: r.get(8)?,
+        fence: r.get(9)?,
+        instance: r.get(10)?,
+        reg_gen: r.get(11)?,
+        state: TaskState::parse(&state).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                12,
+                rusqlite::types::Type::Text,
+                format!("unknown task state {state}").into(),
+            )
+        })?,
+        exit_code: r.get(13)?,
+        signal: r.get(14)?,
+        stop_reason: r.get(15)?,
+        stop_by_user: r.get(16)?,
+        stop_by_run: r.get(17)?,
+        stop_by_agent: r.get(18)?,
+        output_bytes: r.get(19)?,
+        final_tail: r.get(20)?,
+        created_at: r.get(21)?,
+        started_at: r.get(22)?,
+        ended_at: r.get(23)?,
+    })
+}
+
+impl TaskRow {
+    /// The label, or else the command's first line (clipped).
+    pub fn title(&self) -> String {
+        match &self.label {
+            Some(l) => l.clone(),
+            None => {
+                let first = self.command.trim().lines().next().unwrap_or("").trim();
+                let clipped = metro_runner_ext::clip(first, TITLE_BYTES);
+                if clipped.len() < first.len() {
+                    format!("{clipped}…")
+                } else {
+                    clipped.to_owned()
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn get_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<TaskRow>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM runner_tasks WHERE id = ?1"),
+        [id],
+        row_of,
+    )
+    .optional()
+}
+
+/// A task of Space `sid` (another Space's task is "no such task").
+pub(crate) fn get_in_space(
+    conn: &Connection,
+    sid: &str,
+    id: &str,
+) -> rusqlite::Result<Option<TaskRow>> {
+    Ok(get_in(conn, id)?.filter(|t| t.space_id == sid))
+}
+
+fn rows_where(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<TaskRow>> {
+    let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM runner_tasks WHERE {filter}"))?;
+    let rows = stmt.query_map(p, row_of)?;
+    rows.collect()
+}
+
+/// The runner key (`runner:<id>` or `space:<sid>`) serving Space `sid` and
+/// its assignment fence, or `None` without a runner.
+pub(crate) fn assignment_in(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
+                         WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END,
+                    s.runner_drop_before
+             FROM spaces s LEFT JOIN space_runners a ON a.space_id = s.id WHERE s.id = ?1",
+            [sid],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()?
+        .and_then(|(key, fence)| key.map(|k| (k, fence))))
+}
+
+fn random_u64() -> anyhow::Result<u64> {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("no system randomness: {e}"))?;
+    Ok(u64::from_le_bytes(b))
+}
+
+// ---------------------------------------------------------------------------
+// Memory: tails, report times, read orders
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+struct Live {
+    tail: Option<String>,
+    output_bytes: u64,
+}
+
+struct Waiting {
+    key: String,
+    task_id: String,
+    tx: oneshot::Sender<ReadAnswer>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Per live task: the last tail and output size a report gave.
+    live: HashMap<String, Live>,
+    /// Per runner key: when its last task report arrived.
+    reports: HashMap<String, i64>,
+    /// Per runner key: read orders not yet sent.
+    reads: HashMap<String, VecDeque<ReadOrder>>,
+    /// Read orders sent or queued, by read id.
+    waiting: HashMap<String, Waiting>,
+    /// Per runner key: the host row last written (see
+    /// [`crate::runner_caps::record_host`]).
+    hosts: HashMap<String, crate::runner_caps::Host>,
+}
+
+/// Background task state kept in memory (lost on restart, by design).
+pub struct Tasks {
+    /// When this process started: the baseline for lost and offline checks.
+    started_at: i64,
+    inner: Mutex<Inner>,
+    ended_ids: broadcast::Sender<String>,
+    ended: Notify,
+}
+
+impl Tasks {
+    pub fn new(hosts: HashMap<String, crate::runner_caps::Host>) -> Tasks {
+        Tasks {
+            started_at: now_ms(),
+            inner: Mutex::new(Inner {
+                hosts,
+                ..Default::default()
+            }),
+            ended_ids: broadcast::channel(256).0,
+            ended: Notify::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Fires after any transaction ended a task (or might have: assignment
+    /// changes). Lane L6 waits on it to pick up `pending_wakes` rows.
+    pub fn ended(&self) -> &Notify {
+        &self.ended
+    }
+
+    /// Ids of tasks ended in this process, as they end (for
+    /// `workspace_task_stop`'s wait).
+    pub fn subscribe_ended(&self) -> broadcast::Receiver<String> {
+        self.ended_ids.subscribe()
+    }
+
+    /// Announce ends committed elsewhere (assignment-change handlers).
+    pub fn poke(&self) {
+        self.ended.notify_waiters();
+    }
+
+    fn announce(&self, ended: &[TaskEnded]) {
+        if ended.is_empty() {
+            return;
+        }
+        {
+            let mut inner = self.lock();
+            for e in ended {
+                inner.live.remove(&e.task_id);
+            }
+        }
+        for e in ended {
+            let _ = self.ended_ids.send(e.task_id.clone());
+        }
+        self.ended.notify_waiters();
+    }
+
+    /// When `key` last sent a task report, if it has since this process
+    /// started.
+    pub fn last_report(&self, key: &str) -> Option<i64> {
+        self.lock().reports.get(key).copied()
+    }
+
+    /// The in-memory tail and output size of a live task.
+    pub fn live_output(&self, task_id: &str) -> Option<(Option<String>, u64)> {
+        self.lock()
+            .live
+            .get(task_id)
+            .map(|l| (l.tail.clone(), l.output_bytes))
+    }
+
+    /// Whether a live task of `key` counts as on an offline runner now.
+    fn offline(&self, key: &str, started_at: Option<i64>, now: i64) -> bool {
+        let last = self
+            .last_report(key)
+            .unwrap_or(0)
+            .max(self.started_at)
+            .max(started_at.unwrap_or(0));
+        now - last >= OFFLINE_AFTER_MS
+    }
+
+    pub(crate) fn host(&self, key: &str) -> Option<crate::runner_caps::Host> {
+        self.lock().hosts.get(key).cloned()
+    }
+
+    /// Remember the host row written for `key`; `true` if it changed.
+    pub(crate) fn host_changed(&self, key: &str, host: &crate::runner_caps::Host) -> bool {
+        self.lock()
+            .hosts
+            .get(key)
+            .is_none_or(|h| !h.same_report(host))
+    }
+
+    pub(crate) fn set_host(&self, key: &str, host: crate::runner_caps::Host) {
+        self.lock().hosts.insert(key.to_owned(), host);
+    }
+
+    pub(crate) fn forget_host(&self, key: &str) {
+        self.lock().hosts.remove(key);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Starting a task (lane L5 calls these)
+// ---------------------------------------------------------------------------
+
+/// A task about to be started by an agent run.
+#[derive(Clone, Debug)]
+pub struct NewTask {
+    pub space_id: String,
+    pub room_id: String,
+    /// The run's initiator.
+    pub started_by: String,
+    pub agent_id: String,
+    pub run_id: String,
+    pub label: Option<String>,
+    pub command: String,
+    /// The fence the shell approval was granted under; a moved fence
+    /// refuses the start.
+    pub expected_fence: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Inserted {
+    /// The `starting` row: queue `workspace.task_start` with this id.
+    Task {
+        id: String,
+        runner_key: String,
+        fence: i64,
+    },
+    NoRunner,
+    /// The assignment changed since the approval.
+    FenceMoved,
+    /// The initiator can't read the room any more.
+    NotMember,
+    /// The command or label is invalid (the message says why).
+    Invalid(String),
+}
+
+/// Insert the `starting` row in the caller's transaction, after rechecking
+/// membership and the assignment.
+pub fn insert_starting_in(conn: &Connection, new: &NewTask) -> anyhow::Result<Inserted> {
+    if let Err(e) = wire::validate_command(&new.command) {
+        return Ok(Inserted::Invalid(e));
+    }
+    let label = match wire::clean_label(new.label.as_deref()) {
+        Ok(l) => l,
+        Err(e) => return Ok(Inserted::Invalid(e)),
+    };
+    if !Db::room_member_in(conn, &new.space_id, &new.room_id, &new.started_by)? {
+        return Ok(Inserted::NotMember);
+    }
+    let Some((runner_key, fence)) = assignment_in(conn, &new.space_id)? else {
+        return Ok(Inserted::NoRunner);
+    };
+    if new.expected_fence.is_some_and(|f| f != fence) {
+        return Ok(Inserted::FenceMoved);
+    }
+    let id = wire::task_id(random_u64()?);
+    conn.execute(
+        "INSERT INTO runner_tasks (id, space_id, room_id, started_by, agent_id, run_id, label,
+             command, runner_key, fence, state, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'starting', ?11)",
+        params![
+            id,
+            new.space_id,
+            new.room_id,
+            new.started_by,
+            new.agent_id,
+            new.run_id,
+            label,
+            new.command,
+            runner_key,
+            fence,
+            now_ms()
+        ],
+    )?;
+    Ok(Inserted::Task {
+        id,
+        runner_key,
+        fence,
+    })
+}
+
+/// [`insert_starting_in`] in its own immediate transaction.
+pub async fn insert_starting(state: &AppState, new: NewTask) -> anyhow::Result<Inserted> {
+    state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let out = insert_starting_in(&tx, &new)?;
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+}
+
+/// What a start result did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Started {
+    /// It runs (or a stop is already pending).
+    Running(TaskRow),
+    /// It already ended; the tool result says so, so the agent isn't woken.
+    Ended(TaskRow),
+    /// The row is gone (its room, Space or start was deleted) or belongs to
+    /// another runner.
+    Gone,
+}
+
+/// The `workspace.task_start` job answered (`runner_key` is the credential
+/// that claimed it).
+pub async fn start_succeeded(
+    state: &AppState,
+    task_id: &str,
+    runner_key: &str,
+    result: StartResult,
+) -> anyhow::Result<Started> {
+    if result.task_id != task_id {
+        anyhow::bail!("the start result names another task");
+    }
+    result.validate().map_err(anyhow::Error::msg)?;
+    let (id, key) = (task_id.to_owned(), runner_key.to_owned());
+    let r = result.clone();
+    let (started, ended) = state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Some(row) = get_in(&tx, &id)? else {
+                return Ok((Started::Gone, None));
+            };
+            if row.runner_key != key || !row.state.is_live() {
+                return Ok((
+                    if row.state.is_live() {
+                        Started::Gone
+                    } else {
+                        Started::Ended(row)
+                    },
+                    None,
+                ));
+            }
+            let now = now_ms();
+            // A report may have confirmed it first; the start result's
+            // generation is the exact one.
+            tx.execute(
+                "UPDATE runner_tasks SET instance = ?2, reg_gen = ?3,
+                     started_at = coalesce(started_at, ?4),
+                     state = CASE WHEN state = 'starting' THEN 'running' ELSE state END
+                 WHERE id = ?1",
+                params![id, r.instance, r.generation as i64, now],
+            )?;
+            let ended = if r.state == StartState::Exited {
+                end_in(
+                    &tx,
+                    &id,
+                    End {
+                        how: Outcome::Exited {
+                            code: r.exit_code,
+                            signal: r.signal.map(i64::from),
+                        },
+                        tail: Some(r.tail.clone()),
+                        output_bytes: Some(r.output_bytes),
+                        wake: Some(Wake::None),
+                    },
+                )?
+            } else {
+                None
+            };
+            let row = get_in(&tx, &id)?.expect("row");
+            tx.commit()?;
+            Ok((
+                if ended.is_some() {
+                    Started::Ended(row)
+                } else {
+                    Started::Running(row)
+                },
+                ended,
+            ))
+        })
+        .await?;
+    if matches!(started, Started::Running(_)) {
+        state.tasks.lock().live.insert(
+            task_id.to_owned(),
+            Live {
+                tail: Some(result.tail),
+                output_bytes: result.output_bytes,
+            },
+        );
+    }
+    if let Some(e) = ended {
+        state.tasks.announce(&[e]);
+    }
+    Ok(started)
+}
+
+/// The start job failed: the agent got the error and nothing else saw the
+/// row, so it is deleted.
+pub async fn start_failed(state: &AppState, task_id: &str) -> anyhow::Result<()> {
+    let id = task_id.to_owned();
+    state
+        .db
+        .call(move |db| {
+            db.lock().execute(
+                "DELETE FROM runner_tasks WHERE id = ?1 AND instance IS NULL
+                   AND state IN ('starting', 'stopping')",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+}
+
+// ---------------------------------------------------------------------------
+// Ending a task
+// ---------------------------------------------------------------------------
+
+/// Whether, and how, the agent is told a task ended (the event's `wake`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// A wake is due (a new run, or delivery into the live starting run).
+    Run,
+    /// No wake: the tool result already said so, or an agent stopped it.
+    None,
+    /// Refused at the end; the room got a visible note.
+    Refused,
+}
+
+impl Wake {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Wake::Run => "run",
+            Wake::None => "none",
+            Wake::Refused => "refused",
+        }
+    }
+}
+
+/// How a task ended, before the row's own state is taken into account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It ended on its own.
+    Exited {
+        code: Option<i64>,
+        signal: Option<i64>,
+    },
+    /// Something stopped it (one of [`reason`]'s `stopped` values).
+    Stopped {
+        reason: &'static str,
+        code: Option<i64>,
+        signal: Option<i64>,
+    },
+    /// Metro can't account for it (one of [`reason`]'s `lost` values).
+    Lost(&'static str),
+}
+
+#[derive(Clone, Debug)]
+pub struct End {
+    pub how: Outcome,
+    /// The final tail (cleaned, at most [`wire::TAIL_BYTES`]); `None` keeps
+    /// whatever the caller knew.
+    pub tail: Option<String>,
+    pub output_bytes: Option<u64>,
+    /// Forces the event's `wake`; `None` decides as [`end_in`] says.
+    pub wake: Option<Wake>,
+}
+
+/// A task that just ended, for whoever wakes the agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskEnded {
+    pub task_id: String,
+    pub space_id: String,
+    pub room_id: String,
+    /// The `task_ended` event; `None` when the room is gone.
+    pub event_id: Option<i64>,
+    pub started_by: String,
+    pub agent_id: String,
+    /// The run that started it.
+    pub run_id: String,
+    pub state: TaskState,
+    pub stop_reason: Option<String>,
+    /// The run whose `workspace_task_stop` stopped it.
+    pub stop_by_run: Option<String>,
+    pub wake: Wake,
+    pub created_at: i64,
+}
+
+/// Lane L6 inserts the `pending_wakes` row here, in the transaction that
+/// ends the task, for every end with [`Wake::Run`].
+pub(crate) fn wake_in(_tx: &Connection, _ended: &TaskEnded) -> anyhow::Result<()> {
+    Ok(())
+}
+
+/// Why the agent wasn't told a task ended (§4.1). Lane L6 uses the other
+/// cases when a wake can't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The person who started it left or was removed (their display name).
+    NotMember(String),
+    AgentDeleted,
+    /// Their model connection can't be used here (their display name).
+    Connection(String),
+    TooManyRuns,
+    /// Metro restarted and the wake was over an hour old.
+    Restarted,
+}
+
+/// The visible room note for a refused wake. Names and the title are data
+/// from people and agents; the note names no connection details.
+pub fn refusal_note(title: &str, handle: Option<&str>, why: &Refusal) -> String {
+    let who = handle.map_or_else(|| "the agent".to_owned(), |h| format!("@{h}"));
+    if *why == Refusal::Restarted {
+        return format!("Metro restarted; {who} wasn't told background task \"{title}\" ended.");
+    }
+    let because = match why {
+        Refusal::NotMember(name) => format!("{name} is no longer a member of this Space"),
+        Refusal::AgentDeleted => "the agent was deleted".to_owned(),
+        Refusal::Connection(name) => format!("{name}'s model connection can't be used here"),
+        Refusal::TooManyRuns => "the Space is running too many agents".to_owned(),
+        Refusal::Restarted => unreachable!(),
+    };
+    format!("Background task \"{title}\" ended, but {who} wasn't told: {because}.")
+}
+
+pub(crate) fn display_name_in(conn: &Connection, uid: &str) -> rusqlite::Result<String> {
+    Ok(conn
+        .query_row(
+            "SELECT display_name FROM directory_cards WHERE id = ?1",
+            [uid],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| uid.to_owned()))
+}
+
+/// `{id, handle, name}` of an agent (handle and name null once deleted).
+pub(crate) fn agent_json_in(conn: &Connection, sid: &str, agent_id: &str) -> rusqlite::Result<Value> {
+    let found = conn
+        .query_row(
+            "SELECT handle, name FROM space_agents WHERE space_id = ?1 AND id = ?2",
+            params![sid, agent_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    Ok(match found {
+        Some((handle, name)) => json!({"id": agent_id, "handle": handle, "name": name}),
+        None => json!({"id": agent_id, "handle": null, "name": null}),
+    })
+}
+
+fn is_member_in(conn: &Connection, sid: &str, uid: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM space_members WHERE space_id = ?1 AND user_id = ?2)",
+        params![sid, uid],
+        |r| r.get(0),
+    )
+}
+
+/// `stopped_by` for an API view or event: a person `{kind, id, name}`, an
+/// agent `{kind, run_id, agent}`, or null.
+fn stopped_by_in(conn: &Connection, t: &TaskRow) -> rusqlite::Result<Value> {
+    Ok(match t.stop_reason.as_deref() {
+        Some(reason::PERSON) => match &t.stop_by_user {
+            Some(uid) => json!({"kind": "person", "id": uid, "name": display_name_in(conn, uid)?}),
+            None => Value::Null,
+        },
+        Some(reason::AGENT) => json!({
+            "kind": "agent",
+            "run_id": t.stop_by_run,
+            "agent": match &t.stop_by_agent {
+                Some(a) => agent_json_in(conn, &t.space_id, a)?,
+                None => Value::Null,
+            },
+        }),
+        _ => Value::Null,
+    })
+}
+
+fn event_text_in(conn: &Connection, t: &TaskRow, wake: Wake) -> anyhow::Result<String> {
+    let started = t.started_at.unwrap_or(t.created_at);
+    let runtime = t.ended_at.map(|e| (e - started).max(0));
+    let tail = t
+        .final_tail
+        .as_deref()
+        .map(|s| wire::tail_of(s, EVENT_TAIL_BYTES));
+    Ok(serde_json::to_string(&json!({
+        "task_id": t.id,
+        "label": t.label,
+        "command": metro_runner_ext::clip(&t.command, EVENT_COMMAND_BYTES),
+        "state": t.state.as_str(),
+        "exit_code": t.exit_code,
+        "signal": t.signal,
+        "stop_reason": t.stop_reason,
+        "stopped_by": stopped_by_in(conn, t)?,
+        "agent": agent_json_in(conn, &t.space_id, &t.agent_id)?,
+        "started_by": {"id": t.started_by, "name": display_name_in(conn, &t.started_by)?},
+        "run_id": t.run_id,
+        "runtime_ms": runtime,
+        "output_bytes": t.output_bytes,
+        "tail": tail,
+        "wake": wake.as_str(),
+    }))?)
+}
+
+/// End task `id` in the caller's transaction, if it is still live: set the
+/// ended state, store the final tail, write the `task_ended` event in its
+/// room or thread and, when a wake is due, call [`wake_in`]. `None` when it
+/// had already ended or doesn't exist (idempotent).
+///
+/// - A task with a stop pending that then ends (exits, or is stopped for
+///   any reason) is `stopped` with the requester kept and any exit code
+///   recorded.
+/// - `wake`: forced by `end.wake`; else `none` for an agent's stop (the
+///   tool result or a live delivery tells it), `refused` with a visible
+///   room note when the person who started it is no longer a member, else
+///   `run`.
+pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<TaskEnded>> {
+    let Some(row) = get_in(tx, id)? else {
+        return Ok(None);
+    };
+    if !row.state.is_live() {
+        return Ok(None);
+    }
+    let pending_stop = row.state == TaskState::Stopping;
+    let (state, stop_reason, code, signal) = match end.how {
+        Outcome::Lost(r) => (TaskState::Lost, Some(r.to_owned()), None, None),
+        Outcome::Exited { code, signal } if !pending_stop => {
+            (TaskState::Exited, None, code, signal)
+        }
+        Outcome::Exited { code, signal } => {
+            (TaskState::Stopped, row.stop_reason.clone(), code, signal)
+        }
+        Outcome::Stopped {
+            reason,
+            code,
+            signal,
+        } => {
+            let r = if pending_stop {
+                row.stop_reason.clone().unwrap_or_else(|| reason.to_owned())
+            } else {
+                reason.to_owned()
+            };
+            (TaskState::Stopped, Some(r), code, signal)
+        }
+    };
+    let tail = end
+        .tail
+        .as_deref()
+        .filter(|t| wire::is_clean_text(t))
+        .map(|t| wire::tail_of(t, wire::TAIL_BYTES).to_owned());
+    let now = now_ms();
+    let changed = tx.execute(
+        &format!(
+            "UPDATE runner_tasks SET state = ?2, stop_reason = ?3, exit_code = ?4, signal = ?5,
+                 final_tail = coalesce(?6, final_tail),
+                 output_bytes = coalesce(?7, output_bytes), ended_at = ?8
+             WHERE id = ?1 AND state IN {LIVE}"
+        ),
+        params![
+            id,
+            state.as_str(),
+            stop_reason,
+            code,
+            signal,
+            tail,
+            end.output_bytes.map(|b| b.min(wire::MAX_SAFE_INT) as i64),
+            now
+        ],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    let row = get_in(tx, id)?.expect("row just updated");
+    let mut wake = end.wake.unwrap_or_else(|| {
+        if row.stop_reason.as_deref() == Some(reason::AGENT) {
+            Wake::None
+        } else {
+            Wake::Run
+        }
+    });
+    if wake == Wake::Run && !is_member_in(tx, &row.space_id, &row.started_by)? {
+        wake = Wake::Refused;
+    }
+    let text = event_text_in(tx, &row, wake)?;
+    let author = Author::server(actor::SYSTEM);
+    let event_id = match Db::append_event_in(
+        tx,
+        &row.space_id,
+        &row.room_id,
+        kind::TASK_ENDED,
+        &author,
+        &text,
+        &Addressed::room(),
+        None,
+    ) {
+        Ok(e) => Some(e.id),
+        Err(e) if e.is::<ThreadGone>() => {
+            // The room is gone: nobody to tell.
+            wake = Wake::None;
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let ended = TaskEnded {
+        task_id: row.id.clone(),
+        space_id: row.space_id.clone(),
+        room_id: row.room_id.clone(),
+        event_id,
+        started_by: row.started_by.clone(),
+        agent_id: row.agent_id.clone(),
+        run_id: row.run_id.clone(),
+        state: row.state,
+        stop_reason: row.stop_reason.clone(),
+        stop_by_run: row.stop_by_run.clone(),
+        wake,
+        created_at: now,
+    };
+    match wake {
+        Wake::Refused => {
+            let handle = agent_json_in(tx, &row.space_id, &row.agent_id)?["handle"]
+                .as_str()
+                .map(str::to_owned);
+            let name = display_name_in(tx, &row.started_by)?;
+            let note = refusal_note(&row.title(), handle.as_deref(), &Refusal::NotMember(name));
+            Db::append_event_in(
+                tx,
+                &row.space_id,
+                &row.room_id,
+                kind::ERROR,
+                &author,
+                &note,
+                &Addressed::room(),
+                None,
+            )?;
+        }
+        Wake::Run => wake_in(tx, &ended)?,
+        Wake::None => {}
+    }
+    Ok(Some(ended))
+}
+
+// ---------------------------------------------------------------------------
+// Stopping
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub enum Stopper {
+    /// A member pressed Stop.
+    Person(String),
+    /// An agent run's `workspace_task_stop` (the run acts as its initiator).
+    Agent {
+        run_id: String,
+        agent_id: String,
+        initiator: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// Now `stopping`.
+    Stopping,
+    /// A stop was already pending.
+    AlreadyStopping,
+    /// It had already ended.
+    Ended(TaskState),
+    /// No such task in this Space, or the stopper isn't a member.
+    NotFound,
+}
+
+/// Ask for a stop, in the caller's transaction. The runner is told at its
+/// next report.
+pub fn request_stop_in(
+    tx: &Connection,
+    sid: &str,
+    tid: &str,
+    by: &Stopper,
+) -> rusqlite::Result<StopOutcome> {
+    let member = match by {
+        Stopper::Person(uid) => uid,
+        Stopper::Agent { initiator, .. } => initiator,
+    };
+    if !is_member_in(tx, sid, member)? {
+        return Ok(StopOutcome::NotFound);
+    }
+    let Some(row) = get_in_space(tx, sid, tid)? else {
+        return Ok(StopOutcome::NotFound);
+    };
+    match row.state {
+        TaskState::Stopping => return Ok(StopOutcome::AlreadyStopping),
+        s if !s.is_live() => return Ok(StopOutcome::Ended(s)),
+        _ => {}
+    }
+    let (why, user, run, agent) = match by {
+        Stopper::Person(uid) => (reason::PERSON, Some(uid.as_str()), None, None),
+        Stopper::Agent {
+            run_id, agent_id, ..
+        } => (
+            reason::AGENT,
+            None,
+            Some(run_id.as_str()),
+            Some(agent_id.as_str()),
+        ),
+    };
+    tx.execute(
+        "UPDATE runner_tasks SET state = 'stopping', stop_reason = ?2, stop_by_user = ?3,
+             stop_by_run = ?4, stop_by_agent = ?5
+         WHERE id = ?1 AND state IN ('starting', 'running')",
+        params![tid, why, user, run, agent],
+    )?;
+    Ok(StopOutcome::Stopping)
+}
+
+/// [`request_stop_in`] in its own immediate transaction.
+pub async fn request_stop(
+    state: &AppState,
+    sid: &str,
+    tid: &str,
+    by: Stopper,
+) -> anyhow::Result<StopOutcome> {
+    let (sid, tid) = (sid.to_owned(), tid.to_owned());
+    state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let out = request_stop_in(&tx, &sid, &tid, &by)?;
+            tx.commit()?;
+            Ok(out)
+        })
+        .await
+}
+
+/// Wait up to `timeout` for task `tid` of Space `sid` to end; returns its
+/// row as it is then (`None` if it is gone).
+pub async fn wait_ended(
+    state: &AppState,
+    sid: &str,
+    tid: &str,
+    timeout: Duration,
+) -> anyhow::Result<Option<TaskRow>> {
+    let mut rx = state.tasks.subscribe_ended();
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let (s, t) = (sid.to_owned(), tid.to_owned());
+        let row = state
+            .db
+            .call(move |db| Ok(get_in_space(&db.lock(), &s, &t)?))
+            .await?;
+        match &row {
+            Some(r) if r.state.is_live() => {}
+            _ => return Ok(row),
+        }
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Err(_) => return Ok(row),
+                Ok(Ok(id)) if id != tid => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) => return Ok(row),
+                // Our id, or lagged: read again.
+                Ok(_) => break,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading output (lane L5's `workspace_task_output`)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadOutcome {
+    /// The runner answered.
+    Output {
+        from: u64,
+        to: u64,
+        total: u64,
+        dropped: u64,
+        text: String,
+        state: TaskState,
+    },
+    /// The runner no longer has it (or didn't answer in time): the stored
+    /// final tail, or the last tail Metro saw.
+    Stored {
+        tail: Option<String>,
+        state: TaskState,
+        output_bytes: i64,
+    },
+    NoSuchTask,
+}
+
+/// Read a task's output through the task channel, waiting up to
+/// [`READ_WAIT`]. `offset: None` reads the last `max` bytes.
+pub async fn read_output(
+    state: &AppState,
+    sid: &str,
+    tid: &str,
+    offset: Option<u64>,
+    max: u32,
+) -> anyhow::Result<ReadOutcome> {
+    let (s, t) = (sid.to_owned(), tid.to_owned());
+    let Some(row) = state
+        .db
+        .call(move |db| Ok(get_in_space(&db.lock(), &s, &t)?))
+        .await?
+    else {
+        return Ok(ReadOutcome::NoSuchTask);
+    };
+    let stored = |row: &TaskRow, st: &Tasks| {
+        let (tail, bytes) = match row.final_tail.clone() {
+            Some(t) => (Some(t), row.output_bytes),
+            None => match st.live_output(&row.id) {
+                Some((tail, b)) => (tail, b as i64),
+                None => (None, row.output_bytes),
+            },
+        };
+        ReadOutcome::Stored {
+            tail,
+            state: row.state,
+            output_bytes: bytes,
+        }
+    };
+    let retained = row
+        .ended_at
+        .is_none_or(|e| now_ms() - e < wire::RETAIN_ENDED.as_millis() as i64);
+    if row.instance.is_none() || row.state == TaskState::Lost || !retained {
+        return Ok(stored(&row, &state.tasks));
+    }
+    let order = ReadOrder {
+        id: wire::read_id(random_u64()?),
+        task_id: row.id.clone(),
+        offset: offset.map(|o| o.min(wire::MAX_SAFE_INT)),
+        max: max.clamp(1, wire::READ_MAX),
+    };
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut inner = state.tasks.lock();
+        let queue = inner.reads.entry(row.runner_key.clone()).or_default();
+        if queue.len() >= MAX_QUEUED_READS {
+            drop(inner);
+            return Ok(stored(&row, &state.tasks));
+        }
+        queue.push_back(order.clone());
+        inner.waiting.insert(
+            order.id.clone(),
+            Waiting {
+                key: row.runner_key.clone(),
+                task_id: row.id.clone(),
+                tx,
+            },
+        );
+    }
+    let answer = tokio::time::timeout(READ_WAIT, rx).await;
+    {
+        let mut inner = state.tasks.lock();
+        inner.waiting.remove(&order.id);
+        if let Some(q) = inner.reads.get_mut(&row.runner_key) {
+            q.retain(|o| o.id != order.id);
+        }
+    }
+    match answer {
+        Ok(Ok(a)) if a.ok => Ok(ReadOutcome::Output {
+            from: a.from.unwrap_or(0),
+            to: a.to.unwrap_or(0),
+            total: a.total.unwrap_or(0),
+            dropped: a.dropped.unwrap_or(0),
+            text: a.text.unwrap_or_default(),
+            state: row.state,
+        }),
+        _ => Ok(stored(&row, &state.tasks)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hooks (in their callers' transactions)
+// ---------------------------------------------------------------------------
+
+/// Space deleted: its tasks go with no events and no wakes. The runner is
+/// told to stop them at its next report (a dedicated one gets 401 and stops
+/// everything).
+pub(crate) fn space_deleted(tx: &Connection, sid: &str) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM runner_tasks WHERE space_id = ?1", [sid])?;
+    Ok(())
+}
+
+/// A room or thread deleted: its tasks go (no event, no wake: the room is
+/// gone). The runner stops them at its next report.
+pub(crate) fn room_deleted(tx: &Connection, sid: &str, rid: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM runner_tasks WHERE space_id = ?1 AND room_id = ?2",
+        params![sid, rid],
+    )?;
+    Ok(())
+}
+
+/// Live tasks whose Space's current runner or fence no longer matches the
+/// row (`sid`: one Space, or every Space).
+fn fenced_off_in(tx: &Connection, sid: Option<&str>) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT t.id FROM runner_tasks t JOIN spaces s ON s.id = t.space_id
+         LEFT JOIN space_runners a ON a.space_id = t.space_id
+         WHERE t.state IN {LIVE} AND (?1 IS NULL OR t.space_id = ?1)
+           AND (s.runner_drop_before <> t.fence
+                OR t.runner_key IS NOT CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
+                                            WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END)"
+    ))?;
+    let ids = stmt.query_map([sid], |r| r.get::<_, String>(0))?;
+    ids.collect()
+}
+
+fn end_runner_changed(tx: &Connection, ids: &[String]) -> anyhow::Result<Vec<TaskEnded>> {
+    let mut ended = Vec::new();
+    for id in ids {
+        if let Some(e) = end_in(
+            tx,
+            id,
+            End {
+                how: Outcome::Stopped {
+                    reason: reason::RUNNER_CHANGED,
+                    code: None,
+                    signal: None,
+                },
+                tail: None,
+                output_bytes: None,
+                wake: None,
+            },
+        )? {
+            ended.push(e);
+        }
+    }
+    Ok(ended)
+}
+
+/// The Space's assignment changed (detach, replace, revoke, runner deleted:
+/// the fence moved): its live tasks under the old fence or runner are
+/// `stopped` / `runner_changed`, with events and wakes. The old runner is
+/// told to stop them at its next report. Call after the fence moved; a
+/// token rotation (fence unchanged) ends nothing. Callers with an
+/// [`AppState`] call [`Tasks::poke`] after commit.
+pub(crate) fn assignment_changed_in(tx: &Connection, sid: &str) -> anyhow::Result<Vec<TaskEnded>> {
+    let ids = fenced_off_in(tx, Some(sid))?;
+    end_runner_changed(tx, &ids)
+}
+
+// ---------------------------------------------------------------------------
+// The task channel
+// ---------------------------------------------------------------------------
+
+/// A report read entry by entry: entries that fail validation are refused
+/// one by one (their ids go in `stop` + `forget`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParsedReport {
+    pub instance: String,
+    pub generation: u64,
+    pub tasks: Vec<ReportedTask>,
+    pub reads: Vec<ReadAnswer>,
+    /// Task ids of refused entries.
+    pub rejected: Vec<String>,
+}
+
+/// Parse a report. `Err` only when the body can't be read as a report at
+/// all (not an object, bad instance or `gen`, `tasks` not an array).
+pub(crate) fn parse_report(body: &[u8]) -> Result<ParsedReport, String> {
+    if body.len() > wire::MAX_REPORT_BYTES {
+        return Err(format!(
+            "task report is larger than {} bytes",
+            wire::MAX_REPORT_BYTES
+        ));
+    }
+    let v: Value = serde_json::from_slice(body).map_err(|_| "invalid task report: not JSON")?;
+    let o = v.as_object().ok_or("invalid task report: must be a JSON object")?;
+    let instance = o
+        .get("instance")
+        .and_then(Value::as_str)
+        .filter(|i| wire::valid_instance(i))
+        .ok_or("invalid task report: bad instance")?
+        .to_owned();
+    let generation = o
+        .get("gen")
+        .and_then(Value::as_u64)
+        .filter(|g| *g <= wire::MAX_SAFE_INT)
+        .ok_or("invalid task report: bad gen")?;
+    let mut out = ParsedReport {
+        instance,
+        generation,
+        ..Default::default()
+    };
+    let empty = Vec::new();
+    let tasks = match o.get("tasks") {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("invalid task report: tasks must be an array".into()),
+    };
+    let mut seen = HashSet::new();
+    for entry in tasks {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|i| wire::valid_task_id(i))
+            .map(str::to_owned);
+        let parsed = serde_json::from_value::<ReportedTask>(entry.clone())
+            .map_err(|e| e.to_string())
+            .and_then(|t| t.validate().map(|()| t));
+        match (parsed, id) {
+            (Ok(t), _) if seen.insert(t.id.clone()) => out.tasks.push(t),
+            (Ok(t), _) => {
+                // Listed twice: refuse both.
+                out.tasks.retain(|x| x.id != t.id);
+                out.rejected.push(t.id);
+            }
+            (Err(_), Some(id)) => {
+                seen.insert(id.clone());
+                out.tasks.retain(|x| x.id != id);
+                out.rejected.push(id);
+            }
+            (Err(_), None) => {}
+        }
+    }
+    out.rejected.sort();
+    out.rejected.dedup();
+    if let Some(Value::Array(reads)) = o.get("reads") {
+        let mut seen = HashSet::new();
+        for r in reads {
+            if let Ok(a) = serde_json::from_value::<ReadAnswer>(r.clone())
+                && a.validate().is_ok()
+                && seen.insert(a.id.clone())
+            {
+                out.reads.push(a);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What one report changed.
+#[derive(Debug, Default)]
+pub(crate) struct Reconciled {
+    pub stop: Vec<String>,
+    pub forget: Vec<String>,
+    pub ended: Vec<TaskEnded>,
+    /// Valid live tasks with their reported tail (if sent) and output size.
+    pub live: Vec<(String, Option<String>, u64)>,
+}
+
+impl Reconciled {
+    fn refuse(&mut self, id: &str) {
+        self.stop.push(id.to_owned());
+        self.forget.push(id.to_owned());
+    }
+}
+
+/// The Spaces credential `key` serves right now, with their fences, read
+/// in the caller's transaction.
+fn served_in(
+    tx: &Connection,
+    credential: &RunnerCredential,
+    dedicated_space: Option<&str>,
+) -> rusqlite::Result<HashMap<String, i64>> {
+    match credential {
+        RunnerCredential::Registered { runner_id } => {
+            let mut stmt = tx.prepare_cached(
+                "SELECT s.id, s.runner_drop_before FROM space_runners a JOIN spaces s ON s.id = a.space_id
+                 WHERE a.runner_id = ?1",
+            )?;
+            let rows = stmt.query_map([runner_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        }
+        RunnerCredential::Dedicated => {
+            let Some(sid) = dedicated_space else {
+                return Ok(HashMap::new());
+            };
+            Ok(tx
+                .query_row(
+                    "SELECT runner_drop_before FROM spaces WHERE id = ?1 AND runner_token_hash IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM space_runners WHERE space_id = ?1)",
+                    [sid],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                .map(|f| HashMap::from([(sid.to_owned(), f)]))
+                .unwrap_or_default())
+        }
+    }
+}
+
+fn outcome_of(e: &Ended) -> Outcome {
+    let signal = e.signal.map(i64::from);
+    match (e.how, e.reason) {
+        (EndedHow::Exited, _) => Outcome::Exited {
+            code: e.code,
+            signal,
+        },
+        (EndedHow::Stopped, Some(EndedReason::RunnerShutdown)) => Outcome::Stopped {
+            reason: reason::RUNNER_SHUTDOWN,
+            code: e.code,
+            signal,
+        },
+        // Stopped as asked: only meaningful with a stop pending (then the
+        // requester is kept); otherwise Metro can't say why.
+        (EndedHow::Stopped, Some(EndedReason::Requested)) => Outcome::Stopped {
+            reason: reason::RUNNER_LOST,
+            code: e.code,
+            signal,
+        },
+        _ => Outcome::Lost(reason::RUNNER_LOST),
+    }
+}
+
+/// Reconcile one report from credential `key` against the rows, in the
+/// caller's transaction (§3.6).
+pub(crate) fn reconcile_in(
+    tx: &Connection,
+    key: &str,
+    served: &HashMap<String, i64>,
+    report: &ParsedReport,
+    known: &HashMap<String, Live>,
+) -> anyhow::Result<Reconciled> {
+    let mut out = Reconciled::default();
+    let now = now_ms();
+    let mut present: HashSet<&str> = report.rejected.iter().map(String::as_str).collect();
+    for id in &report.rejected {
+        out.refuse(id);
+    }
+    for t in &report.tasks {
+        present.insert(&t.id);
+        let row = get_in(tx, &t.id)?;
+        let Some(row) = row.filter(|r| r.runner_key == key && r.space_id == t.space_id) else {
+            out.refuse(&t.id);
+            continue;
+        };
+        if served.get(&row.space_id) != Some(&row.fence) {
+            // Fenced off: a hook should already have ended it.
+            out.ended.extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);
+            out.refuse(&t.id);
+            continue;
+        }
+        match (t.state, row.state) {
+            (ReportedState::Running, s) if s.is_live() => {
+                if row.instance.as_deref().is_some_and(|i| i != report.instance) {
+                    // Held by another instance than the one it was started on.
+                    out.refuse(&t.id);
+                    continue;
+                }
+                if row.instance.is_none() {
+                    let started = t.started_at.clamp(row.created_at, now);
+                    tx.execute(
+                        "UPDATE runner_tasks SET instance = ?2, reg_gen = ?3,
+                             started_at = coalesce(started_at, ?4),
+                             state = CASE WHEN state = 'starting' THEN 'running' ELSE state END
+                         WHERE id = ?1",
+                        params![row.id, report.instance, report.generation as i64, started],
+                    )?;
+                } else if row.state == TaskState::Starting {
+                    tx.execute(
+                        "UPDATE runner_tasks SET state = 'running' WHERE id = ?1 AND state = 'starting'",
+                        [&row.id],
+                    )?;
+                }
+                if row.state == TaskState::Stopping {
+                    out.stop.push(row.id.clone());
+                }
+                out.live
+                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+            }
+            (ReportedState::Running, _) => out.refuse(&t.id),
+            (ReportedState::Ended, s) if s.is_live() => {
+                if row.instance.as_deref().is_some_and(|i| i != report.instance) {
+                    out.refuse(&t.id);
+                    continue;
+                }
+                let Some(e) = &t.ended else {
+                    out.refuse(&t.id);
+                    continue;
+                };
+                let tail = t
+                    .tail
+                    .clone()
+                    .or_else(|| known.get(&row.id).and_then(|l| l.tail.clone()));
+                if let Some(ended) = end_in(
+                    tx,
+                    &row.id,
+                    End {
+                        how: outcome_of(e),
+                        tail,
+                        output_bytes: Some(t.output_bytes),
+                        wake: None,
+                    },
+                )? {
+                    out.ended.push(ended);
+                }
+            }
+            (ReportedState::Ended, _) => {
+                // Already ended here: idempotent. A late final tail fills a
+                // missing one.
+                if let Some(tail) = &t.tail
+                    && row.final_tail.is_none()
+                {
+                    tx.execute(
+                        "UPDATE runner_tasks SET final_tail = ?2 WHERE id = ?1 AND final_tail IS NULL",
+                        params![row.id, wire::tail_of(tail, wire::TAIL_BYTES)],
+                    )?;
+                }
+            }
+        }
+    }
+    // Lost: rows of this credential the report can't account for.
+    let rows = rows_where(
+        tx,
+        "runner_key = ?1 AND state IN ('running', 'stopping') AND instance IS NOT NULL",
+        [key],
+    )?;
+    for row in rows {
+        let why = if row.instance.as_deref() != Some(report.instance.as_str()) {
+            Some(reason::RUNNER_RESTARTED)
+        } else if !present.contains(row.id.as_str())
+            && row.reg_gen.is_none_or(|g| report.generation as i64 >= g)
+        {
+            Some(reason::RUNNER_LOST)
+        } else {
+            None
+        };
+        if let Some(why) = why
+            && let Some(e) = end_in(
+                tx,
+                &row.id,
+                End {
+                    how: Outcome::Lost(why),
+                    tail: known.get(&row.id).and_then(|l| l.tail.clone()),
+                    output_bytes: known.get(&row.id).map(|l| l.output_bytes),
+                    wake: None,
+                },
+            )?
+        {
+            out.ended.push(e);
+        }
+    }
+    for list in [&mut out.stop, &mut out.forget] {
+        list.sort();
+        list.dedup();
+    }
+    Ok(out)
+}
+
+fn key_of(runner: &Runner) -> String {
+    crate::updates::runner_key(runner)
+}
+
+/// `POST /v1/runner/tasks` (runner credential).
+async fn post_report(
+    State(state): State<AppState>,
+    runner: Runner,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<TaskOrders>> {
+    let report = parse_report(&body).map_err(|e| {
+        if body.len() > wire::MAX_REPORT_BYTES {
+            ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, e)
+        } else {
+            ApiError::bad_request(e)
+        }
+    })?;
+    let key = key_of(&runner);
+    let known: HashMap<String, Live> = {
+        let inner = state.tasks.lock();
+        report
+            .tasks
+            .iter()
+            .filter_map(|t| inner.live.get(&t.id).map(|l| (t.id.clone(), l.clone())))
+            .collect()
+    };
+    let credential = runner.credential.clone();
+    let dedicated = runner.spaces.first().map(|s| s.0.clone());
+    let (k, r) = (key.clone(), report.clone());
+    let done = db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let served = served_in(&tx, &credential, dedicated.as_deref())?;
+        let out = reconcile_in(&tx, &k, &served, &r, &known)?;
+        tx.commit()?;
+        Ok(out)
+    })
+    .await?;
+    let now = now_ms();
+    let mut orders = TaskOrders {
+        stop: done.stop,
+        forget: done.forget,
+        reads: Vec::new(),
+    };
+    {
+        let mut inner = state.tasks.lock();
+        inner.reports.insert(key.clone(), now);
+        for (id, tail, bytes) in done.live {
+            let l = inner.live.entry(id).or_default();
+            if tail.is_some() {
+                l.tail = tail;
+            }
+            l.output_bytes = bytes;
+        }
+        for id in &orders.forget {
+            inner.live.remove(id);
+        }
+        for a in report.reads {
+            let ours = inner
+                .waiting
+                .get(&a.id)
+                .is_some_and(|w| w.key == key && w.task_id == a.task_id);
+            if ours && let Some(w) = inner.waiting.remove(&a.id) {
+                let _ = w.tx.send(a);
+            }
+        }
+        if let Some(q) = inner.reads.get_mut(&key) {
+            while orders.reads.len() < wire::MAX_READS_PER_ORDER {
+                let Some(o) = q.pop_front() else { break };
+                orders.reads.push(o);
+            }
+            if q.is_empty() {
+                inner.reads.remove(&key);
+            }
+        }
+    }
+    state.tasks.announce(&done.ended);
+    Ok(Json(orders))
+}
+
+// ---------------------------------------------------------------------------
+// The sweeper
+// ---------------------------------------------------------------------------
+
+/// Start the sweeper (once per process).
+pub fn spawn(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(e) = sweep_once(&state).await {
+                tracing::error!(error = %format!("{e:#}"), "background task sweep");
+            }
+        }
+    });
+}
+
+/// One sweep: fenced-off tasks end (`runner_changed`), starts that never
+/// reached a runner are deleted, tasks of runners silent for
+/// [`LOST_AFTER_MS`] are lost (`runner_unreachable`), and ended rows past
+/// `ended_tasks_kept_days` are deleted.
+pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
+    let reports = state.tasks.lock().reports.clone();
+    let since = state.tasks.started_at;
+    let limits = &state.config.limits;
+    let start_grace =
+        (limits.claim_timeout + limits.run_timeout).as_millis() as i64 + START_GRACE_MS;
+    let known: HashMap<String, Live> = state.tasks.lock().live.clone();
+    let (ended, live_ids) = state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let now = now_ms();
+            let mut ended = end_runner_changed(&tx, &fenced_off_in(&tx, None)?)?;
+            tx.execute(
+                "DELETE FROM runner_tasks WHERE instance IS NULL AND state IN ('starting', 'stopping')
+                   AND created_at < ?1",
+                [now - start_grace],
+            )?;
+            let rows = rows_where(
+                &tx,
+                "state IN ('running', 'stopping') AND instance IS NOT NULL",
+                [],
+            )?;
+            for row in rows {
+                let last = reports
+                    .get(&row.runner_key)
+                    .copied()
+                    .unwrap_or(0)
+                    .max(since)
+                    .max(row.started_at.unwrap_or(0));
+                if now - last < LOST_AFTER_MS {
+                    continue;
+                }
+                if let Some(e) = end_in(
+                    &tx,
+                    &row.id,
+                    End {
+                        how: Outcome::Lost(reason::RUNNER_UNREACHABLE),
+                        tail: known.get(&row.id).and_then(|l| l.tail.clone()),
+                        output_bytes: known.get(&row.id).map(|l| l.output_bytes),
+                        wake: None,
+                    },
+                )? {
+                    ended.push(e);
+                }
+            }
+            let keep = crate::admin_settings::task_retention(&tx)?;
+            tx.execute(
+                &format!("DELETE FROM runner_tasks WHERE state IN {ENDED} AND ended_at < ?1"),
+                [now - i64::from(keep.ended_tasks_kept_days) * 86_400_000],
+            )?;
+            let mut stmt = tx.prepare(&format!("SELECT id FROM runner_tasks WHERE state IN {LIVE}"))?;
+            let live: HashSet<String> = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?;
+            drop(stmt);
+            tx.commit()?;
+            Ok((ended, live))
+        })
+        .await?;
+    {
+        let mut inner = state.tasks.lock();
+        inner.live.retain(|id, _| live_ids.contains(id));
+        let now = now_ms();
+        inner
+            .reports
+            .retain(|_, at| now - *at < 7 * 86_400_000);
+    }
+    state.tasks.announce(&ended);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// People's API
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListFilter {
+    /// Starting, running and stopping.
+    Live,
+    /// Ended within the visible window.
+    Ended,
+    All,
+}
+
+/// The Space's tasks: live ones newest first, then ended ones within
+/// `ended_tasks_visible_hours`, newest first.
+pub fn list_in(conn: &Connection, sid: &str, filter: ListFilter) -> anyhow::Result<Vec<TaskRow>> {
+    let mut out = Vec::new();
+    if filter != ListFilter::Ended {
+        out.extend(rows_where(
+            conn,
+            &format!("space_id = ?1 AND state IN {LIVE} ORDER BY created_at DESC, id"),
+            [sid],
+        )?);
+    }
+    if filter != ListFilter::Live {
+        let hours = crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours;
+        let since = now_ms() - i64::from(hours) * 3_600_000;
+        out.extend(rows_where(
+            conn,
+            &format!(
+                "space_id = ?1 AND state IN {ENDED} AND ended_at >= ?2 ORDER BY ended_at DESC, id"
+            ),
+            params![sid, since],
+        )?);
+    }
+    Ok(out)
+}
+
+/// One task as members see it.
+pub(crate) fn view_in(
+    conn: &Connection,
+    t: &TaskRow,
+    tasks: &Tasks,
+    now: i64,
+) -> anyhow::Result<Value> {
+    let room = Db::room_in(conn, &t.space_id, &t.room_id)?;
+    let (tail, output_bytes) = if t.state.is_live() {
+        match tasks.live_output(&t.id) {
+            Some((tail, b)) => (tail, b as i64),
+            None => (None, t.output_bytes),
+        }
+    } else {
+        (t.final_tail.clone(), t.output_bytes)
+    };
+    let offline = matches!(t.state, TaskState::Running | TaskState::Stopping)
+        && tasks.offline(&t.runner_key, t.started_at, now);
+    Ok(json!({
+        "id": t.id,
+        "label": t.label,
+        "command": t.command,
+        "room_id": t.room_id,
+        "room_name": room.as_ref().map(|r| r.name.clone()),
+        "thread": room.as_ref().is_some_and(|r| r.parent_room_id.is_some()),
+        "started_by": {
+            "id": t.started_by,
+            "name": display_name_in(conn, &t.started_by)?,
+            "member": is_member_in(conn, &t.space_id, &t.started_by)?,
+        },
+        "agent": agent_json_in(conn, &t.space_id, &t.agent_id)?,
+        "run_id": t.run_id,
+        "state": t.state.as_str(),
+        "runner_offline": offline,
+        "exit_code": t.exit_code,
+        "signal": t.signal,
+        "stop_reason": t.stop_reason,
+        "stopped_by": stopped_by_in(conn, t)?,
+        "created_at": rfc3339_utc(t.created_at),
+        "started_at": t.started_at.and_then(rfc3339_utc),
+        "ended_at": t.ended_at.and_then(rfc3339_utc),
+        "output_bytes": output_bytes,
+        "tail": tail,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    #[serde(default)]
+    room_id: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+}
+
+/// `GET /v1/spaces/{sid}/tasks?room_id=&state=running|ended|all` (members).
+async fn get_tasks(
+    State(state): State<AppState>,
+    who: Human,
+    Path(sid): Path<String>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Value>> {
+    let space = member_of(&state, &sid, &who).await?;
+    let filter = match q.state.as_deref() {
+        None | Some("all") => ListFilter::All,
+        Some("running") => ListFilter::Live,
+        Some("ended") => ListFilter::Ended,
+        Some(_) => return Err(ApiError::bad_request("state must be running, ended or all")),
+    };
+    let st = state.clone();
+    let sid = space.id.clone();
+    let here = q.room_id.clone();
+    let (runner, counts, mut tasks) = db(&state, move |db| {
+        let conn = db.lock();
+        let now = now_ms();
+        let runner = runner_view_in(&conn, &st, &sid, now)?;
+        let (running, running_here): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(room_id = ?2), 0) FROM runner_tasks
+             WHERE space_id = ?1 AND state IN ('running', 'stopping')",
+            params![sid, here],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let rows = list_in(&conn, &sid, filter)?;
+        let views = rows
+            .iter()
+            .map(|t| Ok((t.room_id.clone(), t.state.is_live(), view_in(&conn, t, &st.tasks, now)?)))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok((
+            runner,
+            json!({"running": running, "running_here": running_here}),
+            views,
+        ))
+    })
+    .await?;
+    // `room_id` only orders the room's tasks first within each group.
+    if let Some(rid) = &q.room_id {
+        tasks.sort_by_key(|(room, live, _)| (!*live, room != rid));
+    }
+    let tasks: Vec<Value> = tasks.into_iter().map(|(_, _, v)| v).collect();
+    Ok(Json(json!({"runner": runner, "counts": counts, "tasks": tasks})))
+}
+
+/// The `runner` object of the tasks list: null without a runner.
+fn runner_view_in(conn: &Connection, state: &AppState, sid: &str, now: i64) -> anyhow::Result<Value> {
+    let Some((key, _)) = assignment_in(conn, sid)? else {
+        return Ok(Value::Null);
+    };
+    let (support, _) = crate::runner_caps::tasks_support_in(conn, sid)?;
+    let last = state.tasks.last_report(&key);
+    let claimed = crate::updates::last_seen(state, &key).is_some_and(|(_, on)| on);
+    Ok(json!({
+        "tasks": support.as_str(),
+        "online": claimed || last.is_some_and(|at| now - at < LOST_AFTER_MS),
+        "last_report_at": last.and_then(rfc3339_utc),
+    }))
+}
+
+/// `POST /v1/spaces/{sid}/tasks/{tid}/stop` (any current member): `202
+/// {"state": "stopping"}`; ended `409`; unknown or another Space's `404`.
+async fn post_stop(
+    State(state): State<AppState>,
+    who: Human,
+    Path((sid, tid)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    crate::api::empty_object(&body)?;
+    let space = member_of(&state, &sid, &who).await?;
+    if !wire::valid_task_id(&tid) {
+        return Err(ApiError::not_found("no such task"));
+    }
+    match request_stop(&state, &space.id, &tid, Stopper::Person(who.id.clone()))
+        .await
+        .map_err(ApiError::internal)?
+    {
+        StopOutcome::Stopping | StopOutcome::AlreadyStopping => Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({"state": "stopping"})),
+        )),
+        StopOutcome::Ended(s) => Err(ApiError::conflict(format!(
+            "this task already ended ({})",
+            s.as_str()
+        ))),
+        StopOutcome::NotFound => Err(ApiError::not_found("no such task")),
+    }
+}
+
+pub(crate) fn router() -> Router<AppState> {
+    let people = Router::new()
+        .route("/v1/spaces/{sid}/tasks", get(get_tasks))
+        .route("/v1/spaces/{sid}/tasks/{tid}/stop", post(post_stop))
+        .layer(DefaultBodyLimit::max(64 * 1024));
+    let runner = Router::new()
+        .route(wire::TASKS_PATH, post(post_report))
+        .layer(DefaultBodyLimit::max(wire::MAX_REPORT_BYTES));
+    people.merge(runner)
+}
+
+#[cfg(test)]
+mod tests;
