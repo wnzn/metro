@@ -3,6 +3,23 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.4 release preparation (2026-12-01, local)
+
+- `cargo update -w --offline` changed only the ten workspace package
+  versions in `Cargo.lock`. Locked offline Cargo metadata and
+  `python3 -B packaging/release_policy.py version` agreed with the desktop
+  manifest on 0.7.4; the policy reported `prerelease=false`.
+- `cargo fmt --check` and `nsh check` with NSH 0.6.1 passed.
+- `cargo test --locked -p metro-server metro_docs` passed all 22 tests,
+  including selection of the newest release notes and the bundled-doc
+  exclusions.
+- `python3 -B -m unittest discover -s packaging` ran 309 tests:
+  **286 passed, 23 skipped, 0 failed**. The separate 31-test
+  `test_ci_changes.py` run passed, including the check that CI's docs
+  exclusions match the server build.
+
+These are local checks, not a publication record.
+
 ## Source only: background tasks and agent commands (2026-12-01)
 
 Unreleased. The reviewed product cut `a387bea` includes standalone and
