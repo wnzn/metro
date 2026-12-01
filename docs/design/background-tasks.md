@@ -347,8 +347,7 @@ Status handling (`ReportOutcome::of_status`), consistent with job
 heartbeats:
 
 - `401`: the credential is refused (revoked, rotated away, Space deleted):
-  **stop every task this runner holds** and stop reporting. A task never
-  outlives its credential.
+  **stop every task this runner holds** and stop reporting.
 - `404`/`405`: the server doesn't know tasks (it was downgraded): stop every
   task (fail closed).
 - `400`/`413`/`422`: the server can't use the report at all, and sending it
