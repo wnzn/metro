@@ -290,8 +290,9 @@ with the exit `code` or `signal` when known) or `failed` (`reason`:
 `wait_failed`). Exit codes are reported with `exit_code_from`, so a Windows
 code is its `u32` value. `instance` is random per process (standalone) or
 per app start (desktop). `gen` is the table's counter when the report was
-taken. Every report lists **every** task the runner holds (it is a full
-report).
+taken. Every **v1** report lists **every** task the runner holds (it is a full
+report). Peers that negotiate paging use §3.8 instead; never send a partial
+report to this endpoint.
 
 - An ended entry always carries its final tail until a report holding it
   has been acknowledged (`200`); a running entry carries its tail only when
@@ -442,6 +443,180 @@ its next report is unknown → `stop`.
   rechecked afterwards (the process already runs there).
 - On Windows the existing known limit applies: a process started just before
   job-object assignment can escape.
+
+### 3.8 Paged full snapshots (`tasks_paged_v1`)
+
+The v1 body cap and an unlimited task count cannot both be guaranteed in one
+full report. Paging keeps the full-snapshot semantics without a total
+task/page/byte limit. Every message is still at most `MAX_REPORT_BYTES`.
+There is one open snapshot, one replay receipt and at most one completed
+but unswept snapshot per logical runner. None requires an in-memory list of
+all its tasks.
+
+**Negotiation and session.** The authenticated claim's `runner` object adds
+`"tasks_paged_v1"` to `features` alongside `"tasks_v1"`, and
+`"task_paging":{"instance":"ri-…"}`. A supporting server offers paging with
+`Metro-Tasks-Paging: <decimal epoch>` on a successful claim (job or no job)
+with both features and a valid instance. Zero means no head has ever been
+created for this key; omission means no offer. The header is a CAS base, not
+a credential or a reservation. A runner that takes the offer freezes it
+and switches off v1 reporting before opening. It never refreshes the CAS
+base to retry a failed open, even if later claims have newer offers.
+
+`POST /v1/runner/tasks/paged/open` with the same runner authentication:
+
+```json
+{"instance":"ri-0123456789abcdef","previous_epoch":0}
+```
+
+On `200`:
+
+```json
+{"epoch":81,"next":{"snapshot":1,"page":0},"sweep_pending":false}
+```
+
+Authenticate and recheck the live credential/tenure in the head
+transaction, including on retries. Heads are keyed by the authenticated
+logical runner (registered ID or dedicated Space ID), never a runner key
+supplied in the body. Each successful new open allocates a fresh, strictly
+increasing positive epoch for that head:
+
+- Same active instance and CAS base equal to its epoch or original
+  `opened_after`: return the current epoch and cursor; do not create or
+  clear anything. This covers a lost open response and same-instance
+  reconnect using a replacement token for the same logical key and tenure.
+  Revoked old tokens still get `401`, even on replay. Do not treat a token
+  hash or a rotation counter as the session identity.
+- Different instance and CAS base equal to the current head (or zero for
+  the first open): supersede, with a new cursor and no receipt. The old
+  instance cannot publish more pages. Incomplete marks from the old epoch
+  confer no omission authority. Carry an already published pending sweep
+  across the switch and drain it before accepting new pages.
+- Otherwise return `410` (paged stop-all for this local instance, not for
+  its replacement), without updating liveness. A late retry carrying an
+  obsolete base cannot reclaim the head. Serialize opens for one local
+  instance and keep the original open bytes until acknowledged.
+- A switch of logical runner/account/server is not a rotation: do not
+  transfer an instance, open bytes, epoch or task table across it. Retiring
+  the authenticated tenure (not ordinary same-key rotation) invalidates its
+  epoch, advances the head to a tombstone with no instance, and never
+  restores the zero CAS base for that key. Store only the current head;
+  a deleted, never-reused runner/Space ID can drop its head.
+
+Old servers never offer paging; old runners never opt in. Use the v1 path
+only before opting in, and only with a complete report that fits. If v1's
+bare list cannot fit, send no partial or misleading empty report and
+surface the incompatibility; that is not a new task-count limit or a
+local stop timer. Once paging is active for a key, authenticate but answer
+v1 reports `405` rather than allowing a delayed v1 snapshot to reconcile
+or refresh liveness. An intentional rollback to a v1 runner on the same
+server requires retiring the paged tenure first. If the negotiated paged
+endpoint itself disappears, `404`/`405` retains the downgrade stop-all
+behavior; never fall back silently on that instance.
+
+**Report and control.** `POST /v1/runner/tasks/paged`:
+
+```json
+{"instance":"ri-0123456789abcdef","epoch":81,
+ "page":{"position":{"snapshot":1,"page":0},"gen":0,"final":true,"tasks":[]}}
+```
+
+This is the startup page when the task table is empty. If paging is
+negotiated after v1 was in use and the runner already holds tasks, its
+first snapshot walks those tasks too. Omit `page` entirely for a control-only
+exchange. `reads` is an optional array of v1 read answers at the request
+root; it works with either form. There are at most 256 task entries and
+four read answers per message, counted before rejecting bad entries; these
+are batch sizes, not task limits. `tasks` is required on every page; only a
+final page can be empty. Explicit null is not omission. Apply L1 per-entry
+validation. Bad syntax or envelopes get `400`, oversized messages `413`;
+both stop all as in v1. A stale epoch/instance gets `410`, without touching
+any task or liveness. Network errors and `5xx` still retry; there is no lease.
+Unknown additive fields are ignored. New required behavior needs a different
+feature name and explicit negotiation.
+
+Successful authenticated exchanges return `200`, including cursor conflicts
+and sweep deferrals:
+
+```json
+{"progress":{"next":{"snapshot":2,"page":0},"sweep_pending":true,
+             "disposition":{"kind":"ack","accepted":{"snapshot":1,"page":0}}},
+ "orders":{"stop":[],"forget":[],"reads":[]}}
+```
+
+Other dispositions are `conflict`, `sweep_pending`, and `control` (no
+`accepted`). Match an ack to the outstanding position **and** its expected
+successor before advancing. Never infer acknowledgement from `next` alone.
+Apply valid orders even if progress is unrecognized. A conflict leaves
+the page unacknowledged; query control at the normal cadence and surface
+persistent divergence, rather than skipping ahead or changing the
+outstanding page. Control/read delivery does not depend on the cursor.
+
+- Start at snapshot 1, page 0; increment page for non-final pages, advance
+  snapshot and reset page on final. The runner captures its local generation
+  cutoff once, walks in bounded batches and keeps eligible records (or
+  their terminal metadata) until enumerated. Later registrations are not
+  eligible for this scan. Use actual encoded size (including escaped text);
+  split a page or send reads separately **before** sending any of its bytes.
+  Keep exactly one outstanding page and its exact body until ack, including
+  any piggybacked read answers. Pace pages and use backoff on failures; poll
+  control at the normal report cadence or wake on state change, not by
+  repeatedly resending during a sweep.
+- L4 hashes exact request bytes with SHA-256 before parsing. Bind the
+  durable last-page receipt to authenticated head, epoch, position and
+  digest. After auth, the same last position and digest is an ack replay
+  (even during a sweep or across reboot); same position with a different
+  digest, a gap or an older-than-last page is `conflict`. For an acceptable
+  position, `gen` must equal the open snapshot's cutoff; starting a new
+  snapshot must not regress `gen` within that epoch. Do not reapply page
+  effects on replay. Recompute page-specific stop/forget orders against
+  live fences on an ack replay; the first reply carrying them might be lost.
+- Every current-head exchange may process read answers idempotently by
+  pending read ID and refresh report liveness, independently of page
+  acceptance. Select stop orders using a bounded rotating query over
+  stopping rows, also including the page's immediate stop/forget orders
+  (at most 512 IDs per list total). Apply stop before forget; forgetting
+  must not discard the only handle responsible for a pending stop. Retain
+  unanswered reads and repeat them fairly, at most four per response;
+  discard duplicate answers. Replies use the bounded encoder before
+  sending; `413` if mandatory stop orders cannot fit rather than a partial
+  acknowledgement. The server never queries all orders into memory.
+
+**Commit and sweep (L4).** Process each newly accepted page under one
+bounded transaction. Persist the cursor, receipt, generation cutoff and
+any seen markers with the accepted effects. Update only authorized,
+assignment-fenced rows; mark them seen with `(epoch,snapshot)` after
+validating the entry. Reject bad entries individually as in §3.6. Repeated
+IDs on later pages do not clear a valid seen marker or repeat a terminal
+effect. Unknown/foreign entries require no durable staging rows. Live
+tails and explicit ends may be accepted before the final page. Store final
+tails idempotently, including late tails for ended rows whose tail is null.
+
+The final contiguous page publishes a durable completion
+`(epoch,instance,snapshot,gen)` and a sweep cursor in the same transaction
+as its ack. **Do not accept any new snapshot page while this completion
+has an unfinished sweep**, even if a new instance has opened. The runner
+may prepare a page, but `sweep_pending` means it has no server effects.
+Control, explicit user/agent stops and read delivery remain available.
+This serialization prevents later pages from overwriting the marks a
+previous omission sweep still needs.
+
+Sweep indexed candidates in bounded transactions, persisting the sweep
+cursor with any lost transition, event and pending wake. Recheck the live
+fence, active row state and registration eligibility in the transaction:
+same-instance omissions require `reg_gen <= completed.gen` and no seen
+mark for the completion; `runner_restarted` only applies to instances
+older than the completed epoch, never a replacement opened afterward.
+For pre-paging rows, the matching instance still uses its v1 registration
+generation; a different pre-paging instance is older than the first epoch.
+Associate registration results with the current authenticated epoch and
+never let a late result resurrect a terminal row or insert an eligible row
+behind the sweep cursor. If late registration of an already-started job
+cannot be proven eligible at the cutoff, defer omission evaluation to the
+next complete snapshot. The sweep cursor and done flag survive reboot;
+finish the sweep before letting another page overwrite marks. Do not use
+an open/partial snapshot to infer omissions or restart losses. The separate
+two-minute `runner_unreachable` rule and owner decision §9 Q8 still apply.
 
 ## 4. Waking the agent
 
