@@ -35,7 +35,10 @@
 //! [`Tasks::ended`] fires. The `task_ended` event is written here.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -43,13 +46,19 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chacha20poly1305::{
+    XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit},
+};
 use metro_runner_ext::tasks::{
     self as wire, Ended, EndedHow, EndedReason, OrdersResponse, ReadAnswer, ReadOrder,
     ReportedState, ReportedTask, StartResult, StartState, TaskOrders,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast, oneshot};
 
 use crate::AppState;
@@ -1244,21 +1253,21 @@ pub async fn wait_ended(
 // ---------------------------------------------------------------------------
 
 struct ReadGuard {
-    tasks: std::sync::Arc<Tasks>,
-    key: String,
+    tasks: Arc<Tasks>,
     read_id: String,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Drop for ReadGuard {
     fn drop(&mut self) {
         let mut inner = self.tasks.lock();
+        // The admission worker checks this under the same queue lock.
+        self.cancelled.store(true, Ordering::Relaxed);
         inner.waiting.remove(&self.read_id);
-        if let Some(q) = inner.reads.get_mut(&self.key) {
+        inner.reads.retain(|_, q| {
             q.retain(|o| o.id != self.read_id);
-            if q.is_empty() {
-                inner.reads.remove(&self.key);
-            }
-        }
+            !q.is_empty()
+        });
     }
 }
 
@@ -1309,6 +1318,14 @@ pub async fn read_output_checked(
 ) -> anyhow::Result<ReadOutcome> {
     let (sid, tid) = (sid.to_owned(), tid.to_owned());
     let tasks = state.tasks.clone();
+    let read_id = wire::read_id(random_u64()?);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    // Owned by the async caller, even while admission runs synchronously.
+    let _cleanup = ReadGuard {
+        tasks: tasks.clone(),
+        read_id: read_id.clone(),
+        cancelled: cancelled.clone(),
+    };
     let Some((row, pending)) = state
         .db
         .call(move |db| {
@@ -1326,12 +1343,15 @@ pub async fn read_output_checked(
                 return Ok(Some((row, None)));
             }
             let order = ReadOrder {
-                id: wire::read_id(random_u64()?),
+                id: read_id,
                 task_id: row.id.clone(),
                 offset: offset.map(|o| o.min(wire::MAX_SAFE_INT)),
                 max: max.clamp(1, wire::READ_MAX),
             };
             let mut inner = tasks.lock();
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let room = inner
                 .reads
                 .get(&row.runner_key)
@@ -1358,15 +1378,7 @@ pub async fn read_output_checked(
                     tx: send,
                 },
             );
-            let cleanup = ReadGuard {
-                tasks: tasks.clone(),
-                key: row.runner_key.clone(),
-                read_id: id,
-            };
-            drop(inner);
-            // If the caller cancelled during the blocking call, dropping
-            // its return value also drops the queue guard.
-            Ok(Some((row, Some((recv, cleanup)))))
+            Ok(Some((row, Some(recv))))
         })
         .await?
     else {
@@ -1386,7 +1398,7 @@ pub async fn read_output_checked(
             output_bytes: bytes,
         }
     };
-    let Some((rx, _cleanup)) = pending else {
+    let Some(rx) = pending else {
         return Ok(stored(&row, &state.tasks));
     };
     let answer = tokio::time::timeout(READ_WAIT, rx).await;
@@ -1729,7 +1741,9 @@ pub(crate) fn reconcile_in(
             (_, _) => {
                 // Already ended here: idempotent. A late final tail fills a
                 // missing or provisional one, once.
-                if let Some(tail) = &t.tail
+                if t.state == ReportedState::Ended
+                    && row.instance.as_deref() == Some(report.instance.as_str())
+                    && let Some(tail) = &t.tail
                     && !row.final_tail_confirmed
                     && wire::is_clean_text(tail)
                 {
@@ -1805,7 +1819,7 @@ pub(crate) fn record_report_in(
 }
 
 /// The runner token this request presented (the extractor accepted it).
-fn presented_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+pub(crate) fn presented_token(headers: &axum::http::HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
     let v = values.next()?;
     if values.next().is_some() {
@@ -2231,7 +2245,7 @@ pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
 // People's API
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum ListFilter {
     /// Starting, running and stopping.
     Live,
@@ -2322,8 +2336,9 @@ pub const PAGE_MAX: usize = 200;
 /// sort key (room first, then time, then id) never changes, so tasks that
 /// start or end between pages are neither repeated nor skipped. Opaque to
 /// clients.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
+    scope: [u8; 32],
     at: i64,
     revision: i64,
     since: i64,
@@ -2334,31 +2349,43 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    fn cipher() -> XChaCha20Poly1305 {
+        // Cursors last for this server process, not across restarts.
+        static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+        XChaCha20Poly1305::new_from_slice(KEY.get_or_init(|| {
+            let mut key = [0; 32];
+            getrandom::fill(&mut key).expect("secure randomness for task cursors");
+            key
+        }))
+        .expect("fixed-length task cursor key")
+    }
+
+    fn scope(sid: &str, filter: ListFilter, here: Option<&str>) -> [u8; 32] {
+        Sha256::digest(serde_json::to_vec(&(sid, filter, here)).expect("cursor scope serializes"))
+            .into()
+    }
+
     pub fn encode(&self) -> String {
-        format!(
-            "{}.{}.{}.{}.{}.{}.{}",
-            self.at, self.revision, self.since, self.group, self.here, self.neg_time, self.id
-        )
+        let mut nonce = [0; 24];
+        getrandom::fill(&mut nonce).expect("secure randomness for task cursor nonce");
+        let content = serde_json::to_vec(self).expect("cursor serializes");
+        let sealed = Self::cipher()
+            .encrypt(&XNonce::from(nonce), content.as_slice())
+            .expect("bounded task cursor seals");
+        let mut token = nonce.to_vec();
+        token.extend(sealed);
+        URL_SAFE_NO_PAD.encode(token)
     }
 
     pub fn parse(s: &str) -> Option<Cursor> {
-        let mut it = s.splitn(7, '.');
-        let at = it.next()?.parse().ok().filter(|t| *t > 0)?;
-        let revision = it.next()?.parse().ok().filter(|r| *r >= 0)?;
-        let since = it.next()?.parse().ok().filter(|t| *t <= at)?;
-        let group = it.next()?.parse().ok().filter(|g| matches!(g, 0 | 1))?;
-        let here = it.next()?.parse().ok().filter(|h| matches!(h, 0 | 1))?;
-        let neg_time = it.next()?.parse().ok()?;
-        let id = it.next().filter(|i| wire::valid_task_id(i))?.to_owned();
-        Some(Cursor {
-            at,
-            revision,
-            since,
-            group,
-            here,
-            neg_time,
-            id,
-        })
+        if s.len() > 1024 {
+            return None;
+        }
+        let token = URL_SAFE_NO_PAD.decode(s).ok()?;
+        let (nonce, sealed) = token.split_at_checked(24)?;
+        let nonce: [u8; 24] = nonce.try_into().ok()?;
+        let content = Self::cipher().decrypt(&XNonce::from(nonce), sealed).ok()?;
+        serde_json::from_slice(&content).ok()
     }
 }
 
@@ -2391,14 +2418,21 @@ fn list_page_at(
     now: i64,
 ) -> anyhow::Result<(Vec<TaskRow>, Option<Cursor>)> {
     let at = after.map_or(now, |c| c.at);
+    let scope = Cursor::scope(sid, filter, here);
+    anyhow::ensure!(
+        after.is_none_or(|c| c.scope == scope),
+        "task cursor belongs to a different list"
+    );
+    let current_since = now
+        - i64::from(crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours)
+            * 3_600_000;
     let (revision, since) = match after {
-        Some(c) => (c.revision, c.since),
+        Some(c) => (c.revision, c.since.max(current_since)),
         None => (
             conn.query_row("SELECT revision FROM runner_task_revision", [], |r| {
                 r.get(0)
             })?,
-            at - i64::from(crate::admin_settings::task_retention(conn)?.ended_tasks_visible_hours)
-                * 3_600_000,
+            current_since,
         ),
     };
     let (live, ended) = match filter {
@@ -2417,6 +2451,7 @@ fn list_page_at(
              FROM runner_tasks
              WHERE space_id = ?1 AND created_rev <= ?11)
          WHERE ((?3 AND grp = 0) OR (?4 AND grp = 1 AND ended_at >= ?5))
+           AND (ended_at IS NULL OR ended_at >= ?5)
            AND (?6 IS NULL OR (grp, here, neg_time, id) > (?6, ?7, ?8, ?9))
          ORDER BY grp, here, neg_time, id
          LIMIT ?10"
@@ -2439,6 +2474,7 @@ fn list_page_at(
             Ok((
                 row_of(r)?,
                 Cursor {
+                    scope,
                     at,
                     revision,
                     since,
@@ -2528,6 +2564,12 @@ async fn get_tasks(
             Ok(options) => options,
             Err(err) => return Ok(Err(err)),
         };
+        if after
+            .as_ref()
+            .is_some_and(|c| c.scope != Cursor::scope(&sid, filter, q.room_id.as_deref()))
+        {
+            return Ok(Err(ApiError::bad_request("invalid cursor")));
+        }
         let page = tasks_page_in(
             &tx,
             &st,

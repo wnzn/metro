@@ -274,6 +274,7 @@ pub(crate) fn record_host_in(
     conn: &Connection,
     key: &str,
     generation: Option<i64>,
+    token_hash: &[u8],
     platform: Option<&Platform>,
     features: Features,
     observed_at: i64,
@@ -283,10 +284,11 @@ pub(crate) fn record_host_in(
     let n = conn.execute(
         "INSERT INTO runner_hosts (runner_key, platform, features, generation, reported_at, observed_at)
          SELECT ?1, ?2, ?3, ?4, ?5 / 1000000, ?5
-         WHERE (?4 IS NULL AND EXISTS (SELECT 1 FROM runners WHERE 'runner:' || id = ?1))
+         WHERE (?4 IS NULL AND EXISTS (
+                SELECT 1 FROM runners WHERE 'runner:' || id = ?1 AND token_hash = ?6))
             OR (?4 IS NOT NULL AND EXISTS (
                 SELECT 1 FROM spaces WHERE 'space:' || id = ?1
-                  AND runner_token_hash IS NOT NULL AND runner_generation = ?4))
+                  AND runner_token_hash = ?6 AND runner_generation = ?4))
          ON CONFLICT (runner_key) DO UPDATE SET platform = excluded.platform,
              features = excluded.features, generation = excluded.generation,
              reported_at = CASE WHEN runner_hosts.platform IS NOT excluded.platform
@@ -296,7 +298,7 @@ pub(crate) fn record_host_in(
              observed_at = excluded.observed_at
          WHERE excluded.generation IS NOT runner_hosts.generation
             OR excluded.observed_at > runner_hosts.observed_at",
-        params![key, platform, features, generation, observed_at],
+        params![key, platform, features, generation, observed_at, token_hash],
     )?;
     Ok(n > 0)
 }
@@ -307,6 +309,7 @@ pub(crate) async fn record_host(
     state: &AppState,
     key: &str,
     generation: Option<i64>,
+    token_hash: Vec<u8>,
     platform: Option<Platform>,
     features: Features,
     observed_at: i64,
@@ -319,6 +322,7 @@ pub(crate) async fn record_host(
                 &db.lock(),
                 &k,
                 generation,
+                &token_hash,
                 platform.as_ref(),
                 features,
                 observed_at,
@@ -1015,6 +1019,7 @@ mod tests {
             &a,
             &key,
             Some(generation),
+            b"initial".to_vec(),
             linux.clone(),
             Features::TASKS,
             100,
@@ -1024,6 +1029,7 @@ mod tests {
             &b,
             &key,
             Some(generation),
+            b"initial".to_vec(),
             mac.clone(),
             Features::TASKS,
             200,
@@ -1033,6 +1039,7 @@ mod tests {
             &b,
             &key,
             Some(generation),
+            b"initial".to_vec(),
             mac.clone(),
             Features::TASKS,
             400,
@@ -1042,6 +1049,7 @@ mod tests {
             &a,
             &key,
             Some(generation),
+            b"initial".to_vec(),
             linux.clone(),
             Features::TASKS,
             300,
@@ -1053,15 +1061,83 @@ mod tests {
             &a,
             &key,
             Some(generation),
+            b"initial".to_vec(),
             linux.clone(),
             Features::TASKS,
             900,
         )
         .await;
         assert_eq!(tasks_support(&b, &sid).await.0, TasksSupport::Unknown);
-        record_host(&b, &key, Some(next), mac.clone(), Features::TASKS, 500).await;
-        record_host(&a, &key, Some(generation), linux, Features::TASKS, 1_000).await;
+        record_host(
+            &b,
+            &key,
+            Some(next),
+            b"rotated".to_vec(),
+            mac.clone(),
+            Features::TASKS,
+            500,
+        )
+        .await;
+        record_host(
+            &a,
+            &key,
+            Some(generation),
+            b"initial".to_vec(),
+            linux,
+            Features::TASKS,
+            1_000,
+        )
+        .await;
         assert_eq!(tasks_support(&a, &sid).await.1, mac);
+    }
+
+    #[test]
+    fn registered_claim_authenticated_before_rotation_cannot_write_host() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let runner = db
+            .create_runner(
+                "alice",
+                "Box",
+                crate::runners::Visibility::Personal,
+                b"old",
+                5,
+            )
+            .unwrap();
+        let (authenticated, _) = db.registered_runner_by_token_hash(b"old").unwrap().unwrap();
+        let key = format!("runner:{authenticated}");
+        assert_eq!(authenticated, runner.id);
+        db.rotate_runner_token(&runner.id, b"new").unwrap();
+        let linux = Platform::sanitize(&json!({"os":"linux"}));
+        let conn = db.lock();
+        assert!(
+            !record_host_in(
+                &conn,
+                &key,
+                None,
+                b"old",
+                linux.as_ref(),
+                Features::TASKS,
+                100
+            )
+            .unwrap()
+        );
+        assert!(host_in(&conn, &key, None).unwrap().is_none());
+        assert!(
+            record_host_in(
+                &conn,
+                &key,
+                None,
+                b"new",
+                linux.as_ref(),
+                Features::TASKS,
+                200
+            )
+            .unwrap()
+        );
+        assert!(
+            !record_host_in(&conn, &key, None, b"old", None, Features::default(), 300).unwrap()
+        );
+        assert_eq!(host_in(&conn, &key, None).unwrap().unwrap().platform, linux);
     }
 
     fn caps(servers: &[&str], skills: &[&str]) -> RunCaps {

@@ -838,6 +838,13 @@ async fn confirmed_late_tail_replaces_provisional_running_tail() {
     .await;
     let path = format!("/v1/spaces/{sid}/tasks");
     assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["tail"], "running");
+    entry["tail"] = json!("foreign");
+    s.report(
+        &token,
+        json!({"instance": "ri-fedcba9876543210", "gen": 1, "tasks": [entry.clone()]}),
+    )
+    .await;
+    assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["tail"], "running");
     entry["tail"] = json!("final");
     s.report(
         &token,
@@ -910,4 +917,84 @@ async fn a_denied_output_guard_propagates_the_error_without_queuing() {
     .unwrap_err();
     assert_eq!(error.to_string(), "fixture denied output");
     assert_eq!(s.state.tasks.pending_reads(&key), (0, 0));
+}
+
+#[tokio::test]
+async fn cancellation_while_admission_is_blocked_never_dispatches() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, "tail"),
+    )
+    .await
+    .unwrap();
+    let (release, worker) = std::sync::mpsc::channel();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (state, task_sid, task_id) = (s.state.clone(), sid.clone(), id.clone());
+    let task = tokio::spawn(async move {
+        let marker_id = task_id.clone();
+        tasks::read_output_checked(&state, &task_sid, &task_id, None, 128, move |conn| {
+            // A test-only marker distinguishes a rolled-back admission
+            // from a committed admission whose order was promptly dropped.
+            conn.execute(
+                "UPDATE runner_tasks SET label = 'admission committed' WHERE id = ?1",
+                [marker_id],
+            )?;
+            let _ = entered.send(());
+            worker.recv_timeout(Duration::from_secs(10))?;
+            Ok(())
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+    // Reconciliation takes the DB lock held by the blocked admission.
+    let (status, orders) = s
+        .report(
+            &token,
+            json!({"instance": INSTANCE, "gen": 1,
+        "tasks": [running(&id, &sid, Some("tail"))]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orders["reads"], json!([]));
+    assert_eq!(s.state.tasks.pending_reads(&key), (0, 0));
+    let (_, page) = s.get(ALICE, &format!("/v1/spaces/{sid}/tasks")).await;
+    assert_eq!(page["tasks"][0]["label"], "dev server");
+}
+
+#[tokio::test]
+async fn list_cursors_reject_tampering_and_cross_scope_reuse() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let other = s.space(ALICE, "Other").await;
+    let _ = s.runner(ALICE, &sid).await;
+    s.start_task(&sid, "alice").await;
+    s.start_task(&sid, "alice").await;
+    let (_, page) = s
+        .get(ALICE, &format!("/v1/spaces/{sid}/tasks?limit=1"))
+        .await;
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let mut modified = cursor.to_owned().into_bytes();
+    let middle = modified.len() / 2;
+    modified[middle] = if modified[middle] == b'A' { b'B' } else { b'A' };
+    let modified = String::from_utf8(modified).unwrap();
+    for path in [
+        format!("/v1/spaces/{sid}/tasks?cursor={modified}"),
+        format!("/v1/spaces/{other}/tasks?cursor={cursor}"),
+        format!("/v1/spaces/{sid}/tasks?state=running&cursor={cursor}"),
+        format!("/v1/spaces/{sid}/tasks?room_id=lobby&cursor={cursor}"),
+    ] {
+        assert_eq!(s.get(ALICE, &path).await.0, StatusCode::BAD_REQUEST);
+    }
 }
