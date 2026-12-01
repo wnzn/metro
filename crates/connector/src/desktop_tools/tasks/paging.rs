@@ -229,7 +229,7 @@ impl Paging {
                             // Only a control reply acknowledges this batch. Keep
                             // it buffered on bad progress so repeated read orders
                             // cannot replace the original answers.
-                            lock(&shared.table).answers.retain(|r| !ids.contains(&r.id));
+                            Shared::ack_reads(&mut lock(&shared.table), ids);
                             self.sweep = p.sweep_pending;
                         }
                     }

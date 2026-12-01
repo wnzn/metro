@@ -1278,6 +1278,193 @@ async fn expired_unacknowledged_output_keeps_only_the_tail_and_absolute_end_offs
 }
 
 #[tokio::test]
+async fn four_large_legacy_reads_drain_beside_a_near_full_snapshot() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw = vec![0xff; wire::RING_BYTES + 32];
+    let count = {
+        let mut table = lock(&s.table);
+        for n in 1..=3 {
+            bare_task(&mut table, n);
+        }
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+        lock(&table.tasks[&tid(3)].out).push(b"ok");
+        // Fill most of the mandatory budget with owed terminal metadata.
+        // Equal-length IDs and the same outcome make the entry size stable.
+        bare_task(&mut table, 4);
+        end(&mut table, 4, false);
+        let entry = task_bound(&tid(4), &table.tasks[&tid(4)]);
+        let extra = (BARE_BUDGET - bound_now(&table)) / entry;
+        for n in 5..5 + extra as u64 {
+            bare_task(&mut table, n);
+            end(&mut table, n, false);
+        }
+        assert!(bound_now(&table) <= BARE_BUDGET);
+        table.tasks.len()
+    };
+    let bare = s.snapshot().unwrap();
+    let mut report = TaskReport::parse(bare.body.as_bytes()).unwrap();
+    for task in &mut report.tasks {
+        task.tail = None;
+    }
+    let room = wire::MAX_REPORT_BYTES - report.to_json().len();
+    assert!((LEGACY_READ_ENVELOPE..wire::READ_MAX as usize).contains(&room));
+    let order_for = |n, task, offset, max| ReadOrder {
+        id: wire::read_id(n),
+        task_id: tid(task),
+        offset,
+        max,
+    };
+    let large: Vec<_> = (1..=4)
+        .map(|n| order_for(n, 1, Some(0), wire::READ_MAX))
+        .collect();
+    let later = [
+        order_for(5, 2, None, wire::READ_MAX),
+        order_for(6, 3, Some(0), 32),
+    ];
+    s.apply_orders(TaskOrders {
+        reads: large.clone(),
+        ..Default::default()
+    });
+    assert_eq!(lock(&s.table).answers.len(), 4);
+    let mut seen = BTreeMap::new();
+    let mut missed_ack = false;
+    for _ in 0..24 {
+        let sent = s.snapshot().unwrap();
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        assert_eq!(report.tasks.len(), count);
+        if !missed_ack && !report.reads.is_empty() {
+            // Losing a reply must not reconstruct a buffered answer from
+            // newer output, even if the server repeats the read.
+            lock(&lock(&s.table).tasks[&tid(1)].out).push(b"changed");
+            s.apply_orders(TaskOrders {
+                reads: large.clone(),
+                ..Default::default()
+            });
+            for answer in &report.reads {
+                assert_eq!(
+                    lock(&s.table).answers.iter().find(|a| a.id == answer.id),
+                    Some(answer)
+                );
+            }
+            missed_ack = true;
+            continue;
+        }
+        for answer in report.reads {
+            assert!(seen.insert(answer.id.clone(), answer).is_none());
+        }
+        // Old peer: no terminal receipts, and later reads are retried when
+        // the first four occupy the queue.
+        let reply = json!({"reads": later});
+        s.apply(
+            LegacyReply::parse(&serde_json::to_vec(&reply).unwrap()).unwrap(),
+            sent,
+        );
+        if seen.len() == 6 {
+            break;
+        }
+    }
+    assert!(missed_ack);
+    for n in 1..=4 {
+        let answer = &seen[&wire::read_id(n)];
+        assert_eq!(answer.from, Some(32));
+        assert_eq!(answer.to, Some(32 + u64::from(LEGACY_READ_MAX)));
+        assert_eq!(answer.total, Some(raw.len() as u64));
+        assert_eq!(answer.dropped, Some(32));
+        assert_eq!(
+            answer.text.as_ref().unwrap().len(),
+            3 * LEGACY_READ_MAX as usize
+        );
+    }
+    let empty = &seen[&wire::read_id(5)];
+    assert_eq!(
+        (empty.from, empty.to, empty.total, empty.dropped),
+        (Some(0), Some(0), Some(0), Some(0))
+    );
+    assert_eq!(empty.text.as_deref(), Some(""));
+    assert_eq!(seen[&wire::read_id(6)].text.as_deref(), Some("ok"));
+    assert!(lock(&s.table).answers.is_empty());
+}
+
+#[tokio::test]
+async fn legacy_ack_with_repeated_read_does_not_requeue_or_wake() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    // Drain the initial legacy-mode notification, if still outstanding.
+    let woke = || async {
+        tokio::select! {
+            biased;
+            _ = s.wake.notified() => true,
+            _ = std::future::ready(()) => false,
+        }
+    };
+    let _ = woke().await;
+    let task = tid(1);
+    {
+        let mut table = lock(&s.table);
+        bare_task(&mut table, 1);
+        bare_task(&mut table, 2);
+        end(&mut table, 2, false);
+    }
+    let order = ReadOrder {
+        id: wire::read_id(1),
+        task_id: task.clone(),
+        offset: None,
+        max: 32,
+    };
+    s.apply_orders(TaskOrders {
+        reads: vec![order.clone()],
+        ..Default::default()
+    });
+    assert!(!woke().await, "orders use the normal report cadence");
+    let reply =
+        serde_json::to_vec(&json!({"stop": [task], "forget": [tid(2)], "reads": [order]})).unwrap();
+    for expected in [1, 0, 0] {
+        let sent = s.snapshot().unwrap();
+        assert_eq!(sent.answers.len(), expected);
+        s.apply(LegacyReply::parse(&reply).unwrap(), sent);
+        assert!(!woke().await);
+    }
+    let table = lock(&s.table);
+    assert_eq!(
+        *table.tasks[&task].stop.borrow(),
+        Some(EndedReason::Requested)
+    );
+    assert!(!table.tasks.contains_key(&tid(2)));
+    assert_eq!(table.recent_read_acks.len(), 1);
+}
+
+#[tokio::test]
+async fn paged_reads_keep_the_full_requested_range() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let raw = vec![0xff; wire::READ_MAX as usize];
+    {
+        let mut table = lock(&s.table);
+        table.paged = true;
+        bare_task(&mut table, 1);
+        lock(&table.tasks[&tid(1)].out).push(&raw);
+    }
+    s.apply_orders(TaskOrders {
+        reads: vec![ReadOrder {
+            id: wire::read_id(1),
+            task_id: tid(1),
+            offset: None,
+            max: wire::READ_MAX,
+        }],
+        ..Default::default()
+    });
+    let table = lock(&s.table);
+    assert_eq!(table.answers[0].from, Some(0));
+    assert_eq!(table.answers[0].to, Some(raw.len() as u64));
+    assert_eq!(table.answers[0].text.as_ref().unwrap().len(), 3 * raw.len());
+}
+
+#[tokio::test]
 async fn saturated_legacy_reports_make_progress_on_all_three_payload_groups() {
     let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
     host.stop_channel().await;

@@ -478,6 +478,7 @@ struct Table {
     tasks: BTreeMap<String, Task>,
     /// Read answers for the next report.
     answers: Vec<ReadAnswer>,
+    recent_read_acks: VecDeque<String>,
     /// Why new starts are refused, if they are.
     refuse: Option<&'static str>,
 }
@@ -539,10 +540,23 @@ fn task_bound(id: &str, task: &Task) -> usize {
     )
 }
 
-// Room for at least one final tail even when every task ends together.
+// Legacy reads are pageable by raw byte offset. A cleaned byte can expand
+// to three UTF-8 bytes, or to two JSON bytes when escaped. Leave room for
+// the answer metadata and the reads array as well.
+const LEGACY_READ_MAX: u32 = 2048;
+const LEGACY_READ_ENVELOPE: usize = 3 * LEGACY_READ_MAX as usize + 512;
+const RECENT_READ_ACKS: usize = 4 * wire::MAX_READS_PER_ORDER;
+
+// Room for at least one tail or legacy read even when all tasks end.
 // Clean text can at most double when JSON escapes its quotes, slashes, LF
 // and tabs. Without this slack, unacknowledged tails could never be sent.
-const BARE_BUDGET: usize = wire::MAX_REPORT_BYTES - (2 * wire::TAIL_BYTES + 10);
+const TAIL_ENVELOPE: usize = 2 * wire::TAIL_BYTES + 10;
+const BARE_BUDGET: usize = wire::MAX_REPORT_BYTES
+    - if TAIL_ENVELOPE > LEGACY_READ_ENVELOPE {
+        TAIL_ENVELOPE
+    } else {
+        LEGACY_READ_ENVELOPE
+    };
 
 /// The bare report's size bound with every entry now held.
 fn bound_now(t: &Table) -> usize {
@@ -871,8 +885,7 @@ impl Shared {
     fn apply(&self, reply: LegacyReply, sent: Sent) {
         {
             let mut t = lock(&self.table);
-            t.answers
-                .retain(|answer| !sent.answers.iter().any(|a| a.id == answer.id));
+            Self::ack_reads(&mut t, sent.answers.into_iter().map(|answer| answer.id));
             for (id, registration, version) in sent.running {
                 if let Some(task) = t.tasks.get_mut(&id)
                     && task.registration == Some(registration)
@@ -894,6 +907,17 @@ impl Shared {
             {
                 task.terminal_confirmed = true;
             }
+        }
+    }
+
+    fn ack_reads(t: &mut Table, ids: impl IntoIterator<Item = String>) {
+        for id in ids {
+            t.answers.retain(|answer| answer.id != id);
+            t.recent_read_acks.retain(|previous| previous != &id);
+            if t.recent_read_acks.len() == RECENT_READ_ACKS {
+                t.recent_read_acks.pop_front();
+            }
+            t.recent_read_acks.push_back(id);
         }
     }
 
@@ -938,14 +962,28 @@ impl Shared {
                 None => {}
             }
         }
-        let mut queued = false;
         for order in &orders.reads {
             if t.answers.len() == wire::MAX_READS_PER_ORDER {
                 break; // The server keeps asking for outstanding reads.
             }
-            if replaced(&t, &order.task_id) || t.answers.iter().any(|a| a.id == order.id) {
+            if replaced(&t, &order.task_id)
+                || t.recent_read_acks.contains(&order.id)
+                || t.answers.iter().any(|a| a.id == order.id)
+            {
                 continue;
             }
+            // Limit the raw range before cleaning and serializing. Once
+            // queued, this exact answer is kept until acknowledgement.
+            let shortened;
+            let order = if !t.paged && order.max > LEGACY_READ_MAX {
+                shortened = ReadOrder {
+                    max: LEGACY_READ_MAX,
+                    ..order.clone()
+                };
+                &shortened
+            } else {
+                order
+            };
             let a = match t.tasks.get(&order.task_id) {
                 Some(task) => {
                     Self::expire_task(task);
@@ -954,12 +992,9 @@ impl Shared {
                 None => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
             };
             t.answers.push(a);
-            queued = true;
         }
-        drop(t);
-        if queued {
-            self.wake.notify_one();
-        }
+        // The transport is already running. Use its normal cadence for
+        // answers; even fresh IDs from a looping peer cannot self-wake it.
     }
 
     /// A task's process is gone and its output read: record how it ended.

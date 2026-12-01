@@ -329,7 +329,10 @@ async fn large_snapshot_keeps_the_cutoff_and_serves_stop_and_reads_while_paging_
         s,
         true,
         TaskOrders {
-            reads: vec![read],
+            reads: vec![ReadOrder {
+                id: wire::read_id(2),
+                ..read
+            }],
             ..Default::default()
         },
     );
