@@ -565,7 +565,8 @@ and sweep deferrals:
 ```
 
 Other dispositions are `conflict`, `sweep_pending`, and `control` (no
-`accepted`). Match an ack to the outstanding position **and** its expected
+`accepted`). `kind` must be a JSON string matching the exact literal.
+Match an ack to the outstanding position **and** its expected
 successor before advancing. Never infer acknowledgement from `next` alone.
 Ignore callbacks from a superseded local transport before applying any
 orders, liveness updates or progress (including callbacks from before a
@@ -656,6 +657,16 @@ next complete snapshot. The sweep cursor and done flag survive reboot;
 finish the sweep before letting another page overwrite marks. Do not use
 an open/partial snapshot to infer omissions or restart losses. The separate
 two-minute `runner_unreachable` rule and owner decision §9 Q8 still apply.
+
+**Integration gates (L2/L3/L4).** Run a snapshot larger than one message,
+with Stop and read delivery during page submission and while sweeping.
+Drop a final-page ack, restart the server mid-sweep, and reconnect the
+runner: exact replay must acknowledge the page without repeating a lost
+transition or wake. Verify that a post-cutoff start survives, a superseded
+transport callback has no effect, and a same-tenure rotation preserves
+paging while invalidating the old credential. Exercise both legacy
+pairings and verify that neither a delayed v1 report nor a partial page
+can reconcile omissions after paging activates.
 
 ## 4. Waking the agent
 

@@ -425,27 +425,17 @@ pub enum Disposition {
 impl<'de> Deserialize<'de> for Disposition {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Kind {
-            Ack,
-            Conflict,
-            SweepPending,
-            Control,
-        }
-        #[derive(Deserialize)]
         struct Fields {
-            kind: Kind,
+            kind: String,
             accepted: Option<Position>,
         }
         let Fields { kind, accepted } = object_only(d)?;
-        match (kind, accepted) {
-            (Kind::Ack, Some(accepted)) => Ok(Self::Ack { accepted }),
-            (Kind::Conflict, None) => Ok(Self::Conflict),
-            (Kind::SweepPending, None) => Ok(Self::SweepPending),
-            (Kind::Control, None) => Ok(Self::Control),
-            _ => Err(D::Error::custom(
-                "invalid accepted position for disposition",
-            )),
+        match (kind.as_str(), accepted) {
+            ("ack", Some(accepted)) => Ok(Self::Ack { accepted }),
+            ("conflict", None) => Ok(Self::Conflict),
+            ("sweep_pending", None) => Ok(Self::SweepPending),
+            ("control", None) => Ok(Self::Control),
+            _ => Err(D::Error::custom("invalid paging disposition")),
         }
     }
 }
@@ -1025,5 +1015,37 @@ mod tests {
         assert_eq!(parsed.forget, [id]);
         assert_eq!(parsed.reads.len(), 1);
         assert_eq!(parsed.reads[0].id, rd);
+    }
+
+    #[test]
+    fn disposition_kind_must_be_an_exact_string_literal() {
+        let id = task_id(1);
+        let rd = read_id(2);
+        for (kind, valid) in [
+            (json!({"ack": null}), false),
+            (json!("Ack"), false),
+            (json!("ack "), false),
+            (json!("ack"), true),
+        ] {
+            let body = json!({
+                "progress": {
+                    "next": {"snapshot": 2, "page": 0},
+                    "sweep_pending": false,
+                    "disposition": {"kind": kind, "accepted": Position::FIRST},
+                },
+                "orders": {"stop": [id], "reads": [{"id": rd, "task_id": id, "max": 1}]},
+            });
+            let (progress, orders) = Reply::parse(body.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                progress.map(|p| p.disposition),
+                valid.then_some(Disposition::Ack {
+                    accepted: Position::FIRST,
+                }),
+                "{body}"
+            );
+            assert_eq!(orders.stop, std::slice::from_ref(&id));
+            assert_eq!(orders.reads.len(), 1);
+            assert_eq!(orders.reads[0].id, rd);
+        }
     }
 }
