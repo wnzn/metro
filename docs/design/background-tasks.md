@@ -127,7 +127,8 @@ runner serves and placed in system prompts, so it is validated strictly in
 - `os`: one of the three, else `other` (shown "Unknown OS").
 - `os_version`: at most 64 chars, kept only from `[A-Za-z0-9 ._()/+-]`;
   anything else is dropped (field becomes null). This is the prompt-injection
-  guard.
+  guard. Letters and spaces can still spell words, so prompts show it as a
+  quoted reported value.
 - `arch`: `[a-z0-9_]{1,16}`, else null.
 - `shell`: `/bin/sh` or `cmd.exe`, else null. `sandbox`: `none` or `docker`.
 - `features`: known values only (`tasks_v1`); unknown ones are ignored.
@@ -169,8 +170,15 @@ One crate, so the standalone runner, the desktop runner and the server agree:
 
 - `Platform`, `Features` with the validation above (`Platform::sanitize`).
 - `TaskReport`, `ReportedTask`, `Ended`, `ReadAnswer` (runner → server) and
-  `TaskOrders`, `StopOrder`, `ReadOrder` (server → runner), with bounds and
-  `parse` that rejects oversize bodies, as `report.rs` does.
+  `TaskOrders`, `ReadOrder` (server → runner), with bounds. Both are parsed
+  entry by entry, so one bad entry never wedges the channel (§3.4); only an
+  unusable body (oversize, not an object, bad `instance` or `gen`) is
+  refused as a whole. Unknown fields are ignored; an unknown state, `how`
+  or `reason` parses as `unknown`. Anything new that a peer must act on
+  needs a new feature name (for example `tasks_v2`) and is used only when
+  the other side announced it.
+- `StartArgs`, `StartResult` (the start job), `clean_output` and `tail_of`
+  (output text), `exit_code_from` (Windows exit codes as `u32`).
 - Constants: `TAIL_BYTES = 4096`, `RING_BYTES = 1 MiB`,
   `READ_MAX = 64 KiB`, `REPORT_EVERY = 2 s`, `STOP_GRACE = 5 s`,
   `RETAIN_ENDED = 30 min`, `MAX_REPORT_BYTES = 512 KiB`.
@@ -231,7 +239,17 @@ Docker containers for tasks get the extra labels
 - Ended tasks keep their buffer for `RETAIN_ENDED` so the woken agent can
   read more output, then are dropped.
 - Output text sent anywhere is lossy UTF-8 with control characters other
-  than `\n` and `\t` replaced, and ANSI escapes stripped.
+  than `\n` and `\t`, and invisible or bidirectional formatting characters
+  (every Unicode `Cf` character, supplementary-plane tags included, plus
+  U+2028/U+2029: `is_format_char`, the same predicate labels and incoming
+  text are checked with), replaced by U+FFFD; `\r\n` and a lone `\r`
+  become `\n`; ANSI escapes are stripped. An escape never consumes `\r` or
+  `\n`, and every form (CSI parameters and intermediates, OSC/DCS/APC/PM/SOS
+  strings, `ESC x`) shares one budget of 1 KiB after the `ESC`
+  (`MAX_ESCAPE_STRING`), checked before each character, so a multibyte
+  character never crosses it (`clean_output`). It is
+  still untrusted: whoever wraps it in `<task-output id=…>…</task-output>`
+  escapes anything in it that looks like the closing delimiter.
 
 ### 3.4 The task channel: `POST /v1/runner/tasks`
 
@@ -266,12 +284,35 @@ Request:
 }
 ```
 
-`ended.how` is `exited` (with `code` or `signal`), `stopped`
-(`reason`: `requested` | `runner_shutdown` | `server_unknown`) or `failed`
-(`reason`: `wait_failed`). `instance` is random per process (standalone) or
+`ended.how` is `exited` (with exactly one of `code` or `signal`),
+`stopped` (`reason`: `requested` | `runner_shutdown` | `server_unknown`,
+with the exit `code` or `signal` when known) or `failed` (`reason`:
+`wait_failed`). Exit codes are reported with `exit_code_from`, so a Windows
+code is its `u32` value. `instance` is random per process (standalone) or
 per app start (desktop). `gen` is the table's counter when the report was
 taken. Every report lists **every** task the runner holds (it is a full
 report).
+
+- An ended entry always carries its final tail until a report holding it
+  has been acknowledged (`200`); a running entry carries its tail only when
+  it changed. `ended_at` is `max(now, started_at)` (`ReportedTask::ended`),
+  and the server accepts an `ended_at` before `started_at` (a clock step).
+- To stay within `MAX_REPORT_BYTES`, the runner leaves out (and sends
+  later) running tasks' tails first, then read answers, then ended tasks'
+  final tails, never a task entry (`TaskReport::shrink_to_fit`). A tail it
+  left out doesn't count as acknowledged.
+- Values a peer doesn't know parse as `unknown` (state, `how`, `reason`);
+  the server treats such a task as ended (§3.6).
+
+The server parses the report entry by entry (`TaskReport::parse_lenient`).
+An entry that doesn't parse or validate, or whose id is listed more than
+once, is left out; its task id goes into `stop` + `forget` of the response,
+and a rejected read answer fails the read that waits for it. Only a body
+that can't be used at all is refused: `413` when larger than
+`MAX_REPORT_BYTES`, `400` when it isn't a JSON object, `instance` or `gen`
+is invalid, `tasks` is missing or not an array (`null` included: the list
+is authoritative, so the start-up report sends `"tasks": []`), or `reads` is
+present but not an array (`reads` may be omitted).
 
 Response `200`:
 
@@ -286,14 +327,43 @@ Response `200`:
 - `reads`: answer in the next report (`offset: null` means the last `max`
   bytes). At most 4 per response.
 
-Status handling, consistent with job heartbeats:
+The response body is at most `MAX_REPORT_BYTES`, the runner's receive
+limit. The server builds it with `TaskOrders::into_response`: when it would
+be larger, `forget` ids are left out first, then read orders (both are sent
+in a later response; a missing `forget` only delays dropping a record).
+`stop` ids are never left out: if they alone don't fit, the server answers
+`413` with no body, which the runner maps to stop-all. A report that
+`parse_lenient` accepts can't cause this by itself (each rejected entry
+costs more bytes in the request than its id in `stop`), only together with
+many rows in `stopping`.
+
+The runner also reads the response entry by entry (`TaskOrders::parse`):
+every valid `stop` and `forget` id is applied, a malformed id or read order
+is skipped, and read orders beyond 4 valid ones are ignored. Only a body
+that isn't a JSON object (or is larger than `MAX_REPORT_BYTES`) is
+unusable, and the runner treats it like a transport failure (retry).
+
+Status handling (`ReportOutcome::of_status`), consistent with job
+heartbeats:
 
 - `401`: the credential is refused (revoked, rotated away, Space deleted):
-  **stop every task this runner holds** and stop reporting. A task never
-  outlives its credential.
+  **stop every task this runner holds** and stop reporting.
 - `404`/`405`: the server doesn't know tasks (it was downgraded): stop every
   task (fail closed).
-- other errors and transport failures: retry; never stop because of them.
+- `400`/`413`/`422`: the server can't use the report at all, and sending it
+  again wouldn't help: stop every task (fail closed).
+- other statuses (`5xx`, `429`, …) and transport failures: retry; never
+  stop because of them.
+
+Runners feed every exchange to `Supervision` (`record(status | transport
+failure)`, then `must_stop_all`), which applies these rules and records the
+last accepted (`200`) exchange.
+
+**No supervision lease** (owner decision, §9 Q8): a runner never stops its
+tasks because it can't reach the server. Tasks keep running through an
+outage; once the runner reaches the server again, any pending Stop (in
+`stop`) and any credential refusal (`401` and the other stop-all statuses)
+take effect at that exchange.
 
 ### 3.5 Shutdown and crash
 
@@ -327,8 +397,13 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
 - `ended` → in one transaction: set the ended state and fields, store
   `final_tail` (≤ 4 KiB), write the `task_ended` event, insert the
   `pending_wakes` row (§4). Ended rows the runner still reports are ignored
-  (idempotent).
+  (idempotent), except that an ended row whose `final_tail` is still null
+  takes the first tail reported for it later (the runner deferred it, §3.4).
+- `failed` (any reason), an unknown `how` and an unknown state are stored as
+  `lost` / `runner_lost`, keeping any exit code or signal reported.
 - Rows in `stopping` are listed in `stop` on every response until they end.
+- An entry `parse_lenient` rejected counts as omitted (below), and its id
+  is in `stop` + `forget`.
 
 **Lost**, for `running`/`stopping` rows of this `runner_key`:
 
@@ -939,6 +1014,18 @@ All decided by the owner; nothing here is open.
    `workspace.shell` keeps `--network=none` (§3.2, §5.5, §6). Docs and the
    security notes say so.
 7. **Lost timeout:** fixed at 2 minutes (`LOST_AFTER`), not a setting.
+8. **No supervision lease:** background tasks keep running while the runner
+   can't reach the server; there is no timer on the runner that stops them.
+   Once it reconnects, any Stop or credential refusal takes effect (stop-all
+   on `401`, `404`/`405`, `400`/`413`/`422`, as in §3.4). Accepted risk:
+   during an outage nobody can stop a task from Metro (only on the runner's
+   machine), and revoking or rotating away a runner token, removing the
+   runner or deleting the Space only stops its tasks once the runner
+   reconnects. The server still marks them `lost` / `runner_unreachable`
+   after `LOST_AFTER` (2 minutes) and wakes the agent (§3.6, §4), so the
+   room learns of it; if the runner reconnects still holding them, it is
+   told to stop them. Docs (L9: `docs/runner.md`, `docs/runners.md`,
+   `docs/spaces.md`) must state this behaviour and the risk.
 
 ## 10. Composer control for the Space's command policy
 
