@@ -67,6 +67,9 @@ const DRAIN: Duration = Duration::from_secs(2);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(8);
 /// How long a shutdown's last report may take.
 const LAST_REPORT_WAIT: Duration = Duration::from_secs(5);
+/// Request budget, not the control poll interval. Shutdown still has its
+/// own outer deadline, and rotation can cancel either kind of exchange.
+const PAGED_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTTING_DOWN: &str = "this computer's runner is stopping, so it starts no new tasks";
 const REFUSED: &str = "the Metro server no longer accepts this computer's runner for background \
      tasks, so it starts no new ones (its tasks were stopped)";
@@ -956,10 +959,9 @@ impl Shared {
         };
         let send = async {
             if matches!(packet, Packet::Paged(_)) {
-                // A slow data page must yield to the next control poll.
-                // Its exact bytes are still outstanding after cancellation.
+                // A timed-out page keeps its exact bytes for the next turn.
                 tokio::time::timeout(
-                    wire::REPORT_EVERY,
+                    PAGED_EXCHANGE_TIMEOUT,
                     self.hosted.task_exchange(&token, path, body),
                 )
                 .await

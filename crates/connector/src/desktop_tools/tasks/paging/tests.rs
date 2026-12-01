@@ -74,6 +74,7 @@ fn control(
     orders: TaskOrders,
 ) -> protocol::Request {
     p.next_control = Instant::now();
+    p.last_was_control = false;
     let req = plan(p, s).unwrap();
     let parsed = protocol::Request::parse(&req.body).unwrap().request;
     assert!(parsed.page.is_none());
@@ -89,6 +90,132 @@ fn control(
         orders,
     );
     parsed
+}
+
+#[tokio::test]
+async fn slow_http_control_and_pages_both_progress() {
+    use axum::{Router, body::Bytes, routing::post};
+
+    let task_id = wire::task_id(1);
+    let read_id = wire::read_id(1);
+    let (events, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new()
+        .route(
+            protocol::OPEN_PATH,
+            post(|| async {
+                protocol::OpenReply {
+                    epoch: 1,
+                    next: protocol::Position::FIRST,
+                    sweep_pending: false,
+                }
+                .encode()
+                .unwrap()
+            }),
+        )
+        .route(
+            protocol::REPORT_PATH,
+            post({
+                let task_id = task_id.clone();
+                let read_id = read_id.clone();
+                move |body: Bytes| {
+                    let (events, task_id, read_id) =
+                        (events.clone(), task_id.clone(), read_id.clone());
+                    async move {
+                        let req = protocol::Request::parse(&body).unwrap().request;
+                        let mut orders = TaskOrders::default();
+                        let (next, disposition) = if let Some(page) = req.page {
+                            assert_eq!(page.position.snapshot, 1);
+                            events
+                                .send(if page.final_page {
+                                    "final page"
+                                } else {
+                                    "page"
+                                })
+                                .unwrap();
+                            // The old transport discarded this valid ACK.
+                            tokio::time::sleep(wire::REPORT_EVERY + Duration::from_millis(100))
+                                .await;
+                            (
+                                page.position.after(page.final_page).unwrap(),
+                                protocol::Disposition::Ack {
+                                    accepted: page.position,
+                                },
+                            )
+                        } else {
+                            let next = if let Some(answer) = req.reads.first() {
+                                assert_eq!(answer.id, read_id);
+                                assert_eq!(answer.text.as_deref(), Some("slow output"));
+                                events.send("read answer").unwrap();
+                                protocol::Position::FIRST.after(false).unwrap()
+                            } else {
+                                events.send("control").unwrap();
+                                orders.stop.push(task_id.clone());
+                                orders.reads.push(ReadOrder {
+                                    id: read_id,
+                                    task_id,
+                                    offset: Some(0),
+                                    max: 32,
+                                });
+                                protocol::Position::FIRST
+                            };
+                            // Control is already due when this response returns.
+                            // Increasing the timeout alone still starves the page.
+                            tokio::time::sleep(wire::REPORT_EVERY + Duration::from_millis(100))
+                                .await;
+                            (next, protocol::Disposition::Control)
+                        };
+                        protocol::Reply {
+                            progress: protocol::Progress {
+                                next,
+                                sweep_pending: false,
+                                disposition,
+                            },
+                            orders,
+                        }
+                        .encode()
+                        .unwrap()
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let token = Secret::new("fixture");
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        Hosted::new(&url).unwrap(),
+        token.clone(),
+        None,
+        Vec::new(),
+    );
+    let stopped = {
+        let mut table = lock(&host.shared.table);
+        let stopped = insert(&mut table, 1, b"slow output");
+        for n in 2..=protocol::MAX_PAGE_TASKS as u64 + 1 {
+            insert(&mut table, n, b"");
+        }
+        stopped
+    };
+    assert!(!host.observe_claim(host.claim_stamp(&token), PagingOffer::Epoch(0)));
+    let result = tokio::time::timeout(Duration::from_secs(20), async {
+        for expected in ["control", "page", "read answer", "final page"] {
+            assert_eq!(observed.recv().await, Some(expected));
+        }
+        // Wait for application of the last ACK, not just its HTTP request.
+        loop {
+            if lock(&host.shared.cred).paging.as_ref().unwrap().completed == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    host.stop_channel().await;
+    server.abort();
+    result.expect("slow control and pages must both complete");
+    assert_eq!(*stopped.borrow(), Some(EndedReason::Requested));
 }
 
 #[tokio::test]

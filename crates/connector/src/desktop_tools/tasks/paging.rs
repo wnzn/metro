@@ -55,6 +55,7 @@ pub(super) struct Paging {
     page_deferred: bool,
     conflict: bool,
     next_control: Instant,
+    last_was_control: bool,
     next_snapshot: Instant,
     page_retry: Instant,
     pub completed: u64,
@@ -81,6 +82,7 @@ impl Paging {
             page_deferred: false,
             conflict: false,
             next_control: now,
+            last_was_control: false,
             next_snapshot: now,
             page_retry: now,
             completed: 0,
@@ -115,8 +117,19 @@ impl Paging {
             });
         }
         let epoch = self.epoch?;
-        if now >= self.next_control {
+        let control_due = now >= self.next_control;
+        if !control_due || self.last_was_control {
+            // A slow control can already be due again when it returns.
+            // Give an eligible page its turn even in that case. Conversely,
+            // a page never gets two turns while control is due.
+            if let Some(page) = self.plan_page(instance, epoch, table, finalizing, now) {
+                self.last_was_control = false;
+                return Some(page);
+            }
+        }
+        if control_due {
             self.next_control = now + wire::REPORT_EVERY;
+            self.last_was_control = true;
             let mut request = protocol::Request {
                 instance: instance.into(),
                 epoch,
@@ -140,6 +153,17 @@ impl Paging {
                 kind: RequestKind::Control(request.reads.into_iter().map(|r| r.id).collect()),
             });
         }
+        None
+    }
+
+    fn plan_page(
+        &mut self,
+        instance: &str,
+        epoch: u64,
+        table: &mut Table,
+        finalizing: bool,
+        now: Instant,
+    ) -> Option<Exchange> {
         if self.conflict
             || now < self.page_retry
             || (self.sweep && (self.pending.is_none() || self.page_deferred))
@@ -185,6 +209,7 @@ impl Paging {
                     "Task paging cursor diverged; only Stop and output reads are being polled.",
                 );
                 self.next_control = Instant::now();
+                self.last_was_control = false;
                 lock(&shared.table).paged = true;
                 true
             }
