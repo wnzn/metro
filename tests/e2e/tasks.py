@@ -652,6 +652,8 @@ def run_tasks(server, runner, timeout):
         child.kill()
         child.wait(timeout=remaining(deadline))
         children.remove(standalone)
+        require(all(proc_identity(pid) == identity for pid, identity in ids),
+                "the recorded task processes did not survive the old runner's SIGKILL")
         start_runner()
         died()
         _, payload = end(after, task)
