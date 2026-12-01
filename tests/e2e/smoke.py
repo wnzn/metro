@@ -298,16 +298,21 @@ def start_server(stack, server, state, env, users, model, deadline):
     stack.callback(thread.join, 3)
     stack.callback(model.shutdown)
     port = server_port()
-    children = [start_child(stack, "server", server, state, env | {
+    children = [launch_server(stack, server, state, env, users, model, port)]
+    wait_for_server(port, children, model, deadline)
+    return port, children
+
+
+def launch_server(stack, server, state, env, users, model, port):
+    """Launch a server with the existing fixture model and database."""
+    return start_child(stack, "server", server, state, env | {
         "METRO_BIND": f"{HOST}:{port}",
         "METRO_DB": str(state / "metro.sqlite"),
         "METRO_DEV_USERS": json.dumps(users),
         "METRO_MODEL_BASE_URL": f"http://{HOST}:{model.server_port}/v1",
         "METRO_MODEL": MODEL,
         "METRO_MODEL_API_KEY": MODEL_KEY,
-    })]
-    wait_for_server(port, children, model, deadline)
-    return port, children
+    })
 
 
 def request(port, deadline, token, method, path, *, body=None, expect=None, read_json=False,

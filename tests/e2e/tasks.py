@@ -7,11 +7,13 @@ Optional gates: METRO_TEST_TASK_DOCKER_IMAGE (pinned Node Alpine image,
 already present locally), or METRO_TEST_BUILTIN_DESKTOP_BIN (Linux launcher).
 METRO_TEST_STANDALONE_PAGING=1 uses the real negotiated standalone wire;
 METRO_TEST_STANDALONE_PAGING=wide also exercises a full multi-page snapshot.
+METRO_TEST_STANDALONE_RECEIPTS=1 checks terminal commit and lost-ACK replay.
 """
 
 from collections import deque
 from contextlib import ExitStack, closing
 from functools import partial
+import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -32,8 +34,8 @@ from urllib.parse import urlencode, urlsplit
 
 from smoke import (
     HOST, MAX_BODY, SPACES, OpenAIModel, check_processes, clean_env, content_parts, create_space,
-    issue_token, main, proc_identity, read_events, remaining, request, require, start_child, start_server,
-    temp_state, terminate, text_reply, tool_reply,
+    issue_token, launch_server, main, proc_identity, read_events, remaining, request, require,
+    start_child, start_server, temp_state, terminate, text_reply, tool_reply, wait_for_server,
 )
 
 
@@ -41,7 +43,7 @@ TASK_TOOLS = {"workspace_task_" + name for name in ("start", "list", "output", "
 FIXTURE_LIFETIME = 90
 
 
-def fixture_process(root, tag, release, exit_code, tree, lifetime=FIXTURE_LIFETIME):
+def fixture_process(root, tag, release, exit_code, tree, lifetime=FIXTURE_LIFETIME, final_line=None):
     """An in-group watchdog; it can clean up even after the runner is gone."""
     root = Path(root)
     group = os.getpgrp()
@@ -74,6 +76,8 @@ def fixture_process(root, tag, release, exit_code, tree, lifetime=FIXTURE_LIFETI
                 pass
             kill_own_group()
         if release == "release" and (root / f"release-{tag}").is_file():
+            if final_line is not None:
+                print(final_line, flush=True)
             return int(exit_code)
         time.sleep(0.05)
 
@@ -94,7 +98,7 @@ def fixture_cleanup(root):
 
 
 def fixture_command(root, tag, output=None, *, gated=False, exit_code=0, tree=False,
-                    check_env=False, lifetime=FIXTURE_LIFETIME):
+                    check_env=False, lifetime=FIXTURE_LIFETIME, final_line=None):
     prefix = ('if [ "${METRO_RUNNER_TOKEN+x}" = x ]; then echo token-present; '
               'else echo clean-env; fi; ') if check_env else ""
     if output is not None:
@@ -102,7 +106,7 @@ def fixture_command(root, tag, output=None, *, gated=False, exit_code=0, tree=Fa
     return prefix + "exec " + shlex.join([
         sys.executable, str(Path(__file__).resolve()), "--fixture-process", str(root), tag,
         "release" if gated else "-", str(exit_code), "tree" if tree else "-",
-        str(lifetime),
+        str(lifetime), *([] if final_line is None else [final_line]),
     ])
 
 
@@ -181,6 +185,10 @@ class RunnerWire(ThreadingHTTPServer):
         self.stops = set()
         self.read_orders = set()
         self.read_answers = set()
+        self.terminal_acks = []
+        self.hold_after_first_terminal = False
+        self.drop_first_terminal = False
+        self.paused = False
 
     def observe(self, path, body, status, headers, response):
         with self.lock:
@@ -198,14 +206,23 @@ class RunnerWire(ThreadingHTTPServer):
             sent = json.loads(body)
             page = sent.get("page")
             disposition = reply["progress"]["disposition"]
-            if page and disposition == {"kind": "ack", "accepted": page["position"]}:
+            drop_reply = False
+            if page and disposition.get("kind") == "ack" and disposition.get("accepted") == page["position"]:
                 pos = page["position"]
                 self.pages[sent["epoch"], pos["snapshot"], pos["page"]] = (
                     page["final"], {task["id"] for task in page["tasks"] if task["state"] == "running"},
                 )
+                ids = disposition.get("terminal_ids", [])
+                if ids:
+                    self.terminal_acks.append((sent["epoch"], pos["snapshot"], pos["page"],
+                                               hashlib.sha256(body).digest(), tuple(ids)))
+                    if self.hold_after_first_terminal and len(self.terminal_acks) == 1:
+                        self.paused = True
+                        drop_reply = self.drop_first_terminal
             self.stops.update(reply["orders"].get("stop", []))
             self.read_orders.update((r["id"], r["task_id"]) for r in reply["orders"].get("reads", []))
             self.read_answers.update((r["id"], r["task_id"]) for r in sent.get("reads", []) if r["ok"])
+            return drop_reply
 
     def assert_legacy(self):
         with self.lock:
@@ -230,6 +247,11 @@ class RunnerWireHandler(BaseHTTPRequestHandler):
             require(0 <= length <= MAX_BODY, "runner relay request exceeds its bound")
             self.connection.settimeout(10)
             body = self.rfile.read(length)
+            with relay.lock:
+                paused = relay.paused
+            if paused:
+                self.send_error(503)
+                return
             if relay.legacy and self.path == CLAIM_PATH:
                 claim = json.loads(body)
                 if isinstance(claim.get("runner"), dict):
@@ -249,7 +271,9 @@ class RunnerWireHandler(BaseHTTPRequestHandler):
                 forwarded = {name.lower(): value for name, value in upstream.getheaders()
                              if name.lower() in ("content-type", "metro-tasks-paging", "metro-tasks-fence",
                                                  "x-metro-runner-update")}
-                relay.observe(self.path, body, upstream.status, forwarded, response)
+                if relay.observe(self.path, body, upstream.status, forwarded, response):
+                    self.close_connection = True  # Deliberately lose one committed ACK.
+                    return
                 self.send_response(upstream.status)
             for name, value in forwarded.items():
                 self.send_header(name, value)
@@ -981,6 +1005,144 @@ def run_standalone_paging(server, runner, timeout):
           "correlated read order/answer and member Stop. Terminal receipt replay not tested.")
 
 
+def assert_one_terminal_wake(call, user, room, tid, reply):
+    events = read_events(call, user, room)
+    ends = [json.loads(e["text"]) for e in events if e["kind"] == "task_ended"
+            and json.loads(e["text"])["task_id"] == tid]
+    wakes = [e for e in events if tid in (e.get("activity") or {}).get("woken_by", [])]
+    replies = [e for e in events if e["kind"] == "agent" and e["text"] == reply]
+    require(len(ends) == len(wakes) == len(replies) == 1
+            and wakes[0]["activity"]["id"] == replies[0]["activity"]["id"],
+            "terminal task did not produce exactly one end, wake and reply")
+    return ends[0]
+
+
+def run_terminal_receipt_case(server, runner, deadline, *, lose_ack):
+    users = {"alice": secrets.token_hex(24)}
+    alice = users["alice"]
+    with temp_state() as directory, ExitStack() as stack:
+        state = Path(directory)
+        control = state / "fixture-processes"
+        control.mkdir(mode=0o700)
+        stack.callback(fixture_cleanup, control)
+        workspace = state / "workspace"
+        workspace.mkdir()
+        model = TaskModel()
+        env = clean_env(directory)
+        port, children = start_server(stack, server, state, env, users, model, deadline)
+        call = partial(request, port, deadline)
+        wait = partial(wait_for, children, model, deadline)
+        wire = runner_wire(stack, port)
+        wire.hold_after_first_terminal = True
+        wire.drop_first_terminal = lose_ack
+        sid = create_space(call, alice, "Terminal receipt")
+        space = f"{SPACES}/{sid}"
+        room = f"{space}/rooms/lobby"
+        token = issue_token(call, alice, f"{space}/runner-token", "issue receipt runner token")
+        children.append(start_child(stack, "receipt runner", runner, state, env | {
+            "METRO_RUNNER_TOKEN": token,
+            "METRO_SERVER_URL": f"http://{HOST}:{wire.server_port}",
+            "METRO_WORKSPACE": str(workspace),
+            "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
+        }))
+        call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
+
+        def wire_probe(observe, what):
+            def probe():
+                with wire.lock:
+                    require(not wire.error, wire.error)
+                    return observe()
+            return wait(probe, what)
+
+        wire_probe(lambda: wire.heads, "a negotiated standalone head")
+        ids = []
+
+        def started(result):
+            ids.append(start_id(result, "ready"))
+            return text_reply("receipt task started")
+
+        model.steps.extend([
+            model.first("receipt start", lambda: model.call("workspace_task_start",
+                command=fixture_command(control, "receipt", "ready", gated=True, exit_code=7,
+                                        final_line="terminal-final"), label="receipt fixture")),
+            model.result(started, "Started background task"),
+        ])
+        call(alice, "POST", f"{room}/messages", body={"text": "@agent receipt start", "invoke_agent": True})
+
+        def wait_reply(text):
+            return wait(lambda: any(e["kind"] == "agent" and e["text"] == text
+                                     for e in read_events(call, alice, room)), text)
+
+        wait_reply("receipt task started")
+        tid, = ids
+        wire_probe(lambda: any(tid in running for _, running in wire.pages.values()),
+                   "the task's acknowledged running page")
+        running, = call(alice, "GET", f"{space}/tasks?state=running", read_json=True)["tasks"]
+        require(running["id"] == tid and "terminal-final" not in (running["tail"] or ""),
+                "receipt fixture's terminal marker appeared while the task was running")
+        reply = "terminal receipt wake"
+        model.steps.append(model.notice(ids, lambda: text_reply(reply), wake=True, tail="terminal-final"))
+        (control / "release-receipt").touch()
+
+        receipt = wire_probe(lambda: wire.terminal_acks[0] if wire.terminal_acks else None,
+                             "a committed terminal page acknowledgement")
+        epoch, snapshot, page, digest, terminal_ids = receipt
+        uri = f"{(state / 'metro.sqlite').as_uri()}?mode=ro"
+
+        def verify_durable_receipt():
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                head = db.execute(
+                    "SELECT epoch, receipt_snapshot, receipt_page, receipt_digest, receipt_terminal_ids "
+                    "FROM runner_task_paging WHERE runner_key=?", (f"space:{sid}",)).fetchone()
+                require(head and head[:4] == (epoch, snapshot, page, digest)
+                        and json.loads(head[4] or "[]") == [tid] and terminal_ids == (tid,),
+                        "terminal receipt was not durably tied to the exact acknowledged page")
+                require(db.execute(
+                    "SELECT final_tail, final_tail_confirmed, exit_code FROM runner_tasks WHERE id=?",
+                    (tid,)).fetchone() == ("ready\nterminal-final\n", 1, 7),
+                    "durable terminal receipt did not confirm the final task tail")
+
+        verify_durable_receipt()
+        # Let the original wake complete before replay so the two runs
+        # cannot merely coalesce in an in-memory wake batch.
+        wait_reply(reply)
+        assert_one_terminal_wake(call, alice, room, tid, reply)
+        if lose_ack:
+            # The runner stays alive with its pending page. The relay
+            # discarded its ACK and returns 503 until the restarted server
+            # is ready, so no intervening retry can accidentally succeed.
+            old, _ = children[0]
+            old.kill()
+            old.wait(timeout=min(5, remaining(deadline)))
+            children[0] = launch_server(stack, server, state, env, users, model, port)
+            wait_for_server(port, children, model, deadline)
+            verify_durable_receipt()
+        with wire.lock:
+            wire.paused = False
+        if lose_ack:
+            replay = wire_probe(lambda: wire.terminal_acks[1] if len(wire.terminal_acks) > 1 else None,
+                                "exact terminal page replay after server restart")
+            require(replay == receipt, "replayed page or durable terminal acknowledgement changed")
+        wire_probe(lambda: any(key[0] == epoch and key[1] > snapshot for key in wire.pages),
+                   "the runner to consume the receipt and advance to another snapshot")
+        end = assert_one_terminal_wake(call, alice, room, tid, reply)
+        require(end["state"] == "exited" and end["exit_code"] == 7,
+                "terminal event did not preserve the fixture's exit status")
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            require(not db.execute("SELECT 1 FROM pending_wakes WHERE task_id=?", (tid,)).fetchone(),
+                    "a duplicate wake was still queued after terminal acknowledgement")
+        check_processes(children, model)
+
+
+def run_standalone_receipts(server, runner, timeout):
+    deadline = time.monotonic() + timeout
+    run_terminal_receipt_case(server, runner, deadline, lose_ack=False)
+    print("PASS: standalone paged terminal receipt durably confirmed the final tail and one wake.")
+    run_terminal_receipt_case(server, runner, deadline, lose_ack=True)
+    print("PASS: lost terminal ACK replayed byte-identical page after real server restart; "
+          "one end and wake, no duplicate pending wake.")
+
+
 def run_builtin_paging(server, timeout):
     """Opt-in Linux gate: real desktop launcher/bridge, with a UI stand-in."""
     require(sys.platform == "linux", "the built-in paging gate uses the Linux launcher layout")
@@ -1102,6 +1264,8 @@ if __name__ == "__main__":
         raise SystemExit(main(run_builtin_paging, binaries=("metro-server",), description=__doc__))
     if "METRO_TEST_TASK_DOCKER_IMAGE" in os.environ:
         gate = run_docker_network
+    elif "METRO_TEST_STANDALONE_RECEIPTS" in os.environ:
+        gate = run_standalone_receipts
     elif "METRO_TEST_STANDALONE_PAGING" in os.environ:
         gate = run_standalone_paging
     else:
