@@ -12,13 +12,14 @@ original test and runtime scope; merging the tests doesn't turn those
 checks into an integrated CI run, a release result or evidence of
 a person using the native desktop UI.
 
-- **Broad desktop checks:** the local NSH sweep at `0a27faf` recorded
-  1,293 tests with 15 failures. Rerunning the five affected suites at
-  baseline `7439bbb` recorded 134 tests and reproduced the same 15
-  failing test cases by suite and name: 11 in `savedWorkspaces.test.tsx`
+- **Early broad desktop checks:** the local NSH sweep at `0a27faf`
+  recorded 1,293 tests with 15 failures. The same 15 failed in a
+  134-test rerun at internal revision `7439bbb`: 11 in `savedWorkspaces.test.tsx`
   and one each in `SenderNotice.test.tsx`, `Replies.test.tsx`,
-  `Refs.test.tsx` and `LocalTools.test.tsx`. This is a baseline
-  comparison, not a passing broad sweep.
+  `Refs.test.tsx` and `LocalTools.test.tsx`. That comparison did not
+  establish a main-branch baseline. The exact upstream baseline
+  `b3fc81b` later passed all 134 tests in those five files. See the
+  [PR #39 CI follow-up](#pr-39-ci-follow-up-2026-12-01).
 - **L8 legacy standalone (`ca3fedc` test lane):** the builder reported
   `tests/e2e/tasks.py` passing locally with real Linux server and standalone runner binaries
   and a loopback scripted model. This covered runner OS and old-peer
@@ -101,6 +102,39 @@ unverified. The Windows workflow selects the exact native job-object
 tests, but no native execution result is recorded here.
 Manual native Linux desktop Start/Stop/wake, native Windows and macOS
 task use, and macOS crash behavior remain unverified.
+
+## PR #39 CI follow-up (2026-12-01)
+
+The [initial PR run, `46643254755`](https://github.com/wnzn/metro/actions/runs/46643254755),
+was not green. The checks after the fixes below were local, not a fresh
+passing CI run.
+
+- **Desktop:** the initial CI job reported 14 failures across five
+  files. The pinned harness locally reproduced those 14 at `f16fbb0`,
+  plus one additional startup request-count failure. All 134 tests in
+  the five affected files passed at exact upstream `b3fc81b`. After
+  fixing how Tasks and composer probes interact with Space
+  reconciliation, the builder's `99d5f89` (cherry-picked as `5d99994`)
+  passed `nsh check` and the full pinned NSH 0.6.1 harness:
+  **1,294 passed across 97 files, no failures or skips**.
+- **Rust job:** the job reached `tests/e2e/settings.py`, where an exact
+  attachment assertion rejected the newly reported `platform: null`.
+  `73c8860` (builder commit `80db4ef`) updates the test to verify the
+  field before check-in, after the runner reports, and on reattachment.
+  The builder reproduced the original failure on fresh `f16fbb0`
+  binaries and passed the patched settings test and downstream checks
+  locally: device connector, intelligence, schedules, library,
+  attachments, web search, Pages, agent Pages, the TUI PTY test, and
+  the separately built updater fixture.
+- **Packaging:** the initial workflow assertions still expected the old
+  debug build without `metro-desktop`. `3c1fcca` and `e050772` update
+  the expectations for one five-binary build and reject duplicate build
+  commands even when prefixed by environment assignments. Local full
+  packaging discovery passed **338 tests, 30 skipped, 0 failed**.
+- **Containers:** the initial job's browser gate passed **12/12**,
+  then the Docker network fixture failed because its runner exited
+  with status 2. The fixture failure is still under investigation;
+  earlier local Docker passes are not a pass of this job.
 
 ## Source only: Metro docs tools for agents (2026-12-01, local)
 
