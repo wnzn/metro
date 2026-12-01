@@ -133,9 +133,8 @@ runner serves and placed in system prompts, so it is validated strictly in
 - `shell`: `/bin/sh` or `cmd.exe`, else null. `sandbox`: `none` or `docker`.
 - `features`: known values only (`tasks_v1`); unknown ones are ignored.
 
-Stored durably in a new table, written only when the value changes (the
-server keeps the last written value per key in memory to avoid a write per
-claim):
+Stored durably in a new table. The database compares the values and orders
+observations even when two server processes briefly overlap:
 
 ```sql
 CREATE TABLE IF NOT EXISTS runner_hosts (
@@ -143,7 +142,8 @@ CREATE TABLE IF NOT EXISTS runner_hosts (
     platform    TEXT NOT NULL,               -- validated JSON object
     features    TEXT NOT NULL,               -- JSON array
     generation  INTEGER,                     -- dedicated token: runner generation, like runner_capabilities
-    reported_at INTEGER NOT NULL
+    reported_at INTEGER NOT NULL,            -- milliseconds; when the values changed
+    observed_at INTEGER NOT NULL             -- nanoseconds; latest accepted observation
 );
 ```
 
@@ -163,9 +163,10 @@ Semantics (implemented in L4):
   (never claimed on this database), or, for a dedicated token, no row for
   the Space's current runner generation (a new token claims afresh).
 - Every read (capabilities, runner views, the tasks list, runs) goes
-  through the database, so every server process on it agrees. A per-process
-  memory copy only throttles writes: a claim writes when the values differ
-  from what *this* process last wrote.
+  through the database, so every server process on it agrees. An unchanged
+  report advances `observed_at` but leaves `reported_at` unchanged. The
+  write rechecks the presented token for both runner kinds and refuses
+  older observations and superseded dedicated generations.
 
 ### 2.3 Where it shows
 
@@ -304,8 +305,9 @@ with the exit `code` or `signal` when known) or `failed` (`reason`:
 `wait_failed`). Exit codes are reported with `exit_code_from`, so a Windows
 code is its `u32` value. `instance` is random per process (standalone) or
 per app start (desktop). `gen` is the table's counter when the report was
-taken. Every report lists **every** task the runner holds (it is a full
-report).
+taken. Every **v1** report lists **every** task the runner holds (it is a full
+report). Peers that negotiate paging use §3.8 instead; never send a partial
+report to this endpoint.
 
 - An ended entry always carries its final tail until a report holding it
   has been acknowledged (`200`); a running entry carries its tail only when
@@ -400,6 +402,11 @@ take effect at that exchange.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)
 
+In the reconciliation transaction, Metro rechecks the presented token
+and the runner generations seen at authentication. A token refused since
+authentication gets `401`; a still-valid token with a changed assignment
+snapshot gets `409` and retries. Neither changes rows or gets read orders.
+
 For each reported task, the server checks the row exists, its `runner_key`
 is this credential's key, its Space is served by this credential now, and
 the Space's current fence (`spaces.runner_drop_before`) equals the row's
@@ -411,8 +418,9 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
 - `ended` → in one transaction: set the ended state and fields, store
   `final_tail` (≤ 4 KiB), write the `task_ended` event, insert the
   `pending_wakes` row (§4). Ended rows the runner still reports are ignored
-  (idempotent), except that an ended row whose `final_tail` is still null
-  takes the first tail reported for it later (the runner deferred it, §3.4).
+  (idempotent), except that a missing or provisional `final_tail` takes the
+  first confirmed final tail reported later by the original bound instance
+  on the same assignment fence (the runner deferred it, §3.4).
 - `failed` (any reason), an unknown `how` and an unknown state are stored as
   `lost` / `runner_lost`, keeping any exit code or signal reported.
 - Rows in `stopping` are listed in `stop` on every response until they end.
@@ -431,12 +439,18 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
   After a server start the baseline is the start time. If that runner reports
   the task again later, the row is ended, so the runner is told to stop it.
 
-An end reported for a row the start result hasn't confirmed yet
-(`instance` still null) is not recorded: the row stays live, so the start
+An end reported for a row whose start result hasn't been processed yet
+(`start_ack` false, independent of whether the runner observed it) is not
+recorded: the row stays live, so the start
 result ends it without a wake (the tool result already says it ended), or,
 if the start result says it runs, the next report ends it and wakes the
-agent. Any end of a row whose `instance` is still null (an assignment
+agent. Any end of a row whose `start_ack` is false (an assignment
 change, the sweeper) writes `wake: "none"`: the start tool reports it.
+
+Start-binding follow-up (not implemented in L4): before `start_succeeded`
+accepts a result, bind it to the originating job claim and the runner's
+credential tenure, Space assignment fence, and process instance. Keep this
+separate from page cursor revisions and from `start_ack`.
 
 Report times are shared through the database (`runner_task_reports`:
 runner key, instance, time), written on every report that changed a row
@@ -471,6 +485,230 @@ its next report is unknown → `stop`.
   rechecked afterwards (the process already runs there).
 - On Windows the existing known limit applies: a process started just before
   job-object assignment can escape.
+
+### 3.8 Paged full snapshots (`tasks_paged_v1`)
+
+The v1 body cap and an unlimited task count cannot both be guaranteed in one
+full report. Paging keeps the full-snapshot semantics without a total
+task/page/byte limit. Every message is still at most `MAX_REPORT_BYTES`.
+There is one open snapshot, one replay receipt and at most one completed
+but unswept snapshot per logical runner. None requires an in-memory list of
+all its tasks.
+
+**Negotiation and session.** The authenticated claim's `runner` object adds
+`"tasks_paged_v1"` to `features` alongside `"tasks_v1"`, and
+`"task_paging":{"instance":"ri-…"}`. A supporting server offers paging with
+`Metro-Tasks-Paging: <decimal epoch>` on a successful claim (job or no job)
+with both features and a valid instance. The runner accepts an offer only
+on a successful authenticated claim from the configured server, with
+exactly one header value in canonical decimal form. Zero means no head
+has ever been created for this key; an absent, duplicate or malformed
+header is not an offer. The header is a CAS base, not a credential or a
+reservation. A runner that takes the offer freezes it and switches off v1
+reporting before opening. It never refreshes the CAS base to retry a
+failed open, even if later claims have newer offers.
+
+`POST /v1/runner/tasks/paged/open` with the same runner authentication:
+
+```json
+{"instance":"ri-0123456789abcdef","previous_epoch":0}
+```
+
+On `200`:
+
+```json
+{"epoch":81,"next":{"snapshot":1,"page":0},"sweep_pending":false}
+```
+
+Authenticate and recheck the live credential/tenure in the head
+transaction, including on retries. Heads are keyed by the authenticated
+logical runner (registered ID or dedicated Space ID), never a runner key
+supplied in the body. Each successful new open allocates a fresh, strictly
+increasing positive epoch for that head:
+
+- Same active instance and CAS base equal to its epoch or original
+  `opened_after`: return the current epoch and cursor; do not create or
+  clear anything. This covers a lost open response and same-instance
+  reconnect using a replacement token for the same logical key and tenure.
+  Revoked old tokens still get `401`, even on replay. If an exact page body
+  is outstanding, replay that body even when the resumed `open.next` is
+  ahead of it: only the matching page ack frees it. Do not treat a token
+  hash or a rotation counter as the session identity.
+- Different instance and CAS base equal to the current head (or zero for
+  the first open): supersede, with a new cursor and no receipt. The old
+  instance cannot publish more pages. Incomplete marks from the old epoch
+  confer no omission authority. Carry an already published pending sweep
+  across the switch and drain it before accepting new pages.
+- Otherwise, after successful authentication and the live-credential
+  check, return `410` with exactly one `Metro-Tasks-Fence: superseded`
+  header (paged stop-all for this local instance, not for its replacement),
+  without updating liveness. A late retry carrying an obsolete base
+  cannot reclaim the head. Serialize opens for one local instance and
+  keep the original open bytes until acknowledged.
+- A switch of logical runner/account/server is not a rotation: do not
+  transfer an instance, open bytes, epoch or task table across it. Retiring
+  the authenticated tenure (not ordinary same-key rotation) invalidates its
+  epoch, advances the head to a tombstone with no instance, and never
+  restores the zero CAS base for that key. Store only the current head;
+  a deleted, never-reused runner/Space ID can drop its head.
+
+Old servers never offer paging; old runners never opt in. Use the v1 path
+only before opting in, and only with a complete report that fits. If v1's
+bare list cannot fit, send no partial or misleading empty report and
+surface the incompatibility; that is not a new task-count limit or a
+local stop timer. Once paging is active for a key, v1 cannot reconcile or
+refresh liveness. Both the v1 and paged report endpoints recheck the live
+credential and tenure in the acceptance transaction before processing any
+effect, including replay, liveness or mode selection. For an authenticated
+v1 request under an active paged tenure return `405`. Re-enable v1 only
+after atomically retiring that tenure **and** invalidating its credentials,
+or under a genuinely fresh authenticated assignment that the previous
+credential cannot represent. Detaching a Space and reattaching it to the
+same registered runner isn't fresh, and ordinary rotation within the same
+tenure preserves paging. Intentional rollback to an older server requires
+retiring and revoking affected paged tenures **before** rolling the
+server back, using existing revoke/reissue or fresh registration; no new
+UI. If the negotiated paged endpoint itself disappears, `404`/`405`
+retains the downgrade stop-all behavior; never fall back silently on that
+instance.
+
+**Report and control.** `POST /v1/runner/tasks/paged`:
+
+```json
+{"instance":"ri-0123456789abcdef","epoch":81,
+ "page":{"position":{"snapshot":1,"page":0},"gen":0,"final":true,"tasks":[]}}
+```
+
+This is the startup page when the task table is empty. If paging is
+negotiated after v1 was in use and the runner already holds tasks, its
+first snapshot walks those tasks too. Omit `page` entirely for a control-only
+exchange. `reads` is an optional array of v1 read answers at the request
+root; it works with either form. There are at most 256 task entries and
+four read answers per message, counted before rejecting bad entries; these
+are batch sizes, not task limits. `tasks` is required on every page; only a
+final page can be empty. Explicit null is not omission. Apply L1 per-entry
+validation. Bad syntax or envelopes get `400`, oversized messages `413`;
+both stop all as in v1. A stale epoch/instance gets the same authenticated,
+marked `410` as a fenced open, without touching any task or liveness.
+Runners honor `410` as stop-all only from the authenticated configured
+origin on the negotiated endpoint with exactly one matching marker; a
+bare, malformed or duplicate-marker `410` is retryable. Network errors
+and `5xx` still retry; there is no lease.
+Unknown additive fields are ignored. New required behavior needs a different
+feature name and explicit negotiation.
+
+Successful authenticated exchanges return `200`, including cursor conflicts
+and sweep deferrals:
+
+```json
+{"progress":{"next":{"snapshot":2,"page":0},"sweep_pending":true,
+             "disposition":{"kind":"ack","accepted":{"snapshot":1,"page":0}}},
+ "orders":{"stop":[],"forget":[],"reads":[]}}
+```
+
+Other dispositions are `conflict`, `sweep_pending`, and `control` (no
+`accepted`). `kind` must be a JSON string matching the exact literal.
+Match an ack to the outstanding position **and** its expected
+successor before advancing. Never infer acknowledgement from `next` alone.
+Ignore callbacks from a superseded local transport before applying any
+orders, liveness updates or progress (including callbacks from before a
+same-instance Reconnect). A timeout, `5xx` or unusable `200` on the active
+transport never advances the cursor or permits fallback: retain the exact
+outstanding body. Apply independently valid orders even if progress is
+missing, unrecognized or ambiguous. Duplicate recognized progress keys at
+any level discard progress without discarding unambiguous orders. A
+conflict leaves the page unacknowledged; query control at the normal cadence and surface
+persistent divergence, rather than skipping ahead or changing the
+outstanding page. Control/read delivery does not depend on the cursor.
+
+- Start at snapshot 1, page 0; increment page for non-final pages, advance
+  snapshot and reset page on final. The runner captures its local generation
+  cutoff once, walks in bounded batches and keeps eligible records (or
+  their terminal metadata) until enumerated. Later registrations are not
+  eligible for this scan. Use actual encoded size (including escaped text);
+  split a page or send reads separately **before** sending any of its bytes.
+  Send each running task's current tail at least once per complete snapshot
+  (including a known empty tail); split pages as needed rather than silently
+  omitting it for the whole scan. A server restart can clear in-memory tails:
+  tails are refreshed by the next newly accepted snapshot, not by repeating
+  durable lifecycle effects. If a page ack is lost, retry the exact bytes;
+  a replay can refill a missing in-memory tail only if the task is still
+  current and no newer tail or terminal state has been recorded. The next
+  complete snapshot refreshes it regardless. Keep exactly one outstanding
+  page and its exact body until ack, including
+  any piggybacked read answers. Pace pages and use backoff on failures; poll
+  control at the normal report cadence even when the local table is empty,
+  or wake on state change, not by repeatedly resending during a sweep.
+- L4 hashes exact request bytes with SHA-256 before parsing. Bind the
+  durable last-page receipt to authenticated head, epoch, position and
+  digest. After auth, the same last position and digest is an ack replay
+  (even during a sweep or across reboot); same position with a different
+  digest, a gap or an older-than-last page is `conflict`. For an acceptable
+  position, `gen` must equal the open snapshot's cutoff; starting a new
+  snapshot must not regress `gen` within that epoch. Do not reapply
+  durable page effects on replay. Recompute page-specific stop/forget orders against
+  live fences on an ack replay; the first reply carrying them might be lost.
+- Every current-head exchange may process read answers idempotently by
+  pending read ID and refresh report liveness, independently of page
+  acceptance. Select stop orders using a bounded rotating query over
+  stopping rows, also including the page's immediate stop/forget orders
+  (at most 512 IDs per list total). Apply stop before forget; retain the
+  process/group or job handle until termination is confirmed, even if the
+  task record is then forgotten. A forget order alone must not drop the
+  only handle for a live process. Retain
+  unanswered reads and repeat them fairly, at most four per response;
+  discard duplicate answers. Replies use the bounded encoder before
+  sending; `413` if mandatory stop orders cannot fit rather than a partial
+  acknowledgement. The server never queries all orders into memory.
+
+**Commit and sweep (L4).** Process each newly accepted page under one
+bounded transaction. Persist the cursor, receipt, generation cutoff and
+any seen markers with the accepted effects. Update only authorized,
+assignment-fenced rows; mark them seen with `(epoch,snapshot)` after
+validating the entry. Reject bad entries individually as in §3.6. Repeated
+IDs on later pages do not clear a valid seen marker or repeat a terminal
+effect. Unknown/foreign entries require no durable staging rows. Live
+tails and explicit ends may be accepted before the final page. Store final
+tails idempotently, including late tails for ended rows whose tail is null.
+
+The final contiguous page publishes a durable completion
+`(epoch,instance,snapshot,gen)` and a sweep cursor in the same transaction
+as its ack. **Do not accept any new snapshot page while this completion
+has an unfinished sweep**, even if a new instance has opened. The runner
+may prepare a page, but `sweep_pending` means it has no server effects.
+Control, explicit user/agent stops and read delivery remain available.
+This serialization prevents later pages from overwriting the marks a
+previous omission sweep still needs.
+
+Sweep indexed candidates in bounded transactions, persisting the sweep
+cursor with any lost transition, event and pending wake. Recheck the live
+fence, active row state and registration eligibility in the transaction:
+same-instance omissions require `reg_gen <= completed.gen` and no seen
+mark for the completion; `runner_restarted` only applies to instances
+older than the completed epoch, never a replacement opened afterward.
+For pre-paging rows, the matching instance still uses its v1 registration
+generation; a different pre-paging instance is older than the first epoch.
+Bind start results to the originating accepted job claim, logical runner,
+credential tenure and assignment fence; match the returned instance to
+the epoch for that origin, never simply stamp a late result with the
+epoch current at receipt. Never let a late result resurrect a terminal
+row or insert an eligible row
+behind the sweep cursor. If late registration of an already-started job
+cannot be proven eligible at the cutoff, defer omission evaluation to the
+next complete snapshot. The sweep cursor and done flag survive reboot;
+finish the sweep before letting another page overwrite marks. Do not use
+an open/partial snapshot to infer omissions or restart losses. The separate
+two-minute `runner_unreachable` rule and owner decision §9 Q8 still apply.
+
+**Integration gates (L2/L3/L4).** Run a snapshot larger than one message,
+with Stop and read delivery during page submission and while sweeping.
+Drop a final-page ack, restart the server mid-sweep, and reconnect the
+runner: exact replay must acknowledge the page without repeating a lost
+transition or wake. Verify that a post-cutoff start survives, a superseded
+transport callback has no effect, and a same-tenure rotation preserves
+paging while invalidating the old credential. Exercise both legacy
+pairings and verify that neither a delayed v1 report nor a partial page
+can reconcile omissions after paging activates.
 
 ## 4. Waking the agent
 
@@ -651,9 +889,14 @@ transaction:
   out others. There is no cap: the list is paged, `limit` tasks per page
   (default 50, 1–200), and `next_cursor` (opaque; null on the last page)
   passed back as `cursor` gives the next page, so every task is reachable.
-  A cursor is keyset-based (it resumes after the last row's sort key), so
-  tasks starting or ending between pages never repeat a row in the same
-  group. `counts` are always the Space's totals (`running` counts running
+  A cursor uses the first page's database revision: new tasks wait for
+  a fresh traversal, and tasks ending between pages keep their original
+  sort group but display their current state. Cursors are authenticated
+  by this server process and bound to the Space, room and state filters.
+  Start a fresh traversal after a restart. All pages honor the current
+  visibility limit if it is stricter than the first page's. Deleted or
+  purged records do not appear. `counts` are
+  always the Space's totals (`running` counts running
   and stopping tasks), whatever the page. `tail` is the in-memory tail for live tasks (null
   after a server restart until the next report) and `final_tail` for ended
   ones.
@@ -696,6 +939,12 @@ says so (§5.5) and nothing is offered.
 Every call rechecks membership, the allowlist and the runner's assignment.
 A `task_id` from another Space is "no such task". Tool results go through the
 existing `tool_result` events and `max_tool_output_to_model` truncation.
+For output reads, L5 passes those checks as the admission guard to
+`tasks::read_output_checked`. The guard and the task lookup share the
+order's transaction. A refusal queues nothing; the runner wait happens
+after commit. Cancellation before publication vetoes admission, even
+while the database worker is still running. Cancellation afterward
+removes the pending order.
 
 ### 5.4 Events (activity only; never messages, model history or indexed)
 

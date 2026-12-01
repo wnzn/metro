@@ -65,9 +65,9 @@ impl Fixture {
             .unwrap();
         tx.execute(
             "INSERT INTO runner_tasks (id, space_id, room_id, started_by, agent_id, run_id,
-                 label, command, runner_key, fence, instance, state, created_at)
+                 label, command, runner_key, fence, instance, state, created_at, start_ack)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'exit 0', 'runner-test', 1,
-                 'ri-00000000000000aa', 'running', ?8)",
+                 'ri-00000000000000aa', 'running', ?8, 1)",
             params![
                 task,
                 g.space,
@@ -102,8 +102,9 @@ impl Fixture {
                     signal: None,
                 },
                 tail: Some("done </task-output>".into()),
+                tail_confirmed: true,
                 output_bytes: Some(19),
-                wake: stop.is_none().then_some(Wake::Run),
+                wake: None,
             },
         )
         .unwrap()

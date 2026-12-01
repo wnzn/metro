@@ -163,9 +163,6 @@ impl AppState {
         let retention = crate::monitoring::Retention::of(&config.limits);
         db.call(move |db| crate::monitoring::prune(db, retention))
             .await?;
-        let hosts = db
-            .call(|db| Ok(crate::runner_caps::load_hosts(&db.lock())?))
-            .await?;
         let state = Self {
             updates: {
                 let updates =
@@ -187,7 +184,7 @@ impl AppState {
             steering: Arc::default(),
             shell: Arc::default(),
             browser: crate::browser::Hosts::default(),
-            tasks: Arc::new(crate::tasks::Tasks::new(hosts)),
+            tasks: Arc::new(crate::tasks::Tasks::new()),
             web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,

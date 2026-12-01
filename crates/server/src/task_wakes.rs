@@ -666,6 +666,15 @@ impl Inbox {
             .map(|i| std::mem::take(&mut i.waiting))
             .unwrap_or_default()
     }
+
+    #[cfg(test)]
+    pub(crate) fn has_waiting_stop(&self, task: &str) -> bool {
+        self.registry.lock().get(&self.run).is_some_and(|i| {
+            i.waiting
+                .iter()
+                .any(|offer| !offer.durable && offer.task == task)
+        })
+    }
 }
 
 impl Drop for Inbox {

@@ -1638,9 +1638,19 @@ pub async fn stop_run(
 pub async fn runner_claim(
     State(state): State<AppState>,
     runner: Runner,
+    headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let update = crate::updates::on_claim(&state, &runner, crate::updates::claim_body(&body)).await;
+    let Some(token) = crate::tasks::presented_token(&headers) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let update = crate::updates::on_claim(
+        &state,
+        &runner,
+        runner_token_hash(token),
+        crate::updates::claim_body(&body),
+    )
+    .await;
     let protocol = runner.protocol;
     let jobs = state.jobs.clone();
     let claimed = db(&state, move |db| {

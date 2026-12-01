@@ -253,9 +253,6 @@ async fn os_reports_and_task_support_show_in_capabilities_and_runner_views() {
         v["runner"]["platform"],
         json!({"os": "other", "os_version": null, "arch": null, "shell": null, "sandbox": null})
     );
-    // Durable: a fresh server state reads it from the database.
-    let host = s.state.tasks.host(&format!("runner:{rid}")).unwrap();
-    assert_eq!(host.platform.unwrap().os_version, None);
     // Outsiders see nothing.
     let (status, _) = s
         .get(CAROL, &format!("/v1/spaces/{sid}/capabilities"))
@@ -639,8 +636,14 @@ async fn a_quick_exit_reported_first_is_told_once_by_the_start_result() {
             "ended_at": 1_764_633_600_500i64}]})
     };
 
-    // Report first, then the start result: one event, no wake.
+    // Running and ended reports first, then the start result: one event, no wake.
     let (id, key) = s.start_task(&sid, "alice").await;
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1,
+        "tasks": [running(&id, &sid, Some("up"))]}),
+    )
+    .await;
     let (status, orders) = s.report(&token, ended(&id)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(orders["stop"], json!([]));
@@ -765,4 +768,233 @@ async fn the_list_pages_with_a_cursor() {
     let (_, all) = s.get(ALICE, &path).await;
     assert_eq!(all["tasks"].as_array().unwrap().len(), 3);
     assert!(all["next_cursor"].is_null());
+}
+
+#[tokio::test]
+async fn a_removed_member_cannot_list_or_stop_tasks() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    s.add(ALICE, &sid, "bob").await;
+    let _runner = s.runner(ALICE, &sid).await;
+    let (id, _) = s.start_task(&sid, "alice").await;
+    let path = format!("/v1/spaces/{sid}/tasks");
+    assert_eq!(s.get(BOB, &path).await.0, StatusCode::OK);
+    s.state.db.remove_member(&sid, "bob").unwrap();
+    assert_eq!(s.get(BOB, &path).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        s.post(BOB, &format!("{path}/{id}/stop"), json!({})).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["state"], "starting");
+}
+
+#[tokio::test]
+async fn a_foreign_forget_order_leaves_the_owners_live_tail_intact() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let foreign = s.space(BOB, "Other").await;
+    let (owner_token, _) = s.runner(ALICE, &sid).await;
+    let (foreign_token, _) = s.runner(BOB, &foreign).await;
+    let (id, _) = s.start_task(&sid, "alice").await;
+    let report = json!({"instance": INSTANCE, "gen": 1, "tasks": [
+        running(&id, &sid, Some("owner's live tail"))
+    ]});
+    assert_eq!(
+        s.report(&owner_token, report.clone()).await.0,
+        StatusCode::OK
+    );
+    let (_, orders) = s.report(&foreign_token, report).await;
+    assert_eq!(orders["forget"], json!([id]));
+    let (_, list) = s.get(ALICE, &format!("/v1/spaces/{sid}/tasks")).await;
+    assert_eq!(list["tasks"][0]["tail"], "owner's live tail");
+}
+
+#[tokio::test]
+async fn confirmed_late_tail_replaces_provisional_running_tail() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, "first"),
+    )
+    .await
+    .unwrap();
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [running(&id, &sid, Some("running"))]}),
+    )
+    .await;
+    let mut entry = json!({"id": id, "space_id": sid, "state": "ended",
+        "started_at": 1_764_633_600_000i64, "output_bytes": 20,
+        "ended": {"how": "exited", "code": 0}, "ended_at": 1_764_633_600_500i64});
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [entry.clone()]}),
+    )
+    .await;
+    let path = format!("/v1/spaces/{sid}/tasks");
+    assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["tail"], "running");
+    entry["tail"] = json!("foreign");
+    s.report(
+        &token,
+        json!({"instance": "ri-fedcba9876543210", "gen": 1, "tasks": [entry.clone()]}),
+    )
+    .await;
+    assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["tail"], "running");
+    entry["tail"] = json!("final");
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [entry.clone()]}),
+    )
+    .await;
+    entry["tail"] = json!("another");
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [entry]}),
+    )
+    .await;
+    assert_eq!(s.get(ALICE, &path).await.1["tasks"][0]["tail"], "final");
+    assert_eq!(task_ended_events(&s, &sid).await.len(), 1);
+}
+
+#[tokio::test]
+async fn cancelling_an_output_read_cleans_the_queue_while_the_runner_is_offline() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let _runner = s.runner(ALICE, &sid).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, "first"),
+    )
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        let (state, sid, id) = (s.state.clone(), sid.clone(), id.clone());
+        let task =
+            tokio::spawn(async move { tasks::read_output(&state, &sid, &id, None, 128).await });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while s.state.tasks.pending_reads(&key) != (1, 1) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(s.state.tasks.pending_reads(&key), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn a_denied_output_guard_propagates_the_error_without_queuing() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let _runner = s.runner(ALICE, &sid).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, "tail"),
+    )
+    .await
+    .unwrap();
+    let error = tasks::read_output_checked(&s.state, &sid, &id, Some(0), 128, |conn| {
+        assert!(
+            !conn.is_autocommit(),
+            "guard must run in the admission transaction"
+        );
+        anyhow::bail!("fixture denied output")
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.to_string(), "fixture denied output");
+    assert_eq!(s.state.tasks.pending_reads(&key), (0, 0));
+}
+
+#[tokio::test]
+async fn cancellation_while_admission_is_blocked_never_dispatches() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, "tail"),
+    )
+    .await
+    .unwrap();
+    let (release, worker) = std::sync::mpsc::channel();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (state, task_sid, task_id) = (s.state.clone(), sid.clone(), id.clone());
+    let task = tokio::spawn(async move {
+        let marker_id = task_id.clone();
+        tasks::read_output_checked(&state, &task_sid, &task_id, None, 128, move |conn| {
+            // A test-only marker distinguishes a rolled-back admission
+            // from a committed admission whose order was promptly dropped.
+            conn.execute(
+                "UPDATE runner_tasks SET label = 'admission committed' WHERE id = ?1",
+                [marker_id],
+            )?;
+            let _ = entered.send(());
+            worker.recv_timeout(Duration::from_secs(10))?;
+            Ok(())
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+    // Reconciliation takes the DB lock held by the blocked admission.
+    let (status, orders) = s
+        .report(
+            &token,
+            json!({"instance": INSTANCE, "gen": 1,
+        "tasks": [running(&id, &sid, Some("tail"))]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orders["reads"], json!([]));
+    assert_eq!(s.state.tasks.pending_reads(&key), (0, 0));
+    let (_, page) = s.get(ALICE, &format!("/v1/spaces/{sid}/tasks")).await;
+    assert_eq!(page["tasks"][0]["label"], "dev server");
+}
+
+#[tokio::test]
+async fn list_cursors_reject_tampering_and_cross_scope_reuse() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let other = s.space(ALICE, "Other").await;
+    let _ = s.runner(ALICE, &sid).await;
+    s.start_task(&sid, "alice").await;
+    s.start_task(&sid, "alice").await;
+    let (_, page) = s
+        .get(ALICE, &format!("/v1/spaces/{sid}/tasks?limit=1"))
+        .await;
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let mut modified = cursor.to_owned().into_bytes();
+    let middle = modified.len() / 2;
+    modified[middle] = if modified[middle] == b'A' { b'B' } else { b'A' };
+    let modified = String::from_utf8(modified).unwrap();
+    for path in [
+        format!("/v1/spaces/{sid}/tasks?cursor={modified}"),
+        format!("/v1/spaces/{other}/tasks?cursor={cursor}"),
+        format!("/v1/spaces/{sid}/tasks?state=running&cursor={cursor}"),
+        format!("/v1/spaces/{sid}/tasks?room_id=lobby&cursor={cursor}"),
+    ] {
+        assert_eq!(s.get(ALICE, &path).await.0, StatusCode::BAD_REQUEST);
+    }
 }

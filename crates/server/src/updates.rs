@@ -437,9 +437,15 @@ pub fn parse_presence(body: &[u8], now: i64) -> Presence {
 
 /// Called on every claim: record presence, settle a pending request, and
 /// return the version to put in [`UPDATE_HEADER`], if any.
-pub async fn on_claim(state: &AppState, runner: &Runner, body: &[u8]) -> Option<String> {
+pub async fn on_claim(
+    state: &AppState,
+    runner: &Runner,
+    token_hash: Vec<u8>,
+    body: &[u8],
+) -> Option<String> {
     let key = runner_key(runner);
-    let now = now_ms();
+    let observed = chrono::Utc::now();
+    let now = observed.timestamp_millis();
     let presence = parse_presence(body, now);
     // The host report is durable (shown for an offline runner, and in
     // prompts right after a restart); written only when it changed.
@@ -451,8 +457,12 @@ pub async fn on_claim(state: &AppState, runner: &Runner, body: &[u8]) -> Option<
         state,
         &key,
         generation,
+        token_hash,
         presence.platform.clone(),
         presence.features,
+        observed
+            .timestamp_nanos_opt()
+            .unwrap_or(now.saturating_mul(1_000_000)),
     )
     .await;
     let settled = {

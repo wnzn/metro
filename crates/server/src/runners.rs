@@ -416,13 +416,12 @@ impl Db {
 
     /// Read membership, assignment and its revision in one SQLite snapshot.
     /// Only the owner gets the capability and, if assigned, a revision.
-    fn space_runner_for(
-        &self,
+    fn space_runner_for_in(
+        conn: &Connection,
         space_id: &str,
         actor: &str,
     ) -> anyhow::Result<Option<(SpaceRunner, bool, i64)>> {
-        Ok(self
-            .lock()
+        Ok(conn
             .query_row(
                 "SELECT r.id, r.name, r.visibility, r.owner_id, r.built_in,
                         s.runner_token_hash IS NOT NULL, m.role = 'owner', s.runner_generation
@@ -775,12 +774,16 @@ fn space_view(
 /// token's only for its current generation), from the database.
 async fn space_platform(state: &AppState, space_id: &str) -> ApiResult<serde_json::Value> {
     let sid = space_id.to_owned();
-    api::db(state, move |db| {
-        Ok(crate::runner_caps::tasks_support_in(&db.lock(), &sid)?
-            .1
-            .map_or(serde_json::Value::Null, |p| p.to_value()))
-    })
-    .await
+    api::db(state, move |db| Ok(space_platform_in(&db.lock(), &sid)?)).await
+}
+
+fn space_platform_in(
+    conn: &rusqlite::Connection,
+    sid: &str,
+) -> rusqlite::Result<serde_json::Value> {
+    Ok(crate::runner_caps::tasks_support_in(conn, sid)?
+        .1
+        .map_or(serde_json::Value::Null, |p| p.to_value()))
 }
 
 /// Why nobody picked up a job of `space_id` (`JobError::NotClaimed`), from
@@ -1000,19 +1003,26 @@ pub async fn get_space_runner(
         return Err(ApiError::not_found("no such Space"));
     }
     let space_id = sid.clone();
-    let (runner, owner, revision) =
-        api::db(&state, move |db| db.space_runner_for(&space_id, &who.id))
-            .await?
-            .ok_or_else(|| ApiError::not_found("no such Space"))?;
-    let platform = space_platform(&state, &sid).await?;
-    let mut body = json!({"runner": space_view(&state, &sid, &runner, platform)});
-    let space_id = sid.clone();
-    let shell = api::db(&state, move |db| {
-        Ok(crate::shell::policy_in(&db.lock(), &space_id)?)
+    let org_admin = state.config.is_org_admin(&who.id);
+    let (runner, owner, revision, platform, shell) = api::db(&state, move |db| {
+        let mut conn = db.lock();
+        let tx = conn.transaction()?;
+        let Some((runner, owner, revision)) = Db::space_runner_for_in(&tx, &space_id, &who.id)?
+        else {
+            return Ok(None);
+        };
+        let platform = space_platform_in(&tx, &space_id)?;
+        let shell = crate::shell::policy_in(&tx, &space_id)?
+            .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
+            .transpose()?;
+        tx.commit()?;
+        Ok(Some((runner, owner, revision, platform, shell)))
     })
-    .await?;
-    if let Some(policy) = shell {
-        body["shell"] = policy.view();
+    .await?
+    .ok_or_else(|| ApiError::not_found("no such Space"))?;
+    let mut body = json!({"runner": space_view(&state, &sid, &runner, platform)});
+    if let Some(shell) = shell {
+        body["shell"] = shell;
     }
     if owner {
         body["guarded_token_changes"] = json!(true);

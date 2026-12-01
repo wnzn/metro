@@ -85,11 +85,11 @@
   <div id="panel" hidden>
     <header class="panel-heading">
       <h1>Organization admin</h1>
-      <p class="muted">Manage users, Page limits and agent prompts for this organization.</p>
+      <p class="muted">Manage users, retention, Page limits and agent prompts for this organization.</p>
     </header>
     <nav class="panel-nav" aria-label="Admin sections">
       <a href="#users">Users</a>
-      <a href="#page-limits">Page limits</a>
+      <a href="#page-limits">Limits and retention</a>
       <a href="#agent-prompts">Agent prompts</a>
     </nav>
     <div class="panel-content">
@@ -148,11 +148,11 @@
     </section>
 
     <section class="card" id="page-limits" aria-labelledby="page-limits-title" tabindex="-1">
-      <h2 id="page-limits-title">Page limits</h2>
-      <p class="muted">These limits apply across this organization. Lowering them won't delete anything when you save.</p>
+      <h2 id="page-limits-title">Limits and retention</h2>
+      <p class="muted">These settings apply across this organization. Lowering task retention can delete ended tasks on the next cleanup.</p>
       <div id="page-limits-error" class="alert alert-danger" role="alert" hidden></div>
       <p id="page-limits-status" class="hint" role="status"></p>
-      <button type="button" id="page-limits-retry" class="btn btn-secondary" hidden>Retry loading Page limits</button>
+      <button type="button" id="page-limits-retry" class="btn btn-secondary" hidden>Retry loading settings</button>
       <form id="page-limits-form" method="post" novalidate hidden>
         <div class="page-limits-fields">
           <div class="field">
@@ -167,8 +167,20 @@
                    aria-describedby="versions-per-page-hint" aria-errormessage="page-limits-error">
             <p id="versions-per-page-hint" class="hint">2–1,000. When a new version is saved, Metro keeps this many recent versions plus the first version.</p>
           </div>
+          <div class="field">
+            <label for="ended-tasks-visible-hours" class="label">Show ended tasks for (hours)</label>
+            <input id="ended-tasks-visible-hours" class="input" type="number" min="1" max="168" step="1" required
+                   aria-describedby="ended-tasks-visible-hours-hint" aria-errormessage="page-limits-error">
+            <p id="ended-tasks-visible-hours-hint" class="hint">1–168. How long ended tasks appear in the Tasks list, while still kept.</p>
+          </div>
+          <div class="field">
+            <label for="ended-tasks-kept-days" class="label">Keep ended tasks for (days)</label>
+            <input id="ended-tasks-kept-days" class="input" type="number" min="1" max="90" step="1" required
+                   aria-describedby="ended-tasks-kept-days-hint" aria-errormessage="page-limits-error">
+            <p id="ended-tasks-kept-days-hint" class="hint">1–90. The cleanup deletes older task records and their saved output tails.</p>
+          </div>
         </div>
-        <button type="submit" id="page-limits-save" class="btn btn-secondary">Save Page limits</button>
+        <button type="submit" id="page-limits-save" class="btn btn-secondary">Save limits and retention</button>
       </form>
     </section>
 
