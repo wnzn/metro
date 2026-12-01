@@ -82,9 +82,20 @@ a person using the native desktop UI.
   legacy standalone gate verified that the Start result contained
   `ready` in its initial task-output block, without an opt-in.
 
-**Pending:** a completed full integrated Rust/E2E/browser run. The full
-integrated Rust run had started at the time of writing; no result is
-recorded here. Built-in lost-ACK/restart fault injection remains
+**Integrated Rust (local, `a387bea`):** Started before the test-only L8
+merge. The command below exited `0`: **1,297 passed, 0 failed, 1 ignored**
+(local log: `/tmp/opencode/metro-074-integrated-rust.log`).
+
+```sh
+cargo test --locked -p metro-server -p metro-runner -p metro-runner-ext --no-fail-fast -- --test-threads=1
+```
+
+This covers `metro-server`, `metro-runner` and `metro-runner-ext`, not
+the connector or desktop suites, native platform gates, or L8 E2E and
+browser runs.
+
+**Pending:** full integrated E2E/browser and CI results. Built-in
+lost-ACK/restart fault injection remains
 unverified. The Windows workflow selects the exact native job-object
 tests, but no native execution result is recorded here.
 Manual native Linux desktop Start/Stop/wake, native Windows and macOS
