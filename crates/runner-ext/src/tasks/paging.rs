@@ -7,7 +7,9 @@ use std::io::{self, Write};
 use std::marker::PhantomData;
 
 use super::*;
-use serde::de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{
+    DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
+};
 use serde_json::value::RawValue;
 
 pub const FEATURE: &str = "tasks_paged_v1";
@@ -474,33 +476,268 @@ pub struct Reply {
     pub orders: TaskOrders,
 }
 
+/// The maximum number of terminal IDs in either reply format.
+pub const MAX_TERMINAL_IDS: usize = MAX_PAGE_TASKS;
+
+/// The server's bounded, unique list of durable terminal confirmations.
+/// Persist these IDs with the accepted page digest and cursor; replay the
+/// same list, rather than deriving it again from live state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct TerminalIds(Vec<String>);
+
+impl TerminalIds {
+    pub fn try_new(ids: Vec<String>) -> Result<Self, String> {
+        check_entries(ids.len(), MAX_TERMINAL_IDS)?;
+        let mut seen = BTreeSet::new();
+        if ids.iter().any(|id| !valid_task_id(id) || !seen.insert(id)) {
+            return Err("invalid or duplicate terminal id".into());
+        }
+        Ok(Self(ids))
+    }
+
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+
+    fn parse(raw: &RawValue) -> Option<Self> {
+        serde_json::from_str(raw.get()).ok()
+    }
+
+    fn matching<'a>(&self, sent: &'a [SentTerminal]) -> Vec<&'a SentTerminal> {
+        if self.0.is_empty() {
+            return Vec::new();
+        }
+        let mut sent_by_id: BTreeMap<&str, Option<&SentTerminal>> =
+            self.0.iter().map(|id| (id.as_str(), None)).collect();
+        for t in sent {
+            if let Some(slot) = sent_by_id.get_mut(t.id())
+                && slot.replace(t).is_some()
+            {
+                return Vec::new();
+            }
+        }
+        // An unsolicited ID invalidates the entire optional receipt.
+        self.0
+            .iter()
+            .map(|id| sent_by_id[id.as_str()])
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default()
+    }
+}
+
+impl<'de> Deserialize<'de> for TerminalIds {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Ids;
+        impl<'de> Visitor<'de> for Ids {
+            type Value = TerminalIds;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "an array of at most {MAX_TERMINAL_IDS} terminal IDs")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut ids = Vec::new();
+                while ids.len() < MAX_TERMINAL_IDS {
+                    let Some(id) = seq.next_element::<String>()? else {
+                        return TerminalIds::try_new(ids).map_err(A::Error::custom);
+                    };
+                    ids.push(id);
+                }
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    return Err(A::Error::custom("too many terminal IDs"));
+                }
+                TerminalIds::try_new(ids).map_err(A::Error::custom)
+            }
+        }
+        d.deserialize_seq(Ids)
+    }
+}
+
+/// Evidence of an ended entry with an explicit final tail in the frozen
+/// outbound body. Use the task's registration generation, not the page's
+/// snapshot cutoff. Check that the local entry still has this generation
+/// before applying a confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentTerminal {
+    id: String,
+    registration_generation: u64,
+}
+
+impl SentTerminal {
+    pub fn from_entry(entry: &ReportedTask, registration_generation: u64) -> Option<Self> {
+        if entry.state != ReportedState::Ended
+            || entry.tail.is_none()
+            || entry.validate().is_err()
+            || check_count(registration_generation, "registration generation").is_err()
+        {
+            return None;
+        }
+        Some(Self {
+            id: entry.id.clone(),
+            registration_generation,
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn registration_generation(&self) -> u64 {
+        self.registration_generation
+    }
+}
+
+/// Parsed reply to an authenticated paged exchange.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedReply {
+    pub progress: Option<Progress>,
+    pub orders: TaskOrders,
+    receipt: TerminalIds,
+}
+
+impl ParsedReply {
+    /// Pass the position, successor and sent terminals of the exact
+    /// outstanding page on the current authenticated transport. Never call
+    /// on a control exchange, even if the peer replied with a page ACK.
+    pub fn confirmed_terminals<'a>(
+        &self,
+        position: Position,
+        successor: Position,
+        sent: &'a [SentTerminal],
+    ) -> Vec<&'a SentTerminal> {
+        if self.progress.is_some_and(|p| {
+            p.disposition == (Disposition::Ack { accepted: position }) && p.next == successor
+        }) {
+            self.receipt.matching(sent)
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 impl Reply {
     /// Parse progress and orders independently. Valid orders remain usable
     /// when progress is unknown or invalid. Never advance without a matching
     /// acknowledgement (including its expected successor).
     pub fn parse(body: &[u8]) -> Result<(Option<Progress>, TaskOrders), String> {
+        let parsed = Self::parse_with_terminal(body)?;
+        Ok((parsed.progress, parsed.orders))
+    }
+
+    /// Parse optional terminal proof independently of progress and orders.
+    /// Bad, duplicate or misplaced receipt fields never make a valid cursor
+    /// unusable, but invalidate the entire optional receipt.
+    pub fn parse_with_terminal(body: &[u8]) -> Result<ParsedReply, String> {
         let fields = reply_fields(body, &["progress", "orders"])?;
-        let progress = fields
-            .get("progress")
-            .and_then(|f| *f)
+        let raw_progress = fields.get("progress").and_then(|f| *f);
+        let progress = raw_progress
             .and_then(|p| parse_object::<Progress>(p.get().as_bytes(), "paging progress").ok())
             .filter(|p| p.validate().is_ok());
         let orders = fields
             .get("orders")
             .and_then(|f| *f)
             .map_or_else(TaskOrders::default, parse_reply_orders);
-        Ok((progress, orders))
+        let receipt = if matches!(
+            progress.map(|p| p.disposition),
+            Some(Disposition::Ack { .. })
+        ) {
+            raw_progress
+                .and_then(|raw| reply_fields(raw.get().as_bytes(), &["disposition"]).ok())
+                .and_then(|f| f.get("disposition").copied().flatten())
+                .and_then(|raw| reply_fields(raw.get().as_bytes(), &["terminal_ids"]).ok())
+                .and_then(|f| f.get("terminal_ids").copied().flatten())
+                .and_then(TerminalIds::parse)
+                .filter(|_| exclusive_terminal_path(body, ReceiptPath::Disposition))
+                .unwrap_or_default()
+        } else {
+            TerminalIds::default()
+        };
+        Ok(ParsedReply {
+            progress,
+            orders,
+            receipt,
+        })
     }
 
     /// Server side. Select bounded lists before constructing this value.
     /// If mandatory stop orders cannot fit even alone, reply 413, not 200.
     pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        encode_bounded(self)
+    }
+
+    /// Encode a page ACK with its original, durably committed receipt.
+    /// An empty receipt leaves the wire shape unchanged.
+    pub fn encode_with_terminal(&self, ids: &TerminalIds) -> Result<Vec<u8>, String> {
+        if ids.0.is_empty() {
+            return self.encode();
+        }
+        self.validate()?;
+        if !matches!(self.progress.disposition, Disposition::Ack { .. }) {
+            return Err("only page acknowledgements carry terminal ids".into());
+        }
+        let mut value = serde_json::to_value(self).map_err(|e| json_error("paging reply", e))?;
+        value["progress"]["disposition"]["terminal_ids"] = serde_json::json!(ids);
+        encode_bounded(&value)
+    }
+
+    fn validate(&self) -> Result<(), String> {
         self.progress.validate()?;
         check_entries(self.orders.stop.len(), MAX_STOP_ORDERS)?;
         check_entries(self.orders.forget.len(), MAX_STOP_ORDERS)?;
-        self.orders.validate()?;
-        encode_bounded(self)
+        self.orders.validate()
     }
+}
+
+/// Optional terminal receipt on a full, legacy v1 report response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyReply {
+    pub orders: TaskOrders,
+    receipt: TerminalIds,
+}
+
+impl LegacyReply {
+    pub fn parse(body: &[u8]) -> Result<Self, String> {
+        // Keep v1 order semantics, including its handling of repeated
+        // fields. Only the additive terminal receipt needs a strict parse.
+        let orders = TaskOrders::parse(body)?;
+        let receipt = reply_fields(body, &["terminal_ids"])
+            .ok()
+            .and_then(|fields| fields.get("terminal_ids").copied().flatten())
+            .and_then(TerminalIds::parse)
+            .filter(|_| exclusive_terminal_path(body, ReceiptPath::Root))
+            .unwrap_or_default();
+        Ok(Self { orders, receipt })
+    }
+
+    /// Pass only the terminals of the exact full report that received this
+    /// authenticated 200 on the still-current legacy transport. A bare 200
+    /// or an old server's reply does not confirm anything.
+    pub fn confirmed_terminals<'a>(&self, sent: &'a [SentTerminal]) -> Vec<&'a SentTerminal> {
+        self.receipt.matching(sent)
+    }
+}
+
+/// Server side, v1 only. Fit orders first, then spend remaining wire bytes
+/// on a prefix of the optional receipt. Omitted IDs remain owed.
+pub fn encode_legacy_reply(orders: TaskOrders, ids: &TerminalIds) -> OrdersResponse {
+    let mut response = orders.into_response();
+    if let OrdersResponse::Send { body, .. } = &mut response {
+        const PREFIX: &str = ",\"terminal_ids\":";
+        // An ID has 19 unescaped bytes, plus quotes and a comma. The JSON
+        // array of n IDs is exactly 22 * n + 1 bytes for nonempty n.
+        let room = MAX_REPORT_BYTES.saturating_sub(body.len() + PREFIX.len() + 1);
+        let count = (room / 22).min(ids.0.len());
+        if count != 0 {
+            let payload = serde_json::to_string(&ids.0[..count]).expect("terminal IDs are strings");
+            body.pop(); // the orders object's closing brace
+            body.push_str(PREFIX);
+            body.push_str(&payload);
+            body.push('}');
+        }
+    }
+    response
 }
 
 /// Classify a response from the negotiated paged endpoint. Pass a fence
@@ -512,6 +749,112 @@ pub fn outcome(status: u16, fence_marker: Option<&str>) -> ReportOutcome {
     } else {
         ReportOutcome::of_status(status)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiptPath {
+    Root,
+    Progress,
+    Disposition,
+    Other,
+}
+
+/// Check field placement without materializing a tree or collapsing
+/// duplicate keys. Count a misplaced key as two, so only exactly one
+/// correctly placed key can pass. Run only on byte-bounded replies with a
+/// candidate receipt. `deserialize_any` keeps serde_json's container depth
+/// limit enabled; a scan error only invalidates the optional receipt.
+fn exclusive_terminal_path(body: &[u8], allowed: ReceiptPath) -> bool {
+    struct Scan<'a> {
+        path: ReceiptPath,
+        allowed: ReceiptPath,
+        hits: &'a mut u8,
+    }
+
+    impl<'de> DeserializeSeed<'de> for Scan<'_> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_any(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Scan<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON value")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "terminal_ids" {
+                    *self.hits =
+                        self.hits
+                            .saturating_add(if self.path == self.allowed { 1 } else { 2 });
+                }
+                let path = match (self.path, key.as_str()) {
+                    (ReceiptPath::Root, "progress") => ReceiptPath::Progress,
+                    (ReceiptPath::Progress, "disposition") => ReceiptPath::Disposition,
+                    _ => ReceiptPath::Other,
+                };
+                map.next_value_seed(Scan {
+                    path,
+                    allowed: self.allowed,
+                    hits: &mut *self.hits,
+                })?;
+            }
+            Ok(())
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq
+                .next_element_seed(Scan {
+                    path: ReceiptPath::Other,
+                    allowed: self.allowed,
+                    hits: &mut *self.hits,
+                })?
+                .is_some()
+            {}
+            Ok(())
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_str<E>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_unit<E>(self) -> Result<(), E> {
+            Ok(())
+        }
+    }
+
+    let mut hits = 0;
+    let mut d = serde_json::Deserializer::from_slice(body);
+    Scan {
+        path: ReceiptPath::Root,
+        allowed,
+        hits: &mut hits,
+    }
+    .deserialize(&mut d)
+    .is_ok()
+        && d.end().is_ok()
+        && hits == 1
 }
 
 /// Keep slices of known fields so nested duplicate keys cannot be silently
@@ -558,6 +901,10 @@ fn parse_reply_orders(raw: &RawValue) -> TaskOrders {
     let Ok(fields) = reply_fields(raw.get().as_bytes(), &["stop", "forget", "reads"]) else {
         return TaskOrders::default();
     };
+    orders_from_fields(&fields)
+}
+
+fn orders_from_fields(fields: &BTreeMap<String, Option<&RawValue>>) -> TaskOrders {
     let list = |key: &str| -> Vec<&RawValue> {
         fields
             .get(key)
@@ -642,6 +989,232 @@ mod tests {
 
     const INSTANCE: &str = "ri-0123456789abcdef";
     const OTHER: &str = "ri-fedcba9876543210";
+
+    #[test]
+    fn terminal_receipts_only_confirm_exact_ack_and_sent_final_tails() {
+        let id = task_id(1);
+        let other = task_id(2);
+        let mut entry =
+            ReportedTask::ended(&id, "s-1", 1, 0, String::new(), Ended::exited_code(0), 2);
+        let sent = [SentTerminal::from_entry(&entry, 42).expect("explicit empty tail")];
+        entry.tail = None;
+        assert!(SentTerminal::from_entry(&entry, 42).is_none());
+        let running = ReportedTask::running(&other, "s-1", 1, 0, Some(String::new()));
+        assert!(SentTerminal::from_entry(&running, 42).is_none());
+        entry.state = ReportedState::Unknown;
+        entry.tail = Some(String::new());
+        assert!(SentTerminal::from_entry(&entry, 42).is_none());
+
+        let pos = Position::FIRST;
+        let next = pos.after(true).unwrap();
+        let ack = Reply {
+            progress: Progress {
+                next,
+                sweep_pending: true,
+                disposition: Disposition::Ack { accepted: pos },
+            },
+            orders: TaskOrders {
+                stop: vec![other.clone()],
+                reads: vec![ReadOrder {
+                    id: read_id(1),
+                    task_id: other.clone(),
+                    offset: None,
+                    max: 1,
+                }],
+                ..Default::default()
+            },
+        };
+        let ids = TerminalIds::try_new(vec![id.clone()]).unwrap();
+        let body = ack.encode_with_terminal(&ids).unwrap();
+        assert_eq!(
+            Reply::parse(&body).unwrap(),
+            (Some(ack.progress), ack.orders.clone())
+        );
+        let parsed = Reply::parse_with_terminal(&body).unwrap();
+        let confirmed = parsed.confirmed_terminals(pos, next, &sent);
+        assert_eq!(confirmed, [&sent[0]]);
+        assert_eq!(confirmed[0].id(), id);
+        assert_eq!(confirmed[0].registration_generation(), 42);
+        assert!(parsed.confirmed_terminals(next, next, &sent).is_empty());
+        assert!(
+            parsed
+                .confirmed_terminals(pos, pos.after(false).unwrap(), &sent)
+                .is_empty()
+        );
+        assert!(parsed.confirmed_terminals(pos, next, &[]).is_empty());
+        assert!(
+            parsed
+                .confirmed_terminals(pos, next, &[sent[0].clone(), sent[0].clone()])
+                .is_empty()
+        );
+
+        let old = ack.encode().unwrap();
+        let old = Reply::parse_with_terminal(&old).unwrap();
+        assert_eq!(old.progress, Some(ack.progress));
+        assert!(old.confirmed_terminals(pos, next, &sent).is_empty());
+
+        let body = String::from_utf8(body).unwrap();
+        let field = format!(r#""terminal_ids":["{id}"]"#);
+        let too_many: Vec<_> = (0..=MAX_TERMINAL_IDS as u64).map(task_id).collect();
+        let over = format!(
+            r#""terminal_ids":{}"#,
+            serde_json::to_string(&too_many).unwrap()
+        );
+        for invalid in [
+            r#""terminal_ids":null"#.to_owned(),
+            r#""terminal_ids":{"id":"bad"}"#.to_owned(),
+            r#""terminal_ids":[3]"#.to_owned(),
+            format!(r#""terminal_ids":["{id}","{id}"]"#),
+            format!(r#""terminal_ids":["{id}","{other}"]"#),
+            format!(r#""terminal_ids":[],"terminal_ids":["{id}"]"#),
+            over,
+        ] {
+            let malformed = body.replace(&field, &invalid);
+            assert_ne!(malformed, body);
+            let parsed = Reply::parse_with_terminal(malformed.as_bytes()).unwrap();
+            assert_eq!(parsed.progress, Some(ack.progress), "{invalid}");
+            assert_eq!(parsed.orders, ack.orders, "{invalid}");
+            assert!(
+                parsed.confirmed_terminals(pos, next, &sent).is_empty(),
+                "{invalid}"
+            );
+        }
+        for scope in ["root", "progress", "orders", "next", "accepted"] {
+            for nested in [true, false] {
+                for misplaced in [json!([id]), json!([other]), Value::Null] {
+                    let mut misplaced_body: Value = serde_json::from_str(&body).unwrap();
+                    if !nested {
+                        misplaced_body["progress"]["disposition"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("terminal_ids");
+                    }
+                    let fields = match scope {
+                        "root" => &mut misplaced_body,
+                        "progress" => &mut misplaced_body["progress"],
+                        "orders" => &mut misplaced_body["orders"],
+                        "next" => &mut misplaced_body["progress"]["next"],
+                        "accepted" => &mut misplaced_body["progress"]["disposition"]["accepted"],
+                        _ => unreachable!(),
+                    };
+                    fields["terminal_ids"] = misplaced;
+                    let parsed =
+                        Reply::parse_with_terminal(misplaced_body.to_string().as_bytes()).unwrap();
+                    assert_eq!(parsed.progress, Some(ack.progress), "{misplaced_body}");
+                    assert_eq!(parsed.orders, ack.orders, "{misplaced_body}");
+                    assert!(
+                        parsed.confirmed_terminals(pos, next, &sent).is_empty(),
+                        "{misplaced_body}"
+                    );
+                }
+            }
+        }
+        // A duplicate unknown container cannot hide a misplaced key. A
+        // decoded JSON key counts, but mentions in string values do not.
+        for (extension, valid) in [
+            (
+                r#""extension":[{"terminal_\u0069ds":null}],"extension":{}"#,
+                false,
+            ),
+            (
+                r#""extension":[{"note":"terminal_ids"}, "terminal_ids"]"#,
+                true,
+            ),
+        ] {
+            let with_extension = format!("{{{extension},{}", &body[1..]);
+            let parsed = Reply::parse_with_terminal(with_extension.as_bytes()).unwrap();
+            assert_eq!(parsed.progress, Some(ack.progress));
+            assert_eq!(parsed.orders, ack.orders);
+            assert_eq!(
+                parsed.confirmed_terminals(pos, next, &sent).len(),
+                usize::from(valid)
+            );
+        }
+        let mut control = ack;
+        control.progress.disposition = Disposition::Control;
+        assert!(control.encode_with_terminal(&ids).is_err());
+        let mut unsolicited = serde_json::to_value(control).unwrap();
+        unsolicited["progress"]["disposition"]["terminal_ids"] = json!([id]);
+        let parsed = Reply::parse_with_terminal(unsolicited.to_string().as_bytes()).unwrap();
+        assert_eq!(parsed.progress.unwrap().disposition, Disposition::Control);
+        assert!(parsed.confirmed_terminals(pos, next, &sent).is_empty());
+        assert!(TerminalIds::try_new(too_many).is_err());
+    }
+
+    #[test]
+    fn legacy_receipts_are_optional_and_yield_to_stop_orders() {
+        let id = task_id(1);
+        let ids = TerminalIds::try_new(vec![id.clone()]).unwrap();
+        assert!(TerminalIds::try_new(vec![id.clone(), id.clone()]).is_err());
+        assert!(TerminalIds::try_new(vec!["bad".into()]).is_err());
+        let sent = [SentTerminal::from_entry(
+            &ReportedTask::ended(&id, "s-1", 1, 0, String::new(), Ended::exited_code(0), 2),
+            1,
+        )
+        .unwrap()];
+        let orders = TaskOrders {
+            stop: vec![task_id(0)],
+            ..Default::default()
+        };
+        let OrdersResponse::Send { body, .. } = encode_legacy_reply(orders.clone(), &ids) else {
+            panic!("small reply fits");
+        };
+        let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+        assert_eq!(parsed.orders, orders);
+        assert_eq!(parsed.confirmed_terminals(&sent), [&sent[0]]);
+        assert_eq!(TaskOrders::parse(body.as_bytes()).unwrap(), orders);
+        for body in [
+            orders.to_json(),
+            format!(
+                r#"{{"stop":["{}"],"terminal_ids":[3],"terminal_ids":["{id}"]}}"#,
+                orders.stop[0]
+            ),
+            format!(
+                r#"{{"stop":["{}"],"extension":[{{"terminal_ids":null}}],"terminal_ids":["{id}"]}}"#,
+                orders.stop[0]
+            ),
+        ] {
+            let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, orders);
+            assert!(parsed.confirmed_terminals(&sent).is_empty());
+        }
+        let stop = &orders.stop[0];
+        for first in [stop, &task_id(2)] {
+            let body = format!(
+                r#"{{"stop":["{first}"],"stop":["{stop}"],"terminal_ids":["{id}","{id}"]}}"#
+            );
+            let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, TaskOrders::parse(body.as_bytes()).unwrap());
+            assert_eq!(parsed.orders, orders);
+            assert!(parsed.confirmed_terminals(&sent).is_empty());
+        }
+
+        let mut large = TaskOrders::default();
+        let baseline = large.to_json().len();
+        // The first stop ID costs 21 bytes and later ones cost 22.
+        let stop_count = (MAX_REPORT_BYTES - baseline + 1) / 22;
+        large.stop = (0..stop_count as u64).map(task_id).collect();
+        let OrdersResponse::Send { body, .. } = encode_legacy_reply(large.clone(), &ids) else {
+            panic!("mandatory stops fit without optional receipt");
+        };
+        assert!(body.len() <= MAX_REPORT_BYTES);
+        assert_eq!(body, large.to_json());
+        large.stop.push(task_id(stop_count as u64));
+        assert_eq!(encode_legacy_reply(large, &ids), OrdersResponse::TooLarge);
+    }
+
+    #[test]
+    fn receipt_placement_scan_keeps_json_depth_limit() {
+        let nested = format!(
+            r#"{{"terminal_ids":[],"extension":{}null{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200),
+        );
+        assert!(!exclusive_terminal_path(
+            nested.as_bytes(),
+            ReceiptPath::Root
+        ));
+    }
 
     fn startup() -> Request {
         Request {
