@@ -490,6 +490,7 @@ export function createClient(options: ClientOptions) {
         : path === "/v1/forward" ? "forward"
         : method === "POST" && path.endsWith("/compact") ? "compact"
         : method === "PATCH" && /^\/v1\/providers\/[^/]+$/.test(path) && isObject(body) && "base_url" in body ? "endpoint"
+        : method === "GET" && /^\/v1\/spaces\/[^/]+\/tasks\?/.test(path) ? "taskList"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();
@@ -1773,7 +1774,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
 }
 
 /** Maps a non-2xx response to its ApiError. */
-async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact"): Promise<void> {
+async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList"): Promise<void> {
   if (response.status === 401) {
     throw new ApiError("auth", "The server rejected the access token (HTTP 401). Check the token and connect again.", 401);
   }
@@ -1818,10 +1819,15 @@ async function checkStatus(response: Response, method: string, path: string, err
       throw new ApiError("http", error || `${method} ${path} failed with HTTP ${response.status}`, response.status, details);
     }
     const detail = await safeSnippet(response);
+    // Older Metro servers have no Tasks route. The Tasks handler's own
+    // membership refusal is "no such Space", not a generic route miss.
+    const missingTaskRoute = errorDetails === "taskList" && response.status === 404 &&
+      (!detail || detail.toLowerCase() === "not found");
     throw new ApiError(
       response.status === 404 ? "not_found" : "http",
       `${method} ${path} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
       response.status,
+      missingTaskRoute ? "task_route_missing" : undefined,
     );
   }
 }

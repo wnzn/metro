@@ -176,6 +176,7 @@ test("no control in Chat or DMs, without a runner, or before room verification",
   await app.press("id:space:side");
   await app.waitFor("id:composer");
   expect(app.shows(CHIP)).toBe(false);
+  expect(app.requests().filter(r => r.url === `${BASE}/v1/spaces/side/runner`)).toHaveLength(0);
   await app.press("id:space:acme");
   await app.waitFor("id:composer");
   expect(app.shows(CHIP)).toBe(false);

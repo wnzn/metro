@@ -1,4 +1,5 @@
 import { announce, batch, cleanup, computed, effect, signal, untracked } from "nsh";
+import { ApiError } from "../../api/client";
 import { isBackgroundTaskId, taskIsLive } from "../../api/tasks";
 import type { BackgroundTask, TaskPage } from "../../api/tasks";
 import { apiClient, isAborted, readHostedAccess, sessionGuard, spaceGone } from "../../store";
@@ -53,6 +54,7 @@ export function taskInspector(opts: {
   let pending: ReturnType<typeof setTimeout> | undefined;
   let lastReadAt = 0;
   let needsRead = true;
+  let checkedDenial = false;
   let focused: TaskInspectorTarget | null = null;
 
   function cancelRead() {
@@ -72,6 +74,7 @@ export function taskInspector(opts: {
       page.set(null);
       count.set(null);
       problem.set(null);
+      checkedDenial = false;
       stops.set(new Map());
       reveal.set(null);
       focused = null;
@@ -89,7 +92,7 @@ export function taskInspector(opts: {
     const s = current();
     if (appInUse() && s?.needsRecheck) untracked(() => recheckAccess(s));
   });
-  function deny(s: Scope, status: number | null) {
+  function deny(s: Scope, status: number | null, checkAccess = true) {
     s.access++;
     cancelRead();
     page.set(null);
@@ -98,7 +101,8 @@ export function taskInspector(opts: {
     reveal.set(null);
     focused = null;
     loadedPages = 0;
-    if (untracked(problem)?.status !== status) recheckAccess(s);
+    if (checkAccess && (untracked(problem)?.status !== status || !checkedDenial)) recheckAccess(s);
+    checkedDenial = checkAccess;
   }
 
   async function read(more = false) {
@@ -153,12 +157,13 @@ export function taskInspector(opts: {
           if (seek && untracked(reveal) === seek) reveal.set({ target: seek.target, state: found() ? "found" : "missing" });
         }
         count.set(data.runner?.tasks === "supported" ? data.counts : null);
+        checkedDenial = false;
         problem.set(null);
       });
     } catch (error) {
       if (!valid() || isAborted(error)) return;
       const p = problemOf(error);
-      if (accessDenied(p)) deny(s, p.status);
+      if (accessDenied(p)) deny(s, p.status, !(error instanceof ApiError && error.details === "task_route_missing"));
       problem.set(p);
     } finally {
       if (reading === mine) { reading = null; busy.set(false); }

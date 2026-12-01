@@ -401,6 +401,26 @@ test("Tasks stops showing private task rows and rechecks membership on refusal",
   expect(log.slice(refused + 1).some(r => r.path === "/v1/spaces")).toBe(true);
 });
 
+test("a missing Tasks route does not refresh membership, but a Space refusal still does", async () => {
+  const f = world();
+  let refused = false;
+  const log = standard(f, { [`GET ${tasksPath}`]: () => refused ? fail(404, "no such Space") : fail(404, "not found") });
+  const app = await signIn(f, { user: "bob", clock: true });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  await app.waitFor("id:tasks-error");
+  const firstRead = log.findIndex(r => r.path === tasksPath);
+  expect(firstRead).toBeGreaterThan(-1);
+  expect(log.slice(firstRead + 1).filter(r => r.path === "/v1/spaces")).toHaveLength(0);
+  expect(app.shows("id:space:acme")).toBe(true);
+
+  refused = true;
+  f.state.spaces.get("acme")!.members.delete("bob");
+  await app.wait(3_100);
+  await app.waitFor("id:space:acme", { state: "gone" });
+  expect(log.slice(firstRead + 1).some(r => r.path === "/v1/spaces")).toBe(true);
+});
+
 test("Tasks Stop 404 quarantines the whole snapshot when its list and membership recheck fail", async () => {
   const f = world();
   let failed = false;

@@ -77,7 +77,9 @@ export function ComposerShellControl(props: { thread?: boolean }) {
   });
   const scope = computed(() => {
     const room = roomId(), space = activeSpaceId(), user = me();
-    return room && space && user ? JSON.stringify([space, room, user]) : null;
+    // Let an assignment write's exact reconciliation settle before the
+    // composer reads or displays that Space's policy.
+    return room && space && user && activeSpace()?.runnerPaired !== null ? JSON.stringify([space, room, user]) : null;
   });
   // Settings cover a conversation; opening or closing one isn't navigation.
   const visible = computed(() => !!scope() && !settingsOpen() && !spaceSettingsFor());
@@ -187,7 +189,10 @@ export function ComposerShellControl(props: { thread?: boolean }) {
 
   function refreshVisible() {
     const target = visit;
-    if (target?.current() && visible() && !target.roomMissing && lifecycle() === "active") void refresh(target);
+    // A visit to an empty Space has no policy to load. If a policy has
+    // already been requested, keep revalidating to confirm attachment loss.
+    if (target?.current() && visible() && !target.roomMissing && lifecycle() === "active" &&
+        (activeSpace()?.runnerPaired === true || target.readEvidence || shell())) void refresh(target);
   }
 
   async function refresh(target: Visit, failed?: { problem: string; stale: boolean }) {

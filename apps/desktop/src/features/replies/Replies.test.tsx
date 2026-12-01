@@ -288,7 +288,7 @@ test("Escape closes one thing at a time: the inspector's checklist, then the thr
   await app.keyboard.press("escape");
   await app.waitFor("id:thread-aside", { state: "gone" });
   expect(app.shows("id:inspector")).toBe(true);
-  await app.press("id:inspector-tab:usage"); // out of the message box
+  await app.press("id:inspector-tab:tools"); // out of the message box; Usage may be in More tabs
   await app.keyboard.press("escape");
   await app.waitFor("id:inspector", { state: "gone" });
   expect(app.shows("id:inspector-strip")).toBe(true);
