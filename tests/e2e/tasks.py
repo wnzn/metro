@@ -771,6 +771,52 @@ def run_tasks(server, runner, timeout):
           "thread deletion; batched detach; task list cursor.")
 
 
+def docker_fixture_env(directory, deadline):
+    """Use the caller's local Docker daemon without reusing their Docker config."""
+    docker = shutil.which("docker")
+    require(docker, "Docker fixture needs the Docker CLI on PATH")
+    # Resolve the caller's selection before replacing HOME. In particular,
+    # rootless CI pulls the image into a non-default daemon via DOCKER_HOST.
+    try:
+        selected = subprocess.run(
+            [docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=remaining(deadline), check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("Docker fixture could not inspect the active Docker context") from None
+    require(selected.returncode == 0,
+            "Docker fixture could not resolve the active daemon; check DOCKER_HOST and DOCKER_CONTEXT")
+    endpoint = selected.stdout.strip()
+    require(endpoint.startswith("unix:///") and len(endpoint) > len("unix:///")
+            and not any(ord(c) < 32 or ord(c) == 127 for c in endpoint),
+            "Docker fixture needs a local Unix-socket Docker context for the workspace bind mount")
+    return os.path.abspath(docker), clean_env(directory) | {"DOCKER_HOST": endpoint}
+
+
+def check_docker_runner_start(runner, state, env, deadline):
+    """Classify the preflight failure, never print child output or env values."""
+    try:
+        checked = subprocess.run(
+            [str(runner), "--check-start"], cwd=state, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=remaining(deadline),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("Docker runner startup check could not run; check the extracted executable") from None
+    if checked.returncode:
+        diagnostic = checked.stderr
+        if b"docker sandbox preflight failed" in diagnostic:
+            hint = "check access to the selected Docker daemon and pull the pinned fixture image there"
+        elif b"cannot open workspace" in diagnostic:
+            hint = "check host permissions and kernel support for the temporary workspace"
+        elif b"configuration error" in diagnostic:
+            hint = "check the fixture runner configuration and local Docker context"
+        else:
+            hint = "check that the extracted runner binary can execute on this host"
+        raise RuntimeError(f"Docker runner startup check failed (status {checked.returncode}); {hint}")
+
+
 def run_docker_network(server, runner, timeout):
     """Docker CI only: real default-bridge HTTP vs. a networkless shell."""
     image = os.environ["METRO_TEST_TASK_DOCKER_IMAGE"]
@@ -779,21 +825,40 @@ def run_docker_network(server, runner, timeout):
     deadline = time.monotonic() + timeout
     alice = secrets.token_hex(24)
     with temp_state() as directory, ExitStack() as stack:
-        def docker(*args):
-            result = subprocess.run(["docker", *args], capture_output=True, text=True,
-                                    timeout=remaining(deadline), check=False)
-            require(result.returncode == 0, f"Docker fixture: {args[0]} failed")
+        docker_bin, docker_env = docker_fixture_env(directory, deadline)
+
+        def docker(*args, hint):
+            try:
+                result = subprocess.run([docker_bin, *args], env=docker_env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True,
+                                        timeout=remaining(deadline), check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                raise RuntimeError(f"Docker fixture {args[0]} could not complete; {hint}") from None
+            require(result.returncode == 0, f"Docker fixture {args[0]} failed; {hint}")
             return result.stdout.strip()
 
         fixture = docker("run", "--pull=never", "--rm", "-d", "--network", "bridge", image,
                          "node", "-e", "setTimeout(() => process.exit(0), 90000); "
                          "require('node:http').createServer((_, res) => "
-                         "res.end('metro-task-http-ok\\n')).listen(8080, '0.0.0.0')")
+                         "res.end('metro-task-http-ok\\n')).listen(8080, '0.0.0.0')",
+                         hint="check access to the selected daemon and pull the pinned image there")
         require(re.fullmatch(r"[0-9a-f]{64}", fixture), "Docker did not return a full container ID")
-        stack.callback(subprocess.run, ["docker", "rm", "-f", fixture],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        host = ipaddress.IPv4Address(docker(
-            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", fixture))
+
+        def remove_fixture():
+            try:
+                subprocess.run([docker_bin, "rm", "-f", fixture], env=docker_env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=5, check=False)  # May already have self-expired.
+            except (OSError, subprocess.TimeoutExpired):
+                raise RuntimeError("Docker fixture cleanup could not complete on the selected daemon") from None
+
+        stack.callback(remove_fixture)
+        raw_host = docker("inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}",
+                          fixture, hint="check that the HTTP fixture is running on Docker's default bridge")
+        try:
+            host = ipaddress.IPv4Address(raw_host)
+        except ValueError:
+            raise RuntimeError("Docker fixture did not get an IPv4 address on the default bridge") from None
         require(host.is_private and not host.is_loopback, "fixture is not on a private bridge")
         fetch = f"wget -qO- -T 3 http://{host}:8080/"
         state = Path(directory)
@@ -806,14 +871,17 @@ def run_docker_network(server, runner, timeout):
         space = f"{SPACES}/{create_space(call, alice, 'Docker task network')}"
         room = f"{space}/rooms/lobby"
         token = issue_token(call, alice, f"{space}/runner-token", "issue Docker runner token")
-        children.append(start_child(stack, "docker runner", runner, state, env | {
+        runner_env = docker_env | {
             "METRO_RUNNER_TOKEN": token,
             "METRO_SERVER_URL": f"http://{HOST}:{port}",
             "METRO_WORKSPACE": str(workspace),
             "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
             "METRO_SANDBOX": "docker",
             "METRO_SANDBOX_IMAGE": image,
-        }))
+            "METRO_DOCKER_BIN": docker_bin,
+        }
+        check_docker_runner_start(runner, state, runner_env, deadline)
+        children.append(start_child(stack, "docker runner", runner, state, runner_env))
         while True:
             check_processes(children, model)
             caps = call(alice, "GET", f"{space}/capabilities", read_json=True)["runner"]
