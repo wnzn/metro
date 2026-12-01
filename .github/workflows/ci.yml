@@ -122,7 +122,7 @@ jobs:
         run: METRO_TEST_STANDALONE_PAGING=1 python3 tests/e2e/tasks.py --timeout 90
       - name: End-to-end negotiated standalone terminal receipt and lost ACK replay
         run: METRO_TEST_STANDALONE_RECEIPTS=1 python3 tests/e2e/tasks.py --timeout 90
-      - name: End-to-end built-in runner task-report negotiation (Linux launcher)
+      - name: End-to-end built-in runner task-report negotiation and receipt (Linux launcher)
         run: METRO_TEST_BUILTIN_DESKTOP_BIN=target/debug/metro-desktop python3 tests/e2e/tasks.py --timeout 90
       - name: End-to-end messaging test with loopback models
         run: python3 tests/e2e/messaging.py --bin-dir target/debug --timeout 60

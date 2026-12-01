@@ -1160,7 +1160,8 @@ def run_builtin_paging(server, timeout):
         port, children = start_server(stack, server, state, env, {"alice": alice}, model, deadline)
         call = partial(request, port, deadline)
         wait = partial(wait_for, children, model, deadline)
-        space = f"{SPACES}/{create_space(call, alice, 'Built-in paging gate')}"
+        sid = create_space(call, alice, "Built-in paging gate")
+        space = f"{SPACES}/{sid}"
         room = f"{space}/rooms/lobby"
 
         # The launcher and the built-in runner are not simulated. The UI
@@ -1248,9 +1249,63 @@ def run_builtin_paging(server, timeout):
         task, = call(alice, "GET", f"{space}/tasks", read_json=True)["tasks"]
         require(task["id"] == tid and task["state"] == "stopped"
                 and task["stopped_by"]["id"] == "alice", "built-in task didn't stop as requested")
+        wait(lambda: all(r["status"] != "running" for r in call(
+            alice, "GET", f"/v1/runs?space_id={sid}", read_json=True)["runs"]),
+             "the first built-in wake run to finish")
+        terminal_task = []
+
+        def started_terminal(result):
+            terminal_task.append(start_id(result, "ready"))
+            return text_reply("built-in receipt fixture started")
+
+        model.steps.extend([
+            model.first("built-in terminal probe", lambda: model.call("workspace_task_start",
+                command=fixture_command(control, "built-in-terminal", "ready", gated=True,
+                                        exit_code=7, final_line="builtin-terminal-final"),
+                label="Built-in terminal fixture")),
+            model.result(started_terminal, "Started background task"),
+        ])
+        call(alice, "POST", f"{room}/messages", body={"text": "@agent built-in terminal probe",
+                                                   "invoke_agent": True})
+        wait(lambda: any(e["kind"] == "agent" and e["text"] == "built-in receipt fixture started"
+                         for e in read_events(call, alice, room)), "built-in terminal fixture Start")
+        tid, = terminal_task  # received_page checks this task's registration, not the old Stop.
+        wait(received_page, "accepted running page for the built-in terminal fixture")
+        live, = call(alice, "GET", f"{space}/tasks?state=running", read_json=True)["tasks"]
+        require(live["id"] == tid and "builtin-terminal-final" not in (live["tail"] or ""),
+                "built-in terminal fixture was not running without its final output")
+        reply = "built-in terminal receipt wake"
+        model.steps.append(model.notice([tid], lambda: text_reply(reply),
+                                        wake=True, tail="builtin-terminal-final"))
+        (control / "release-built-in-terminal").touch()
+
+        # Observe the latest persisted receipt before the next page may
+        # replace it. The launcher talks straight to the real server; this
+        # probe neither intercepts its ACK nor faults/reboots the launcher.
+        def builtin_receipt():
+            with closing(sqlite3.connect(f"{(state / 'metro.sqlite').as_uri()}?mode=ro", uri=True)) as db:
+                row = db.execute(
+                    "SELECT p.receipt_snapshot, p.receipt_page, length(p.receipt_digest), "
+                    "p.receipt_terminal_ids, t.final_tail, t.final_tail_confirmed, t.exit_code "
+                    "FROM runner_tasks t JOIN runner_task_paging p ON t.runner_key=p.runner_key "
+                    "WHERE t.id=? AND p.runner_key=?", (tid, f"runner:{rid}")).fetchone()
+                if not row or tid not in json.loads(row[3] or "[]"):
+                    return None
+                require(row[0] and row[1] is not None and row[2] == 32 and
+                        row[4:] == ("ready\nbuiltin-terminal-final\n", 1, 7),
+                        "built-in terminal receipt did not durably confirm the final task tail")
+                return row[0]
+
+        wait(builtin_receipt, "a durable terminal receipt for the built-in runner")
+        wait(lambda: any(e["kind"] == "agent" and e["text"] == reply
+                         for e in read_events(call, alice, room)), reply)
+        end = assert_one_terminal_wake(call, alice, room, tid, reply)
+        require(end["state"] == "exited" and end["exit_code"] == 7,
+                "built-in receipt fixture exited with the wrong status")
         check_processes(children, model)
     print("PASS: real Linux desktop launcher and built-in runner negotiated paging, "
-          "reported the task, read output, handled Stop and woke the starter.")
+          "read output and handled Stop; durable terminal receipt confirmed the final tail "
+          "and exactly one wake. Built-in lost ACK/reboot not tested.")
 
 
 if __name__ == "__main__":
