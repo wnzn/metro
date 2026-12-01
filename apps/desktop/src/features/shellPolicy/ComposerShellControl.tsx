@@ -1,11 +1,12 @@
 import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
+import type { SpaceRunner } from "../../api/client";
 import { hasComposerShell } from "../../api/shell";
 import type { ComposerSpaceShell, ShellModeChoice } from "../../api/shell";
 import { spaceRunners } from "../../spaceRunnerObservations";
 import {
   activeEvents, activeLoaded, activeRoom, activeSpace, activeSpaceId, activeTranscriptRefused, apiClient, eventsInRoom,
-  inSpaceComposer, me, openManage, openSettings, readHostedAccess, replyPane, sessionGuard,
+  mainPlace, me, openManage, openSettings, readHostedAccess, replyPane, sessionGuard, settingsOpen, switchingSpace, view,
 } from "../../store";
 import { ComposerHint } from "../../ui";
 import { ComposerPolicyTrigger } from "../../ui/composerPolicyTrigger";
@@ -55,6 +56,10 @@ function saveProblem(error: unknown, shell: ComposerSpaceShell) {
   return "The server did not confirm the change.";
 }
 
+function assignmentKey(runner: SpaceRunner | null) {
+  return runner ? JSON.stringify([runner.kind, runner.kind === "registered" ? runner.id : null, runner.assignmentRevision]) : "none";
+}
+
 /** Each verified composer visit owns its own read and guarded write, never the draft or approvals. */
 export function ComposerShellControl(props: { thread?: boolean }) {
   const shell = signal<ComposerSpaceShell | null>(null);
@@ -64,7 +69,8 @@ export function ComposerShellControl(props: { thread?: boolean }) {
   const readError = signal<string | null>(null);
   const error = signal<string | null>(null);
   const roomId = computed(() => {
-    if (!inSpaceComposer() || !activeLoaded() || activeTranscriptRefused() || spaceSettingsFor()) return null;
+    if (mainPlace() !== "space" || view() !== "room" || !activeSpace() || !activeRoom() || switchingSpace() ||
+      !activeLoaded() || activeTranscriptRefused()) return null;
     const pane = replyPane();
     return props.thread ? pane?.roomId ?? null : pane ? null : activeRoom()?.id ?? null;
   });
@@ -72,11 +78,17 @@ export function ComposerShellControl(props: { thread?: boolean }) {
     const room = roomId(), space = activeSpaceId(), user = me();
     return room && space && user ? JSON.stringify([space, room, user]) : null;
   });
+  // Settings cover a conversation; opening or closing one isn't navigation.
+  const visible = computed(() => !!scope() && !settingsOpen() && !spaceSettingsFor());
+  type Evidence = { hints: string | null; assignment: string | undefined };
   type Visit = {
     sequence: number;
+    coverEpoch: number;
     roomMissing: boolean;
+    readEvidence?: Evidence;
+    runner?: string;
     current: () => boolean;
-    read: () => Promise<ComposerSpaceShell | null>;
+    read: () => Promise<{ shell: ComposerSpaceShell | null; runner: string }>;
     write: (mode: ShellModeChoice, revision: string) => Promise<ComposerSpaceShell>;
   };
   let visit: Visit | null = null;
@@ -96,11 +108,11 @@ export function ComposerShellControl(props: { thread?: boolean }) {
     if (!key || !client || !sid || !rid) return;
     const sameSession = sessionGuard(sid);
     const next: Visit = {
-      sequence: 0, roomMissing: false,
+      sequence: 0, coverEpoch: 0, roomMissing: false,
       current: () => visit === next && sameSession() && scope() === key && apiClient() === client,
       read: async () => {
-        const { shell: value } = await readHostedAccess(client, () => client.getSpaceRunnerAssignment(sid));
-        return hasComposerShell(value) ? value : null;
+        const { shell: value, runner } = await readHostedAccess(client, () => client.getSpaceRunnerAssignment(sid));
+        return { shell: hasComposerShell(value) ? value : null, runner: assignmentKey(runner) };
       },
       write: (mode, revision) => readHostedAccess(client, () => client.setShellMode(sid, rid, mode, revision)),
     };
@@ -109,30 +121,57 @@ export function ComposerShellControl(props: { thread?: boolean }) {
   cleanup(() => { visit = null; });
 
   const marker = (events: ReturnType<typeof activeEvents>) => events.findLast(e => e.kind === "shell_mode_changed")?.id ?? null;
-  const evidence = computed(() => {
+  const hints = computed(() => {
     const sid = activeSpaceId();
     if (!scope() || !sid) return null;
-    const assigned = spaceRunners()[sid], presence = runnerPresence();
+    const presence = runnerPresence();
     const parent = replyPane()?.parentId;
     return JSON.stringify([
       activeSpace()?.role, activeSpace()?.runnerPaired,
-      assigned === undefined ? "unobserved" : assigned?.kind ?? "none",
-      assigned?.kind === "registered" ? assigned.id : null, assigned?.assignmentRevision,
       presence?.spaceId === sid ? presence.online : null,
       marker(activeEvents()), parent ? marker(eventsInRoom(parent)) : null,
     ]);
   });
+  const observedAssignment = computed(() => {
+    const sid = activeSpaceId();
+    const runner = sid && scope() ? spaceRunners()[sid] : undefined;
+    return runner === undefined ? undefined : assignmentKey(runner);
+  });
+  const evidence = (): Evidence => ({ hints: hints(), assignment: observedAssignment() });
+  let returned = false;
   effect(() => {
     const key = scope();
     const active = lifecycle() === "active";
-    evidence();
+    const showing = visible();
+    const now = evidence();
     untracked(() => {
       if (key !== visitKey) enter(key);
-      if (key && active) refreshVisible();
+      if (!active) returned = true;
+      if (!showing) {
+        open.set(false);
+        if (visit && (reading() || busy())) {
+          // Settings might edit the same policy. A reply from before the
+          // overlay can't settle its view; only that interrupted read/write
+          // needs reconciliation when the room becomes visible again.
+          visit.coverEpoch++;
+          visit.sequence++;
+          visit.readEvidence = undefined;
+          reading.set(false);
+          busy.set(false);
+        }
+      }
+      if (!showing || !active || !visit) return;
+      const previous = visit.readEvidence;
+      // Settings may only have corroborated the assignment already read here.
+      // That isn't a change, and needs no second request when the modal closes.
+      const changed = !previous || previous.hints !== now.hints ||
+        (previous.assignment !== now.assignment && now.assignment !== visit.runner);
+      if (changed || returned) refreshVisible();
+      returned = false;
     });
   });
   effect(() => {
-    if (!scope() || lifecycle() !== "active") return;
+    if (!visible() || lifecycle() !== "active") return;
     // Changes made in another room or in runner Settings may have no marker here.
     const timer = setInterval(() => untracked(refreshVisible), 30_000);
     return () => clearInterval(timer);
@@ -140,16 +179,18 @@ export function ComposerShellControl(props: { thread?: boolean }) {
 
   function refreshVisible() {
     const target = visit;
-    if (target?.current() && !target.roomMissing && lifecycle() === "active") void refresh(target);
+    if (target?.current() && visible() && !target.roomMissing && lifecycle() === "active") void refresh(target);
   }
 
   async function refresh(target: Visit, failed?: { problem: string; stale: boolean }) {
     const sequence = ++target.sequence;
+    target.readEvidence = evidence();
     const current = () => target.current() && target.sequence === sequence;
     reading.set(true);
     try {
-      const latest = await target.read();
+      const { shell: latest, runner } = await target.read();
       if (!current()) return;
+      target.runner = runner;
       batch(() => {
         shell.set(target.roomMissing ? null : latest);
         if (!shell()) open.set(false);
@@ -177,47 +218,49 @@ export function ComposerShellControl(props: { thread?: boolean }) {
 
   async function select(value: string) {
     const target = visit, current = shell();
-    if (!open() || busy() || reading() || readError() || !target?.current() || !current?.composer.canChange) return;
+    if (!visible() || !open() || busy() || reading() || readError() || !target?.current() || !current?.composer.canChange) return;
     const option = optionsFor(current).find(item => item.value === value);
     if (!option || option.disabledReason) return;
     // Even choosing the marked option needs a live revision check. It may
     // have changed elsewhere since the menu was read.
     const sequence = target.sequence;
+    const coverEpoch = target.coverEpoch;
+    const currentWrite = () => target.current() && target.coverEpoch === coverEpoch;
     batch(() => { error.set(null); busy.set(true); });
     try {
       const updated = await target.write(option.value, current.composer.policyRevision);
-      if (!target.current()) return;
+      if (!currentWrite()) return;
       open.set(false);
       if (target.sequence === sequence) shell.set(updated);
       // A read newer than this write was requested. The ack can no longer
       // replace it; read once after the write to settle their order.
-      else if (lifecycle() === "active") await refresh(target);
+      else if (visible() && lifecycle() === "active") await refresh(target);
     } catch (failure) {
-      if (!target.current()) return;
+      if (!currentWrite()) return;
       const problem = saveProblem(failure, current);
       const status = failure instanceof ApiError ? failure.status : null;
       error.set(problem);
       // A Space-level read can't verify a room that the write said was missing.
       if (status === 404) target.roomMissing = true;
       // Refresh what can be reviewed; never resubmit, even after a network failure.
-      if (lifecycle() === "active") await refresh(target, { problem, stale: status === 409 });
+      if (visible() && lifecycle() === "active") await refresh(target, { problem, stale: status === 409 });
       else if (target.roomMissing) batch(() => { shell.set(null); open.set(false); });
     } finally {
-      if (target.current()) busy.set(false);
+      if (currentWrite()) busy.set(false);
     }
   }
 
   const problem = () => [error(), readError()].filter(Boolean).join(" ") || null;
   const canEditApprover = () => !!shell()?.composer.canChange && !reading() && !readError() && !busy();
   function editApprover() {
-    if (!visit?.current() || !canEditApprover()) return;
+    if (!visible() || !visit?.current() || !canEditApprover()) return;
     if (shell()?.source === "dedicated") openManage("runner");
     else openSettings("runners");
   }
 
   return (
-    <If when={scope() ? shell() : null} else={
-      <If when={scope() ? error() && problem() : null}>{message =>
+    <If when={visible() ? shell() : null} else={
+      <If when={visible() ? error() && problem() : null}>{message =>
         <ComposerHint testID="composer-command-policy-unavailable" text={message()} />
       }</If>
     }>

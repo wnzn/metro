@@ -388,6 +388,45 @@ test("opening the menu checks changes made elsewhere before accepting a choice",
   expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/2" }]);
 });
 
+test("closing Space Settings doesn't re-read the same assignment; opening the policy menu still checks", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  await app.press("id:manage-space");
+  await app.waitFor("id:space-settings-tab:runner");
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-shell-effective");
+  const reads = f.reads();
+  f.outsideChange("classify"); // Another client changed the policy without a marker in this room.
+  await app.press("id:space-settings-close");
+  await app.waitFor(CHIP);
+  await app.wait(100);
+  expect(f.reads()).toBe(reads);
+  await app.press(CHIP);
+  await app.waitFor(modeLabel("Decisions checks"));
+  expect(f.reads()).toBe(reads + 1);
+});
+
+test("a write interrupted by Space Settings cannot overwrite policy read after closing it", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(CHIP);
+  await app.press(CHIP);
+  f.holdWrite();
+  await app.press(`${CHIP}:off`);
+  await app.waitFor("label:Saving…");
+  await app.press("id:manage-space");
+  await app.waitFor("id:space-settings-close");
+  f.outsideChange("classify");
+  await app.press("id:space-settings-close");
+  await app.waitFor(modeLabel("Decisions checks"));
+  await app.wait(2100);
+  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(f.writes).toHaveLength(1);
+});
+
 test("room activity replaces an older menu read and a delayed write acknowledgement", async () => {
   const f = fixture();
   const app = await signIn(f);
