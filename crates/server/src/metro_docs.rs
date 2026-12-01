@@ -505,6 +505,9 @@ fn rank(ix: &Index, query: &str) -> Vec<(usize, f32)> {
                     score += best;
                 }
             }
+            if hits == 0 {
+                return None;
+            }
             // Sections that match more of the query come first, and those
             // where query words stand close together ("delete the Space").
             let near = 1.0 + PROXIMITY * near(&s.seq, &groups);
@@ -514,7 +517,7 @@ fn rank(ix: &Index, query: &str) -> Vec<(usize, f32)> {
                 .filter(|g| g.iter().any(|(t, _)| s.doc_terms.contains(t)))
                 .count();
             let near = near * (1.0 + DOC_TOPIC * topic as f32 / groups.len() as f32);
-            (hits > 0).then(|| (i, score * near * (1.0 + hits as f32 / groups.len() as f32)))
+            Some((i, score * near * (1.0 + hits as f32 / groups.len() as f32)))
         })
         .collect();
     scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -816,17 +819,17 @@ fn delimited(value: &Value) -> String {
     format!("<docs-data id=\"{id}\">\n{body}\n</docs-data id=\"{id}\">")
 }
 
-/// What a result says when even its smallest form doesn't fit.
+/// The error when even a result's smallest form doesn't fit.
 const TOO_LARGE: &str = "this result doesn't fit this run's tool output limit";
 
-/// `value` delimited ([`delimited`]) in at most `max` bytes, always valid
-/// JSON in a complete envelope: `find` drops its last items, `read` ends
-/// its text early (with `next_offset` to read on). Failing that, a short
-/// error; with a limit too small even for that, nothing.
-fn fit(mut value: Value, max: usize) -> String {
+/// `value` cut to fit `max` bytes once delimited ([`delimited`]): `find`
+/// drops its last items (`truncated`), `read` ends its text early (with
+/// `next_offset` to read on). Returns what is delivered and its text,
+/// always valid JSON in a complete envelope; `None` when no part fits.
+fn fit(mut value: Value, max: usize) -> Option<(Value, String)> {
     let text = delimited(&value);
     if text.len() <= max {
-        return text;
+        return Some((value, text));
     }
     if value["items"].is_array() {
         while value["items"].as_array().is_some_and(|i| !i.is_empty()) {
@@ -836,7 +839,7 @@ fn fit(mut value: Value, max: usize) -> String {
             value["truncated"] = json!(true);
             let text = delimited(&value);
             if text.len() <= max {
-                return text;
+                return Some((value, text));
             }
         }
     } else if let Some(full) = value["text"].as_str().map(str::to_owned) {
@@ -860,14 +863,41 @@ fn fit(mut value: Value, max: usize) -> String {
             }
         }
         if lo > 0 {
-            return attempt(lo, &mut value);
+            let text = attempt(lo, &mut value);
+            return Some((value, text));
         }
     }
-    let error = delimited(&json!({"error": TOO_LARGE}));
-    if error.len() <= max {
-        error
+    None
+}
+
+/// The activity line for what `find` delivered.
+fn find_summary(delivered: &Value) -> String {
+    let n = delivered["items"].as_array().map_or(0, Vec::len);
+    let what = if n == 1 { "section" } else { "sections" };
+    let cut = if delivered["truncated"] == true {
+        " (cut to fit the output limit)"
     } else {
-        String::new()
+        ""
+    };
+    format!("{FIND} ok\n{n} {what}{cut}")
+}
+
+/// The activity line for what `read` delivered: the characters the model
+/// got, not the section's.
+fn read_summary(delivered: &Value) -> String {
+    let id = delivered["id"].as_str().unwrap_or_default();
+    let total = delivered["total_chars"].as_u64().unwrap_or(0);
+    let from = delivered["offset"].as_u64().unwrap_or(0);
+    let to = delivered["next_offset"].as_u64().unwrap_or(total);
+    let cut = if delivered["note"].is_string() {
+        " (cut to fit the output limit)"
+    } else {
+        ""
+    };
+    if from == 0 && to == total {
+        format!("{READ} ok\n{id} ({total} characters)")
+    } else {
+        format!("{READ} ok\n{id} (characters {from}–{to} of {total}){cut}")
     }
 }
 
@@ -895,11 +925,21 @@ impl Ctx {
         .await;
     }
 
-    fn output(&self, value: Value) -> ToolOutput {
-        ToolOutput::text(fit(
-            value,
-            self.state.config.limits.max_tool_output_to_model,
-        ))
+    /// Fit `value` to the run's limit, record what was delivered (or the
+    /// failure) and hand the same to the model.
+    async fn deliver(
+        &self,
+        tool: &str,
+        value: Value,
+        summary: fn(&Value) -> String,
+    ) -> Result<ToolOutput, ToolExecutionError> {
+        match fit(value, self.state.config.limits.max_tool_output_to_model) {
+            Some((delivered, text)) => {
+                self.note(kind::TOOL_RESULT, &summary(&delivered)).await;
+                Ok(ToolOutput::text(text))
+            }
+            None => Err(self.fail(tool, TOO_LARGE.to_owned()).await),
+        }
     }
 
     async fn fail(&self, tool: &str, why: String) -> ToolExecutionError {
@@ -924,12 +964,7 @@ impl Ctx {
         }
         self.note(kind::TOOL_CALL, &call).await;
         match find(&a.query, a.limit) {
-            Ok((value, n)) => {
-                let what = if n == 1 { "section" } else { "sections" };
-                self.note(kind::TOOL_RESULT, &format!("{FIND} ok\n{n} {what}"))
-                    .await;
-                Ok(self.output(value))
-            }
+            Ok((value, _)) => self.deliver(FIND, value, find_summary).await,
             Err(why) => Err(self.fail(FIND, why).await),
         }
     }
@@ -950,23 +985,7 @@ impl Ctx {
         }
         self.note(kind::TOOL_CALL, &call).await;
         match read(&a.id, a.offset) {
-            Ok(value) => {
-                let summary = match value["next_offset"].as_u64() {
-                    Some(next) => format!(
-                        "{READ} ok\n{} (characters {}–{next} of {})",
-                        value["id"].as_str().unwrap_or_default(),
-                        value["offset"],
-                        value["total_chars"]
-                    ),
-                    None => format!(
-                        "{READ} ok\n{} ({} characters)",
-                        value["id"].as_str().unwrap_or_default(),
-                        value["total_chars"]
-                    ),
-                };
-                self.note(kind::TOOL_RESULT, &summary).await;
-                Ok(self.output(value))
-            }
+            Ok(value) => self.deliver(READ, value, read_summary).await,
             Err(e) => Err(self.fail(READ, e.message()).await),
         }
     }

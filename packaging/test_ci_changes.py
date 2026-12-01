@@ -1,6 +1,7 @@
 """Exercise the CI segment classification (pull requests and pushes to main) against real Git histories."""
 
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -95,6 +96,22 @@ class SegmentTests(GitFixture):
                       ["docs/screenshots/a.png"]):
             with self.subTest(paths=paths):
                 self.assertEqual(self.classify(*paths), NOTHING)
+
+    def test_bundled_docs_rule_agrees_with_the_server_build(self):
+        """crates/server/build.rs bundles every docs/*.md except its EXCLUDED list."""
+        root = Path(__file__).resolve().parent.parent
+        build = (root / "crates/server/build.rs").read_text(encoding="utf-8")
+        match = re.search(r"const EXCLUDED: &\[&str\] = &\[([^\]]*)\];", build)
+        self.assertIsNotNone(match, "EXCLUDED not found in crates/server/build.rs")
+        excluded = re.findall(r'"([^"]+)"', match.group(1))
+        self.assertIn("acceptance.md", excluded)
+        for name in excluded:
+            with self.subTest(excluded=name):
+                self.assertEqual(policy.segments(f"docs/{name}".encode()), frozenset())
+        for path in sorted((root / "docs").glob("*.md")):
+            with self.subTest(doc=path.name):
+                expected = frozenset() if path.name in excluded else frozenset({"rust", "containers"})
+                self.assertEqual(policy.segments(f"docs/{path.name}".encode()), expected)
 
     def test_known_paths_no_ci_job_reads_run_nothing(self):
         # The desktop developer scripts (tsconfig excludes dev/; package.py bundles only

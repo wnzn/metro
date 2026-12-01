@@ -61,8 +61,9 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # Known, and read by no ci.yml job.
     (r"docs/.+\.(?:md|png|jpe?g|gif|svg|webp)|[^/]+\.md|ops/.+\.md|apps/desktop/.+\.md", NONE),
     # Compiled into metro-server (crates/server/src/metro_docs.rs, include_str!)
-    # and copied into the Docker build context; its tests check every file is
-    # bundled or excluded. Verification records and the source-build guide aren't.
+    # and copied into the Docker build context. The two names below are
+    # crates/server/build.rs's EXCLUDED list (verification records and the
+    # source-build guide); test_ci_changes.py checks they agree.
     (r"docs/(?!(?:acceptance|development)\.md\Z)[^/]+\.md", {"rust", "containers"}),
     # Prose next to the packaging scripts and workflows: no script, test or
     # build reads them (crates/ Markdown stays a build input: include_str!).

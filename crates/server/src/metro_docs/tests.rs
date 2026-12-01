@@ -387,12 +387,15 @@ fn release_names_have_exactly_three_numbers() {
     use release_name::release_version as v;
     assert_eq!(v("released-0.7.3.md"), Some([0, 7, 3]));
     assert_eq!(v("released-10.0.12.md"), Some([10, 0, 12]));
+    assert_eq!(v("released-0.0.0.md"), Some([0, 0, 0]));
     for bad in [
         "released-1.md",
         "released-1.2.md",
         "released-1.2.3.4.md",
         "released-1..3.md",
         "released-1.2.x.md",
+        "released-0.7.03.md",
+        "released-00.7.3.md",
         "released-+1.2.3.md",
         "released-1.2.3.txt",
         "released-.md",
@@ -443,9 +446,10 @@ fn output_always_fits_in_a_complete_envelope() {
     let read = json!({"id": "x#y", "path": "x.md › Y", "offset": 100, "total_chars": 9_000,
                       "text": long, "subsections": []});
     for max in [400, 700, 1_500, 5_000] {
-        let text = fit(read.clone(), max);
+        let (delivered, text) = fit(read.clone(), max).unwrap();
         assert!(text.len() <= max, "{max}: {}", text.len());
         let v = unwrap_envelope(&text);
+        assert_eq!(v, delivered);
         let kept = v["text"].as_str().unwrap().chars().count();
         assert!(kept > 0 && long.starts_with(v["text"].as_str().unwrap()));
         assert_eq!(v["next_offset"], 100 + kept);
@@ -454,15 +458,67 @@ fn output_always_fits_in_a_complete_envelope() {
         .map(|i| json!({"id": format!("s#{i}"), "path": "p", "snippet": "ü".repeat(240)}))
         .collect();
     let found = json!({"query": "q", "items": items});
-    let text = fit(found.clone(), 2_000);
+    let (_, text) = fit(found.clone(), 2_000).unwrap();
     assert!(text.len() <= 2_000);
     let v = unwrap_envelope(&text);
     assert!(v["truncated"] == true && !v["items"].as_array().unwrap().is_empty());
     // Whole when it fits.
-    assert_eq!(unwrap_envelope(&fit(found.clone(), 1 << 20)), found);
-    // Too small for any part: a short complete error, or nothing at all.
-    let tiny = fit(read.clone(), 200);
-    assert!(tiny.len() <= 200);
-    assert_eq!(unwrap_envelope(&tiny)["error"], TOO_LARGE);
-    assert_eq!(fit(read, 20), "");
+    assert_eq!(
+        unwrap_envelope(&fit(found.clone(), 1 << 20).unwrap().1),
+        found
+    );
+    // Too small for any part: nothing is delivered (the tool fails).
+    assert!(fit(read, 200).is_none());
+    assert!(fit(found, 20).is_none());
+}
+
+#[test]
+fn activity_describes_what_the_model_got() {
+    // A long real section read under a small limit: the activity names the
+    // characters delivered, matching the model's output exactly.
+    let ix = index();
+    let long = ix
+        .sections
+        .iter()
+        .find(|s| s.text.chars().count() > 3_000)
+        .unwrap();
+    let full = read(&long.id, Some(100)).unwrap();
+    let total = long.text.chars().count();
+    let (delivered, text) = fit(full.clone(), 1_200).unwrap();
+    let model = unwrap_envelope(&text);
+    let to = model["next_offset"].as_u64().unwrap();
+    assert_eq!(
+        model["text"].as_str().unwrap().chars().count() as u64,
+        to - 100
+    );
+    assert_eq!(
+        read_summary(&delivered),
+        format!(
+            "{READ} ok\n{} (characters 100–{to} of {total}) (cut to fit the output limit)",
+            long.id
+        )
+    );
+    // Undisturbed: the whole section, or the part read() chose.
+    let (whole, _) = fit(read(&long.id, None).unwrap(), 1 << 20).unwrap();
+    let next = whole["next_offset"].as_u64();
+    assert_eq!(
+        read_summary(&whole),
+        match next {
+            Some(n) => format!("{READ} ok\n{} (characters 0–{n} of {total})", long.id),
+            None => format!("{READ} ok\n{} ({total} characters)", long.id),
+        }
+    );
+    // find: the count the model got, not the count found.
+    let (found, n) = find("settings model connection agent space runner", Some(8)).unwrap();
+    assert_eq!(n, 8);
+    let (delivered, text) = fit(found, 1_000).unwrap();
+    let got = unwrap_envelope(&text)["items"].as_array().unwrap().len();
+    assert!(got < 8);
+    assert_eq!(
+        find_summary(&delivered),
+        format!(
+            "{FIND} ok\n{got} section{} (cut to fit the output limit)",
+            if got == 1 { "" } else { "s" }
+        )
+    );
 }

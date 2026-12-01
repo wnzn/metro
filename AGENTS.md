@@ -153,9 +153,10 @@ The rules describe the current source. For the published changes, see
   (`crate::metro_docs`; `crates/server/build.rs` bundles every `docs/*.md`
   except its `EXCLUDED` list and older release notes, picking the newest
   `released-*.md` itself), never user data, the network or a model. A
-  docs-only change therefore runs the Rust and container CI segments. Doc
-  text never goes into the prompt, only one tools note; activity shows the
-  query or id and a count.
+  docs-only change (except the excluded files) therefore runs the Rust and
+  container CI segments. Doc text never goes into the prompt, only one
+  tools note; activity reports the query or id and what the model got (a
+  count or character range, or the output-limit failure).
 - **System prompt.** Every run's prompt comes from one builder, as labelled
   segments in this order:
   1. a locked core: identity for the run kind, who spoke, tagged items

@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// `docs/` files never bundled: verification records, and source builds
-/// (user docs never ask anyone to compile).
+/// (user docs never ask anyone to compile). packaging/ci_changes.py lists
+/// the same files as not needing Rust CI; packaging/test_ci_changes.py
+/// reads this list and checks they agree.
 const EXCLUDED: &[&str] = &["acceptance.md", "development.md"];
 
 #[path = "src/metro_docs/release_name.rs"]
@@ -16,7 +18,10 @@ use release_name::release_version as version;
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let dir = Path::new(&manifest).join("../../docs");
-    // A directory: Cargo reruns when anything in it changes.
+    // A directory: Cargo reruns when anything in it changes. Watching only
+    // the bundled files would skip edits to excluded ones, but Cargo checks
+    // a directory by the newest mtime of everything inside it, never by the
+    // directory's own entries, so a new docs/*.md would go unnoticed.
     println!("cargo::rerun-if-changed={}", dir.display());
     let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| {
         panic!(
@@ -42,7 +47,7 @@ fn main() {
         assert!(
             version(f).is_some(),
             "docs/{f}: release notes must be named released-<major>.<minor>.<patch>.md \
-             (three numbers, e.g. released-0.7.3.md); rename it or move it out of docs/"
+             (three numbers without leading zeros, e.g. released-0.7.3.md); rename it or move it out of docs/"
         );
     }
     let newest = releases
