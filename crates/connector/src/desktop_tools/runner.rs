@@ -720,16 +720,68 @@ pub struct Slot {
     /// The background tasks of the runner record served last. They outlive
     /// a restart of the claim loop and a Reconnect of the same runner id.
     tasks: Option<Arc<TaskHost>>,
+    /// Tables whose tasks are being stopped in the background.
+    draining: Arc<Draining>,
+}
+
+/// Task tables being shut down off the tools manager's lock (so a stop
+/// never holds up its other calls): each one's tasks are asked to stop at
+/// once, then a background job waits for them and sends the last report.
+#[derive(Default)]
+pub struct Draining {
+    jobs: Mutex<Vec<(Arc<TaskHost>, tokio::task::JoinHandle<()>)>>,
+}
+
+/// How long app exit waits for tasks being stopped: the shutdown's own
+/// bound (tasks about 8 s, last report 5 s), plus a little.
+pub const EXIT_WAIT: Duration = Duration::from_secs(15);
+
+impl Draining {
+    fn add(&self, host: Arc<TaskHost>) {
+        host.begin_shutdown();
+        let h = host.clone();
+        let job = tokio::spawn(async move { h.shutdown().await });
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.retain(|(_, j)| !j.is_finished());
+        jobs.push((host, job));
+    }
+
+    /// Tasks still running in tables being stopped.
+    pub fn stopping(&self) -> usize {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, j)| !j.is_finished())
+            .map(|(h, _)| h.running())
+            .sum()
+    }
+
+    /// App exit: wait (at most `bound`) until every table being stopped has
+    /// stopped its tasks and sent its last report. Call without holding the
+    /// tools manager's lock.
+    pub async fn wait(&self, bound: Duration) {
+        let jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(|e| e.into_inner()));
+        let deadline = tokio::time::Instant::now() + bound;
+        for (_, mut j) in jobs {
+            if tokio::time::timeout_at(deadline, &mut j).await.is_err() {
+                // Dropping the table now kills what is left.
+                j.abort();
+            }
+        }
+    }
 }
 
 impl Slot {
-    /// Stop the worker and every background task, sending the tasks' last
-    /// report (session switch, sign-out, exit, Delete).
+    /// Stop the worker and every background task (session switch,
+    /// sign-out, exit, Delete). The tasks are asked to stop at once; waiting
+    /// for them and their last report happens in the background
+    /// ([`Slot::draining`]; app exit waits for it).
     pub async fn stop(&mut self) {
         if let Some(w) = self.worker.take() {
             w.stop().await;
         }
-        self.stop_tasks().await;
+        self.stop_tasks();
         self.last = None;
     }
 
@@ -737,11 +789,17 @@ impl Slot {
         self.last = Some(n);
     }
 
-    /// Stop every background task (`runner_shutdown`) and drop the table.
-    async fn stop_tasks(&mut self) {
+    /// Stop every background task (`runner_shutdown`) and drop the table;
+    /// the rest of the shutdown runs in the background.
+    fn stop_tasks(&mut self) {
         if let Some(t) = self.tasks.take() {
-            t.shutdown().await;
+            self.draining.add(t);
         }
+    }
+
+    /// The tables being stopped, to wait for at app exit.
+    pub fn draining(&self) -> Arc<Draining> {
+        self.draining.clone()
     }
 
     /// Before `runner_id` gets a new token (Reconnect): the same runner's
@@ -753,7 +811,7 @@ impl Slot {
         match &self.tasks {
             Some(t) if t.runner_id() == runner_id => t.pause().await,
             Some(_) => {
-                self.stop_tasks().await;
+                self.stop_tasks();
                 None
             }
             None => None,
@@ -776,7 +834,7 @@ impl Slot {
             t.resume(token.clone()).await;
             return t.clone();
         }
-        self.stop_tasks().await;
+        self.stop_tasks();
         let t = TaskHost::new(
             runner_id,
             cx.api.clone(),
@@ -867,6 +925,8 @@ pub fn status(
             // tasks an update or sign-out would stop.
             "platform": tasks::host_platform().to_value(),
             "running_tasks": slot.running_tasks(),
+            // Tasks still being stopped after a sign-out, switch or exit.
+            "stopping_tasks": slot.draining.stopping(),
         })
     };
     let Some((root_path, h, rec)) = cx else {
@@ -1236,7 +1296,7 @@ async fn start(slot: &mut Slot, cx: &Ctx<'_>, rec: Record) {
 /// Create the runner (first time, or explicitly after it was deleted).
 async fn provision(slot: &mut Slot, cx: &Ctx<'_>) {
     // A new registration starts with no tasks: any earlier runner's stop.
-    slot.stop_tasks().await;
+    slot.stop_tasks();
     let mut rec = Record {
         server_url: cx.session.server_url.clone(),
         account_id: cx.session.account_id.clone(),
@@ -2285,20 +2345,36 @@ mod tests {
         slot.after_failed_rotation(old).await;
         assert_eq!(b.running(), 1);
 
-        // Another runner id (a new registration): the old tasks stop first.
+        // Another runner id (a new registration): the old tasks are told to
+        // stop at once and end in the background.
         assert!(slot.before_rotation("rn-2").await.is_none());
         assert!(slot.tasks.is_none());
+        slot.draining().wait(EXIT_WAIT).await;
         assert_eq!(a.running(), 0);
         let c = slot
             .tasks_for(&cx, "rn-2", &Secret::new("metro_rt_v2_c"))
             .await;
         assert_ne!(c.instance(), a.instance());
-        c.start("s-a", &args(2), &dir, &path).await.unwrap();
+        // One that ignores SIGTERM takes the whole grace period to end.
+        let stubborn = metro_runner_ext::tasks::StartArgs {
+            command: "trap '' TERM; while :; do sleep 1; done".into(),
+            ..args(2)
+        };
+        c.start("s-a", &stubborn, &dir, &path).await.unwrap();
         assert_eq!(slot.running_tasks(), 1);
-        // Sign-out, switch, exit, Delete: everything stops.
+        // Sign-out, switch, exit, Delete: everything stops, without holding
+        // up the caller (and the tools manager's lock).
+        let t0 = std::time::Instant::now();
         slot.stop().await;
-        assert_eq!(c.running(), 0);
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
         assert_eq!(slot.running_tasks(), 0);
+        let st = status(&slot, &marker, None);
+        assert_eq!(st["stopping_tasks"], 1);
+        // App exit waits for it, bounded.
+        slot.draining().wait(EXIT_WAIT).await;
+        assert!(t0.elapsed() >= metro_runner_ext::tasks::STOP_GRACE);
+        assert_eq!(c.running(), 0);
+        assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
     }
 
     #[cfg(unix)]

@@ -696,8 +696,8 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
             .spawn()
             .unwrap()
     };
-    let (mut a, mut b) = (spawn(), spawn());
-    let (pa, pb) = (a.id() as i64, b.id() as i64);
+    let (mut a, mut b, mut c) = (spawn(), spawn(), spawn());
+    let (pa, pb, pc) = (a.id() as i64, b.id() as i64, c.id() as i64);
     let start_of = |p| proc_identity(p).map(|(_, s)| s);
     let (sa, sb) = (start_of(pa), start_of(pb));
     if cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -722,32 +722,60 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
             },
         ),
     ];
-    sf.write(&wire::instance_id(1), &entries);
-    assert_eq!(sf.read(), entries);
+    let dead = wire::instance_id(1);
+    sf.update(&dead, || entries.clone());
+    // A table still alive in this process (one stopping its tasks) is never
+    // swept, whatever it holds.
+    let alive = wire::instance_id(2);
+    lock(&LIVE).insert(alive.clone());
+    let kept = vec![(
+        tid(23),
+        ProcRecord {
+            pid: pc,
+            pgid: pc,
+            start_time: start_of(pc).unwrap_or(0),
+        },
+    )];
+    sf.update(&alive, || kept.clone());
+    assert_eq!(
+        sf.read(),
+        StateMap::from([(dead.clone(), entries), (alive.clone(), kept.clone())])
+    );
 
     let (hosted, _f) = fake().await;
-    let host = TaskHost::new("rn-1", hosted, Secret::new("metro_rt_v2_a"), Some(sf));
+    let host = TaskHost::new(
+        "rn-1",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        Some(sf.clone()),
+    );
     if cfg!(any(target_os = "linux", target_os = "macos")) {
         let st = a.wait().unwrap();
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(st.signal(), Some(libc::SIGKILL));
         assert!(b.try_wait().unwrap().is_none(), "the other one still runs");
+        assert!(
+            c.try_wait().unwrap().is_none(),
+            "a live table's one still runs"
+        );
     }
-    let _ = b.kill();
-    let _ = b.wait();
-    let _ = a.kill();
-    // Rewritten for this table.
-    let v = read_file();
-    assert_eq!(v["instance"], host.instance());
-    assert_eq!(v["tasks"], json!([]));
+    for p in [&mut a, &mut b, &mut c] {
+        let _ = p.kill();
+        let _ = p.wait();
+    }
+    // The dead table's entry is gone; the live one's stays.
+    until("the sweep", 5, || !sf.read().contains_key(&dead)).await;
+    assert_eq!(sf.read(), StateMap::from([(alive.clone(), kept)]));
+    lock(&LIVE).remove(&alive);
 
     // A running task is recorded, and dropped once it ends.
     let dir = folder();
     let id = tid(22);
     start(&host, &dir, &id, "sleep 300").await;
     let v = read_file();
+    assert_eq!(v["v"], 2);
     if cfg!(any(target_os = "linux", target_os = "macos")) {
-        let e = &v["tasks"][0];
+        let e = &v["instances"][host.instance()][0];
         assert_eq!(e["id"], id);
         assert_eq!(e["pid"], e["pgid"]);
         assert_eq!(
@@ -757,7 +785,10 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
     }
     order(&host, stop(&[&id], &[]));
     until("the end", 10, || host.ended(&id).is_some()).await;
-    assert_eq!(read_file()["tasks"], json!([]));
+    until("the entry to go", 5, || {
+        read_file()["instances"].get(host.instance()).is_none()
+    })
+    .await;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

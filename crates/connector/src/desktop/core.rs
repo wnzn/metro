@@ -991,6 +991,11 @@ impl Desktop {
 
     pub async fn shutdown_confirmed(&self) -> bool {
         self.close_session().await;
+        // Background tasks of this computer's runner, stopping since the
+        // sign-out above: let them end and send their last report.
+        if let Some(t) = &self.cfg.tools {
+            t.finish_background().await;
+        }
         if let Some(h) = &self.cfg.local {
             h.shutdown_confirmed().await
         } else {

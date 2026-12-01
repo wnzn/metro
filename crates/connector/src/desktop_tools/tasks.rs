@@ -36,7 +36,7 @@
 //! - **Platform**: [`host_platform`] is what the claim presence reports
 //!   (`platform`, with `features: ["tasks_v1"]`).
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs::File;
 use std::path::Path;
 use std::process::Stdio;
@@ -70,7 +70,7 @@ const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
 const SHUTTING_DOWN: &str = "this computer's runner is stopping, so it starts no new tasks";
 const REFUSED: &str = "the Metro server no longer accepts this computer's runner for background \
      tasks, so it starts no new ones (its tasks were stopped)";
-const CANT_REPORT: &str = "this runner can't report more running tasks; stop some first";
+const CANT_REPORT: &str = "this runner can't report more running tasks";
 const DUPLICATE: &str = "this computer's runner already holds a task with this id";
 
 // ---------------------------------------------------------------------------
@@ -274,63 +274,123 @@ struct ProcRecord {
     start_time: u64,
 }
 
+/// Every table's running tasks, by instance: `{"v": 2, "instances": {"ri-…":
+/// [{"id", "pid", "pgid", "start_time"}]}}`. A table only ever replaces its
+/// own entry, so a table still stopping its tasks (an earlier registration)
+/// and the next one share the file safely.
+type StateMap = BTreeMap<String, Vec<(String, ProcRecord)>>;
+
+/// Instances whose table is alive in this process: never swept.
+static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn records(list: &Value) -> Vec<(String, ProcRecord)> {
+    list.as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| {
+            let n = |k: &str| t.get(k).and_then(Value::as_i64);
+            Some((
+                t.get("id")?.as_str()?.to_owned(),
+                ProcRecord {
+                    pid: n("pid")?,
+                    pgid: n("pgid")?,
+                    start_time: t.get("start_time")?.as_u64()?,
+                },
+            ))
+        })
+        .collect()
+}
+
 impl StateFile {
-    fn write(&self, instance: &str, entries: &[(String, ProcRecord)]) {
-        let tasks: Vec<Value> = entries
+    /// The file as stored (an unreadable one counts as empty). Call with
+    /// `store_lock` held.
+    fn load(dir: &File) -> StateMap {
+        let Ok(Some(Some(bytes))) = super::store::read_capped(dir, STATE_FILE, MAX_STATE_BYTES)
+        else {
+            return StateMap::new();
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            return StateMap::new();
+        };
+        if let Some(m) = v.get("instances").and_then(Value::as_object) {
+            return m.iter().map(|(k, l)| (k.clone(), records(l))).collect();
+        }
+        // The first layout: one instance.
+        match v.get("instance").and_then(Value::as_str) {
+            Some(i) => StateMap::from([(i.to_owned(), records(&v["tasks"]))]),
+            None => StateMap::new(),
+        }
+    }
+
+    /// Call with `store_lock` held.
+    fn store(dir: &File, map: &StateMap) {
+        let instances: serde_json::Map<String, Value> = map
             .iter()
-            .map(|(id, p)| json!({"id": id, "pid": p.pid, "pgid": p.pgid, "start_time": p.start_time}))
+            .map(|(i, entries)| {
+                let list: Vec<Value> = entries
+                    .iter()
+                    .map(|(id, p)| {
+                        json!({"id": id, "pid": p.pid, "pgid": p.pgid, "start_time": p.start_time})
+                    })
+                    .collect();
+                (i.clone(), Value::from(list))
+            })
             .collect();
-        let data = serde_json::to_vec(&json!({"v": 1, "instance": instance, "tasks": tasks}))
-            .expect("serializable");
-        let _g = lock(&self.store_lock);
-        if let Ok(dir) = (self.open)(true)
-            && super::store::write_atomic(&dir, STATE_FILE, STATE_TMP, &data).is_err()
-        {
+        let data =
+            serde_json::to_vec(&json!({"v": 2, "instances": instances})).expect("serializable");
+        if super::store::write_atomic(dir, STATE_FILE, STATE_TMP, &data).is_err() {
             eprintln!("metro-desktop: couldn't save the background tasks' state file");
         }
     }
 
-    fn read(&self) -> Vec<(String, ProcRecord)> {
-        let bytes = {
-            let _g = lock(&self.store_lock);
-            let Ok(dir) = (self.open)(false) else {
-                return Vec::new();
-            };
-            match super::store::read_capped(&dir, STATE_FILE, MAX_STATE_BYTES) {
-                Ok(Some(Some(b))) => b,
-                _ => return Vec::new(),
-            }
-        };
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
-            return Vec::new();
-        };
-        let Some(list) = v.get("tasks").and_then(Value::as_array) else {
-            return Vec::new();
-        };
-        list.iter()
-            .filter_map(|t| {
-                let n = |k: &str| t.get(k).and_then(Value::as_i64);
-                Some((
-                    t.get("id")?.as_str()?.to_owned(),
-                    ProcRecord {
-                        pid: n("pid")?,
-                        pgid: n("pgid")?,
-                        start_time: t.get("start_time")?.as_u64()?,
-                    },
-                ))
-            })
-            .collect()
+    /// Replace `instance`'s entry with what `entries` returns, which is
+    /// called with `store_lock` held, so a later snapshot is always written
+    /// after an earlier one (never overwritten by it). Blocking.
+    fn update(&self, instance: &str, entries: impl FnOnce() -> Vec<(String, ProcRecord)>) {
+        let _g = lock(&self.store_lock);
+        let entries = entries();
+        let Ok(dir) = (self.open)(true) else { return };
+        let mut map = Self::load(&dir);
+        let before = map.get(instance).cloned();
+        if entries.is_empty() {
+            map.remove(instance);
+        } else {
+            map.insert(instance.to_owned(), entries.clone());
+        }
+        if before != map.get(instance).cloned() {
+            Self::store(&dir, &map);
+        }
     }
 
-    /// Kill what an earlier table of this runner left running (the app
-    /// crashed or was killed), then record `instance` with no tasks.
-    fn sweep(&self, instance: &str) -> usize {
-        let killed = self
-            .read()
-            .into_iter()
-            .filter(|(_, p)| kill_if_same(p))
-            .count();
-        self.write(instance, &[]);
+    #[cfg(test)]
+    fn read(&self) -> StateMap {
+        let _g = lock(&self.store_lock);
+        (self.open)(false)
+            .map(|d| Self::load(&d))
+            .unwrap_or_default()
+    }
+
+    /// Kill what tables no longer alive in this process left running (the
+    /// app crashed or was killed) and drop their entries. Blocking.
+    fn sweep(&self) -> usize {
+        let _g = lock(&self.store_lock);
+        let Ok(dir) = (self.open)(false) else {
+            return 0;
+        };
+        let mut map = Self::load(&dir);
+        let live = lock(&LIVE).clone();
+        let dead: Vec<String> = map.keys().filter(|i| !live.contains(*i)).cloned().collect();
+        if dead.is_empty() {
+            return 0;
+        }
+        let mut killed = 0;
+        for i in dead {
+            for (_, p) in map.remove(&i).unwrap_or_default() {
+                killed += usize::from(kill_if_same(&p));
+            }
+        }
+        Self::store(&dir, &map);
         killed
     }
 }
@@ -497,7 +557,14 @@ fn admit(t: &Table, id: &str) -> Result<(), String> {
         return Err(DUPLICATE.into());
     }
     if !fits(t.tasks.len() + 1) {
-        return Err(CANT_REPORT.into());
+        let running = t.tasks.values().filter(|x| x.end.is_none()).count();
+        return Err(format!(
+            "{CANT_REPORT}: it already holds {} tasks ({running} running, the rest ended in the \
+             last {} minutes), the most one report to the Metro server can list. Nothing was \
+             started. Stop a running task, or wait for ended ones to be dropped, then try again.",
+            t.tasks.len(),
+            wire::RETAIN_ENDED.as_secs() / 60,
+        ));
     }
     Ok(())
 }
@@ -529,16 +596,33 @@ struct Shared {
     state: Option<StateFile>,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        lock(&LIVE).remove(&self.instance);
+    }
+}
+
 impl Shared {
-    fn save_state(&self) {
-        let Some(sf) = &self.state else { return };
-        let entries: Vec<(String, ProcRecord)> = lock(&self.table)
-            .tasks
-            .iter()
-            .filter(|(_, t)| t.end.is_none())
-            .filter_map(|(id, t)| t.proc.map(|p| (id.clone(), p)))
-            .collect();
-        sf.write(&self.instance, &entries);
+    /// Record the running tasks' process groups in the state file, on a
+    /// blocking thread. The table is read with the file's lock held, so
+    /// writes land in the order of the snapshots they hold.
+    async fn save_state(self: &Arc<Self>) {
+        if self.state.is_none() {
+            return;
+        }
+        let me = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let Some(sf) = &me.state else { return };
+            sf.update(&me.instance, || {
+                lock(&me.table)
+                    .tasks
+                    .iter()
+                    .filter(|(_, t)| t.end.is_none())
+                    .filter_map(|(id, t)| t.proc.map(|p| (id.clone(), p)))
+                    .collect()
+            });
+        })
+        .await;
     }
 
     /// Ask every running task to stop; `refuse` new starts from now on.
@@ -719,7 +803,6 @@ impl Shared {
                 }
             }
         }
-        self.save_state();
         self.wake.notify_one();
     }
 }
@@ -785,31 +868,39 @@ async fn supervise(
     shared: Arc<Shared>,
     id: String,
     mut child: tokio::process::Child,
-    tree: platform::Tree,
+    mut tree: platform::Tree,
     mut stop: watch::Receiver<Option<EndedReason>>,
     done: watch::Sender<bool>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 ) {
+    // The group is only ever signalled while the shell is unreaped (its pid
+    // keeps the group id from being reused); `wait_then_kill_group` kills
+    // what the shell left behind before reaping it and then disarms the
+    // tree.
     let exited = tokio::select! {
-        s = child.wait() => Some(s),
+        s = platform::wait_then_kill_group(&mut child, &mut tree) => Some(s),
         _ = stop.wait_for(Option::is_some) => None,
     };
     let status = match exited {
         Some(s) => s,
         None => {
             tree.terminate();
-            match tokio::time::timeout(wire::STOP_GRACE, child.wait()).await {
+            let graceful = tokio::time::timeout(
+                wire::STOP_GRACE,
+                platform::wait_then_kill_group(&mut child, &mut tree),
+            )
+            .await;
+            match graceful {
                 Ok(s) => s,
                 Err(_) => {
                     tree.kill();
+                    tree.disarm();
                     let _ = child.start_kill();
                     child.wait().await
                 }
             }
         }
     };
-    // Whatever the shell left behind goes too.
-    tree.kill();
     for r in readers {
         let abort = r.abort_handle();
         if tokio::time::timeout(DRAIN, r).await.is_err() {
@@ -839,6 +930,7 @@ async fn supervise(
         }
     };
     shared.finish(&id, ended);
+    shared.save_state().await;
     let _ = done.send(true);
 }
 
@@ -879,14 +971,19 @@ impl TaskHost {
         state: Option<StateFile>,
     ) -> Arc<TaskHost> {
         let instance = wire::instance_id(rand::random());
-        if let Some(sf) = &state {
-            let killed = sf.sweep(&instance);
-            if killed > 0 {
-                eprintln!(
-                    "metro-desktop: stopped {killed} background task(s) left running by an \
-                     earlier run of Metro"
-                );
-            }
+        lock(&LIVE).insert(instance.clone());
+        if let Some(sf) = state.clone() {
+            // Off the runtime; this table's own entries are never swept (it
+            // is live), so its first writes may come before or after.
+            tokio::task::spawn_blocking(move || {
+                let killed = sf.sweep();
+                if killed > 0 {
+                    eprintln!(
+                        "metro-desktop: stopped {killed} background task(s) left running by an \
+                         earlier run of Metro"
+                    );
+                }
+            });
         }
         let shared = Arc::new(Shared {
             instance,
@@ -1012,7 +1109,7 @@ impl TaskHost {
                 return Err(e);
             }
         };
-        self.shared.save_state();
+        self.shared.save_state().await;
         let readers = [
             child
                 .stdout
@@ -1057,8 +1154,14 @@ impl TaskHost {
         })
     }
 
-    /// Stop every task (`runner_shutdown`), wait for them to end, send one
-    /// last report and stop reporting.
+    /// Ask every task to stop (`runner_shutdown`) and refuse new starts, at
+    /// once; [`TaskHost::shutdown`] then waits and sends the last report.
+    pub fn begin_shutdown(&self) {
+        self.shared.stop_everything(SHUTTING_DOWN);
+    }
+
+    /// Stop every task (`runner_shutdown`), wait for them to end (at most
+    /// about 8 s), send one last report (at most 5 s) and stop reporting.
     pub async fn shutdown(&self) {
         let dones = self.shared.stop_everything(SHUTTING_DOWN);
         let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;

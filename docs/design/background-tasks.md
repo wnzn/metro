@@ -382,6 +382,21 @@ take effect at that exchange.
   `docker rm -f` on containers labelled `dev.metro.task` whose
   `dev.metro.runner.instance` is one of the state file's previous instances.
   The server marks those tasks `lost` (§3.6).
+- **Limits of the crash sweep (docs must say so, L9):** it kills a task's
+  process group only while that group's leader (the task's shell) is still
+  alive with the recorded start time. If the leader has exited by the time
+  the runner starts again, whatever it left in the group keeps running. A
+  process that leaves the group (`setsid`, `setpgid`, a daemonizing
+  program) is never in the group, so neither a stop nor the sweep reaches
+  it. Nothing runs until the runner starts again (no sweep while the app or
+  runner is down). The desktop sweeps one identity (server and account) when
+  its runner starts. Windows needs no sweep: the job object ends the task
+  when the app dies, except for the known job-assignment race.
+- The group is signalled only while its leader is unreaped (`waitid` with
+  `WNOWAIT`, then kill the group, then reap), so a reused process group id
+  is never signalled. The desktop records every live table's tasks per
+  instance in one `tasks-state.json` (`{"v": 2, "instances": {…}}`), and
+  sweeps only instances no longer alive in the app.
 - Self-update replaces the process: graceful shutdown first. See §9, Q5.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)

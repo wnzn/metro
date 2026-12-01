@@ -1088,6 +1088,15 @@ impl DesktopTools {
         inner.bound = None;
     }
 
+    /// App exit, after [`DesktopTools::stop_all`]: wait (at most
+    /// [`runner::EXIT_WAIT`]) for this computer's runner's background tasks
+    /// to stop and send their last report. The manager's lock isn't held
+    /// meanwhile.
+    pub async fn finish_background(&self) {
+        let draining = self.inner.lock().await.runner.draining();
+        draining.wait(runner::EXIT_WAIT).await;
+    }
+
     /// The id of the personal runner this computer serves right now.
     pub async fn local_runner_id(&self) -> Option<String> {
         let inner = self.inner.lock().await;
