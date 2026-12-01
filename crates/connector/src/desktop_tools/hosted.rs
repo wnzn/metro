@@ -598,21 +598,32 @@ impl Hosted {
         Err(Self::classify(s, &v))
     }
 
-    /// `POST /v1/runner/claim` with the Space's dedicated token.
+    /// `POST /v1/runner/claim` for the read-only "Use locally" pairings
+    /// (a Space's dedicated token): presence without `platform` or
+    /// `features`, so they never get background tasks.
     pub async fn claim(&self, token: &Secret) -> Result<Claim, CallError> {
+        self.claim_with(token, presence(None)).await
+    }
+
+    /// `POST /v1/runner/claim` for this computer's built-in runner: the
+    /// presence also says what this host is (`platform`) and that the
+    /// runner runs background tasks (`features: ["tasks_v1"]`).
+    pub async fn claim_as_runner(
+        &self,
+        token: &Secret,
+        platform: &metro_runner_ext::tasks::Platform,
+    ) -> Result<Claim, CallError> {
+        self.claim_with(token, presence(Some(platform))).await
+    }
+
+    async fn claim_with(&self, token: &Secret, body: Value) -> Result<Claim, CallError> {
         let (s, _, v) = self
             .send(
                 reqwest::Method::POST,
                 "/v1/runner/claim",
                 token,
                 &[(PROTOCOL_HEADER, "2")],
-                // Presence for Settings → Runners: this runner updates with the app.
-                Some(&json!({"runner": {
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "channel": metro_release::Channel::current().as_str(),
-                    "install": "desktop",
-                    "self_update": false,
-                }})),
+                Some(&body),
                 MAX_CLAIM_BODY,
             )
             .await?;
@@ -621,6 +632,43 @@ impl Hosted {
             200 => Ok(parse_claim(&v)),
             _ => Err(Self::classify(s, &v)),
         }
+    }
+
+    /// `POST /v1/runner/tasks` (the task channel) with a serialized
+    /// [`metro_runner_ext::tasks::TaskReport`]: the HTTP status, taken as
+    /// soon as the headers arrive, and, only for `200` (orders), the bounded
+    /// body (`None` if reading it failed or it was too large). Any other
+    /// status is decided on alone, so a `401` whose body can't be read still
+    /// counts as a `401`. A transport failure before the headers is
+    /// [`CallError::Unreachable`].
+    pub async fn post_tasks(
+        &self,
+        token: &Secret,
+        report: &str,
+    ) -> Result<(u16, Option<Vec<u8>>), CallError> {
+        let resp = self
+            .http
+            .post(format!(
+                "{}{}",
+                self.base,
+                metro_runner_ext::tasks::TASKS_PATH
+            ))
+            .bearer_auth(token.expose())
+            .header("Accept", "application/json")
+            .header(PROTOCOL_HEADER, "2")
+            .header("Content-Type", "application/json")
+            .body(report.to_owned())
+            .send()
+            .await
+            .map_err(transport)?;
+        let status = resp.status().as_u16();
+        if status != 200 {
+            return Ok((status, None));
+        }
+        let body = read_capped(resp, metro_runner_ext::tasks::MAX_REPORT_BYTES)
+            .await
+            .ok();
+        Ok((status, body))
     }
 
     /// `POST /v1/runner/capabilities`: this runner's MCP servers and
@@ -673,6 +721,27 @@ impl Hosted {
             _ => Err(Self::classify(s, &v)),
         }
     }
+}
+
+/// The claim's presence body for Settings → Runners (this runner updates
+/// with the app). With a platform: also `platform` and `features`.
+pub fn presence(platform: Option<&metro_runner_ext::tasks::Platform>) -> Value {
+    let mut runner = serde_json::Map::new();
+    runner.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+    runner.insert(
+        "channel".into(),
+        json!(metro_release::Channel::current().as_str()),
+    );
+    runner.insert("install".into(), json!("desktop"));
+    runner.insert("self_update".into(), json!(false));
+    if let Some(p) = platform {
+        metro_runner_ext::tasks::add_to_presence(
+            &mut runner,
+            p,
+            metro_runner_ext::tasks::Features::TASKS,
+        );
+    }
+    json!({ "runner": runner })
 }
 
 /// A personal registered runner the caller manages, as `/v1/runners` shows

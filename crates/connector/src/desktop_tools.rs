@@ -56,6 +56,7 @@ pub mod runner;
 pub mod runner_ext;
 pub mod shell;
 pub mod store;
+pub mod tasks;
 pub mod worker;
 
 use std::collections::HashMap;
@@ -376,6 +377,8 @@ impl DesktopTools {
     async fn rebind(inner: &mut Inner, session: Option<&BoundSession>) {
         let key = session.map(|h| (h.server_url.clone(), h.account_id.clone()));
         if inner.bound != key {
+            // Background tasks start stopping before any worker is waited for.
+            inner.runner.stop_tasks();
             for (_, w) in inner.workers.drain() {
                 w.stop().await;
             }
@@ -1080,11 +1083,30 @@ impl DesktopTools {
     /// Pairings stay; [`DesktopTools::resume`] restarts them next time.
     pub async fn stop_all(&self) {
         let mut inner = self.inner.lock().await;
+        // Background tasks start stopping before any worker is waited for.
+        inner.runner.stop_tasks();
+        let mut waits = tokio::task::JoinSet::new();
         for (_, w) in inner.workers.drain() {
-            w.stop().await;
+            waits.spawn(w.stop());
         }
         inner.runner.stop().await;
+        while waits.join_next().await.is_some() {}
         inner.bound = None;
+    }
+
+    /// App exit, first: this computer's runner's background tasks start
+    /// stopping now, before anything else is waited for.
+    pub async fn begin_shutdown(&self) {
+        self.inner.lock().await.runner.stop_tasks();
+    }
+
+    /// App exit, after [`DesktopTools::stop_all`]: wait (at most
+    /// [`runner::EXIT_WAIT`]) for this computer's runner's background tasks
+    /// to stop and send their last report. The manager's lock isn't held
+    /// meanwhile.
+    pub async fn finish_background(&self) -> bool {
+        let draining = self.inner.lock().await.runner.draining();
+        draining.wait(runner::EXIT_WAIT).await
     }
 
     /// The id of the personal runner this computer serves right now.

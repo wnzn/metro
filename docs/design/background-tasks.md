@@ -251,8 +251,10 @@ Docker containers for tasks get the extra labels
   docker `docker stop -t 5` then `docker rm -f` then the client's group;
   Windows `TerminateJobObject` (no graceful signal without a console; stated
   in docs).
-- Ended tasks keep their buffer for `RETAIN_ENDED` so the woken agent can
-  read more output, then are dropped.
+- Ended tasks keep their full buffer for `RETAIN_ENDED` so the woken agent
+  can read more output. Afterward the desktop keeps only the bounded tail
+  and metadata if the terminal acknowledgement is still owed. Reads then
+  return an empty range at the original end (`from = to = dropped = total`).
 - Output text sent anywhere is lossy UTF-8 with control characters other
   than `\n` and `\t`, and invisible or bidirectional formatting characters
   (every Unicode `Cf` character, supplementary-plane tags included, plus
@@ -391,13 +393,72 @@ take effect at that exchange.
   macOS it doesn't exist. So the runner keeps a mode-600 state file
   (`tasks-state.json`; standalone: in the runner's state directory, never
   under a Space root; desktop: in the built-in runner's identity folder) of
-  `{instance, tasks: [{id, pgid, pid, start_time}]}`. At start it kills the
-  recorded group of each previous-instance task **only if** the pid still
-  exists with the same start time (Linux `/proc/<pid>/stat` field 22, macOS
-  `proc_pidinfo`), so a reused pid is never signalled. For docker it runs
+  `{instance, tasks: [{id, pgid, pid, start_time}]}` (desktop layout below).
+  Recovery needs a leader that still matches the recorded group and start
+  time (Linux `/proc/<pid>/stat` field 22, macOS `proc_pidinfo`). For Docker it runs
   `docker rm -f` on containers labelled `dev.metro.task` whose
   `dev.metro.runner.instance` is one of the state file's previous instances.
   The server marks those tasks `lost` (§3.6).
+- **Limits of the crash sweep (docs must say so, L9):** it kills a task's
+  process group only while that group's leader (the task's shell) is still
+  alive with the recorded start time. If the leader has exited by the time
+  the runner starts again, whatever it left in the group keeps running. A
+  process that leaves the group (`setsid`, `setpgid`, a daemonizing
+  program) is never in the group, so neither a stop nor the sweep reaches
+  it. Nothing runs until the runner starts again (no sweep while the app or
+  runner is down). The desktop sweeps one identity (server and account) when
+  its runner starts. Windows needs no sweep: the job object ends the task
+  when the app dies, except for the known job-assignment race.
+- **Desktop crash recovery is narrower than a live stop.** It opens a
+  Linux pidfd for a journal from this boot, checks the recorded identity and
+  signals through that handle only. Linux 6.9+ can direct a pidfd signal to the group. Where
+  pidfds work but group signalling does not, Metro stops only the leader;
+  descendants may remain. On macOS or if no pidfd is available, the
+  desktop does not signal a recovered PID or group: a separate identity
+  lookup followed by a numeric signal cannot rule out PID reuse.
+- While the runner runs, the group is signalled only while its leader is
+  verified to be the runner's own unreaped child (`waitid` with
+  `WNOHANG | WNOWAIT`: running, or exited and not yet reaped; the zombie
+  keeps the pid and so the group id). A leader that is no longer its child
+  (`ECHILD`) is never signalled again. After the shell exits, the group is
+  killed. For background tasks on Linux the runner then checks for live
+  group members while the leader is still unreaped; this requires a visible
+  `/proc` in the runner's PID namespace and `openat2` support. The scan
+  stays on the verified procfs mount, refuses masked entries, and uses
+  bounded reads with the same deadline as shutdown's group check. The
+  runner disarms before reaping and never signals that numeric group
+  afterward. If it times out or can't inspect the group (including on
+  macOS), it reports cleanup as unconfirmed and preserves the recovery
+  record. A start result still carries the shell's exit status if observed;
+  it does not certify cleanup. Foreground shell jobs do not wait for this
+  additional check. The
+  desktop stores one private, size-bounded record per Unix process in
+  its identity folder's `task-journal-v3/`; there is no aggregate
+  journal admission limit. A fixed wrapper waits on a private pipe until
+  the record and directory entries are synced; EOF leaves the command
+  unrun. A failed save stops and reaps the child without publishing a
+  registration generation. Publishing and assigning `gen` happen together.
+  Only instances no longer alive in the app are swept. The desktop keeps
+  current-boot orphan records which may still describe surviving processes.
+  It preserves corrupt, unsupported and ambiguous legacy journals without
+  signalling from them. A verified previous-boot legacy journal can be
+  archived without signalling. A valid current-boot legacy journal is
+  archived only after all migrated records are durable; intermediate
+  failures do not lose the original.
+- **Handoff (desktop).** A table that is stopping (sign-out, switch, a new
+  registration) does so in the background. A new table for the same
+  server, account and runner sends no report, and its claim loop takes no
+  job, until the old table's last report is done (bounded by its drain
+  deadline). App exit starts stopping tasks first and gives the whole exit
+  (session close, task drain and last report, local server stop) one
+  deadline. The desktop cancels and joins the ordinary report loop
+  before attempting the final report. A cancelled or timed-out request
+  can still have reached the server; strict ordering requires server-side
+  instance fencing. The launcher allows an update only when local task
+  cleanup and local server shutdown are confirmed. An unconfirmed local
+  stop is a failure even if the drain attempt returned before the launcher
+  deadline; failed delivery of the final report alone is not a process
+  failure.
 - Self-update replaces the process: graceful shutdown first. See §9, Q5.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)
