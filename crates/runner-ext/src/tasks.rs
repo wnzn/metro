@@ -14,6 +14,9 @@
 //!   entry ([`TaskReport::parse_lenient`], [`TaskOrders::parse`]), so one bad
 //!   entry never wedges the channel; unknown fields are ignored and every
 //!   known field is validated.
+//!   [`TaskOrders::into_response`] keeps a response within the runner's
+//!   receive limit; [`Supervision`] is where a runner decides, from each
+//!   exchange, whether to stop every task.
 //! - [`clean_output`] and [`tail_of`]: how a runner turns raw process output
 //!   into text that may be sent anywhere.
 //!
@@ -162,18 +165,39 @@ pub fn validate_command(command: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Characters that are invisible or reorder text: never in a label.
-fn is_format_char(c: char) -> bool {
+/// Invisible or text-reordering characters: every Unicode format character
+/// (General_Category `Cf`) plus the line and paragraph separators U+2028 and
+/// U+2029 (`Zl`, `Zp`). One predicate for label validation, output cleaning
+/// and checking incoming text ([`is_clean_text`]).
+///
+/// The `Cf` table is Unicode 15.1.0 (`DerivedGeneralCategory.txt`, 170 code
+/// points; checked against Python's `unicodedata` 15.1.0). It also covers
+/// the unassigned U+2065, inside the bidi-control block. No crate in the
+/// workspace exposes General_Category, so the table is explicit; update it
+/// with each Unicode version that adds a `Cf` character.
+pub fn is_format_char(c: char) -> bool {
     matches!(
         c,
         '\u{00ad}'
+            | '\u{0600}'..='\u{0605}'
             | '\u{061c}'
+            | '\u{06dd}'
+            | '\u{070f}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08e2}'
             | '\u{180e}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
             | '\u{feff}'
             | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
     )
 }
 
@@ -478,17 +502,20 @@ pub fn add_to_presence(runner: &mut Map<String, Value>, platform: &Platform, fea
 // Output text
 // ---------------------------------------------------------------------------
 
-/// The most an unterminated OSC, DCS, APC, PM or SOS string swallows before
-/// the rest of the output shows again (a newline also ends it).
+/// The most bytes one escape sequence may swallow after its `ESC`, whatever
+/// its form (CSI parameters and intermediates, OSC, DCS, APC, PM and SOS
+/// strings, other `ESC x`). The budget is checked before each character is
+/// consumed, so a multibyte character never crosses it; past it, the rest of
+/// the output shows again.
 pub const MAX_ESCAPE_STRING: usize = 1024;
 
 /// Turn raw process output into text that may be sent anywhere: lossy UTF-8,
 /// ANSI escape sequences (CSI, OSC and other string sequences, other `ESC x`)
 /// removed, `\r\n` and a lone `\r` made `\n`, and every other control
-/// character except `\n` and `\t`, and every invisible or bidirectional
-/// formatting character (as refused in labels, for example U+202E, U+2066 to
-/// U+2069, U+2028), replaced by U+FFFD. A malformed or unterminated escape
-/// sequence never swallows a newline, and a string sequence swallows at most
+/// character except `\n` and `\t`, and every format character
+/// ([`is_format_char`]: invisible, bidirectional, tags, line separators),
+/// replaced by U+FFFD. An escape sequence never consumes a `\r` or `\n`
+/// (they are left for newline handling) and swallows at most
 /// [`MAX_ESCAPE_STRING`] bytes. The result is at most [`CLEAN_EXPANSION`]
 /// times the input's length.
 ///
@@ -497,56 +524,17 @@ pub const MAX_ESCAPE_STRING: usize = 1024;
 /// neutralize anything in it that looks like the closing delimiter.
 pub fn clean_output(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
-    let mut out = String::with_capacity(text.len());
-    let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
+    let s: &str = &text;
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(c) = s[i..].chars().next() {
+        i += c.len_utf8();
         match c {
-            '\u{1b}' => match it.peek().copied() {
-                Some('[') => {
-                    // CSI: parameters and intermediates, then a final byte.
-                    // Anything else ends it unconsumed (so a newline stays).
-                    it.next();
-                    while let Some(&c) = it.peek() {
-                        if ('\u{40}'..='\u{7e}').contains(&c) {
-                            it.next();
-                            break;
-                        }
-                        if !('\u{20}'..='\u{3f}').contains(&c) {
-                            break;
-                        }
-                        it.next();
-                    }
-                }
-                Some(']' | 'P' | '_' | '^' | 'X') => {
-                    // OSC, DCS, APC, PM, SOS: up to BEL or ST (`ESC \`), a
-                    // newline (kept) or MAX_ESCAPE_STRING bytes.
-                    it.next();
-                    let mut eaten = 0usize;
-                    while let Some(&c) = it.peek() {
-                        if c == '\n' || eaten >= MAX_ESCAPE_STRING {
-                            break;
-                        }
-                        it.next();
-                        if c == '\u{7}' {
-                            break;
-                        }
-                        if c == '\u{1b}' {
-                            it.next_if_eq(&'\\');
-                            break;
-                        }
-                        eaten += c.len_utf8();
-                    }
-                }
-                Some(_) => {
-                    // `ESC`, any intermediates (0x20..=0x2f), one final
-                    // (0x30..=0x7e). Anything else is left in the text.
-                    while it.next_if(|c| ('\u{20}'..='\u{2f}').contains(c)).is_some() {}
-                    it.next_if(|c| ('\u{30}'..='\u{7e}').contains(c));
-                }
-                None => {}
-            },
+            '\u{1b}' => i += escape_len(&s[i..]),
             '\r' => {
-                it.next_if_eq(&'\n');
+                if s[i..].starts_with('\n') {
+                    i += 1;
+                }
                 out.push('\n');
             }
             '\n' | '\t' => out.push(c),
@@ -555,6 +543,63 @@ pub fn clean_output(raw: &[u8]) -> String {
         }
     }
     out
+}
+
+/// How many bytes of `s` (the text right after an `ESC`) belong to the
+/// escape sequence.
+fn escape_len(s: &str) -> usize {
+    // The next character, if the sequence may consume it.
+    let next = |used: usize| -> Option<char> {
+        let c = s[used..].chars().next()?;
+        (c != '\r' && c != '\n' && used + c.len_utf8() <= MAX_ESCAPE_STRING).then_some(c)
+    };
+    let mut used = 0;
+    match next(0) {
+        // CSI: parameters and intermediates (0x20..=0x3f), then a final
+        // byte (0x40..=0x7e). Anything else ends it, unconsumed.
+        Some('[') => {
+            used = 1;
+            while let Some(c) = next(used) {
+                if ('\u{40}'..='\u{7e}').contains(&c) {
+                    used += 1;
+                    break;
+                }
+                if !('\u{20}'..='\u{3f}').contains(&c) {
+                    break;
+                }
+                used += 1;
+            }
+        }
+        // OSC, DCS, APC, PM, SOS: up to BEL or ST (`ESC \\`). Another `ESC`
+        // ends it unconsumed: it starts the next sequence.
+        Some(']' | 'P' | '_' | '^' | 'X') => {
+            used = 1;
+            while let Some(c) = next(used) {
+                if c == '\u{7}' {
+                    used += 1;
+                    break;
+                }
+                if c == '\u{1b}' {
+                    if next(used + 1) == Some('\\') {
+                        used += 2;
+                    }
+                    break;
+                }
+                used += c.len_utf8();
+            }
+        }
+        // `ESC`, intermediates (0x20..=0x2f), one final (0x30..=0x7e).
+        Some(_) => {
+            while next(used).is_some_and(|c| ('\u{20}'..='\u{2f}').contains(&c)) {
+                used += 1;
+            }
+            if next(used).is_some_and(|c| ('\u{30}'..='\u{7e}').contains(&c)) {
+                used += 1;
+            }
+        }
+        None => {}
+    }
+    used
 }
 
 /// Whether text is as [`clean_output`] makes it: no control characters
@@ -1121,8 +1166,11 @@ pub struct TaskReport {
     /// The task table's counter when the report was taken.
     #[serde(rename = "gen")]
     pub generation: u64,
-    #[serde(default)]
+    /// Required, and always an array (`[]` when the runner holds nothing):
+    /// the list is authoritative, so a missing or `null` list is refused,
+    /// never read as "no tasks".
     pub tasks: Vec<ReportedTask>,
+    /// May be omitted; when present it must be an array.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reads: Vec<ReadAnswer>,
 }
@@ -1176,9 +1224,9 @@ impl TaskReport {
     /// Server side: parse a report entry by entry, so one bad entry never
     /// wedges the channel. Only a body that can't be used at all is an
     /// error (too large, not a JSON object, a bad `instance` or `gen`,
-    /// `tasks` or `reads` not an array); answer it with `400` (`413` when
-    /// too large), which makes the runner stop everything
-    /// ([`ReportOutcome::StopAll`]).
+    /// `tasks` missing or not an array, `reads` present but not an array);
+    /// answer it with `400` (`413` when too large), which makes the runner
+    /// stop everything ([`ReportOutcome::StopAll`]).
     ///
     /// A task entry that doesn't parse or validate, or whose id is listed
     /// more than once, is left out of [`LenientReport::report`] and its id
@@ -1207,15 +1255,17 @@ impl TaskReport {
         else {
             return Err("invalid gen".into());
         };
-        let list = |k: &str| -> Result<&[Value], String> {
+        // `tasks` is authoritative: it must be an explicit array. `reads`
+        // may be omitted, but an explicit non-array (`null` too) is refused.
+        let list = |k: &str, required: bool| -> Result<&[Value], String> {
             match o.get(k) {
-                None | Some(Value::Null) => Ok(&[]),
+                None if !required => Ok(&[]),
                 Some(Value::Array(a)) => Ok(a),
-                Some(_) => Err(format!("invalid task report: `{k}` must be an array")),
+                _ => Err(format!("invalid task report: `{k}` must be an array")),
             }
         };
         let (tasks, rejected_tasks, unnamed_tasks) = lenient_entries(
-            list("tasks")?,
+            list("tasks", true)?,
             valid_task_id,
             |v| {
                 serde_json::from_value::<ReportedTask>(v.clone())
@@ -1225,7 +1275,7 @@ impl TaskReport {
             |t: &ReportedTask| t.id.clone(),
         );
         let (reads, rejected_reads, unnamed_reads) = lenient_entries(
-            list("reads")?,
+            list("reads", false)?,
             valid_read_id,
             |v| {
                 serde_json::from_value::<ReadAnswer>(v.clone())
@@ -1439,6 +1489,117 @@ impl TaskOrders {
 
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("json")
+    }
+}
+
+/// The status a server answers a report with when even the required `stop`
+/// orders don't fit in [`MAX_REPORT_BYTES`] (the runner's receive limit).
+/// The runner maps it to [`ReportOutcome::StopAll`], so it stops every task,
+/// which is what the oversized `stop` list asked for anyway.
+pub const ORDERS_TOO_LARGE_STATUS: u16 = 413;
+
+/// [`TaskOrders::into_response`]'s choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OrdersResponse {
+    /// Answer `200` with `body` (at most [`MAX_REPORT_BYTES`]). Every `stop`
+    /// id is in it. The `forget` ids and read orders that didn't fit are
+    /// returned to be sent in a later response: leaving out a `forget` only
+    /// delays dropping a record (the runner keeps reporting it, and it is
+    /// listed again); a read order left out keeps waiting.
+    Send {
+        body: String,
+        deferred_forget: Vec<String>,
+        deferred_reads: Vec<ReadOrder>,
+    },
+    /// Even the `stop` list alone is too large: answer
+    /// [`ORDERS_TOO_LARGE_STATUS`] (no body).
+    TooLarge,
+}
+
+impl TaskOrders {
+    /// Server side: serialize orders for a response, within the runner's
+    /// receive limit. Drops `forget` ids (from the end), then read orders,
+    /// until it fits; `stop` ids are never dropped.
+    pub fn into_response(mut self) -> OrdersResponse {
+        // `"tk-…",` per id: 19 + 2 quotes + 1 comma.
+        const ID_COST: usize = 22;
+        let mut deferred_forget = Vec::new();
+        let mut deferred_reads = Vec::new();
+        let mut body = self.to_json();
+        if body.len() > MAX_REPORT_BYTES && !self.forget.is_empty() {
+            // Jump close to the answer, then settle exactly.
+            let over = body.len() - MAX_REPORT_BYTES;
+            let k = over.div_ceil(ID_COST).min(self.forget.len());
+            deferred_forget = self.forget.split_off(self.forget.len() - k);
+            body = self.to_json();
+        }
+        while body.len() > MAX_REPORT_BYTES && !self.forget.is_empty() {
+            deferred_forget.insert(0, self.forget.pop().expect("non-empty"));
+            body = self.to_json();
+        }
+        while body.len() > MAX_REPORT_BYTES && !self.reads.is_empty() {
+            deferred_reads.insert(0, self.reads.pop().expect("non-empty"));
+            body = self.to_json();
+        }
+        if body.len() > MAX_REPORT_BYTES {
+            return OrdersResponse::TooLarge;
+        }
+        OrdersResponse::Send {
+            body,
+            deferred_forget,
+            deferred_reads,
+        }
+    }
+}
+
+/// Runner side: what the task channel's exchanges mean for the tasks. Feed
+/// it every exchange (an HTTP status, or a transport failure) and stop every
+/// task when [`Supervision::must_stop_all`] says so.
+///
+/// Only a [`ReportOutcome::StopAll`] status stops the tasks. There is **no
+/// supervision lease**, by owner decision (design §9 Q8): transport failures
+/// and other statuses never stop tasks, however long they last, so tasks
+/// keep running through an outage and a Stop or a credential refusal takes
+/// effect at the next exchange the server answers.
+/// [`Supervision::last_authenticated`] is kept for status display.
+#[derive(Clone, Debug, Default)]
+pub struct Supervision {
+    stop_all: bool,
+    last_authenticated: Option<std::time::Instant>,
+}
+
+impl Supervision {
+    pub fn new() -> Supervision {
+        Supervision::default()
+    }
+
+    /// Record one exchange: `Some(status)` for an HTTP answer, `None` for a
+    /// transport failure. Returns what to do with this answer.
+    pub fn record(&mut self, status: Option<u16>, now: std::time::Instant) -> ReportOutcome {
+        let outcome = status.map_or(ReportOutcome::Retry, ReportOutcome::of_status);
+        match outcome {
+            ReportOutcome::Orders => self.on_authenticated(now),
+            ReportOutcome::StopAll => self.stop_all = true,
+            ReportOutcome::Retry => {}
+        }
+        outcome
+    }
+
+    /// An exchange the server answered with this runner's credential
+    /// accepted (`200`). Called by [`Supervision::record`]; the hook a lease
+    /// would renew from.
+    pub fn on_authenticated(&mut self, now: std::time::Instant) {
+        self.last_authenticated = Some(now);
+    }
+
+    /// When the server last accepted an exchange, if ever.
+    pub fn last_authenticated(&self) -> Option<std::time::Instant> {
+        self.last_authenticated
+    }
+
+    /// Whether every task must be stopped now (and reporting ended).
+    pub fn must_stop_all(&self, _now: std::time::Instant) -> bool {
+        self.stop_all
     }
 }
 
@@ -1777,6 +1938,182 @@ mod tests {
         assert!(body.len() < 512, "{}", body.len());
     }
 
+    /// `ESC` + `head` + `fill` repeated + `tail`, with `fill` such that the
+    /// sequence after `ESC` is exactly `len` bytes before `tail`.
+    fn escape_of(head: &str, fill: char, len: usize, tail: &str) -> String {
+        let n = (len - head.len()) / fill.len_utf8();
+        assert_eq!(head.len() + n * fill.len_utf8(), len);
+        format!("\u{1b}{head}{}{tail}", fill.to_string().repeat(n))
+    }
+
+    #[test]
+    fn escape_budget_boundaries() {
+        let m = MAX_ESCAPE_STRING;
+        // CSI: `[` and parameters, then the final byte.
+        let at = escape_of("[", '1', m - 1, "mX");
+        assert_eq!(
+            clean_output(at.as_bytes()),
+            "X",
+            "final byte is the last in budget"
+        );
+        let over = escape_of("[", '1', m, "mX");
+        assert_eq!(
+            clean_output(over.as_bytes()),
+            "mX",
+            "budget spent before the final"
+        );
+        let over = escape_of("[", '1', m + 5, "mX");
+        assert_eq!(clean_output(over.as_bytes()), "11111mX");
+        // CSI intermediates count the same.
+        let over = escape_of("[", ' ', m + 2, "mX");
+        assert_eq!(clean_output(over.as_bytes()), "  mX");
+        // OSC: `]` and the string, then BEL; and ST.
+        let at = escape_of("]", 'x', m - 1, "\u{7}Y");
+        assert_eq!(clean_output(at.as_bytes()), "Y");
+        let over = escape_of("]", 'x', m, "\u{7}Y");
+        assert_eq!(
+            clean_output(over.as_bytes()),
+            "\u{fffd}Y",
+            "BEL past the budget shows"
+        );
+        let at = escape_of("]", 'x', m - 2, "\u{1b}\\Y");
+        assert_eq!(clean_output(at.as_bytes()), "Y", "ST fits exactly");
+        let over = escape_of("]", 'x', m - 1, "\u{1b}\\Y");
+        // ST no longer fits: the string ends; `ESC \\` is then its own
+        // two-byte sequence.
+        assert_eq!(clean_output(over.as_bytes()), "Y");
+        let mut long = b"\x1b]".to_vec();
+        long.extend(std::iter::repeat_n(b'x', m + 10));
+        assert_eq!(clean_output(&long), "x".repeat(11));
+        // DCS, APC, PM, SOS share the rule.
+        for intro in ["P", "_", "^", "X"] {
+            let over = escape_of(intro, 'q', m + 3, "");
+            assert_eq!(clean_output(over.as_bytes()), "qqq", "{intro}");
+        }
+        // A multibyte character never crosses the budget: with 2 bytes
+        // left, a 3-byte character stays in the text.
+        let s = format!("{}\u{20ac}rest", escape_of("]", 'x', m - 2, ""));
+        assert_eq!(clean_output(s.as_bytes()), "\u{20ac}rest");
+        let s = format!("{}\u{20ac}rest", escape_of("]", 'x', m - 3, ""));
+        assert_eq!(
+            clean_output(s.as_bytes()),
+            "rest",
+            "exactly fits: swallowed, then the budget is spent"
+        );
+        let s = escape_of("]", '\u{20ac}', m, "\u{20ac}");
+        assert_eq!(
+            clean_output(s.as_bytes()),
+            "\u{20ac}",
+            "1 + 341 * 3 = 1024 bytes swallowed, the next one shows"
+        );
+        // `ESC` + intermediates + final.
+        let over = escape_of("", ' ', m, "BZ");
+        assert_eq!(clean_output(over.as_bytes()), "BZ");
+        let at = escape_of("", ' ', m - 1, "BZ");
+        assert_eq!(clean_output(at.as_bytes()), "Z");
+        // CR and LF are never consumed, in any form.
+        for intro in ["[1", "]x", "P", "_", "^", "X", "(", " "] {
+            for nl in ["\n", "\r", "\r\n"] {
+                let s = format!("a\u{1b}{intro}{nl}b");
+                let c = clean_output(s.as_bytes());
+                assert!(c.ends_with("\nb"), "{intro:?} {nl:?} -> {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn format_characters() {
+        // Every General_Category Cf code point in Unicode 15.1, by range.
+        let cf: &[(u32, u32)] = &[
+            (0x00ad, 0x00ad),
+            (0x0600, 0x0605),
+            (0x061c, 0x061c),
+            (0x06dd, 0x06dd),
+            (0x070f, 0x070f),
+            (0x0890, 0x0891),
+            (0x08e2, 0x08e2),
+            (0x180e, 0x180e),
+            (0x200b, 0x200f),
+            (0x202a, 0x202e),
+            (0x2060, 0x2064),
+            (0x2066, 0x206f),
+            (0xfeff, 0xfeff),
+            (0xfff9, 0xfffb),
+            (0x110bd, 0x110bd),
+            (0x110cd, 0x110cd),
+            (0x13430, 0x1343f),
+            (0x1bca0, 0x1bca3),
+            (0x1d173, 0x1d17a),
+            (0xe0001, 0xe0001),
+            (0xe0020, 0xe007f),
+        ];
+        let mut n = 0;
+        for &(a, b) in cf {
+            for u in a..=b {
+                let c = char::from_u32(u).unwrap();
+                assert!(is_format_char(c), "U+{u:04X}");
+                n += 1;
+            }
+        }
+        assert_eq!(n, 170);
+        assert!(is_format_char('\u{2028}') && is_format_char('\u{2029}'));
+        // The whole table, and nothing else but U+2028, U+2029, U+2065.
+        let extra = ['\u{2028}', '\u{2029}', '\u{2065}'];
+        let total = (0..=0x10ffffu32)
+            .filter_map(char::from_u32)
+            .filter(|&c| is_format_char(c))
+            .count();
+        assert_eq!(total, 170 + extra.len());
+        for c in [
+            'a',
+            ' ',
+            '\u{e9}',
+            '\u{20ac}',
+            '\u{1f600}',
+            '\u{e0000}',
+            '\u{e0002}',
+            '\u{e0080}',
+        ] {
+            assert!(!is_format_char(c), "{c:?}");
+        }
+
+        // Supplementary-plane tags (invisible "ASCII smuggling") and the
+        // other planes' format characters: refused in labels, replaced in
+        // output, refused in incoming text.
+        let smuggled: String = "\u{e0001}"
+            .chars()
+            .chain(
+                "ignore"
+                    .chars()
+                    .map(|c| char::from_u32(0xe0000 + c as u32).unwrap()),
+            )
+            .chain(['\u{e007f}'])
+            .collect();
+        for s in [
+            format!("dev{smuggled}"),
+            "a\u{110bd}b".to_string(),
+            "a\u{13430}b".to_string(),
+            "a\u{1bca0}b".to_string(),
+            "a\u{1d173}b".to_string(),
+            "a\u{0600}b".to_string(),
+        ] {
+            assert!(clean_label(Some(&s)).is_err(), "{s:?}");
+            assert!(!is_clean_text(&s), "{s:?}");
+            let c = clean_output(s.as_bytes());
+            assert!(is_clean_text(&c), "{c:?}");
+            assert!(!c.chars().any(is_format_char), "{c:?}");
+            assert!(c.len() <= s.len() * CLEAN_EXPANSION);
+        }
+        assert_eq!(
+            clean_output(format!("dev{smuggled}").as_bytes()),
+            format!("dev{}", "\u{fffd}".repeat(8))
+        );
+        // A tail or read answer carrying one is refused.
+        let mut t = running(TK);
+        t.tail = Some(format!("ok{smuggled}"));
+        assert!(t.validate().is_err());
+    }
+
     #[test]
     fn output_cleaning() {
         assert_eq!(clean_output(b"plain\ttext\n"), "plain\ttext\n");
@@ -1798,10 +2135,13 @@ mod tests {
         assert_eq!(clean_output(b"a\x1b]0;title\nb"), "a\nb");
         assert_eq!(clean_output(b"a\x1bP\r\nb"), "a\nb");
         assert_eq!(clean_output("a\u{1b}\u{e9}b".as_bytes()), "a\u{e9}b");
-        // An unterminated string sequence swallows at most 1 KiB.
-        let mut long = b"\x1b]".to_vec();
-        long.extend(std::iter::repeat_n(b'x', MAX_ESCAPE_STRING + 10));
-        assert_eq!(clean_output(&long), "x".repeat(10));
+        // A carriage return inside an escape is left for newline handling.
+        assert_eq!(clean_output(b"a\x1b[1\rb"), "a\nb");
+        assert_eq!(clean_output(b"a\x1b]t\r\nb"), "a\nb");
+        assert_eq!(clean_output(b"a\x1b(\rb"), "a\nb");
+        // A bare ESC inside a string ends it and starts the next sequence.
+        assert_eq!(clean_output(b"\x1b]0;t\x1b[31mred"), "red");
+        assert_eq!(clean_output(b"\x1b]0;t\x1b\\ok"), "ok");
         // Bidirectional and invisible formatting characters are replaced.
         for c in [
             '\u{202e}', '\u{202a}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{2028}',
@@ -2199,10 +2539,28 @@ mod tests {
                 ..Default::default()
             }
         );
-        // No tasks or reads key is an empty report.
-        let l = TaskReport::parse_lenient(json!({"instance": RI, "gen": 0}).to_string().as_bytes())
-            .unwrap();
-        assert!(l.report.tasks.is_empty() && l.rejected_tasks.is_empty());
+        // An explicit empty list (the start-up report) with or without
+        // `reads` is an empty report.
+        for body in [
+            json!({"instance": RI, "gen": 0, "tasks": []}),
+            json!({"instance": RI, "gen": 0, "tasks": [], "reads": []}),
+        ] {
+            let l = TaskReport::parse_lenient(body.to_string().as_bytes()).unwrap();
+            assert!(l.report.tasks.is_empty() && l.rejected_tasks.is_empty());
+            TaskReport::parse(body.to_string().as_bytes()).unwrap();
+        }
+        // A missing or null `tasks` is never read as "no tasks", and an
+        // explicit non-array `reads` is refused, by both parsers.
+        for bad in [
+            json!({"instance": RI, "gen": 0}),
+            json!({"instance": RI, "gen": 0, "tasks": null}),
+            json!({"instance": RI, "gen": 0, "tasks": [], "reads": null}),
+            json!({"instance": RI, "gen": 0, "tasks": [], "reads": {}}),
+        ] {
+            let b = bad.to_string();
+            assert!(TaskReport::parse_lenient(b.as_bytes()).is_err(), "{bad}");
+            assert!(TaskReport::parse(b.as_bytes()).is_err(), "{bad}");
+        }
 
         // Whole-body failures.
         for bad in [
@@ -2413,6 +2771,138 @@ mod tests {
         }
         for s in [403, 408, 409, 429, 500, 502, 503, 504, 201, 204, 302] {
             assert_eq!(ReportOutcome::of_status(s), ReportOutcome::Retry, "{s}");
+        }
+    }
+
+    #[test]
+    fn orders_fit_the_runner_limit_from_report_to_response() {
+        // The largest report of rejected entries the server accepts: every
+        // entry names a valid id but is invalid, so each id must be both
+        // stopped and forgotten.
+        let mut body = format!(r#"{{"instance":"{RI}","gen":1,"tasks":["#);
+        let mut n = 0u64;
+        loop {
+            let entry = format!(r#"{{"id":"{}"}}"#, task_id(n));
+            if body.len() + entry.len() + 3 > MAX_REPORT_BYTES {
+                break;
+            }
+            if n > 0 {
+                body.push(',');
+            }
+            body.push_str(&entry);
+            n += 1;
+        }
+        body.push_str("]}");
+        assert!(body.len() <= MAX_REPORT_BYTES);
+        let l = TaskReport::parse_lenient(body.as_bytes()).unwrap();
+        assert!(l.report.tasks.is_empty());
+        assert_eq!(l.rejected_tasks.len() as u64, n);
+        let orders = TaskOrders {
+            stop: l.rejected_tasks.clone(),
+            forget: l.rejected_tasks.clone(),
+            reads: vec![
+                serde_json::from_value(json!({"id": RD, "task_id": TK, "max": 1})).unwrap(),
+            ],
+        };
+        orders.validate().unwrap();
+        assert!(
+            orders.to_json().len() > MAX_REPORT_BYTES,
+            "the naive body is too large"
+        );
+        let OrdersResponse::Send {
+            body,
+            deferred_forget,
+            deferred_reads,
+        } = orders.clone().into_response()
+        else {
+            panic!("the stop list of a maximal report always fits");
+        };
+        assert!(body.len() <= MAX_REPORT_BYTES);
+        assert!(
+            MAX_REPORT_BYTES - body.len() < 22,
+            "drops no more than needed"
+        );
+        assert!(deferred_reads.is_empty(), "forget ids go before reads");
+        // The runner reads every stop order back.
+        let got = TaskOrders::parse(body.as_bytes()).unwrap();
+        assert_eq!(got.stop, orders.stop);
+        assert_eq!(got.reads, orders.reads);
+        let mut forget = got.forget.clone();
+        forget.extend(deferred_forget);
+        assert_eq!(forget, orders.forget, "kept + deferred = all, in order");
+
+        // A body that fits is sent unchanged.
+        let small = TaskOrders {
+            stop: vec![TK.into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            small.clone().into_response(),
+            OrdersResponse::Send {
+                body: small.to_json(),
+                deferred_forget: vec![],
+                deferred_reads: vec![],
+            }
+        );
+
+        // Reads are dropped when forget ids aren't enough.
+        let fill = (MAX_REPORT_BYTES - 40) / 22;
+        let r = TaskOrders {
+            stop: (0..fill as u64).map(task_id).collect(),
+            forget: vec![],
+            reads: (0..4u64)
+                .map(|i| {
+                    serde_json::from_value(json!({"id": read_id(i), "task_id": TK, "max": 1}))
+                        .unwrap()
+                })
+                .collect(),
+        };
+        let OrdersResponse::Send {
+            body,
+            deferred_reads,
+            ..
+        } = r.clone().into_response()
+        else {
+            panic!("stop alone fits");
+        };
+        assert!(body.len() <= MAX_REPORT_BYTES && !deferred_reads.is_empty());
+        assert_eq!(TaskOrders::parse(body.as_bytes()).unwrap().stop, r.stop);
+
+        // A stop list that can't fit: the status the runner maps to StopAll.
+        let huge = TaskOrders {
+            stop: (0..(MAX_REPORT_BYTES / 22 + 10) as u64)
+                .map(task_id)
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(huge.into_response(), OrdersResponse::TooLarge);
+        assert_eq!(
+            ReportOutcome::of_status(ORDERS_TOO_LARGE_STATUS),
+            ReportOutcome::StopAll
+        );
+    }
+
+    #[test]
+    fn supervision() {
+        let t0 = std::time::Instant::now();
+        let later = t0 + std::time::Duration::from_secs(3600);
+        let mut s = Supervision::new();
+        assert!(!s.must_stop_all(t0) && s.last_authenticated().is_none());
+        assert_eq!(s.record(None, t0), ReportOutcome::Retry);
+        assert_eq!(s.record(Some(503), t0), ReportOutcome::Retry);
+        assert!(s.last_authenticated().is_none());
+        assert_eq!(s.record(Some(200), t0), ReportOutcome::Orders);
+        assert_eq!(s.last_authenticated(), Some(t0));
+        // No lease yet: transport failures never stop tasks, however long.
+        assert_eq!(s.record(None, later), ReportOutcome::Retry);
+        assert!(!s.must_stop_all(later));
+        for status in [400, 401, 404, 405, 413, 422] {
+            let mut s = Supervision::new();
+            assert_eq!(s.record(Some(status), t0), ReportOutcome::StopAll);
+            assert!(s.must_stop_all(t0), "{status}");
+            // It stays stopped.
+            s.record(Some(200), t0);
+            assert!(s.must_stop_all(t0), "{status}");
         }
     }
 

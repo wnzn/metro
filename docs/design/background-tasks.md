@@ -240,9 +240,14 @@ Docker containers for tasks get the extra labels
   read more output, then are dropped.
 - Output text sent anywhere is lossy UTF-8 with control characters other
   than `\n` and `\t`, and invisible or bidirectional formatting characters
-  (the set refused in labels), replaced by U+FFFD; `\r\n` and a lone `\r`
-  become `\n`; ANSI escapes are stripped, and a malformed or unterminated
-  one never swallows a newline or more than 1 KiB (`clean_output`). It is
+  (every Unicode `Cf` character, supplementary-plane tags included, plus
+  U+2028/U+2029: `is_format_char`, the same predicate labels and incoming
+  text are checked with), replaced by U+FFFD; `\r\n` and a lone `\r`
+  become `\n`; ANSI escapes are stripped. An escape never consumes `\r` or
+  `\n`, and every form (CSI parameters and intermediates, OSC/DCS/APC/PM/SOS
+  strings, `ESC x`) shares one budget of 1 KiB after the `ESC`
+  (`MAX_ESCAPE_STRING`), checked before each character, so a multibyte
+  character never crosses it (`clean_output`). It is
   still untrusted: whoever wraps it in `<task-output id=…>…</task-output>`
   escapes anything in it that looks like the closing delimiter.
 
@@ -305,7 +310,9 @@ once, is left out; its task id goes into `stop` + `forget` of the response,
 and a rejected read answer fails the read that waits for it. Only a body
 that can't be used at all is refused: `413` when larger than
 `MAX_REPORT_BYTES`, `400` when it isn't a JSON object, `instance` or `gen`
-is invalid, or `tasks` or `reads` isn't an array.
+is invalid, `tasks` is missing or not an array (`null` included: the list
+is authoritative, so the start-up report sends `"tasks": []`), or `reads` is
+present but not an array (`reads` may be omitted).
 
 Response `200`:
 
@@ -319,6 +326,16 @@ Response `200`:
 - `forget`: drop the record now (no retention).
 - `reads`: answer in the next report (`offset: null` means the last `max`
   bytes). At most 4 per response.
+
+The response body is at most `MAX_REPORT_BYTES`, the runner's receive
+limit. The server builds it with `TaskOrders::into_response`: when it would
+be larger, `forget` ids are left out first, then read orders (both are sent
+in a later response; a missing `forget` only delays dropping a record).
+`stop` ids are never left out: if they alone don't fit, the server answers
+`413` with no body, which the runner maps to stop-all. A report that
+`parse_lenient` accepts can't cause this by itself (each rejected entry
+costs more bytes in the request than its id in `stop`), only together with
+many rows in `stopping`.
 
 The runner also reads the response entry by entry (`TaskOrders::parse`):
 every valid `stop` and `forget` id is applied, a malformed id or read order
@@ -338,6 +355,16 @@ heartbeats:
   again wouldn't help: stop every task (fail closed).
 - other statuses (`5xx`, `429`, …) and transport failures: retry; never
   stop because of them.
+
+Runners feed every exchange to `Supervision` (`record(status | transport
+failure)`, then `must_stop_all`), which applies these rules and records the
+last accepted (`200`) exchange.
+
+**No supervision lease** (owner decision, §9 Q8): a runner never stops its
+tasks because it can't reach the server. Tasks keep running through an
+outage; once the runner reaches the server again, any pending Stop (in
+`stop`) and any credential refusal (`401` and the other stop-all statuses)
+take effect at that exchange.
 
 ### 3.5 Shutdown and crash
 
@@ -988,6 +1015,18 @@ All decided by the owner; nothing here is open.
    `workspace.shell` keeps `--network=none` (§3.2, §5.5, §6). Docs and the
    security notes say so.
 7. **Lost timeout:** fixed at 2 minutes (`LOST_AFTER`), not a setting.
+8. **No supervision lease:** background tasks keep running while the runner
+   can't reach the server; there is no timer on the runner that stops them.
+   Once it reconnects, any Stop or credential refusal takes effect (stop-all
+   on `401`, `404`/`405`, `400`/`413`/`422`, as in §3.4). Accepted risk:
+   during an outage nobody can stop a task from Metro (only on the runner's
+   machine), and revoking or rotating away a runner token, removing the
+   runner or deleting the Space only stops its tasks once the runner
+   reconnects. The server still marks them `lost` / `runner_unreachable`
+   after `LOST_AFTER` (2 minutes) and wakes the agent (§3.6, §4), so the
+   room learns of it; if the runner reconnects still holding them, it is
+   told to stop them. Docs (L9: `docs/runner.md`, `docs/runners.md`,
+   `docs/spaces.md`) must state this behaviour and the risk.
 
 ## 10. Composer control for the Space's command policy
 
