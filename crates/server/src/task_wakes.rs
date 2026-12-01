@@ -804,7 +804,9 @@ fn prepare_delivery<'a>(
     let Some(event) = task_event(&tx, &g.space, &offer.source_room, offer.event)? else {
         return Ok(None);
     };
-    let member = Db::room_member_in(&tx, &g.space, &g.room, &g.user)?;
+    let cross_room = g.room != offer.source_room;
+    let member = Db::room_member_in(&tx, &g.space, &g.room, &g.user)?
+        && (!cross_room || Db::room_member_in(&tx, &g.space, &offer.source_room, &g.user)?);
     if offer.durable && !consume(&tx, decisions.epoch(), &offer.task)? {
         return Ok(None);
     }
@@ -824,16 +826,23 @@ fn prepare_delivery<'a>(
         }
         return Ok(Some((tx, None)));
     }
-    Db::append_event_in(
-        &tx,
-        &g.space,
-        &g.room,
-        kind::STEERED,
-        &Author::server(actor::AGENT),
-        "",
-        &Addressed::room(),
-        Some(marker),
-    )?;
+    // Keep the receiving run's activity and make its receipt visible next
+    // to the task end. Both markers commit with the one model handoff; no
+    // task text or extra destination metadata is copied to either room.
+    for room in
+        std::iter::once(g.room.as_str()).chain(cross_room.then_some(offer.source_room.as_str()))
+    {
+        Db::append_event_in(
+            &tx,
+            &g.space,
+            room,
+            kind::STEERED,
+            &Author::server(actor::AGENT),
+            "",
+            &Addressed::room(),
+            Some(marker),
+        )?;
+    }
     Ok(Some((tx, Some(event))))
 }
 
