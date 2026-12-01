@@ -1,9 +1,10 @@
 import { announce, computed, effect, signal, untracked } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import type { RunnerPlatform, BackgroundTask } from "../../api/tasks";
 import { taskIsLive } from "../../api/tasks";
 import type { SpaceCapabilities } from "../../api/inspector";
 import { apiClient, openExactRoom, openRun, readHostedAccess } from "../../store";
-import { Action, Column, Disclosure, Label, Row } from "../../ui";
+import { Action, Column, Disclosure, Label, Row, StatusSummary } from "../../ui";
 import type { Tone } from "../../ui";
 import { BackgroundTaskCard, InspectorBody, InspectorNote, InspectorSection, PresenceDot } from "../../ui/inspector";
 import type { BackgroundTaskCardAction } from "../../ui/inspector";
@@ -14,6 +15,7 @@ import { appInUse, targetKey } from "./state";
 import type { InspectorTarget } from "./state";
 import { taskGroups } from "./taskState";
 import type { taskInspector } from "./taskState";
+import type { TaskInspectorTarget } from "./taskNavigation";
 
 export function taskStatus(task: BackgroundTask, accepted = false): { label: string; tone: Tone } {
   const { state, stopReason, stoppedBy } = task;
@@ -81,6 +83,19 @@ export function TasksTab(props: {
   const groups = computed(() => taskGroups(page()?.tasks ?? [], props.target.roomId));
   const status = (task: BackgroundTask) => taskStatus(task, store.stops().get(task.id)?.accepted);
   const runner = () => page()?.runner;
+  const revealed = () => {
+    const request = store.reveal();
+    return props.visible && request?.state === "found" ? request.target : null;
+  };
+  let openedFor: TaskInspectorTarget | null = null;
+  effect(() => {
+    const target = revealed();
+    if (!target || openedFor === target) return;
+    const row = page()?.tasks.find(task => task.id === target.taskId && task.roomId === target.roomId);
+    if (!row) return;
+    openedFor = target;
+    if (!taskIsLive(row.state)) endedOpen.set(true);
+  });
 
   // A card can move to another group (and remount) on completion, so compare
   // statuses by id for the entire visible list rather than inside each card.
@@ -135,6 +150,11 @@ export function TasksTab(props: {
       return agentById(props.target.spaceId, a?.id) ?? (a?.name ? { id: a.id, name: a.name, color: "slate" } : null);
     };
     const time = () => runtime(task(), now());
+    const cardLabel = () => ["Background task " + title(), status(task()).label, time(), starter()].filter(Boolean).join(", ");
+    const focus = () => {
+      const request = revealed();
+      return request && request.taskId === id() && request.roomId === task().roomId ? request : null;
+    };
     const tail = () => {
       const full = task().tail || "Output not available.";
       const last = full.replace(/\r?\n$/, "").split(/\r?\n/).slice(-6).join("\n");
@@ -161,12 +181,14 @@ export function TasksTab(props: {
     };
     return (
       <Column gap={1}>
-        <BackgroundTaskCard testID={`task:${id()}`} title={title()} command={task().command} status={status(task())}
-          accessibilityLabel={["Background task " + title(), status(task()).label, time(), starter()].filter(Boolean).join(", ")}
-          meta={[task().agent?.handle ? `@${task().agent!.handle}` : task().agent?.name ?? "", starter(),
-            elsewhere ? roomLabel(task()) : "", time(), formatBytes(task().outputBytes)].filter((v): v is string => !!v)}
-          metaLeading={<If when={avatar()}>{a => <SpaceAgentAvatar spaceId={props.target.spaceId} agent={a()} size="xs" />}</If>}
-          tail={tail()} actions={actions()} />
+        <TaskFocusRegion target={focus()} label={cardLabel()}>
+          <BackgroundTaskCard testID={`task:${id()}`} title={title()} command={task().command} status={status(task())}
+            accessibilityLabel={cardLabel()}
+            meta={[task().agent?.handle ? `@${task().agent!.handle}` : task().agent?.name ?? "", starter(),
+              elsewhere ? roomLabel(task()) : "", time(), formatBytes(task().outputBytes)].filter((v): v is string => !!v)}
+            metaLeading={<If when={avatar()}>{a => <SpaceAgentAvatar spaceId={props.target.spaceId} agent={a()} size="xs" />}</If>}
+            tail={tail()} actions={actions()} />
+        </TaskFocusRegion>
         <If when={stop()?.problem}>
           {p => (
             <Row align="center" wrap gap={2} testID={`task-stop-error:${id()}`}>
@@ -205,7 +227,13 @@ export function TasksTab(props: {
           )}
         </If>
         <If when={navigationError()}>{text => <Label variant="caption" color="danger">{text()}</Label>}</If>
-        <If when={!page() && !store.problem()}><InspectorNote title="Loading background tasks…" /></If>
+        <If when={store.reveal()?.state === "searching" && !store.problem()}>
+          <InspectorNote title="Looking for that task…" testID="tasks-seeking" />
+        </If>
+        <If when={store.reveal()?.state === "missing"}>
+          <InspectorNote title="That task isn’t in the list." text="It may no longer be retained." testID="tasks-target-missing" />
+        </If>
+        <If when={!page() && !store.problem() && !store.reveal()}><InspectorNote title="Loading background tasks…" /></If>
         <If when={page()}>
           <If when={!runner()}><InspectorNote title="This Space has no runner." /></If>
           <If when={runner()?.tasks === "unsupported"}>
@@ -242,5 +270,29 @@ export function TasksTab(props: {
         </If>
       </InspectorBody>
     </Column>
+  );
+}
+
+/** A transcript link makes just the matching card a reveal/focus destination. */
+function TaskFocusRegion(props: { target: TaskInspectorTarget | null; label: string; children?: JSX.Element }) {
+  const node = signal<ViewRef | null>(null);
+  const reached = signal<TaskInspectorTarget | null>(null);
+  effect(() => {
+    const target = props.target, view = node();
+    if (!target || !view || untracked(reached) === target || !appInUse()) return;
+    let active = true;
+    void view.measure().then(layout => {
+      if (!active || !layout || props.target !== target || !appInUse()) return;
+      view.reveal({ vertical: "center", animated: false });
+      view.focus();
+      reached.set(target);
+    });
+    return () => { active = false; };
+  });
+  return (
+    <StatusSummary viewRef={node.set} focusable={!!props.target} accessibilityLabel={props.target ? props.label : undefined}
+      testID={props.target && reached() === props.target ? `task-focus:${props.target.taskId}` : undefined}>
+      {props.children}
+    </StatusSummary>
   );
 }

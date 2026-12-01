@@ -80,8 +80,8 @@ function standard(f: F, over: Record<string, Route> = {}) {
   });
 }
 
-async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string>; clock?: boolean; browser?: boolean } = {}): Promise<App> {
-  const app = await open(opts.browser ? "./BrowserProbe.fixture.tsx" : "../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux",
+async function signIn(f: F, opts: { user?: "alice" | "bob"; width?: number; storage?: Record<string, string>; clock?: boolean; browser?: boolean; taskLinks?: boolean } = {}): Promise<App> {
+  const app = await open(opts.taskLinks ? "./TaskNavigationProbe.fixture.tsx" : opts.browser ? "./BrowserProbe.fixture.tsx" : "../../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux",
     width: opts.width ?? 1300, height: 860, storage: opts.storage, localeSettings: { timeZone: "UTC", hourCycle: "h23" },
     ...(opts.clock ? { clock: {} } : {}) });
   await app.clear("id:server-url");
@@ -462,6 +462,71 @@ test("Tasks Show run does not select a late destination over newer room navigati
   await app.waitFor("id:room:yet-unlisted"); // the delayed list itself was usable
   expect(app.shows("text:Newer transcript")).toBe(true);
   expect(app.shows("text:Late transcript")).toBe(false);
+});
+
+test("Tasks transcript link ignores other scopes, enables a hidden tab and focuses its exact ended task on a later page", async () => {
+  const f = world();
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: (_, url) => ok(url.searchParams.get("cursor") === "page two"
+      ? tasksPage([taskRow(1, "Requested ended task", { state: "exited", exit_code: 0 })])
+      : tasksPage([taskRow(2, "An unrelated task", { state: "exited", exit_code: 0 })], "page two")),
+  });
+  const app = await signIn(f, { taskLinks: true, storage: { "metro.inspector": JSON.stringify({ tabs: { tasks: false }, facts: { tasks: false } }) } });
+  expect(app.storage()["probe.taskNavigation"]).toBe("none");
+  await inAcme(app);
+  await app.waitUntil(() => app.storage()["probe.taskNavigation"] === "registered");
+  await app.keyboard.press("alt+2");
+  await app.keyboard.press("alt+3");
+  expect(app.shows("id:inspector")).toBe(false);
+  expect(log.some(r => r.path.endsWith("/tasks"))).toBe(false);
+  await app.keyboard.press("alt+1");
+  await app.waitFor("id:inspector-tab:tasks");
+  await app.waitFor(`id:task-focus:${tid(1)} >> text:Requested ended task`);
+  expect(app.shows(`id:task-focus:${tid(2)}`)).toBe(false);
+  expect(JSON.parse(app.storage()["metro.inspector"]!).tabs.tasks).toBe(true);
+  expect(log.filter(r => r.path === tasksPath).map(r => r.search)).toContain("?room_id=lobby&state=all&cursor=page%20two");
+  expect(log.filter(r => r.path.includes("/tasks") && r.method !== "GET")).toEqual([]);
+});
+
+test("Tasks transcript link reports an absent target without focusing a different task", async () => {
+  const f = world();
+  standard(f, {
+    [`GET ${tasksPath}`]: () => ok(tasksPage([taskRow(9, "Not in this room", { room_id: "other", state: "exited" })])),
+  });
+  const app = await signIn(f, { taskLinks: true });
+  await inAcme(app);
+  await app.keyboard.press("alt+4");
+  await app.waitFor("id:tasks-target-missing");
+  await app.press("id:tasks-ended:toggle");
+  await app.waitFor("text:Not in this room");
+  expect(app.shows(`id:task-focus:${tid(9)}`)).toBe(false);
+});
+
+test("Tasks transcript link clears its pending cursor and old handler when the verified scope changes", async () => {
+  const f = world();
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: (_, url) => url.searchParams.has("cursor")
+      ? { ...ok(tasksPage([taskRow(1, "Acme target", { state: "exited" })])), delay: 2_500 }
+      : ok(tasksPage([], "next")),
+    "GET /v1/spaces/side/tasks": () => ok(tasksPage([taskRow(1, "Side task with the same ID", { state: "exited" })])),
+  });
+  const app = await signIn(f, { taskLinks: true, clock: true });
+  await inAcme(app);
+  await app.keyboard.press("alt+8");
+  await app.keyboard.press("alt+1");
+  await app.waitUntil(() => log.some(r => r.path === tasksPath && r.search.endsWith("&cursor=next")));
+  await app.press("id:space:side");
+  await app.waitFor("text:side lobby only");
+  await app.waitFor("id:tasks-ended:toggle");
+  await app.wait(3_000);
+  expect(app.shows("id:tasks-seeking")).toBe(false);
+  expect(app.shows(`id:task-focus:${tid(1)}`)).toBe(false);
+  await app.press("id:inspector-minimize");
+  await app.keyboard.press("alt+9"); // a captured function from the earlier room
+  expect(app.shows("id:inspector")).toBe(false);
+  await app.press("text:Chat");
+  await app.waitFor("id:chat-view");
+  await app.waitUntil(() => app.storage()["probe.taskNavigation"] === "none");
 });
 
 test("the wire shapes decode, and unknown labels or statuses never leak through", () => {

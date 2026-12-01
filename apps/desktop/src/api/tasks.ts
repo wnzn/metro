@@ -5,6 +5,7 @@ const text = (v: unknown, max: number) => typeof v === "string" ? v.slice(0, max
 const integer = (v: unknown): number | null => typeof v === "number" && Number.isSafeInteger(v) ? v : null;
 const count = (v: unknown) => Math.max(0, integer(v) ?? 0);
 const enc = encodeURIComponent;
+export const isBackgroundTaskId = (id: unknown): id is string => typeof id === "string" && /^tk-[a-f0-9]{16}$/.test(id);
 
 export type TaskSupport = "supported" | "unsupported" | "unknown";
 export const parseTaskSupport = (v: unknown): TaskSupport => v === "supported" || v === "unsupported" ? v : "unknown";
@@ -67,7 +68,7 @@ function agent(v: unknown): TaskAgent | null {
 }
 
 function task(v: unknown): BackgroundTask | null {
-  if (!record(v) || typeof v.id !== "string" || !/^tk-[a-f0-9]{16}$/.test(v.id) ||
+  if (!record(v) || !isBackgroundTaskId(v.id) ||
     typeof v.room_id !== "string" || !v.room_id || typeof v.command !== "string" || !STATES.includes(v.state as TaskState)) return null;
   const starter = record(v.started_by) ? v.started_by : null;
   const stopper = record(v.stopped_by) ? v.stopped_by : null;

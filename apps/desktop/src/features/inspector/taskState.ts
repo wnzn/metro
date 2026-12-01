@@ -1,14 +1,16 @@
 import { announce, batch, cleanup, computed, effect, signal, untracked } from "nsh";
-import { taskIsLive } from "../../api/tasks";
+import { isBackgroundTaskId, taskIsLive } from "../../api/tasks";
 import type { BackgroundTask, TaskPage } from "../../api/tasks";
 import { apiClient, isAborted, readHostedAccess, sessionGuard, spaceGone } from "../../store";
 import { appInUse, problemOf, targetKey } from "./state";
 import type { InspectorTarget, Problem } from "./state";
+import type { TaskInspectorTarget } from "./taskNavigation";
 
 type Room = Extract<InspectorTarget, { kind: "room" }>;
 type Mode = "tab" | "strip";
 type Scope = { key: string; room: Room; valid: () => boolean; access: number; needsRecheck: boolean };
 type Stop = { pending: boolean; accepted?: boolean; reconciling?: boolean; problem?: Problem };
+type Reveal = { target: TaskInspectorTarget; state: "searching" | "found" | "missing" };
 
 /** Group by the task's own room and state, not by where it fell in a server page. */
 export function taskGroups(tasks: readonly BackgroundTask[], roomId: string) {
@@ -45,6 +47,7 @@ export function taskInspector(opts: {
   const problem = signal<Problem | null>(null);
   const busy = signal(false);
   const stops = signal<ReadonlyMap<string, Stop>>(new Map());
+  const reveal = signal<Reveal | null>(null);
   let loadedPages = 0;
   let reading: AbortController | null = null;
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -69,6 +72,7 @@ export function taskInspector(opts: {
       count.set(null);
       problem.set(null);
       stops.set(new Map());
+      reveal.set(null);
       scope.set(k && room ? { key: k, room, valid: sessionGuard(room.spaceId), access: 0, needsRecheck: false } : null);
     });
   });
@@ -89,6 +93,7 @@ export function taskInspector(opts: {
     page.set(null);
     count.set(null);
     stops.set(new Map());
+    reveal.set(null);
     loadedPages = 0;
     if (untracked(problem)?.status !== status) recheckAccess(s);
   }
@@ -98,6 +103,8 @@ export function taskInspector(opts: {
     if (!s || !showing || !c || reading) return;
     const prev = untracked(page);
     if (more && (showing !== "tab" || !prev?.nextCursor)) return;
+    const requested = showing === "tab" ? untracked(reveal) : null;
+    const seek = requested?.state === "searching" ? requested : null;
     const mine = new AbortController();
     const access = s.access;
     reading = mine;
@@ -114,6 +121,7 @@ export function taskInspector(opts: {
     // old later page (it could contain pruned, changed or newly unreadable rows).
     const depth = more || showing === "strip" ? 1 : Math.max(loadedPages, 1);
     let pages = 0;
+    const found = () => seek && rows.get(seek.target.taskId)?.roomId === seek.target.roomId;
     try {
       do {
         if (cursor) cursors.add(cursor);
@@ -124,7 +132,7 @@ export function taskInspector(opts: {
         if (showing === "tab") for (const row of data.tasks) rows.set(row.id, row);
         cursor = data.nextCursor ?? undefined;
         if (cursor && cursors.has(cursor)) throw new Error("Metro repeated a task page cursor.");
-      } while (cursor && pages < depth);
+      } while (cursor && (pages < depth || seek && !found()));
       batch(() => {
         if (showing === "tab") {
           const next = new Map(untracked(stops));
@@ -135,6 +143,7 @@ export function taskInspector(opts: {
           stops.set(next);
           loadedPages = more ? loadedPages + pages : pages;
           page.set({ ...data, tasks: [...rows.values()], nextCursor: cursor ?? null });
+          if (seek && untracked(reveal) === seek) reveal.set({ target: seek.target, state: found() ? "found" : "missing" });
         }
         count.set(data.runner?.tasks === "supported" ? data.counts : null);
         problem.set(null);
@@ -156,6 +165,7 @@ export function taskInspector(opts: {
   effect(() => {
     const s = current(), showing = mode(), active = appInUse();
     if (previous?.scope !== s || previous?.mode !== showing) needsRead = true;
+    if (previous?.mode === "tab" && showing !== "tab") reveal.set(null);
     previous = { scope: s, mode: showing };
     if (!s || !showing || !active) return;
     if (needsRead || Date.now() - lastReadAt >= 30_000) untracked(() => void read());
@@ -238,6 +248,17 @@ export function taskInspector(opts: {
     busy, stop,
     refresh: () => void read(),
     loadMore: () => void read(true),
+    reveal: () => current() && mode() === "tab" ? reveal() : null,
+    requestReveal: (target: TaskInspectorTarget) => {
+      const s = untracked(current);
+      if (!s || target.spaceId !== s.room.spaceId || target.roomId !== s.room.roomId || !isBackgroundTaskId(target.taskId)) return false;
+      reveal.set({ target, state: "searching" });
+      if (canRead() === "tab") {
+        cancelRead();
+        void read();
+      }
+      return true;
+    },
     /** For task links, a late lookup may not take the user out of a newer view. */
     actionGuard: () => {
       const s = untracked(current);

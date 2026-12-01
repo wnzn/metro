@@ -41,6 +41,8 @@ import { FilesTab } from "./FilesTab";
 import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
 import { TasksTab } from "./TasksTab";
 import { taskInspector } from "./taskState";
+import { taskInspectorNavigation } from "./taskNavigation";
+import type { TaskInspectorTarget } from "./taskNavigation";
 import {
   appInUse,
   chooseTab,
@@ -205,6 +207,20 @@ export function Inspector(props: { place: InspectorPlace }) {
   const tasks = taskInspector({
     room: taskRoom, events: activeEvents, runsEnded,
     mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
+  });
+  effect(() => {
+    if (props.place !== "space" || !taskRoom() || appSettingsOpen()) return;
+    const show = (t: TaskInspectorTarget) => untracked(() => {
+      if (taskInspectorNavigation() !== show || !appInUse() || !tasks.requestReveal(t)) return;
+      if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, "space");
+      chooseTab("space", "tasks");
+      if (sidePanelFits()) inspectorPanel.expand();
+      else sheetOpen.set(true);
+    });
+    taskInspectorNavigation.set(show);
+    return () => {
+      if (untracked(taskInspectorNavigation) === show) taskInspectorNavigation.set(null);
+    };
   });
   const taskCaps = resource<SpaceCapabilities>({
     key: () => { const r = taskRoom(); return r && wants("tasks") && !appSettingsOpen() ? `task-caps:${r.spaceId}` : null; },
