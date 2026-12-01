@@ -1438,16 +1438,61 @@ test("runner update warns from the selected runner's own inventory count", async
   const app = await openWith(f, null);
   await signInToRunners(app, "alice");
   for (const [runner, expected] of [
-    [three, "Updating stops 3 background tasks."], [zero, "No running background tasks reported."],
+    [three, "At the last check, this runner reported 3 background tasks that an update would stop."],
+    [zero, "No background tasks were reported at the last check."],
     [old, "Any background tasks on this runner will stop."], [broken, "Any background tasks on this runner will stop."],
   ] as const) {
     const button = `id:runner-update:${runner.id}`;
     await app.press(button);
-    await app.waitFor(`${button}:confirm`);
+    await app.waitUntil(() => app.enabled(`${button}:confirm`));
     expect(text(app)).toContain(expected);
-    if (runner !== three) expect(text(app)).not.toContain("Updating stops 3 background tasks.");
+    if (runner !== three) expect(text(app)).not.toContain("reported 3 background tasks");
     await app.press(`${button}:cancel`);
   }
+  expect(f.posts().filter(p => p.path.endsWith("/update"))).toEqual([]);
+});
+
+test("runner update refresh discards a cancelled dialog's reply and never falls back to the cached count", async () => {
+  const f = world();
+  const mine = f.addRunner("Build box", "personal", "alice");
+  const release = (running_tasks: number) => ({ ...fixtureRelease("managed", "self_update"), running_tasks });
+  f.state.runnerRelease.set(mine.id, release(99)); // cached Settings inventory
+  let failRefresh = false;
+  const base = f.network[`GET ${BASE}/v1/*`]!;
+  f.network = {
+    [`GET ${BASE}/v1/runners`]: req => failRefresh ? { status: 503, body: { error: { code: "unavailable" } } } : base(req),
+    ...f.network,
+  };
+  const app = await openWith(f, null, true);
+  await signInToRunners(app, "alice");
+  const button = `id:runner-update:${mine.id}`;
+  await app.waitFor(button);
+
+  f.state.runnerRelease.set(mine.id, release(27));
+  const cancelled = f.answerLate("/v1/runners", TOKENS.alice!, 900);
+  await app.press(button);
+  await app.waitUntil(() => cancelled.arrived() === 1);
+  expect(app.enabled(`${button}:confirm`)).toBe(false);
+  expect(text(app)).toContain("Checking this runner’s background tasks…");
+  expect(text(app)).not.toContain("99 background tasks");
+  await app.press(`${button}:cancel`);
+
+  f.state.runnerRelease.set(mine.id, release(1));
+  f.answerLate("/v1/runners", TOKENS.alice!, 0);
+  await app.press(button);
+  await app.waitUntil(() => app.enabled(`${button}:confirm`));
+  expect(text(app)).toContain("At the last check, this runner reported 1 background task that an update would stop.");
+  await app.clock!.runFor(1000);
+  expect(text(app)).toContain("reported 1 background task");
+  expect(text(app)).not.toContain("27 background tasks");
+  await app.press(`${button}:cancel`);
+
+  failRefresh = true;
+  await app.press(button);
+  await app.waitUntil(() => app.enabled(`${button}:confirm`));
+  expect(text(app)).toContain("Any background tasks on this runner will stop.");
+  expect(text(app)).not.toContain("reported 1 background task");
+  expect(text(app)).not.toContain("99 background tasks");
   expect(f.posts().filter(p => p.path.endsWith("/update"))).toEqual([]);
 });
 
