@@ -5,11 +5,15 @@ Only a loopback scripted model is used. Commands use files in a temporary
 workspace as barriers so delivery does not depend on a task's sleep duration.
 Optional gates: METRO_TEST_TASK_DOCKER_IMAGE (pinned Node Alpine image,
 already present locally), or METRO_TEST_BUILTIN_DESKTOP_BIN (Linux launcher).
+METRO_TEST_STANDALONE_PAGING=1 uses the real negotiated standalone wire;
+METRO_TEST_STANDALONE_PAGING=wide also exercises a full multi-page snapshot.
 """
 
 from collections import deque
 from contextlib import ExitStack, closing
 from functools import partial
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import os
@@ -22,11 +26,12 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
 from smoke import (
-    HOST, SPACES, OpenAIModel, check_processes, clean_env, content_parts, create_space,
+    HOST, MAX_BODY, SPACES, OpenAIModel, check_processes, clean_env, content_parts, create_space,
     issue_token, main, proc_identity, read_events, remaining, request, require, start_child, start_server,
     temp_state, terminate, text_reply, tool_reply,
 )
@@ -36,12 +41,12 @@ TASK_TOOLS = {"workspace_task_" + name for name in ("start", "list", "output", "
 FIXTURE_LIFETIME = 90
 
 
-def fixture_process(root, tag, release, exit_code, tree):
+def fixture_process(root, tag, release, exit_code, tree, lifetime=FIXTURE_LIFETIME):
     """An in-group watchdog; it can clean up even after the runner is gone."""
     root = Path(root)
     group = os.getpgrp()
     require(group == os.getpid(), "fixture must exec as its own group leader")
-    deadline = time.monotonic() + FIXTURE_LIFETIME
+    deadline = time.monotonic() + int(lifetime)
 
     def kill_own_group():
         require(os.getpgrp() == group, "fixture left its own group")
@@ -89,7 +94,7 @@ def fixture_cleanup(root):
 
 
 def fixture_command(root, tag, output=None, *, gated=False, exit_code=0, tree=False,
-                    check_env=False):
+                    check_env=False, lifetime=FIXTURE_LIFETIME):
     prefix = ('if [ "${METRO_RUNNER_TOKEN+x}" = x ]; then echo token-present; '
               'else echo clean-env; fi; ') if check_env else ""
     if output is not None:
@@ -97,6 +102,7 @@ def fixture_command(root, tag, output=None, *, gated=False, exit_code=0, tree=Fa
     return prefix + "exec " + shlex.join([
         sys.executable, str(Path(__file__).resolve()), "--fixture-process", str(root), tag,
         "release" if gated else "-", str(exit_code), "tree" if tree else "-",
+        str(lifetime),
     ])
 
 
@@ -151,6 +157,122 @@ def check_start_id_examples():
         except RuntimeError:
             continue
         raise RuntimeError("Start parser accepted unrelated output")
+
+
+CLAIM_PATH = "/v1/runner/claim"
+LEGACY_REPORT = "/v1/runner/tasks"
+PAGED_OPEN = f"{LEGACY_REPORT}/paged/open"
+PAGED_REPORT = f"{LEGACY_REPORT}/paged"
+
+
+class RunnerWire(ThreadingHTTPServer):
+    """Loopback-only relay; do not retain credentials, commands or output."""
+    def __init__(self, backend, *, legacy):
+        super().__init__((HOST, 0), RunnerWireHandler)
+        self.backend = backend
+        self.legacy = legacy
+        self.lock = threading.Lock()
+        self.error = None
+        self.offers = 0
+        self.legacy_reports = 0
+        self.paged_requests = 0
+        self.heads = set()
+        self.pages = {}
+        self.stops = set()
+        self.read_orders = set()
+        self.read_answers = set()
+
+    def observe(self, path, body, status, headers, response):
+        with self.lock:
+            self.offers += int("metro-tasks-paging" in headers)
+            if path == LEGACY_REPORT and status == 200:
+                self.legacy_reports += 1
+            if path in (PAGED_OPEN, PAGED_REPORT):
+                self.paged_requests += 1
+            if status != 200 or path not in (PAGED_OPEN, PAGED_REPORT):
+                return
+            reply = json.loads(response)
+            if path == PAGED_OPEN:
+                self.heads.add(reply["epoch"])
+                return
+            sent = json.loads(body)
+            page = sent.get("page")
+            disposition = reply["progress"]["disposition"]
+            if page and disposition == {"kind": "ack", "accepted": page["position"]}:
+                pos = page["position"]
+                self.pages[sent["epoch"], pos["snapshot"], pos["page"]] = (
+                    page["final"], {task["id"] for task in page["tasks"] if task["state"] == "running"},
+                )
+            self.stops.update(reply["orders"].get("stop", []))
+            self.read_orders.update((r["id"], r["task_id"]) for r in reply["orders"].get("reads", []))
+            self.read_answers.update((r["id"], r["task_id"]) for r in sent.get("reads", []) if r["ok"])
+
+    def assert_legacy(self):
+        with self.lock:
+            require(not self.error, self.error)
+            require(self.legacy_reports > 0 and not self.offers and not self.paged_requests,
+                    "legacy-peer simulation unexpectedly negotiated or never reported")
+
+
+class RunnerWireHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        relay = self.server
+        conn = http.client.HTTPConnection(HOST, relay.backend, timeout=10)
+        try:
+            require(self.path in (CLAIM_PATH, LEGACY_REPORT, PAGED_OPEN, PAGED_REPORT,
+                                  "/v1/runner/capabilities")
+                    or re.fullmatch(r"/v1/runner/jobs/[a-zA-Z0-9_-]+/(result|heartbeat)", self.path),
+                    "unexpected runner relay path")
+            length = int(self.headers.get("Content-Length", "0"))
+            require(0 <= length <= MAX_BODY, "runner relay request exceeds its bound")
+            self.connection.settimeout(10)
+            body = self.rfile.read(length)
+            if relay.legacy and self.path == CLAIM_PATH:
+                claim = json.loads(body)
+                if isinstance(claim.get("runner"), dict):
+                    advertised = claim["runner"]
+                    advertised["features"] = [f for f in advertised.get("features", [])
+                                              if f != "tasks_paged_v1"]
+                    advertised.pop("task_paging", None)
+                    body = json.dumps(claim).encode()
+            conn.request("POST", self.path, body, {
+                name: self.headers[name]
+                for name in ("Authorization", "Content-Type", "Accept", "X-Metro-Runner-Protocol")
+                if name in self.headers
+            })
+            with conn.getresponse() as upstream:
+                response = upstream.read(MAX_BODY + 1)
+                require(len(response) <= MAX_BODY, "runner relay response exceeds its bound")
+                forwarded = {name.lower(): value for name, value in upstream.getheaders()
+                             if name.lower() in ("content-type", "metro-tasks-paging", "metro-tasks-fence",
+                                                 "x-metro-runner-update")}
+                relay.observe(self.path, body, upstream.status, forwarded, response)
+                self.send_response(upstream.status)
+            for name, value in forwarded.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # A stopped runner may disconnect an in-flight exchange.
+        except Exception:
+            with relay.lock:
+                relay.error = "runner wire relay failed while forwarding an exchange"
+            self.send_error(502)
+        finally:
+            conn.close()
+
+
+def runner_wire(stack, port, *, legacy=False):
+    wire = stack.enter_context(RunnerWire(port, legacy=legacy))
+    thread = threading.Thread(target=wire.serve_forever, kwargs={"poll_interval": 0.05})
+    thread.start()
+    stack.callback(thread.join, 3)
+    stack.callback(wire.shutdown)
+    return wire
 
 
 class TaskModel(OpenAIModel):
@@ -228,6 +350,7 @@ def run_tasks(server, runner, timeout):
         port, children = start_server(stack, server, state, env,
                                       {"alice": alice, "bob": bob, "outsider": outsider},
                                       model, deadline)
+        wire = runner_wire(stack, port, legacy=True)
         call = partial(request, port, deadline)
         sid = create_space(call, alice, "Background task gate")
         space = f"{SPACES}/{sid}"
@@ -236,7 +359,7 @@ def run_tasks(server, runner, timeout):
         token = issue_token(call, alice, f"{space}/runner-token", "issue standalone token")
         runner_env = env | {
             "METRO_RUNNER_TOKEN": token,
-            "METRO_SERVER_URL": f"http://{HOST}:{port}",
+            "METRO_SERVER_URL": f"http://{HOST}:{wire.server_port}",
             "METRO_WORKSPACE": str(workspace),
             "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
         }
@@ -601,10 +724,8 @@ def run_tasks(server, runner, timeout):
         require(len(batches) == 1 and batches == wake_marks(events(after), detach[1][0]["id"]),
                 "detach wakes weren't batched into one run")
 
-        # People list pagination is in the base. The runner's report paging
-        # is not proven by these small legacy-compatible fixtures. Use
-        # METRO_TEST_BUILTIN_DESKTOP_BIN for negotiated built-in smoke;
-        # real standalone negotiated/multipage coverage awaits its sender.
+        # People list pagination isn't runner report paging. This gate
+        # deliberately exercises the older task-capable peer's claim shape.
         first = list_tasks(state="ended", limit=1)
         require(len(first["tasks"]) == 1 and first["next_cursor"], "missing task list cursor")
         second = list_tasks(state="ended", limit=1, cursor=first["next_cursor"])
@@ -616,7 +737,9 @@ def run_tasks(server, runner, timeout):
         require(len(ends) == len(set(ends)) == 11, "a task end event was missing or duplicated")
         require(not model.steps, "the scripted model did not receive every expected turn")
         check_processes(children, model)
-    print("PASS: runner OS and legacy capability; approval, initial Start output, running count; "
+        wire.assert_legacy()
+    print("PASS: simulated legacy task-report peer and 0.7.3 claim; runner OS; "
+          "approval, initial Start output, running count; "
           "member Stop and process tree; exit, wake and live delivery; quick exit; "
           "membership revocation; crash recovery; wake chains; agent Stop; "
           "thread deletion; batched detach; task list cursor.")
@@ -710,6 +833,152 @@ def run_docker_network(server, runner, timeout):
                 break
             time.sleep(min(0.1, remaining(deadline)))
     print("PASS: Docker background task reached a private HTTP fixture; foreground shell could not.")
+
+
+def run_standalone_paging(server, runner, timeout):
+    """Real negotiated wire, observed without changing either peer's payload."""
+    wide = os.environ["METRO_TEST_STANDALONE_PAGING"] == "wide"
+    # 68 simultaneous nonempty tails of quote bytes exceed the 512 KiB
+    # encoded page budget, without spawning hundreds of tasks in normal CI.
+    count = 68 if wide else 3
+    deadline = time.monotonic() + timeout
+    alice, bob = (secrets.token_hex(24) for _ in range(2))
+    with temp_state() as directory, ExitStack() as stack:
+        state = Path(directory)
+        control = state / "fixture-processes"
+        control.mkdir(mode=0o700)
+        stack.callback(fixture_cleanup, control)
+        workspace = state / "workspace"
+        workspace.mkdir()
+        model = TaskModel()
+        env = clean_env(directory)
+        port, children = start_server(stack, server, state, env, {"alice": alice, "bob": bob},
+                                      model, deadline)
+        call = partial(request, port, deadline)
+        wait = partial(wait_for, children, model, deadline)
+        wire = runner_wire(stack, port)
+        name = "Standalone paging gate"
+        sid = create_space(call, alice, name)
+        space = f"{SPACES}/{sid}"
+        room = f"{space}/rooms/lobby"
+        call(alice, "POST", f"{space}/members", body={"user_id": "bob"})
+        if wide:
+            call(alice, "PUT", "/v1/compaction", body={"auto": False})
+        token = issue_token(call, alice, f"{space}/runner-token", "issue paged runner token")
+        children.append(start_child(stack, "paged standalone runner", runner, state, env | {
+            "METRO_RUNNER_TOKEN": token,
+            "METRO_SERVER_URL": f"http://{HOST}:{wire.server_port}",
+            "METRO_WORKSPACE": str(workspace),
+            "METRO_RUNNER_STATE_DIR": str(state / "runner-state"),
+        }))
+        call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
+
+        def opened():
+            with wire.lock:
+                require(not wire.error, wire.error)
+                return next(iter(wire.heads)) if wire.offers and len(wire.heads) == 1 else None
+
+        epoch = wait(opened, "the standalone paging offer and accepted head")
+        with closing(sqlite3.connect(f"{(state / 'metro.sqlite').as_uri()}?mode=ro", uri=True)) as db:
+            require(db.execute(
+                "SELECT epoch FROM runner_task_paging WHERE runner_key=? AND instance IS NOT NULL",
+                (f"space:{sid}",)).fetchone() == (epoch,), "observed head was not stored by the server")
+
+        def ask(tag):
+            call(alice, "POST", f"{room}/messages", body={"text": f"@agent {tag}",
+                                                       "invoke_agent": True})
+
+        def reply(tag, after=0):
+            return wait(lambda: next((e for e in read_events(call, alice, room, after)
+                                     if e["kind"] == "agent" and e["text"] == tag), None), tag)
+
+        def rows():
+            return call(bob, "GET", f"{space}/tasks?limit=200&state=running&room_id=lobby", read_json=True)
+
+        tasks = set()
+        after = 0
+        for i in range(count):
+            tag = f"paged-{i}"
+            command = fixture_command(control, tag, "ready" if i == 0 else None,
+                                      tree=i == 0, lifetime=360 if wide else FIXTURE_LIFETIME)
+            if i:
+                # Printable quotes double in JSON; don't put 4 KiB in the
+                # command or transcript. Keep all output local to the test.
+                command = """head -c 4094 /dev/zero | tr '\\000' '"'; printf '\\n'; """ + command
+
+            def started(result, tag=tag, first=i == 0):
+                tid = start_id(result, "ready" if first else None)
+                require(tid not in tasks, "duplicate paged Start task id")
+                tasks.add(tid)
+                return text_reply(f"accepted {tag}")
+
+            model.steps.extend([
+                model.first(tag, lambda tag=tag, command=command: model.call(
+                    "workspace_task_start", label=tag, command=command)),
+                model.result(started, "Started background task"),
+            ])
+            ask(tag)
+            after = reply(f"accepted {tag}", after)["id"]
+            if wide:
+                wait(lambda: all(r["status"] != "running" for r in call(
+                    alice, "GET", f"/v1/runs?space_id={sid}", read_json=True)["runs"]),
+                     "the previous scripted run to end before sending the next prompt")
+            if i == 0:
+                target, = tasks
+        page = rows()
+        require(page["counts"] == {"running": count, "running_here": count}
+                and {t["id"] for t in page["tasks"] if t["state"] == "running"} == tasks,
+                "the authenticated list or counts omitted a task accepted by Start")
+
+        def full_snapshot():
+            with wire.lock:
+                require(not wire.error, wire.error)
+                for (ep, snapshot, number), (last, _) in wire.pages.items():
+                    if ep != epoch or not last or (wide and not number):
+                        continue
+                    parts = [wire.pages.get((epoch, snapshot, n)) for n in range(number + 1)]
+                    if all(parts) and set.union(*(part[1] for part in parts)) == tasks:
+                        return number + 1
+                return None
+
+        pages = wait(full_snapshot, "an acknowledged snapshot containing every live task")
+        model.steps.extend([
+            model.first("read paged fixture", lambda: model.call("workspace_task_output",
+                        task_id=target, offset=0, max_bytes=64)),
+            model.result(lambda _: text_reply("paged read completed"), "ready"),
+        ])
+        ask("read paged fixture")
+        after = reply("paged read completed", after)["id"]
+        with wire.lock:
+            require(any(tid == target for _, tid in wire.read_orders & wire.read_answers),
+                    "read result did not traverse the negotiated wire")
+
+        ids = wait(lambda: fixture_identities(control, "paged-0"), "the paged task process group")
+        require(len(ids) == 2 and all(proc_identity(pid) == identity for pid, identity in ids),
+                "paged Stop target was not alive")
+        expiry = float((control / "paged-0.expires").read_text(encoding="ascii"))
+        cutoff = min(deadline, time.monotonic() + 15, expiry - 1)
+        require(cutoff > time.monotonic(), "paged Stop fixture is too old")
+        model.steps.append(model.notice([target], lambda: text_reply("paged Stop woke the starter"),
+                                        wake=True, tail="ready"))
+        call(bob, "POST", f"{space}/tasks/{target}/stop", body={}, expect=(202,))
+
+        def stopped():
+            require(time.monotonic() < cutoff and not (control / "paged-0.watchdog").exists(),
+                    "paged Stop did not terminate its process group before the watchdog")
+            return all(proc_identity(pid) != identity for pid, identity in ids)
+
+        wait_for(children, model, cutoff, stopped, "the paged Stop process group to die")
+        reply("paged Stop woke the starter", after)
+        ended, = [t for t in call(bob, "GET", f"{space}/tasks?state=ended",
+                                  read_json=True)["tasks"] if t["id"] == target]
+        require(ended["state"] == "stopped" and ended["stopped_by"]["id"] == "bob",
+                "paged Stop did not preserve member attribution")
+        with wire.lock:
+            require(not wire.error and target in wire.stops, "no Stop order observed on the negotiated wire")
+        call(alice, "DELETE", space, body={"confirm_name": name})
+    print(f"PASS: negotiated standalone head, {pages} accepted page(s) with {count} live tasks, "
+          "correlated read order/answer and member Stop. Terminal receipt replay not tested.")
 
 
 def run_builtin_paging(server, timeout):
@@ -831,5 +1100,10 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
     if "METRO_TEST_BUILTIN_DESKTOP_BIN" in os.environ:
         raise SystemExit(main(run_builtin_paging, binaries=("metro-server",), description=__doc__))
-    gate = run_docker_network if "METRO_TEST_TASK_DOCKER_IMAGE" in os.environ else run_tasks
+    if "METRO_TEST_TASK_DOCKER_IMAGE" in os.environ:
+        gate = run_docker_network
+    elif "METRO_TEST_STANDALONE_PAGING" in os.environ:
+        gate = run_standalone_paging
+    else:
+        gate = run_tasks
     raise SystemExit(main(gate, description=__doc__))
