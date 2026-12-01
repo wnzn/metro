@@ -474,7 +474,7 @@ struct Table {
     generation: u64,
     paged: bool,
     scan: Option<paging::Scan>,
-    legacy_tail_cursor: Option<String>,
+    legacy_payload: LegacyPayloadOrder,
     tasks: BTreeMap<String, Task>,
     /// Read answers for the next report.
     answers: Vec<ReadAnswer>,
@@ -617,6 +617,29 @@ struct Sent {
     answers: Vec<ReadAnswer>,
 }
 
+const LEGACY_GROUPS: usize = 3;
+
+#[derive(Clone, Default)]
+struct LegacyPayloadOrder {
+    first: usize,
+    after: [Option<String>; LEGACY_GROUPS],
+}
+
+enum LegacyPayload<'a> {
+    Tail {
+        entry: usize,
+        text: String,
+        running: Option<(u64, u64)>, // registration, output version
+    },
+    Read(&'a ReadAnswer),
+}
+
+struct LegacyItem<'a> {
+    id: &'a str,
+    bytes: usize,
+    payload: LegacyPayload<'a>,
+}
+
 /// The token reports use (`None` while paused, or after the server refused
 /// it) and the supervision of its exchanges.
 #[derive(Default)]
@@ -722,23 +745,37 @@ impl Shared {
         if bound_now(&t) > wire::MAX_REPORT_BYTES {
             return None;
         }
-        let mut running = Vec::new();
+        let mut groups: [Vec<LegacyItem<'_>>; LEGACY_GROUPS] = std::array::from_fn(|_| Vec::new());
         let tasks: Vec<ReportedTask> = t
             .tasks
             .iter()
-            .filter_map(|(id, task)| {
-                let registration = task.registration?;
+            .filter_map(|(id, task)| Some((id, task, task.registration?)))
+            .enumerate()
+            .map(|(entry, (id, task, registration))| {
                 let ring = lock(&task.out);
+                let running = task.end.is_none();
+                if if running {
+                    task.running_ack != Some(ring.version)
+                } else {
+                    !task.terminal_confirmed
+                } {
+                    let text = ring.tail();
+                    groups[usize::from(running)].push(LegacyItem {
+                        id,
+                        bytes: ",\"tail\":".len()
+                            + serde_json::to_string(&text).expect("json").len(),
+                        payload: LegacyPayload::Tail {
+                            entry,
+                            text,
+                            running: running.then_some((registration, ring.version)),
+                        },
+                    });
+                }
                 let (state, ended, ended_at) = match &task.end {
                     Some(e) => (ReportedState::Ended, Some(e.ended), Some(e.at)),
-                    None => {
-                        if task.running_ack != Some(ring.version) {
-                            running.push((id.clone(), registration, ring.version, ring.tail()));
-                        }
-                        (ReportedState::Running, None, None)
-                    }
+                    None => (ReportedState::Running, None, None),
                 };
-                Some(ReportedTask {
+                ReportedTask {
                     id: id.clone(),
                     space_id: task.space_id.clone(),
                     state,
@@ -747,7 +784,7 @@ impl Shared {
                     tail: None,
                     ended,
                     ended_at,
-                })
+                }
             })
             .collect();
         let mut report = TaskReport {
@@ -756,65 +793,79 @@ impl Shared {
             tasks,
             reads: Vec::new(),
         };
-        // Reserve room for a rotating batch of owed tails in the complete
-        // metadata report. Running tails and reads can use the remainder.
-        let mut room = wire::MAX_REPORT_BYTES.checked_sub(report.to_json().len())?;
-        let split = t.legacy_tail_cursor.as_ref().map_or(0, |cursor| {
-            report.tasks.partition_point(|entry| &entry.id <= cursor)
-        });
-        let mut cursor = None;
-        for i in (split..report.tasks.len()).chain(0..split) {
-            let entry = &mut report.tasks[i];
-            let task = &t.tasks[&entry.id];
-            if task.end.is_none() || task.terminal_confirmed {
-                continue;
+        let bare_room = wire::MAX_REPORT_BYTES.checked_sub(report.to_json().len())?;
+        groups[2].extend(t.answers.iter().map(|answer| LegacyItem {
+            id: &answer.id,
+            bytes: serde_json::to_vec(answer).expect("json").len(),
+            payload: LegacyPayload::Read(answer),
+        }));
+        groups[2].sort_unstable_by_key(|item| item.id);
+        // Every group periodically sees the entire bare-snapshot budget.
+        // Within a group resume after the last item packed, even if the
+        // peer never sends terminal receipts or live tails keep changing.
+        let mut order = t.legacy_payload.clone();
+        groups.rotate_left(order.first);
+        let mut room = bare_room;
+        let mut running = Vec::new();
+        let mut terminals = Vec::new();
+        for (i, mut group) in groups.into_iter().enumerate() {
+            let cursor = &mut order.after[(order.first + i) % LEGACY_GROUPS];
+            let split = cursor
+                .as_deref()
+                .map_or(0, |id| group.partition_point(|item| item.id <= id));
+            if split != group.len() {
+                group.rotate_left(split);
             }
-            let tail = lock(&task.out).tail();
-            let cost = ",\"tail\":".len() + serde_json::to_string(&tail).ok()?.len();
-            if cost > room {
-                if cursor.is_some() {
-                    break; // First in line on the next exchange.
+            for item in group {
+                let is_read = matches!(item.payload, LegacyPayload::Read(_));
+                let first_overhead = if is_read { ",\"reads\":[]".len() } else { 0 };
+                if item.bytes + first_overhead > bare_room {
+                    continue; // Not even the bare snapshot can carry this one.
                 }
-                continue; // If only smaller tails fit, still send those.
-            }
-            room -= cost;
-            entry.tail = Some(tail);
-            cursor = Some(entry.id.clone());
-        }
-        for (id, _, _, tail) in &mut running {
-            let i = report
-                .tasks
-                .binary_search_by(|entry| entry.id.cmp(id))
-                .ok()?;
-            report.tasks[i].tail = Some(std::mem::take(tail));
-        }
-        report.reads.clone_from(&t.answers);
-        match report.shrink_to_fit() {
-            Ok(deferred) => {
-                let terminals = report
-                    .tasks
-                    .iter()
-                    .filter_map(|entry| {
-                        SentTerminal::from_entry(entry, t.tasks[&entry.id].registration?)
-                    })
-                    .collect();
-                if cursor.is_some() {
-                    t.legacy_tail_cursor = cursor;
+                let overhead = if is_read && !report.reads.is_empty() {
+                    1
+                } else {
+                    first_overhead
+                };
+                let cost = item.bytes + overhead;
+                if cost > room {
+                    break; // Don't keep passing over a larger item for smaller ones.
                 }
-                Some(Sent {
-                    body: report.to_json(),
-                    running: running
-                        .into_iter()
-                        .filter_map(|(id, registration, version, _)| {
-                            (!deferred.tails.contains(&id)).then_some((id, registration, version))
-                        })
-                        .collect(),
-                    terminals,
-                    answers: report.reads,
-                })
+                room -= cost;
+                *cursor = Some(item.id.into());
+                match item.payload {
+                    LegacyPayload::Tail {
+                        entry,
+                        text,
+                        running: live,
+                    } => {
+                        let entry = &mut report.tasks[entry];
+                        entry.tail = Some(text);
+                        if let Some((registration, version)) = live {
+                            running.push((entry.id.clone(), registration, version));
+                        } else {
+                            terminals.extend(SentTerminal::from_entry(
+                                entry,
+                                t.tasks[item.id].registration?,
+                            ));
+                        }
+                    }
+                    LegacyPayload::Read(answer) => report.reads.push(answer.clone()),
+                }
             }
-            Err(_) => None,
         }
+        let body = report.to_json();
+        if body.len() > wire::MAX_REPORT_BYTES {
+            return None;
+        }
+        order.first = (order.first + 1) % LEGACY_GROUPS;
+        t.legacy_payload = order;
+        Some(Sent {
+            body,
+            running,
+            terminals,
+            answers: report.reads,
+        })
     }
 
     fn apply(&self, reply: LegacyReply, sent: Sent) {
@@ -868,7 +919,7 @@ impl Shared {
                 None => {}
             }
         }
-        let asked = !orders.reads.is_empty();
+        let mut queued = false;
         for order in &orders.reads {
             if t.answers.len() == wire::MAX_READS_PER_ORDER {
                 break; // The server keeps asking for outstanding reads.
@@ -884,9 +935,10 @@ impl Shared {
                 None => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
             };
             t.answers.push(a);
+            queued = true;
         }
         drop(t);
-        if asked {
+        if queued {
             self.wake.notify_one();
         }
     }

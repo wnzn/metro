@@ -1278,6 +1278,94 @@ async fn expired_unacknowledged_output_keeps_only_the_tail_and_absolute_end_offs
 }
 
 #[tokio::test]
+async fn saturated_legacy_reports_make_progress_on_all_three_payload_groups() {
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    host.stop_channel().await;
+    let s = &host.shared;
+    let tail = vec![b'"'; wire::TAIL_BYTES];
+    {
+        let mut table = lock(&s.table);
+        for n in 1..=200 {
+            bare_task(&mut table, n);
+            lock(&table.tasks[&tid(n)].out).push(&tail);
+            if n <= 100 {
+                end(&mut table, n, false);
+            }
+        }
+    }
+    let raw = vec![b'"'; wire::READ_MAX as usize];
+    let reads: Vec<_> = (1..=wire::MAX_READS_PER_ORDER as u64)
+        .map(|n| {
+            ReadAnswer::ok(
+                &ReadOrder {
+                    id: wire::read_id(n),
+                    task_id: tid(200),
+                    offset: Some(0),
+                    max: wire::READ_MAX,
+                },
+                0,
+                &raw,
+                u64::from(wire::READ_MAX),
+                0,
+            )
+        })
+        .collect();
+    let (mut terminal_seen, mut running_seen, mut reads_seen) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for turn in 0..9 {
+        {
+            let mut table = lock(&s.table);
+            // Keep all three groups saturated: no terminal receipts, new
+            // live output and new demand as each read slot becomes free.
+            for n in 101..=200 {
+                lock(&table.tasks[&tid(n)].out).push(b"\"");
+            }
+            for read in &reads {
+                if !table.answers.iter().any(|queued| queued.id == read.id) {
+                    table.answers.push(read.clone());
+                }
+            }
+        }
+        let sent = s.snapshot().unwrap();
+        assert!(sent.body.len() <= wire::MAX_REPORT_BYTES);
+        let report = TaskReport::parse(sent.body.as_bytes()).unwrap();
+        assert_eq!(report.tasks.len(), 200);
+        assert!(report.tasks.iter().any(|entry| entry.tail.is_none()));
+        let terminals: Vec<_> = report
+            .tasks
+            .iter()
+            .filter(|e| e.is_ended() && e.tail.is_some())
+            .collect();
+        let running: Vec<_> = report
+            .tasks
+            .iter()
+            .filter(|e| !e.is_ended() && e.tail.is_some())
+            .collect();
+        match turn % 3 {
+            0 => assert!(!terminals.is_empty()),
+            1 => assert!(!running.is_empty()),
+            _ => assert!(!report.reads.is_empty()),
+        }
+        assert_eq!(sent.terminals.len(), terminals.len());
+        assert_eq!(sent.running.len(), running.len());
+        assert_eq!(sent.answers, report.reads);
+        terminal_seen.extend(terminals.into_iter().map(|e| e.id.clone()));
+        running_seen.extend(running.into_iter().map(|e| e.id.clone()));
+        reads_seen.extend(report.reads.into_iter().map(|answer| answer.id));
+        s.apply(LegacyReply::parse(b"{}").unwrap(), sent);
+    }
+    assert_eq!(terminal_seen.len(), 100);
+    assert_eq!(running_seen.len(), 100);
+    assert_eq!(reads_seen.len(), reads.len());
+    assert!(
+        lock(&s.table)
+            .tasks
+            .values()
+            .all(|task| !task.terminal_confirmed)
+    );
+}
+
+#[tokio::test]
 async fn receipt_free_legacy_reports_rotate_final_tails_without_dropping_metadata() {
     let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
     host.stop_channel().await;
