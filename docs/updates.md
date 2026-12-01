@@ -121,3 +121,20 @@ or credentials.
 The [acceptance record](acceptance.md#source-only-updater-lane-and-reviewed-integration-2026-11-25-local)
 lists the local updater checks against specific earlier source cuts. They
 do not demonstrate a live trust refresh or a published-to-published update.
+
+**Background tasks (in the source, not released).** Updating the desktop
+or a standalone runner stops its background tasks; tasks aren't moved to
+the new process. A normal shutdown attempts to report `runner_shutdown`
+so Metro can deliver the end. If Metro can't hear from the runner, it
+can mark the task Lost instead.
+
+The desktop confirmation uses the built-in runner's local count when
+available. Before a standalone update confirmation, **Settings →
+Runners** refreshes the registered runner's count. Only the personal
+owner or an org admin managing the organization runner can see it. It
+counts server-known, bound Running and Stopping tasks across the runner's
+current assignments, not unconfirmed starts or ended tasks, and
+doesn't expose task or Space details. A missing count means unavailable,
+not zero. Both counts are advisory: work can start or finish after the
+check. The count isn't an update prerequisite or a guarantee of how many
+tasks will stop.

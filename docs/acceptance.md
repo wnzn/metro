@@ -3,6 +3,57 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: background tasks and agent commands (2026-12-01)
+
+Unreleased. The L9 documentation is checked against `d82d46a` (reviewed
+server and built-in runner paging merged). The L8 test changes and
+builder-reported local runs below are from `ca3fedc`, a separate test
+lane. They are not a completed CI run, a release result or evidence of
+a person using the native desktop UI.
+
+- **Broad desktop checks:** the local NSH sweep at `0a27faf` recorded
+  1,293 tests with 15 failures. Rerunning the five affected suites at
+  baseline `7439bbb` recorded 134 tests and reproduced the same 15
+  failing test cases by suite and name: 11 in `savedWorkspaces.test.tsx`
+  and one each in `SenderNotice.test.tsx`, `Replies.test.tsx`,
+  `Refs.test.tsx` and `LocalTools.test.tsx`. This is a baseline
+  comparison, not a passing broad sweep.
+- **L8 legacy standalone:** the builder reported `tests/e2e/tasks.py`
+  passing locally with real Linux server and standalone runner binaries
+  and a loopback scripted model. This covered runner OS and old-peer
+  capability, approval, running count and output, member Stop and
+  process-tree cleanup, exits and wakes (live delivery, quick exit and
+  wake chains included), membership loss, standalone crash recovery,
+  agent Stop, thread deletion, batched detach and API list cursors.
+  It did not exercise negotiated standalone reporting.
+- **L8 built-in runner:** the builder reported the separate
+  `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
+  launcher, a stand-in UI process, a real server and a scripted model:
+  negotiated paging, reporting the task, reading output, Stop and a
+  wake. This is a launcher/bridge run, not a native GUI check.
+- **L8 web:** the builder reported 12 browser checks passing locally
+  with the web build, real server and standalone runner. They included
+  the Tasks view, Stop, Show task and the Space command control. This
+  is browser evidence, not native-window evidence.
+- **L8 Docker:** the builder reported the separate live
+  `METRO_TEST_TASK_DOCKER_IMAGE` run passing with a pinned image and a
+  private bridge HTTP fixture: the background task reached the fixture;
+  foreground shell did not. This is evidence for the network split,
+  not for crash cleanup of a Docker task across a host reboot.
+- **Command-policy tests:** `ca3fedc` adds the policy checks in
+  `tests/e2e/shell.py` and wires task gates into CI. The tests cover
+  dedicated Space owner changes, a member refusal, stale revision
+  refusal, and leaving an existing approval pending. Adding these
+  checks is not evidence of a completed CI run.
+
+**Pending for the integrated cut:** final reviewed standalone paging
+and a real negotiated standalone gate (including multi-page reporting
+and mixed-peer behavior); the full Rust/E2E/browser CI run and Windows
+native job-object unit gates. The manual native Linux desktop
+Start/Stop/wake gate, native Windows and macOS task use, and macOS crash
+behavior remain unverified. Keep the builder reports above separate
+from any independently rerun checks or later release evidence.
+
 ## Source only: Metro docs tools for agents (2026-12-01, local)
 
 `metro_docs_find` and `metro_docs_read`, in the source after 0.7.3, on

@@ -301,6 +301,35 @@ standalone runner below, which you need only for another machine, for
 checks and MCP, or for a runner that keeps going while Metro is closed. See the
 [desktop README](../apps/desktop/README.md#three-different-ways-to-give-a-space-tools).
 
+### Built-in background tasks
+
+**In the source, not released.** The built-in runner starts tasks as
+you, not in a sandbox. On Linux and macOS it uses `/bin/sh` and stops its
+managed group with TERM then KILL after a five-second grace. A process
+that leaves the group can escape cleanup. The launcher stops tasks on
+normal exit or sign-out; reconnecting the same existing registration
+isn't a request to stop them. An update requires confirmed local cleanup.
+
+- **Linux:** the live cleanup check needs visible procfs in the runner's
+  PID namespace and `openat2`. If the group can't be checked, cleanup
+  isn't confirmed. After a crash, restart recovery uses private
+  per-process records for that server and account and only signals
+  a matching live process from the same boot via a pidfd. Linux 6.9+
+  supports pidfd group signalling; where only the leader can be
+  signalled, descendants can remain. No stable handle or no matching
+  leader means no signal.
+- **macOS:** a live stop can signal the managed group, but the runner
+  can't verify the group drain as it does on Linux. It preserves
+  unconfirmed recovery records and doesn't signal a recovered numeric
+  PID or group after a crash. Don't assume automatic crash cleanup.
+- **Windows:** commands run under `cmd.exe`; Stop uses a Windows job
+  object, not Unix graceful signalling. Closing the job on app exit
+  or crash ends its processes. A process started just before job
+  assignment may escape.
+
+See the [acceptance record](acceptance.md#source-only-background-tasks-and-agent-commands-2026-12-01)
+for what has and hasn't been exercised on each platform.
+
 ## A standalone runner (operators)
 
 For any Metro server, local or remote. First create the runner in

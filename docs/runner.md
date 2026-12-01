@@ -201,7 +201,7 @@ MCP server that hasn't started yet and two skills).
 
 ## Shell commands
 
-`workspace.shell` is the only tool that runs a shell, and the agent writes
+`workspace.shell` runs a foreground shell command, and the agent writes
 the command, at most 16 KiB with no NUL character. The runner runs
 `/bin/sh -c <command>` (Windows, built-in runner only: `cmd.exe /d /s /c`)
 with the Space's root as its working folder, in its own process group, with
@@ -240,12 +240,12 @@ model's judgement, not containment.
 
 The server decides for each call, before any job reaches the runner:
 
-| Mode | Label in Settings | What a call does |
-| --- | --- | --- |
-| `off` | Off | The tool fails. No job, no approval. |
-| `approve` (default) | Ask every time | An approval card appears; the command runs only once someone approves it. |
-| `classify` | Ask when Decisions flags it | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
-| `allow` | Always allow | The command runs without asking. |
+| Mode | Released label | In the source, not released | What a call does |
+| --- | --- | --- | --- |
+| `off` | Off | Deny all | The tool fails. No job, no approval. |
+| `approve` (default) | Ask every time | Ask every time | An approval card appears; the command runs only once someone approves it. |
+| `classify` | Ask when Decisions flags it | Decisions checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
+| `allow` | Always allow | Allow all | The command runs without asking. |
 
 Who approves is either the owner (default) or **Any Space member**. The
 owner choice is labelled **Runner owner** for a personal runner (its
@@ -298,6 +298,91 @@ agent's history, and never indexed or searchable.
   count against the run's own time limit.
 
 The API is in [runners.md](runners.md#shell-policy-api).
+
+## Background task operation
+
+**In the source, not released.** A supporting runner reports its OS,
+version or distribution when known, architecture, shell and sandbox.
+The Space inspector and agent use what the runner reports, not the OS of
+the app displaying it. Standalone runners run on Linux; with the Docker
+sandbox the command's shell is `/bin/sh` in the Linux container. The
+[built-in runner](install.md#built-in-background-tasks) is unsandboxed.
+
+An allowed background start launches a shell in the Space's working
+directory with stdin closed and no Metro credential in its environment.
+It returns without waiting for a long-lived command to exit. Unlike a
+foreground shell job, it isn't tied to the run, its timeout or a job
+lease. The runner keeps a 1 MiB rolling buffer per task, combining stdout
+and stderr, and reports a tail of up to 4 KiB. Earlier output may roll
+out of the buffer. The inspector shows the tail; an enabled agent can
+list tasks and request retained output, with a stored tail as fallback
+when available. Full output isn't durable: after exit the runner keeps
+it for up to 30 minutes, and a restart or legacy report pressure can
+make it unavailable sooner. Output and commands are visible within the
+Space; don't put secrets in either.
+
+**Network and files.** Unsandboxed tasks and foreground commands run
+with the runner user's filesystem and network access, including other
+Spaces' folders if that user can reach them. With `METRO_SANDBOX=docker`,
+both mount only the claiming Space's root read-write and keep the other
+sandbox restrictions. **Background tasks can use the Docker daemon's
+default network; foreground `workspace.shell` still uses
+`--network=none`.** Docker failure never falls back to host execution.
+
+**Reporting with mixed versions.** A runner that doesn't advertise task
+support can't receive task starts. With negotiated paged task reports
+(`tasks_paged_v1`), there is no running-task count cap; each task uses
+bounded output memory, but total resource use grows with task count.
+There is no wake-chain cap. A legacy task-capable peer needs a complete
+snapshot in a single 512 KiB report; tails and read answers can be
+deferred, and a start can be refused if the required task entries won't
+fit. Once paged reporting activates, the runner does not fall back to
+legacy snapshots if paging fails. The built-in runner's paged path is
+in this source; standalone paging is pending integration and
+verification, so don't assume standalone runs beyond the legacy report
+constraint.
+
+**Stop and disconnects.** On Unix a normal Stop sends TERM to the
+managed process group, then KILL after a five-second grace if needed.
+When the shell exits, the runner also cleans up the group. A process
+that leaves the group, for example by daemonizing, can escape that
+cleanup. The Docker path stops the task container with a five-second
+grace, then force-removes it as needed. A task report's credential
+refusal (`401`) or terminal protocol refusal (`400`, `404`, `405`,
+`413`, `422`) stops tasks; a transport failure does not. There is no
+supervision lease. The server marks overdue tasks Lost after about two
+minutes without reports and records the end for the agent. Remote Stop
+and revocation or assignment removal take effect only when the runner
+contacts the server again. While disconnected, stop a still-running
+command on the runner's machine.
+
+### Standalone task state and crash recovery
+
+Set `METRO_RUNNER_STATE_DIR` to an **absolute**, persistently writable,
+private directory outside every Space root the runner lets agents write.
+If unset, a registered runner uses its workspace base (above
+`spaces/<sid>/`); a dedicated runner uses `$XDG_STATE_HOME/metro-runner`
+or `$HOME/.local/state/metro-runner`, not the Space root. Keep this
+directory and its identity binding across restarts and container
+recreates. Task starts fail closed if recovery state can't be used
+safely. Recover a missing journal from the original location rather
+than deleting state or pointing the runner to a fresh directory.
+
+On restart the standalone runner only signals recorded host process
+groups it can verify in the same boot and PID namespace with the
+matching live leader. This recovery needs Linux pidfd group signalling
+(Linux 6.9 or later); it doesn't fall back to a numeric PID or group.
+It can't recover descendants whose leader is gone or processes that
+left the group. A verified prior boot of the same host clears host-only
+records, not Docker records. For Docker,
+the runner records the immutable container ID before allowing the
+command to start and uses the ID for cleanup. If recovering an ID,
+it checks the task and instance labels and preserves the ID before
+acting. If it can't verify ownership or confirm removal, it preserves
+the unresolved record for later recovery. Keep access to the original
+Docker daemon; a reboot or a failed daemon query isn't proof that a
+task container is gone. Crash recovery runs when the runner restarts,
+not while it's down.
 
 ## Job semantics
 
@@ -454,9 +539,10 @@ export METRO_SERVER_URL='https://metro.example.com'
 export METRO_RUNNER_TOKEN="$(cat "$HOME/.config/metro-dev/space.runner-token")"
 export METRO_WORKSPACE="$HOME/src/my-project"
 export METRO_CHECK_ARGV='["/bin/ls","-la"]'
-./target/release/metro-runner
+metro-runner
 ```
 
+Use the [prebuilt standalone Linux runner](install.md#a-standalone-runner-operators).
 Choose a check that works on a read-only workspace. `/bin/ls` does. Build
 tools like `cargo check` or `npm test` usually write caches, a `target/`
 directory or temp files outside `/tmp`, so they fail in this sandbox unless
@@ -464,7 +550,7 @@ the image and argv redirect those writes to `/tmp`.
 
 ### Cleaning up orphaned containers
 
-Sandbox containers are labelled `dev.metro.runner=1` and named
+Foreground job sandbox containers are labelled `dev.metro.runner=1` and named
 `metro-runner-<pid>-<n>-<random>`. When a job times out, or the runner stops on
 SIGINT/SIGTERM, the runner force-removes the container. If the runner itself is
 killed (SIGKILL, OOM kill, or a host crash), the `docker` client process dies
@@ -473,10 +559,14 @@ doesn't clean these up at startup. Find and remove leftover containers with:
 
 ```sh
 docker ps -a --filter label=dev.metro.runner=1
-docker rm -f $(docker ps -aq --filter label=dev.metro.runner=1)
 ```
 
-Only run the removal while no runner on that Docker host is running jobs.
+Remove only IDs you've confirmed belong to abandoned foreground jobs, and
+only when no runner on that Docker host is running jobs. In the unreleased
+source, the listing also includes background task containers, identified
+by the `dev.metro.task` label. For those, see the separate
+[durable task recovery](#standalone-task-state-and-crash-recovery) rules
+in the unreleased source.
 
 Docker reduces risk but doesn't fully isolate a command; see
 [Docker security](https://docs.docker.com/engine/security/). Access to the

@@ -21,3 +21,19 @@ and tell you what to change when a setting or permission stops them.
   and a count, not the docs' text.
 
 See [Metro's docs for agents](spaces.md#metros-docs-for-agents).
+
+## Background tasks and agent commands
+
+In a Space with a supporting runner, ask an agent to start a command that
+should keep running after it replies, such as a development server or
+watcher. Open **Tasks** in the inspector to see its status and recent
+output. Any current Space member can stop it. A task ending can notify the
+original agent, even after the original run has ended.
+
+The Space composer shows the effective **Agent commands** mode for shell
+commands and task starts. Eligible runner managers can change it there for
+the whole Space. Existing approvals and running work aren't changed.
+
+See [Background tasks](spaces.md#background-tasks),
+[Agent commands](settings.md#agent-commands-and-background-tasks) and the
+[operator notes](runner.md#background-task-operation).
