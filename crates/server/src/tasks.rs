@@ -66,6 +66,8 @@ use crate::api::{ApiError, ApiResult, db};
 use crate::auth::{Human, Runner, RunnerCredential};
 use crate::db::{Addressed, Author, Db, ThreadGone, actor, kind, now_ms, rfc3339_utc};
 
+pub(crate) mod paging;
+
 /// No report from a runner key for this long: its running tasks are lost
 /// (`runner_unreachable`). Fixed (owner decision), the same as the runner
 /// online window.
@@ -95,6 +97,7 @@ const TITLE_BYTES: usize = 60;
 
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     init_tables(conn)?;
+    paging::init(conn)?;
     // Added during 0.7.4 development: databases that already have the
     // table gain them.
     for column in [
@@ -457,6 +460,7 @@ pub struct Tasks {
     ended_ids: broadcast::Sender<String>,
     ended: Arc<Notify>,
     pub(crate) notices: Arc<crate::task_wakes::Notices>,
+    paging_sweep: Notify,
 }
 
 impl Tasks {
@@ -468,6 +472,7 @@ impl Tasks {
             ended_ids: broadcast::channel(256).0,
             notices: Arc::new(crate::task_wakes::Notices::new(ended.clone())),
             ended,
+            paging_sweep: Notify::new(),
         }
     }
 
@@ -497,8 +502,11 @@ impl Tasks {
         }
         {
             let mut inner = self.lock();
-            let ids: HashSet<&str> = ended.iter().map(|e| e.task_id.as_str()).collect();
-            inner.live.retain(|(_, id), _| !ids.contains(id.as_str()));
+            for e in ended {
+                inner
+                    .live
+                    .remove(&(e.runner_key.clone(), e.task_id.clone()));
+            }
         }
         for e in ended {
             self.notices.announce(e);
@@ -680,6 +688,7 @@ pub fn start_result_in(
     if !row.state.is_live() {
         return Ok((Started::Ended(row), None));
     }
+    paging::bind_start_result(tx, &row, r)?;
     // A report may have observed it first; the start result's generation
     // is the exact one.
     tx.execute(
@@ -841,6 +850,7 @@ pub type EndedTasks = Vec<TaskEnded>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskEnded {
     pub task_id: String,
+    runner_key: String,
     pub space_id: String,
     pub room_id: String,
     /// The `task_ended` event; `None` when the room is gone.
@@ -1088,6 +1098,7 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
     };
     let ended = TaskEnded {
         task_id: row.id.clone(),
+        runner_key: row.runner_key.clone(),
         space_id: row.space_id.clone(),
         room_id: row.room_id.clone(),
         event_id,
@@ -1634,26 +1645,56 @@ pub(crate) fn reconcile_in(
     report: &ParsedReport,
     known: &HashMap<String, Live>,
 ) -> anyhow::Result<Reconciled> {
+    let mut out = reconcile_entries_in(tx, key, report, known, |row, _| {
+        Ok(if served.get(&row.space_id) == Some(&row.fence) {
+            EntryAccess::Current
+        } else {
+            EntryAccess::AssignmentChanged
+        })
+    })?;
+    let present: HashSet<&str> = report.tasks.iter().map(|task| task.id.as_str()).collect();
+    reconcile_omissions(tx, key, report, known, &present, &mut out)?;
+    Ok(out)
+}
+
+enum EntryAccess {
+    Current,
+    AssignmentChanged,
+    Refused,
+    Deferred,
+}
+
+fn reconcile_entries_in(
+    tx: &Connection,
+    key: &str,
+    report: &ParsedReport,
+    known: &HashMap<String, Live>,
+    mut access: impl FnMut(&TaskRow, &ReportedTask) -> anyhow::Result<EntryAccess>,
+) -> anyhow::Result<Reconciled> {
     let mut out = Reconciled::default();
     let now = now_ms();
-    // Refused entries count as omitted.
-    let mut present: HashSet<&str> = HashSet::new();
     for id in &report.rejected {
         out.refuse(id);
     }
     for t in &report.tasks {
-        present.insert(&t.id);
         let row = get_in(tx, &t.id)?;
         let Some(row) = row.filter(|r| r.runner_key == key && r.space_id == t.space_id) else {
             out.refuse(&t.id);
             continue;
         };
-        if served.get(&row.space_id) != Some(&row.fence) {
-            // Fenced off: a hook should already have ended it.
-            out.ended
-                .extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);
-            out.refuse(&t.id);
-            continue;
+        match access(&row, t)? {
+            EntryAccess::Current => {}
+            EntryAccess::Deferred => continue,
+            EntryAccess::AssignmentChanged => {
+                out.ended
+                    .extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);
+                out.refuse(&t.id);
+                continue;
+            }
+            EntryAccess::Refused => {
+                out.refuse(&t.id);
+                continue;
+            }
         }
         match (t.state, row.state) {
             (ReportedState::Running, s) if s.is_live() => {
@@ -1765,6 +1806,18 @@ pub(crate) fn reconcile_in(
             out.readable.insert(t.id.clone());
         }
     }
+    out.changed |= !out.ended.is_empty();
+    Ok(out)
+}
+
+fn reconcile_omissions(
+    tx: &Connection,
+    key: &str,
+    report: &ParsedReport,
+    known: &HashMap<String, Live>,
+    present: &HashSet<&str>,
+    out: &mut Reconciled,
+) -> anyhow::Result<()> {
     // Lost: rows of this credential the report can't account for.
     let rows = rows_where(
         tx,
@@ -1802,7 +1855,7 @@ pub(crate) fn reconcile_in(
         list.dedup();
     }
     out.changed |= !out.ended.is_empty();
-    Ok(out)
+    Ok(())
 }
 
 /// Record that `key` reported (as `instance`) at `at`.
@@ -1854,12 +1907,14 @@ pub(crate) enum ReportRefused {
     /// Its Spaces or their runner generations changed since it was
     /// authenticated: `409` (the runner retries).
     AssignmentChanged,
+    Paged,
 }
 
 /// Recheck, in the caller's transaction, that the presented token still
 /// is this credential and that it serves exactly the Spaces and
 /// generations it was authenticated for; then reconcile. A refusal changes
 /// nothing.
+#[cfg(test)]
 pub(crate) fn reconcile_report_in(
     tx: &Connection,
     auth: &ReportAuth,
@@ -1867,18 +1922,74 @@ pub(crate) fn reconcile_report_in(
     report: &ParsedReport,
     known: &HashMap<String, Live>,
 ) -> anyhow::Result<Result<Reconciled, ReportRefused>> {
+    if let Err(refused) = verify_legacy_auth(tx, auth, key)? {
+        return Ok(Err(refused));
+    }
+    Ok(Ok(reconcile_legacy_in(tx, auth, key, report, known)?))
+}
+
+fn reconcile_legacy_in(
+    tx: &Connection,
+    auth: &ReportAuth,
+    key: &str,
+    report: &ParsedReport,
+    known: &HashMap<String, Live>,
+) -> anyhow::Result<Reconciled> {
+    let dedicated = auth.spaces.first().map(|s| s.0.clone());
+    let served = served_in(tx, &auth.credential, dedicated.as_deref())?;
+    reconcile_in(tx, key, &served, report, known)
+}
+
+fn verify_legacy_auth(
+    tx: &Connection,
+    auth: &ReportAuth,
+    key: &str,
+) -> rusqlite::Result<Result<(), ReportRefused>> {
+    if let Err(refused) = verify_report_auth(tx, auth)? {
+        return Ok(Err(refused));
+    }
+    if paging::active_in(tx, key)? {
+        return Ok(Err(ReportRefused::Paged));
+    }
+    Ok(Ok(()))
+}
+
+fn verify_report_auth(
+    tx: &Connection,
+    auth: &ReportAuth,
+) -> rusqlite::Result<Result<(), ReportRefused>> {
+    if !live_report_credential(tx, auth)? {
+        return Ok(Err(ReportRefused::Credential));
+    }
+    verify_report_assignment(tx, auth)
+}
+
+fn live_report_credential(tx: &Connection, auth: &ReportAuth) -> rusqlite::Result<bool> {
+    match &auth.credential {
+        RunnerCredential::Registered { runner_id } => tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runners WHERE id = ?1 AND token_hash = ?2)",
+            params![runner_id, auth.token_hash],
+            |r| r.get(0),
+        ),
+        RunnerCredential::Dedicated => {
+            let Some((sid, _)) = auth.spaces.first() else {
+                return Ok(false);
+            };
+            tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM spaces WHERE id = ?1 AND runner_token_hash = ?2)",
+                params![sid, auth.token_hash],
+                |r| r.get(0),
+            )
+        }
+    }
+}
+
+fn verify_report_assignment(
+    tx: &Connection,
+    auth: &ReportAuth,
+) -> rusqlite::Result<Result<(), ReportRefused>> {
     let mut now_serving: Vec<(String, u64)> = match &auth.credential {
         RunnerCredential::Registered { runner_id } => {
-            let owner: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM runners WHERE token_hash = ?1",
-                    [&auth.token_hash],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if owner.as_deref() != Some(runner_id.as_str()) {
-                return Ok(Err(ReportRefused::Credential));
-            }
             let mut stmt = tx.prepare_cached(
                 "SELECT s.id, s.runner_generation FROM space_runners a
                  JOIN spaces s ON s.id = a.space_id WHERE a.runner_id = ?1",
@@ -1897,7 +2008,7 @@ pub(crate) fn reconcile_report_in(
                 )
                 .optional()?
             else {
-                return Ok(Err(ReportRefused::Credential));
+                return Ok(Err(ReportRefused::AssignmentChanged));
             };
             vec![space]
         }
@@ -1910,9 +2021,7 @@ pub(crate) fn reconcile_report_in(
         // reports again and is authenticated afresh.
         return Ok(Err(ReportRefused::AssignmentChanged));
     }
-    let dedicated = auth.spaces.first().map(|s| s.0.clone());
-    let served = served_in(tx, &auth.credential, dedicated.as_deref())?;
-    Ok(Ok(reconcile_in(tx, key, &served, report, known)?))
+    Ok(Ok(()))
 }
 
 fn key_of(runner: &Runner) -> String {
@@ -1929,27 +2038,14 @@ async fn post_report(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> ApiResult<Response> {
-    let report = parse_report(&body).map_err(|e| {
+    let parsed = parse_report(&body).map_err(|e| {
         if body.len() > wire::MAX_REPORT_BYTES {
             ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, e)
         } else {
             ApiError::bad_request(e)
         }
-    })?;
-    let key = key_of(&runner);
-    let known: HashMap<String, Live> = {
-        let inner = state.tasks.lock();
-        report
-            .tasks
-            .iter()
-            .filter_map(|t| {
-                inner
-                    .live
-                    .get(&(key.clone(), t.id.clone()))
-                    .map(|l| (t.id.clone(), l.clone()))
-            })
-            .collect()
-    };
+    });
+    let k = key_of(&runner);
     let auth = ReportAuth {
         credential: runner.credential.clone(),
         token_hash: crate::auth::runner_token_hash(
@@ -1957,22 +2053,34 @@ async fn post_report(
         ),
         spaces: runner.spaces.clone(),
     };
-    let (k, r) = (key.clone(), report.clone());
-    let now = now_ms();
-    let due = state
-        .tasks
-        .lock()
-        .report_written
-        .get(&key)
-        .is_none_or(|(i, at)| *i != report.instance || now - at >= REPORT_WRITE_EVERY_MS);
     let tasks = state.tasks.clone();
-    let response = db(&state, move |db| {
+    db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let done = match reconcile_report_in(&tx, &auth, &k, &r, &known)? {
-            Ok(out) => out,
-            Err(refused) => return Ok(Err(refused)),
+        if let Err(refused) = verify_legacy_auth(&tx, &auth, &k)? {
+            return Ok(Err(refused.error()));
+        }
+        let r = match parsed {
+            Ok(report) => report,
+            Err(e) => return Ok(Err(e)),
         };
+        let mut inner = tasks.lock();
+        let known = r
+            .tasks
+            .iter()
+            .filter_map(|t| {
+                inner
+                    .live
+                    .get(&(k.clone(), t.id.clone()))
+                    .map(|l| (t.id.clone(), l.clone()))
+            })
+            .collect();
+        let done = reconcile_legacy_in(&tx, &auth, &k, &r, &known)?;
+        let now = now_ms();
+        let due = inner
+            .report_written
+            .get(&k)
+            .is_none_or(|(i, at)| *i != r.instance || now - at >= REPORT_WRITE_EVERY_MS);
         let written = due || done.changed;
         if written {
             record_report_in(&tx, &k, &r.instance, now)?;
@@ -1980,7 +2088,6 @@ async fn post_report(
         // Select only reads for tasks that this instance still serves in
         // the authenticated assignment snapshot. Keep the queue locked
         // through commit; no answer or order is released on rollback.
-        let mut inner = tasks.lock();
         let eligible: HashSet<_> = inner
             .reads
             .get(&k)
@@ -2084,13 +2191,21 @@ async fn post_report(
         tasks.announce(&done.ended);
         Ok(Ok(response))
     })
-    .await?;
-    match response {
-        Ok(response) => Ok(response),
-        Err(ReportRefused::Credential) => Err(ApiError::unauthorized()),
-        Err(ReportRefused::AssignmentChanged) => Err(ApiError::conflict(
-            "this runner's Spaces changed while the report was read; report again",
-        )),
+    .await?
+}
+
+impl ReportRefused {
+    fn error(self) -> ApiError {
+        match self {
+            Self::Credential => ApiError::unauthorized(),
+            Self::AssignmentChanged => {
+                ApiError::conflict("this runner's Spaces changed while the request was read; retry")
+            }
+            Self::Paged => ApiError::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "runner uses paged task reports",
+            ),
+        }
     }
 }
 
@@ -2100,6 +2215,7 @@ async fn post_report(
 
 /// Start the sweeper (once per process).
 pub fn spawn(state: AppState) {
+    paging::spawn(state.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -2211,6 +2327,11 @@ pub(crate) fn sweep_in(
 pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
     if state.decisions.shutting_down() {
         return Ok(());
+    }
+    // Also picks up a durable publication left by a previous process, or
+    // retries after a transient worker error.
+    if paging::sweep_once(state).await? {
+        state.tasks.paging_sweep.notify_one();
     }
     let limits = &state.config.limits;
     let input = {
@@ -2668,6 +2789,8 @@ pub(crate) fn router() -> Router<AppState> {
         .layer(DefaultBodyLimit::max(64 * 1024));
     let runner = Router::new()
         .route(wire::TASKS_PATH, post(post_report))
+        .route(wire::paging::OPEN_PATH, post(paging::open))
+        .route(wire::paging::REPORT_PATH, post(paging::post))
         .layer(DefaultBodyLimit::max(wire::MAX_REPORT_BYTES));
     people.merge(runner)
 }
