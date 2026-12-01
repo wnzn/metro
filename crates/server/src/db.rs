@@ -783,6 +783,8 @@ impl Db {
         // 0.7.1: Space search.
         crate::space_agents::migrate_search_tool(&conn)?;
         crate::space_agents::migrate_browser_tool(&conn)?;
+        // 0.7.4: background tasks, for lists that hold workspace.shell.
+        crate::space_agents::migrate_task_tools(&conn)?;
         crate::browser::migrate_chat_default(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
@@ -2743,6 +2745,7 @@ mod tests {
                 "workspace.mcp_list",
                 "workspace.mcp",
                 "skill.read",
+                "workspace.tasks",
                 "threads",
                 "web_search",
                 "web_fetch",
@@ -2782,6 +2785,8 @@ mod tests {
                     "workspace.mcp_list",
                     "workspace.mcp",
                     "skill.read",
+                    // 0.7.4: it gained workspace.shell in 0.6.4.
+                    "workspace.tasks",
                     "threads",
                     "pages_list",
                     "page_read",
@@ -2871,7 +2876,11 @@ mod tests {
             // The 0.7.1 search migration already ran when this database
             // was made, so it doesn't run again.
             let mut v070 = crate::space_agents::default_tools();
-            v070.retain(|t| t != crate::agent_search::SPACE_SEARCH && t != crate::browser::BROWSER);
+            v070.retain(|t| {
+                t != crate::agent_search::SPACE_SEARCH
+                    && t != crate::browser::BROWSER
+                    && t != crate::space_agents::TASKS_TOOL
+            });
             assert_eq!(list(read(&conn, "agent")), v070);
             assert_eq!(list(read(&conn, "none")), ["web_search", "web_fetch"]);
             assert_eq!(
@@ -3053,7 +3062,7 @@ mod tests {
             let db = Db::open(&path).unwrap();
             let conn = db.lock();
             let mut v071 = crate::space_agents::default_tools();
-            v071.retain(|t| t != crate::browser::BROWSER);
+            v071.retain(|t| t != crate::browser::BROWSER && t != crate::space_agents::TASKS_TOOL);
             assert_eq!(list(tools(&conn, "agent")), v071);
             assert_eq!(list(tools(&conn, "none")), ["space_search"]);
             assert_eq!(
@@ -3145,6 +3154,105 @@ mod tests {
             assert_eq!(prefs_in(&conn, "alice").unwrap(), (false, Mode::Off));
             assert_eq!(list(&conn, "agent"), text(r#"["threads"]"#));
             assert_eq!(list(&conn, "none"), text(r#"["browser"]"#));
+        }
+    }
+
+    #[test]
+    fn v073_lists_with_shell_gain_background_tasks_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v073.sqlite3");
+        let list = |conn: &Connection, handle: &str| {
+            conn.query_row(
+                "SELECT tools FROM space_agents WHERE handle = ?1",
+                [handle],
+                |r| r.get::<_, rusqlite::types::Value>(0),
+            )
+            .unwrap()
+        };
+        let text = |s: &str| rusqlite::types::Value::Text(s.to_owned());
+        // 0.7.3's defaults: everything but workspace.tasks.
+        let mut v073 = crate::space_agents::default_tools();
+        v073.retain(|t| t != crate::space_agents::TASKS_TOOL);
+        {
+            let db = Db::open(&path).unwrap();
+            let space = db.create_space("alice", "a", 10).unwrap();
+            let conn = db.lock();
+            conn.execute(
+                "DELETE FROM metro_meta WHERE key = 'agent_task_tools_v074'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE space_agents SET tools = ?1 WHERE handle = 'agent'",
+                [serde_json::to_string(&v073).unwrap()],
+            )
+            .unwrap();
+            for (n, handle, tools) in [
+                (
+                    1,
+                    "shell",
+                    text(r#"["future.tool","workspace.shell","threads"]"#),
+                ),
+                (
+                    2,
+                    "noshell",
+                    text(r#"["workspace.read","workspace.write","threads"]"#),
+                ),
+                (3, "none", text("[]")),
+                (4, "garbage", text("not json")),
+                (5, "blob", rusqlite::types::Value::Blob(vec![0xff])),
+                (
+                    6,
+                    "already",
+                    text(r#"["workspace.tasks","workspace.shell"]"#),
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO space_agents (id, space_id, name, handle, description, tools, color, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?3, 'X.', ?4, '#0891b2', 9, 9)",
+                    rusqlite::params![format!("ag-00000000000002c{n}"), space.id, handle, tools],
+                )
+                .unwrap();
+            }
+        }
+        {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            // In catalogue order: right after the runner tools.
+            assert_eq!(
+                list(&conn, "agent"),
+                text(&serde_json::to_string(&crate::space_agents::default_tools()).unwrap())
+            );
+            assert_eq!(
+                list(&conn, "shell"),
+                text(r#"["workspace.shell","workspace.tasks","threads","future.tool"]"#)
+            );
+            // No shell: the owner didn't want shell commands, and a task is one.
+            assert_eq!(
+                list(&conn, "noshell"),
+                text(r#"["workspace.read","workspace.write","threads"]"#)
+            );
+            assert_eq!(list(&conn, "none"), text("[]"));
+            assert_eq!(list(&conn, "garbage"), text("not json"));
+            assert_eq!(
+                list(&conn, "blob"),
+                rusqlite::types::Value::Blob(vec![0xff])
+            );
+            assert_eq!(
+                list(&conn, "already"),
+                text(r#"["workspace.tasks","workspace.shell"]"#)
+            );
+            // The owner turns it off after the upgrade.
+            conn.execute(
+                "UPDATE space_agents SET tools = '[\"workspace.shell\"]' WHERE handle = 'shell'",
+                [],
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let conn = db.lock();
+            assert_eq!(list(&conn, "shell"), text(r#"["workspace.shell"]"#));
         }
     }
 

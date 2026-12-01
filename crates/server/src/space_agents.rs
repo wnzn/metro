@@ -53,6 +53,10 @@ pub const DEFAULT_HANDLE: &str = "agent";
 /// The thread tools (`thread_create`, `thread_send`, ...), as one entry of
 /// the allowlist.
 pub const THREADS_TOOL: &str = "threads";
+/// The background task tools (`workspace_task_start`, `_list`, `_output`,
+/// `_stop`), as one entry of the allowlist, right after the runner tools
+/// ([`crate::tools::tasks`]).
+pub const TASKS_TOOL: &str = "workspace.tasks";
 /// The colours an agent without an image may be shown on. New agents start
 /// at [`FIRST_COLOR`] (Cyan, the app's agent tone); Indigo stays for agents
 /// that already have it or choose it.
@@ -70,7 +74,7 @@ pub fn all_tools() -> Vec<String> {
     RunnerTool::ALL
         .iter()
         .map(|t| t.runner_name().to_owned())
-        .chain([THREADS_TOOL.to_owned()])
+        .chain([TASKS_TOOL.to_owned(), THREADS_TOOL.to_owned()])
         .chain(crate::pages::agent_tools::NAMES.map(str::to_owned))
         .chain([
             crate::web_tools::WEB_SEARCH.to_owned(),
@@ -82,13 +86,13 @@ pub fn all_tools() -> Vec<String> {
 }
 
 /// What a new agent gets. Pages tools are opt-in, even for the Space's
-/// built-in agent; web tools, Space search and Browse in Web are on by
-/// default, and owners can turn them off.
+/// built-in agent; background tasks, web tools, Space search and Browse in
+/// Web are on by default, and owners can turn them off.
 pub(crate) fn default_tools() -> Vec<String> {
     RunnerTool::DEFAULT
         .iter()
         .map(|t| t.runner_name().to_owned())
-        .chain([THREADS_TOOL.to_owned()])
+        .chain([TASKS_TOOL.to_owned(), THREADS_TOOL.to_owned()])
         .chain([
             crate::web_tools::WEB_SEARCH.to_owned(),
             crate::web_tools::WEB_FETCH.to_owned(),
@@ -289,6 +293,26 @@ pub(crate) fn migrate_browser_tool(conn: &Connection) -> anyhow::Result<()> {
     )? == 1
     {
         add_to_saved_lists(&tx, &[crate::browser::BROWSER], |_| true)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Once per database (0.7.4, after [`migrate_browser_tool`]): agents that
+/// may run shell commands get background tasks too (a task is a shell
+/// command that keeps running), the same way. A list without
+/// `workspace.shell` meant the owner didn't want shell commands, so it stays
+/// as saved, and so do unreadable ones.
+pub(crate) fn migrate_task_tools(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if tx.execute(
+        "INSERT INTO metro_meta (key, value) VALUES ('agent_task_tools_v074', '1')
+         ON CONFLICT (key) DO NOTHING",
+        [],
+    )? == 1
+    {
+        let shell = RunnerTool::Shell.runner_name();
+        add_to_saved_lists(&tx, &[TASKS_TOOL], |tools| tools.iter().any(|t| t == shell))?;
     }
     tx.commit()?;
     Ok(())
