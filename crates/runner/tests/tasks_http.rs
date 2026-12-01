@@ -23,6 +23,102 @@ use serde_json::Value;
 const TK: &str = "tk-00000000000000a1";
 
 #[test]
+fn negotiates_paging_only_from_a_single_canonical_successful_claim_offer() {
+    use metro_runner_ext::tasks::paging as protocol;
+    let ws = tempfile::tempdir().unwrap();
+    let stage = Arc::new(AtomicU16::new(0));
+    let mode = stage.clone();
+    let srv = MockServer::start(move |req, _| match req.path.as_str() {
+        "/v1/runner/claim" => {
+            let val: Value = serde_json::from_str(&req.body).unwrap();
+            assert_eq!(
+                protocol::advertised_instance(val["runner"].as_object().unwrap()),
+                Some("ri-00000000000000ab")
+            );
+            assert_eq!(req.headers["authorization"], "Bearer test-token");
+            let mut r = Resp::new(204, "");
+            let values: &[&str] = match mode.load(Ordering::SeqCst) {
+                0 => &[], // Old server ignores the additive advertisement.
+                1 => &["0", "0"],
+                2 => &["00"],
+                3 => {
+                    r.status = 503;
+                    &["0"]
+                }
+                _ => &["0"],
+            };
+            r.headers.extend(
+                values
+                    .iter()
+                    .map(|v| (protocol::OFFER_HEADER.into(), (*v).into())),
+            );
+            r
+        }
+        "/v1/runner/tasks" => Resp::new(200, "{}"),
+        protocol::OPEN_PATH => {
+            let open = protocol::OpenRequest::parse(req.body.as_bytes()).unwrap();
+            assert_eq!(open.previous_epoch, 0);
+            assert_eq!(open.instance, "ri-00000000000000ab");
+            Resp::new(
+                200,
+                r#"{"epoch":1,"next":{"snapshot":1,"page":0},"sweep_pending":false}"#,
+            )
+        }
+        protocol::REPORT_PATH => {
+            let request = protocol::Request::parse(req.body.as_bytes())
+                .unwrap()
+                .request;
+            assert_eq!(request.epoch, 1);
+            let (disposition, next) = if let Some(p) = request.page {
+                assert!(p.tasks.is_empty() && p.final_page);
+                (
+                    protocol::Disposition::Ack {
+                        accepted: p.position,
+                    },
+                    p.position.after(true).unwrap(),
+                )
+            } else {
+                (protocol::Disposition::Control, protocol::Position::FIRST)
+            };
+            let reply = protocol::Reply {
+                progress: protocol::Progress {
+                    disposition,
+                    next,
+                    sweep_pending: false,
+                },
+                orders: Default::default(),
+            };
+            Resp::new(200, &String::from_utf8(reply.encode().unwrap()).unwrap())
+        }
+        _ => Resp::new(204, ""),
+    });
+    let table = TaskTable::new("ri-00000000000000ab".into(), Ok(None));
+    let mut r = runner(&srv.url, ws.path()).with_tasks(table);
+    assert_eq!(r.step(), Step::Idle);
+    assert!(wait_for(|| !reports(&srv.requests()).is_empty()));
+    for stage_value in [1, 2, 3] {
+        stage.store(stage_value, Ordering::SeqCst);
+        assert_eq!(
+            r.step(),
+            if stage_value == 3 {
+                Step::ClaimError
+            } else {
+                Step::Idle
+            }
+        );
+        assert!(!srv.requests().iter().any(|r| r.path == protocol::OPEN_PATH));
+    }
+    let legacy = reports(&srv.requests()).len();
+    stage.store(4, Ordering::SeqCst);
+    assert_eq!(r.step(), Step::Idle);
+    assert!(wait_for(|| srv
+        .requests()
+        .iter()
+        .any(|r| r.path == protocol::REPORT_PATH)));
+    assert_eq!(reports(&srv.requests()).len(), legacy);
+}
+
+#[test]
 fn live_docker_task_starts_after_create_and_confirms_stop() {
     let Ok(image) = std::env::var("METRO_TEST_DOCKER_IMAGE") else {
         return;
@@ -238,7 +334,7 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
             assert!(reports(&srv.requests()).is_empty());
             assert_eq!(fs::read_to_string(&journal).unwrap(), bad);
         } else {
-            assert_eq!(offers, &[serde_json::json!("tasks_v1")]);
+            assert_eq!(offers, &["tasks_v1", "tasks_paged_v1"]);
             assert!(wait_for(|| !reports(&srv.requests()).is_empty()));
         }
         let report_count = reports(&srv.requests()).len();
@@ -287,7 +383,7 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
         let presence: Value = serde_json::from_str(&claim(1).unwrap().body).unwrap();
         let offers = presence["runner"]["features"].as_array().unwrap();
         if bad.is_none() && !pending_after_crash {
-            assert_eq!(offers, &[serde_json::json!("tasks_v1")]);
+            assert_eq!(offers, &["tasks_v1", "tasks_paged_v1"]);
             assert!(wait_for(|| reports(&srv.requests()).len() > report_count));
             assert!(
                 other_state
@@ -396,7 +492,10 @@ fn a_claimed_start_runs_in_the_background_and_obeys_a_stop() {
     let reqs = srv.requests();
     let claim = reqs.iter().find(|q| q.path == "/v1/runner/claim").unwrap();
     let claim: Value = serde_json::from_str(&claim.body).unwrap();
-    assert_eq!(claim["runner"]["features"], serde_json::json!(["tasks_v1"]));
+    assert_eq!(
+        claim["runner"]["features"],
+        serde_json::json!(["tasks_v1", "tasks_paged_v1"])
+    );
     assert_eq!(claim["runner"]["platform"]["os"], "linux");
     assert_eq!(claim["runner"]["platform"]["shell"], "/bin/sh");
     assert_eq!(claim["runner"]["platform"]["sandbox"], "none");

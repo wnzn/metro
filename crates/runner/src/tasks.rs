@@ -34,6 +34,8 @@
 //!   verified previous boot of the same machine clears host-only records
 //!   without signaling.
 
+mod paging;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -274,6 +276,7 @@ struct Entry {
 #[derive(Debug)]
 struct SentTail {
     id: String,
+    generation: u64,
     seq: u64,
     ended: bool,
 }
@@ -281,7 +284,11 @@ struct SentTail {
 #[derive(Debug, Default)]
 struct Inner {
     tasks: BTreeMap<String, Entry>,
+    // Walk snapshots by generation, so registrations after the cutoff
+    // don't add unbounded work to any page.
+    registrations: BTreeMap<u64, String>,
     generation: u64,
+    paging: paging::Mode,
     /// Read answers for the next report.
     reads: BTreeMap<String, PendingRead>,
     /// Something changed: report now.
@@ -292,6 +299,25 @@ struct Inner {
     /// Shutting down (or about to replace the process): no new starts and
     /// no reports from the channel thread.
     closed: bool,
+}
+
+impl Inner {
+    fn insert(&mut self, id: String, entry: Entry) {
+        self.registrations.insert(entry.generation, id.clone());
+        self.tasks.insert(id, entry);
+    }
+
+    fn remove(&mut self, id: &str) {
+        if let Some(e) = self.tasks.remove(id) {
+            self.registrations.remove(&e.generation);
+        }
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&String, &mut Entry) -> bool) {
+        self.tasks.retain(keep);
+        self.registrations
+            .retain(|_, id| self.tasks.contains_key(id));
+    }
 }
 
 #[derive(Debug)]
@@ -516,10 +542,13 @@ impl TaskTable {
         if g.closed || crate::shutdown_requested() {
             return Err("the runner is shutting down".into());
         }
+        if !g.paging.is_legacy() && g.refused {
+            return Err("the server refused this runner's paged task session".into());
+        }
         if g.tasks.contains_key(&id) {
             return Err(format!("this runner already holds task {id}"));
         }
-        if !self.fits_one_more(&g, &id, space_id) {
+        if g.paging.is_legacy() && !self.fits_one_more(&g, &id, space_id) {
             // Ended tasks only keep their output readable: drop the oldest
             // of those the server has acknowledged as ended. An end it
             // hasn't seen yet is never dropped; then the start is refused.
@@ -532,7 +561,7 @@ impl TaskTable {
             ended.sort();
             let mut fits = false;
             for (_, old) in ended {
-                g.tasks.remove(&old);
+                g.remove(&old);
                 if self.fits_one_more(&g, &id, space_id) {
                     fits = true;
                     break;
@@ -595,7 +624,7 @@ impl TaskTable {
         g.generation += 1;
         let generation = g.generation;
         let started_at = now_ms();
-        g.tasks.insert(
+        g.insert(
             id.clone(),
             Entry {
                 space_id: space_id.to_owned(),
@@ -620,7 +649,7 @@ impl TaskTable {
         );
         // No start is answered without its crash record on disk.
         if let Err(e) = self.write_state(&g) {
-            g.tasks.remove(&id);
+            g.remove(&id);
             drop(g);
             eprintln!(
                 "metro-runner: task {id}: can't write the task state file ({e}); stopping it"
@@ -633,7 +662,7 @@ impl TaskTable {
             ));
         }
         if let Err(mpsc::SendError(mut child)) = child_tx.send(child) {
-            g.tasks.remove(&id);
+            g.remove(&id);
             self.update_state(&g);
             drop(g);
             drop(gate);
@@ -864,7 +893,7 @@ impl TaskTable {
             // Forgotten by the server, or reporting is refused: nothing
             // will ever read it.
             if e.forgotten || g.refused {
-                g.tasks.remove(id);
+                g.remove(id);
             }
             g.dirty = true;
             self.update_state(&g);
@@ -1070,34 +1099,36 @@ impl TaskTable {
 
     /// The server refused the channel: stop everything, report nothing
     /// until a new start.
-    fn refuse(self: &Arc<Self>, why: &str) {
-        let n = self.running();
-        eprintln!(
-            "metro-runner: task channel refused ({why}); stopping {n} background task(s) and \
-             no longer reporting"
-        );
+    fn refuse(self: &Arc<Self>, why: &str, legacy: bool) -> bool {
         // One lock: no start can slip in between refusing and stopping.
         let started = {
             let mut g = lock(&self.inner);
+            if legacy != g.paging.is_legacy() || g.refused {
+                return false;
+            }
+            eprintln!(
+                "metro-runner: task channel refused ({why}); stopping background tasks and no longer reporting"
+            );
             g.refused = true;
             g.reads.clear();
-            g.tasks.retain(|_, e| e.end.is_none());
+            g.retain(|_, e| e.end.is_none());
             self.begin_stop_all(&mut g, EndedReason::ServerUnknown)
         };
         for (id, container) in started {
             self.spawn_stopper(id, container);
         }
+        true
     }
 
     /// Take a report (and the tails it acknowledges once accepted), or
     /// `None` when there is nothing to report or the channel is refused.
     fn take_report(&self, g: &mut Inner) -> Option<(TaskReport, Vec<SentTail>)> {
         g.dirty = false;
-        if g.refused {
+        if g.refused || !g.paging.is_legacy() {
             return None;
         }
         // Retention.
-        g.tasks.retain(|_, e| match &e.end {
+        g.retain(|_, e| match &e.end {
             Some(end) => !e.forgotten && (!e.end_acked || end.at.elapsed() < wire::RETAIN_ENDED),
             None => true,
         });
@@ -1127,6 +1158,7 @@ impl TaskTable {
                             } else {
                                 sent.push(SentTail {
                                     id: id.clone(),
+                                    generation: e.generation,
                                     seq: r.seq(),
                                     ended: true,
                                 });
@@ -1138,6 +1170,7 @@ impl TaskTable {
                             if changed {
                                 sent.push(SentTail {
                                     id: id.clone(),
+                                    generation: e.generation,
                                     seq: r.seq(),
                                     ended: false,
                                 });
@@ -1174,7 +1207,7 @@ impl TaskTable {
                         .min();
                     match oldest {
                         Some((_, id)) => {
-                            g.tasks.remove(&id);
+                            g.remove(&id);
                         }
                         None => {
                             eprintln!("metro-runner: warning: task report not sent: {e}");
@@ -1187,12 +1220,29 @@ impl TaskTable {
     }
 
     /// Apply a `200` answer.
+    #[cfg(test)]
     fn apply(self: &Arc<Self>, orders: TaskOrders, sent: Vec<SentTail>) {
+        self.apply_guarded(orders, sent, |_| true);
+    }
+
+    fn apply_guarded(
+        self: &Arc<Self>,
+        orders: TaskOrders,
+        sent: Vec<SentTail>,
+        active: impl FnOnce(&mut Inner) -> bool,
+    ) {
         let mut to_stop = Vec::new();
         {
             let mut g = lock(&self.inner);
+            if !active(&mut g) {
+                return;
+            }
             for s in sent {
-                if let Some(e) = g.tasks.get_mut(&s.id) {
+                if let Some(e) = g
+                    .tasks
+                    .get_mut(&s.id)
+                    .filter(|e| e.generation == s.generation)
+                {
                     if s.ended {
                         e.end_acked = true;
                     } else {
@@ -1220,10 +1270,15 @@ impl TaskTable {
                     None => continue,
                 };
                 if ended {
-                    g.tasks.remove(id);
+                    g.remove(id);
                 } else if let Some(c) = self.begin_stop(&mut g, id, EndedReason::ServerUnknown) {
                     // A task the server forgot never runs unaccounted for.
                     to_stop.push((id.clone(), c));
+                }
+                // Keep a live task's process handle, but do not walk a
+                // forgotten registration in subsequent pages.
+                if let Some(generation) = g.tasks.get(id).map(|e| e.generation) {
+                    g.registrations.remove(&generation);
                 }
             }
             for order in &orders.reads {
@@ -1277,8 +1332,7 @@ impl TaskTable {
         let outcome = sup.record(ex.status, Instant::now());
         if sup.must_stop_all(Instant::now()) {
             let why = stop_all_reason(ex.status);
-            self.refuse(&why);
-            return Some(Err(why));
+            return self.refuse(&why, true).then_some(Err(why));
         }
         let orders = match outcome {
             wire::ReportOutcome::Orders => TaskOrders::parse(&ex.body),
@@ -1291,21 +1345,28 @@ impl TaskTable {
             Ok(o) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
-                let mut g = lock(&self.inner);
-                for answer in report.reads {
-                    if let Some(r) = g.reads.get_mut(&answer.id) {
-                        r.answer = None;
+                self.apply_guarded(o, sent, |g| {
+                    if !g.paging.is_legacy() {
+                        return false;
                     }
-                }
-                drop(g);
-                self.apply(o, sent);
+                    for answer in report.reads {
+                        if let Some(r) = g.reads.get_mut(&answer.id) {
+                            r.answer = None;
+                        }
+                    }
+                    true
+                });
                 Some(Ok(()))
             }
             // Retry (an unusable 200 body too); never stops a task.
             Err(why) => {
                 let mut g = lock(&self.inner);
-                g.dirty = true;
-                Some(Err(why))
+                if g.paging.is_legacy() {
+                    g.dirty = true;
+                    Some(Err(why))
+                } else {
+                    None
+                }
             }
         }
     }
@@ -1315,9 +1376,25 @@ impl TaskTable {
     /// Returns when shutdown is requested. A panic inside is logged and the
     /// loop starts again.
     pub fn run_channel(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+        self.run_channel_with(post, None);
+    }
+
+    pub(crate) fn run_server_channel(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        self.run_channel_with(
+            &|body| client.post_tasks(body),
+            Some(&|open, body| client.post_paged_tasks(open, body)),
+        );
+    }
+
+    fn run_channel_with(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        paged: Option<&paging::Post<'_>>,
+    ) {
         loop {
-            let r =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.channel_loop(post)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.channel_loop(post, paged)
+            }));
             if r.is_ok() || !crate::util::sleep_interruptible(Duration::from_secs(1)) {
                 return;
             }
@@ -1325,13 +1402,17 @@ impl TaskTable {
         }
     }
 
-    fn channel_loop(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+    fn channel_loop(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        paged: Option<&paging::Post<'_>>,
+    ) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
         let mut next_at = Instant::now();
         let mut retry_at = Instant::now();
         loop {
             self.retry_docker_stops();
-            {
+            let use_paged = {
                 let mut g = lock(&self.inner);
                 loop {
                     if crate::shutdown_requested() {
@@ -1339,14 +1420,18 @@ impl TaskTable {
                     }
                     self.tick(&mut g);
                     let now = Instant::now();
-                    let due = !g.closed
-                        && !g.refused
-                        && ((g.dirty && now >= retry_at)
-                            || ((!g.tasks.is_empty()
-                                || g.reads.values().any(|r| r.answer.is_some()))
-                                && now >= next_at));
-                    if due {
-                        break;
+                    if !g.closed && !g.refused {
+                        if g.paging.ready(now) && paged.is_some() {
+                            break true;
+                        }
+                        if g.paging.is_legacy()
+                            && ((g.dirty && now >= retry_at)
+                                || ((!g.tasks.is_empty()
+                                    || g.reads.values().any(|r| r.answer.is_some()))
+                                    && now >= next_at))
+                        {
+                            break false;
+                        }
                     }
                     g = self
                         .changed
@@ -1365,6 +1450,12 @@ impl TaskTable {
                         g = lock(&self.inner);
                     }
                 }
+            };
+            if use_paged {
+                if let Some(Err(e)) = self.paged_once(paged.unwrap(), wire::MAX_REPORT_BYTES) {
+                    eprintln!("metro-runner: task paging exchange failed: {e}");
+                }
+                continue;
             }
             match self.report_once(post) {
                 Some(Ok(())) | None => {
@@ -1387,6 +1478,24 @@ impl TaskTable {
     /// before a self-update replaces the process ([`TaskTable::reopen`]
     /// undoes the `closed` part if the update doesn't happen).
     pub fn shut_down(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+        self.stop_for_shutdown();
+        if let Some(Err(e)) = self.report_once(post) {
+            eprintln!("metro-runner: the last task report failed: {e}");
+        }
+    }
+
+    pub(crate) fn shut_down_server(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        self.stop_for_shutdown();
+        if lock(&self.inner).paging.is_legacy() {
+            if let Some(Err(e)) = self.report_once(&|body| client.post_tasks(body)) {
+                eprintln!("metro-runner: the last task report failed: {e}");
+            }
+        } else {
+            self.flush_paged(&|open, body| client.post_paged_tasks(open, body));
+        }
+    }
+
+    fn stop_for_shutdown(self: &Arc<Self>) {
         let n = {
             let mut g = lock(&self.inner);
             g.closed = true;
@@ -1398,9 +1507,6 @@ impl TaskTable {
         self.stop_all(EndedReason::RunnerShutdown);
         if !self.wait_all_ended(self.grace + SHUTDOWN_EXTRA) {
             eprintln!("metro-runner: warning: some background tasks did not end in time");
-        }
-        if let Some(Err(e)) = self.report_once(post) {
-            eprintln!("metro-runner: the last task report failed: {e}");
         }
     }
 
@@ -1876,7 +1982,6 @@ pub struct StateDoc {
 }
 
 const STATE_VERSION: u32 = 1;
-const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 pub const LOCK_BUSY: &str = "another runner process uses ";
 
 /// The open state file, locked for this process's lifetime.
@@ -1959,10 +2064,13 @@ fn take_lock_file(lock_path: &Path) -> Result<File, String> {
 impl StateFile {
     pub fn read(&self) -> Result<Option<StateDoc>, String> {
         let path = &self.path;
-        let Some(bytes) = read_private_file(path, MAX_STATE_BYTES)? else {
+        let Some(file) = open_private_file(path)? else {
             return Ok(None);
         };
-        let doc: StateDoc = serde_json::from_slice(&bytes)
+        // Unlike network requests, the operator-owned crash journal must
+        // hold every process. An aggregate byte cap would make a journal
+        // we durably wrote impossible to read after a crash.
+        let doc: StateDoc = serde_json::from_reader(std::io::BufReader::new(file))
             .map_err(|_| format!("task journal {} is malformed", path.display()))?;
         if doc.version != STATE_VERSION
             || !wire::valid_instance(&doc.instance)
@@ -2003,15 +2111,19 @@ impl StateFile {
     }
 
     pub fn write_doc(&self, doc: &StateDoc) -> io::Result<()> {
-        write_atomic(
+        write_atomic_with(
             &self.path,
-            &serde_json::to_vec(doc).expect("json"),
             &File::open(self.path.parent().expect("journal parent"))?,
+            |output| {
+                let mut writer = std::io::BufWriter::new(output);
+                serde_json::to_writer(&mut writer, doc)?;
+                writer.flush()
+            },
         )
     }
 }
 
-fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+fn open_private_file(path: &Path) -> Result<Option<File>, String> {
     let f = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -2028,6 +2140,13 @@ fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
         return Err(format!("{} isn't a file", path.display()));
     }
     check_private(&meta, path)?;
+    Ok(Some(f))
+}
+
+fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let Some(f) = open_private_file(path)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
     f.take(max + 1)
         .read_to_end(&mut bytes)
@@ -2039,6 +2158,14 @@ fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8], directory: &File) -> io::Result<()> {
+    write_atomic_with(path, directory, |f| f.write_all(bytes))
+}
+
+fn write_atomic_with(
+    path: &Path,
+    directory: &File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let _ = fs::remove_file(&tmp);
     let mut f = OpenOptions::new()
@@ -2047,7 +2174,7 @@ fn write_atomic(path: &Path, bytes: &[u8], directory: &File) -> io::Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)?;
-    f.write_all(bytes)?;
+    write(&mut f)?;
     f.sync_all()?;
     fs::rename(&tmp, path)?;
     directory.sync_all()
