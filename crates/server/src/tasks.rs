@@ -502,8 +502,11 @@ impl Tasks {
         }
         {
             let mut inner = self.lock();
-            let ids: HashSet<&str> = ended.iter().map(|e| e.task_id.as_str()).collect();
-            inner.live.retain(|(_, id), _| !ids.contains(id.as_str()));
+            for e in ended {
+                inner
+                    .live
+                    .remove(&(e.runner_key.clone(), e.task_id.clone()));
+            }
         }
         for e in ended {
             self.notices.announce(e);
@@ -847,6 +850,7 @@ pub type EndedTasks = Vec<TaskEnded>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskEnded {
     pub task_id: String,
+    runner_key: String,
     pub space_id: String,
     pub room_id: String,
     /// The `task_ended` event; `None` when the room is gone.
@@ -1094,6 +1098,7 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
     };
     let ended = TaskEnded {
         task_id: row.id.clone(),
+        runner_key: row.runner_key.clone(),
         space_id: row.space_id.clone(),
         room_id: row.room_id.clone(),
         event_id,
@@ -1938,11 +1943,21 @@ fn verify_legacy_auth(
     auth: &ReportAuth,
     key: &str,
 ) -> rusqlite::Result<Result<(), ReportRefused>> {
-    if !live_report_credential(tx, auth)? {
-        return Ok(Err(ReportRefused::Credential));
+    if let Err(refused) = verify_report_auth(tx, auth)? {
+        return Ok(Err(refused));
     }
     if paging::active_in(tx, key)? {
         return Ok(Err(ReportRefused::Paged));
+    }
+    Ok(Ok(()))
+}
+
+fn verify_report_auth(
+    tx: &Connection,
+    auth: &ReportAuth,
+) -> rusqlite::Result<Result<(), ReportRefused>> {
+    if !live_report_credential(tx, auth)? {
+        return Ok(Err(ReportRefused::Credential));
     }
     verify_report_assignment(tx, auth)
 }

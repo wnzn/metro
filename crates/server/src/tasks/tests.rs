@@ -200,6 +200,50 @@ fn a_report_confirms_a_start_and_an_end_is_recorded_once() {
     assert!(f.events(kind::MESSAGE).is_empty());
 }
 
+#[tokio::test]
+async fn announcing_an_end_removes_only_its_runner_cache_entry_and_signals_wakes() {
+    let f = fixture();
+    let id = f.start("alice", "true");
+    assert!(matches!(
+        f.start_result(&id, StartState::Running, None),
+        Started::Running(_)
+    ));
+    let tasks = Tasks::new();
+    let different_runner = "runner:unrelated";
+    {
+        let mut inner = tasks.lock();
+        inner
+            .live
+            .insert((f.key.clone(), id.clone()), Live::default());
+        inner
+            .live
+            .insert((different_runner.to_owned(), id.clone()), Live::default());
+    }
+    let mut ended_ids = tasks.subscribe_ended();
+    let report = f.report(
+        INSTANCE,
+        2,
+        json!([ended(&id, &f.sid, json!({"how": "exited", "code": 0}))]),
+    );
+    assert_eq!(report.ended[0].wake, Wake::Run);
+    let count: i64 =
+        f.db.lock()
+            .query_row(
+                "SELECT count(*) FROM pending_wakes WHERE task_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(count, 1);
+    tasks.announce(&report.ended);
+    assert!(tasks.live_output(&f.key, &id).is_none());
+    assert!(tasks.live_output(different_runner, &id).is_some());
+    assert_eq!(ended_ids.try_recv().unwrap(), id);
+    tokio::time::timeout(Duration::from_secs(1), tasks.ended().notified())
+        .await
+        .unwrap();
+}
+
 #[test]
 fn unknown_foreign_rejected_and_fenced_off_tasks_are_stopped_and_forgotten() {
     let f = fixture();

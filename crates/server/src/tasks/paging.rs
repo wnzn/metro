@@ -11,6 +11,9 @@ use wire::paging as protocol;
 mod claims;
 pub(crate) use claims::{bind_start_result, claim, complete};
 
+#[cfg(test)]
+mod tests;
+
 const SWEEP_BATCH: usize = 256;
 
 pub(super) fn init(conn: &Connection) -> rusqlite::Result<()> {
@@ -191,8 +194,8 @@ pub(super) async fn open(
     db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !live_report_credential(&tx, &auth)? {
-            return Ok(Err(ApiError::unauthorized()));
+        if let Err(refused) = verify_report_auth(&tx, &auth)? {
+            return Ok(Err(refused.error()));
         }
         let Some(reply) = open_in(&tx, &key, &req)? else {
             return Ok(Ok(fenced()));
@@ -387,8 +390,8 @@ pub(super) async fn post(
     db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !live_report_credential(&tx, &auth)? {
-            return Ok(Err(ApiError::unauthorized()));
+        if let Err(refused) = verify_report_auth(&tx, &auth)? {
+            return Ok(Err(refused.error()));
         }
         let request = parsed.request;
         let Some(head) = Head::get(&tx, &key)?.filter(|head| {
@@ -516,10 +519,17 @@ fn accept_in(
                 )?;
                 if page.final_page {
                     tx.execute(
-                        "INSERT INTO runner_task_publications (runner_key, epoch, instance, snapshot, gen)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![exchange.key, exchange.epoch as i64, exchange.instance,
-                            position.snapshot as i64, page.generation as i64],
+                        "INSERT INTO runner_task_publications
+                             (runner_key, epoch, instance, snapshot, gen, sweep_turn)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            exchange.key,
+                            exchange.epoch as i64,
+                            exchange.instance,
+                            position.snapshot as i64,
+                            page.generation as i64,
+                            next_sweep_turn(tx)?
+                        ],
                     )?;
                     progress.sweep_pending = true;
                     published = true;
@@ -689,6 +699,21 @@ struct Publication {
     after: String,
 }
 
+// New publications and unfinished batches join the same durable FIFO.
+// Only outstanding turns matter: an empty queue can start at zero again.
+// Keep SQLite from silently promoting integer overflow to a REAL (which
+// would lose ordering precision); an exhausted nonempty queue fails the
+// transaction rather than acknowledging an unordered publication.
+fn next_sweep_turn(tx: &Connection) -> anyhow::Result<i64> {
+    let tail: Option<i64> = tx.query_row(
+        "SELECT max(sweep_turn) FROM runner_task_publications",
+        [],
+        |r| r.get(0),
+    )?;
+    tail.map_or(Some(0), |last| last.checked_add(1))
+        .ok_or_else(|| anyhow::anyhow!("paged task sweep turn exhausted"))
+}
+
 fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<TaskEnded>>> {
     let publication = tx
         .query_row(
@@ -772,10 +797,13 @@ fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<Task
         )?;
     } else {
         tx.execute(
-            "UPDATE runner_task_publications SET after_id = ?2,
-                 sweep_turn = (SELECT max(sweep_turn) + 1 FROM runner_task_publications)
+            "UPDATE runner_task_publications SET after_id = ?2, sweep_turn = ?3
              WHERE runner_key = ?1",
-            params![p.key, batch.last().expect("nonempty batch").id],
+            params![
+                p.key,
+                batch.last().expect("nonempty batch").id,
+                next_sweep_turn(tx)?
+            ],
         )?;
     }
     Ok(Some(ended))
