@@ -727,47 +727,105 @@ pub struct Slot {
 /// Task tables being shut down off the tools manager's lock (so a stop
 /// never holds up its other calls): each one's tasks are asked to stop at
 /// once, then a background job waits for them and sends the last report.
+/// An entry keeps only a weak reference and removes itself when its job
+/// ends, so a drained table is freed.
 #[derive(Default)]
 pub struct Draining {
-    jobs: Mutex<Vec<(Arc<TaskHost>, tokio::task::JoinHandle<()>)>>,
+    entries: Mutex<(u64, Vec<DrainEntry>)>,
+}
+
+struct DrainEntry {
+    seq: u64,
+    /// `(server, account, runner id)` of the table.
+    key: String,
+    host: std::sync::Weak<TaskHost>,
+    /// Turns true (or closes) once its last report is done or given up.
+    done: watch::Receiver<bool>,
 }
 
 /// How long app exit waits for tasks being stopped: the shutdown's own
-/// bound (tasks about 8 s, last report 5 s), plus a little.
+/// bound (tasks about 8 s, last report 5 s), plus a little. Also the most a
+/// replacement table waits for the one it replaces.
 pub const EXIT_WAIT: Duration = Duration::from_secs(15);
 
+/// The handoff key of a table: one runner of one account on one server.
+fn handoff_key(session: &BoundSession, runner_id: &str) -> String {
+    format!(
+        "{}\n{}\n{}",
+        session.server_url, session.account_id, runner_id
+    )
+}
+
 impl Draining {
-    fn add(&self, host: Arc<TaskHost>) {
+    fn entries(&self) -> std::sync::MutexGuard<'_, (u64, Vec<DrainEntry>)> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn add(self: &Arc<Self>, host: Arc<TaskHost>) {
         host.begin_shutdown();
-        let h = host.clone();
-        let job = tokio::spawn(async move { h.shutdown().await });
-        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.retain(|(_, j)| !j.is_finished());
-        jobs.push((host, job));
+        let (tx, rx) = watch::channel(false);
+        let key = host.handoff_key().to_owned();
+        let weak = Arc::downgrade(&host);
+        let mut e = self.entries();
+        e.0 += 1;
+        let seq = e.0;
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(EXIT_WAIT, host.shutdown()).await;
+            drop(host);
+            if let Some(d) = me.upgrade() {
+                d.entries().1.retain(|x| x.seq != seq);
+            }
+            let _ = tx.send(true);
+        });
+        e.1.push(DrainEntry {
+            seq,
+            key,
+            host: weak,
+            done: rx,
+        });
+    }
+
+    /// What a new table (and its claim loop) for `key` must wait for: the
+    /// tables of the same runner still stopping.
+    fn gate(&self, key: &str) -> tasks::Gate {
+        self.entries()
+            .1
+            .iter()
+            .filter(|x| x.key == key)
+            .map(|x| x.done.clone())
+            .collect()
     }
 
     /// Tasks still running in tables being stopped.
     pub fn stopping(&self) -> usize {
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.entries()
+            .1
             .iter()
-            .filter(|(_, j)| !j.is_finished())
-            .map(|(h, _)| h.running())
+            .filter_map(|x| x.host.upgrade())
+            .map(|h| h.running())
             .sum()
     }
 
+    /// Tables still being stopped.
+    #[cfg(all(test, unix))]
+    fn len(&self) -> usize {
+        self.entries().1.len()
+    }
+
+    #[cfg(all(test, unix))]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// App exit: wait (at most `bound`) until every table being stopped has
-    /// stopped its tasks and sent its last report. Call without holding the
-    /// tools manager's lock.
+    /// stopped its tasks and sent its last report. Individual drains have
+    /// their own deadline. Call without holding the tools manager's lock.
     pub async fn wait(&self, bound: Duration) {
-        let jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(|e| e.into_inner()));
+        let waits: Vec<_> = self.entries().1.iter().map(|x| x.done.clone()).collect();
         let deadline = tokio::time::Instant::now() + bound;
-        for (_, mut j) in jobs {
-            if tokio::time::timeout_at(deadline, &mut j).await.is_err() {
-                // Dropping the table now kills what is left.
-                j.abort();
-            }
+        for mut done in waits {
+            let _ = tokio::time::timeout_at(deadline, done.wait_for(|d| *d)).await;
         }
     }
 }
@@ -778,10 +836,11 @@ impl Slot {
     /// for them and their last report happens in the background
     /// ([`Slot::draining`]; app exit waits for it).
     pub async fn stop(&mut self) {
+        // Tasks first: they stop while the claim loop is waited for.
+        self.stop_tasks();
         if let Some(w) = self.worker.take() {
             w.stop().await;
         }
-        self.stop_tasks();
         self.last = None;
     }
 
@@ -790,8 +849,10 @@ impl Slot {
     }
 
     /// Stop every background task (`runner_shutdown`) and drop the table;
-    /// the rest of the shutdown runs in the background.
-    fn stop_tasks(&mut self) {
+    /// the rest of the shutdown runs in the background. Also the first step
+    /// of a sign-out, switch or app exit, before anything else is waited
+    /// for.
+    pub fn stop_tasks(&mut self) {
         if let Some(t) = self.tasks.take() {
             self.draining.add(t);
         }
@@ -835,11 +896,18 @@ impl Slot {
             return t.clone();
         }
         self.stop_tasks();
+        let key = handoff_key(cx.session, runner_id);
+        // A table of this same runner may still be stopping (an immediate
+        // sign-out and sign-in): this one reports nothing until its last
+        // report is done.
+        let gate = self.draining.gate(&key);
         let t = TaskHost::new(
             runner_id,
+            &key,
             cx.api.clone(),
             token.clone(),
             Some(state_file(cx.root, cx.session, cx.store_lock)),
+            gate,
         );
         self.tasks = Some(t.clone());
         t
@@ -972,11 +1040,20 @@ const NO_SESSION: &str = "Sign in to a Metro server to use this computer's runne
 /// Start serving `runner_id` with `token`: the claim loop, and its task
 /// table (kept if it is this runner's already).
 async fn spawn(slot: &mut Slot, cx: &Ctx<'_>, runner_id: String, token: Secret) {
+    // Like its table, the claim loop takes no job until a table of the same
+    // runner that is still stopping has sent its last report.
+    let gate = slot.draining.gate(&handoff_key(cx.session, &runner_id));
     let tasks = slot.tasks_for(cx, &runner_id, &token).await;
-    slot.worker = Some(spawn_worker(cx, runner_id, token, tasks));
+    slot.worker = Some(spawn_worker(cx, runner_id, token, tasks, gate));
 }
 
-fn spawn_worker(cx: &Ctx<'_>, runner_id: String, token: Secret, tasks: Arc<TaskHost>) -> Handle {
+fn spawn_worker(
+    cx: &Ctx<'_>,
+    runner_id: String,
+    token: Secret,
+    tasks: Arc<TaskHost>,
+    gate: tasks::Gate,
+) -> Handle {
     let (tx, rx) = watch::channel(false);
     let status = Arc::new(Mutex::new(note(RunnerState::Starting, None)));
     let live = Arc::new(Live::default());
@@ -991,6 +1068,7 @@ fn spawn_worker(cx: &Ctx<'_>, runner_id: String, token: Secret, tasks: Arc<TaskH
         runner_id: runner_id.clone(),
         token,
         tasks,
+        gate,
     };
     let crash_status = status.clone();
     let task = tokio::spawn({
@@ -1551,6 +1629,8 @@ struct Spec {
     live: Arc<Live>,
     /// This runner record's background tasks.
     tasks: Arc<TaskHost>,
+    /// Tables of this runner still stopping: no claim before they're done.
+    gate: tasks::Gate,
 }
 
 fn set(status: &Mutex<Note>, state: RunnerState, detail: Option<String>) {
@@ -1571,6 +1651,10 @@ async fn pause(rx: &mut watch::Receiver<bool>, d: Duration) -> bool {
 }
 
 async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>) {
+    tokio::select! {
+        _ = tasks::pass(spec.gate.clone()) => {}
+        _ = rx.changed() => return,
+    }
     let mut backoff = Duration::from_millis(500);
     let mut reporter = Reporter::default();
     loop {
@@ -2130,10 +2214,13 @@ mod tests {
             live: Arc::new(Live::default()),
             tasks: TaskHost::new(
                 "rn-1",
+                "k",
                 Hosted::new("http://127.0.0.1:9").unwrap(),
                 Secret::new("metro_rt_v2_x"),
                 None,
+                Vec::new(),
             ),
+            gate: Vec::new(),
         }
     }
 
@@ -2374,6 +2461,179 @@ mod tests {
         slot.draining().wait(EXIT_WAIT).await;
         assert!(t0.elapsed() >= metro_runner_ext::tasks::STOP_GRACE);
         assert_eq!(c.running(), 0);
+        assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
+    }
+
+    /// What the fake server saw: task reports `(instance, started,
+    /// finished)` and claims (when).
+    #[cfg(unix)]
+    #[derive(Clone, Default)]
+    struct Seen {
+        reports: Vec<(String, std::time::Instant, std::time::Instant)>,
+        claims: Vec<std::time::Instant>,
+    }
+
+    /// A server whose task channel takes `delay` to answer reports that
+    /// hold a stopped task (a table's last reports while it shuts down).
+    #[cfg(unix)]
+    async fn handoff_server(delay: Duration) -> (String, Arc<Mutex<Seen>>) {
+        use axum::routing::post;
+        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let (s1, s2) = (seen.clone(), seen.clone());
+        let app = axum::Router::new()
+            .route(
+                "/v1/runner/tasks",
+                post(move |body: axum::body::Bytes| {
+                    let seen = s1.clone();
+                    async move {
+                        let t0 = std::time::Instant::now();
+                        let v: Value = serde_json::from_slice(&body).unwrap();
+                        if body.windows(15).any(|w| w == b"runner_shutdown") {
+                            tokio::time::sleep(delay).await;
+                        }
+                        let instance = v["instance"].as_str().unwrap().to_owned();
+                        seen.lock().unwrap().reports.push((
+                            instance,
+                            t0,
+                            std::time::Instant::now(),
+                        ));
+                        axum::Json(json!({}))
+                    }
+                }),
+            )
+            .route(
+                "/v1/runner/claim",
+                post(move || {
+                    let seen = s2.clone();
+                    async move {
+                        seen.lock().unwrap().claims.push(std::time::Instant::now());
+                        axum::http::StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .route(
+                "/v1/runner/capabilities",
+                post(|| async { axum::http::StatusCode::OK }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_immediate_sign_in_waits_for_the_old_tables_last_report() {
+        let t = tempfile::tempdir().unwrap();
+        let (url, seen) = handoff_server(Duration::from_millis(1500)).await;
+        let mut s = spec(t.path());
+        s.hosted = Hosted::new(&url).unwrap();
+        s.session = BoundSession::signed_in(&url, &Secret::new("s"), "alice").unwrap();
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let token = Secret::new("metro_rt_v2_x");
+        let mut slot = Slot::default();
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let old = slot.tasks.clone().unwrap();
+        let (dir, path) = job_folder(&s, "s-a").unwrap();
+        let args = metro_runner_ext::tasks::StartArgs {
+            task_id: metro_runner_ext::tasks::task_id(1),
+            command: "sleep 300".into(),
+            label: None,
+        };
+        old.start("s-a", &args, &dir, &path).await.unwrap();
+        // Sign-out, then at once sign-in to the same runner.
+        slot.stop().await;
+        let signed_in = std::time::Instant::now();
+        // One more sign-out while this replacement is still waiting must
+        // not jump ahead with its own final report.
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let interrupted_instance = slot.tasks.as_ref().unwrap().instance().to_owned();
+        slot.stop().await;
+        spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
+        let new = slot.tasks.clone().unwrap();
+        assert_ne!(new.instance(), old.instance());
+        // Let the old table finish and the new one report and claim.
+        slot.draining().wait(EXIT_WAIT).await;
+        let old_instance = old.instance().to_owned();
+        drop(old);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let seen = seen.lock().unwrap().clone();
+        let old_done = seen
+            .reports
+            .iter()
+            .filter(|(i, _, _)| *i == old_instance)
+            .map(|(_, _, end)| *end)
+            .max()
+            .unwrap();
+        assert!(
+            old_done > signed_in + Duration::from_millis(1400),
+            "the last report was slow"
+        );
+        let new_first = seen
+            .reports
+            .iter()
+            .filter(|(i, _, _)| i == new.instance())
+            .map(|(_, start, _)| *start)
+            .min()
+            .expect("the new table reported");
+        assert!(new_first >= old_done, "the new table reported too early");
+        assert!(
+            seen.reports
+                .iter()
+                .all(|(instance, start, _)| instance != &interrupted_instance || *start >= old_done)
+        );
+        let claims: Vec<_> = seen.claims.iter().filter(|c| **c > signed_in).collect();
+        assert!(!claims.is_empty(), "the new claim loop runs");
+        assert!(
+            claims.iter().all(|c| **c >= old_done),
+            "a claim came too early"
+        );
+        drop(seen);
+        slot.stop().await;
+        slot.draining().wait(EXIT_WAIT).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_drained_table_is_freed() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let mut slot = Slot::default();
+        let host = slot
+            .tasks_for(&cx, "rn-1", &Secret::new("metro_rt_v2_a"))
+            .await;
+        let weak = Arc::downgrade(&host);
+        drop(host);
+        slot.stop().await;
+        assert_eq!(slot.draining().len(), 1);
+        slot.draining().wait(EXIT_WAIT).await;
+        for _ in 0..100 {
+            if slot.draining().is_empty() && weak.upgrade().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(slot.draining().is_empty());
+        assert!(weak.upgrade().is_none(), "no strong reference kept");
         assert_eq!(status(&slot, &marker, None)["stopping_tasks"], 0);
     }
 

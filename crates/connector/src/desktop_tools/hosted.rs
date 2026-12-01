@@ -635,14 +635,17 @@ impl Hosted {
     }
 
     /// `POST /v1/runner/tasks` (the task channel) with a serialized
-    /// [`metro_runner_ext::tasks::TaskReport`]: the HTTP status and the raw
-    /// answer (at most the orders' bound plus a little). The caller decides
-    /// by status; a transport failure is [`CallError::Unreachable`].
+    /// [`metro_runner_ext::tasks::TaskReport`]: the HTTP status, taken as
+    /// soon as the headers arrive, and, only for `200` (orders), the bounded
+    /// body (`None` if reading it failed or it was too large). Any other
+    /// status is decided on alone, so a `401` whose body can't be read still
+    /// counts as a `401`. A transport failure before the headers is
+    /// [`CallError::Unreachable`].
     pub async fn post_tasks(
         &self,
         token: &Secret,
         report: &str,
-    ) -> Result<(u16, Vec<u8>), CallError> {
+    ) -> Result<(u16, Option<Vec<u8>>), CallError> {
         let resp = self
             .http
             .post(format!(
@@ -659,10 +662,13 @@ impl Hosted {
             .await
             .map_err(transport)?;
         let status = resp.status().as_u16();
-        let bytes = read_capped(resp, metro_runner_ext::tasks::MAX_REPORT_BYTES + 1024)
+        if status != 200 {
+            return Ok((status, None));
+        }
+        let body = read_capped(resp, metro_runner_ext::tasks::MAX_REPORT_BYTES)
             .await
-            .map_err(|_| CallError::Other("the Metro server sent too much data".into()))?;
-        Ok((status, bytes))
+            .ok();
+        Ok((status, body))
     }
 
     /// `POST /v1/runner/capabilities`: this runner's MCP servers and

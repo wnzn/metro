@@ -65,6 +65,7 @@ fn last_entry(f: &FakeRef, id: &str) -> Option<Value> {
 }
 
 /// The final tail an ended report carried for `id`, if one did.
+#[cfg(unix)]
 fn ended_tail(f: &FakeRef, id: &str) -> Option<String> {
     reports(f).iter().find_map(|(_, r)| {
         r["tasks"].as_array().unwrap().iter().find_map(|t| {
@@ -75,7 +76,7 @@ fn ended_tail(f: &FakeRef, id: &str) -> Option<String> {
     })
 }
 
-async fn until(what: &str, secs: u64, f: impl Fn() -> bool) {
+async fn until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
         if f() {
@@ -115,7 +116,14 @@ async fn start(host: &TaskHost, f: &Folder, id: &str, command: &str) -> StartRes
 }
 
 fn host(hosted: Hosted) -> Arc<TaskHost> {
-    TaskHost::new("rn-1", hosted, Secret::new("metro_rt_v2_a"), None)
+    TaskHost::new(
+        "rn-1",
+        "k",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        None,
+        Vec::new(),
+    )
 }
 
 /// Orders as the server would send them, applied now.
@@ -195,23 +203,109 @@ fn ring_keeps_the_last_mebibyte_with_absolute_offsets() {
     assert_eq!(c.tail().len(), wire::TAIL_BYTES);
 }
 
+/// A table entry without a process, for admission tests.
+fn bare_task(t: &mut Table, n: u64) {
+    let (stop, _) = watch::channel(None);
+    let (_, done) = watch::channel(false);
+    t.tasks.insert(
+        tid(n),
+        Task {
+            space_id: SID.into(),
+            started_at: now_ms(),
+            out: Arc::default(),
+            acked: None,
+            end: None,
+            stop,
+            done,
+            forget_on_end: false,
+            proc: None,
+            published: true,
+        },
+    );
+}
+
+fn end(t: &mut Table, n: u64, acked: bool) {
+    let x = t.tasks.get_mut(&tid(n)).unwrap();
+    x.end = Some(TaskEnd {
+        ended: Ended::exited_code(0),
+        at: x.started_at,
+        since: Instant::now(),
+    });
+    x.acked = acked.then_some((0, true));
+}
+
 #[test]
-fn a_report_always_fits_and_starts_stop_before_it_would_not() {
-    let mut n = 1;
-    while fits(n + 1) {
-        n += 1;
-    }
-    // About two thousand tasks (owner decision (a)).
-    assert!((1500..4000).contains(&n), "{n}");
+fn admission_follows_the_actual_report_size_and_drops_only_confirmed_ends() {
     let mut t = Table::default();
-    assert!(admit(&t, &tid(1)).is_ok());
+    let mut n = 0;
+    while admit(&mut t, &tid(n + 1), SID).is_ok() {
+        n += 1;
+        bare_task(&mut t, n);
+    }
+    // About two thousand running tasks; the bare report stays in bounds.
+    assert!((1500..4000).contains(&n), "{n}");
+    assert!(bound_now(&t) <= wire::MAX_REPORT_BYTES);
+    let refused = admit(&mut t, &tid(u64::MAX), SID).unwrap_err();
+    assert!(refused.starts_with(CANT_REPORT), "{refused}");
+    assert!(refused.contains("Nothing was started"), "{refused}");
+    assert!(
+        refused.contains(&format!("{n} tasks ({n} running")),
+        "{refused}"
+    );
+    // A real report of them fits.
+    let report = TaskReport {
+        instance: wire::instance_id(1),
+        generation: n,
+        tasks: t
+            .tasks
+            .iter()
+            .map(|(id, x)| ReportedTask::running(id, SID, x.started_at, wire::MAX_SAFE_INT, None))
+            .collect(),
+        reads: Vec::new(),
+    };
+    assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
+
+    // Forgetting one frees its room at once.
+    t.tasks.remove(&tid(1));
+    assert!(admit(&mut t, &tid(1), SID).is_ok());
+    bare_task(&mut t, 1);
+    assert!(admit(&mut t, &tid(u64::MAX), SID).is_err());
+    // Ending tasks shrinks their entries (their real end is smaller than
+    // the largest one reserved): room comes back without dropping any.
+    let before = bound_now(&t);
+    for k in 2..=30 {
+        end(&mut t, k, false);
+    }
+    assert!(bound_now(&t) < before);
+    let held = t.tasks.len();
+    assert!(admit(&mut t, &tid(u64::MAX), SID).is_ok());
+    assert_eq!(t.tasks.len(), held, "nothing was dropped");
+    // Fill up again; unconfirmed ends are never dropped.
+    let mut k = n + 1;
+    while admit(&mut t, &tid(k), SID).is_ok() {
+        bare_task(&mut t, k);
+        k += 1;
+    }
+    // Confirmed ends make room, oldest first, only as many as needed.
+    end(&mut t, 31, true);
+    std::thread::sleep(Duration::from_millis(2));
+    end(&mut t, 32, true);
+    let held = t.tasks.len();
+    assert!(admit(&mut t, &tid(k), SID).is_ok());
+    assert_eq!(t.tasks.len(), held - 1);
+    assert!(
+        !t.tasks.contains_key(&tid(31)),
+        "the oldest confirmed end went"
+    );
+    assert!(t.tasks.contains_key(&tid(32)));
+    assert!(t.tasks.contains_key(&tid(2)), "unconfirmed ends stay");
+    bare_task(&mut t, k);
+    assert!(bound_now(&t) <= wire::MAX_REPORT_BYTES);
+    // Refusals still say why.
     t.refuse = Some(SHUTTING_DOWN);
-    assert_eq!(admit(&t, &tid(1)).unwrap_err(), SHUTTING_DOWN);
-    // A report with `n` worst-case entries is within the bound.
-    let (base, entry) = report_bounds();
-    assert!(base + n * entry <= wire::MAX_REPORT_BYTES);
-    assert!(base + (n + 1) * entry > wire::MAX_REPORT_BYTES);
-    assert!(CANT_REPORT.contains("can't report more running tasks"));
+    assert_eq!(admit(&mut t, &tid(1), SID).unwrap_err(), SHUTTING_DOWN);
+    t.refuse = None;
+    assert_eq!(admit(&mut t, &tid(1), SID).unwrap_err(), DUPLICATE);
 }
 
 #[test]
@@ -723,7 +817,23 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
         ),
     ];
     let dead = wire::instance_id(1);
-    sf.update(&dead, || entries.clone());
+    #[cfg(target_os = "linux")]
+    {
+        let dir = (sf.open)(true).unwrap();
+        let stale = json!({"v": 2, "boot_id": "previous-boot", "instances": {
+            (dead.clone()): [{"id": tid(20), "pid": pa, "pgid": pa, "start_time": sa.unwrap()}]
+        }});
+        super::super::store::write_atomic(
+            &dir,
+            STATE_FILE,
+            STATE_TMP,
+            &serde_json::to_vec(&stale).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sf.sweep(), 0);
+        assert!(a.try_wait().unwrap().is_none());
+    }
+    sf.update(&dead, || entries.clone()).unwrap();
     // A table still alive in this process (one stopping its tasks) is never
     // swept, whatever it holds.
     let alive = wire::instance_id(2);
@@ -736,7 +846,7 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
             start_time: start_of(pc).unwrap_or(0),
         },
     )];
-    sf.update(&alive, || kept.clone());
+    sf.update(&alive, || kept.clone()).unwrap();
     assert_eq!(
         sf.read(),
         StateMap::from([(dead.clone(), entries), (alive.clone(), kept.clone())])
@@ -745,20 +855,28 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
     let (hosted, _f) = fake().await;
     let host = TaskHost::new(
         "rn-1",
+        "k",
         hosted,
         Secret::new("metro_rt_v2_a"),
         Some(sf.clone()),
+        Vec::new(),
     );
-    if cfg!(any(target_os = "linux", target_os = "macos")) {
-        let st = a.wait().unwrap();
+    #[cfg(target_os = "linux")]
+    if pidfd::open(pa as libc::pid_t).is_some() {
         use std::os::unix::process::ExitStatusExt;
-        assert_eq!(st.signal(), Some(libc::SIGKILL));
-        assert!(b.try_wait().unwrap().is_none(), "the other one still runs");
-        assert!(
-            c.try_wait().unwrap().is_none(),
-            "a live table's one still runs"
-        );
+        until("verified orphan to be reaped", 5, || {
+            a.try_wait().unwrap().is_some()
+        })
+        .await;
+        assert_eq!(a.wait().unwrap().signal(), Some(libc::SIGKILL));
     }
+    #[cfg(target_os = "macos")]
+    assert!(a.try_wait().unwrap().is_none(), "no stable signal handle");
+    assert!(b.try_wait().unwrap().is_none(), "the other one still runs");
+    assert!(
+        c.try_wait().unwrap().is_none(),
+        "a live table's one still runs"
+    );
     for p in [&mut a, &mut b, &mut c] {
         let _ = p.kill();
         let _ = p.wait();
@@ -796,6 +914,230 @@ async fn the_state_file_records_running_tasks_and_the_sweep_kills_only_matching_
         let mode = std::fs::metadata(p).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
+    host.shutdown().await;
+}
+
+/// A server that answers every request with `status` headers and then
+/// breaks off the body.
+async fn broken_body_server(status: u16, broken: Arc<std::sync::atomic::AtomicBool>) -> Hosted {
+    use tokio::io::AsyncWriteExt;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut c, _)) = l.accept().await else {
+                return;
+            };
+            let broken = broken.clone();
+            tokio::spawn(async move {
+                // Read the whole request first.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let Ok(n) = c.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&buf[..h]).to_ascii_lowercase();
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    if buf.len() >= h + 4 + len {
+                        break;
+                    }
+                }
+                if !broken.load(std::sync::atomic::Ordering::Acquire) {
+                    let _ = c
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        )
+                        .await;
+                    return;
+                }
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                     Content-Length: 1000\r\n\r\n{{\"err"
+                );
+                let _ = c.write_all(head.as_bytes()).await;
+                let _ = c.flush().await;
+                // Closed with 995 body bytes missing.
+            });
+        }
+    });
+    Hosted::new(&format!("http://{addr}")).unwrap()
+}
+
+#[tokio::test]
+async fn a_refusal_counts_even_when_its_body_breaks_off() {
+    let token = Secret::new("metro_rt_v2_a");
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let h = broken_body_server(401, broken.clone()).await;
+    assert_eq!(h.post_tasks(&token, "{}").await.unwrap(), (401, None));
+    // Orders whose body breaks off are unusable: retried, nothing stops.
+    let h = broken_body_server(200, broken).await;
+    assert_eq!(h.post_tasks(&token, "{}").await.unwrap(), (200, None));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_401_with_a_broken_body_still_stops_every_task() {
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let host = host(broken_body_server(401, broken.clone()).await);
+    let dir = folder();
+    let id = tid(40);
+    start(&host, &dir, &id, "sleep 300").await;
+    broken.store(true, std::sync::atomic::Ordering::Release);
+    until("the stop", 10, || host.ended(&id).is_some()).await;
+    assert_eq!(
+        host.ended(&id).unwrap().reason,
+        Some(EndedReason::RunnerShutdown)
+    );
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_ack_of_a_running_report_never_stands_for_the_end() {
+    // Nobody answers: only the acknowledgement applied here counts.
+    let host = host(Hosted::new("http://127.0.0.1:9").unwrap());
+    let dir = folder();
+    let id = tid(41);
+    start(&host, &dir, &id, "echo last; sleep 300").await;
+    // A report goes out while it runs...
+    let sent = host.shared.snapshot().unwrap();
+    assert!(sent.body.contains("\"state\":\"running\""));
+    // ...the task ends before the answer arrives...
+    order(&host, stop(&[&id], &[]));
+    until("the end", 10, || host.ended(&id).is_some()).await;
+    host.shared.apply(TaskOrders::default(), sent);
+    // ...so the ended report still carries the final tail.
+    let next = host.shared.snapshot().unwrap();
+    let v: Value = serde_json::from_str(&next.body).unwrap();
+    let e = v["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(e["state"], "ended");
+    assert_eq!(e["tail"], "last\n");
+    // Once that one is acknowledged, the tail isn't sent again.
+    host.shared.apply(TaskOrders::default(), next);
+    let v: Value = serde_json::from_str(&host.shared.snapshot().unwrap().body).unwrap();
+    assert!(v["tasks"][0].get("tail").is_none(), "{v}");
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_whose_crash_record_cannot_be_saved_is_undone() {
+    let (hosted, _f) = fake().await;
+    let broken = StateFile {
+        open: Arc::new(|_| Err(std::io::Error::other("no folder"))),
+        store_lock: Arc::default(),
+    };
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        Some(broken),
+        Vec::new(),
+    );
+    let dir = folder();
+    let a = StartArgs {
+        task_id: tid(42),
+        command: "echo $$ > sh.pid; sleep 300".into(),
+        label: None,
+    };
+    let e = host.start(SID, &a, &dir.file, &dir.path).await.unwrap_err();
+    assert!(e.contains("crash cleanup"), "{e}");
+    assert!(lock(&host.shared.table).tasks.is_empty());
+    assert_eq!(host.running(), 0);
+    assert!(!dir.path.join("sh.pid").exists(), "command ran before save");
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_command_and_report_wait_for_the_crash_record() {
+    let (hosted, _f) = fake().await;
+    let state = folder();
+    let file = state.file.try_clone().unwrap();
+    let (arrived, blocked) = tokio::sync::oneshot::channel();
+    let (release, proceed) = std::sync::mpsc::channel();
+    let once = Mutex::new(Some((arrived, proceed)));
+    let state_file = StateFile {
+        open: Arc::new(move |create| {
+            if create && let Some((arrived, proceed)) = lock(&once).take() {
+                let _ = arrived.send(());
+                let _ = proceed.recv();
+            }
+            file.try_clone()
+        }),
+        store_lock: Arc::default(),
+    };
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        Some(state_file),
+        Vec::new(),
+    );
+    let dir = Arc::new(folder());
+    let job = tokio::spawn({
+        let (host, dir) = (host.clone(), dir.clone());
+        async move { start(&host, &dir, &tid(44), "echo ready > marker; exit 0").await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), blocked)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!dir.path.join("marker").exists());
+    let report = TaskReport::parse(host.shared.snapshot().unwrap().body.as_bytes()).unwrap();
+    assert!(report.tasks.is_empty());
+    assert!(!job.is_finished());
+    release.send(()).unwrap();
+    assert_eq!(job.await.unwrap().exit_code, Some(0));
+    assert_eq!(std::fs::read(dir.path.join("marker")).unwrap(), b"ready\n");
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn aborting_a_start_job_leaves_a_supervised_task() {
+    let (hosted, _f) = fake().await;
+    let host = host(hosted);
+    let dir = folder();
+    let id = tid(43);
+    let job = {
+        let (host, id) = (host.clone(), id.clone());
+        let (file, path) = (dir.file.try_clone().unwrap(), dir.path.clone());
+        tokio::spawn(async move {
+            let a = StartArgs {
+                task_id: id,
+                command: "sleep 300".into(),
+                label: None,
+            };
+            host.start(SID, &a, &file, &path).await
+        })
+    };
+    until("the task", 5, || host.running() == 1).await;
+    job.abort();
+    let _ = job.await;
+    // Still owned by its supervisor: it can be stopped and it ends.
+    order(&host, stop(&[&id], &[]));
+    until("the end", 10, || host.ended(&id).is_some()).await;
+    assert_eq!(host.running(), 0);
     host.shutdown().await;
 }
 

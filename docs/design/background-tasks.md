@@ -375,10 +375,9 @@ take effect at that exchange.
   macOS it doesn't exist. So the runner keeps a mode-600 state file
   (`tasks-state.json`; standalone: in the runner's state directory, never
   under a Space root; desktop: in the built-in runner's identity folder) of
-  `{instance, tasks: [{id, pgid, pid, start_time}]}`. At start it kills the
-  recorded group of each previous-instance task **only if** the pid still
-  exists with the same start time (Linux `/proc/<pid>/stat` field 22, macOS
-  `proc_pidinfo`), so a reused pid is never signalled. For docker it runs
+  `{instance, tasks: [{id, pgid, pid, start_time}]}` (desktop layout below).
+  Recovery needs a leader that still matches the recorded group and start
+  time (Linux `/proc/<pid>/stat` field 22, macOS `proc_pidinfo`). For Docker it runs
   `docker rm -f` on containers labelled `dev.metro.task` whose
   `dev.metro.runner.instance` is one of the state file's previous instances.
   The server marks those tasks `lost` (§3.6).
@@ -392,11 +391,33 @@ take effect at that exchange.
   runner is down). The desktop sweeps one identity (server and account) when
   its runner starts. Windows needs no sweep: the job object ends the task
   when the app dies, except for the known job-assignment race.
-- The group is signalled only while its leader is unreaped (`waitid` with
-  `WNOWAIT`, then kill the group, then reap), so a reused process group id
-  is never signalled. The desktop records every live table's tasks per
-  instance in one `tasks-state.json` (`{"v": 2, "instances": {…}}`), and
-  sweeps only instances no longer alive in the app.
+- **Desktop crash recovery is narrower than a live stop.** It opens a
+  Linux pidfd for a journal from this boot, checks the recorded identity and signals through that
+  handle only. Linux 6.9+ can direct a pidfd signal to the group. Where
+  pidfds work but group signalling does not, Metro stops only the leader;
+  descendants may remain. On macOS or if no pidfd is available, the
+  desktop does not signal a recovered PID or group: a separate identity
+  lookup followed by a numeric signal cannot rule out PID reuse.
+- While the runner runs, the group is signalled only while its leader is
+  verified to be the runner's own unreaped child (`waitid` with
+  `WNOHANG | WNOWAIT`: running, or exited and not yet reaped; the zombie
+  keeps the pid and so the group id). A leader that is no longer its child
+  (`ECHILD`) is never signalled again. After the shell exits, the group is
+  killed, the tree disarmed, and only then is the shell reaped. The
+  desktop records every live table's tasks per instance in one
+  `tasks-state.json` (`{"v": 2, "instances": {…}}`). On Unix a fixed
+  wrapper waits on a private pipe until the process identity has been
+  saved; EOF leaves the command unrun. A failed save stops and reaps the
+  child without announcing a start. Only instances no longer alive in
+  the app are swept.
+- **Handoff (desktop).** A table that is stopping (sign-out, switch, a new
+  registration) does so in the background. A new table for the same
+  server, account and runner sends no report, and its claim loop takes no
+  job, until the old table's last report is done (bounded by its drain
+  deadline). App exit starts stopping tasks first and gives the whole exit
+  (session close, task drain and last report, local server stop) one
+  deadline. A timed-out request can still have reached the server; strict
+  ordering in that case requires server-side instance fencing.
 - Self-update replaces the process: graceful shutdown first. See §9, Q5.
 
 ### 3.6 Server reconciliation of reports (in `crates/server/src/tasks.rs`)

@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use metro_connector::desktop::bridge::{self, ENV_TOKEN, ENV_URL};
-use metro_connector::desktop::core::{Desktop, DesktopConfig};
+use metro_connector::desktop::core::{Desktop, DesktopConfig, SHUTDOWN_DEADLINE};
 use metro_connector::desktop::local::{LocalWorkspaceHost, ToolsHook};
 use metro_connector::desktop::monitoring::{EventKind, Events};
 use metro_connector::desktop::store;
@@ -478,10 +478,7 @@ async fn launch(
     };
     // The UI is gone: nothing may keep serving on its behalf.
     bridge.stop().await;
-    let stopped = matches!(
-        tokio::time::timeout(Duration::from_secs(15), desktop.shutdown_confirmed()).await,
-        Ok(true)
-    );
+    let stopped = stop_desktop(&desktop).await;
     if !stopped {
         eprintln!("Metro: some on-device work did not stop in time; ending it");
     }
@@ -499,6 +496,16 @@ async fn launch(
     }
     drop(lock);
     Ok(Launched::Exit(exit_code(status)))
+}
+
+/// App exit: everything on-device (session, background tasks and their last
+/// report, the local server) stops within the core's deadline. `false`:
+/// something didn't stop in time.
+async fn stop_desktop(desktop: &Desktop) -> bool {
+    matches!(
+        tokio::time::timeout(SHUTDOWN_DEADLINE, desktop.shutdown_confirmed()).await,
+        Ok(true)
+    )
 }
 
 /// Local workspace tools (read-only folders per hosted Space) and this
@@ -661,5 +668,98 @@ mod no_proxy_tests {
         }
         assert_eq!(v.matches("localhost").count(), 1, "no duplicates");
         assert_eq!(ui_no_proxy("*"), "*");
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use metro_connector::desktop::core::{
+        Desktop, DesktopConfig, LOCAL_STOP_WAIT, SESSION_CLOSE_WAIT, SHUTDOWN_DEADLINE,
+    };
+    use metro_connector::desktop::local::{
+        BoxFut, LocalState, LocalWorkspace, LocalWorkspaceHost, SessionCtx, ToolsHook,
+    };
+    use metro_connector::desktop_tools::runner::EXIT_WAIT;
+
+    /// Each exit step takes as long as its budget allows, minus a little,
+    /// or (`stuck`) the background tasks never finish.
+    struct Slow {
+        stuck: bool,
+    }
+
+    impl ToolsHook for Slow {
+        fn handle<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a [u8],
+            _: Option<&'a SessionCtx>,
+        ) -> BoxFut<'a, (u16, serde_json::Value)> {
+            Box::pin(async { (404, serde_json::Value::Null) })
+        }
+        fn session_bound<'a>(&'a self, _: &'a SessionCtx) -> BoxFut<'a, ()> {
+            Box::pin(async {})
+        }
+        fn stop_all(&self) -> BoxFut<'_, ()> {
+            Box::pin(tokio::time::sleep(
+                SESSION_CLOSE_WAIT - Duration::from_secs(1),
+            ))
+        }
+        fn finish_background(&self) -> BoxFut<'_, ()> {
+            let stuck = self.stuck;
+            Box::pin(async move {
+                if stuck {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(EXIT_WAIT - Duration::from_secs(1)).await
+            })
+        }
+    }
+
+    impl LocalWorkspaceHost for Slow {
+        fn open(&self) -> BoxFut<'_, Result<LocalWorkspace, metro_connector::SafeError>> {
+            Box::pin(async { Err(metro_connector::SafeError::new("not in this test")) })
+        }
+        fn state(&self) -> LocalState {
+            LocalState::Stopped
+        }
+        fn shutdown(&self) -> BoxFut<'_, ()> {
+            Box::pin(tokio::time::sleep(LOCAL_STOP_WAIT - Duration::from_secs(1)))
+        }
+    }
+
+    fn desktop(t: &tempfile::TempDir, stuck: bool) -> Arc<Desktop> {
+        let root = t.path().join("desktop");
+        metro_connector::desktop::store::prepare_private_dir(&root).unwrap();
+        let mut cfg = DesktopConfig::new(
+            root,
+            true,
+            Some(Arc::new(Slow { stuck }) as Arc<dyn LocalWorkspaceHost>),
+        );
+        cfg.tools = Some(Arc::new(Slow { stuck }));
+        Desktop::new(cfg)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exit_waits_for_session_close_task_drain_and_local_server() {
+        let t = tempfile::tempdir().unwrap();
+        let d = desktop(&t, false);
+        let t0 = tokio::time::Instant::now();
+        // About 37 s of work: more than the old 15 s budget, within the new.
+        assert!(super::stop_desktop(&d).await);
+        assert!(t0.elapsed() > Duration::from_secs(15));
+        assert!(t0.elapsed() < SHUTDOWN_DEADLINE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exit_gives_up_at_the_deadline() {
+        let t = tempfile::tempdir().unwrap();
+        let d = desktop(&t, true);
+        let t0 = tokio::time::Instant::now();
+        assert!(!super::stop_desktop(&d).await);
+        assert_eq!(t0.elapsed(), SHUTDOWN_DEADLINE);
     }
 }

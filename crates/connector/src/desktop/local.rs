@@ -74,6 +74,11 @@ pub trait ToolsHook: Send + Sync + 'static {
     fn session_bound<'a>(&'a self, session: &'a SessionCtx) -> BoxFut<'a, ()>;
     /// Sign-out, account switch or app exit.
     fn stop_all(&self) -> BoxFut<'_, ()>;
+    /// App exit, before anything else: start stopping work that takes long
+    /// to end (background tasks), so it overlaps the other waits.
+    fn begin_shutdown(&self) -> BoxFut<'_, ()> {
+        Box::pin(async {})
+    }
     /// App exit, after `stop_all`: wait (bounded) for work `stop_all` left
     /// finishing in the background, such as background tasks being stopped.
     fn finish_background(&self) -> BoxFut<'_, ()> {

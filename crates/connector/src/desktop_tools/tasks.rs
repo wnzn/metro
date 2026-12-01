@@ -29,10 +29,9 @@
 //!   be reached, and a Stop or a refusal takes effect at the next answer.
 //! - **Crash cleanup** (Unix): `tasks-state.json` (mode 600) in the runner's
 //!   identity folder records each running task's process group, pid and
-//!   start time. When the next table starts there, it kills a recorded group
-//!   only if that pid still runs with the same start time, so a reused pid
-//!   is never signalled. On Windows the job object ends a task when the app
-//!   dies.
+//!   start time. Linux uses matching records from the current boot and only
+//!   signals through a pidfd. Without a stable handle recovery does not
+//!   signal; see design §3.5. Windows uses a job object.
 //! - **Platform**: [`host_platform`] is what the claim presence reports
 //!   (`platform`, with `features: ["tasks_v1"]`).
 
@@ -40,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs::File;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -49,7 +49,7 @@ use metro_runner_ext::tasks::{
     TaskReport,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
 
 use super::hosted::Hosted;
@@ -283,6 +283,18 @@ type StateMap = BTreeMap<String, Vec<(String, ProcRecord)>>;
 /// Instances whose table is alive in this process: never swept.
 static LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+#[cfg(target_os = "linux")]
+fn boot_id() -> Option<&'static str> {
+    static BOOT: OnceLock<Option<String>> = OnceLock::new();
+    BOOT.get_or_init(|| {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    })
+    .as_deref()
+}
+
 fn records(list: &Value) -> Vec<(String, ProcRecord)> {
     list.as_array()
         .map(Vec::as_slice)
@@ -313,6 +325,12 @@ impl StateFile {
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             return StateMap::new();
         };
+        // Process start times are measured since boot. Never use an old
+        // or unmarked journal to identify a process in this boot.
+        #[cfg(target_os = "linux")]
+        if boot_id().is_none() || boot_id() != v["boot_id"].as_str() {
+            return StateMap::new();
+        }
         if let Some(m) = v.get("instances").and_then(Value::as_object) {
             return m.iter().map(|(k, l)| (k.clone(), records(l))).collect();
         }
@@ -324,7 +342,7 @@ impl StateFile {
     }
 
     /// Call with `store_lock` held.
-    fn store(dir: &File, map: &StateMap) {
+    fn store(dir: &File, map: &StateMap) -> std::io::Result<()> {
         let instances: serde_json::Map<String, Value> = map
             .iter()
             .map(|(i, entries)| {
@@ -337,20 +355,36 @@ impl StateFile {
                 (i.clone(), Value::from(list))
             })
             .collect();
-        let data =
-            serde_json::to_vec(&json!({"v": 2, "instances": instances})).expect("serializable");
-        if super::store::write_atomic(dir, STATE_FILE, STATE_TMP, &data).is_err() {
+        let state = json!({"v": 2, "instances": instances});
+        #[cfg(target_os = "linux")]
+        let state = {
+            let mut state = state;
+            let boot = boot_id().ok_or_else(|| std::io::Error::other("missing Linux boot id"))?;
+            state["boot_id"] = json!(boot);
+            state
+        };
+        let data = serde_json::to_vec(&state).expect("serializable");
+        if data.len() as u64 > MAX_STATE_BYTES {
+            return Err(std::io::Error::other("the task journal is too large"));
+        }
+        let r = super::store::write_atomic(dir, STATE_FILE, STATE_TMP, &data);
+        if r.is_err() {
             eprintln!("metro-desktop: couldn't save the background tasks' state file");
         }
+        r
     }
 
     /// Replace `instance`'s entry with what `entries` returns, which is
     /// called with `store_lock` held, so a later snapshot is always written
     /// after an earlier one (never overwritten by it). Blocking.
-    fn update(&self, instance: &str, entries: impl FnOnce() -> Vec<(String, ProcRecord)>) {
+    fn update(
+        &self,
+        instance: &str,
+        entries: impl FnOnce() -> Vec<(String, ProcRecord)>,
+    ) -> std::io::Result<()> {
         let _g = lock(&self.store_lock);
         let entries = entries();
-        let Ok(dir) = (self.open)(true) else { return };
+        let dir = (self.open)(true)?;
         let mut map = Self::load(&dir);
         let before = map.get(instance).cloned();
         if entries.is_empty() {
@@ -359,8 +393,9 @@ impl StateFile {
             map.insert(instance.to_owned(), entries.clone());
         }
         if before != map.get(instance).cloned() {
-            Self::store(&dir, &map);
+            Self::store(&dir, &map)?;
         }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -390,7 +425,7 @@ impl StateFile {
                 killed += usize::from(kill_if_same(&p));
             }
         }
-        Self::store(&dir, &map);
+        let _ = Self::store(&dir, &map);
         killed
     }
 }
@@ -438,24 +473,80 @@ fn proc_identity(_pid: i64) -> Option<(i64, u64)> {
     None
 }
 
-/// Kill the recorded group only if its leader still runs with the same
-/// start time and group (a reused pid is never signalled).
+/// Crash recovery cannot rely on parent ownership. Signal only through a
+/// Linux pidfd, never a numeric pid or group id looked up separately.
 fn kill_if_same(p: &ProcRecord) -> bool {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
-        if p.pid <= 1 || p.pgid <= 1 || proc_identity(p.pid) != Some((p.pgid, p.start_time)) {
+        if p.pid <= 1 || p.pgid <= 1 || p.pid != p.pgid {
             return false;
         }
-        let Ok(pg) = libc::pid_t::try_from(p.pgid) else {
+        let Ok(pid) = libc::pid_t::try_from(p.pid) else {
             return false;
         };
-        // SAFETY: signals a process group verified just above.
-        unsafe { libc::kill(-pg, libc::SIGKILL) == 0 }
+        let Some(fd) = pidfd::open(pid) else {
+            return false;
+        };
+        if proc_identity(p.pid) != Some((p.pgid, p.start_time)) || !fd.alive() {
+            return false;
+        }
+        fd.kill()
     }
-    #[cfg(not(unix))]
+    #[cfg(not(target_os = "linux"))]
     {
         let _ = p;
         false
+    }
+}
+
+/// `pidfd_open` and `pidfd_send_signal` (Linux 5.3+), by syscall number.
+#[cfg(target_os = "linux")]
+mod pidfd {
+    pub struct Fd(libc::c_int);
+
+    /// `None` when the kernel has no pidfds or the process is gone.
+    pub fn open(pid: libc::pid_t) -> Option<Fd> {
+        // SAFETY: plain syscall; the returned descriptor is owned by `Fd`.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        (fd >= 0).then_some(Fd(fd as libc::c_int))
+    }
+
+    impl Fd {
+        fn send(&self, sig: libc::c_int, flags: libc::c_uint) -> bool {
+            // SAFETY: plain syscall on a descriptor we own.
+            let r = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    self.0,
+                    sig,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    flags,
+                )
+            };
+            r == 0
+        }
+
+        /// The process this pidfd was opened for is still alive.
+        pub fn alive(&self) -> bool {
+            self.send(0, 0)
+        }
+
+        pub fn kill(&self) -> bool {
+            // Linux 6.9+: the kernel resolves the group through the pidfd,
+            // not a reusable numeric pgid. Older kernels reject the flag:
+            // stop only the verified leader.
+            const PIDFD_SIGNAL_PROCESS_GROUP: libc::c_uint = 1 << 2;
+            self.send(libc::SIGKILL, PIDFD_SIGNAL_PROCESS_GROUP) || self.send(libc::SIGKILL, 0)
+        }
+    }
+
+    impl Drop for Fd {
+        fn drop(&mut self) {
+            // SAFETY: closing a descriptor we own.
+            unsafe {
+                libc::close(self.0);
+            }
+        }
     }
 }
 
@@ -489,13 +580,23 @@ struct Task {
     space_id: String,
     started_at: i64,
     out: Arc<Mutex<Ring>>,
-    /// The tail version the server acknowledged.
-    acked: Option<u64>,
+    /// What the server acknowledged: the output version and whether the
+    /// task was ended in that report. A running report's acknowledgement
+    /// never stands for the ended one (its final tail is still due).
+    acked: Option<(u64, bool)>,
     end: Option<TaskEnd>,
     stop: watch::Sender<Option<EndedReason>>,
     done: watch::Receiver<bool>,
     forget_on_end: bool,
     proc: Option<ProcRecord>,
+    published: bool,
+}
+
+impl Task {
+    /// Ended, and the server acknowledged a report holding its end.
+    fn end_acknowledged(&self) -> bool {
+        self.end.is_some() && matches!(self.acked, Some((_, true)))
+    }
 }
 
 #[derive(Default)]
@@ -508,63 +609,124 @@ struct Table {
     refuse: Option<&'static str>,
 }
 
-/// `(base, per entry)`: the most a report with no tasks, and each bare task
-/// entry, can take.
-fn report_bounds() -> (usize, usize) {
-    static B: OnceLock<(usize, usize)> = OnceLock::new();
+/// The most a report with no tasks can take.
+fn report_base() -> usize {
+    static B: OnceLock<usize> = OnceLock::new();
     *B.get_or_init(|| {
-        let max = wire::MAX_SAFE_INT;
-        let base = TaskReport {
+        TaskReport {
             instance: wire::instance_id(u64::MAX),
-            generation: max,
+            generation: wire::MAX_SAFE_INT,
             tasks: Vec::new(),
             reads: Vec::new(),
-        };
-        let entry = ReportedTask {
-            id: wire::task_id(u64::MAX),
-            space_id: "s".repeat(wire::MAX_SPACE_ID),
-            state: ReportedState::Ended,
-            started_at: max as i64,
-            output_bytes: max,
-            tail: None,
-            ended: Some(Ended {
+        }
+        .to_json()
+        .len()
+    })
+}
+
+/// The most this task's entry can take in a report without its tail (tails
+/// and read answers can always be left for a later report): its id, Space
+/// and start as they are, using the actual serialized end if available.
+/// Live entries reserve space for their eventual end and byte counter so
+/// the report still fits even if all running tasks end together.
+fn entry_bound(id: &str, space_id: &str, started_at: i64, end: Option<(&TaskEnd, u64)>) -> usize {
+    let max = wire::MAX_SAFE_INT as i64;
+    let (ended, ended_at, output_bytes) = match end {
+        Some((e, output_bytes)) => (e.ended, e.at, output_bytes),
+        None => (
+            Ended {
                 how: wire::EndedHow::Stopped,
                 code: Some(i64::from(i32::MIN)),
                 signal: None,
                 reason: Some(EndedReason::RunnerShutdown),
-            }),
-            ended_at: Some(max as i64),
-        };
-        (
-            base.to_json().len(),
-            serde_json::to_string(&entry).expect("json").len() + 1,
-        )
-    })
+            },
+            max,
+            wire::MAX_SAFE_INT,
+        ),
+    };
+    let entry = ReportedTask {
+        id: id.to_owned(),
+        space_id: space_id.to_owned(),
+        state: ReportedState::Ended,
+        started_at,
+        output_bytes,
+        tail: None,
+        ended: Some(ended),
+        ended_at: Some(ended_at.max(started_at)),
+    };
+    serde_json::to_string(&entry).expect("json").len() + 1
 }
 
-/// Whether a report listing `n` tasks always fits [`wire::MAX_REPORT_BYTES`]
-/// without tails and read answers.
-fn fits(n: usize) -> bool {
-    let (base, entry) = report_bounds();
-    base + n.saturating_mul(entry) <= wire::MAX_REPORT_BYTES
+fn task_bound(id: &str, task: &Task) -> usize {
+    entry_bound(
+        id,
+        &task.space_id,
+        task.started_at,
+        task.end.as_ref().map(|e| (e, lock(&task.out).total)),
+    )
 }
 
-fn admit(t: &Table, id: &str) -> Result<(), String> {
+// Room for at least one final tail even when every task ends together.
+// Clean text can at most double when JSON escapes its quotes, slashes, LF
+// and tabs. Without this slack, unacknowledged tails could never be sent.
+const BARE_BUDGET: usize = wire::MAX_REPORT_BYTES - (2 * wire::TAIL_BYTES + 10);
+
+/// The bare report's size bound with every entry now held.
+fn bound_now(t: &Table) -> usize {
+    report_base()
+        + t.tasks
+            .iter()
+            .map(|(id, x)| task_bound(id, x))
+            .sum::<usize>()
+}
+
+/// Room for task `id` in Space `space_id`: refused while the table refuses
+/// starts or already holds the id. The bare report (every entry, without
+/// tails or read answers) must stay within [`wire::MAX_REPORT_BYTES`],
+/// computed from the entries actually held; to make room, ended tasks whose
+/// end the server already acknowledged are dropped, oldest first (only
+/// their remaining output, kept for reads, goes with them).
+fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
     if let Some(why) = t.refuse {
         return Err(why.into());
     }
     if t.tasks.contains_key(id) {
         return Err(DUPLICATE.into());
     }
-    if !fits(t.tasks.len() + 1) {
+    let new = entry_bound(id, space_id, now_ms(), None);
+    let mut size = bound_now(t) + new;
+    if size <= BARE_BUDGET {
+        return Ok(());
+    }
+    let mut droppable: Vec<(Instant, String, usize)> = t
+        .tasks
+        .iter()
+        .filter(|(_, x)| x.end_acknowledged())
+        .map(|(i, x)| {
+            let e = x.end.as_ref().expect("ended");
+            (e.since, i.clone(), task_bound(i, x))
+        })
+        .collect();
+    droppable.sort();
+    let mut drop = Vec::new();
+    for (_, i, n) in droppable {
+        if size <= BARE_BUDGET {
+            break;
+        }
+        size -= n;
+        drop.push(i);
+    }
+    if size > BARE_BUDGET {
         let running = t.tasks.values().filter(|x| x.end.is_none()).count();
         return Err(format!(
-            "{CANT_REPORT}: it already holds {} tasks ({running} running, the rest ended in the \
-             last {} minutes), the most one report to the Metro server can list. Nothing was \
-             started. Stop a running task, or wait for ended ones to be dropped, then try again.",
+            "{CANT_REPORT}: one report cannot list its {} tasks ({running} running) plus a new \
+             one. Nothing was started. Stop a running task or wait for the server to confirm \
+             ended tasks, then try again.",
             t.tasks.len(),
-            wire::RETAIN_ENDED.as_secs() / 60,
         ));
+    }
+    for i in drop {
+        t.tasks.remove(&i);
     }
     Ok(())
 }
@@ -573,7 +735,8 @@ fn admit(t: &Table, id: &str) -> Result<(), String> {
 /// to put back if it doesn't.
 struct Sent {
     body: String,
-    tails: Vec<(String, u64)>,
+    /// `(task, output version, ended in this report)` for each tail sent.
+    tails: Vec<(String, u64, bool)>,
     answers: Vec<ReadAnswer>,
 }
 
@@ -589,6 +752,7 @@ struct Shared {
     instance: String,
     hosted: Hosted,
     table: Mutex<Table>,
+    closing: AtomicBool,
     wake: Notify,
     /// The runner token reports use and what its exchanges meant. Held for
     /// the whole of each report.
@@ -606,13 +770,13 @@ impl Shared {
     /// Record the running tasks' process groups in the state file, on a
     /// blocking thread. The table is read with the file's lock held, so
     /// writes land in the order of the snapshots they hold.
-    async fn save_state(self: &Arc<Self>) {
+    async fn save_state(self: &Arc<Self>) -> std::io::Result<()> {
         if self.state.is_none() {
-            return;
+            return Ok(());
         }
         let me = self.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let Some(sf) = &me.state else { return };
+        tokio::task::spawn_blocking(move || {
+            let Some(sf) = &me.state else { return Ok(()) };
             sf.update(&me.instance, || {
                 lock(&me.table)
                     .tasks
@@ -620,9 +784,10 @@ impl Shared {
                     .filter(|(_, t)| t.end.is_none())
                     .filter_map(|(id, t)| t.proc.map(|p| (id.clone(), p)))
                     .collect()
-            });
+            })
         })
-        .await;
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("the state file writer failed")))
     }
 
     /// Ask every running task to stop; `refuse` new starts from now on.
@@ -646,9 +811,10 @@ impl Shared {
     /// Ended tasks past their retention.
     fn expire(&self) {
         lock(&self.table).tasks.retain(|_, t| {
-            t.end
-                .as_ref()
-                .is_none_or(|e| e.since.elapsed() < wire::RETAIN_ENDED)
+            !t.end_acknowledged()
+                || t.end
+                    .as_ref()
+                    .is_none_or(|e| e.since.elapsed() < wire::RETAIN_ENDED)
         });
     }
 
@@ -676,13 +842,15 @@ impl Shared {
         let tasks: Vec<ReportedTask> = t
             .tasks
             .iter()
+            .filter(|(_, task)| task.published)
             .map(|(id, task)| {
                 let ring = lock(&task.out);
                 // Only a changed tail; an ended task's final tail until a
-                // report holding it was acknowledged (its end resets `acked`).
-                let changed = task.acked != Some(ring.version);
+                // report holding it *as ended* was acknowledged.
+                let ended = task.end.is_some();
+                let changed = task.acked != Some((ring.version, ended));
                 if changed {
-                    tails.push((id.clone(), ring.version));
+                    tails.push((id.clone(), ring.version, ended));
                 }
                 match &task.end {
                     None => ReportedTask::running(
@@ -719,7 +887,7 @@ impl Shared {
         };
         match report.shrink_to_fit() {
             Ok(deferred) => {
-                tails.retain(|(id, _)| !deferred.tails.contains(id));
+                tails.retain(|(id, _, _)| !deferred.tails.contains(id));
                 t.answers = deferred.reads;
                 Some(Sent {
                     body: report.to_json(),
@@ -744,9 +912,9 @@ impl Shared {
 
     fn apply(&self, orders: TaskOrders, sent: Sent) {
         let mut t = lock(&self.table);
-        for (id, version) in sent.tails {
+        for (id, version, ended) in sent.tails {
             if let Some(task) = t.tasks.get_mut(&id) {
-                task.acked = Some(version);
+                task.acked = Some((version, ended));
             }
         }
         let forget: HashSet<&String> = orders.forget.iter().collect();
@@ -818,7 +986,8 @@ fn request_stop(task: &Task, reason: EndedReason) {
     });
 }
 
-async fn channel(shared: Arc<Shared>) {
+async fn channel(shared: Arc<Shared>, gate: Gate) {
+    pass(gate).await;
     let mut first = true;
     loop {
         if !first {
@@ -827,6 +996,9 @@ async fn channel(shared: Arc<Shared>) {
         first = false;
         shared.expire();
         let mut cred = shared.cred.lock().await;
+        if shared.closing.load(Ordering::Acquire) {
+            return;
+        }
         let Some(token) = cred.token.clone() else {
             continue;
         };
@@ -850,8 +1022,9 @@ async fn channel(shared: Arc<Shared>) {
             continue;
         }
         match (outcome, answer) {
-            // An unusable body is like a transport failure: retry.
-            (ReportOutcome::Orders, Ok((_, body))) => match TaskOrders::parse(&body) {
+            // An unreadable or unusable body is like a transport failure:
+            // retry.
+            (ReportOutcome::Orders, Ok((_, Some(body)))) => match TaskOrders::parse(&body) {
                 Ok(orders) => shared.apply(orders, sent),
                 Err(_) => shared.unsent(sent),
             },
@@ -864,21 +1037,77 @@ async fn channel(shared: Arc<Shared>) {
 /// `SIGKILL` after [`wire::STOP_GRACE`]; Windows: end the job), kill what is
 /// left in its group once the shell is gone, read the rest of its output,
 /// and record how it ended.
-async fn supervise(
-    shared: Arc<Shared>,
+/// What a task's supervisor owns.
+struct Supervised {
     id: String,
-    mut child: tokio::process::Child,
-    mut tree: platform::Tree,
-    mut stop: watch::Receiver<Option<EndedReason>>,
+    child: tokio::process::Child,
+    tree: platform::Tree,
+    stop: watch::Receiver<Option<EndedReason>>,
     done: watch::Sender<bool>,
     readers: Vec<tokio::task::JoinHandle<()>>,
-) {
-    // The group is only ever signalled while the shell is unreaped (its pid
-    // keeps the group id from being reused); `wait_then_kill_group` kills
-    // what the shell left behind before reaping it and then disarms the
-    // tree.
+    /// The start job waiting for the task's record to be saved.
+    ready: tokio::sync::oneshot::Sender<Result<(), String>>,
+}
+
+/// Owns the task's process from the moment it is registered (a spawned
+/// task, so aborting the start job can't leave a "running" entry with
+/// nothing behind it). First saves the crash record, which the start job
+/// waits for: if that fails the process is killed and reaped and the entry
+/// removed. Then waits for the process, stops it when asked (`SIGTERM` to
+/// the group, `SIGKILL` after [`wire::STOP_GRACE`]; Windows: end the job),
+/// kills what is left in its group before reaping the shell, reads the rest
+/// of its output, and records how it ended.
+async fn supervise(shared: Arc<Shared>, sv: Supervised) {
+    let Supervised {
+        id,
+        mut child,
+        tree,
+        mut stop,
+        done,
+        readers,
+        ready,
+    } = sv;
+    let persisted = async {
+        shared.save_state().await?;
+        if cfg!(unix) {
+            let mut input = child
+                .stdin
+                .take()
+                .ok_or_else(|| std::io::Error::other("missing task execution gate"))?;
+            if stop.borrow().is_some() {
+                return Err(std::io::Error::other("the runner stopped before launch"));
+            }
+            input.write_all(b"go\n").await?;
+        }
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+    if let Err(e) = persisted {
+        platform::kill_before_wait(&mut child, &tree);
+        let _ = child.wait().await;
+        for r in readers {
+            r.abort();
+        }
+        lock(&shared.table).tasks.remove(&id);
+        let _ = shared.save_state().await;
+        shared.wake.notify_one();
+        let _ = done.send(true);
+        let _ = ready.send(Err(format!(
+            "couldn't save the task's record for crash cleanup ({:?}); it was stopped",
+            e.kind()
+        )));
+        return;
+    }
+    if let Some(task) = lock(&shared.table).tasks.get_mut(&id) {
+        task.published = true;
+    }
+    shared.wake.notify_one();
+    let _ = ready.send(Ok(()));
+    // The group is only ever signalled while the shell is verified unreaped
+    // (its pid keeps the group id from being reused); `wait_then_kill_group`
+    // kills what the shell left behind, disarms the tree, then reaps.
     let exited = tokio::select! {
-        s = platform::wait_then_kill_group(&mut child, &mut tree) => Some(s),
+        s = platform::wait_then_kill_group(&mut child, &tree) => Some(s),
         _ = stop.wait_for(Option::is_some) => None,
     };
     let status = match exited {
@@ -887,24 +1116,25 @@ async fn supervise(
             tree.terminate();
             let graceful = tokio::time::timeout(
                 wire::STOP_GRACE,
-                platform::wait_then_kill_group(&mut child, &mut tree),
+                platform::wait_then_kill_group(&mut child, &tree),
             )
             .await;
             match graceful {
                 Ok(s) => s,
                 Err(_) => {
-                    tree.kill();
-                    tree.disarm();
-                    let _ = child.start_kill();
+                    // Still unreaped (nothing reaped it yet): kill the
+                    // group, disarm, then reap.
+                    platform::kill_before_wait(&mut child, &tree);
                     child.wait().await
                 }
             }
         }
     };
-    for r in readers {
-        let abort = r.abort_handle();
-        if tokio::time::timeout(DRAIN, r).await.is_err() {
-            abort.abort();
+    let deadline = tokio::time::Instant::now() + DRAIN;
+    for mut r in readers {
+        if tokio::time::timeout_at(deadline, &mut r).await.is_err() {
+            r.abort();
+            let _ = r.await;
         }
     }
     drop(tree);
@@ -930,7 +1160,7 @@ async fn supervise(
         }
     };
     shared.finish(&id, ended);
-    shared.save_state().await;
+    let _ = shared.save_state().await;
     let _ = done.send(true);
 }
 
@@ -952,23 +1182,42 @@ fn exit_parts(s: &std::process::ExitStatus) -> (Option<i64>, Option<i32>) {
 // The host
 // ---------------------------------------------------------------------------
 
+/// What a new table waits for before it reports (and its runner before it
+/// claims): earlier tables of the same runner sending their last report.
+/// Each turns true, or closes, when done.
+pub type Gate = Vec<watch::Receiver<bool>>;
+
+/// Until every table in `gate` is done (each is bounded by its own drain
+/// deadline).
+pub async fn pass(gate: Gate) {
+    for mut g in gate {
+        let _ = g.wait_for(|d| *d).await;
+    }
+}
+
 /// The background tasks of one runner record (server, account, runner id),
 /// with their task channel.
 pub struct TaskHost {
     runner_id: String,
+    key: String,
     shared: Arc<Shared>,
     channel: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    gate: Gate,
 }
 
 impl TaskHost {
     /// A new, empty table for `runner_id`, reporting with `token`. With a
     /// state file, first kills what an earlier table there left running.
     /// Call inside a Tokio runtime.
+    /// `key` names the runner (server, account, runner id) for handoffs;
+    /// the table sends nothing until `gate` is passed.
     pub fn new(
         runner_id: &str,
+        key: &str,
         hosted: Hosted,
         token: Secret,
         state: Option<StateFile>,
+        gate: Gate,
     ) -> Arc<TaskHost> {
         let instance = wire::instance_id(rand::random());
         lock(&LIVE).insert(instance.clone());
@@ -989,6 +1238,7 @@ impl TaskHost {
             instance,
             hosted,
             table: Mutex::new(Table::default()),
+            closing: AtomicBool::new(false),
             wake: Notify::new(),
             cred: tokio::sync::Mutex::new(Cred {
                 token: Some(token),
@@ -996,16 +1246,22 @@ impl TaskHost {
             }),
             state,
         });
-        let channel = tokio::spawn(channel(shared.clone()));
+        let channel = tokio::spawn(channel(shared.clone(), gate.clone()));
         Arc::new(TaskHost {
             runner_id: runner_id.to_owned(),
+            key: key.to_owned(),
             shared,
             channel: Mutex::new(Some(channel)),
+            gate,
         })
     }
 
     pub fn runner_id(&self) -> &str {
         &self.runner_id
+    }
+
+    pub fn handoff_key(&self) -> &str {
+        &self.key
     }
 
     pub fn instance(&self) -> &str {
@@ -1054,32 +1310,45 @@ impl TaskHost {
         if !wire::valid_space_id(space_id) {
             return Err("the job doesn't name a valid Space".into());
         }
-        admit(&lock(&self.shared.table), &args.task_id)?;
+        admit(&mut lock(&self.shared.table), &args.task_id, space_id)?;
         let mut cmd = platform::task_command(&args.command, dir, path);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        cmd.stdin(if cfg!(unix) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
         // Spawned here, on a runtime worker thread (never a blocking-pool
-        // thread that may exit).
+        // thread that may exit). From here until the supervisor owns the
+        // child there is no await: nothing can be cancelled in between.
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("couldn't start the shell ({:?})", e.kind()))?;
-        let tree = match platform::Tree::new(&child) {
-            Ok(t) => t,
-            Err(_) => {
-                let _ = child.kill().await;
-                return Err("couldn't contain the command's processes; nothing was run".into());
-            }
+        let Ok(tree) = platform::Tree::new(&child) else {
+            // Dropping it kills the shell (`kill_on_drop`); Tokio reaps it.
+            let _ = child.start_kill();
+            return Err("couldn't contain the command's processes; nothing was run".into());
         };
         let proc = proc_record(&tree);
+        // Unix: without the group's identity a crash couldn't clean it up.
+        if cfg!(unix) && proc.is_none() {
+            platform::kill_before_wait(&mut child, &tree);
+            let _ = child.wait().await;
+            return Err(
+                "couldn't record the command's process for crash cleanup; nothing was left \
+                 running"
+                    .into(),
+            );
+        }
         let out = Arc::new(Mutex::new(Ring::default()));
         let (stop_tx, stop_rx) = watch::channel(None);
         let (done_tx, mut done_rx) = watch::channel(false);
         let started_at = now_ms();
         let registered = {
             let mut t = lock(&self.shared.table);
-            match admit(&t, &args.task_id) {
+            match admit(&mut t, &args.task_id, space_id) {
                 Err(e) => Err(e),
                 Ok(()) => {
                     t.generation += 1;
@@ -1095,6 +1364,7 @@ impl TaskHost {
                             done: done_rx.clone(),
                             forget_on_end: false,
                             proc,
+                            published: false,
                         },
                     );
                     Ok(t.generation)
@@ -1104,12 +1374,11 @@ impl TaskHost {
         let generation = match registered {
             Ok(g) => g,
             Err(e) => {
-                tree.kill();
-                let _ = child.kill().await;
+                platform::kill_before_wait(&mut child, &tree);
+                let _ = child.wait().await;
                 return Err(e);
             }
         };
-        self.shared.save_state().await;
         let readers = [
             child
                 .stdout
@@ -1123,16 +1392,26 @@ impl TaskHost {
         .into_iter()
         .flatten()
         .collect();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(supervise(
             self.shared.clone(),
-            args.task_id.clone(),
-            child,
-            tree,
-            stop_rx,
-            done_tx,
-            readers,
+            Supervised {
+                id: args.task_id.clone(),
+                child,
+                tree,
+                stop: stop_rx,
+                done: done_tx,
+                readers,
+                ready: ready_tx,
+            },
         ));
         self.shared.wake.notify_one();
+        // Acknowledged only once its crash record is saved.
+        match ready_rx.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return Err("lost track of the task while starting it".into()),
+        }
         let _ = tokio::time::timeout(wire::START_WAIT, done_rx.wait_for(|d| *d)).await;
         let t = lock(&self.shared.table);
         let ring = lock(&out);
@@ -1157,27 +1436,34 @@ impl TaskHost {
     /// Ask every task to stop (`runner_shutdown`) and refuse new starts, at
     /// once; [`TaskHost::shutdown`] then waits and sends the last report.
     pub fn begin_shutdown(&self) {
+        self.shared.closing.store(true, Ordering::Release);
         self.shared.stop_everything(SHUTTING_DOWN);
     }
 
     /// Stop every task (`runner_shutdown`), wait for them to end (at most
     /// about 8 s), send one last report (at most 5 s) and stop reporting.
     pub async fn shutdown(&self) {
+        self.shared.closing.store(true, Ordering::Release);
         let dones = self.shared.stop_everything(SHUTTING_DOWN);
         let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
         for mut d in dones {
             let _ = tokio::time::timeout_at(deadline, d.wait_for(|x| *x)).await;
         }
-        let channel = lock(&self.channel).take();
-        if let Some(c) = channel {
-            c.abort();
-            let _ = c.await;
-        }
-        let Ok(mut cred) =
-            tokio::time::timeout(Duration::from_secs(1), self.shared.cred.lock()).await
-        else {
+        // A replacement may itself be stopped before activation. It must
+        // not put even an empty final report ahead of its predecessor.
+        if self
+            .gate
+            .iter()
+            .any(|g| !*g.borrow() && g.has_changed().is_ok())
+        {
+            self.stop_channel().await;
             return;
-        };
+        }
+        // Give an already submitted report a chance to finish first. The
+        // channel cannot submit another once `closing` is set.
+        let cred = tokio::time::timeout(Duration::from_secs(1), self.shared.cred.lock()).await;
+        self.stop_channel().await;
+        let Ok(mut cred) = cred else { return };
         let Some(token) = cred.token.take() else {
             return;
         };
@@ -1190,7 +1476,15 @@ impl TaskHost {
         }
     }
 
-    #[cfg(test)]
+    async fn stop_channel(&self) {
+        let channel = lock(&self.channel).take();
+        if let Some(c) = channel {
+            c.abort();
+            let _ = c.await;
+        }
+    }
+
+    #[cfg(all(test, unix))]
     fn read_now(&self, id: &str, offset: Option<u64>, max: u32) -> Option<ReadAnswer> {
         let t = lock(&self.shared.table);
         let order = ReadOrder {

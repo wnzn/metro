@@ -59,6 +59,87 @@ pub fn err(status: u16, code: &'static str, message: impl AsRef<str>) -> BridgeE
 mod tests {
     use super::*;
 
+    /// Records the exit steps in order; `finish_background` and the local
+    /// server's stop take a while.
+    struct Steps(Arc<Mutex<Vec<&'static str>>>);
+
+    impl crate::desktop::local::ToolsHook for Steps {
+        fn handle<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a [u8],
+            _: Option<&'a crate::desktop::local::SessionCtx>,
+        ) -> crate::desktop::local::BoxFut<'a, (u16, Value)> {
+            Box::pin(async { (404, Value::Null) })
+        }
+        fn session_bound<'a>(
+            &'a self,
+            _: &'a crate::desktop::local::SessionCtx,
+        ) -> crate::desktop::local::BoxFut<'a, ()> {
+            Box::pin(async {})
+        }
+        fn stop_all(&self) -> crate::desktop::local::BoxFut<'_, ()> {
+            Box::pin(async { self.0.lock().unwrap().push("tools.stop_all") })
+        }
+        fn begin_shutdown(&self) -> crate::desktop::local::BoxFut<'_, ()> {
+            Box::pin(async { self.0.lock().unwrap().push("tools.begin_shutdown") })
+        }
+        fn finish_background(&self) -> crate::desktop::local::BoxFut<'_, ()> {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                self.0.lock().unwrap().push("tools.finish_background");
+            })
+        }
+    }
+
+    impl crate::desktop::local::LocalWorkspaceHost for Steps {
+        fn open(
+            &self,
+        ) -> crate::desktop::local::BoxFut<
+            '_,
+            Result<crate::desktop::local::LocalWorkspace, crate::SafeError>,
+        > {
+            Box::pin(async { Err(crate::SafeError::new("not in this test")) })
+        }
+        fn state(&self) -> crate::desktop::local::LocalState {
+            crate::desktop::local::LocalState::Stopped
+        }
+        fn shutdown(&self) -> crate::desktop::local::BoxFut<'_, ()> {
+            Box::pin(async { self.0.lock().unwrap().push("local.shutdown") })
+        }
+    }
+
+    #[tokio::test]
+    async fn app_exit_starts_stopping_tasks_first_and_waits_for_them_before_the_local_server() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("desktop");
+        store::prepare_private_dir(&root).unwrap();
+        let steps = Arc::new(Mutex::new(Vec::new()));
+        let mut cfg = DesktopConfig::new(
+            root,
+            true,
+            Some(Arc::new(Steps(steps.clone())) as Arc<dyn LocalWorkspaceHost>),
+        );
+        cfg.tools = Some(Arc::new(Steps(steps.clone())));
+        let desktop = Desktop::new(cfg);
+        assert!(desktop.shutdown_confirmed().await);
+        assert_eq!(
+            *steps.lock().unwrap(),
+            [
+                "tools.begin_shutdown",
+                "tools.stop_all",
+                "tools.finish_background",
+                "local.shutdown"
+            ]
+        );
+        // The budget covers every part.
+        assert_eq!(
+            SHUTDOWN_DEADLINE,
+            SESSION_CLOSE_WAIT + crate::desktop_tools::runner::EXIT_WAIT + LOCAL_STOP_WAIT
+        );
+    }
+
     #[tokio::test]
     async fn direct_catalog_failure_records_one_local_diagnostic() {
         let t = tempfile::tempdir().unwrap();
@@ -274,6 +355,19 @@ pub type Opener = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// How long the default browser may take to come up before Metro reports it.
 const BROWSER_WAIT: Duration = Duration::from_secs(30);
+
+/// App exit, closing the session: its workers and sign-ins stop.
+pub const SESSION_CLOSE_WAIT: Duration = Duration::from_secs(15);
+/// App exit, stopping the local server.
+pub const LOCAL_STOP_WAIT: Duration = Duration::from_secs(10);
+/// App exit's whole budget, which the launcher gives
+/// [`Desktop::shutdown_confirmed`]: closing the session, the built-in
+/// runner's background tasks ending and sending their last report
+/// ([`crate::desktop_tools::runner::EXIT_WAIT`]; they start first, so this
+/// part overlaps the session close), and the local server stopping.
+pub const SHUTDOWN_DEADLINE: Duration = SESSION_CLOSE_WAIT
+    .saturating_add(crate::desktop_tools::runner::EXIT_WAIT)
+    .saturating_add(LOCAL_STOP_WAIT);
 /// How long a bridge request waits for sign-in preparation to finish.
 const PREPARE_WAIT: Duration = Duration::from_secs(45);
 
@@ -758,9 +852,9 @@ impl Desktop {
         l.task = Some(task);
     }
 
-    /// Stop one worker and wait (bounded) for it to end.
-    async fn stop_worker(&self, name: &str) {
-        let task = {
+    /// Tell a worker to stop and take its join handle.
+    fn begin_worker_stop(&self, name: &str) -> Option<JoinHandle<()>> {
+        {
             let mut st = lock(&self.state);
             st.epoch += 1;
             let epoch = st.epoch;
@@ -776,11 +870,21 @@ impl Desktop {
                 }
                 None => None,
             }
-        };
+        }
+    }
+
+    /// Stop one worker and wait (bounded) for it to end.
+    async fn stop_worker(&self, name: &str) {
+        Self::wait_worker_stop(
+            self.begin_worker_stop(name),
+            tokio::time::Instant::now() + Duration::from_secs(5),
+        )
+        .await;
+    }
+
+    async fn wait_worker_stop(task: Option<JoinHandle<()>>, deadline: tokio::time::Instant) {
         if let Some(mut t) = task
-            && tokio::time::timeout(Duration::from_secs(5), &mut t)
-                .await
-                .is_err()
+            && tokio::time::timeout_at(deadline, &mut t).await.is_err()
         {
             // Stuck in a provider call: drop it (cancels its requests and,
             // for Claude Code, kills the CLI's process group).
@@ -810,12 +914,10 @@ impl Desktop {
         for n in &names {
             self.cancel_login(n);
         }
-        let mut waits = Vec::new();
-        for n in &names {
-            waits.push(self.stop_worker(n));
-        }
-        for w in waits {
-            w.await;
+        let waits: Vec<_> = names.iter().map(|n| self.begin_worker_stop(n)).collect();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        for task in waits {
+            Self::wait_worker_stop(task, deadline).await;
         }
         lock(&self.state).live.clear();
     }
@@ -989,7 +1091,13 @@ impl Desktop {
         let _ = self.shutdown_confirmed().await;
     }
 
+    /// Within [`SHUTDOWN_DEADLINE`]: background tasks start stopping first,
+    /// then the session closes, the tasks finish (last report) and the local
+    /// server stops.
     pub async fn shutdown_confirmed(&self) -> bool {
+        if let Some(t) = &self.cfg.tools {
+            t.begin_shutdown().await;
+        }
         self.close_session().await;
         // Background tasks of this computer's runner, stopping since the
         // sign-out above: let them end and send their last report.
