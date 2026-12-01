@@ -71,15 +71,6 @@ fn arguments_are_checked() {
             cursor: None
         }
     );
-    // L4 cursors carry the traversal timestamp, revision and retention cut.
-    let cursor = "10.0.1.0.0.-5.tk-0123456789abcdef";
-    assert_eq!(
-        parse(TaskTool::List, &json!({"state": "all", "cursor": cursor})).unwrap(),
-        Call::List {
-            all: true,
-            cursor: Some(cursor.into())
-        }
-    );
     assert!(parse(TaskTool::List, &json!({"state": "ended"})).is_err());
     assert!(parse(TaskTool::List, &json!({"cursor": "nope"})).is_err());
     assert_eq!(
@@ -112,6 +103,203 @@ fn arguments_are_checked() {
         assert!(parse(TaskTool::Output, &bad).is_err(), "{bad}");
     }
     assert!(parse(TaskTool::Stop, &json!({"task_id": "t", "x": 1})).is_err());
+}
+
+fn insert_test_task(conn: &Connection, sid: &str, agent: &str, label: String) -> String {
+    let Inserted::Task { id, .. } = crate::tasks::insert_starting_in(
+        conn,
+        &NewTask {
+            space_id: sid.into(),
+            room_id: crate::db::LOBBY_ID.into(),
+            started_by: "alice".into(),
+            agent_id: agent.into(),
+            run_id: "run-test".into(),
+            label: Some(label),
+            command: "echo ready".into(),
+            expected_fence: None,
+        },
+    )
+    .unwrap() else {
+        panic!("fixture task should insert");
+    };
+    id
+}
+
+#[test]
+fn list_budget_uses_the_last_emitted_row_in_the_same_snapshot() {
+    use crate::tasks::{Cursor, ListFilter, Tasks, list_page_in};
+    let db = Db::open_in_memory().unwrap();
+    let sid = db.create_space("alice", "Web", 10).unwrap().id;
+    db.set_runner_token(&sid, b"test hash").unwrap().unwrap();
+    let mut conn = db.lock();
+    let here = crate::db::LOBBY_ID;
+    for n in 0..6 {
+        insert_test_task(&conn, &sid, "agent", format!("{n}{}", "<>".repeat(29)));
+    }
+    let tasks = Tasks::new();
+    let page = |conn: &mut Connection, after: Option<Cursor>, max| {
+        let tx = conn.transaction().unwrap();
+        model_list_page(
+            &tx,
+            &tasks,
+            ListPage {
+                sid: &sid,
+                here,
+                filter: ListFilter::All,
+                after,
+                max,
+            },
+        )
+        .unwrap()
+    };
+    let expected: Vec<_> = list_page_in(&conn, &sid, ListFilter::All, Some(here), None, 50)
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert!(
+        page(&mut conn, None, 200).is_none(),
+        "do not skip a row that cannot fit"
+    );
+    let max = 1_200;
+    let mut after = None;
+    let mut actual = Vec::new();
+    let mut pages = 0;
+    while let Some(result) = page(&mut conn, after.take(), max) {
+        assert!(result.text.len() <= max);
+        assert!(!result.task_ids.is_empty());
+        let rows: Vec<_> = result
+            .text
+            .lines()
+            .filter(|s| s.starts_with("- "))
+            .collect();
+        assert_eq!(rows.len(), result.task_ids.len());
+        for (line, id) in rows.iter().zip(&result.task_ids) {
+            assert!(line.starts_with(&format!("- {id} ")));
+            assert!(line.ends_with("bytes of output"));
+            assert!(line.contains(r"\u003c\u003e"), "{line}");
+            assert!(!line.contains(['<', '>']));
+        }
+        actual.extend(result.task_ids);
+        pages += 1;
+        let Some((_, suffix)) = result.text.rsplit_once("and cursor \"") else {
+            break;
+        };
+        let token = suffix.strip_suffix("\".").unwrap();
+        let args = json!({"state": "all", "cursor": token});
+        assert_eq!(
+            parse(TaskTool::List, &args).unwrap(),
+            Call::List {
+                all: true,
+                cursor: Some(token.into()),
+            }
+        );
+        after = Some(Cursor::parse(token).unwrap());
+        if pages == 1 {
+            insert_test_task(&conn, &sid, "agent", "new since first page".into());
+        }
+        assert!(pages < expected.len(), "the cursor must advance");
+    }
+    assert!(pages > 1);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn revocation_after_collection_withholds_result_from_rig() {
+    use crate::auth::{AuthFailure, AuthFuture, HumanAuth};
+    use std::sync::Arc;
+    struct NoAuth;
+    impl HumanAuth for NoAuth {
+        fn identity<'a>(&'a self, _: &'a str) -> AuthFuture<'a> {
+            Box::pin(async { Err(AuthFailure::Rejected("fixture".into())) })
+        }
+        fn namespace(&self) -> &str {
+            "dev"
+        }
+    }
+    let db = Db::open_in_memory().unwrap();
+    let sid = db.create_space("alice", "Web", 10).unwrap().id;
+    let generation = db.set_runner_token(&sid, b"fixture").unwrap().unwrap() as i64;
+    let agent_id = crate::space_agents::list_in(&db.lock(), &sid).unwrap()[0]
+        .id
+        .clone();
+    let tid = insert_test_task(&db.lock(), &sid, &agent_id, "WITHHELD_TASK_TITLE".into());
+    let state = AppState::new(
+        crate::Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: ":memory:".into(),
+            model: None,
+            limits: crate::Limits::default(),
+            org_admins: vec![],
+        },
+        db.clone(),
+        Arc::new(NoAuth),
+    )
+    .await
+    .unwrap();
+    let runner_key = format!("space:{sid}");
+    // Store capability via the same database row that the live gate reads.
+    db.lock()
+        .execute(
+            "INSERT INTO runner_hosts (runner_key, platform, features, generation, reported_at)
+         VALUES (?1, 'null', '[\"tasks_v1\"]', ?2, ?3)",
+            params![runner_key, generation, now_ms()],
+        )
+        .unwrap();
+    let b = TaskBinding {
+        state,
+        space_id: sid.clone(),
+        room_id: crate::db::LOBBY_ID.into(),
+        initiator: Author {
+            id: Some("alice".into()),
+            name: "Alice".into(),
+        },
+        turn: Activity::agent("run-test", "Metro"),
+        request: String::new(),
+        agent_id: agent_id.clone(),
+        clock: Default::default(),
+    };
+    let (collected, barrier) = tokio::sync::oneshot::channel();
+    let (resume, gate) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        b.call_before_delivery(TaskTool::List, json!({}), async {
+            collected.send(()).unwrap();
+            gate.await.unwrap();
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), barrier)
+        .await
+        .unwrap()
+        .unwrap();
+    {
+        let conn = db.lock();
+        conn.execute(
+            "UPDATE space_agents SET tools = '[]' WHERE id = ?1",
+            [&agent_id],
+        )
+        .unwrap();
+        let mut stmt = conn.prepare("SELECT text FROM space_events WHERE space_id = ?1 AND kind IN ('tool_call', 'tool_result') ORDER BY id").unwrap();
+        let activity = stmt
+            .query_map([&sid], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(activity.len(), 2);
+        assert_eq!(activity[1], "workspace.task_list ok");
+        assert!(
+            activity
+                .iter()
+                .all(|s| !s.contains(&tid) && !s.contains("WITHHELD_TASK_TITLE"))
+        );
+    }
+    resume.send(()).unwrap();
+    let error = task.await.unwrap().unwrap_err();
+    assert!(
+        error.to_string().contains("background task access changed"),
+        "{error}"
+    );
 }
 
 #[test]
