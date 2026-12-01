@@ -757,7 +757,7 @@ export function TaskCard(props: Testable & {
       <If when={props.meta?.length || props.metaLeading}>
         <View class="flex-row flex-wrap items-center gap-(--space-1)" testID={id("meta")}>
           {props.metaLeading}
-          <Text class={cx(textClass.xs, "flex-shrink min-w-0 text-muted-foreground")}>{(props.meta ?? []).join(" · ")}</Text>
+          <Text class={cx(textClass.xs, "shrink min-w-0 text-muted-foreground")}>{(props.meta ?? []).join(" · ")}</Text>
         </View>
       </If>
       <If when={props.command}>
@@ -825,7 +825,6 @@ function TaskDisclosure(props: { label: string; expanded: boolean; onPress: () =
       class={cx("self-start rounded-(--radius-sm) px-[2px] hover:bg-muted", focusRingClass)}
       onPress={props.onPress}
       accessibilityLabel={props.label}
-      accessibilityState={{ expanded: props.expanded }}
       testID={props.testID}
     >
       <Text class={cx(textClass.xs, "text-link")}>{props.label}</Text>

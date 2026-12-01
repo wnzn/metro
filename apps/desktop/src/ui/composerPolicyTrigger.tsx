@@ -81,7 +81,6 @@ export function ComposerPolicyTrigger(props: {
           disabled={props.disabled || props.busy}
           testID={props.testID}
           accessibilityLabel={props.busy ? props.busyLabel ?? props.accessibilityLabel : props.accessibilityLabel}
-          accessibilityState={{ busy: !!props.busy }}
           tooltip={<Text class={tooltipClass}>{props.tooltip ?? "Agent commands"}</Text>}
         >
           <Icon name="server" size={14} color="muted" />
