@@ -407,11 +407,15 @@ take effect at that exchange.
   (`ECHILD`) is never signalled again. After the shell exits, the group is
   killed. For background tasks on Linux the runner then checks for live
   group members while the leader is still unreaped; this requires a visible
-  `/proc` in the runner's PID namespace. It disarms before reaping and
-  never signals that numeric group afterward. If it times out or can't
-  inspect the group (including on macOS), it reports cleanup as unconfirmed
-  and preserves the recovery record. Foreground shell jobs do not wait for
-  this additional check. The
+  `/proc` in the runner's PID namespace and `openat2` support. The scan
+  stays on the verified procfs mount, refuses masked entries, and uses
+  bounded reads with the same deadline as shutdown's group check. The
+  runner disarms before reaping and never signals that numeric group
+  afterward. If it times out or can't inspect the group (including on
+  macOS), it reports cleanup as unconfirmed and preserves the recovery
+  record. A start result still carries the shell's exit status if observed;
+  it does not certify cleanup. Foreground shell jobs do not wait for this
+  additional check. The
   desktop stores one private, size-bounded record per Unix process in
   its identity folder's `task-journal-v3/`; there is no aggregate
   journal admission limit. A fixed wrapper waits on a private pipe until

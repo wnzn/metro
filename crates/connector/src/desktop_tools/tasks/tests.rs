@@ -1057,6 +1057,59 @@ async fn the_command_and_report_wait_for_the_crash_record() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn quick_exit_with_an_unknown_group_probe_preserves_status_and_journal() {
+    let (hosted, _) = fake().await;
+    let state = folder();
+    let file = state.file.try_clone().unwrap();
+    let sf = StateFile {
+        open: Arc::new(move |_| file.try_clone()),
+        store_lock: Arc::default(),
+    };
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        hosted,
+        Secret::new("metro_rt_v2_a"),
+        Some(sf),
+        Vec::new(),
+    );
+    let work = folder();
+    let args = StartArgs {
+        task_id: tid(57),
+        command: "exit 0".into(),
+        label: None,
+    };
+    let outcome = host
+        .start_observed(
+            SID,
+            &args,
+            &work.file,
+            &work.path,
+            Arc::new(TaskObservation::with_unknown_probe()),
+        )
+        .await
+        .unwrap();
+    let parsed = StartResult::parse(outcome.to_json().as_bytes()).unwrap();
+    assert_eq!(parsed.state, StartState::Exited);
+    assert_eq!(parsed.exit_code, Some(0));
+    assert!(parsed.signal.is_none());
+    assert!(!host.shutdown().await);
+    let record = format!("{}_{}.json", host.instance(), args.task_id);
+    assert!(state.path.join(journal::DIR).join(record).is_file());
+}
+
+#[test]
+fn missing_exit_status_is_not_an_exited_start_result() {
+    let unknown = TaskObservation::default();
+    assert!(start_exit(&unknown, false).is_err());
+    assert_eq!(
+        start_exit(&unknown, true).unwrap(),
+        (StartState::Running, None, None)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn aborting_a_start_job_leaves_a_supervised_task() {
     let (hosted, _f) = fake().await;
     let host = host(hosted);

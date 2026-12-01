@@ -57,7 +57,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
 
 use super::hosted::Hosted;
-use super::shell::platform;
+use super::shell::{TaskObservation, platform};
 use crate::Secret;
 
 /// How long output is still read after the process group was killed.
@@ -939,6 +939,7 @@ struct Supervised {
     proc: Option<ProcRecord>,
     child: tokio::process::Child,
     tree: platform::Tree,
+    observation: Arc<TaskObservation>,
     stop: watch::Receiver<Option<EndedReason>>,
     done: watch::Sender<Option<bool>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
@@ -960,6 +961,7 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
         proc,
         mut child,
         tree,
+        observation,
         mut stop,
         done,
         readers,
@@ -981,9 +983,7 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     }
     .await;
     if let Err(e) = persisted {
-        let confirmed = platform::kill_then_confirm_task(&mut child, &tree)
-            .await
-            .is_ok();
+        let confirmed = platform::kill_then_confirm_task(&mut child, &tree, &observation).await;
         if !confirmed {
             shared.unconfirmed.store(true, Ordering::Release);
         }
@@ -1014,21 +1014,21 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     // (its pid keeps the group id from being reused). Task cleanup checks
     // for live group members while that identity remains pinned.
     let exited = tokio::select! {
-        s = platform::wait_then_confirm_task(&mut child, &tree) => Some(s),
+        s = platform::wait_then_confirm_task(&mut child, &tree, &observation) => Some(s),
         _ = stop.wait_for(Option::is_some) => None,
     };
-    let status = match exited {
+    let confirmed = match exited {
         Some(s) => s,
         None => {
             tree.terminate();
             let graceful = tokio::time::timeout(
                 wire::STOP_GRACE,
-                platform::wait_then_confirm_task(&mut child, &tree),
+                platform::wait_then_confirm_task(&mut child, &tree, &observation),
             )
             .await;
             match graceful {
                 Ok(s) => s,
-                Err(_) => platform::kill_then_confirm_task(&mut child, &tree).await,
+                Err(_) => platform::kill_then_confirm_task(&mut child, &tree, &observation).await,
             }
         }
     };
@@ -1039,7 +1039,7 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
             let _ = r.await;
         }
     }
-    let confirmed = status.is_ok();
+    let status = observation.status();
     drop(tree);
     // A stop asked for while it was ending still counts as a stop.
     let reason = *stop.borrow();
@@ -1047,7 +1047,7 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
         shared.unconfirmed.store(true, Ordering::Release);
     }
     let ended = match (confirmed, status) {
-        (true, Ok(s)) => {
+        (true, Some(s)) => {
             let (code, signal) = exit_parts(&s);
             match reason {
                 Some(r) => Ended {
@@ -1084,6 +1084,24 @@ fn exit_parts(s: &std::process::ExitStatus) -> (Option<i64>, Option<i32>) {
         }
     }
     (None, None)
+}
+
+fn start_exit(
+    observation: &TaskObservation,
+    running: bool,
+) -> Result<(StartState, Option<i64>, Option<i32>), String> {
+    if let Some(status) = observation.status() {
+        let (code, signal) = exit_parts(&status);
+        if code.is_some() != signal.is_some() {
+            return Ok((StartState::Exited, code, signal));
+        }
+        return Err("the shell exited without a usable exit status".into());
+    }
+    if running {
+        Ok((StartState::Running, None, None))
+    } else {
+        Err("the shell's exit status could not be observed".into())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1216,6 +1234,18 @@ impl TaskHost {
         dir: &File,
         path: &Path,
     ) -> Result<StartResult, String> {
+        self.start_observed(space_id, args, dir, path, Arc::default())
+            .await
+    }
+
+    async fn start_observed(
+        &self,
+        space_id: &str,
+        args: &StartArgs,
+        dir: &File,
+        path: &Path,
+        observation: Arc<TaskObservation>,
+    ) -> Result<StartResult, String> {
         if !wire::valid_space_id(space_id) {
             return Err("the job doesn't name a valid Space".into());
         }
@@ -1304,6 +1334,7 @@ impl TaskHost {
                 proc,
                 child,
                 tree,
+                observation: observation.clone(),
                 stop: stop_rx,
                 done: done_tx,
                 readers,
@@ -1320,12 +1351,13 @@ impl TaskHost {
         let _ = tokio::time::timeout(wire::START_WAIT, done_rx.wait_for(Option::is_some)).await;
         let t = lock(&self.shared.table);
         let ring = lock(&out);
-        let (state, exit_code, signal) = match t.tasks.get(&args.task_id).map(|x| &x.end) {
-            Some(None) => (StartState::Running, None, None),
-            Some(Some(e)) => (StartState::Exited, e.ended.code, e.ended.signal),
-            // Forgotten at the server's request while starting.
-            None => (StartState::Exited, None, None),
-        };
+        let running = t
+            .tasks
+            .get(&args.task_id)
+            .is_some_and(|task| task.end.is_none())
+            && done_rx.borrow().is_none()
+            && done_rx.has_changed().is_ok();
+        let (state, exit_code, signal) = start_exit(&observation, running)?;
         Ok(StartResult {
             task_id: args.task_id.clone(),
             instance: self.shared.instance.clone(),
