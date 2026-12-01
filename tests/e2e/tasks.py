@@ -28,6 +28,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
@@ -817,6 +818,43 @@ def check_docker_runner_start(runner, state, env, deadline):
         raise RuntimeError(f"Docker runner startup check failed (status {checked.returncode}); {hint}")
 
 
+_DOCKER_TOOL_DIAGNOSTIC = re.compile(
+    r"\b(?:workspace\.shell|stdout|stderr|ok|failed|docker|oci runtime|runc|"
+    r"error response from daemon|unable to start container process|permission denied|"
+    r"invalid mount config|bind source path does not exist|"
+    r"operation not permitted|no such file or directory|not supported|"
+    r"cgroup(?:s|2)?|cpu|memory(?:-swap)?|pids|systemd|mount|sandbox|"
+    r"no route to host|network unreachable|connection refused|timed out|wget|"
+    r"shell-network-denied|unexpected-shell-network|metro-task-http-ok)\b",
+    re.IGNORECASE,
+)
+_SHELL_EXIT = re.compile(r"exit: (-?[0-9]{1,3}|signal [0-9]{1,3})", re.ASCII)
+
+
+def require_networkless_shell(result):
+    # Report only fixed diagnostic vocabulary and a numeric exit status:
+    # Docker errors may include paths, environment values or credentials.
+    lines = ["".join(c for c in line if c.isprintable()).strip()
+             for line in result[:4096].splitlines()]
+    exit_line = next((line for line in lines if _SHELL_EXIT.fullmatch(line)), None)
+    checks = {
+        "exit-zero": exit_line == "exit: 0",
+        "denial-marker-present": "shell-network-denied" in lines,
+        "http-marker-absent": "metro-task-http-ok" not in result,
+        "unexpected-success-marker-absent": "unexpected-shell-network" not in result,
+    }
+    if all(checks.values()):
+        return
+    failed = ", ".join(name for name, passed in checks.items() if not passed)
+    excerpt = " ".join(match.group().lower()
+                       for match in _DOCKER_TOOL_DIAGNOSTIC.finditer(" ".join(lines)))[:240]
+    raise RuntimeError(
+        f"foreground Docker shell probe failed [{failed}]; "
+        f"reported exit={exit_line or '(missing)'}; "
+        f"safe excerpt: {excerpt or '(no recognized text)'}"
+    )
+
+
 def run_docker_network(server, runner, timeout):
     """Docker CI only: real default-bridge HTTP vs. a networkless shell."""
     image = os.environ["METRO_TEST_TASK_DOCKER_IMAGE"]
@@ -824,7 +862,16 @@ def run_docker_network(server, runner, timeout):
             "the Docker test needs a pinned Node Alpine fixture image")
     deadline = time.monotonic() + timeout
     alice = secrets.token_hex(24)
-    with temp_state() as directory, ExitStack() as stack:
+    # The Actions service uses PrivateTmp, but its separate Docker daemon
+    # resolves host bind mounts in its own namespace. RUNNER_TEMP is under
+    # the shared runner work tree, not the service's private /tmp.
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    try:
+        state_dir = (tempfile.TemporaryDirectory(prefix="metro-docker-task-", dir=runner_temp)
+                     if runner_temp else temp_state())
+    except OSError:
+        raise RuntimeError("Docker fixture could not create its state; check RUNNER_TEMP permissions") from None
+    with state_dir as directory, ExitStack() as stack:
         docker_bin, docker_env = docker_fixture_env(directory, deadline)
 
         def docker(*args, hint):
@@ -836,6 +883,17 @@ def run_docker_network(server, runner, timeout):
                 raise RuntimeError(f"Docker fixture {args[0]} could not complete; {hint}") from None
             require(result.returncode == 0, f"Docker fixture {args[0]} failed; {hint}")
             return result.stdout.strip()
+
+        state = Path(directory)
+        workspace = state / "workspace"
+        workspace.mkdir()
+        (workspace / "bind-probe").write_text("metro-docker-workspace\n", encoding="ascii")
+        mounted = docker("run", "--pull=never", "--rm", "--network=none", "--user", "65534:65534",
+                         "--mount", f"type=bind,source={workspace},target=/workspace,readonly",
+                         "--entrypoint", "/bin/cat", image, "/workspace/bind-probe",
+                         hint="the Docker daemon must see and read the workspace bind mount; "
+                              "use a shared RUNNER_TEMP rather than service-private /tmp")
+        require(mounted == "metro-docker-workspace", "Docker bind-mount probe returned the wrong workspace")
 
         fixture = docker("run", "--pull=never", "--rm", "-d", "--network", "bridge", image,
                          "node", "-e", "setTimeout(() => process.exit(0), 90000); "
@@ -861,9 +919,6 @@ def run_docker_network(server, runner, timeout):
             raise RuntimeError("Docker fixture did not get an IPv4 address on the default bridge") from None
         require(host.is_private and not host.is_loopback, "fixture is not on a private bridge")
         fetch = f"wget -qO- -T 3 http://{host}:8080/"
-        state = Path(directory)
-        workspace = state / "workspace"
-        workspace.mkdir()
         model = TaskModel()
         env = clean_env(directory)
         port, children = start_server(stack, server, state, env, {"alice": alice}, model, deadline)
@@ -894,9 +949,7 @@ def run_docker_network(server, runner, timeout):
         test_task_id = []
 
         def check_no_network(result):
-            require("exit: 0" in result and "shell-network-denied" in result
-                    and "metro-task-http-ok" not in result and "unexpected-shell-network" not in result,
-                    "foreground shell was not isolated from the HTTP fixture")
+            require_networkless_shell(result)
             return model.call("workspace_task_start", command=fetch, label="Docker HTTP probe")
 
         def started(result):
