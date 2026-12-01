@@ -535,6 +535,8 @@ pub mod kind {
     /// A shell approval was decided, expired or cancelled. JSON text; run
     /// activity like [`SHELL_APPROVAL`].
     pub const SHELL_APPROVAL_RESOLVED: &str = "shell_approval_resolved";
+    /// Composer shell-policy change: system activity, not a message.
+    pub const SHELL_MODE_CHANGED: &str = "shell_mode_changed";
     /// An agent asks the person who started its run to let it use their
     /// browser, or open a private address ([`crate::browser`]). JSON text;
     /// run activity like [`SHELL_APPROVAL`].
