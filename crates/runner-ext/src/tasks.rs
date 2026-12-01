@@ -10,10 +10,28 @@
 //!   either side can add some later.
 //! - [`StartArgs`] and [`StartResult`]: the `workspace.task_start` job.
 //! - [`TaskReport`] (runner → server, `POST /v1/runner/tasks`) and
-//!   [`TaskOrders`] (its `200` answer), with bounds. Both ignore unknown
-//!   fields (a newer peer may add one) but validate every field they know.
+//!   [`TaskOrders`] (its `200` answer), with bounds. Both are parsed entry by
+//!   entry ([`TaskReport::parse_lenient`], [`TaskOrders::parse`]), so one bad
+//!   entry never wedges the channel; unknown fields are ignored and every
+//!   known field is validated.
 //! - [`clean_output`] and [`tail_of`]: how a runner turns raw process output
 //!   into text that may be sent anywhere.
+//!
+//! **Forward compatibility.** Unknown fields are ignored, and an unknown
+//! task state, end or reason parses as an `Unknown` variant (the server
+//! treats the task as ended and failed for an unknown reason). That only
+//! keeps an older peer working. Any new semantics (a new state, order or
+//! field that one side must act on) needs a new feature name (such as
+//! `tasks_v2`) announced in the presence body, and is used only when the
+//! other side announced it.
+//!
+//! **Rendering.** Everything here is untrusted text even after validation:
+//! - output (tails, read text) goes into a delimited block such as
+//!   `<task-output id=…>…</task-output>`, and the renderer must escape or
+//!   neutralize anything in it that looks like the closing delimiter;
+//! - `os_version` passes a strict character filter, but letters and spaces
+//!   can still spell an instruction, so prompts show it as a quoted
+//!   reported value (`reports OS version "…"`), never as Metro's own words.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -116,7 +134,10 @@ pub fn instance_id(random: u64) -> String {
 }
 
 /// A Space id as runners accept it (it names a directory): 1..=64 bytes of
-/// `[a-z0-9_-]`, starting with `[a-z0-9]`.
+/// `[a-z0-9_-]`, starting with `[a-z0-9]`. This is the shared rule: the
+/// standalone runner (`client::valid_space_id`) and the desktop runner
+/// (`desktop_tools::store::valid_space_id`) should reuse it rather than keep
+/// their own copies.
 pub fn valid_space_id(id: &str) -> bool {
     let b = id.as_bytes();
     !b.is_empty()
@@ -302,7 +323,8 @@ fn os_version_char(c: char) -> bool {
 /// A received `os_version`: kept only if, once trimmed, it is 1..=64
 /// characters, all from `[A-Za-z0-9 ._()/+-]`. Anything else is dropped as a
 /// whole (this is the prompt-injection guard: no quotes, newlines, colons,
-/// brackets or non-ASCII ever reach a prompt).
+/// brackets or non-ASCII ever reach a prompt). Letters and spaces can still
+/// spell words, so render it as a quoted reported value.
 pub fn valid_os_version(s: &str) -> Option<String> {
     let t = s.trim();
     (!t.is_empty() && t.len() <= MAX_OS_VERSION && t.chars().all(os_version_char))
@@ -456,61 +478,79 @@ pub fn add_to_presence(runner: &mut Map<String, Value>, platform: &Platform, fea
 // Output text
 // ---------------------------------------------------------------------------
 
+/// The most an unterminated OSC, DCS, APC, PM or SOS string swallows before
+/// the rest of the output shows again (a newline also ends it).
+pub const MAX_ESCAPE_STRING: usize = 1024;
+
 /// Turn raw process output into text that may be sent anywhere: lossy UTF-8,
-/// ANSI escape sequences (CSI, OSC, other `ESC x`) removed, `\r\n` and a lone
-/// `\r` made `\n`, and every other control character except `\n` and `\t`
-/// replaced by U+FFFD. The result is at most [`CLEAN_EXPANSION`] times the
-/// input's length.
+/// ANSI escape sequences (CSI, OSC and other string sequences, other `ESC x`)
+/// removed, `\r\n` and a lone `\r` made `\n`, and every other control
+/// character except `\n` and `\t`, and every invisible or bidirectional
+/// formatting character (as refused in labels, for example U+202E, U+2066 to
+/// U+2069, U+2028), replaced by U+FFFD. A malformed or unterminated escape
+/// sequence never swallows a newline, and a string sequence swallows at most
+/// [`MAX_ESCAPE_STRING`] bytes. The result is at most [`CLEAN_EXPANSION`]
+/// times the input's length.
+///
+/// Cleaned text is still untrusted: whoever puts it inside a delimited block
+/// (such as `<task-output id=…>…</task-output>` in a prompt) must escape or
+/// neutralize anything in it that looks like the closing delimiter.
 pub fn clean_output(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let mut out = String::with_capacity(text.len());
     let mut it = text.chars().peekable();
     while let Some(c) = it.next() {
         match c {
-            '\u{1b}' => match it.peek() {
+            '\u{1b}' => match it.peek().copied() {
                 Some('[') => {
                     // CSI: parameters and intermediates, then a final byte.
+                    // Anything else ends it unconsumed (so a newline stays).
                     it.next();
-                    for c in it.by_ref() {
+                    while let Some(&c) = it.peek() {
                         if ('\u{40}'..='\u{7e}').contains(&c) {
+                            it.next();
                             break;
                         }
                         if !('\u{20}'..='\u{3f}').contains(&c) {
-                            // Malformed: drop it with the sequence.
                             break;
                         }
+                        it.next();
                     }
                 }
-                Some(']') | Some('P') | Some('_') | Some('^') | Some('X') => {
-                    // OSC, DCS, APC, PM, SOS: up to BEL or ST (`ESC \`).
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    // OSC, DCS, APC, PM, SOS: up to BEL or ST (`ESC \`), a
+                    // newline (kept) or MAX_ESCAPE_STRING bytes.
                     it.next();
-                    while let Some(c) = it.next() {
+                    let mut eaten = 0usize;
+                    while let Some(&c) = it.peek() {
+                        if c == '\n' || eaten >= MAX_ESCAPE_STRING {
+                            break;
+                        }
+                        it.next();
                         if c == '\u{7}' {
                             break;
                         }
                         if c == '\u{1b}' {
-                            if it.peek() == Some(&'\\') {
-                                it.next();
-                            }
+                            it.next_if_eq(&'\\');
                             break;
                         }
+                        eaten += c.len_utf8();
                     }
                 }
                 Some(_) => {
-                    // `ESC`, any intermediates (0x20..=0x2f), one final.
+                    // `ESC`, any intermediates (0x20..=0x2f), one final
+                    // (0x30..=0x7e). Anything else is left in the text.
                     while it.next_if(|c| ('\u{20}'..='\u{2f}').contains(c)).is_some() {}
-                    it.next();
+                    it.next_if(|c| ('\u{30}'..='\u{7e}').contains(c));
                 }
                 None => {}
             },
             '\r' => {
-                if it.peek() == Some(&'\n') {
-                    it.next();
-                }
+                it.next_if_eq(&'\n');
                 out.push('\n');
             }
             '\n' | '\t' => out.push(c),
-            c if c.is_control() => out.push('\u{fffd}'),
+            c if c.is_control() || is_format_char(c) => out.push('\u{fffd}'),
             c => out.push(c),
         }
     }
@@ -518,9 +558,11 @@ pub fn clean_output(raw: &[u8]) -> String {
 }
 
 /// Whether text is as [`clean_output`] makes it: no control characters
-/// other than `\n` and `\t`.
+/// other than `\n` and `\t`, and no invisible or bidirectional formatting
+/// characters.
 pub fn is_clean_text(s: &str) -> bool {
-    !s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+    !s.chars()
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || is_format_char(c))
 }
 
 /// The last at most `max` bytes of `s`, starting on a character boundary.
@@ -594,6 +636,17 @@ fn check_exit_code(code: i64) -> Result<(), String> {
         return Err("invalid exit code".into());
     }
     Ok(())
+}
+
+/// The exit code to report from a raw platform status code (both runners):
+/// on Windows the `u32` exit code (`ExitStatus::code()` gives it as an
+/// `i32`, so `0xC0000005` arrives negative), elsewhere the code as it is.
+pub fn exit_code_from(raw: i32) -> i64 {
+    if cfg!(windows) {
+        i64::from(raw as u32)
+    } else {
+        i64::from(raw)
+    }
 }
 
 fn check_signal(sig: i32) -> Result<(), String> {
@@ -685,8 +738,8 @@ impl StartResult {
             StartState::Running if self.exit_code.is_some() || self.signal.is_some() => {
                 Err("a running task has no exit code or signal".into())
             }
-            StartState::Exited if self.exit_code.is_some() && self.signal.is_some() => {
-                Err("an exit has a code or a signal, not both".into())
+            StartState::Exited if self.exit_code.is_some() == self.signal.is_some() => {
+                Err("an exit has a code or a signal (exactly one)".into())
             }
             _ => {
                 if let Some(c) = self.exit_code {
@@ -714,6 +767,11 @@ impl StartResult {
 pub enum ReportedState {
     Running,
     Ended,
+    /// A value this version doesn't know (a newer runner). The server treats
+    /// the task as ended and failed for an unknown reason. Runners never
+    /// send it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -725,6 +783,10 @@ pub enum EndedHow {
     Stopped,
     /// The runner lost track of it (`reason`).
     Failed,
+    /// A value this version doesn't know: treated as `failed` with an
+    /// unknown reason. Runners never send it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -738,6 +800,10 @@ pub enum EndedReason {
     ServerUnknown,
     /// `failed`: waiting for the process failed.
     WaitFailed,
+    /// A value this version doesn't know (with `stopped`, `failed` or an
+    /// unknown `how`). Runners never send it.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How a task ended: `{"how": "exited", "code": 1}`,
@@ -811,13 +877,18 @@ impl Ended {
                     EndedReason::Requested
                         | EndedReason::RunnerShutdown
                         | EndedReason::ServerUnknown
+                        | EndedReason::Unknown
                 )
             ),
             EndedHow::Failed => {
-                self.reason == Some(EndedReason::WaitFailed)
-                    && self.code.is_none()
+                matches!(
+                    self.reason,
+                    Some(EndedReason::WaitFailed | EndedReason::Unknown)
+                ) && self.code.is_none()
                     && self.signal.is_none()
             }
+            // A newer runner's end: bounds were checked above.
+            EndedHow::Unknown => true,
         };
         if !ok {
             return Err("invalid ended: how, reason and code don't match".into());
@@ -847,6 +918,56 @@ pub struct ReportedTask {
 }
 
 impl ReportedTask {
+    /// Runner side: a running task.
+    pub fn running(
+        id: &str,
+        space_id: &str,
+        started_at: i64,
+        output_bytes: u64,
+        tail: Option<String>,
+    ) -> ReportedTask {
+        ReportedTask {
+            id: id.into(),
+            space_id: space_id.into(),
+            state: ReportedState::Running,
+            started_at,
+            output_bytes,
+            tail,
+            ended: None,
+            ended_at: None,
+        }
+    }
+
+    /// Runner side: an ended task. It always carries its final tail, and
+    /// `ended_at` is `max(now, started_at)`, so a clock step back never
+    /// produces an end before the start.
+    pub fn ended(
+        id: &str,
+        space_id: &str,
+        started_at: i64,
+        output_bytes: u64,
+        final_tail: String,
+        ended: Ended,
+        now: i64,
+    ) -> ReportedTask {
+        ReportedTask {
+            id: id.into(),
+            space_id: space_id.into(),
+            state: ReportedState::Ended,
+            started_at,
+            output_bytes,
+            tail: Some(final_tail),
+            ended: Some(ended),
+            ended_at: Some(now.max(started_at)),
+        }
+    }
+
+    /// Whether the server should treat it as ended (`ended`, or a state
+    /// this version doesn't know).
+    pub fn is_ended(&self) -> bool {
+        self.state != ReportedState::Running
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !valid_task_id(&self.id) {
             return Err("invalid task id".into());
@@ -862,9 +983,16 @@ impl ReportedTask {
             (ReportedState::Running, None, None) => Ok(()),
             (ReportedState::Ended, Some(end), Some(at)) => {
                 end.validate().map_err(|m| e(&m))?;
+                // An end before the start (a clock step) is accepted.
                 check_time(at, "ended_at").map_err(|m| e(&m))?;
-                if at < self.started_at {
-                    return Err(e("ended before it started"));
+                Ok(())
+            }
+            (ReportedState::Unknown, end, at) => {
+                if let Some(end) = end {
+                    end.validate().map_err(|m| e(&m))?;
+                }
+                if let Some(at) = at {
+                    check_time(at, "ended_at").map_err(|m| e(&m))?;
                 }
                 Ok(())
             }
@@ -1045,8 +1173,83 @@ impl TaskReport {
         serde_json::to_string(self).expect("json")
     }
 
+    /// Server side: parse a report entry by entry, so one bad entry never
+    /// wedges the channel. Only a body that can't be used at all is an
+    /// error (too large, not a JSON object, a bad `instance` or `gen`,
+    /// `tasks` or `reads` not an array); answer it with `400` (`413` when
+    /// too large), which makes the runner stop everything
+    /// ([`ReportOutcome::StopAll`]).
+    ///
+    /// A task entry that doesn't parse or validate, or whose id is listed
+    /// more than once, is left out of [`LenientReport::report`] and its id
+    /// (when it is a valid task id) goes to `rejected_tasks`: put those in
+    /// `stop` + `forget`. A rejected read answer's id (when valid) goes to
+    /// `rejected_reads`: fail the waiting read. Entries without a usable id
+    /// are only counted.
+    pub fn parse_lenient(body: &[u8]) -> Result<LenientReport, String> {
+        if body.len() > MAX_REPORT_BYTES {
+            return Err(format!(
+                "task report is larger than {MAX_REPORT_BYTES} bytes"
+            ));
+        }
+        let v: Value = serde_json::from_slice(body).map_err(|e| json_error("task report", e))?;
+        let Some(o) = v.as_object() else {
+            return Err("invalid task report: must be a JSON object".into());
+        };
+        let instance = o.get("instance").and_then(Value::as_str).unwrap_or("");
+        if !valid_instance(instance) {
+            return Err("invalid instance".into());
+        }
+        let Some(generation) = o
+            .get("gen")
+            .and_then(Value::as_u64)
+            .filter(|&g| g <= MAX_SAFE_INT)
+        else {
+            return Err("invalid gen".into());
+        };
+        let list = |k: &str| -> Result<&[Value], String> {
+            match o.get(k) {
+                None | Some(Value::Null) => Ok(&[]),
+                Some(Value::Array(a)) => Ok(a),
+                Some(_) => Err(format!("invalid task report: `{k}` must be an array")),
+            }
+        };
+        let (tasks, rejected_tasks, unnamed_tasks) = lenient_entries(
+            list("tasks")?,
+            valid_task_id,
+            |v| {
+                serde_json::from_value::<ReportedTask>(v.clone())
+                    .ok()
+                    .filter(|t| t.validate().is_ok())
+            },
+            |t: &ReportedTask| t.id.clone(),
+        );
+        let (reads, rejected_reads, unnamed_reads) = lenient_entries(
+            list("reads")?,
+            valid_read_id,
+            |v| {
+                serde_json::from_value::<ReadAnswer>(v.clone())
+                    .ok()
+                    .filter(|r| r.validate().is_ok())
+            },
+            |r: &ReadAnswer| r.id.clone(),
+        );
+        Ok(LenientReport {
+            report: TaskReport {
+                instance: instance.to_owned(),
+                generation,
+                tasks,
+                reads,
+            },
+            rejected_tasks,
+            rejected_reads,
+            unnamed_rejects: unnamed_tasks + unnamed_reads,
+        })
+    }
+
     /// Runner side: make the report fit [`MAX_REPORT_BYTES`] by leaving out
-    /// tails (largest first), then read answers (largest first). Task
+    /// running tasks' tails (largest first), then read answers (largest
+    /// first), then ended tasks' final tails (largest first). Task
     /// entries are never left out (a report is a full list). Returns what
     /// was left out, or an error if the bare task list alone is too large.
     pub fn shrink_to_fit(&mut self) -> Result<Deferred, String> {
@@ -1068,27 +1271,35 @@ impl TaskReport {
                     .map(|s| (i, ",\"tail\":".len() + json_len(s)))
             })
             .collect();
-        tails.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
-        for (i, n) in tails {
-            if size <= MAX_REPORT_BYTES {
-                break;
+        // Running tasks' tails first, then reads, then ended tasks' final
+        // tails, each largest first. The running estimate never undercounts
+        // (removing the last read also drops the `"reads"` key).
+        tails.sort_by_key(|&(i, n)| (self.tasks[i].is_ended(), std::cmp::Reverse(n)));
+        let (running, ended): (Vec<_>, Vec<_>) = tails
+            .into_iter()
+            .partition(|&(i, _)| !self.tasks[i].is_ended());
+        let mut drop_tails = |tails: Vec<(usize, usize)>, size: &mut usize, me: &mut Self| {
+            for (i, n) in tails {
+                if *size <= MAX_REPORT_BYTES {
+                    break;
+                }
+                me.tasks[i].tail = None;
+                deferred.tails.push(me.tasks[i].id.clone());
+                *size -= n;
             }
-            self.tasks[i].tail = None;
-            deferred.tails.push(self.tasks[i].id.clone());
-            size -= n;
-        }
+        };
+        drop_tails(running, &mut size, self);
         self.reads
             .sort_by_key(|r| std::cmp::Reverse(r.text.as_ref().map_or(0, String::len)));
+        let mut dropped_reads = Vec::new();
         while size > MAX_REPORT_BYTES && !self.reads.is_empty() {
             let r = self.reads.remove(0);
             size -= serde_json::to_string(&r).expect("json").len() + 1;
-            deferred.reads.push(r);
+            dropped_reads.push(r);
         }
+        drop_tails(ended, &mut size, self);
+        deferred.reads = dropped_reads;
         size = self.to_json().len();
-        while size > MAX_REPORT_BYTES && !self.reads.is_empty() {
-            deferred.reads.push(self.reads.remove(0));
-            size = self.to_json().len();
-        }
         if size > MAX_REPORT_BYTES {
             return Err(format!(
                 "{} tasks don't fit in one report of {MAX_REPORT_BYTES} bytes",
@@ -1158,15 +1369,50 @@ pub struct TaskOrders {
 }
 
 impl TaskOrders {
-    /// Parse and validate orders (runner side). Unknown fields are ignored.
+    /// Parse orders (runner side), entry by entry: every valid `stop` and
+    /// `forget` id is kept and a malformed one is skipped; a malformed or
+    /// duplicate read order is skipped, and read orders beyond
+    /// [`MAX_READS_PER_ORDER`] valid ones are ignored (the server asks again
+    /// if it still waits). Unknown fields are ignored. The result always
+    /// passes [`TaskOrders::validate`].
+    ///
+    /// Only a body that can't be used at all (too large, not JSON, not an
+    /// object) is an error: treat it like a transport failure and retry.
     pub fn parse(body: &[u8]) -> Result<TaskOrders, String> {
-        check_body(body, "task orders")?;
-        let o: TaskOrders =
-            serde_json::from_slice(body).map_err(|e| json_error("task orders", e))?;
-        o.validate()?;
-        Ok(o)
+        if body.len() > MAX_REPORT_BYTES {
+            return Err(format!(
+                "task orders are larger than {MAX_REPORT_BYTES} bytes"
+            ));
+        }
+        let v: Value = serde_json::from_slice(body).map_err(|e| json_error("task orders", e))?;
+        let Some(o) = v.as_object() else {
+            return Err("invalid task orders: must be a JSON object".into());
+        };
+        let array = |k: &str| o.get(k).and_then(Value::as_array).map_or(&[][..], |a| a);
+        let ids = |k: &str| -> Vec<String> {
+            let mut seen = BTreeSet::new();
+            array(k)
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|id| valid_task_id(id) && seen.insert(*id))
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut seen = BTreeSet::new();
+        let reads = array("reads")
+            .iter()
+            .filter_map(|v| serde_json::from_value::<ReadOrder>(v.clone()).ok())
+            .filter(|r| r.validate().is_ok() && seen.insert(r.id.clone()))
+            .take(MAX_READS_PER_ORDER)
+            .collect();
+        Ok(TaskOrders {
+            stop: ids("stop"),
+            forget: ids("forget"),
+            reads,
+        })
     }
 
+    /// Server side: check orders before sending them.
     pub fn validate(&self) -> Result<(), String> {
         if self
             .stop
@@ -1201,11 +1447,14 @@ impl TaskOrders {
 pub enum ReportOutcome {
     /// `200`: apply the orders.
     Orders,
-    /// `401` (credential refused) or `404`/`405` (the server doesn't know
-    /// tasks): stop every task and stop reporting.
+    /// Fail closed, stopping every task and then reporting no more:
+    /// - `401`: the credential was refused;
+    /// - `404`/`405`: the server doesn't know tasks;
+    /// - `400`/`413`/`422`: the server can't use the report at all, and
+    ///   retrying the same report would never succeed.
     StopAll,
-    /// Anything else, and transport failures: retry; never stop because of
-    /// it.
+    /// Anything else (`5xx`, `429`, other statuses) and transport failures:
+    /// retry, never stopping because of it.
     Retry,
 }
 
@@ -1213,10 +1462,61 @@ impl ReportOutcome {
     pub fn of_status(status: u16) -> ReportOutcome {
         match status {
             200 => ReportOutcome::Orders,
-            401 | 404 | 405 => ReportOutcome::StopAll,
+            400 | 401 | 404 | 405 | 413 | 422 => ReportOutcome::StopAll,
             _ => ReportOutcome::Retry,
         }
     }
+}
+
+/// [`TaskReport::parse_lenient`]'s result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LenientReport {
+    /// The valid entries (it passes [`TaskReport::validate`]).
+    pub report: TaskReport,
+    /// Task ids whose entry was invalid or listed more than once: put them in
+    /// `stop` + `forget`.
+    pub rejected_tasks: Vec<String>,
+    /// Read ids whose answer was invalid or listed more than once: fail the
+    /// waiting read.
+    pub rejected_reads: Vec<String>,
+    /// Invalid entries without a usable id (for a log line).
+    pub unnamed_rejects: usize,
+}
+
+/// Split entries into valid ones and the rejected ids. An id listed more
+/// than once is rejected, with every entry that carries it.
+fn lenient_entries<T>(
+    entries: &[Value],
+    valid_id: fn(&str) -> bool,
+    parse: impl Fn(&Value) -> Option<T>,
+    id_of: impl Fn(&T) -> String,
+) -> (Vec<T>, Vec<String>, usize) {
+    let id_at = |v: &Value| {
+        v.get("id")
+            .and_then(Value::as_str)
+            .filter(|id| valid_id(id))
+            .map(str::to_owned)
+    };
+    let mut count = std::collections::BTreeMap::<String, usize>::new();
+    for v in entries {
+        if let Some(id) = id_at(v) {
+            *count.entry(id).or_default() += 1;
+        }
+    }
+    let mut ok = Vec::new();
+    let mut rejected = BTreeSet::new();
+    let mut unnamed = 0;
+    for v in entries {
+        let id = id_at(v);
+        match (parse(v), id) {
+            (Some(t), Some(id)) if id_of(&t) == id && count[&id] == 1 => ok.push(t),
+            (_, Some(id)) => {
+                rejected.insert(id);
+            }
+            (_, None) => unnamed += 1,
+        }
+    }
+    (ok, rejected.into_iter().collect(), unnamed)
 }
 
 // ---------------------------------------------------------------------------
@@ -1491,13 +1791,32 @@ mod tests {
         );
         assert_eq!(clean_output(b"\xff\xfeok"), "\u{fffd}\u{fffd}ok");
         assert_eq!(clean_output("\u{9b}x".as_bytes()), "\u{fffd}x");
-        // Malformed CSI drops the sequence and the offending char.
-        assert_eq!(clean_output(b"\x1b[12\nnext"), "next");
+        // A malformed or cut escape never swallows a newline.
+        assert_eq!(clean_output(b"\x1b[12\nnext"), "\nnext");
+        assert_eq!(clean_output(b"a\x1b\nb"), "a\nb");
+        assert_eq!(clean_output(b"a\x1b(\nb"), "a\nb");
+        assert_eq!(clean_output(b"a\x1b]0;title\nb"), "a\nb");
+        assert_eq!(clean_output(b"a\x1bP\r\nb"), "a\nb");
+        assert_eq!(clean_output("a\u{1b}\u{e9}b".as_bytes()), "a\u{e9}b");
+        // An unterminated string sequence swallows at most 1 KiB.
+        let mut long = b"\x1b]".to_vec();
+        long.extend(std::iter::repeat_n(b'x', MAX_ESCAPE_STRING + 10));
+        assert_eq!(clean_output(&long), "x".repeat(10));
+        // Bidirectional and invisible formatting characters are replaced.
+        for c in [
+            '\u{202e}', '\u{202a}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{2028}',
+            '\u{2029}', '\u{200b}', '\u{200f}', '\u{feff}', '\u{061c}', '\u{00ad}',
+        ] {
+            let s = format!("a{c}b");
+            assert_eq!(clean_output(s.as_bytes()), "a\u{fffd}b", "{c:?}");
+            assert!(!is_clean_text(&s), "{c:?}");
+        }
         for raw in [
             &b"\x1b[31m\x00\r\x07"[..],
             b"\xff\xff\xff",
             b"",
             "\u{1b}\u{85}\u{2028}".as_bytes(),
+            "\u{2066}\u{202e}x".as_bytes(),
         ] {
             let c = clean_output(raw);
             assert!(is_clean_text(&c), "{c:?}");
@@ -1705,13 +2024,52 @@ mod tests {
         let mut t = ended(TK, Ended::exited_code(0));
         t.ended_at = None;
         cases.push(("ended without ended_at", t));
-        let mut t = ended(TK, Ended::exited_code(0));
-        t.ended_at = Some(1);
-        cases.push(("ended before start", t));
         cases.push(("bad end", ended(TK, Ended::exited_signal(0))));
+        let mut t = ended(TK, Ended::exited_code(0));
+        t.state = ReportedState::Unknown;
+        t.ended = Some(Ended::exited_signal(0));
+        cases.push(("unknown state, bad end", t));
         for (what, t) in cases {
             assert!(parse(vec![t]).is_err(), "{what}");
         }
+        // A clock step back: an end before the start is accepted.
+        let mut t = ended(TK, Ended::exited_code(0));
+        t.ended_at = Some(1);
+        assert!(parse(vec![t]).is_ok());
+        // The runner constructor never produces one.
+        let t = ReportedTask::ended(
+            TK,
+            "s-1",
+            5_000,
+            3,
+            "bye".into(),
+            Ended::exited_code(0),
+            4_000,
+        );
+        assert_eq!(t.ended_at, Some(5_000));
+        assert_eq!(t.tail.as_deref(), Some("bye"));
+        assert!(t.is_ended());
+        let t = ReportedTask::ended(
+            TK,
+            "s-1",
+            5_000,
+            3,
+            String::new(),
+            Ended::wait_failed(),
+            9_000,
+        );
+        assert_eq!(t.ended_at, Some(9_000));
+        let r = ReportedTask::running(TK, "s-1", 5_000, 0, None);
+        assert!(!r.is_ended());
+        assert!(parse(vec![r, t]).is_err(), "duplicate id");
+        // An unknown state from a newer runner, with or without end fields.
+        let mut t = running(TK);
+        t.state = ReportedState::Unknown;
+        assert!(parse(vec![t.clone()]).is_ok());
+        assert!(t.is_ended());
+        t.ended = Some(Ended::stopped(EndedReason::Unknown));
+        t.ended_at = Some(9);
+        assert!(parse(vec![t]).is_ok());
         assert!(parse(vec![running(TK), running(TK)]).is_err(), "duplicate");
         assert!(parse(vec![running(TK)]).is_ok());
         assert!(parse(vec![ended(TK, Ended::exited_code(0))]).is_ok());
@@ -1743,15 +2101,6 @@ mod tests {
             r#"{"gen": 1, "tasks": []}"#,
             &format!(r#"{{"instance": "{RI}", "gen": -1, "tasks": []}}"#),
             &format!(r#"{{"instance": "{RI}", "gen": 1, "tasks": [{{"id": "{TK}"}}]}}"#),
-            &format!(
-                r#"{{"instance": "{RI}", "gen": 1, "tasks": [{{"id": "{TK}", "space_id": "s",
-                     "state": "paused", "started_at": 1, "output_bytes": 0}}]}}"#
-            ),
-            &format!(
-                r#"{{"instance": "{RI}", "gen": 1, "tasks": [{{"id": "{TK}", "space_id": "s",
-                     "state": "ended", "started_at": 1, "output_bytes": 0, "ended_at": 2,
-                     "ended": {{"how": "vanished"}}}}]}}"#
-            ),
         ] {
             assert!(TaskReport::parse(bad.as_bytes()).is_err(), "{bad}");
         }
@@ -1760,6 +2109,120 @@ mod tests {
         big.push_str("\"}");
         let e = TaskReport::parse(big.as_bytes()).unwrap_err();
         assert!(e.contains("larger"), "{e}");
+        assert!(TaskReport::parse_lenient(big.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn unknown_values_from_a_newer_runner() {
+        let body = format!(
+            r#"{{"instance": "{RI}", "gen": 1, "tasks": [
+                {{"id": "{TK}", "space_id": "s", "state": "paused", "started_at": 1,
+                  "output_bytes": 0}},
+                {{"id": "{TK2}", "space_id": "s", "state": "ended", "started_at": 1,
+                  "output_bytes": 0, "ended_at": 2,
+                  "ended": {{"how": "vanished", "reason": "cosmic_ray"}}}}]}}"#
+        );
+        let r = TaskReport::parse(body.as_bytes()).unwrap();
+        assert_eq!(r.tasks[0].state, ReportedState::Unknown);
+        assert!(r.tasks[0].is_ended());
+        let end = r.tasks[1].ended.unwrap();
+        assert_eq!(
+            (end.how, end.reason),
+            (EndedHow::Unknown, Some(EndedReason::Unknown))
+        );
+        let end: Ended =
+            serde_json::from_value(json!({"how": "stopped", "reason": "later"})).unwrap();
+        assert_eq!(end.reason, Some(EndedReason::Unknown));
+        end.validate().unwrap();
+        let end: Ended =
+            serde_json::from_value(json!({"how": "failed", "reason": "later"})).unwrap();
+        end.validate().unwrap();
+        // Bounds still apply to an unknown end.
+        let end: Ended =
+            serde_json::from_value(json!({"how": "later", "code": 1, "signal": 2})).unwrap();
+        assert!(end.validate().is_err());
+        // An exit never carries a reason, known or not.
+        let end: Ended =
+            serde_json::from_value(json!({"how": "exited", "code": 1, "reason": "later"})).unwrap();
+        assert!(end.validate().is_err());
+    }
+
+    #[test]
+    fn lenient_report_rejects_entries_not_the_report() {
+        let good_end = serde_json::to_value(ended(TK2, Ended::exited_code(1))).unwrap();
+        let body = json!({
+            "instance": RI, "gen": 3, "later": {"x": 1},
+            "tasks": [
+                serde_json::to_value(running(TK)).unwrap(),
+                good_end,
+                // Invalid entries with usable ids.
+                {"id": task_id(1), "space_id": "../x", "state": "running",
+                 "started_at": 1, "output_bytes": 0},
+                {"id": task_id(2), "state": 7},
+                // Listed twice: both entries are rejected.
+                serde_json::to_value(running(&task_id(3))).unwrap(),
+                serde_json::to_value(running(&task_id(3))).unwrap(),
+                // No usable id.
+                {"id": "tk-1", "state": "running"},
+                "not an object",
+                null,
+            ],
+            "reads": [
+                serde_json::to_value(read_ok()).unwrap(),
+                {"id": read_id(9), "task_id": TK, "ok": true},
+                {"id": 5},
+            ],
+        });
+        let l = TaskReport::parse_lenient(body.to_string().as_bytes()).unwrap();
+        l.report.validate().unwrap();
+        assert_eq!(l.report.generation, 3);
+        let ids: Vec<_> = l.report.tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, [TK, TK2]);
+        assert_eq!(l.rejected_tasks, [task_id(1), task_id(2), task_id(3)]);
+        assert_eq!(l.report.reads, [read_ok()]);
+        assert_eq!(l.rejected_reads, [read_id(9)]);
+        assert_eq!(l.unnamed_rejects, 4);
+        // The strict parser refuses the same body.
+        assert!(TaskReport::parse(body.to_string().as_bytes()).is_err());
+
+        // A valid report comes back whole.
+        let r = TaskReport {
+            instance: RI.into(),
+            generation: 1,
+            tasks: vec![running(TK)],
+            reads: vec![read_ok()],
+        };
+        assert_eq!(
+            TaskReport::parse_lenient(r.to_json().as_bytes()).unwrap(),
+            LenientReport {
+                report: r,
+                ..Default::default()
+            }
+        );
+        // No tasks or reads key is an empty report.
+        let l = TaskReport::parse_lenient(json!({"instance": RI, "gen": 0}).to_string().as_bytes())
+            .unwrap();
+        assert!(l.report.tasks.is_empty() && l.rejected_tasks.is_empty());
+
+        // Whole-body failures.
+        for bad in [
+            json!([]),
+            json!(null),
+            json!({"gen": 1}),
+            json!({"instance": "ri-x", "gen": 1}),
+            json!({"instance": RI}),
+            json!({"instance": RI, "gen": -1}),
+            json!({"instance": RI, "gen": 1.5}),
+            json!({"instance": RI, "gen": MAX_SAFE_INT + 1}),
+            json!({"instance": RI, "gen": 1, "tasks": {}}),
+            json!({"instance": RI, "gen": 1, "reads": "x"}),
+        ] {
+            assert!(
+                TaskReport::parse_lenient(bad.to_string().as_bytes()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(TaskReport::parse_lenient(b"{").is_err());
     }
 
     #[test]
@@ -1872,33 +2335,99 @@ mod tests {
         assert_eq!(TaskOrders::parse(b"{}").unwrap(), TaskOrders::default());
 
         let read = |i: u64| json!({"id": read_id(i), "task_id": TK, "max": 1});
-        let five: Vec<_> = (0..5).map(read).collect();
-        let four: Vec<_> = (0..4).map(read).collect();
-        assert!(TaskOrders::parse(json!({"reads": four}).to_string().as_bytes()).is_ok());
+        let parse = |v: Value| TaskOrders::parse(v.to_string().as_bytes()).unwrap();
+
+        // Excess read orders are ignored; the valid first four are kept.
+        let six: Vec<_> = (0..6).map(read).collect();
+        let o = parse(json!({"reads": six}));
+        assert_eq!(
+            o.reads.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+            (0..4).map(read_id).collect::<Vec<_>>()
+        );
+        o.validate().unwrap();
+
+        // Malformed entries are skipped one by one; valid stop and forget
+        // ids always survive.
+        let o = parse(json!({
+            "stop": ["tk-1", TK, 7, TK, null, TK2],
+            "forget": [TK2, "rd-0000000000000001"],
+            "reads": [
+                {"id": RD, "task_id": TK, "max": 0},
+                {"id": RD, "task_id": TK},
+                "x",
+                read(1),
+                read(1),
+                {"id": "rd-1", "task_id": TK, "max": 1},
+                read(2),
+            ],
+        }));
+        assert_eq!(o.stop, [TK, TK2]);
+        assert_eq!(o.forget, [TK2]);
+        assert_eq!(
+            o.reads.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+            [read_id(1), read_id(2)]
+        );
+        o.validate().unwrap();
+        // Wrong types for a whole list are skipped too.
+        let o = parse(json!({"stop": [TK], "forget": "all", "reads": {"x": 1}}));
+        assert_eq!(
+            o,
+            TaskOrders {
+                stop: vec![TK.into()],
+                ..Default::default()
+            }
+        );
+
+        // Only an unusable body is an error.
+        for bad in [&b"[]"[..], b"null", b"", b"{", b"\"x\""] {
+            assert!(TaskOrders::parse(bad).is_err(), "{bad:?}");
+        }
+        let mut big = br#"{"pad": ""#.to_vec();
+        big.extend(std::iter::repeat_n(b'x', MAX_REPORT_BYTES));
+        big.extend(br#""}"#);
+        assert!(TaskOrders::parse(&big).is_err());
+
+        // The server's own check stays strict.
+        let five: Vec<ReadOrder> = (0..5)
+            .map(|i| serde_json::from_value(read(i)).unwrap())
+            .collect();
         for bad in [
-            json!({"reads": five}),
-            json!({"reads": [read(1), read(1)]}),
-            json!({"stop": ["tk-1"]}),
-            json!({"forget": [7]}),
-            json!({"reads": [{"id": RD, "task_id": TK, "max": 0}]}),
-            json!({"reads": [{"id": RD, "task_id": TK}]}),
-            json!([]),
+            TaskOrders {
+                reads: five,
+                ..Default::default()
+            },
+            TaskOrders {
+                stop: vec!["tk-1".into()],
+                ..Default::default()
+            },
         ] {
-            assert!(
-                TaskOrders::parse(bad.to_string().as_bytes()).is_err(),
-                "{bad}"
-            );
+            assert!(bad.validate().is_err());
         }
     }
 
     #[test]
     fn status_outcomes() {
         assert_eq!(ReportOutcome::of_status(200), ReportOutcome::Orders);
-        for s in [401, 404, 405] {
+        for s in [400, 401, 404, 405, 413, 422] {
             assert_eq!(ReportOutcome::of_status(s), ReportOutcome::StopAll, "{s}");
         }
-        for s in [400, 403, 409, 413, 429, 500, 502, 503, 201, 204] {
+        for s in [403, 408, 409, 429, 500, 502, 503, 504, 201, 204, 302] {
             assert_eq!(ReportOutcome::of_status(s), ReportOutcome::Retry, "{s}");
+        }
+    }
+
+    #[test]
+    fn exit_codes() {
+        assert_eq!(exit_code_from(0), 0);
+        assert_eq!(exit_code_from(3), 3);
+        if cfg!(windows) {
+            assert_eq!(exit_code_from(-1_073_741_819), 0xC000_0005);
+            assert_eq!(exit_code_from(-1), i64::from(u32::MAX));
+        } else {
+            assert_eq!(exit_code_from(-1), -1);
+        }
+        for raw in [i32::MIN, -1, 0, 1, 255, i32::MAX] {
+            Ended::exited_code(exit_code_from(raw)).validate().unwrap();
         }
     }
 
@@ -1950,11 +2479,16 @@ mod tests {
         exited.validate().unwrap();
         StartResult {
             state: StartState::Exited,
+            signal: Some(9),
             ..r.clone()
         }
         .validate()
         .unwrap();
         for bad in [
+            StartResult {
+                state: StartState::Exited,
+                ..r.clone()
+            },
             StartResult {
                 exit_code: Some(0),
                 ..r.clone()
@@ -2045,6 +2579,87 @@ mod tests {
         assert_eq!(d.tails, [TK]);
         assert!(!d.reads.is_empty() && !r.reads.is_empty());
         assert_eq!(d.reads.len() + r.reads.len(), 4);
+
+        // Ended tasks' final tails go last: after running tails and reads.
+        let big_read = |i: u64| {
+            let order = ReadOrder {
+                id: read_id(i),
+                task_id: TK.into(),
+                offset: None,
+                max: READ_MAX,
+            };
+            ReadAnswer::ok(
+                &order,
+                0,
+                &[b'r'; READ_MAX as usize],
+                u64::from(READ_MAX),
+                0,
+            )
+        };
+        let mut tasks: Vec<ReportedTask> = (0..40u64)
+            .map(|i| {
+                let mut t = running(&task_id(i));
+                t.tail = Some("y".repeat(TAIL_BYTES));
+                t
+            })
+            .collect();
+        tasks.extend((100..200u64).map(|i| {
+            ReportedTask::ended(
+                &task_id(i),
+                "s-1",
+                1,
+                1,
+                "e".repeat(TAIL_BYTES),
+                Ended::exited_code(0),
+                2,
+            )
+        }));
+        let base = TaskReport {
+            instance: RI.into(),
+            generation: 1,
+            tasks,
+            reads: (0..4).map(big_read).collect(),
+        };
+        let ended_tails = |r: &TaskReport| {
+            r.tasks
+                .iter()
+                .filter(|t| t.is_ended() && t.tail.is_some())
+                .count()
+        };
+        // ~160 KiB of running tails + 256 KiB of reads + ~400 KiB of ended
+        // tails: every running tail and three reads go; every final tail
+        // stays.
+        let mut r = base.clone();
+        let d = r.shrink_to_fit().unwrap();
+        assert!(r.to_json().len() <= MAX_REPORT_BYTES);
+        assert_eq!(d.tails, (0..40).map(task_id).collect::<Vec<_>>());
+        assert_eq!((d.reads.len(), r.reads.len()), (3, 1));
+        assert_eq!(ended_tails(&r), 100);
+        // With 200 ended tasks the reads all go before any final tail does.
+        let mut r = base.clone();
+        r.tasks.extend((200..300u64).map(|i| {
+            ReportedTask::ended(
+                &task_id(i),
+                "s-1",
+                1,
+                1,
+                "e".repeat(TAIL_BYTES),
+                Ended::exited_code(0),
+                2,
+            )
+        }));
+        let d = r.shrink_to_fit().unwrap();
+        assert!(r.to_json().len() <= MAX_REPORT_BYTES);
+        assert!(r.reads.is_empty() && d.reads.len() == 4);
+        let kept = ended_tails(&r);
+        assert!(kept < 200 && kept > 100, "{kept}");
+        assert_eq!(d.tails.len(), 40 + (200 - kept));
+        assert!(
+            d.tails[..40]
+                .iter()
+                .eq((0..40).map(task_id).collect::<Vec<_>>().iter())
+        );
+        TaskReport::parse(r.to_json().as_bytes()).unwrap();
 
         // Fits already: nothing deferred.
         let mut small = TaskReport {
