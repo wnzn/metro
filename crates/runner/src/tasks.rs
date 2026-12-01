@@ -757,22 +757,19 @@ impl TaskTable {
         if let Some(c) = &container {
             // Client exit does not establish container exit. Keep the entry
             // and crash record until creation is settled and absence can
-            // be confirmed. A successful remove witnesses the create even
-            // if the create client never returned its acknowledgement.
+            // be confirmed. Idempotent `rm -f` is not create evidence.
             loop {
                 let settled = lock(&self.inner)
                     .tasks
                     .get(id)
                     .is_some_and(|e| e.proc.docker_created);
-                if settled && exec::container_absent(c) {
-                    break;
-                }
-                if exec::remove_container(c) {
-                    let mut g = lock(&self.inner);
-                    if let Some(e) = g.tasks.get_mut(id) {
-                        e.proc.docker_created = true;
-                        self.update_state(&g);
+                if settled {
+                    if exec::container_absent(c) {
+                        break;
                     }
+                    exec::force_remove_container(c);
+                } else if exec::remove_observed_container(c, &self.instance, id) {
+                    break;
                 }
                 std::thread::sleep(wire::REPORT_EVERY);
             }
@@ -1559,7 +1556,7 @@ pub struct IdentityLock {
 }
 
 pub fn lock_identity(cfg: &Config) -> Result<IdentityLock, String> {
-    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt};
+    use std::os::unix::fs::MetadataExt;
     let tmp = Path::new("/tmp");
     let meta = fs::symlink_metadata(tmp).map_err(|e| format!("can't inspect /tmp: {e}"))?;
     if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o1000 == 0 {
@@ -1568,8 +1565,13 @@ pub fn lock_identity(cfg: &Config) -> Result<IdentityLock, String> {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let dir = tmp.join(format!("metro-runner-identity-{uid}"));
-    check_outside_spaces(cfg, &dir)?;
-    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+    lock_anchor(cfg, &dir)
+}
+
+fn lock_anchor(cfg: &Config, dir: &Path) -> Result<IdentityLock, String> {
+    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt};
+    check_outside_spaces(cfg, dir)?;
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("can't create {}: {e}", dir.display())),
@@ -1577,19 +1579,19 @@ pub fn lock_identity(cfg: &Config) -> Result<IdentityLock, String> {
     let anchor = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(&dir)
+        .open(dir)
         .map_err(|e| format!("can't open {}: {e}", dir.display()))?;
     let meta = anchor
         .metadata()
         .map_err(|e| format!("can't inspect {}: {e}", dir.display()))?;
-    check_private(&meta, &dir)?;
+    check_private(&meta, dir)?;
     // A shared directory flock tells lock-aware tmp cleaners not to sweep
     // it while any Metro process is using it.
     anchor
         .lock_shared()
         .map_err(|e| format!("can't lock {}: {e}", dir.display()))?;
     let current =
-        fs::symlink_metadata(&dir).map_err(|e| format!("can't inspect {}: {e}", dir.display()))?;
+        fs::symlink_metadata(dir).map_err(|e| format!("can't inspect {}: {e}", dir.display()))?;
     if (meta.dev(), meta.ino()) != (current.dev(), current.ino()) {
         return Err(format!(
             "runner identity lock directory {} changed",
@@ -1603,6 +1605,138 @@ pub fn lock_identity(cfg: &Config) -> Result<IdentityLock, String> {
         _file: take_lock_file(&path)?,
         _directory: anchor,
     })
+}
+
+/// The durable identity anchor is based on the OS account, not HOME, XDG
+/// or the journal setting. A separate /tmp lock still fences the claim
+/// loop when tasks are disabled and this durable anchor is unavailable.
+pub struct JournalBinding {
+    anchor: IdentityLock,
+    record: PathBuf,
+}
+
+pub enum JournalLocation {
+    First,
+    Current,
+    Move { _old: StateFile },
+}
+
+impl JournalBinding {
+    pub fn lock(cfg: &Config) -> Result<Self, String> {
+        use std::os::fd::AsRawFd;
+        let home =
+            account_home().map_err(|e| format!("can't find the runner account home: {e}"))?;
+        let home = fs::canonicalize(&home)
+            .map_err(|e| format!("can't resolve {}: {e}", home.display()))?;
+        let dir = home.join(".metro-runner-identity");
+        let home = File::open(&home).map_err(|e| format!("can't open {}: {e}", home.display()))?;
+        check_private(
+            &home.metadata().map_err(|e| e.to_string())?,
+            dir.parent().unwrap(),
+        )?;
+        let anchor = lock_anchor(cfg, &dir)?;
+        // The identity directory itself must survive a crash or reboot.
+        home.sync_all()
+            .map_err(|e| format!("can't sync the runner account home: {e}"))?;
+        let key = state_key(&cfg.server_url, &cfg.workspace);
+        let record = PathBuf::from(format!("/proc/self/fd/{}", anchor._directory.as_raw_fd()))
+            .join(format!("{key}.journal.json"));
+        Ok(Self { anchor, record })
+    }
+
+    pub fn check_location(
+        &self,
+        cfg: &Config,
+        file: &StateFile,
+    ) -> Result<JournalLocation, String> {
+        let Some(bytes) = read_private_file(&self.record, 32 * 1024)? else {
+            return Ok(JournalLocation::First);
+        };
+        let old: PathBuf = serde_json::from_slice(&bytes)
+            .map_err(|_| "the runner's journal-location binding is malformed".to_owned())?;
+        let restore = |why: &str| {
+            format!(
+                "the runner is bound to task journal {} ({why}); restore it and restart with {STATE_DIR_ENV} pointing to its directory before changing journal locations",
+                old.display(),
+            )
+        };
+        if old == file.path() {
+            return match fs::symlink_metadata(file.path()) {
+                Ok(_) => Ok(JournalLocation::Current),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Err(restore("journal missing")),
+                Err(e) => Err(restore(&e.to_string())),
+            };
+        }
+        let dir = old
+            .parent()
+            .filter(|p| p.is_absolute())
+            .ok_or_else(|| restore("invalid journal location"))?;
+        if fs::canonicalize(dir).as_deref().ok() != Some(dir) {
+            return Err(restore("previous journal directory is missing or moved"));
+        }
+        check_outside_spaces(cfg, dir).map_err(|e| restore(&e))?;
+        let key = state_key(&cfg.server_url, &cfg.workspace);
+        let old_file = StateFile::lock(dir, &key).map_err(|e| restore(&e))?;
+        if old_file.path() != old {
+            return Err(restore("invalid journal filename"));
+        }
+        match old_file.read().map_err(|e| restore(&e))? {
+            Some(doc) if doc.tasks.is_empty() && doc.stale_instances.is_empty() => {
+                Ok(JournalLocation::Move { _old: old_file })
+            }
+            Some(_) => Err(restore("cleanup is unresolved")),
+            None => Err(restore("journal missing")),
+        }
+    }
+
+    pub fn bind(&self, file: &StateFile) -> io::Result<()> {
+        let bytes = serde_json::to_vec(file.path()).map_err(io::Error::other)?;
+        write_atomic(&self.record, &bytes, &self.anchor._directory)
+    }
+}
+
+fn account_home() -> io::Result<PathBuf> {
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+    };
+    let mut buf = vec![0u8; 4096];
+    loop {
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut result = std::ptr::null_mut();
+        // SAFETY: fixed valid outputs and scratch buffer for getpwuid_r.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                libc::geteuid(),
+                pwd.as_mut_ptr(),
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut result,
+            )
+        };
+        if rc == libc::ERANGE && buf.len() < 1024 * 1024 {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        if result.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no OS account record",
+            ));
+        }
+        // SAFETY: libc returned a passwd entry and NUL-terminated strings
+        // into the still-live scratch buffer.
+        let home = unsafe { CStr::from_ptr((*result).pw_dir) };
+        let home = PathBuf::from(OsStr::from_bytes(home.to_bytes()));
+        return if home.is_absolute() {
+            Ok(home)
+        } else {
+            Err(io::Error::other("account home is not absolute"))
+        };
+    }
 }
 
 /// `p` with its longest existing prefix canonicalized and the rest
@@ -1791,51 +1925,29 @@ fn take_lock_file(lock_path: &Path) -> Result<File, String> {
 impl StateFile {
     pub fn read(&self) -> Result<Option<StateDoc>, String> {
         let path = &self.path;
-        let prev = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-        {
-            Ok(f) => {
-                let meta = f
-                    .metadata()
-                    .map_err(|e| format!("can't read {}: {e}", path.display()))?;
-                if !meta.is_file() {
-                    return Err(format!("{} isn't a file", path.display()));
-                }
-                check_private(&meta, path)?;
-                let mut bytes = Vec::new();
-                f.take(MAX_STATE_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| format!("can't read {}: {e}", path.display()))?;
-                if bytes.len() as u64 > MAX_STATE_BYTES {
-                    return Err(format!("task journal {} is oversized", path.display()));
-                }
-                let doc: StateDoc = serde_json::from_slice(&bytes)
-                    .map_err(|_| format!("task journal {} is malformed", path.display()))?;
-                if doc.version != STATE_VERSION
-                    || !wire::valid_instance(&doc.instance)
-                    || doc.stale_instances.iter().any(|i| !wire::valid_instance(i))
-                    || doc.tasks.iter().any(|t| {
-                        !wire::valid_task_id(&t.id)
-                            || t.pid <= 1
-                            || t.pid != t.pgid
-                            || t.container
-                                .as_ref()
-                                .is_some_and(|n| !valid_container_name(n))
-                    })
-                {
-                    return Err(format!(
-                        "task journal {} has an unsupported format",
-                        path.display()
-                    ));
-                }
-                Some(doc)
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("can't read {}: {e}", path.display())),
+        let Some(bytes) = read_private_file(path, MAX_STATE_BYTES)? else {
+            return Ok(None);
         };
-        Ok(prev)
+        let doc: StateDoc = serde_json::from_slice(&bytes)
+            .map_err(|_| format!("task journal {} is malformed", path.display()))?;
+        if doc.version != STATE_VERSION
+            || !wire::valid_instance(&doc.instance)
+            || doc.stale_instances.iter().any(|i| !wire::valid_instance(i))
+            || doc.tasks.iter().any(|t| {
+                !wire::valid_task_id(&t.id)
+                    || t.pid <= 1
+                    || t.pid != t.pgid
+                    || t.container
+                        .as_ref()
+                        .is_some_and(|n| !valid_container_name(n))
+            })
+        {
+            return Err(format!(
+                "task journal {} has an unsupported format",
+                path.display()
+            ));
+        }
+        Ok(Some(doc))
     }
 
     pub fn path(&self) -> &Path {
@@ -1856,19 +1968,54 @@ impl StateFile {
     }
 
     pub fn write_doc(&self, doc: &StateDoc) -> io::Result<()> {
-        let tmp = self.path.with_extension("json.tmp");
-        let _ = fs::remove_file(&tmp);
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&tmp)?;
-        f.write_all(&serde_json::to_vec(doc).expect("json"))?;
-        f.sync_all()?;
-        fs::rename(&tmp, &self.path)?;
-        File::open(self.path.parent().expect("journal parent"))?.sync_all()
+        write_atomic(
+            &self.path,
+            &serde_json::to_vec(doc).expect("json"),
+            &File::open(self.path.parent().expect("journal parent"))?,
+        )
     }
+}
+
+fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let f = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("can't read {}: {e}", path.display())),
+    };
+    let meta = f
+        .metadata()
+        .map_err(|e| format!("can't inspect {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} isn't a file", path.display()));
+    }
+    check_private(&meta, path)?;
+    let mut bytes = Vec::new();
+    f.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > max {
+        return Err(format!("{} is oversized", path.display()));
+    }
+    Ok(Some(bytes))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8], directory: &File) -> io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let _ = fs::remove_file(&tmp);
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    fs::rename(&tmp, path)?;
+    directory.sync_all()
 }
 
 fn process_scope() -> Option<String> {
@@ -2025,12 +2172,13 @@ fn sweep_in_scope(mut prev: StateDoc, docker_bin: Option<&str>, current: Option<
             docker_bin: docker_bin.into(),
             name: name.clone(),
         };
-        if !t.docker_created && !exec::remove_container(&c) {
+        if !t.docker_created {
             // A delayed create may still reach the daemon after this
             // listing, even when its original client is already gone.
-            return true;
-        }
-        if !exec::container_absent(&c) {
+            if !exec::remove_observed_container(&c, &prev.instance, &t.id) {
+                return true;
+            }
+        } else if !exec::container_absent(&c) {
             exec::force_remove_container(&c);
             if !exec::container_absent(&c) {
                 return true;
@@ -3343,11 +3491,15 @@ mod tests {
             &cli,
             format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
-             rm) [ -e present ] && rm present;;\n\
+             rm) rm -f present;;\n\
+             inspect) [ -e present ] || exit 1; echo '{} /metro-runner-3 {} {}';;\n\
              ps) if [ -e present ]; then echo abcdefabcdef; fi;;\n\
              start) : > started;;\n\
              esac\n",
                 dir.path().display(),
+                "a".repeat(64),
+                RI,
+                wire::task_id(44),
             ),
         )
         .unwrap();
@@ -3385,6 +3537,65 @@ mod tests {
             }
             file.write_doc(&recovered).unwrap();
         }
+    }
+
+    #[test]
+    fn live_cleanup_does_not_count_empty_successful_rm_as_create_evidence() {
+        use std::os::unix::fs::PermissionsExt;
+        let _exclusive = crate::test_gate::exclusive();
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let (file, _) = StateFile::open(dir.path(), "pending-live").unwrap();
+        let journal = file.path().to_owned();
+        let t = TaskTable::with_grace(RI.into(), Ok(Some(file)), Duration::from_millis(100));
+        let cli = dir.path().join("docker");
+        let tid = wire::task_id(47);
+        fs::write(
+            &cli,
+            format!(
+                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
+             create) exit 1;;\n\
+             start) : > started;;\n\
+             inspect) : > inspected; [ -e present ] || exit 1; echo '{} /metro-runner-4 {} {}';;\n\
+             rm) : > removed; rm -f present;;\n\
+             ps) if [ -e present ]; then echo abcdefabcdef; fi;;\n\
+             esac\n",
+                dir.path().display(),
+                "b".repeat(64),
+                RI,
+                tid,
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut command = std::process::Command::new(&cli);
+        command.arg("create");
+        let r = t
+            .start(
+                "s-1",
+                &args(47, "unused"),
+                Prepared {
+                    command,
+                    container: Some(ContainerRef {
+                        docker_bin: cli.to_string_lossy().into_owned(),
+                        name: "metro-runner-4".into(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(r.state, StartState::Running);
+        t.stop(&tid, EndedReason::Requested);
+        assert!(wait_for(|| dir.path().join("inspected").exists(), 3));
+        assert!(ended(&t, 47).is_none());
+        assert!(!dir.path().join("removed").exists());
+        let doc: StateDoc = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        assert!(!doc.tasks[0].docker_created);
+        fs::write(dir.path().join("present"), "").unwrap();
+        assert!(t.wait_all_ended(Duration::from_secs(8)));
+        assert!(dir.path().join("removed").exists());
+        assert!(!dir.path().join("present").exists());
+        assert!(!dir.path().join("started").exists());
+        assert_eq!(ended(&t, 47).unwrap().reason, Some(EndedReason::Requested));
     }
 
     #[test]

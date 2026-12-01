@@ -492,6 +492,50 @@ pub(crate) fn container_absent(c: &ContainerRef) -> bool {
     .is_some_and(|out| out.is_empty())
 }
 
+/// An absent-name `rm -f` can succeed. Positively identify the task's
+/// exact named, labelled container before treating a pending create as
+/// settled. Check removal by the immutable container ID, not its name.
+pub(crate) fn remove_observed_container(c: &ContainerRef, instance: &str, task: &str) -> bool {
+    const FORMAT: &str = "{{.Id}} {{.Name}} {{index .Config.Labels \"dev.metro.runner.instance\"}} {{index .Config.Labels \"dev.metro.task\"}}";
+    let Some(out) = docker_cli(
+        &c.docker_bin,
+        &["inspect", "--type=container", "--format", FORMAT, &c.name],
+        DOCKER_RM_TIMEOUT,
+    ) else {
+        return false;
+    };
+    let Ok(out) = std::str::from_utf8(&out) else {
+        return false;
+    };
+    let mut parts = out.split_ascii_whitespace();
+    let Some(id) = parts
+        .next()
+        .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    else {
+        return false;
+    };
+    if parts.next() != Some(format!("/{}", c.name).as_str())
+        || parts.next() != Some(instance)
+        || parts.next() != Some(task)
+        || parts.next().is_some()
+    {
+        return false;
+    }
+    let observed = ContainerRef {
+        docker_bin: c.docker_bin.clone(),
+        name: id.into(),
+    };
+    let filter = format!("id={id}");
+    remove_container(&observed)
+        && docker_cli(
+            &c.docker_bin,
+            &["ps", "-aq", "--filter", &filter],
+            DOCKER_RM_TIMEOUT,
+        )
+        .is_some_and(|out| out.is_empty())
+        && container_absent(c)
+}
+
 /// `docker stop -t <grace> <name>` (SIGTERM, then SIGKILL after `grace`),
 /// bounded in time. Best effort; logs on failure.
 pub fn stop_container(c: &ContainerRef, grace: Duration) {

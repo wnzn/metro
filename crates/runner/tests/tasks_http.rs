@@ -121,7 +121,7 @@ fn live_docker_task_starts_after_create_and_confirms_stop() {
 }
 
 #[test]
-fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
+fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Child, Command, Stdio};
@@ -138,13 +138,17 @@ fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
     let ws = fs::canonicalize(ws.path()).unwrap();
     let state = tempfile::tempdir().unwrap();
     fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let other_state = tempfile::tempdir().unwrap();
-    fs::set_permissions(other_state.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    for bad in [
-        None,
-        Some("{\"version\":900,\"instance\":\"ri-00000000000000aa\",\"tasks\":[]}"),
-        Some("{"),
+    for (bad, pending_after_crash) in [
+        (None, false),
+        (None, true),
+        (
+            Some("{\"version\":900,\"instance\":\"ri-00000000000000aa\",\"tasks\":[]}"),
+            false,
+        ),
+        (Some("{"), false),
     ] {
+        let other_state = tempfile::tempdir().unwrap();
+        fs::set_permissions(other_state.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let srv = MockServer::start(|req, _| match req.path.as_str() {
             "/v1/runner/tasks" => Resp::new(200, "{}"),
             _ => Resp::new(204, ""),
@@ -160,6 +164,7 @@ fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
         let command = |state: &std::path::Path| {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_metro-runner"));
             cmd.env_clear()
+                .env("HOME", state)
                 .env("METRO_RUNNER_TOKEN", "test-token")
                 .env("METRO_SERVER_URL", &srv.url)
                 .env("METRO_WORKSPACE", &ws)
@@ -169,14 +174,15 @@ fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
                 .stderr(Stdio::null());
             cmd
         };
-        let _first = Running(command(state.path()).spawn().unwrap());
-        let claim = || {
+        let first = Running(command(state.path()).spawn().unwrap());
+        let claim = |n| {
             srv.requests()
                 .into_iter()
-                .find(|r| r.path == "/v1/runner/claim")
+                .filter(|r| r.path == "/v1/runner/claim")
+                .nth(n)
         };
-        assert!(wait_for(|| claim().is_some()));
-        let presence: Value = serde_json::from_str(&claim().unwrap().body).unwrap();
+        assert!(wait_for(|| claim(0).is_some()));
+        let presence: Value = serde_json::from_str(&claim(0).unwrap().body).unwrap();
         let offers = presence["runner"]["features"].as_array().unwrap();
         if let Some(bad) = bad {
             assert!(offers.is_empty());
@@ -203,6 +209,59 @@ fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
                 .count(),
             1
         );
+
+        drop(first); // Kill without graceful shutdown (crash).
+        if pending_after_crash {
+            // Model an unresolved Docker create left by the crashed runner.
+            let mut doc: tasks::StateDoc =
+                serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+            doc.tasks.push(tasks::StateTask {
+                id: TK.into(),
+                pid: i32::MAX,
+                pgid: i32::MAX,
+                start_time: 1,
+                container: Some("metro-runner-1".into()),
+                docker_created: false,
+            });
+            fs::write(&journal, serde_json::to_vec(&doc).unwrap()).unwrap();
+        }
+        let previous = fs::read(&journal).unwrap();
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let changed = Running(
+            command(other_state.path())
+                .stderr(Stdio::from(log.reopen().unwrap()))
+                .spawn()
+                .unwrap(),
+        );
+        assert!(wait_for(|| claim(1).is_some()));
+        let presence: Value = serde_json::from_str(&claim(1).unwrap().body).unwrap();
+        let offers = presence["runner"]["features"].as_array().unwrap();
+        if bad.is_none() && !pending_after_crash {
+            assert_eq!(offers, &[serde_json::json!("tasks_v1")]);
+            assert!(wait_for(|| reports(&srv.requests()).len() > report_count));
+            assert!(
+                other_state
+                    .path()
+                    .join(journal.file_name().unwrap())
+                    .exists()
+            );
+        } else {
+            assert!(offers.is_empty());
+            assert_eq!(reports(&srv.requests()).len(), report_count);
+            assert!(
+                !other_state
+                    .path()
+                    .join(journal.file_name().unwrap())
+                    .exists()
+            );
+            let log = fs::read_to_string(log.path()).unwrap();
+            assert!(
+                log.contains(journal.to_str().unwrap()) && log.contains(tasks::STATE_DIR_ENV),
+                "{log}"
+            );
+        }
+        assert_eq!(fs::read(&journal).unwrap(), previous);
+        drop(changed);
     }
 }
 

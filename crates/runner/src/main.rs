@@ -295,7 +295,21 @@ fn main() -> ExitCode {
             return ExitCode::from(75);
         }
     };
-    let (table, _disabled_lock) = match task_table(&cfg) {
+    let binding = match tasks::JournalBinding::lock(&cfg) {
+        Ok(binding) => Some(binding),
+        Err(e) if e.starts_with(tasks::LOCK_BUSY) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+        Err(e) => {
+            eprintln!("metro-runner: warning: background tasks are off: {e}");
+            None
+        }
+    };
+    let (table, _disabled_lock) = match binding
+        .as_ref()
+        .map_or(Ok((None, None)), |b| task_table(&cfg, b))
+    {
         Ok(state) => state,
         Err(e) => {
             eprintln!("metro-runner: {e}; exiting before claiming work");
@@ -330,7 +344,7 @@ fn main() -> ExitCode {
 /// usable state file, task starts are refused with the reason.
 type TaskStartup = (Option<Arc<tasks::TaskTable>>, Option<tasks::StateFile>);
 
-fn task_table(cfg: &Config) -> Result<TaskStartup, String> {
+fn task_table(cfg: &Config, binding: &tasks::JournalBinding) -> Result<TaskStartup, String> {
     let instance = metro_runner_ext::tasks::instance_id(metro_runner::util::random_u64());
     let file = match tasks::lock_state(cfg, |k| std::env::var(k).ok()) {
         Ok(file) => file,
@@ -341,7 +355,28 @@ fn task_table(cfg: &Config) -> Result<TaskStartup, String> {
         }
     };
     let recover = || -> Result<(), String> {
-        if let Some(prev) = file.read()? {
+        let location = binding.check_location(cfg, &file)?;
+        if matches!(location, tasks::JournalLocation::First) {
+            if std::fs::symlink_metadata(file.path())
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                file.write(&instance, Vec::new())
+                    .map_err(|e| format!("can't initialize the task journal: {e}"))?;
+            }
+            // Pin the first location before reading/recovering its journal.
+            // A malformed or unresolved journal must pin it too.
+            binding
+                .bind(&file)
+                .map_err(|e| format!("can't persist task journal location: {e}"))?;
+        }
+        let previous = file.read()?;
+        if previous.is_none() && matches!(location, tasks::JournalLocation::Current) {
+            return Err(format!(
+                "the bound journal {} disappeared; restore it",
+                file.path().display()
+            ));
+        }
+        if let Some(prev) = previous {
             let docker = match &cfg.sandbox {
                 Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
                 Sandbox::None => None,
@@ -359,7 +394,14 @@ fn task_table(cfg: &Config) -> Result<TaskStartup, String> {
             }
         }
         file.write(&instance, Vec::new())
-            .map_err(|e| format!("can't write the task journal: {e}"))
+            .map_err(|e| format!("can't write the task journal: {e}"))?;
+        if matches!(location, tasks::JournalLocation::Move { .. }) {
+            // Publishing a move is last, while both journals are locked.
+            binding
+                .bind(&file)
+                .map_err(|e| format!("can't persist task journal location: {e}"))?;
+        }
+        Ok(())
     };
     if let Err(e) = recover() {
         eprintln!("metro-runner: warning: background tasks are off: {e}");
