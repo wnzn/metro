@@ -252,8 +252,8 @@ Docker containers for tasks get the extra labels
   Windows `TerminateJobObject` (no graceful signal without a console; stated
   in docs).
 - Ended tasks keep their full buffer for `RETAIN_ENDED` so the woken agent
-  can read more output. Afterward the desktop keeps only the bounded tail
-  and metadata if the terminal acknowledgement is still owed. Reads then
+  can read more output. Afterward either runner can keep only the bounded
+  tail and metadata if the terminal receipt is still owed (§3.9). Reads then
   return an empty range at the original end (`from = to = dropped = total`).
 - Output text sent anywhere is lossy UTF-8 with control characters other
   than `\n` and `\t`, and invisible or bidirectional formatting characters
@@ -311,10 +311,11 @@ taken. Every **v1** report lists **every** task the runner holds (it is a full
 report). Peers that negotiate paging use §3.8 instead; never send a partial
 report to this endpoint.
 
-- An ended entry always carries its final tail until a report holding it
-  has been acknowledged (`200`); a running entry carries its tail only when
-  it changed. `ended_at` is `max(now, started_at)` (`ReportedTask::ended`),
-  and the server accepts an `ended_at` before `started_at` (a clock step).
+- An ended entry owes its explicit final tail until a terminal receipt or
+  authoritative `forget` (§3.9), not merely a `200`. A running entry
+  carries its tail only when it changed. `ended_at` is
+  `max(now, started_at)` (`ReportedTask::ended`), and the server accepts
+  an `ended_at` before `started_at` (a clock step).
 - To stay within `MAX_REPORT_BYTES`, the runner leaves out (and sends
   later) running tasks' tails first, then read answers, then ended tasks'
   final tails, never a task entry (`TaskReport::shrink_to_fit`). A tail it
@@ -770,6 +771,84 @@ transport callback has no effect, and a same-tenure rotation preserves
 paging while invalidating the old credential. Exercise both legacy
 pairings and verify that neither a delayed v1 report nor a partial page
 can reconcile omissions after paging activates.
+
+### 3.9 Durable terminal receipts (paged and legacy)
+
+A page ACK confirms cursor progress, not that an individual end reached
+durable storage. An ACK may add `terminal_ids` **inside** its `disposition`:
+
+```json
+{"progress":{"next":{"snapshot":2,"page":0},"sweep_pending":true,
+             "disposition":{"kind":"ack","accepted":{"snapshot":1,"page":0},
+                            "terminal_ids":["tk-0123456789abcdef"]}},
+ "orders":{"stop":[],"forget":[],"reads":[]}}
+```
+
+- At most `MAX_TERMINAL_IDS` (256) distinct valid task IDs. Only entries
+  whose state was explicitly `ended` and whose final tail was supplied
+  in the exact sent page can be confirmed. `tail: ""` supplies an empty
+  final tail; null, an omitted tail, and a running tail do not qualify.
+  The runner retains the sent task's registration generation along with
+  its ID, and verifies the generation is still current before applying
+  the receipt. A control reply, a wrong ACK position or successor, a
+  stale transport callback, or a non-authenticated/non-`200` exchange
+  cannot confirm a terminal.
+- If the optional array is absent, malformed, oversized, duplicated as
+  a field, contains duplicate or unsolicited IDs, or is in the wrong
+  location or disposition, it confirms nothing. An invalid receipt
+  alone does not invalidate cursor progress or independently valid
+  Stop/read orders. Never release any terminal from an ambiguous ACK.
+  Existing peers ignore the additive field.
+- L4 includes an ID only after verifying the live credential, assignment
+  fence and originating claim/instance/registration and committing or
+  verifying the matching terminal outcome and exact confirmed final tail
+  in the durable row. Apply the normal outcome normalization (including
+  preserving a stop requester and the exit details). An unrelated
+  server-imposed terminal state, mismatched outcome or final tail, or a
+  provisional running tail is not proof. A matching terminal already
+  committed by the start result can qualify after the same checks.
+- Persist the original IDs with the exact-request digest and cursor in
+  the page transaction. Replay returns those original IDs, including
+  after reboot; don't infer new IDs from the current rows on replay. An
+  unbound legacy claim or an end deferred before `start_ack` can be
+  cursor-acknowledged but has no terminal receipt. The runner sends it
+  again in a later snapshot after the origin can bind. Don't terminalize
+  it early to issue a receipt, or send a second wake.
+- L2/L3 keep owing the explicit terminal entry and its final tail across
+  page ACKs and same-instance reconnects. Retry an outstanding page with
+  its exact bytes; when it is cursor-acknowledged, keep unconfirmed
+  entries eligible for the next snapshot. After the usual 30-minute
+  full-output retention, an owed record can release its output ring
+  after copying out its immutable terminal metadata and at most 4 KiB
+  of final tail. Expiry of the ring is not permission to expire the
+  owed record. After proof, ordinary retention and snapshot enumeration
+  rules govern cleanup. Receipt durability is server-side; this does
+  not add a runner terminal journal across a process/app restart.
+- `stop` alone is not a receipt. An authoritative `forget` may clear
+  the obligation, including for a permanently fenced or deleted origin,
+  but neither expiry nor `forget` can drop the only live handle needed
+  to complete a stop. Hold it until termination is confirmed.
+
+**Legacy fallback.** A v1 `200` may add `terminal_ids` at the response
+root. Validate it against the sent terminals and their generations from
+the exact authenticated full report on the still-current v1 transport.
+The same origin, durable outcome and final-tail checks apply. Fit
+mandatory Stop (and the existing v1 orders) first; fit a bounded prefix of
+optional IDs in the remaining bytes. A server without receipts, on
+either channel, can acknowledge progress but never releases the compact
+owed record. If v1 cannot fit all owed tails at once, defer tails fairly;
+an omitted tail earns no receipt. If even the full metadata list cannot
+fit, report the existing v1 incompatibility, never send a partial v1
+snapshot or silently retire ends to fit. There is no total task cap.
+
+**Integration gates.** In both runners, force an end before the start
+result binds, then ACK its first page without a receipt. Verify it and
+its final tail (including empty) reappear after normal output expiry and
+are released only by a later durable receipt or authoritative `forget`.
+Exercise a lost ACK, same-instance reconnect and server reboot, and
+verify exact replay gives the original IDs with no extra wake. Exercise
+receipt-free peers, provisional tails, fenced and mismatched origins,
+receipt/order size priority, and `forget` during a pending stop.
 
 ## 4. Waking the agent
 
