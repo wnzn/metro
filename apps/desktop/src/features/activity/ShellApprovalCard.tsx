@@ -16,6 +16,7 @@ import { Action, Badge, Column, Label, Row, Surface } from "../../ui";
 import type { Tone } from "../../ui";
 import { CommandBlock } from "../../ui/activity";
 import { isSystemEvent } from "./group";
+import { isBackgroundApproval } from "./taskActivity";
 import {
   canDecideShell, decideShell, decidingApproval, loadShellApprovals, ownShellDecision, shellApprovalClosed, shellApprovalError,
 } from "./shellApprovals";
@@ -55,12 +56,13 @@ export function ShellApprovalCard(props: { event: RoomEvent; resolution: ShellRe
         <Label variant="caption" color="muted">This approval request can't be shown.</Label>
       </Surface>
     }>
-      {(r) => <Card request={r()} resolution={props.resolution} roomId={fromSystem() ? props.roomId : null} />}
+      {(r) => <Card request={r()} resolution={props.resolution} roomId={fromSystem() ? props.roomId : null}
+        background={fromSystem() && isBackgroundApproval(props.event.text)} />}
     </If>
   );
 }
 
-function Card(props: { request: ShellApprovalRequest; resolution: ShellResolution | null; roomId: string | null }) {
+function Card(props: { request: ShellApprovalRequest; resolution: ShellResolution | null; roomId: string | null; background: boolean }) {
   const sid = activeSpaceId();
   const id = () => props.request.approvalId;
   const expiresMs = () => (props.request.expiresAt ? Date.parse(props.request.expiresAt) : NaN);
@@ -109,11 +111,15 @@ function Card(props: { request: ShellApprovalRequest; resolution: ShellResolutio
     <Surface variant="card" gap={2} pad={3} testID={`shell-approval:${id()}`}>
       <Row gap={2} align="center" wrap>
         <Badge tone="runner" label="Run command" />
+        <If when={props.background}><Badge tone="runner" label="Background" testID={`shell-approval-background:${id()}`} /></If>
         <Badge testID={`shell-approval-status:${id()}`} tone={status().tone} label={status().label} />
       </Row>
       <CommandBlock text={display()} testID={`shell-approval-command:${id()}`}
         accessibilityLabel={`Command: ${display()}`} />
       <Column gap={1}>
+        <If when={props.background}>
+          <Label variant="caption" color="muted">Keeps running after this run until it exits or someone stops it.</Label>
+        </If>
         <Label variant="caption" testID={`shell-approval-requester:${id()}`}>
           {`Requested by ${props.request.requestedBy.id === me() ? "you" : props.request.requestedBy.name}${props.request.runnerName ? ` · Runner: ${props.request.runnerName}` : ""}`}
         </Label>

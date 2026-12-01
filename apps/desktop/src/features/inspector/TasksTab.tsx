@@ -1,6 +1,6 @@
 import { announce, computed, effect, signal, untracked } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import type { RunnerPlatform, BackgroundTask } from "../../api/tasks";
+import type { BackgroundTask } from "../../api/tasks";
 import { taskIsLive } from "../../api/tasks";
 import type { SpaceCapabilities } from "../../api/inspector";
 import { apiClient, openExactRoom, openRun, readHostedAccess } from "../../store";
@@ -8,6 +8,7 @@ import { Action, Column, Disclosure, Label, Row, StatusSummary } from "../../ui"
 import type { Tone } from "../../ui";
 import { BackgroundTaskCard, InspectorBody, InspectorNote, InspectorSection, PresenceDot } from "../../ui/inspector";
 import type { BackgroundTaskCardAction } from "../../ui/inspector";
+import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { agentById } from "../space/agents";
 import { SpaceAgentAvatar } from "../space/SpaceAgentAvatar";
 import { formatBytes } from "./format";
@@ -37,13 +38,6 @@ export function taskStatus(task: BackgroundTask, accepted = false): { label: str
     case "lost": return { label: stopReason === "runner_restarted" ? "Lost · runner restarted"
       : stopReason === "runner_unreachable" ? "Lost · runner stopped responding" : "Lost · runner no longer has it", tone: "warning" };
   }
-}
-
-function platformText(platform: RunnerPlatform | null | undefined) {
-  if (!platform) return null;
-  const os = { linux: "Linux", macos: "macOS", windows: "Windows", other: "Unknown OS" }[platform.os];
-  return [os, platform.osVersion, platform.arch, platform.shell,
-    platform.sandbox === "docker" ? "container · tasks have network access" : null].filter(Boolean).join(" · ");
 }
 
 function runtime(task: BackgroundTask, now: number) {
@@ -211,8 +205,10 @@ export function TasksTab(props: {
               <Label variant="strong">{props.runner?.name ?? "Runner"}</Label>
               <Label variant="caption" color="muted">{r().online ? "Online" : "Offline"}</Label>
             </Row>
-            <If when={platformText(props.runner?.platform)}>
-              {text => <Label variant="caption" color="muted">{text()}</Label>}
+            <If when={props.runner}>
+              {host => <Label variant="caption" color="muted">
+                {runnerPlatformLabel(host().platform)}{host().platform?.sandbox === "docker" ? " · tasks have network access" : ""}
+              </Label>}
             </If>
           </Column>
         )}

@@ -5,8 +5,10 @@
 
 import type { RequestFn } from "./client";
 import { reasonLabel } from "./runnerReasons";
-import { parseRunnerPlatform, parseTaskSupport } from "./tasks";
-import type { RunnerPlatform, TaskSupport } from "./tasks";
+import { readRunnerPlatform } from "./runnerPlatform";
+import type { RunnerPlatform } from "./runnerPlatform";
+import { parseTaskSupport } from "./tasks";
+import type { TaskSupport } from "./tasks";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
@@ -74,7 +76,7 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
   return {
     runner: r && (r.kind === "registered" || r.kind === "dedicated")
       ? { kind: r.kind, name: text(r.name, 120) || "Runner", builtIn: r.built_in === true, online: r.online === true,
-        platform: parseRunnerPlatform(r.platform), tasks: parseTaskSupport(r.tasks) } : null,
+        platform: readRunnerPlatform(r.platform), tasks: parseTaskSupport(r.tasks) } : null,
     reportedAt: text(v.reported_at, 64),
     mcp: { available: v.mcp.available === true, reason: text(v.mcp.reason, 400) },
     mcpServers: v.mcp_servers.flatMap(s => isRecord(s) && typeof s.name === "string" ? [{

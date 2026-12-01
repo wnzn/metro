@@ -2,11 +2,18 @@
 // Unknown kinds fall back to "neutral" so new server event types still render.
 
 import type { Tone } from "../ui";
+import type { TaskEnd } from "./activity/taskActivity";
 
-export function toneForEvent(kind: string, actor: string): Tone {
+export function toneForEvent(kind: string, actor: string, task?: TaskEnd | null): Tone {
   const k = kind.toLowerCase();
   const a = actor.toLowerCase();
   if (k === "space_post") return "agent";
+  if (k === "shell_mode_changed") return "system";
+  if (k === "task_ended") {
+    if (task?.state === "lost" || (task?.state === "stopped" && (task.reason === "runner_changed" || task.reason === "runner_shutdown"))) return "warning";
+    if (task?.state === "exited" && task.signal === null && task.exitCode !== null) return task.exitCode === 0 ? "success" : "danger";
+    return "neutral";
+  }
   if (/(error|fail|denied|reject)/.test(k)) return "danger";
   if (/(runner|tool|workspace|demo|check|mcp)/.test(k) || a === "runner" || a.startsWith("runner:")) return "runner";
   if (/(agent|assistant|model)/.test(k) || a === "agent" || a === "assistant") return "agent";

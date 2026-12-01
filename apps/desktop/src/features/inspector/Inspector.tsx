@@ -42,7 +42,7 @@ import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
 import { TasksTab } from "./TasksTab";
 import { taskInspector } from "./taskState";
 import { taskInspectorNavigation } from "./taskNavigation";
-import type { TaskInspectorTarget } from "./taskNavigation";
+import type { TaskInspectorRegistration } from "./taskNavigation";
 import {
   appInUse,
   chooseTab,
@@ -209,17 +209,24 @@ export function Inspector(props: { place: InspectorPlace }) {
     mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
   });
   effect(() => {
-    if (props.place !== "space" || !taskRoom() || appSettingsOpen()) return;
-    const show = (t: TaskInspectorTarget) => untracked(() => {
-      if (taskInspectorNavigation() !== show || !appInUse() || !tasks.requestReveal(t)) return;
-      if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, "space");
-      chooseTab("space", "tasks");
-      if (sidePanelFits()) inspectorPanel.expand();
-      else sheetOpen.set(true);
-    });
-    taskInspectorNavigation.set(show);
+    const r = taskRoom();
+    if (props.place !== "space" || !r || appSettingsOpen() || !appInUse()) return;
+    const registration: TaskInspectorRegistration = {
+      spaceId: r.spaceId, roomId: r.roomId,
+      show(t) {
+        untracked(() => {
+          if (taskInspectorNavigation() !== registration || t.spaceId !== r.spaceId || t.roomId !== r.roomId ||
+              !appInUse() || !tasks.requestReveal(t)) return;
+          if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, "space");
+          chooseTab("space", "tasks");
+          if (sidePanelFits()) inspectorPanel.expand();
+          else sheetOpen.set(true);
+        });
+      },
+    };
+    taskInspectorNavigation.set(registration);
     return () => {
-      if (untracked(taskInspectorNavigation) === show) taskInspectorNavigation.set(null);
+      if (untracked(taskInspectorNavigation) === registration) taskInspectorNavigation.set(null);
     };
   });
   const taskCaps = resource<SpaceCapabilities>({

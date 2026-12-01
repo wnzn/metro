@@ -5,6 +5,7 @@
 
 import type { RoomEvent } from "../api/client";
 import type { ActivityGroup, TranscriptItem } from "./activity/group";
+import { readTaskEnd, systemTaskActivity, taskDeliveries } from "./activity/taskActivity";
 import { dayLabel, stampOf } from "./chatTime";
 import type { Clock, Stamp } from "./chatTime";
 
@@ -13,8 +14,8 @@ export const CONTINUE_WITHIN_MS = 5 * 60_000;
 
 export type TranscriptRow =
   | { type: "day"; key: string; label: string }
-  | { type: "event"; key: string; event: RoomEvent; stamp: Stamp | null; continued: boolean }
-  | { type: "group"; key: string; group: ActivityGroup; stamp: Stamp | null };
+  | { type: "event"; key: string; event: RoomEvent; stamp: Stamp | null; continued: boolean; taskDelivery?: string }
+  | { type: "group"; key: string; group: ActivityGroup; stamp: Stamp | null; wakeEventId?: number };
 
 /** Who wrote an event, for grouping: a person by stable id, else the server actor and kind. */
 export function authorKey(e: RoomEvent): string | null {
@@ -49,7 +50,14 @@ export function headerAudience(
 
 export function transcriptRows(items: readonly TranscriptItem[], events: readonly RoomEvent[], clock: Clock): TranscriptRow[] {
   const created = new Map<number, string | undefined>();
-  for (const e of events) created.set(e.id, e.createdAt);
+  const ended = new Map<string, number>();
+  const deliveries = taskDeliveries(events);
+  for (const e of events) {
+    created.set(e.id, e.createdAt);
+    if (e.kind !== "task_ended" || !systemTaskActivity(e)) continue;
+    const task = readTaskEnd(e.text);
+    if (task) ended.set(task.id, e.id);
+  }
   const rows: TranscriptRow[] = [];
   let lastDay: string | null = null;
   let prev: { author: string | null; ms: number | null } | null = null;
@@ -71,7 +79,9 @@ export function transcriptRows(items: readonly TranscriptItem[], events: readonl
       rows.push({ type: "day", key: `day:${stamp.day}:${item.key}`, label: dayLabel(stamp.ms, clock) });
     }
     if (item.type === "group") {
-      rows.push({ type: "group", key: item.key, group: item.group, stamp });
+      const wakeTask = item.group.wokenBy?.find(id => ended.has(id));
+      const wakeEventId = wakeTask === undefined ? undefined : ended.get(wakeTask);
+      rows.push({ type: "group", key: item.key, group: item.group, stamp, wakeEventId });
       prev = { author: null, ms: stamp?.ms ?? null };
       continue;
     }
@@ -85,7 +95,8 @@ export function transcriptRows(items: readonly TranscriptItem[], events: readonl
       prev.ms !== null &&
       stamp.ms - prev.ms >= 0 &&
       stamp.ms - prev.ms <= CONTINUE_WITHIN_MS;
-    rows.push({ type: "event", key: item.key, event: item.event, stamp, continued });
+    rows.push({ type: "event", key: item.key, event: item.event, stamp, continued,
+      taskDelivery: item.event.kind === "task_ended" ? deliveries.get(item.event.id) : undefined });
     prev = { author, ms: stamp?.ms ?? null };
   }
   return rows;
