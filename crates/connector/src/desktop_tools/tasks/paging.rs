@@ -27,6 +27,7 @@ struct Pending {
     next: protocol::Position,
     final_page: bool,
     after: Option<String>,
+    /// Sorted by ID, with registrations frozen alongside the exact bytes.
     visited: Vec<(String, u64)>,
     terminals: Vec<SentTerminal>,
 }
@@ -218,6 +219,7 @@ impl Paging {
                 let Ok(reply) = protocol::Reply::parse_with_terminal(body) else {
                     return false;
                 };
+                let mut acknowledged = None;
                 match kind {
                     RequestKind::Control(ids) => {
                         if let Some(p) = reply
@@ -243,7 +245,8 @@ impl Paging {
                                 })
                                 && p.next == pending.next
                             {
-                                let page = self.pending.take().expect("matched page");
+                                let page =
+                                    acknowledged.insert(self.pending.take().expect("matched page"));
                                 let mut table = lock(&shared.table);
                                 Shared::confirm_terminals(
                                     &mut table,
@@ -253,12 +256,12 @@ impl Paging {
                                         &page.terminals,
                                     ),
                                 );
-                                for (id, registration) in page.visited {
-                                    if table.tasks.get(&id).is_some_and(|task| {
-                                        task.registration == Some(registration)
+                                for (id, registration) in &page.visited {
+                                    if table.tasks.get(id).is_some_and(|task| {
+                                        task.registration == Some(*registration)
                                             && Shared::expire_task(task)
                                     }) {
-                                        table.tasks.remove(&id);
+                                        table.tasks.remove(id);
                                     }
                                 }
                                 self.position = page.next;
@@ -270,7 +273,7 @@ impl Paging {
                                     self.completed += 1;
                                     self.next_snapshot = Instant::now() + wire::REPORT_EVERY;
                                 } else if let Some(scan) = &mut table.scan {
-                                    scan.after = page.after;
+                                    scan.after.clone_from(&page.after);
                                 }
                             } else if p.disposition == protocol::Disposition::Conflict {
                                 self.conflict = true;
@@ -285,6 +288,15 @@ impl Paging {
                         } else {
                             self.page_retry = Instant::now() + wire::REPORT_EVERY;
                         }
+                        // Even an unusable ACK can carry valid orders. Bind
+                        // IDs in this page to the original registrations,
+                        // not to whatever owns those IDs at retry time.
+                        let page = acknowledged
+                            .as_ref()
+                            .or(self.pending.as_ref())
+                            .expect("sent page");
+                        shared.apply_orders_for(reply.orders, &page.visited);
+                        return true;
                     }
                     RequestKind::Open => unreachable!(),
                 }

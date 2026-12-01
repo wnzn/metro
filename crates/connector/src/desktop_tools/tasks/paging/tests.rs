@@ -481,6 +481,77 @@ async fn deferred_terminal_tails_survive_expiry_and_exact_replay_until_receipted
 }
 
 #[tokio::test]
+async fn replay_orders_cannot_target_a_reused_task_id() {
+    let host = host();
+    let s = &host.shared;
+    let id = wire::task_id(1);
+    {
+        let mut table = lock(&s.table);
+        insert(&mut table, 1, b"old output");
+        let task = table.tasks.get_mut(&id).unwrap();
+        task.end = Some(TaskEnd {
+            ended: Ended::exited_code(0),
+            at: task.started_at,
+            since: Instant::now(),
+        });
+    }
+    let mut p = Paging::new(&s.instance, 0);
+    open(&mut p, s, protocol::Position::FIRST, false);
+    control(&mut p, s, false, TaskOrders::default());
+    let original = plan(&mut p, s).unwrap();
+    p.retry(&original.kind);
+    control(
+        &mut p,
+        s,
+        false,
+        TaskOrders {
+            forget: vec![id.clone()],
+            ..Default::default()
+        },
+    );
+    let other_id = wire::task_id(2);
+    let (replacement, other) = {
+        let mut table = lock(&s.table);
+        assert!(!table.tasks.contains_key(&id));
+        (
+            insert(&mut table, 1, b"replacement output"),
+            insert(&mut table, 2, b"independent output"),
+        )
+    };
+    p.page_retry = Instant::now();
+    let replay = plan(&mut p, s).unwrap();
+    assert_eq!(replay.body, original.body);
+    response(
+        &mut p,
+        s,
+        replay.kind,
+        protocol::Progress {
+            next: protocol::Position::FIRST.after(true).unwrap(),
+            sweep_pending: false,
+            disposition: protocol::Disposition::Ack {
+                accepted: protocol::Position::FIRST,
+            },
+        },
+        TaskOrders {
+            stop: vec![id.clone(), other_id],
+            forget: vec![id.clone()],
+            reads: vec![ReadOrder {
+                id: wire::read_id(1),
+                task_id: id.clone(),
+                offset: Some(0),
+                max: 32,
+            }],
+        },
+    );
+    assert_eq!(p.completed, 1);
+    assert_eq!(*replacement.borrow(), None);
+    assert_eq!(*other.borrow(), Some(EndedReason::Requested));
+    let table = lock(&s.table);
+    assert!(!table.tasks[&id].forget_on_end);
+    assert!(table.answers.is_empty());
+}
+
+#[tokio::test]
 async fn bad_progress_keeps_exact_bytes_but_applies_orders_and_polling() {
     let host = host();
     let s = &host.shared;

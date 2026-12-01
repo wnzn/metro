@@ -898,9 +898,25 @@ impl Shared {
     }
 
     fn apply_orders(&self, orders: TaskOrders) {
+        self.apply_orders_for(orders, &[]);
+    }
+
+    fn apply_orders_for(&self, orders: TaskOrders, registrations: &[(String, u64)]) {
         let mut t = lock(&self.table);
+        let replaced = |t: &Table, id: &str| {
+            registrations
+                .binary_search_by(|(sent, _)| sent.as_str().cmp(id))
+                .is_ok_and(|i| {
+                    t.tasks
+                        .get(id)
+                        .is_some_and(|task| task.registration != Some(registrations[i].1))
+                })
+        };
         let forget: HashSet<&String> = orders.forget.iter().collect();
         for id in &orders.stop {
+            if replaced(&t, id) {
+                continue;
+            }
             if let Some(task) = t.tasks.get(id).filter(|task| task.end.is_none()) {
                 let reason = if forget.contains(id) {
                     EndedReason::ServerUnknown
@@ -911,6 +927,9 @@ impl Shared {
             }
         }
         for id in &orders.forget {
+            if replaced(&t, id) {
+                continue;
+            }
             match t.tasks.get_mut(id) {
                 Some(task) if task.end.is_some() => {
                     t.tasks.remove(id);
@@ -924,7 +943,7 @@ impl Shared {
             if t.answers.len() == wire::MAX_READS_PER_ORDER {
                 break; // The server keeps asking for outstanding reads.
             }
-            if t.answers.iter().any(|a| a.id == order.id) {
+            if replaced(&t, &order.task_id) || t.answers.iter().any(|a| a.id == order.id) {
                 continue;
             }
             let a = match t.tasks.get(&order.task_id) {
