@@ -5,7 +5,7 @@
 
 import { batch, cleanup, Clipboard, effect, openUrl, signal } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { apiClient, orgAdmin, sessionGuard } from "../store";
+import { apiClient, orgAdmin, readHostedAccess, sessionGuard } from "../store";
 import {
   cancelRunnerAction,
   confirmRunnerAction,
@@ -353,12 +353,13 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
     // roster, and don't borrow another runner's or Space's count.
     let count: number | null = null;
     try {
-      const live = (await c.listRunners()).find(row => row.id === request.runnerId);
+      const live = (await readHostedAccess(c, () => c.listRunners())).find(row => row.id === request.runnerId);
       if (live && registrationScope(live) === request.scope && selfUpdateTarget(live) === target) {
         count = live.runningTasks ?? null;
       }
     } catch {
-      // Missing/failed inventory gets generic copy, never a cached count.
+      // readHostedAccess has already invalidated a current 401. Other
+      // failures get generic copy, never a cached count.
     }
     if (!mounted || !valid() || apiClient() !== c || !matches(request)) return;
     batch(() => {

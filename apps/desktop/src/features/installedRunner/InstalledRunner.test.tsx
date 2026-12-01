@@ -1496,6 +1496,62 @@ test("runner update refresh discards a cancelled dialog's reply and never falls 
   expect(f.posts().filter(p => p.path.endsWith("/update"))).toEqual([]);
 });
 
+for (const mode of ["current, open", "current, closed", "replacement"] as const) {
+  test(`runner update count refresh applies a held 401 only to its originating session (${mode})`, async () => {
+    const f = world();
+    const mine = f.addRunner("Build box", "personal", "alice");
+    const other = f.addRunner("Bob’s box", "personal", "bob");
+    for (const [runner, running_tasks] of [[mine, 19], [other, 2]] as const) {
+      const release = { ...fixtureRelease("managed", "self_update"), running_tasks };
+      f.state.runnerRelease.set(runner.id, release);
+    }
+    let armed = false;
+    let held = false;
+    const route = `GET ${BASE}/v1/*`;
+    const base = f.network[route]!;
+    f.network[route] = req => {
+      if (armed && !held && new URL(req.url).pathname === "/v1/runners" &&
+          header(req, "authorization") === `Bearer ${TOKENS.alice}`) {
+        held = true;
+        return { status: 401, delay: 3_000, body: { error: { code: "unauthorized" } } };
+      }
+      return base(req);
+    };
+
+    const app = await openWith(f, null, true);
+    await signInToRunners(app, "alice");
+    const button = `id:runner-update:${mine.id}`;
+    await app.waitFor(button);
+    armed = true;
+    await app.press(button);
+    await app.waitUntil(() => held);
+    expect(app.enabled(`${button}:confirm`)).toBe(false);
+    if (mode !== "current, open") await app.press(`${button}:cancel`);
+
+    if (mode === "replacement") {
+      await app.press("id:settings-close");
+      await app.press("id:account-menu");
+      await app.press("id:disconnect");
+      await app.waitFor("id:connect");
+      await signInToRunners(app, "bob");
+      const replacement = `id:runner-update:${other.id}`;
+      await app.press(replacement);
+      await app.waitUntil(() => app.enabled(`${replacement}:confirm`));
+      await app.clock!.runFor(3_100);
+      expect(app.shows("id:connect")).toBe(false);
+      expect(app.enabled(`${replacement}:confirm`)).toBe(true);
+      expect(text(app)).toContain("reported 2 background tasks");
+      expect(text(app)).not.toContain("reported 19 background tasks");
+    } else {
+      await app.clock!.runFor(3_100);
+      await app.waitFor("id:connect");
+      expect(app.shows(`${button}:confirm`)).toBe(false);
+      expect(text(app)).not.toContain("Any background tasks on this runner will stop.");
+    }
+    expect(f.posts().filter(p => p.path.endsWith("/update"))).toEqual([]);
+  });
+}
+
 test("managed runner updates require confirmation, report denial and accepted progress, and retry only on another confirmation", async () => {
   const f = world();
   const mine = f.addRunner("Build box", "personal", "alice");
