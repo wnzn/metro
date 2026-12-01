@@ -87,7 +87,7 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
       if (path.endsWith("/spaces/acme/shell-policy")) override = body.shell_mode;
       else defaultMode = body.shell_mode;
       revision++;
-      return { status: 200, body: registeredPolicy() };
+      return { status: 200, body: registeredPolicy(), ...(heldWrite ? { delay: 2000 } : {}) };
     }
     if (path !== modePath) return put(req);
     const body = JSON.parse(req.body ?? "{}") as (typeof writes)[number];
@@ -516,6 +516,46 @@ test("confirmed registered default and per-Space policy saves refresh the attach
   await save(`id:runner-shell-mode:${runner}`, `id:runner-shell-save:${runner}`, "allow", "Allow all");
   await save(`id:runner-shell-space-mode:${runner}:acme`, `id:runner-shell-space-save:${runner}:acme`, "off", "Deny all");
 });
+
+for (const reopen of [false, true]) {
+  test(`a registered save reply after ${reopen ? "reopening" : "closing"} Settings doesn't re-read the Space runner`, async () => {
+    const f = fixture("organization");
+    const app = await signIn(f);
+    const runner = f.f.state.attached.get("acme");
+    const mode = `id:runner-shell-mode:${runner}`;
+    const save = `id:runner-shell-save:${runner}`;
+    await app.press("id:space:acme");
+    await app.waitFor(modeLabel("Ask every time"));
+    // Count the composer read and a separate Space Settings assignment read.
+    await app.press("id:manage-space");
+    await app.waitFor("id:space-settings-tab:runner");
+    await app.press("id:space-settings-tab:runner");
+    await app.waitFor("id:space-shell-effective");
+    await app.press("id:space-settings-close");
+    const openRunners = async () => {
+      await app.press("id:nav-settings");
+      await app.press("id:nav-settings:runners");
+      await app.waitFor("id:runners-settings");
+    };
+    await openRunners();
+    await app.press(`id:runner-shell:${runner}:toggle`);
+    await app.waitFor(mode);
+    f.holdWrite();
+    await app.press(mode);
+    await app.press(`${mode}:allow`);
+    await app.press(save);
+    await app.waitUntil(() => !app.enabled(save));
+    await app.press("id:settings-close");
+    await app.waitFor(modeLabel("Ask every time"));
+    expect(f.reads()).toBe(2);
+    if (reopen) await openRunners(); // Don't open the shell disclosure; that would supersede the held request.
+    await app.clock!.runFor(2100);
+    if (reopen) await app.press("id:settings-close");
+    await app.waitFor(CHIP);
+    expect(f.reads()).toBe(2);
+    expect(app.shows(modeLabel("Ask every time"))).toBe(true);
+  });
+}
 
 test("a write interrupted by Space Settings cannot overwrite policy read after closing it", async () => {
   const f = fixture();
