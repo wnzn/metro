@@ -1,0 +1,402 @@
+use super::*;
+use crate::Secret;
+use serde_json::json;
+
+fn host() -> Arc<TaskHost> {
+    TaskHost::new(
+        "rn-1",
+        "k",
+        Hosted::new("http://127.0.0.1:9").unwrap(),
+        Secret::new("test-token"),
+        None,
+        Vec::new(),
+    )
+}
+
+fn insert(t: &mut Table, n: u64, tail: &[u8]) -> watch::Receiver<Option<EndedReason>> {
+    let (stop, rx) = watch::channel(None);
+    let (_, done) = watch::channel(None);
+    let mut out = Ring::default();
+    out.push(tail);
+    t.generation += 1;
+    t.tasks.insert(
+        wire::task_id(n),
+        Task {
+            space_id: format!("s-{}", "f".repeat(50)),
+            started_at: now_ms(),
+            out: Arc::new(Mutex::new(out)),
+            acked: None,
+            end: None,
+            stop,
+            done,
+            forget_on_end: false,
+            registration: Some(t.generation),
+        },
+    );
+    rx
+}
+
+fn open(p: &mut Paging, shared: &Shared, next: protocol::Position, sweep_pending: bool) {
+    assert!(
+        p.reply(
+            shared,
+            RequestKind::Open,
+            &protocol::OpenReply {
+                epoch: p.epoch.unwrap_or(p.base + 1),
+                next,
+                sweep_pending,
+            }
+            .encode()
+            .unwrap()
+        )
+    );
+}
+
+fn response(
+    p: &mut Paging,
+    s: &Shared,
+    kind: RequestKind,
+    progress: protocol::Progress,
+    orders: TaskOrders,
+) {
+    let body = protocol::Reply { progress, orders }.encode().unwrap();
+    assert!(p.reply(s, kind, &body));
+}
+
+fn plan(p: &mut Paging, s: &Shared) -> Option<Exchange> {
+    p.plan(&s.instance, &mut lock(&s.table), true)
+}
+
+fn control(
+    p: &mut Paging,
+    s: &Shared,
+    sweep_pending: bool,
+    orders: TaskOrders,
+) -> protocol::Request {
+    p.next_control = Instant::now();
+    let req = plan(p, s).unwrap();
+    let parsed = protocol::Request::parse(&req.body).unwrap().request;
+    assert!(parsed.page.is_none());
+    response(
+        p,
+        s,
+        req.kind,
+        protocol::Progress {
+            next: p.position,
+            sweep_pending,
+            disposition: protocol::Disposition::Control,
+        },
+        orders,
+    );
+    parsed
+}
+
+#[tokio::test]
+async fn large_snapshot_keeps_the_cutoff_and_serves_stop_and_reads_while_paging_and_sweeping() {
+    let host = host();
+    let s = &host.shared;
+    let mut p = Paging::new(&s.instance, 0);
+    open(&mut p, s, protocol::Position::FIRST, false);
+    let stopped = {
+        let mut t = lock(&s.table);
+        let mut stopped = insert(&mut t, 2, b"read me");
+        for n in 3..=3_300 {
+            insert(&mut t, n, &vec![b'"'; wire::TAIL_BYTES]);
+        }
+        assert!(bound_now(&t) > wire::MAX_REPORT_BYTES);
+        assert!(admit(&mut t, &wire::task_id(1), "s-a").is_ok());
+        assert!(!stopped.has_changed().unwrap());
+        stopped.mark_unchanged();
+        stopped
+    };
+    assert!(
+        s.snapshot().is_none(),
+        "never emit partial legacy snapshots"
+    );
+    host.stop_channel().await;
+    let token = Secret::new("test-token");
+    assert!(host.observe_claim(host.claim_stamp(&token), PagingOffer::Absent));
+    assert_eq!(s.exchange_once(false, true).await, Step::Idle);
+    assert_eq!(host.reporting_issue(), Some(LEGACY_OVERFLOW));
+    assert_eq!(host.running(), 3299);
+    let read_id = wire::read_id(1);
+    let read = ReadOrder {
+        id: read_id.clone(),
+        task_id: wire::task_id(2),
+        offset: Some(0),
+        max: 32,
+    };
+    control(
+        &mut p,
+        s,
+        false,
+        TaskOrders {
+            stop: vec![wire::task_id(2)],
+            reads: vec![read.clone()],
+            ..Default::default()
+        },
+    );
+    assert!(stopped.has_changed().unwrap());
+    let answered = control(&mut p, s, false, TaskOrders::default());
+    assert_eq!(answered.reads[0].text.as_deref(), Some("read me"));
+    assert_eq!(answered.reads[0].id, read_id);
+
+    let mut seen = BTreeSet::new();
+    let mut pages = 0;
+    let cutoff = lock(&s.table).generation;
+    while p.completed == 0 {
+        let Some(req) = plan(&mut p, s) else { continue };
+        let parsed = protocol::Request::parse(&req.body).unwrap().request;
+        let Some(page) = parsed.page else {
+            let position = p.position;
+            response(
+                &mut p,
+                s,
+                req.kind,
+                protocol::Progress {
+                    next: position,
+                    sweep_pending: false,
+                    disposition: protocol::Disposition::Control,
+                },
+                TaskOrders::default(),
+            );
+            continue;
+        };
+        assert!(page.tasks.len() <= protocol::MAX_PAGE_TASKS);
+        assert!(req.body.len() <= wire::MAX_REPORT_BYTES);
+        assert_eq!(page.generation, cutoff);
+        if pages == 0 {
+            let mut t = lock(&s.table);
+            insert(&mut t, 1, b"new before first cursor");
+            insert(&mut t, 3_301, b"new beyond scan upper bound");
+        }
+        for item in &page.tasks {
+            assert!(item.tail.is_some());
+            assert!(seen.insert(item.id.clone()));
+        }
+        pages += 1;
+        response(
+            &mut p,
+            s,
+            req.kind,
+            protocol::Progress {
+                next: page.position.after(page.final_page).unwrap(),
+                sweep_pending: page.final_page,
+                disposition: protocol::Disposition::Ack {
+                    accepted: page.position,
+                },
+            },
+            TaskOrders::default(),
+        );
+    }
+    assert_eq!(seen.len(), 3299);
+    assert!(pages > 20);
+    assert!(!seen.contains(&wire::task_id(1)));
+    assert!(
+        plan(&mut p, s).is_none(),
+        "a sweep blocks the next snapshot"
+    );
+    control(
+        &mut p,
+        s,
+        true,
+        TaskOrders {
+            reads: vec![read],
+            ..Default::default()
+        },
+    );
+    let req = control(&mut p, s, true, TaskOrders::default());
+    assert_eq!(req.reads[0].text.as_deref(), Some("read me"));
+    control(&mut p, s, false, TaskOrders::default());
+    let next = plan(&mut p, s).unwrap();
+    let page = protocol::Request::parse(&next.body)
+        .unwrap()
+        .request
+        .page
+        .unwrap();
+    assert_eq!(page.tasks[0].id, wire::task_id(1));
+    assert!(
+        page.tasks
+            .iter()
+            .any(|t| t.id == wire::task_id(2) && t.tail.as_deref() == Some("read me"))
+    );
+}
+
+#[tokio::test]
+async fn lost_open_and_page_ack_keep_original_bytes_across_reconnect_and_cursor_ahead() {
+    let host = host();
+    let s = &host.shared;
+    let mut p = Paging::new(&s.instance, 40);
+    let first_open = plan(&mut p, s).unwrap();
+    p.reconnect();
+    assert_eq!(first_open.body, plan(&mut p, s).unwrap().body);
+    assert_eq!(
+        protocol::OpenRequest::parse(&first_open.body)
+            .unwrap()
+            .previous_epoch,
+        40
+    );
+    open(&mut p, s, protocol::Position::FIRST, false);
+    control(&mut p, s, false, TaskOrders::default());
+    let first_page = plan(&mut p, s).unwrap(); // Empty startup snapshot.
+    let accepted = protocol::Position::FIRST;
+    let next = accepted.after(true).unwrap();
+    p.reconnect();
+    let after_rotation = plan(&mut p, s).unwrap();
+    assert_eq!(after_rotation.body, first_open.body);
+    open(&mut p, s, next, true);
+    control(&mut p, s, true, TaskOrders::default());
+    let replay = plan(&mut p, s).unwrap();
+    assert_eq!(replay.body, first_page.body);
+    // Syntactically valid but wrong successor cannot consume the final page.
+    response(
+        &mut p,
+        s,
+        replay.kind.clone(),
+        protocol::Progress {
+            next: accepted.after(false).unwrap(),
+            sweep_pending: false,
+            disposition: protocol::Disposition::Ack { accepted },
+        },
+        TaskOrders::default(),
+    );
+    assert_eq!(p.completed, 0);
+    p.page_retry = Instant::now();
+    assert_eq!(plan(&mut p, s).unwrap().body, first_page.body);
+    response(
+        &mut p,
+        s,
+        replay.kind,
+        protocol::Progress {
+            next,
+            sweep_pending: true,
+            disposition: protocol::Disposition::Ack { accepted },
+        },
+        TaskOrders::default(),
+    );
+    assert_eq!(p.completed, 1);
+    assert!(p.pending.is_none());
+}
+
+#[tokio::test]
+async fn bad_progress_keeps_exact_bytes_but_applies_orders_and_polling() {
+    let host = host();
+    let s = &host.shared;
+    let stop = insert(&mut lock(&s.table), 7, b"");
+    let mut p = Paging::new(&s.instance, 0);
+    open(&mut p, s, protocol::Position::FIRST, false);
+    control(&mut p, s, false, TaskOrders::default());
+    let sent = plan(&mut p, s).unwrap();
+    let body = format!(
+        r#"{{"progress":{{"next":{{"snapshot":2,"snapshot":3,"page":0}},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{{"snapshot":1,"page":0}}}}}},"orders":{{"stop":[{}]}}}}"#,
+        json!(wire::task_id(7))
+    );
+    assert!(p.reply(s, sent.kind.clone(), body.as_bytes()));
+    assert_eq!(*stop.borrow(), Some(EndedReason::Requested));
+    assert_eq!(p.pending.as_ref().unwrap().body, sent.body);
+    response(
+        &mut p,
+        s,
+        sent.kind,
+        protocol::Progress {
+            next: protocol::Position::FIRST,
+            sweep_pending: false,
+            disposition: protocol::Disposition::Conflict,
+        },
+        TaskOrders::default(),
+    );
+    assert!(p.issue.is_some());
+    assert!(plan(&mut p, s).is_none());
+    control(&mut p, s, false, TaskOrders::default());
+    assert_eq!(p.pending.as_ref().unwrap().body, sent.body);
+}
+
+#[tokio::test]
+async fn old_transport_cannot_stop_a_task_after_same_instance_rotation() {
+    use axum::{Router, body::Bytes, routing::post};
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route(
+            protocol::OPEN_PATH,
+            post({
+                let requests = requests.clone();
+                move |body: Bytes| async move {
+                    let req = protocol::OpenRequest::parse(&body).unwrap();
+                    lock(&requests).push(body);
+                    protocol::OpenReply {
+                        epoch: req.previous_epoch + 1,
+                        next: protocol::Position::FIRST,
+                        sweep_pending: false,
+                    }
+                    .encode()
+                    .unwrap()
+                }
+            }),
+        )
+        .route(
+            protocol::REPORT_PATH,
+            post({
+                let (entered, release) = (entered.clone(), release.clone());
+                move || async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    protocol::Reply {
+                        progress: protocol::Progress {
+                            next: protocol::Position::FIRST,
+                            sweep_pending: false,
+                            disposition: protocol::Disposition::Control,
+                        },
+                        orders: TaskOrders {
+                            stop: vec![wire::task_id(77)],
+                            ..Default::default()
+                        },
+                    }
+                    .encode()
+                    .unwrap()
+                }
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let old = Secret::new("old-fixture");
+    let new = Secret::new("new-fixture");
+    let host = TaskHost::new(
+        "rn-1",
+        "k",
+        Hosted::new(&url).unwrap(),
+        old.clone(),
+        None,
+        Vec::new(),
+    );
+    host.stop_channel().await;
+    let initial_stamp = host.claim_stamp(&old);
+    assert!(host.advertise_claim(initial_stamp));
+    assert!(!host.observe_claim(initial_stamp, PagingOffer::Epoch(3)));
+    assert!(!host.advertise_claim(host.claim_stamp(&old)));
+    assert_eq!(host.shared.exchange_once(false, true).await, Step::Sent);
+    let old_stamp = host.claim_stamp(&old);
+    assert!(host.advertise_claim(old_stamp));
+    assert!(host.observe_claim(old_stamp, PagingOffer::Epoch(4)));
+    let stopped = insert(&mut lock(&host.shared.table), 77, b"still here");
+    let old_control = tokio::spawn({
+        let host = host.clone();
+        async move { host.shared.exchange_once(false, true).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    host.pause().await.unwrap();
+    host.resume(new.clone()).await;
+    assert!(!host.observe_claim(old_stamp, PagingOffer::Epoch(550)));
+    assert!(!host.advertise_claim(host.claim_stamp(&new)));
+    release.notify_one();
+    assert_eq!(old_control.await.unwrap(), Step::Idle);
+    assert_eq!(*stopped.borrow(), None);
+    assert_eq!(host.shared.exchange_once(false, true).await, Step::Sent);
+    assert!(host.observe_claim(host.claim_stamp(&new), PagingOffer::Epoch(4)));
+    let requests = lock(&requests);
+    assert_eq!(requests[0], requests[1]);
+}

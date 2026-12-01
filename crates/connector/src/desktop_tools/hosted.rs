@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use metro_runner_ext::tasks::{self as wire, paging};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -89,6 +90,93 @@ pub enum Claim {
         id: String,
         reason: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PagingOffer {
+    Absent,
+    Invalid,
+    Epoch(u64),
+}
+
+fn one_header<'a>(headers: &'a reqwest::header::HeaderMap, name: &str) -> Option<&'a str> {
+    let all = headers.get_all(name);
+    let mut values = all.iter();
+    let first = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(first)
+}
+
+fn paging_offer(headers: &reqwest::header::HeaderMap) -> PagingOffer {
+    if !headers.contains_key(paging::OFFER_HEADER) {
+        PagingOffer::Absent
+    } else {
+        one_header(headers, paging::OFFER_HEADER)
+            .and_then(paging::parse_offer)
+            .map_or(PagingOffer::Invalid, PagingOffer::Epoch)
+    }
+}
+
+#[cfg(test)]
+mod paging_headers {
+    use super::*;
+    use axum::{Router, http::StatusCode, routing::post};
+
+    #[test]
+    fn offers_are_single_canonical_values() {
+        let mut h = reqwest::header::HeaderMap::new();
+        let key = reqwest::header::HeaderName::from_bytes(paging::OFFER_HEADER.as_bytes()).unwrap();
+        assert_eq!(paging_offer(&h), PagingOffer::Absent);
+        for bad in ["", "00", "01", "1,2", "-1", "+1"] {
+            h.insert(&key, bad.parse().unwrap());
+            assert_eq!(paging_offer(&h), PagingOffer::Invalid);
+        }
+        h.insert(&key, "0".parse().unwrap());
+        assert_eq!(paging_offer(&h), PagingOffer::Epoch(0));
+        h.append(&key, "0".parse().unwrap());
+        assert_eq!(paging_offer(&h), PagingOffer::Invalid);
+    }
+
+    #[tokio::test]
+    async fn fence_is_only_honored_on_paged_endpoints_and_never_duplicated() {
+        let reply = |duplicate: bool| {
+            let mut headers = axum::http::HeaderMap::new();
+            let key = axum::http::HeaderName::from_bytes(paging::FENCE_HEADER.as_bytes()).unwrap();
+            headers.append(&key, paging::SUPERSEDED_MARKER.parse().unwrap());
+            if duplicate {
+                headers.append(&key, paging::SUPERSEDED_MARKER.parse().unwrap());
+            }
+            (StatusCode::GONE, headers)
+        };
+        let app = Router::new()
+            .route(wire::TASKS_PATH, post(move || async move { reply(false) }))
+            .route(paging::OPEN_PATH, post(move || async move { reply(true) }))
+            .route(
+                paging::REPORT_PATH,
+                post(move || async move { reply(false) }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let server = Hosted::new(&url).unwrap();
+        for (path, expected) in [
+            (wire::TASKS_PATH, false),
+            (paging::OPEN_PATH, false),
+            (paging::REPORT_PATH, true),
+        ] {
+            let r = server
+                .task_exchange(&Secret::new("fixture"), path, b"{}".to_vec())
+                .await
+                .unwrap();
+            assert_eq!(r.status, 410);
+            assert_eq!(r.fenced, expected);
+        }
+    }
+}
+
+pub(super) struct TaskResponse {
+    pub status: u16,
+    pub body: Option<Vec<u8>>,
+    pub fenced: bool,
 }
 
 pub fn valid_job_id(id: &str) -> bool {
@@ -602,7 +690,9 @@ impl Hosted {
     /// (a Space's dedicated token): presence without `platform` or
     /// `features`, so they never get background tasks.
     pub async fn claim(&self, token: &Secret) -> Result<Claim, CallError> {
-        self.claim_with(token, presence(None)).await
+        self.claim_with(token, presence(None))
+            .await
+            .map(|(claim, _)| claim)
     }
 
     /// `POST /v1/runner/claim` for this computer's built-in runner: the
@@ -612,12 +702,26 @@ impl Hosted {
         &self,
         token: &Secret,
         platform: &metro_runner_ext::tasks::Platform,
-    ) -> Result<Claim, CallError> {
-        self.claim_with(token, presence(Some(platform))).await
+        instance: Option<&str>,
+    ) -> Result<(Claim, PagingOffer), CallError> {
+        let mut body = presence(Some(platform));
+        let runner = body["runner"].as_object_mut().expect("runner presence");
+        if let Some(instance) = instance {
+            paging::advertise(runner, instance).map_err(CallError::Other)?;
+        } else {
+            // During a same-instance reopen, a claim must not dequeue
+            // starts for an epoch the runner has not yet revalidated.
+            runner.remove("features");
+        }
+        self.claim_with(token, body).await
     }
 
-    async fn claim_with(&self, token: &Secret, body: Value) -> Result<Claim, CallError> {
-        let (s, _, v) = self
+    async fn claim_with(
+        &self,
+        token: &Secret,
+        body: Value,
+    ) -> Result<(Claim, PagingOffer), CallError> {
+        let (s, headers, v) = self
             .send(
                 reqwest::Method::POST,
                 "/v1/runner/claim",
@@ -628,8 +732,8 @@ impl Hosted {
             )
             .await?;
         match s {
-            204 => Ok(Claim::Idle),
-            200 => Ok(parse_claim(&v)),
+            204 => Ok((Claim::Idle, paging_offer(&headers))),
+            200 => Ok((parse_claim(&v), paging_offer(&headers))),
             _ => Err(Self::classify(s, &v)),
         }
     }
@@ -646,29 +750,47 @@ impl Hosted {
         token: &Secret,
         report: &str,
     ) -> Result<(u16, Option<Vec<u8>>), CallError> {
+        self.task_exchange(token, wire::TASKS_PATH, report.as_bytes().to_vec())
+            .await
+            .map(|r| (r.status, r.body))
+    }
+
+    pub(super) async fn task_exchange(
+        &self,
+        token: &Secret,
+        path: &'static str,
+        body: Vec<u8>,
+    ) -> Result<TaskResponse, CallError> {
         let resp = self
             .http
-            .post(format!(
-                "{}{}",
-                self.base,
-                metro_runner_ext::tasks::TASKS_PATH
-            ))
+            .post(format!("{}{path}", self.base))
             .bearer_auth(token.expose())
             .header("Accept", "application/json")
             .header(PROTOCOL_HEADER, "2")
             .header("Content-Type", "application/json")
-            .body(report.to_owned())
+            .body(body)
             .send()
             .await
             .map_err(transport)?;
         let status = resp.status().as_u16();
+        let fenced = matches!(path, paging::OPEN_PATH | paging::REPORT_PATH)
+            && status == paging::SUPERSEDED_STATUS
+            && one_header(resp.headers(), paging::FENCE_HEADER) == Some(paging::SUPERSEDED_MARKER);
         if status != 200 {
-            return Ok((status, None));
+            return Ok(TaskResponse {
+                status,
+                body: None,
+                fenced,
+            });
         }
         let body = read_capped(resp, metro_runner_ext::tasks::MAX_REPORT_BYTES)
             .await
             .ok();
-        Ok((status, body))
+        Ok(TaskResponse {
+            status,
+            body,
+            fenced,
+        })
     }
 
     /// `POST /v1/runner/capabilities`: this runner's MCP servers and

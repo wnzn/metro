@@ -1008,6 +1008,7 @@ pub fn status(
             "running_tasks": slot.running_tasks(),
             // Tasks still being stopped after a sign-out, switch or exit.
             "stopping_tasks": slot.draining.stopping(),
+            "task_reporting_issue": slot.tasks.as_ref().and_then(|t| t.reporting_issue()),
         })
     };
     let Some((root_path, h, rec)) = cx else {
@@ -1015,7 +1016,7 @@ pub fn status(
     };
     let live = slot.worker.as_ref().is_some_and(Handle::live);
     let off = rec.as_ref().is_none_or(|r| r.state == RecordState::Off);
-    let n = match &slot.worker {
+    let mut n = match &slot.worker {
         Some(w) => w.note(),
         None => slot.last.clone().unwrap_or_else(|| {
             note(
@@ -1028,6 +1029,13 @@ pub fn status(
             )
         }),
     };
+    if n.detail.is_none() {
+        n.detail = slot
+            .tasks
+            .as_ref()
+            .and_then(|t| t.reporting_issue())
+            .map(str::to_owned);
+    }
     let mut v = base(n.state, n.detail);
     v["available"] = json!(true);
     v["spaces_folder"] =
@@ -1675,10 +1683,23 @@ async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>
             break;
         }
         reporter.tick(&spec).await;
+        let stamp = spec.tasks.claim_stamp(&spec.token);
+        let advertised = spec.tasks.advertise_claim(stamp);
         let claim = tokio::select! {
-            c = spec.hosted.claim_as_runner(&spec.token, tasks::host_platform()) => c,
+            c = spec.hosted.claim_as_runner(&spec.token, tasks::host_platform(), advertised.then(|| spec.tasks.instance())) => c,
             _ = rx.changed() => break,
         };
+        let claim = claim.map(|(claim, offer)| {
+            let can_start = advertised && spec.tasks.observe_claim(stamp, offer);
+            match claim {
+                Claim::Job(job) if job.tool == metro_runner_ext::tasks::START_JOB && !can_start =>
+                    Claim::Invalid {
+                        id: job.id,
+                        reason: "The runner has not confirmed task reporting for this claim; no command was started.".into(),
+                    },
+                claim => claim,
+            }
+        });
         match claim {
             Ok(Claim::Idle) => {
                 set(&status, RunnerState::Online, None);

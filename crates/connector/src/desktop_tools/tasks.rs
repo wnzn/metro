@@ -38,6 +38,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 mod journal;
+mod paging;
 #[cfg(all(test, unix))]
 pub(super) use journal::DIR as JOURNAL_DIR;
 use std::fs::File;
@@ -56,7 +57,7 @@ use metro_runner_ext::tasks::{
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, watch};
 
-use super::hosted::Hosted;
+use super::hosted::{Hosted, PagingOffer};
 use super::shell::{TaskObservation, platform};
 use crate::Secret;
 
@@ -463,7 +464,7 @@ struct Task {
     stop: watch::Sender<Option<EndedReason>>,
     done: watch::Receiver<Option<bool>>,
     forget_on_end: bool,
-    published: bool,
+    registration: Option<u64>,
 }
 
 impl Task {
@@ -476,6 +477,8 @@ impl Task {
 #[derive(Default)]
 struct Table {
     generation: u64,
+    paged: bool,
+    scan: Option<paging::Scan>,
     tasks: BTreeMap<String, Task>,
     /// Read answers for the next report.
     answers: Vec<ReadAnswer>,
@@ -567,6 +570,9 @@ fn admit(t: &mut Table, id: &str, space_id: &str) -> Result<(), String> {
     if t.tasks.contains_key(id) {
         return Err(DUPLICATE.into());
     }
+    if t.paged {
+        return Ok(());
+    }
     let new = entry_bound(id, space_id, now_ms(), None);
     let mut size = bound_now(t) + new;
     if size <= BARE_BUDGET {
@@ -620,6 +626,10 @@ struct Sent {
 struct Cred {
     token: Option<Secret>,
     supervision: wire::Supervision,
+    revision: u64,
+    legacy: bool,
+    paging: Option<paging::Paging>,
+    issue: Option<&'static str>,
 }
 
 struct Shared {
@@ -629,9 +639,9 @@ struct Shared {
     closing: AtomicBool,
     unconfirmed: AtomicBool,
     wake: Notify,
-    /// The runner token reports use and what its exchanges meant. Held for
-    /// the whole of each report.
-    cred: tokio::sync::Mutex<Cred>,
+    /// Transport revisions bind callbacks across rotation and negotiation.
+    cred: Mutex<Cred>,
+    transport: watch::Sender<u64>,
     state: Option<StateFile>,
 }
 
@@ -684,7 +694,11 @@ impl Shared {
     /// Release the full output at the retention deadline, even if the
     /// terminal report still needs its bounded tail and metadata.
     fn expire(&self) {
-        lock(&self.table).tasks.retain(|_, t| !Self::expire_task(t));
+        let mut table = lock(&self.table);
+        let scan = table.scan.clone();
+        table.tasks.retain(|id, t| {
+            !Self::expire_task(t) || scan.as_ref().is_some_and(|scan| scan.protects(id, t))
+        });
     }
 
     fn expire_task(task: &Task) -> bool {
@@ -704,26 +718,18 @@ impl Shared {
         !t.tasks.is_empty() || !t.answers.is_empty()
     }
 
-    async fn wait_turn(&self) {
-        if self.busy() {
-            tokio::select! {
-                _ = tokio::time::sleep(wire::REPORT_EVERY) => {}
-                _ = self.wake.notified() => {}
-            }
-        } else {
-            self.wake.notified().await;
-        }
-    }
-
     /// The full report now. `None`: even the bare task list doesn't fit
     /// (starts are refused well before that).
     fn snapshot(&self) -> Option<Sent> {
-        let mut t = lock(&self.table);
+        let t = lock(&self.table);
+        if bound_now(&t) > wire::MAX_REPORT_BYTES {
+            return None;
+        }
         let mut tails = Vec::new();
         let tasks: Vec<ReportedTask> = t
             .tasks
             .iter()
-            .filter(|(_, task)| task.published)
+            .filter(|(_, task)| task.registration.is_some())
             .map(|(id, task)| {
                 let ring = lock(&task.out);
                 // Only a changed tail; an ended task's final tail until a
@@ -759,45 +765,45 @@ impl Shared {
                 }
             })
             .collect();
-        let answers = std::mem::take(&mut t.answers);
         let mut report = TaskReport {
             instance: self.instance.clone(),
             generation: t.generation,
             tasks,
-            reads: answers.clone(),
+            reads: t.answers.clone(),
         };
         match report.shrink_to_fit() {
             Ok(deferred) => {
                 tails.retain(|(id, _, _)| !deferred.tails.contains(id));
-                t.answers = deferred.reads;
                 Some(Sent {
                     body: report.to_json(),
                     tails,
                     answers: report.reads,
                 })
             }
-            Err(_) => {
-                t.answers = answers;
-                None
-            }
+            Err(_) => None,
         }
     }
 
-    /// The report didn't arrive: its read answers go out next time.
-    fn unsent(&self, sent: Sent) {
-        let mut t = lock(&self.table);
-        let mut answers = sent.answers;
-        answers.append(&mut t.answers);
-        t.answers = answers;
+    fn apply(&self, orders: TaskOrders, sent: Sent) {
+        {
+            let mut t = lock(&self.table);
+            t.answers
+                .retain(|answer| !sent.answers.iter().any(|a| a.id == answer.id));
+            Self::ack(&mut t, sent.tails);
+        }
+        self.apply_orders(orders);
     }
 
-    fn apply(&self, orders: TaskOrders, sent: Sent) {
-        let mut t = lock(&self.table);
-        for (id, version, ended) in sent.tails {
+    fn ack(t: &mut Table, tails: Vec<(String, u64, bool)>) {
+        for (id, version, ended) in tails {
             if let Some(task) = t.tasks.get_mut(&id) {
                 task.acked = Some((version, ended));
             }
         }
+    }
+
+    fn apply_orders(&self, orders: TaskOrders) {
+        let mut t = lock(&self.table);
         let forget: HashSet<&String> = orders.forget.iter().collect();
         for id in &orders.stop {
             if let Some(task) = t.tasks.get(id).filter(|task| task.end.is_none()) {
@@ -820,6 +826,9 @@ impl Shared {
         }
         let asked = !orders.reads.is_empty();
         for order in &orders.reads {
+            if t.answers.len() == wire::MAX_READS_PER_ORDER {
+                break; // The server keeps asking for outstanding reads.
+            }
             if t.answers.iter().any(|a| a.id == order.id) {
                 continue;
             }
@@ -862,7 +871,13 @@ impl Shared {
             tokio::time::sleep(wire::RETAIN_ENDED).await;
             if let Some(shared) = shared.upgrade() {
                 let mut table = lock(&shared.table);
-                if table.tasks.get(&id).is_some_and(Self::expire_task) {
+                if table.tasks.get(&id).is_some_and(|task| {
+                    Self::expire_task(task)
+                        && !table
+                            .scan
+                            .as_ref()
+                            .is_some_and(|scan| scan.protects(&id, task))
+                }) {
                     table.tasks.remove(&id);
                 }
             }
@@ -882,49 +897,155 @@ fn request_stop(task: &Task, reason: EndedReason) {
     });
 }
 
+const LEGACY_OVERFLOW: &str = "The server cannot accept a complete task report. Upgrade it to support task paging; existing tasks are still running.";
+const INVALID_OFFER: &str =
+    "The server sent an invalid task paging offer; task reporting has not switched protocols.";
+
+enum Packet {
+    Legacy(Sent),
+    Paged(paging::Exchange),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Idle,
+    Sent,
+    Retry,
+}
+
+impl Shared {
+    fn invalidate(&self, cred: &mut Cred) {
+        cred.revision += 1;
+        self.transport.send_replace(cred.revision);
+        self.wake.notify_one();
+    }
+
+    async fn exchange_once(&self, finalizing: bool, legacy_due: bool) -> Step {
+        let (revision, token, packet, mut transport) = {
+            let mut cred = lock(&self.cred);
+            let Some(token) = cred.token.clone() else {
+                return Step::Idle;
+            };
+            if !finalizing && self.closing.load(Ordering::Acquire) {
+                return Step::Idle;
+            }
+            let packet = if let Some(paging) = &mut cred.paging {
+                let Some(request) = paging.plan(&self.instance, &mut lock(&self.table), finalizing)
+                else {
+                    return Step::Idle;
+                };
+                Packet::Paged(request)
+            } else if cred.legacy && legacy_due {
+                self.expire();
+                let Some(sent) = self.snapshot() else {
+                    cred.issue = Some(LEGACY_OVERFLOW);
+                    return Step::Idle;
+                };
+                if cred.issue == Some(LEGACY_OVERFLOW) {
+                    cred.issue = None;
+                }
+                Packet::Legacy(sent)
+            } else {
+                return Step::Idle;
+            };
+            (cred.revision, token, packet, self.transport.subscribe())
+        };
+        let (path, body) = match &packet {
+            Packet::Legacy(sent) => (wire::TASKS_PATH, sent.body.as_bytes().to_vec()),
+            Packet::Paged(request) => (request.path, request.body.clone()),
+        };
+        let send = async {
+            if matches!(packet, Packet::Paged(_)) {
+                // A slow data page must yield to the next control poll.
+                // Its exact bytes are still outstanding after cancellation.
+                tokio::time::timeout(
+                    wire::REPORT_EVERY,
+                    self.hosted.task_exchange(&token, path, body),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+            } else {
+                self.hosted.task_exchange(&token, path, body).await.ok()
+            }
+        };
+        let answer = tokio::select! {
+            biased;
+            _ = transport.changed() => return Step::Idle,
+            answer = send => answer,
+        };
+        let mut cred = lock(&self.cred);
+        if cred.revision != revision || (!finalizing && self.closing.load(Ordering::Acquire)) {
+            return Step::Idle;
+        }
+        let outcome = cred.supervision.record(
+            answer.as_ref().map(|a| {
+                // `task_exchange` only recognizes a single fence on paged endpoints.
+                if a.fenced { 401 } else { a.status }
+            }),
+            Instant::now(),
+        );
+        if cred.supervision.must_stop_all(Instant::now()) {
+            cred.token = None;
+            cred.issue = Some(REFUSED);
+            self.invalidate(&mut cred);
+            self.stop_everything(REFUSED);
+            return Step::Sent;
+        }
+        let body = if outcome == ReportOutcome::Orders {
+            answer.and_then(|answer| answer.body)
+        } else {
+            None
+        };
+        match packet {
+            Packet::Legacy(sent) => {
+                if let Some(orders) = body.as_deref().and_then(|b| TaskOrders::parse(b).ok()) {
+                    self.apply(orders, sent);
+                    return Step::Sent;
+                }
+            }
+            Packet::Paged(request) => {
+                let paging = cred.paging.as_mut().expect("same transport");
+                if let Some(body) = body
+                    && paging.reply(self, request.kind.clone(), &body)
+                {
+                    return Step::Sent;
+                }
+                paging.retry(&request.kind);
+            }
+        }
+        Step::Retry
+    }
+}
+
 async fn channel(shared: Arc<Shared>, gate: Gate) {
     pass(gate).await;
     let mut first = true;
     loop {
-        if !first {
-            shared.wait_turn().await;
-        }
-        first = false;
-        shared.expire();
-        let mut cred = shared.cred.lock().await;
         if shared.closing.load(Ordering::Acquire) {
             return;
         }
-        let Some(token) = cred.token.clone() else {
-            continue;
+        let (paged, legacy) = {
+            let c = lock(&shared.cred);
+            (
+                c.paging.is_some() && c.token.is_some(),
+                c.legacy && c.token.is_some(),
+            )
         };
-        let Some(sent) = shared.snapshot() else {
-            cred.token = None;
-            shared.stop_everything(CANT_REPORT);
-            continue;
-        };
-        let answer = shared.hosted.post_tasks(&token, &sent.body).await;
-        // No lease (owner decision): only an answered stop-all status
-        // stops the tasks; an outage, however long, never does.
-        let outcome = cred
-            .supervision
-            .record(answer.as_ref().ok().map(|(s, _)| *s), Instant::now());
-        if cred.supervision.must_stop_all(Instant::now()) {
-            // The credential was refused, the server doesn't know tasks,
-            // or it can't use what this runner sends: fail closed.
-            cred.token = None;
-            shared.unsent(sent);
-            shared.stop_everything(REFUSED);
-            continue;
-        }
-        match (outcome, answer) {
-            // An unreadable or unusable body is like a transport failure:
-            // retry.
-            (ReportOutcome::Orders, Ok((_, Some(body)))) => match TaskOrders::parse(&body) {
-                Ok(orders) => shared.apply(orders, sent),
-                Err(_) => shared.unsent(sent),
-            },
-            _ => shared.unsent(sent),
+        let result = shared.exchange_once(false, first || shared.busy()).await;
+        first &= !legacy;
+        if paged {
+            // Pace even if the server repeatedly returns read orders.
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        } else if result == Step::Retry {
+            tokio::time::sleep(wire::REPORT_EVERY).await;
+        } else if legacy && shared.busy() {
+            tokio::select! {
+                _ = tokio::time::sleep(wire::REPORT_EVERY) => {},
+                _ = shared.wake.notified() => {},
+            }
+        } else {
+            shared.wake.notified().await;
         }
     }
 }
@@ -1004,8 +1125,13 @@ async fn supervise(shared: Arc<Shared>, sv: Supervised) {
     }
     let generation = {
         let mut table = lock(&shared.table);
-        table.tasks.get_mut(&id).expect("reserved task").published = true;
         table.generation += 1;
+        let generation = table.generation;
+        table
+            .tasks
+            .get_mut(&id)
+            .expect("reserved task")
+            .registration = Some(generation);
         table.generation
     };
     shared.wake.notify_one();
@@ -1167,10 +1293,11 @@ impl TaskHost {
             closing: AtomicBool::new(false),
             unconfirmed: AtomicBool::new(false),
             wake: Notify::new(),
-            cred: tokio::sync::Mutex::new(Cred {
+            cred: Mutex::new(Cred {
                 token: Some(token),
-                supervision: wire::Supervision::new(),
+                ..Cred::default()
             }),
+            transport: watch::channel(0).0,
             state,
         });
         let channel = tokio::spawn(channel(shared.clone(), gate.clone()));
@@ -1204,25 +1331,92 @@ impl TaskHost {
             .count()
     }
 
-    /// Stop reporting before this runner's token is rotated, so the old
-    /// token isn't sent once it no longer works. Waits for a report on its
-    /// way. Returns the token in use.
+    /// Stop reporting before rotating a token. Invalidate any in-flight
+    /// callback and keep paging progress and exact bytes in the record.
     pub async fn pause(&self) -> Option<Secret> {
-        self.shared.cred.lock().await.token.take()
+        let mut cred = lock(&self.shared.cred);
+        let token = cred.token.take();
+        self.shared.invalidate(&mut cred);
+        token
     }
 
-    /// Report with `token` from now on (the same runner reconnected): its
-    /// tasks carry on, and new starts are accepted again.
     pub async fn resume(&self, token: Secret) {
-        let mut cred = self.shared.cred.lock().await;
-        // A new credential starts a new supervision.
-        *cred = Cred {
-            token: Some(token),
-            supervision: wire::Supervision::new(),
-        };
+        let mut cred = lock(&self.shared.cred);
+        cred.token = Some(token);
+        cred.supervision = wire::Supervision::new();
+        cred.issue = None;
+        if let Some(paging) = &mut cred.paging {
+            paging.reconnect();
+        } else {
+            cred.legacy = false;
+        }
         lock(&self.shared.table).refuse = None;
-        drop(cred);
-        self.shared.wake.notify_one();
+        self.shared.invalidate(&mut cred);
+    }
+
+    pub(super) fn claim_stamp(&self, token: &Secret) -> Option<u64> {
+        let cred = lock(&self.shared.cred);
+        (cred.token.as_ref()?.expose() == token.expose()).then_some(cred.revision)
+    }
+
+    pub(super) fn advertise_claim(&self, stamp: Option<u64>) -> bool {
+        let cred = lock(&self.shared.cred);
+        stamp == Some(cred.revision)
+            && cred.token.is_some()
+            && cred.paging.as_ref().is_none_or(|p| !p.opening)
+            && !self.shared.closing.load(Ordering::Acquire)
+    }
+
+    /// Returns whether a task-start job in this claim is bound to a mode we
+    /// can actually report. A first offer is not an open acknowledgement.
+    pub(super) fn observe_claim(&self, stamp: Option<u64>, offer: PagingOffer) -> bool {
+        let mut cred = lock(&self.shared.cred);
+        if stamp != Some(cred.revision)
+            || cred.token.is_none()
+            || self.shared.closing.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        if let Some(paging) = &cred.paging {
+            return !paging.opening
+                && paging
+                    .epoch
+                    .is_some_and(|epoch| offer == PagingOffer::Epoch(epoch));
+        }
+        match offer {
+            PagingOffer::Epoch(base) => {
+                cred.legacy = false;
+                cred.issue = None;
+                cred.paging = Some(paging::Paging::new(&self.shared.instance, base));
+                self.shared.invalidate(&mut cred);
+                false
+            }
+            PagingOffer::Absent => {
+                let new = !cred.legacy;
+                cred.legacy = true;
+                if cred.issue == Some(INVALID_OFFER) {
+                    cred.issue = None;
+                }
+                if new {
+                    self.shared.wake.notify_one();
+                }
+                true
+            }
+            PagingOffer::Invalid => {
+                cred.issue = Some(INVALID_OFFER);
+                if cred.legacy {
+                    cred.legacy = false;
+                    self.shared.invalidate(&mut cred);
+                }
+                false
+            }
+        }
+    }
+
+    pub(super) fn reporting_issue(&self) -> Option<&'static str> {
+        let cred = lock(&self.shared.cred);
+        cred.issue
+            .or_else(|| cred.paging.as_ref().and_then(|p| p.issue))
     }
 
     /// The `workspace.task_start` job in the Space's folder (`dir`, at
@@ -1301,7 +1495,7 @@ impl TaskHost {
                             stop: stop_tx,
                             done: done_rx.clone(),
                             forget_on_end: false,
-                            published: false,
+                            registration: None,
                         },
                     );
                     Ok(())
@@ -1412,11 +1606,37 @@ impl TaskHost {
         }
         let final_deadline = final_deadline.min(tokio::time::Instant::now() + report_wait);
         let _ = tokio::time::timeout_at(final_deadline, async {
-            let Some(token) = self.shared.cred.lock().await.token.take() else {
-                return;
+            // Complete any outstanding exact page, then send a snapshot
+            // whose cutoff was frozen after the stop. A failed report does
+            // not change the separate local process confirmation.
+            let target = {
+                let cred = lock(&self.shared.cred);
+                cred.paging.as_ref().map(|p| {
+                    p.completed
+                        + if lock(&self.shared.table).scan.is_some() {
+                            2
+                        } else {
+                            1
+                        }
+                })
             };
-            if let Some(sent) = self.shared.snapshot() {
-                let _ = self.shared.hosted.post_tasks(&token, &sent.body).await;
+            loop {
+                let step = self.shared.exchange_once(true, true).await;
+                let Some(target) = target else { break };
+                let done = {
+                    let cred = lock(&self.shared.cred);
+                    cred.token.is_none()
+                        || cred.paging.as_ref().is_none_or(|p| p.completed >= target)
+                };
+                if done {
+                    break;
+                }
+                tokio::time::sleep(if step == Step::Retry {
+                    wire::REPORT_EVERY
+                } else {
+                    Duration::from_millis(40)
+                })
+                .await;
             }
         })
         .await;
