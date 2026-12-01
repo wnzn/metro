@@ -25,6 +25,7 @@ import moreIcon from "./icons/more.svg";
 import plusIcon from "./icons/plus.svg";
 import agentIcon from "./icons/agent.svg";
 import copyIcon from "./icons/copy.svg";
+import { Action, Badge } from "./primitives";
 import { cx, focusRingClass, popoverClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneSolidClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
@@ -667,4 +668,153 @@ export function FloatingLayer(props: Testable & { rect: LayerRect | null; childr
       {props.children}
     </View>
   );
+}
+
+// ---------------------------------------------------------------- background tasks
+
+/** One action on a task card. `stop` is destructive; `open` and `run` are plain. */
+export type BackgroundTaskCardAction = {
+  id: string;
+  kind: "stop" | "open" | "run";
+  label: string;
+  onPress: () => void;
+  /** Spoken name, when it needs more than the label ("Stop background task dev server"). */
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  /** The request is out: the label turns to `busyLabel` and the action is off. */
+  busy?: boolean;
+  busyLabel?: string;
+};
+
+/** What a task card shows of the output: the last few lines, the rest on request. */
+export type BackgroundTaskCardTail = {
+  /** The last lines (6), always shown while the tail is open. */
+  text: string;
+  /** The whole retained tail, shown by Show more. Absent when `text` is all there is. */
+  fullText?: string;
+  /** "Output 1.2 MB in total", drawn under the tail. */
+  total?: string;
+  /** Open at first (running tasks) or folded behind a "Show output" row (ended ones). Default open. */
+  folded?: boolean;
+};
+
+/**
+ * A background task card: its title, status badge, who and when, the command and
+ * the tail of its output. Pure presentation: the feature passes the words
+ * (every label, the tone of the status, the meta pieces) and gets presses
+ * back. The command shows two lines and expands; the tail shows its last
+ * lines and expands; a folded tail opens on press. A change of the status
+ * label is announced politely, while the card exists.
+ */
+export function BackgroundTaskCard(props: Testable & {
+  title: string;
+  command?: string;
+  status: { tone: Tone; label: string };
+  /** Short facts in reading order, joined with " · " (agent, starter, room, runtime, output size). */
+  meta?: readonly string[];
+  /** Something drawn before the meta line (an agent avatar). */
+  metaLeading?: JSX.Element;
+  tail?: BackgroundTaskCardTail;
+  actions?: readonly BackgroundTaskCardAction[];
+  /** Announce status label changes (politely). The feature sets it only while the tab is visible. Default false. */
+  announceChanges?: boolean;
+  /** Force the full-command toggle on or off; by default it shows for commands of 40+ characters or with a newline. */
+  commandLong?: boolean;
+  /** Labels of the card's own disclosures. */
+  labels?: { showCommand?: string; hideCommand?: string; showMore?: string; showLess?: string; showOutput?: string; hideOutput?: string };
+}) {
+  const command = signal(false);
+  const more = signal(false);
+  const tailOpen = signal<boolean | null>(null);
+  const L = () => ({
+    showCommand: "Show full command", hideCommand: "Hide full command", showMore: "Show more", showLess: "Show less",
+    showOutput: "Show output", hideOutput: "Hide output", ...props.labels,
+  });
+  const tailShown = () => tailOpen() ?? !props.tail?.folded;
+  const id = (part: string) => props.testID ? `${props.testID}:${part}` : undefined;
+  const multiline = () => props.commandLong ?? ((props.command?.includes("\n") ?? false) || (props.command?.length ?? 0) >= 40);
+
+  let previous = props.status.label;
+  let first = true;
+  effect(() => {
+    const label = props.status.label;
+    if (first) { first = false; previous = label; return; }
+    if (label !== previous) { previous = label; if (props.announceChanges) announce(`${props.title}: ${label}`); }
+  });
+
+  return (
+    <View
+      role="group"
+      class="flex-col gap-(--space-2) rounded-(--radius-md) border border-border bg-card px-(--space-3) py-(--space-2)"
+      testID={props.testID}
+      accessibilityLabel={props.accessibilityLabel ?? `${props.title}, ${props.status.label}`}
+    >
+      <View class="flex-row items-start gap-(--space-2)">
+        <Text class={cx(textClass.sm, "flex-1 min-w-0 font-semibold text-foreground")} style={{ numberOfLines: 2 }} testID={id("title")}>{props.title}</Text>
+        <Badge tone={props.status.tone} label={props.status.label} testID={id("status")} />
+      </View>
+      <If when={props.meta?.length || props.metaLeading}>
+        <View class="flex-row flex-wrap items-center gap-(--space-1)" testID={id("meta")}>
+          {props.metaLeading}
+          <Text class={cx(textClass.xs, "shrink min-w-0 text-muted-foreground")}>{(props.meta ?? []).join(" · ")}</Text>
+        </View>
+      </If>
+      <If when={props.command}>
+        {(text) => (
+          <View class="flex-col gap-(--space-1)">
+            <View class="rounded-(--radius-sm) bg-muted px-(--space-2) py-[4px]" selectable testID={id("command")}>
+              <Text class={cx(textClass.xs, "font-mono text-foreground")} style={{ numberOfLines: command() || !multiline() ? undefined : 2 }}>{text()}</Text>
+            </View>
+            <If when={multiline()}>
+              <TaskDisclosure label={command() ? L().hideCommand : L().showCommand} expanded={command()} onPress={() => command.set(!command())} testID={id("command-toggle")} />
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={props.tail}>
+        {(tail) => (
+          <View class="flex-col gap-(--space-1)">
+            <If when={tail().folded}>
+              <TaskDisclosure label={tailShown() ? L().hideOutput : L().showOutput} expanded={tailShown()} onPress={() => tailOpen.set(!tailShown())} testID={id("tail-toggle")} />
+            </If>
+            <If when={tailShown()}>
+              <PreviewText text={more() && tail().fullText ? tail().fullText! : tail().text} testID={id("tail")} accessibilityLabel="Output" />
+              <View class="flex-row flex-wrap items-center gap-(--space-2)">
+                <If when={tail().fullText}>
+                  <TaskDisclosure label={more() ? L().showLess : L().showMore} expanded={more()} onPress={() => more.set(!more())} testID={id("tail-more")} />
+                </If>
+                <If when={tail().total}>
+                  <Text class={cx(textClass.xs, "text-muted-foreground")} testID={id("total")}>{tail().total}</Text>
+                </If>
+              </View>
+            </If>
+          </View>
+        )}
+      </If>
+      <If when={props.actions?.length}>
+        <View class="flex-row flex-wrap items-center justify-end gap-(--space-2)" testID={id("actions")}>
+          <Each of={[...(props.actions ?? [])]} key={a => a.id}>
+            {a => (
+              <Action
+                compact
+                variant={a().kind === "stop" ? "destructive" : "secondary"}
+                label={a().label}
+                busy={a().busy}
+                busyLabel={a().busyLabel}
+                disabled={a().disabled}
+                onPress={a().onPress}
+                accessibilityLabel={a().busy ? a().busyLabel ?? a().label : a().accessibilityLabel ?? a().label}
+                testID={id(`action:${a().id}`)}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/** A quiet text button that discloses more (or less): Show more, Show full command. */
+function TaskDisclosure(props: { label: string; expanded: boolean; onPress: () => void; testID?: string }) {
+  return <Action variant="ghost" compact label={props.label} expanded={props.expanded} onPress={props.onPress} testID={props.testID} />;
 }
