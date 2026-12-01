@@ -763,7 +763,7 @@ export function BackgroundTaskCard(props: Testable & {
         {(text) => (
           <View class="flex-col gap-(--space-1)">
             <View class="rounded-(--radius-sm) bg-muted px-(--space-2) py-[4px]" selectable testID={id("command")}>
-              <Text class={cx(textClass.xs, "font-mono text-foreground")} style={{ numberOfLines: command() ? undefined : 2 }}>{text()}</Text>
+              <Text class={cx(textClass.xs, "font-mono text-foreground")} style={{ numberOfLines: command() || !multiline() ? undefined : 2 }}>{text()}</Text>
             </View>
             <If when={multiline()}>
               <TaskDisclosure label={command() ? L().hideCommand : L().showCommand} expanded={command()} onPress={() => command.set(!command())} testID={id("command-toggle")} />

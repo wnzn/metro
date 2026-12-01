@@ -47,18 +47,38 @@ test("policy chip: keyboard pick, stays open, Escape returns focus to the chip",
   await app.waitFor("id:policy:allow");
 });
 
-test("policy chip: an error stays visible after a pick; busy disables items and ignores opening", async () => {
+test("policy chip: a pick goes busy, a second pick is blocked, the error appears with the menu still open", async () => {
   const app = await launch();
-  await app.press("id:toggle-fail");
+  await app.press("id:toggle-slow");
   await app.press("id:policy");
   await app.press("id:policy:off");
+  await app.waitFor("text:Saves: 1");
+  expect(app.enabled("id:policy:allow")).toBe(false); // busy: items off
+  expect(app.shows("text:Saves: 1")).toBe(true);
+  expect(app.shows("id:policy:error")).toBe(false);
+  await app.press("id:resolve"); // the save fails while the menu is open
   await app.waitFor("id:policy:error");
   await app.waitFor("text:The runner or its policy changed.");
+  expect(app.shows("id:policy:allow")).toBe(true); // never closed or reopened
+  expect(app.enabled("id:policy:allow")).toBe(true);
+});
+
+test("policy chip: busy chip ignores presses that would open the menu", async () => {
+  const app = await launch();
+  await app.press("id:toggle-slow");
+  await app.press("id:policy");
+  await app.press("id:policy:off");
   await app.keyboard.press("escape");
-  await app.press("id:toggle-busy");
+  await app.waitFor("id:policy:off", { state: "gone" });
   expect(app.enabled("id:policy")).toBe(true);
   await app.press("id:policy");
   expect(app.shows("id:policy:off")).toBe(false);
+});
+
+test("task card: a short command wraps fully when there is no disclosure", async () => {
+  const app = await open(FIXTURE, { platform: "linux", width: 260, height: 800 });
+  await app.waitFor("id:ended:command");
+  expect(app.shows("id:ended:command-toggle")).toBe(false);
 });
 
 test("policy chip: read-only disables every item and says why", async () => {
