@@ -887,7 +887,12 @@ def run_docker_network(server, runner, timeout):
         state = Path(directory)
         workspace = state / "workspace"
         workspace.mkdir()
-        (workspace / "bind-probe").write_text("metro-docker-workspace\n", encoding="ascii")
+        probe = workspace / "bind-probe"
+        probe.write_text("metro-docker-workspace\n", encoding="ascii")
+        # Docker mounts only the workspace. Let the sandbox UID read it
+        # even under umask 077, without opening the private state directory.
+        workspace.chmod(0o755)
+        probe.chmod(0o644)
         mounted = docker("run", "--pull=never", "--rm", "--network=none", "--user", "65534:65534",
                          "--mount", f"type=bind,source={workspace},target=/workspace,readonly",
                          "--entrypoint", "/bin/cat", image, "/workspace/bind-probe",
