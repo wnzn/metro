@@ -16,6 +16,7 @@ impl Packing {
         report: &mut TaskReport,
         reads: &BTreeMap<String, PendingRead>,
         limit: usize,
+        final_report: bool,
     ) -> Result<(), String> {
         report.reads = reads.values().filter_map(|r| r.answer.clone()).collect();
         if report.to_json().len() <= limit {
@@ -44,10 +45,15 @@ impl Packing {
             )
         })?;
         let mut remaining = available;
-        // Under contention take turns going first. Within each class,
-        // resume after the last entry that fit on the previous turn.
-        for turn in 0..3 {
-            match (self.first + turn) % 3 {
+        // Only a final report puts owed ends ahead of everything else:
+        // there may be no next turn. Otherwise rotate under contention.
+        let order = if final_report {
+            [2, 0, 1]
+        } else {
+            [self.first, (self.first + 1) % 3, (self.first + 2) % 3]
+        };
+        for class in order {
+            match class {
                 0 => self.pack_reads(report, reads, available, &mut remaining),
                 1 => pack_tails(
                     report,
@@ -55,6 +61,7 @@ impl Packing {
                     &mut self.live_after,
                     available,
                     &mut remaining,
+                    false,
                 ),
                 _ => pack_tails(
                     report,
@@ -62,10 +69,13 @@ impl Packing {
                     &mut self.ends_after,
                     available,
                     &mut remaining,
+                    final_report,
                 ),
             }
         }
-        self.first = (self.first + 1) % 3;
+        if !final_report {
+            self.first = (self.first + 1) % 3;
+        }
         debug_assert!(report.to_json().len() <= limit);
         Ok(())
     }
@@ -125,6 +135,7 @@ fn pack_tails(
     after: &mut Option<String>,
     available: usize,
     remaining: &mut usize,
+    skip_blocked: bool,
 ) {
     let first = tails.partition_point(|(index, _)| {
         after
@@ -138,6 +149,9 @@ fn pack_tails(
             continue;
         }
         if cost > *remaining {
+            if skip_blocked {
+                continue;
+            }
             break;
         }
         *remaining -= cost;
@@ -164,10 +178,20 @@ fn fit_read(
     let from = answer.from?;
     // Exact encode each candidate: decoded UTF-8 length isn't the wire
     // size, and cutting raw bytes changes sanitization at the boundary.
-    // Geometric probes keep total decoding work linear in the raw window.
+    // Geometric probes plus a constant-size boundary search keep total
+    // decoding work linear in the raw window.
     let mut shorter = answer.clone();
-    let mut len = window.len() / 2;
-    while len > 0 {
+    let probes =
+        std::iter::successors(Some(window.len() / 2), |n| Some(n / 2)).take_while(|n| *n > 4);
+    // Cleaning isn't monotone in the prefix length: an incomplete UTF-8
+    // scalar becomes a replacement character. Check every length around
+    // the first scalar. At least one of these prefixes has minimum text
+    // cost: the first decoded scalar (at most four bytes) can't be removed
+    // by later bytes, except a leading ESC already cleans to empty at one
+    // byte, and CR already has the cost of CRLF at one byte. `to`'s
+    // decimal width also cannot shrink as the prefix grows.
+    let boundary = (1..=window.len().saturating_sub(1).min(4)).rev();
+    for len in probes.chain(boundary) {
         // `from` was resolved using the original request, including
         // null offset (last original max bytes). Only shorten `to`.
         shorter.to = Some(from + len as u64);
@@ -176,8 +200,90 @@ fn fit_read(
         if size <= budget {
             return Some((shorter, size));
         }
-        len /= 2;
     }
     // Never fake an empty success when there were bytes in the window.
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order() -> ReadOrder {
+        ReadOrder {
+            id: wire::read_id(1),
+            task_id: wire::task_id(1),
+            offset: Some(42),
+            max: wire::READ_MAX,
+        }
+    }
+
+    #[test]
+    fn final_report_packs_an_owed_tail_before_a_mutually_exclusive_read() {
+        let order = order();
+        let tail = "t".repeat(250);
+        let mut end = ReportedTask::ended(
+            &order.task_id,
+            "s-1",
+            1,
+            250,
+            tail.clone(),
+            Ended::exited_code(0),
+            2,
+        );
+        let full_tail = end.tail.take();
+        let mut report = TaskReport {
+            instance: "ri-0000000000000001".into(),
+            generation: 1,
+            tasks: vec![end],
+            reads: vec![],
+        };
+        let bare = report.to_json().len();
+        let limit = bare + ",\"tail\":".len() + json_size(&tail);
+        report.tasks[0].tail = full_tail;
+        let answer = ReadAnswer::ok(&order, 42, &[b'r'; 64], 250, 0);
+        let reads = BTreeMap::from([(
+            order.id.clone(),
+            PendingRead {
+                expires: Instant::now() + Duration::from_secs(10),
+                answer: Some(answer.clone()),
+                legacy_window: None, // Already attempted; it cannot shrink.
+            },
+        )]);
+        let mut packing = Packing::default();
+        let mut final_report = report.clone();
+        packing.fit(&mut final_report, &reads, limit, true).unwrap();
+        assert_eq!(final_report.tasks[0].tail.as_deref(), Some(tail.as_str()));
+        assert!(final_report.reads.is_empty());
+        assert_eq!(final_report.to_json().len(), limit);
+
+        packing.fit(&mut report, &reads, limit, false).unwrap();
+        assert_eq!(report.reads, vec![answer]);
+        assert!(report.tasks[0].tail.is_none());
+    }
+
+    #[test]
+    fn short_read_finds_the_first_complete_scalar_and_accepts_cleaned_escape_prefixes() {
+        let order = order();
+        let raw = "éx".as_bytes();
+        let answer = ReadAnswer::ok(&order, 42, raw, 45, 0);
+        let exact = ReadAnswer::ok(&order, 42, &raw[..2], 45, 0);
+        let budget = json_size(&exact);
+        assert!(json_size(&ReadAnswer::ok(&order, 42, &raw[..1], 45, 0)) > budget);
+        assert!(json_size(&answer) > budget);
+        assert_eq!(fit_read(&answer, Some(raw), budget), Some((exact, budget)));
+        assert!(
+            fit_read(&answer, None, budget).is_none(),
+            "attempted answers stay exact"
+        );
+
+        let raw = b"\x1b[31mX";
+        let answer = ReadAnswer::ok(&order, 42, raw, 48, 0);
+        let budget = json_size(&ReadAnswer::ok(&order, 42, &raw[..1], 48, 0));
+        let (prefix, size) = fit_read(&answer, Some(raw), budget).unwrap();
+        assert_eq!(size, budget);
+        let raw_len = (prefix.to.unwrap() - 42) as usize;
+        assert!(raw_len > 0 && raw_len < raw.len());
+        assert_eq!(prefix, ReadAnswer::ok(&order, 42, &raw[..raw_len], 48, 0));
+    }
 }

@@ -1207,7 +1207,11 @@ impl TaskTable {
 
     /// Take a report (and the tails it acknowledges once accepted), or
     /// `None` when there is nothing to report or the channel is refused.
-    fn take_report(&self, g: &mut Inner) -> Option<(TaskReport, Vec<SentTail>)> {
+    fn take_report(
+        &self,
+        g: &mut Inner,
+        final_report: bool,
+    ) -> Option<(TaskReport, Vec<SentTail>)> {
         g.dirty = false;
         if g.refused || !g.paging.is_legacy() {
             return None;
@@ -1272,7 +1276,7 @@ impl TaskTable {
             };
             match g
                 .legacy_packing
-                .fit(&mut report, &g.reads, wire::MAX_REPORT_BYTES)
+                .fit(&mut report, &g.reads, wire::MAX_REPORT_BYTES, final_report)
             {
                 Ok(()) => {
                     let with_tail: BTreeSet<_> = report
@@ -1396,6 +1400,14 @@ impl TaskTable {
         self: &Arc<Self>,
         post: &dyn Fn(&str) -> Exchange,
     ) -> Option<Result<(), String>> {
+        self.report_legacy(post, false)
+    }
+
+    fn report_legacy(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        final_report: bool,
+    ) -> Option<Result<(), String>> {
         if lock(&self.off).is_some() {
             return None;
         }
@@ -1403,7 +1415,7 @@ impl TaskTable {
         let (report, sent, terminals) = {
             let mut g = lock(&self.inner);
             g.reads.retain(|_, r| r.expires > Instant::now());
-            let (report, sent) = self.take_report(&mut g)?;
+            let (report, sent) = self.take_report(&mut g, final_report)?;
             for answer in &report.reads {
                 let pending = g.reads.get_mut(&answer.id).expect("buffered read");
                 if pending.legacy_window.take().is_some() {
@@ -1598,7 +1610,7 @@ impl TaskTable {
     /// undoes the `closed` part if the update doesn't happen).
     pub fn shut_down(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
         self.stop_for_shutdown();
-        if let Some(Err(e)) = self.report_once(post) {
+        if let Some(Err(e)) = self.report_legacy(post, true) {
             eprintln!("metro-runner: the last task report failed: {e}");
         }
     }
@@ -1606,7 +1618,7 @@ impl TaskTable {
     pub(crate) fn shut_down_server(self: &Arc<Self>, client: &crate::client::ServerClient) {
         self.stop_for_shutdown();
         if lock(&self.inner).paging.is_legacy() {
-            if let Some(Err(e)) = self.report_once(&|body| client.post_tasks(body)) {
+            if let Some(Err(e)) = self.report_legacy(&|body| client.post_tasks(body), true) {
                 eprintln!("metro-runner: the last task report failed: {e}");
             }
         } else {
@@ -2609,7 +2621,7 @@ mod tests {
 
     fn report(t: &Arc<TaskTable>) -> TaskReport {
         let mut g = lock(&t.inner);
-        t.take_report(&mut g).unwrap().0
+        t.take_report(&mut g, false).unwrap().0
     }
 
     fn ended(t: &Arc<TaskTable>, n: u64) -> Option<Ended> {
@@ -3292,7 +3304,7 @@ mod tests {
                 );
             }
             assert!(n > 1000, "{n}");
-            let r = t.take_report(&mut g).unwrap().0;
+            let r = t.take_report(&mut g, false).unwrap().0;
             assert!(r.to_json().len() <= wire::MAX_REPORT_BYTES);
             assert_eq!(r.tasks.len() as u64, n);
             for e in g.tasks.values_mut() {
@@ -3305,7 +3317,7 @@ mod tests {
                 end.ended_at = wire::MAX_SAFE_INT as i64;
                 lock(&e.ring).total = wire::MAX_SAFE_INT;
             }
-            let report = t.take_report(&mut g).unwrap().0;
+            let report = t.take_report(&mut g, false).unwrap().0;
             assert_eq!(report.tasks.len() as u64, n);
             assert!(report.tasks.iter().all(ReportedTask::is_ended));
             assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
@@ -3331,7 +3343,7 @@ mod tests {
                     legacy_window: None,
                 },
             );
-            let report = t.take_report(&mut g).unwrap().0;
+            let report = t.take_report(&mut g, false).unwrap().0;
             assert!(report.reads.is_empty());
             assert!(!g.dirty, "deferrals wait for the normal report cadence");
             g.reads.get_mut(&order.id).unwrap().expires = Instant::now();
@@ -3589,7 +3601,7 @@ mod tests {
         let sent = {
             let mut g = lock(&t.inner);
             g.tasks.insert(id.clone(), fake_running(60));
-            let (r, sent) = t.take_report(&mut g).unwrap();
+            let (r, sent) = t.take_report(&mut g, false).unwrap();
             assert_eq!(r.tasks[0].tail.as_deref(), Some("out\n"));
             // While that report is in flight, the task ends.
             end_fake(g.tasks.get_mut(&id).unwrap());
@@ -3598,7 +3610,7 @@ mod tests {
         // The running report's acknowledgement arrives.
         t.apply(TaskOrders::default(), sent);
         let mut g = lock(&t.inner);
-        let (r, _) = t.take_report(&mut g).unwrap();
+        let (r, _) = t.take_report(&mut g, false).unwrap();
         assert_eq!(r.tasks[0].state, ReportedState::Ended);
         assert_eq!(
             r.tasks[0].tail.as_deref(),
