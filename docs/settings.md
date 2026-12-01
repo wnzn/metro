@@ -702,7 +702,7 @@ their runs keep using `METRO_MODEL` until they choose a default.
 
 ## Agent commands and background tasks
 
-**In the source, not released.** In a Space room or thread (including a
+**Since Metro 0.7.4.** In a Space room or thread (including a
 reply pane), open **Agent commands** beside the model picker. The control
 appears when a runner is assigned and the server reports a policy
 revision. It shows the effective mode for foreground shell commands and

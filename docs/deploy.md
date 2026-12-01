@@ -5,28 +5,28 @@ source is for contributors: [development.md](development.md).
 
 ## Release files and images
 
-> **Latest release: [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**,
-> published 2026-11-30 from commit `8b2ce30` of
+> **Latest release: [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**,
+> published 2026-12-01 from commit `6483974` of
 > <https://github.com/wnzn/metro>. Releases are published automatically
 > when a version bump is merged into the protected `main` branch
 > ([CI and publishing](#ci-and-publishing)). Each archive and MSI comes
 > with a `.sha256` file beside it. The full release file list
 > is in [install.md](install.md#official-releases); what was checked is in
-> [acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073).
+> [acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074).
 > The image digests are in the release's
-> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.3/IMAGES.txt).
+> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt).
 
-| Part | Where | Name in 0.7.3 |
+| Part | Where | Name in 0.7.4 |
 | --- | --- | --- |
-| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.3` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
-| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.3` (`linux/amd64`, `linux/arm64`) |
-| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.3` (`linux/amd64`, no weights) |
-| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.3) | `Metro-0.7.3-windows-x64.zip` and `Metro-0.7.3-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
-| Desktop, Linux x64 | Releases | `Metro-0.7.3-linux-x64.tar.gz` (+ `.sha256`) |
-| Desktop, Apple silicon | Releases | `Metro-0.7.3-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
-| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.3-linux-x64.tar.gz` (+ `.sha256`) |
+| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.4` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
+| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.4` (`linux/amd64`, `linux/arm64`) |
+| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` (`linux/amd64`, no weights) |
+| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.4) | `Metro-0.7.4-windows-x64.zip` and `Metro-0.7.4-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
+| Desktop, Linux x64 | Releases | `Metro-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
+| Desktop, Apple silicon | Releases | `Metro-0.7.4-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
+| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
 
-`<tag>` is the release tag, `v` plus the version (for example `v0.7.3`).
+`<tag>` is the release tag, `v` plus the version (for example `v0.7.4`).
 The Windows files ship without an Authenticode signature until a
 code-signing certificate is set up
 ([Windows releases](#windows-releases-signed-or-unsigned)); expect
@@ -305,7 +305,7 @@ verified so far is in [acceptance.md](acceptance.md).
 Starting with Metro 0.6.5, trusted Linux and macOS jobs, including the
 release builds, use two self-hosted runners. Metro 0.6.4 ran everything on
 GitHub's machines except the `desktop` job. See the
-[0.7.3 release record](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
+[0.7.4 release record](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
 for the jobs that ran on each runner, and
 [ops/ci-hosts](../ops/ci-hosts/README.md) for setup.
 
@@ -328,7 +328,7 @@ bots, other branches and any case CI can't decide.
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
-That table applies to Metro 0.7.3. In Metro 0.6.5, `desktop`, `packaging`,
+That table applies to Metro 0.7.4. In Metro 0.6.5, `desktop`, `packaging`,
 `meta`, `ui` and `assets` also ran on `metro-ci-linux-docker`. That
 runner takes one job at a time, so they waited behind each other. Also
 since 0.7.0: the native Windows tests
@@ -372,7 +372,7 @@ test in release mode without a cache.
   dedicated VM is recommended
   ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
   The `containers` job fails closed if Landlock is unavailable; the
-  0.6.5, 0.7.0, 0.7.1, 0.7.2 and 0.7.3 release runs reported Landlock ABI 8.
+  0.6.5 and 0.7.0 through 0.7.4 release runs reported Landlock ABI 8.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
@@ -383,9 +383,9 @@ test in release mode without a cache.
 
 ### Releases from `main` on a version bump
 
-This process published Metro 0.7.3 from `8b2ce30` in CI run
-[46521888001](https://github.com/wnzn/metro/actions/runs/46521888001)
-([acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073)).
+This process published Metro 0.7.4 from `6483974` in CI run
+[46690989638](https://github.com/wnzn/metro/actions/runs/46690989638)
+([acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
 
 `packaging/release_policy.py` decides. A release runs only for a
 **protected, non-deleted, non-forced push to `refs/heads/main`** of
@@ -570,7 +570,7 @@ in the same or a later pull request, because only a version bump releases.
 - **Shell commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
-  may approve commands, or **Always allow**, decides who effectively has
+  may approve commands, or **Allow all**, decides who effectively has
   that access. A Decisions check is a model's judgement, not containment.
   See [runner.md](runner.md#shell-commands).
 - **Model provider:** room, thread and Chat history, with author and

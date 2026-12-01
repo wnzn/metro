@@ -3,6 +3,142 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Published: Metro 0.7.4 (2026-12-01, GitHub release v0.7.4)
+
+The stable [Metro 0.7.4 release](https://github.com/wnzn/metro/releases/tag/v0.7.4)
+was published at `2026-12-01T16:58:51Z` (marked latest, neither draft nor
+prerelease). The remote tag points to `6483974615c0749b90a490466ae2bdd3a519f4da`,
+the merge of [PR #39](https://github.com/wnzn/metro/pull/39) at
+`16:25:19Z` (PR head `4ffe5788dcc4caa3a0f9c93860e5f119aa0ea864`).
+The `ci.yml` push to `main`, [run 46690989638](https://github.com/wnzn/metro/actions/runs/46690989638),
+passed on attempt 1 (`16:25:30Z` to `16:58:56Z`). See the
+[0.7.4 guide](released-0.7.4.md) for shipped changes.
+
+**Release CI.** `metro-ci-linux-docker-services-2` ran `rust`,
+`containers`, `release / runner-linux` and `release / desktop-linux`.
+`metro-ci-macos-arm64` ran `release / desktop-macos`; all other running
+jobs used GitHub-hosted runners.
+
+- Workflows, release policy, packaging, desktop, Rust and both container
+  jobs passed. The amd64 container job reported Landlock ABI 8.
+  Its headless Chrome web app check reported 12 passed and 0 failed;
+  the media protocol and preprocessing suite passed 83 with a test
+  encoder and no model weights.
+- The Rust job passed background tasks with a legacy peer, standalone
+  paging and terminal receipt with a lost acknowledgement, and Linux
+  built-in runner negotiation and receipt. The amd64 container job
+  confirmed that Docker tasks have network access and foreground shell
+  commands do not.
+- Release metadata, UI, all three desktop packages and the Linux runner
+  package passed. Automated native Windows tests covered built-in task
+  Job Objects and platform reporting. The unsigned MSI preview installed
+  into a chosen folder, matched the payload, ran its server and
+  uninstalled; the lane also passed upgrade, repair and refused
+  downgrade fixtures. The macOS installed-app check was headless
+  (`launchctl managername: System`), with no window.
+- Publishing authorized and tagged the exact commit, assembled assets,
+  built the amd64 and arm64 server and runner images, checked the
+  weight-free amd64 media image and offline reference worker, signed the
+  images and assets, and checked the uploaded digests before publication.
+- `package-smoke`, `release / windows-update-builds`,
+  `release / windows-distribution / updates`, `release / assets` and
+  `publish / windows-sign` were skipped on the release push.
+
+**Final PR CI.** [Run 46684016009](https://github.com/wnzn/metro/actions/runs/46684016009)
+passed on attempt 2 at the PR head (`16:13:05Z` to `16:24:34Z`). Workflows,
+packaging, desktop, Rust and both container jobs passed. Package smoke
+passed on Linux, Windows and macOS, including the Linux runner package,
+Windows native tests, unsigned MSI preview, and native Windows script
+and MSI update jobs. `release-policy`, `release` and `publish` were skipped.
+See the [PR follow-up](#pr-39-ci-follow-up-2026-12-01) for earlier runs.
+
+**Feature checks on local source builds.** The [Metro docs tool checks](#source-only-metro-docs-tools-for-agents-2026-12-01-local)
+used scripted models. The [background task checks](#source-only-background-tasks-and-agent-commands-2026-12-01)
+covered Linux runners, the web app and Docker task networking. Neither
+check used published packages.
+
+**Assets (22).**
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.7.4-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `Metro-0.7.4-macos-arm64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle; app ad hoc signed, not notarized |
+| `Metro-0.7.4-windows-x64.zip` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-0.7.4-windows-x64.unsigned-preview.msi` + `.sha256` | Signed manifest; no Authenticode |
+| `Metro-runner-0.7.4-linux-x64.tar.gz` + `.sha256` | Matching `.sigstore.json` bundle |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Signed manifest; the PowerShell scripts have no Authenticode |
+| `IMAGES.txt` | Signed manifest |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest using
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt)
+from the signed manifest:
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.7.4` | `sha256:4391cea61f91219d0e1e68324fc17b2a2cc81192250c05aea294c7001cbc3d2f` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:35b090557a76df6052c0d55d438626453d4e02ca539ede848b7343ac0c421ed6` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:7e507f8184e9644890cccc5a8294ea593da59e2d54927934f71222c74d5ef6a3` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.7.4` | `sha256:098b403c6fb3ee361d701e8686a68148c99fa5efa16f3b0159a4a7d628ed6138` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:e2f2d6544bff48cbe6f7942287e51075874386f5bdcb562a895e84550fc58b09` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:6367da96afcf55f5d20cdceb91349ff36aa0f7baf1776db99ebc9f231840d48e` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` | `sha256:beea353d482db8f2a18042f7226684f58286fe84a9173e3b12a35c76e0f955ae` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:7e097b77c0ec192749b70c53bf2c056d897226a76ea48d013ab59bb5048ce544` | `linux/amd64` |
+
+**Independent publication checks (read-only).**
+
+1. GitHub's `/releases/latest`, `/releases/tags/v0.7.4`,
+   `git ls-remote origin 'refs/tags/v0.7.4*'`, PR #39 and both Actions
+   runs and job records agreed with the publication record above.
+2. `gh release download v0.7.4 -R wnzn/metro -p '*'` downloaded all
+   22 assets. Python `hashlib.file_digest` matched every filename and
+   SHA-256 to the tag endpoint's `.assets[].digest`. Strict `sha256sum`
+   checks passed all 17 manifest entries and all five archive/MSI
+   sidecars. The downloaded Linux installer matched the tagged file
+   byte for byte, and the Mac archive contained `notify.wav` in both
+   the native and NSH resource locations.
+3. Installed checksum-pinned Cosign **v3.1.4** via
+   `sh packaging/release-signatures/install_cosign.sh <cosign>` and ran:
+
+   ```sh
+   python3 -I packaging/release-signatures/release_signatures.py verify \
+     --version 0.7.4 --revision 6483974615c0749b90a490466ae2bdd3a519f4da \
+     --cosign <cosign> --directory <downloads>
+   ```
+
+   The gate passed for `SHA256SUMS` and the Linux desktop, Mac desktop
+   and Linux runner tarball bundles. It checked the GitHub Actions OIDC
+   issuer, `sign-release-assets.yml@refs/heads/main` identity, source
+   repository and ref, top-level `ci.yml`, push trigger, exact commit
+   and archive version.
+4. `docker buildx imagetools inspect --raw` (Buildx v0.38.0) returned
+   identical bytes by version tag and digest for all three indexes.
+   Independent SHA-256 hashes matched the three indexes and five platform
+   manifests, and each index mapped platforms to the exact digests in
+   `IMAGES.txt`. `cosign verify` and `packaging/image_release.py
+   check-signatures` passed one signature per digest, eight total.
+   The checks required the `release-images.yml@refs/heads/main` signer,
+   the GitHub Actions OIDC issuer, repository `wnzn/metro`, ref
+   `refs/heads/main`, the exact release SHA and the `push` trigger.
+   Signed annotations bound the revision, version `v0.7.4`, source URL
+   and `dev.metro.source-ref` to the digest.
+
+**Limits.** The independent checks did not run the downloaded installers,
+binaries or containers, download image layers, or independently assess
+native code signing. Windows CI was unattended and macOS CI headless.
+Manual desktop task use and macOS task crash recovery remain unverified,
+as do a Mac GUI launch, WebView download staging, physical microphone
+input or playback, OS notification delivery, production auth, real vendor
+accounts and pretrained media ranking quality.
+
+**Release record checks.** `cargo test --locked -p metro-server metro_docs`
+passed 22 tests. Packaging discovery ran 309 tests (23 skipped), the
+release-signature suite ran 18 with pinned Cosign (none skipped), and the
+Windows-signing suite ran 41 (6 skipped). All passed, as did
+`git diff --check` and the Markdown link checks in the changed files.
+GitHub API lookups and the asset download confirmed the release, PR,
+Actions and `IMAGES.txt` links.
+
 ## Source only: Metro 0.7.4 release preparation (2026-12-01, local)
 
 - `cargo update -w --offline` changed only the ten workspace package

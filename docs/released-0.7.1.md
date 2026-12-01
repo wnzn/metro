@@ -78,7 +78,7 @@ the recorded checks.
   inline through the authenticated library; remote Markdown images stay
   blocked. Agents can tag items too; invalid links become plain text.
   A Space tagged in Chat counts as named by you for Metro in Chat.
-  See [Tagged items](messages.md#tag-items-with-).
+  See [Tagged items](messages.md#tag-items-with).
 - **Agents search within your access.** A Space agent's `space_search`
   finds files and messages in that Space only, using the run initiator's
   indexes. It's on by default and a one-time upgrade adds it to readable

@@ -173,7 +173,7 @@ A Space has one or more **agents**, at most 16. Each has:
   turn it off again. See
   [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
 
-  *In the source, not released:* every Space agent can also look up
+  *Since Metro 0.7.4,* every Space agent can also look up
   Metro's own docs with `metro_docs_find` and `metro_docs_read`. They
   aren't in the allowlist and can't be turned off; see
   [Metro's docs for agents](#metros-docs-for-agents).
@@ -520,7 +520,7 @@ clients hide them.
   for `POST /v1/chat/messages` and compatibility behavior.
   Read the transcript with `GET /v1/chat/events?after=<id>`.
 - The Chat agent can acknowledge a message with `react_to_message`.
-  *In the source, not released:* it can also read
+  *Since Metro 0.7.4,* it can also read
   [Metro's docs](#metros-docs-for-agents).
   Web tools require a separate [opt-in](web-search.md). Chat never uses a
   runner directly and has no workspace or agent-thread management tools.
@@ -541,7 +541,7 @@ clients hide them.
 
 ## Metro's docs for agents
 
-*In the source, not released.* Space agents and the Chat agent can answer
+*Since Metro 0.7.4.* Space agents and the Chat agent can answer
 questions about Metro itself, such as how a setting works, who may change
 it or why they can't do something yet. They look the answer up in Metro's
 docs, which are built into the server, so they match the server's
@@ -600,7 +600,7 @@ owner or the server's operator. They can ask again once it's done.
 
 ## Background tasks
 
-**In the source, not released.** In a Space room or thread, ask the agent
+**Since Metro 0.7.4.** In a Space room or thread, ask the agent
 to start a command in the background, for example “Start the dev server
 in the background and tell me when it exits.” The Space needs a runner
 that reports task support and the agent needs **Background tasks** in its

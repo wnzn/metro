@@ -1,7 +1,9 @@
-# New in Metro 0.7.4 — draft, not released
+# New in Metro 0.7.4
 
-These changes are in the source, not released. [Metro 0.7.3](released-0.7.3.md)
-is still the current release.
+[Download Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)
+or see [Install](install.md) and [Deploy](deploy.md). This release builds
+on [Metro 0.7.3](released-0.7.3.md). For what CI and local checks
+demonstrated, see the [release record](acceptance.md#published-metro-074-2026-12-01-github-release-v074).
 
 ## Agents can read Metro's docs
 

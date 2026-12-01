@@ -752,7 +752,7 @@ guessable file links.
   carry text excerpts and locators (page, text range, time); images, audio
   and video come back only as references. Each result has a `ref`
   (`metro:file/<id>`, `metro:room/<space_id>/<room_id>`) the agent can link
-  in its reply as a tagged item ([messages.md](messages.md#tag-items-with-)).
+  in its reply as a tagged item ([messages.md](messages.md#tag-items-with)).
 - Excerpts in results go to the model answering the run, like any tool
   output, and a Space agent's reply is visible to the room. The room's
   activity shows the query and how many results came back, not the results.

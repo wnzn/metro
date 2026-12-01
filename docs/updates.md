@@ -122,7 +122,7 @@ The [acceptance record](acceptance.md#source-only-updater-lane-and-reviewed-inte
 lists the local updater checks against specific earlier source cuts. They
 do not demonstrate a live trust refresh or a published-to-published update.
 
-**Background tasks (in the source, not released).** Tasks aren't moved
+**Background tasks (since Metro 0.7.4).** Tasks aren't moved
 to the updated process. A standalone self-update makes a bounded,
 best-effort stop attempt before replacing the process. If cleanup can't
 be confirmed in time, the runner warns and the update can proceed.

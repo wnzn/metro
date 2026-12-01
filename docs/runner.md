@@ -240,12 +240,12 @@ model's judgement, not containment.
 
 The server decides for each call, before any job reaches the runner:
 
-| Mode | Released label | In the source, not released | What a call does |
-| --- | --- | --- | --- |
-| `off` | Off | Deny all | The tool fails. No job, no approval. |
-| `approve` (default) | Ask every time | Ask every time | An approval card appears; the command runs only once someone approves it. |
-| `classify` | Ask when Decisions flags it | Decisions checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
-| `allow` | Always allow | Allow all | The command runs without asking. |
+| Mode | Label since 0.7.4 | What a call does |
+| --- | --- | --- |
+| `off` | Deny all | The tool fails. No job, no approval. |
+| `approve` (default) | Ask every time | An approval card appears; the command runs only once someone approves it. |
+| `classify` | Decisions checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
+| `allow` | Allow all | The command runs without asking. |
 
 Who approves is either the owner (default) or **Any Space member**. The
 owner choice is labelled **Runner owner** for a personal runner (its
@@ -263,9 +263,9 @@ Space.
   under **Space settings → Runner → Shell commands**.
 - Every member sees the effective policy for their Space under **Space
   settings → Runner → Shell commands**, read-only.
-- Organization runners can't use *Ask when Decisions flags it*, because
+- Organization runners can't use *Decisions checks*, because
   there's no one owner whose Decisions connection would be used.
-- On the desktop's built-in runner, *Always allow* takes effect only while
+- On the desktop's built-in runner, *Allow all* takes effect only while
   it's attached to exactly one Space. Otherwise it acts as *Ask every time*,
   and Settings says why.
 
@@ -301,7 +301,7 @@ The API is in [runners.md](runners.md#shell-policy-api).
 
 ## Background task operation
 
-**In the source, not released.** A supporting runner reports its OS,
+**Since Metro 0.7.4.** A supporting runner reports its OS,
 version or distribution when known, architecture, shell and sandbox.
 The Space inspector and agent use what the runner reports, not the OS of
 the app displaying it. Standalone runners run on Linux; with the Docker
@@ -592,11 +592,10 @@ docker ps -a --filter label=dev.metro.runner=1
 ```
 
 Remove only IDs you've confirmed belong to abandoned foreground jobs, and
-only when no runner on that Docker host is running jobs. In the unreleased
-source, the listing also includes background task containers, identified
+only when no runner on that Docker host is running jobs. Since Metro 0.7.4,
+the listing also includes background task containers, identified
 by the `dev.metro.task` label. For those, see the separate
-[durable task recovery](#standalone-task-state-and-crash-recovery) rules
-in the unreleased source.
+[durable task recovery](#standalone-task-state-and-crash-recovery) rules.
 
 Docker reduces risk but doesn't fully isolate a command; see
 [Docker security](https://docs.docker.com/engine/security/). Access to the
