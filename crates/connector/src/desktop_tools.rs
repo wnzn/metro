@@ -56,6 +56,7 @@ pub mod runner;
 pub mod runner_ext;
 pub mod shell;
 pub mod store;
+pub mod tasks;
 pub mod worker;
 
 use std::collections::HashMap;

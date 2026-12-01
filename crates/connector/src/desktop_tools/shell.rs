@@ -16,7 +16,8 @@
 //!   running).
 //!
 //! The server decides whether a command may run before it queues the job;
-//! this module only runs it.
+//! this module only runs it. Background tasks ([`super::tasks`]) start
+//! through the same `platform` shell and process tree.
 
 use std::fs::File;
 use std::path::Path;
@@ -250,7 +251,27 @@ pub(super) mod platform {
     use std::os::fd::AsRawFd;
     use std::path::Path;
 
+    /// `workspace.shell`: the shell also dies with this runner's thread
+    /// (Linux `PR_SET_PDEATHSIG`).
     pub fn command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        build(command, dir, dir_path, true)
+    }
+
+    /// A background task ([`super::super::tasks`]): the same shell,
+    /// environment and process group, without the parent-death signal. A
+    /// task must not die with whichever runtime thread spawned it, and after
+    /// a crash its group leader has to stay alive so that the next start can
+    /// recognise the group (pid and start time) and kill all of it.
+    pub fn task_command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        build(command, dir, dir_path, false)
+    }
+
+    fn build(
+        command: &str,
+        dir: &File,
+        dir_path: &Path,
+        death_signal: bool,
+    ) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new("/bin/sh");
         cmd.arg("-c").arg(command).env_clear();
         match std::env::var_os("PATH").filter(|v| !v.is_empty()) {
@@ -272,9 +293,11 @@ pub(super) mod platform {
                     return Err(std::io::Error::last_os_error());
                 }
                 #[cfg(target_os = "linux")]
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                if death_signal && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = death_signal;
                 Ok(())
             });
         }
@@ -291,11 +314,25 @@ pub(super) mod platform {
             ))
         }
 
+        /// The process group id, if known.
+        pub fn group(&self) -> Option<libc::pid_t> {
+            self.0
+        }
+
+        /// Ask the whole group to end (`SIGTERM`).
+        pub fn terminate(&self) {
+            self.signal(libc::SIGTERM);
+        }
+
         pub fn kill(&self) {
+            self.signal(libc::SIGKILL);
+        }
+
+        fn signal(&self, sig: libc::c_int) {
             if let Some(pg) = self.0 {
                 // SAFETY: signals the process group created for this child.
                 unsafe {
-                    libc::kill(-pg, libc::SIGKILL);
+                    libc::kill(-pg, sig);
                 }
             }
         }
@@ -349,6 +386,12 @@ pub(super) mod platform {
         cmd
     }
 
+    /// A background task: the same as `workspace.shell` (Windows has no
+    /// parent-death signal; the job object ends the task if this app dies).
+    pub fn task_command(command: &str, dir: &File, dir_path: &Path) -> tokio::process::Command {
+        self::command(command, dir, dir_path)
+    }
+
     /// A job object holding the command and everything it starts; closing
     /// it kills them all.
     pub struct Tree(HANDLE);
@@ -391,6 +434,12 @@ pub(super) mod platform {
             unsafe {
                 TerminateJobObject(self.0, 1);
             }
+        }
+
+        /// Windows has no graceful signal for a process without a console:
+        /// the same as [`Tree::kill`].
+        pub fn terminate(&self) {
+            self.kill();
         }
     }
 
