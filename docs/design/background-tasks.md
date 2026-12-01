@@ -797,7 +797,10 @@ durable storage. An ACK may add `terminal_ids` **inside** its `disposition`:
   a field, contains duplicate or unsolicited IDs, or is in the wrong
   location or disposition, it confirms nothing. An invalid receipt
   alone does not invalidate cursor progress or independently valid
-  Stop/read orders. Never release any terminal from an ambiguous ACK.
+  Stop/read orders. A `terminal_ids` field at the paged response root or
+  directly under `progress` invalidates the receipt even when the
+  disposition also has a well-formed one. Never release any terminal
+  from an ambiguous ACK.
   Existing peers ignore the additive field.
 - L4 includes an ID only after verifying the live credential, assignment
   fence and originating claim/instance/registration and committing or
@@ -832,6 +835,7 @@ durable storage. An ACK may add `terminal_ids` **inside** its `disposition`:
 **Legacy fallback.** A v1 `200` may add `terminal_ids` at the response
 root. Validate it against the sent terminals and their generations from
 the exact authenticated full report on the still-current v1 transport.
+Receipt validation does not change the existing v1 order parser.
 The same origin, durable outcome and final-tail checks apply. Fit
 mandatory Stop (and the existing v1 orders) first; fit a bounded prefix of
 optional IDs in the remaining bytes. A server without receipts, on

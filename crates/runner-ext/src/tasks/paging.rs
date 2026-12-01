@@ -624,9 +624,10 @@ impl Reply {
     }
 
     /// Parse optional terminal proof independently of progress and orders.
-    /// Bad or duplicate receipt fields never make a valid cursor unusable.
+    /// Bad, duplicate or misplaced receipt fields never make a valid cursor
+    /// unusable, but invalidate the entire optional receipt.
     pub fn parse_with_terminal(body: &[u8]) -> Result<ParsedReply, String> {
-        let fields = reply_fields(body, &["progress", "orders"])?;
+        let fields = reply_fields(body, &["progress", "orders", "terminal_ids"])?;
         let raw_progress = fields.get("progress").and_then(|f| *f);
         let progress = raw_progress
             .and_then(|p| parse_object::<Progress>(p.get().as_bytes(), "paging progress").ok())
@@ -635,12 +636,16 @@ impl Reply {
             .get("orders")
             .and_then(|f| *f)
             .map_or_else(TaskOrders::default, parse_reply_orders);
-        let receipt = if matches!(
-            progress.map(|p| p.disposition),
-            Some(Disposition::Ack { .. })
-        ) {
+        let receipt = if !fields.contains_key("terminal_ids")
+            && matches!(
+                progress.map(|p| p.disposition),
+                Some(Disposition::Ack { .. })
+            ) {
             raw_progress
-                .and_then(|raw| reply_fields(raw.get().as_bytes(), &["disposition"]).ok())
+                .and_then(|raw| {
+                    reply_fields(raw.get().as_bytes(), &["disposition", "terminal_ids"]).ok()
+                })
+                .filter(|f| !f.contains_key("terminal_ids"))
                 .and_then(|f| f.get("disposition").copied().flatten())
                 .and_then(|raw| reply_fields(raw.get().as_bytes(), &["terminal_ids"]).ok())
                 .and_then(|f| f.get("terminal_ids").copied().flatten())
@@ -695,16 +700,15 @@ pub struct LegacyReply {
 
 impl LegacyReply {
     pub fn parse(body: &[u8]) -> Result<Self, String> {
-        let fields = reply_fields(body, &["stop", "forget", "reads", "terminal_ids"])?;
-        let receipt = fields
-            .get("terminal_ids")
-            .and_then(|f| *f)
+        // Keep v1 order semantics, including its handling of repeated
+        // fields. Only the additive terminal receipt needs a strict parse.
+        let orders = TaskOrders::parse(body)?;
+        let receipt = reply_fields(body, &["terminal_ids"])
+            .ok()
+            .and_then(|fields| fields.get("terminal_ids").copied().flatten())
             .and_then(TerminalIds::parse)
             .unwrap_or_default();
-        Ok(Self {
-            orders: orders_from_fields(&fields),
-            receipt,
-        })
+        Ok(Self { orders, receipt })
     }
 
     /// Pass only the terminals of the exact full report that received this
@@ -969,6 +973,33 @@ mod tests {
                 "{invalid}"
             );
         }
+        for scope in ["root", "progress"] {
+            for nested in [true, false] {
+                for misplaced in [json!([id]), json!([other]), Value::Null] {
+                    let mut misplaced_body: Value = serde_json::from_str(&body).unwrap();
+                    if !nested {
+                        misplaced_body["progress"]["disposition"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("terminal_ids");
+                    }
+                    let fields = if scope == "root" {
+                        &mut misplaced_body
+                    } else {
+                        &mut misplaced_body["progress"]
+                    };
+                    fields["terminal_ids"] = misplaced;
+                    let parsed =
+                        Reply::parse_with_terminal(misplaced_body.to_string().as_bytes()).unwrap();
+                    assert_eq!(parsed.progress, Some(ack.progress), "{misplaced_body}");
+                    assert_eq!(parsed.orders, ack.orders, "{misplaced_body}");
+                    assert!(
+                        parsed.confirmed_terminals(pos, next, &sent).is_empty(),
+                        "{misplaced_body}"
+                    );
+                }
+            }
+        }
         let mut control = ack;
         control.progress.disposition = Disposition::Control;
         assert!(control.encode_with_terminal(&ids).is_err());
@@ -1010,6 +1041,16 @@ mod tests {
             ),
         ] {
             let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, orders);
+            assert!(parsed.confirmed_terminals(&sent).is_empty());
+        }
+        let stop = &orders.stop[0];
+        for first in [stop, &task_id(2)] {
+            let body = format!(
+                r#"{{"stop":["{first}"],"stop":["{stop}"],"terminal_ids":["{id}","{id}"]}}"#
+            );
+            let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, TaskOrders::parse(body.as_bytes()).unwrap());
             assert_eq!(parsed.orders, orders);
             assert!(parsed.confirmed_terminals(&sent).is_empty());
         }
