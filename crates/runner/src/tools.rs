@@ -45,6 +45,9 @@ pub trait Tool: Send + Sync {
 #[derive(Default)]
 pub struct Registry {
     tools: BTreeMap<&'static str, Box<dyn Tool>>,
+    /// The workspace and config the built-in tools use (background tasks
+    /// start from it too).
+    ctx: Option<Arc<ExecCtx>>,
 }
 
 impl Registry {
@@ -95,8 +98,53 @@ impl Registry {
         r.register(Box::new(SkillReadTool {
             cfg: ctx.cfg.clone(),
         }));
-        r.register(Box::new(McpCallTool { ctx }));
+        r.register(Box::new(McpCallTool { ctx: ctx.clone() }));
+        r.ctx = Some(ctx);
         r
+    }
+
+    /// The `workspace.task_start` job: validate as `workspace.shell` (the
+    /// server's shell policy gates it, not [`SubprocessPolicy`]), spawn in
+    /// this registry's re-verified root, and register it in `tasks`.
+    /// `space_id` comes from the claim, never from the arguments.
+    pub fn start_task(
+        &self,
+        tasks: &Arc<crate::tasks::TaskTable>,
+        space_id: Option<&str>,
+        arguments: &Value,
+    ) -> ToolResult {
+        use metro_runner_ext::tasks::{START_JOB, StartArgs};
+        let Some(ctx) = &self.ctx else {
+            return ToolResult::err(format!("{START_JOB} is not available on this runner"));
+        };
+        let Some(args) = arguments.as_object() else {
+            return ToolResult::err("arguments must be a JSON object");
+        };
+        let a = match StartArgs::parse(args) {
+            Ok(a) => a,
+            Err(e) => return ToolResult::err(e),
+        };
+        let Some(sid) = space_id.filter(|s| metro_runner_ext::tasks::valid_space_id(s)) else {
+            return ToolResult::err("refusing task: the job has no valid space_id");
+        };
+        let dir = match ctx.verified_root(START_JOB) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let p = match exec::prepare_task(
+            &a.command,
+            dir,
+            &ctx.cfg.sandbox,
+            &a.task_id,
+            tasks.instance(),
+        ) {
+            Ok(p) => p,
+            Err(e) => return ToolResult::err(e.to_string()),
+        };
+        match tasks.start(sid, &a, p) {
+            Ok(r) => ToolResult::ok(r.to_json()),
+            Err(e) => ToolResult::err(e),
+        }
     }
 
     /// Dispatch a job. Never panics outward; output is size-bounded.

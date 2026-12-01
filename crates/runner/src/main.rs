@@ -7,6 +7,7 @@ use metro_runner::config::{Config, Credential, Sandbox};
 use metro_runner::confine::Workspace;
 use metro_runner::runner::Runner;
 use metro_runner::spaces::SpaceRoots;
+use metro_runner::tasks;
 use metro_runner::tools::{Registry, SubprocessPolicy};
 use metro_runner::update::{self, InstallKind, SelfUpdate, StartAction, Updater};
 
@@ -286,7 +287,39 @@ fn main() -> ExitCode {
         SubprocessPolicy::Allowed => None,
     };
 
-    let updates = self_update(install, &cfg);
+    let platform = tasks::host_platform(&cfg);
+    let _identity_lock = match tasks::lock_identity(&cfg) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+    };
+    let binding = match tasks::JournalBinding::lock(&cfg) {
+        Ok(binding) => Some(binding),
+        Err(e) if e.starts_with(tasks::LOCK_BUSY) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+        Err(e) => {
+            eprintln!("metro-runner: warning: background tasks are off: {e}");
+            None
+        }
+    };
+    let (table, _disabled_lock) = match binding
+        .as_ref()
+        .map_or(Ok((None, None)), |b| task_table(&cfg, b))
+    {
+        Ok(state) => state,
+        Err(e) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+    };
+    let features = table
+        .as_ref()
+        .map_or_else(Default::default, |_| tasks::FEATURES);
+    let updates = self_update(install, &cfg).with_host(platform, features);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;
     let cfg_caps = cfg.caps.clone();
@@ -299,6 +332,81 @@ fn main() -> ExitCode {
     runner = runner
         .with_updates(updates)
         .with_capabilities(caps, mcp_disabled);
+    if let Some(table) = table {
+        runner = runner.with_tasks(table);
+    }
     runner.run();
     ExitCode::SUCCESS
+}
+
+/// The background task table: a new instance, the locked state file, and
+/// the cleanup of whatever a previous (crashed) process left. Without a
+/// usable state file, task starts are refused with the reason.
+type TaskStartup = (Option<Arc<tasks::TaskTable>>, Option<tasks::StateFile>);
+
+fn task_table(cfg: &Config, binding: &tasks::JournalBinding) -> Result<TaskStartup, String> {
+    let instance = metro_runner_ext::tasks::instance_id(metro_runner::util::random_u64());
+    let file = match tasks::lock_state(cfg, |k| std::env::var(k).ok()) {
+        Ok(file) => file,
+        Err(e) if e.starts_with(tasks::LOCK_BUSY) => return Err(e),
+        Err(e) => {
+            eprintln!("metro-runner: warning: background tasks are off: {e}");
+            return Ok((None, None));
+        }
+    };
+    let recover = || -> Result<(), String> {
+        let location = binding.check_location(cfg, &file)?;
+        if matches!(location, tasks::JournalLocation::First) {
+            if std::fs::symlink_metadata(file.path())
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                file.write(&instance, Vec::new())
+                    .map_err(|e| format!("can't initialize the task journal: {e}"))?;
+            }
+            // Pin the first location before reading/recovering its journal.
+            // A malformed or unresolved journal must pin it too.
+            binding
+                .bind(&file)
+                .map_err(|e| format!("can't persist task journal location: {e}"))?;
+        }
+        let previous = file.read()?;
+        if previous.is_none() && matches!(location, tasks::JournalLocation::Current) {
+            return Err(format!(
+                "the bound journal {} disappeared; restore it",
+                file.path().display()
+            ));
+        }
+        if let Some(prev) = previous {
+            let docker = match &cfg.sandbox {
+                Sandbox::Docker(d) => Some(d.docker_bin.as_str()),
+                Sandbox::None => None,
+            };
+            let remaining = tasks::sweep(prev.clone(), docker, &file)
+                .map_err(|e| format!("can't persist Docker IDs for task recovery: {e}"))?;
+            if !remaining.tasks.is_empty() || !remaining.stale_instances.is_empty() {
+                if remaining != prev {
+                    file.write_doc(&remaining)
+                        .map_err(|e| format!("can't save recovery progress: {e}"))?;
+                }
+                return Err(format!(
+                    "cleanup remains unresolved in {}; retry on restart",
+                    file.path().display()
+                ));
+            }
+        }
+        file.write(&instance, Vec::new())
+            .map_err(|e| format!("can't write the task journal: {e}"))?;
+        if matches!(location, tasks::JournalLocation::Move { .. }) {
+            // Publishing a move is last, while both journals are locked.
+            binding
+                .bind(&file)
+                .map_err(|e| format!("can't persist task journal location: {e}"))?;
+        }
+        Ok(())
+    };
+    if let Err(e) = recover() {
+        eprintln!("metro-runner: warning: background tasks are off: {e}");
+        return Ok((None, Some(file)));
+    }
+    Ok((Some(tasks::TaskTable::new(instance, Ok(Some(file)))), None))
 }

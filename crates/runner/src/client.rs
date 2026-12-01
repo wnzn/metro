@@ -265,6 +265,38 @@ impl ServerClient {
     }
 }
 
+impl ServerClient {
+    /// POST /v1/runner/tasks with a task report ([`crate::tasks`]). The
+    /// status (or the transport failure) is fed to the task table's
+    /// `Supervision`, which decides; a failure is retried and never stops a
+    /// task.
+    pub fn post_tasks(&self, body: &str) -> crate::tasks::Exchange {
+        use crate::tasks::Exchange;
+        use metro_runner_ext::tasks::{MAX_REPORT_BYTES, TASKS_PATH};
+        let mut resp = match self.post(TASKS_PATH, body.to_owned()) {
+            Ok(r) => r,
+            Err(e) => return Exchange::failed(e.message),
+        };
+        // The status line decides; only a 200's body (the orders) is read,
+        // bounded. A 401 whose body can't be read is still a 401.
+        let status = resp.status().as_u16();
+        if status != 200 {
+            return Exchange::answered(status, Vec::new());
+        }
+        match resp
+            .body_mut()
+            .with_config()
+            .limit(MAX_REPORT_BYTES as u64)
+            .read_to_vec()
+        {
+            Ok(bytes) => Exchange::answered(status, bytes),
+            // A 200 we couldn't read (or larger than the receive limit) is
+            // a transport problem: retried.
+            Err(e) => Exchange::failed(format!("tasks: reading body: {e}")),
+        }
+    }
+}
+
 /// Loopback and Tailscale servers are always reached directly.
 fn bypasses_proxy(base: &str) -> bool {
     metro_url_policy::classify_host(crate::config::url_host(base)).plain_http_ok()
@@ -499,6 +531,49 @@ mod tests {
             } else {
                 assert!(result.unwrap_err().retryable, "{status}");
             }
+        }
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn task_reports_are_classified_by_status_even_when_the_body_breaks() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        // Each answer promises more body than it sends, then hangs up.
+        let answers = [
+            "401 Unauthorized",
+            "404 Not Found",
+            "413 Payload Too Large",
+            "503 Service Unavailable",
+            "200 OK",
+        ];
+        let handle = std::thread::spawn(move || {
+            for status in answers {
+                let (mut s, _) = server.accept().unwrap();
+                // The whole request (it ends with the report's last brace).
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !got.ends_with(b"[]}") {
+                    let n = s.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    got.extend_from_slice(&buf[..n]);
+                }
+                write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{{\"st"
+                )
+                .unwrap();
+            }
+        });
+        let client = ServerClient::with_proxy(&base, "tok", Duration::from_secs(5), None);
+        let body = r#"{"instance":"ri-0000000000000001","gen":0,"tasks":[]}"#;
+        for expected in [Some(401), Some(404), Some(413), Some(503), None] {
+            let ex = client.post_tasks(body);
+            assert_eq!(ex.status, expected);
+            assert!(ex.body.is_empty());
         }
         handle.join().unwrap();
     }

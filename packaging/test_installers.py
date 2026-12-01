@@ -582,6 +582,7 @@ class RunnerInstallerTests(unittest.TestCase):
         self.assertIn("not started", out)
         unit = self.box.home / ".config/systemd/user/metro-runner.service"
         self.assertIn(f'ExecStart="{self.install_root}/install-metro-runner-linux.sh" run', unit.read_text())
+        self.assertIn("\nKillMode=mixed\n", unit.read_text())
         self.assertEqual(self.box.calls(), [])  # writing the unit starts nothing
 
         update = build_archive(self.root, "Metro-runner-0.3.1-linux-x64", runner_files(FAKE_RUNNER),

@@ -12,6 +12,8 @@
 //! - [`tools`]: tool trait, registry and the built-in adapters.
 //! - [`spaces`]: per-Space roots under the base for reusable credentials.
 //! - [`runner`]: the claim/execute/report loop with backoff.
+//! - [`tasks`]: background tasks (start job, output, task channel, crash
+//!   cleanup) and the host platform the claim reports.
 //! - [`update`]: version reporting and the opt-in self-update.
 
 pub mod caps;
@@ -22,6 +24,7 @@ pub mod exec;
 pub mod mcp;
 pub mod runner;
 pub mod spaces;
+pub mod tasks;
 pub mod tools;
 pub mod update;
 pub mod util;

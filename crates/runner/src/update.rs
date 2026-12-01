@@ -1100,6 +1100,12 @@ pub struct SelfUpdate {
     pub enabled: bool,
     pub updater: Option<Updater>,
     pub report: Option<Report>,
+    /// The host and features the claim body reports (§2.1 of the background
+    /// tasks design). `None`: neither field is sent.
+    pub host: Option<(
+        metro_runner_ext::tasks::Platform,
+        metro_runner_ext::tasks::Features,
+    )>,
     confirmed: bool,
 }
 
@@ -1125,8 +1131,19 @@ impl SelfUpdate {
             enabled,
             updater,
             report,
+            host: None,
             confirmed: false,
         }
+    }
+
+    /// Report this host's platform and these features in every claim.
+    pub fn with_host(
+        mut self,
+        platform: metro_runner_ext::tasks::Platform,
+        features: metro_runner_ext::tasks::Features,
+    ) -> SelfUpdate {
+        self.host = Some((platform, features));
+        self
     }
 
     /// Report only (no updater): unmanaged, container, tests.
@@ -1144,6 +1161,9 @@ impl SelfUpdate {
         });
         if let Some(r) = &self.report {
             runner["update"] = serde_json::to_value(r).expect("json");
+        }
+        if let (Some((platform, features)), Some(obj)) = (&self.host, runner.as_object_mut()) {
+            metro_runner_ext::tasks::add_to_presence(obj, platform, *features);
         }
         serde_json::json!({ "runner": runner }).to_string()
     }
@@ -1168,6 +1188,15 @@ impl SelfUpdate {
 
     /// The server asked for `version`. On success this never returns.
     pub fn on_request(&mut self, version: &str) {
+        self.on_request_with(version, &mut || {});
+    }
+
+    /// [`SelfUpdate::on_request`], calling `before_switch` once the new
+    /// version is verified and passed its start check, right before this
+    /// process is replaced: the runner stops its background tasks there
+    /// (`runner_shutdown`) and sends its last task report. It doesn't wait
+    /// for them to finish on their own.
+    pub fn on_request_with(&mut self, version: &str, before_switch: &mut dyn FnMut()) {
         let Some(updater) = self.updater.as_ref().filter(|_| self.enabled) else {
             return;
         };
@@ -1180,10 +1209,7 @@ impl SelfUpdate {
         eprintln!("metro-runner: update to {version} requested; verifying it");
         match updater.prepare(version) {
             Ok(switch) => {
-                eprintln!("metro-runner: {version} verified and passed its start check; switching");
-                let e = switch.exec();
-                eprintln!("metro-runner: could not start {version}: {e}; keeping this version");
-                self.report = Some(Report::failed(version, "exec_failed"));
+                self.report = Some(switch_after(version, switch, before_switch));
             }
             Err(e) => {
                 eprintln!("metro-runner: update to {version} failed: {e}");
@@ -1193,9 +1219,51 @@ impl SelfUpdate {
     }
 }
 
+/// What replaces the process (a [`Switch`]; a fake in tests).
+trait Exec {
+    /// Only returns on failure.
+    fn exec(self) -> io::Error;
+}
+
+impl Exec for Switch {
+    fn exec(self) -> io::Error {
+        Switch::exec(self)
+    }
+}
+
+/// The verified switch: `before_switch` (stop the background tasks), then
+/// the exec. Only returns if the exec failed, with the report for that.
+fn switch_after(version: &str, switch: impl Exec, before_switch: &mut dyn FnMut()) -> Report {
+    eprintln!("metro-runner: {version} verified and passed its start check; switching");
+    before_switch();
+    let e = switch.exec();
+    eprintln!("metro-runner: could not start {version}: {e}; keeping this version");
+    Report::failed(version, "exec_failed")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tasks_hook_runs_right_before_the_exec() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct Fake(Rc<RefCell<Vec<&'static str>>>);
+        impl Exec for Fake {
+            fn exec(self) -> io::Error {
+                self.0.borrow_mut().push("exec");
+                io::Error::new(io::ErrorKind::NotFound, "no binary")
+            }
+        }
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let o = order.clone();
+        let report = switch_after("0.9.1", Fake(order.clone()), &mut || {
+            o.borrow_mut().push("stop tasks")
+        });
+        assert_eq!(*order.borrow(), ["stop tasks", "exec"]);
+        assert_eq!(report, Report::failed("0.9.1", "exec_failed"));
+    }
 
     #[test]
     fn detect_layouts() {
@@ -1449,6 +1517,21 @@ mod tests {
             "unmanaged never self-updates"
         );
         assert_eq!(v["runner"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(s.body().len() < 2048);
+        assert!(v["runner"].get("platform").is_none());
+        assert!(v["runner"].get("features").is_none());
+
+        use metro_runner_ext::tasks::{Features, Platform, Sandbox};
+        let platform = Platform::this_host(Some("Ubuntu 24.04.1 LTS"), Sandbox::Docker);
+        let s = SelfUpdate::new(InstallKind::Unmanaged, Channel::Release, false, None)
+            .with_host(platform.clone(), Features::TASKS);
+        let v: serde_json::Value = serde_json::from_str(&s.body()).unwrap();
+        assert_eq!(v["runner"]["features"], serde_json::json!(["tasks_v1"]));
+        assert_eq!(v["runner"]["platform"]["os_version"], "Ubuntu 24.04.1 LTS");
+        assert_eq!(v["runner"]["platform"]["sandbox"], "docker");
+        assert_eq!(v["runner"]["platform"]["shell"], "/bin/sh");
+        assert_eq!(Platform::sanitize(&v["runner"]["platform"]), Some(platform));
+        assert_eq!(v["runner"]["install"], "unmanaged", "the old fields stay");
         assert!(s.body().len() < 2048);
     }
 }
