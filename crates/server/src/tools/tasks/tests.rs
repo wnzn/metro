@@ -23,6 +23,8 @@ fn row(state: TaskState) -> TaskRow {
         stop_by_agent: None,
         output_bytes: 0,
         final_tail: None,
+        start_ack: true,
+        final_tail_confirmed: false,
         created_at: 0,
         started_at: Some(1_000),
         ended_at: None,
