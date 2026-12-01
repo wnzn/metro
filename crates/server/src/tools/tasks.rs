@@ -857,7 +857,7 @@ impl TaskBinding {
                 let tail = self
                     .state
                     .tasks
-                    .live_output(&row.id)
+                    .live_output(&row.runner_key, &row.id)
                     .and_then(|(t, _)| t)
                     .unwrap_or_default();
                 let header = format!(
@@ -938,7 +938,7 @@ impl TaskBinding {
                 let lines = rows
                     .iter()
                     .map(|t| {
-                        let bytes = match st.tasks.live_output(&t.id) {
+                        let bytes = match st.tasks.live_output(&t.runner_key, &t.id) {
                             Some((_, b)) if t.state.is_live() => b as i64,
                             _ => t.output_bytes,
                         };
@@ -984,15 +984,22 @@ impl TaskBinding {
         if !wire::valid_task_id(task_id) {
             return Err(Failure::other("no such task in this Space"));
         }
-        // L4 owns read-order queueing. Check immediately before requesting,
-        // then discard even an already received answer if access changed.
+        // Check before asking and again inside L4's admission transaction,
+        // using the same assignment and live reader policy.
         self.access(Some(assignment), Some(task_id)).await?;
-        let read = crate::tasks::read_output(&self.state, &self.space_id, task_id, offset, bytes)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %format!("{e:#}"), "reading a task's output");
-                Failure::other("the output could not be read")
-            })?;
+        let binding = self.clone();
+        let expected = assignment.clone();
+        let read = crate::tasks::read_output_checked(
+            &self.state,
+            &self.space_id,
+            task_id,
+            offset,
+            bytes,
+            move |conn| binding.access_in(conn, Some(&expected)).map(drop),
+        )
+        .await
+        .map_err(|e| boundary_error(e, "read the task's output"))?;
+        // An admitted read can still lose authorization while it waits.
         self.access(Some(assignment), Some(task_id)).await?;
         render_read(task_id, read, max)
     }
