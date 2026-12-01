@@ -316,12 +316,13 @@ lease. The runner keeps a 1 MiB rolling buffer per task, combining stdout
 and stderr, and reports a tail of up to 4 KiB. Earlier output may roll
 out of the buffer. The inspector shows the tail; an enabled agent can
 list tasks and request retained output, with a stored tail as fallback
-when available. Metro normally requests full output from the runner
-for up to 30 minutes after exit. A restart or legacy report pressure
-can make it unavailable sooner. This is a readback window, not a
-guaranteed expiry: the legacy standalone runner can retain an
-unacknowledged end and its output longer. Output and commands are
-visible within the Space; don't put secrets in either.
+when available. The normal full-output readback window ends 30 minutes
+after exit; a restart or legacy report pressure can make it unavailable
+sooner. After the ring expires, either runner can still hold a compact
+unconfirmed end: terminal metadata and up to 4 KiB of final tail, not
+the full ring. This is not an expiry deadline for the final tail.
+Output and commands are visible within the Space; don't put secrets in
+either.
 
 **Network and files.** Unsandboxed tasks and foreground commands run
 with the runner user's filesystem and network access, including other
@@ -341,14 +342,29 @@ a network control. Docker failure never falls back to host execution.
 support can't receive task starts. With negotiated paged task reports
 (`tasks_paged_v1`), there is no running-task count cap; each task uses
 bounded output memory, but total resource use grows with task count.
-There is no wake-chain cap. A legacy task-capable peer needs a complete
-snapshot in a single 512 KiB report; tails and read answers can be
-deferred, and a start can be refused if the required task entries won't
-fit. Once paged reporting activates, the runner does not fall back to
-legacy snapshots if paging fails. The built-in runner's paged path is
-in this source; standalone paging is pending integration and
-verification, so don't assume standalone runs beyond the legacy report
-constraint.
+There is no wake-chain cap. Both the standalone and built-in runner
+support negotiation. A legacy task-capable peer needs a complete
+snapshot in a single 512 KiB report; optional tails and read answers
+can be deferred, and a start can be refused if the required task entries
+won't fit. Under legacy report pressure a read can return a shorter
+range than requested, even for a request for the last N bytes. To keep
+reading, pass the returned `to` as the next absolute byte `offset`.
+Don't advance by the length of the displayed text: output cleaning can
+change that length. Once paged reporting activates, neither runner
+falls back to legacy snapshots if paging fails.
+
+**Page acknowledgement is not an end receipt.** A page ACK advances
+the snapshot cursor. A durable terminal receipt separately confirms
+that the server stored or verified the matching end and its final tail.
+Until then the runner can report the compact end and tail again, even
+after a page ACK, or release the obligation when the server explicitly
+orders it to forget the task. Legacy exchanges can also carry terminal
+receipts; success alone doesn't count. The server returns the original
+receipt only for a byte-identical replay of the most recently committed
+page of the still-current authenticated paging session, without another
+end or wake. It doesn't keep a receipt history. This durability is on
+the server, not a guarantee that the runner will preserve unconfirmed
+ends across its own restart.
 
 **Stop and disconnects.** On Unix a normal Stop sends TERM to the
 managed process group, then KILL after a five-second grace if needed.

@@ -5,10 +5,11 @@ hasn't been demonstrated.
 
 ## Source only: background tasks and agent commands (2026-12-01)
 
-Unreleased. The L9 documentation is checked against `d82d46a` (reviewed
-server and built-in runner paging merged). The L8 test changes and
-builder-reported local runs below are from `ca3fedc`, a separate test
-lane. They are not a completed CI run, a release result or evidence of
+Unreleased. The reviewed product cut `a387bea` includes standalone and
+built-in paging, durable terminal receipts and legacy output fairness.
+The reviewed L8 tests merged in `33ec3de`. Each result below keeps its
+original test and runtime scope; merging the tests doesn't turn those
+checks into an integrated CI run, a release result or evidence of
 a person using the native desktop UI.
 
 - **Broad desktop checks:** the local NSH sweep at `0a27faf` recorded
@@ -18,45 +19,88 @@ a person using the native desktop UI.
   and one each in `SenderNotice.test.tsx`, `Replies.test.tsx`,
   `Refs.test.tsx` and `LocalTools.test.tsx`. This is a baseline
   comparison, not a passing broad sweep.
-- **L8 legacy standalone:** the builder reported `tests/e2e/tasks.py`
-  passing locally with real Linux server and standalone runner binaries
+- **L8 legacy standalone (`ca3fedc` test lane):** the builder reported
+  `tests/e2e/tasks.py` passing locally with real Linux server and standalone runner binaries
   and a loopback scripted model. This covered runner OS and old-peer
   capability, approval, running count and output, member Stop and
   process-tree cleanup, exits and wakes (live delivery, quick exit and
   wake chains included), membership loss, standalone crash recovery,
   agent Stop, thread deletion, batched detach and API list cursors.
   It did not exercise negotiated standalone reporting.
-- **L8 built-in runner:** the builder reported the separate
-  `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
+- **L8 built-in runner (`ca3fedc` tests on `d82d46a`):** the builder
+  reported the separate `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
   launcher, a stand-in UI process, a real server and a scripted model:
   negotiated paging, reporting the task, reading output, Stop and a
   wake. This is a launcher/bridge run, not a native GUI check.
-- **L8 web:** the builder reported 12 browser checks passing locally
+- **Early L8 web (`ca3fedc` test lane):** the builder and Sol's
+  independent check each reported 12/12 in Playwright Chromium
   with the web build, real server and standalone runner. They included
   the Tasks view, Stop, Show task and the Space command control. The
   second client signed in and opened the room after the save: this
   proves a fresh read, not a live update in an already-open second
-  client. This is browser evidence, not native-window evidence.
+  client. Host Chromium stalled before sign-in and supplied no passing
+  evidence. This is browser evidence, not native-window evidence.
+- **Later L8 web (scenario introduced in `46f2875`):** the builder and Sol's
+  independent review each reported 12/12 using Chromium in a Playwright
+  container, including **Show task**. Sol reran with copied binaries,
+  without rebuilding in the builder's target. In this check the member
+  already had the room open when the owner saved
+  the policy. Opening the member's **Agent commands** menu explicitly
+  refreshed the mode without reloading or navigating. This verifies
+  a user-triggered refresh, not passive push to an open client.
+  A supplemental docs-review rerun with host Chromium had 3 passes
+  and 9 failures, including DevTools timeouts during sign-in or refresh
+  and one runner-fixture failure. It
+  establishes neither a passing gate nor a regression; the passing
+  explicit-refresh runs were in the Playwright container.
 - **L8 Docker:** the builder reported the separate live
   `METRO_TEST_TASK_DOCKER_IMAGE` run passing with a pinned image and a
   private bridge HTTP fixture: the background task reached the fixture;
-  foreground shell did not. This is evidence for the network split,
-  not for crash cleanup of a Docker task across a host reboot.
+  foreground shell did not. The Docker gate was also independently
+  verified. This is evidence for the network split, not for crash cleanup
+  of a Docker task across a host reboot.
 - **Command-policy tests:** `ca3fedc` adds the policy checks in
   `tests/e2e/shell.py` and wires task gates into CI. The tests cover
   dedicated Space owner changes, a member refusal, stale revision
   refusal, and leaving an existing approval pending. Adding these
   checks is not evidence of a completed CI run.
 
-**Pending for the integrated cut:** final reviewed standalone paging
-and a real negotiated standalone gate (including multi-page reporting
-and mixed-peer behavior); reviewed terminal-receipt implementation and
-its verification; an already-open second client's live policy refresh;
-and the full Rust/E2E/browser CI run. Work on the Windows native job-object
-gate is underway, with no result claimed here. The manual native Linux
-desktop Start/Stop/wake gate, native Windows and macOS task use, and macOS
-crash behavior remain unverified. Keep the builder reports above separate
-from any independently rerun checks or later release evidence.
+**Later L8 builder reports, each against the stated product cut:**
+
+- **`d42a40a`**, test commit `9146358`: real standalone runner with
+  68 tasks live simultaneously across two acknowledged pages, with
+  output readback and Stop.
+- **`138ec6a`**, test commit `50b8274`: real standalone runner with a
+  committed terminal page whose ACK was dropped. After a real server
+  restart, the exact page was replayed and the original receipt returned;
+  the task produced one end and one wake.
+- **`84bd8af`**, test commit `739eee6`: with a real Linux built-in
+  launcher and a UI stand-in, the test inspected SQLite to verify that
+  the server persisted the terminal receipt and confirmed the final
+  tail. It also observed one wake. The test did not verify launcher
+  consumption of the receipt or inject built-in ACK loss or a restart.
+- **Exact product cut `3a4c60e`**, test commit `217c67a`: the normal
+  legacy standalone gate verified that the Start result contained
+  `ready` in its initial task-output block, without an opt-in.
+
+**Integrated Rust (local, `a387bea`):** Started before the test-only L8
+merge. The command below exited `0`: **1,297 passed, 0 failed, 1 ignored**
+(local log: `/tmp/opencode/metro-074-integrated-rust.log`).
+
+```sh
+cargo test --locked -p metro-server -p metro-runner -p metro-runner-ext --no-fail-fast -- --test-threads=1
+```
+
+This covers `metro-server`, `metro-runner` and `metro-runner-ext`, not
+the connector or desktop suites, native platform gates, or L8 E2E and
+browser runs.
+
+**Pending:** full integrated E2E/browser and CI results. Built-in
+lost-ACK/restart fault injection remains
+unverified. The Windows workflow selects the exact native job-object
+tests, but no native execution result is recorded here.
+Manual native Linux desktop Start/Stop/wake, native Windows and macOS
+task use, and macOS crash behavior remain unverified.
 
 ## Source only: Metro docs tools for agents (2026-12-01, local)
 

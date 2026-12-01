@@ -941,9 +941,19 @@ The rules describe the current source. For the published changes, see
   instance and assignment. No legacy fallback after paging activates.
   Legacy peers must fit a complete task list in one 512 KiB report;
   don't silently omit live tasks or unacknowledged ends to make it fit.
-  Negotiated paging has no running-task count cap. Standalone paging
-  is pending verification/integration at this cut. Memory is bounded
-  per task (1 MiB rolling output, 4 KiB tail), not across tasks.
+  Bounded legacy short reads preserve the absolute start offset and
+  continue at the returned `to`, not at a rendered-text length.
+  Negotiated paging on either runner has no running-task count cap.
+  Memory is bounded per task (1 MiB rolling output, 4 KiB tail), not
+  across tasks. A page ACK advances the cursor; it doesn't prove the
+  terminal outcome and final tail are durable. Retain and retry compact
+  unreceipted terminal metadata and final tails after the normal
+  30-minute ring expiry, until a valid durable terminal receipt or
+  authoritative `forget`. Legacy success alone isn't a receipt either.
+  Return the original terminal receipt without another end or wake
+  only on byte-identical replay of the most recently committed page
+  in the still-current authenticated paging session. There is no receipt
+  history; durability is server-side.
   Docker tasks retain the sandbox limits and mount only the Space root
   read-write; they have the daemon's default network and can send
   workspace data to reachable destinations (including host or LAN),
