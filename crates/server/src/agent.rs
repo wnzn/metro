@@ -1466,6 +1466,15 @@ async fn execute_room_run(
                 crate::browser::Availability::AgentOptOut
             };
             let threads = !is_thread && agent.allows(crate::space_agents::THREADS_TOOL);
+            // Background tasks: only when the agent allows them and the
+            // runner says it runs them; its host, for the runner note.
+            let (support, platform) = if paired {
+                crate::runner_caps::tasks_support(state, space_id).await
+            } else {
+                (crate::runner_caps::TasksSupport::NoRunner, None)
+            };
+            let tasks =
+                crate::prompt::Tasks::of(agent.allows(crate::space_agents::TASKS_TOOL), support);
             let scope = ReactionScope::Space {
                 space_id: space_id.to_owned(),
                 room_id: room.id.clone(),
@@ -1488,6 +1497,8 @@ async fn execute_room_run(
                     crate::prompt::Runner::Unpaired
                 },
                 caps: &caps,
+                tasks,
+                platform: platform.as_ref(),
                 threads,
                 web,
                 browser,
@@ -1554,6 +1565,20 @@ async fn execute_room_run(
                         .map(|t| runner_tool(bound.clone(), *t, caps.spec(*t)))
                         .collect(),
                 );
+            }
+            if tasks == crate::prompt::Tasks::Offered {
+                builder = builder.dynamic_tools(crate::tools::tasks::tools(
+                    crate::tools::tasks::TaskBinding {
+                        state: state.clone(),
+                        space_id: space_id.to_owned(),
+                        room_id: room.id.clone(),
+                        initiator: initiator.clone(),
+                        turn: turn.clone(),
+                        request: trigger.text.clone(),
+                        agent_id: agent.id.clone(),
+                        clock: clock.clone(),
+                    },
+                ));
             }
             // Steered messages add theirs ([`crate::steering::Steer`]).
             let mut web_provenance = None;
@@ -1904,6 +1929,7 @@ async fn shell_call(
         activity: &b.turn,
         command,
         request: &b.request,
+        background: false,
     };
     let refused = match crate::shell::authorize(&b.state, &call).await {
         Ok(fence) => match ensure_member(&b.state, &b.space_id, &b.initiator).await {
@@ -1939,7 +1965,11 @@ async fn shell_call(
 }
 
 /// Delegated actions are checked when they happen, not when the run started.
-async fn ensure_member(state: &AppState, space_id: &str, who: &Author) -> Result<(), String> {
+pub(crate) async fn ensure_member(
+    state: &AppState,
+    space_id: &str,
+    who: &Author,
+) -> Result<(), String> {
     let Some(user_id) = who.id.clone() else {
         return Err("this run has no person behind it".to_owned());
     };

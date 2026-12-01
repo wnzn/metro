@@ -405,6 +405,21 @@ pub struct ShellCall<'a> {
     pub command: &'a str,
     /// The text of the message that started the run (for `classify`).
     pub request: &'a str,
+    /// `workspace_task_start`: the command keeps running in the background
+    /// after the run. Same policy, approvers and Decisions question; the
+    /// approval card says "Background" (`background: true`).
+    pub background: bool,
+}
+
+impl ShellCall<'_> {
+    /// The tool, as refusals name it.
+    fn tool(&self) -> &'static str {
+        if self.background {
+            "workspace.task_start"
+        } else {
+            "workspace.shell"
+        }
+    }
 }
 
 /// Decide whether `call` may be queued. `Ok(fence)`: queue it, but only
@@ -437,7 +452,10 @@ pub async fn authorize(state: &AppState, call: &ShellCall<'_>) -> Result<i64, St
     };
     let (code, reason): (&str, String) = match policy.effective {
         Mode::Off => {
-            return Err("workspace.shell is turned off for this Space's runner.".to_owned());
+            return Err(format!(
+                "{} is turned off for this Space's runner.",
+                call.tool()
+            ));
         }
         Mode::Allow => return Ok(policy.fence),
         Mode::Classify => match classify(state, rater.as_deref(), call, &space_name).await {
@@ -536,6 +554,7 @@ async fn request_approval(
         "approval_id": id,
         "run_id": call.activity.id,
         "command": call.command,
+        "background": call.background,
         "requested_by": {"id": call.initiator.id, "name": call.initiator.name},
         "runner_name": policy.runner_name,
         "approver": policy.approver,
