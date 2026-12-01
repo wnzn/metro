@@ -5,6 +5,7 @@
 import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
+import { tasksApi } from "./tasks";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
@@ -629,6 +630,7 @@ export function createClient(options: ClientOptions) {
     ...browserApi(request),
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
+    ...tasksApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),

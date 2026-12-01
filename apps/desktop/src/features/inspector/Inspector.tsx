@@ -1,7 +1,7 @@
 // The inspector: a panel that floats over the Chat or a Space conversation,
 // docked right; while it's open the conversation keeps its width free (no
 // line runs under it) when at least 360 points stay for reading. Tabs: Context, Tools, Web, Files
-// (Spaces), Usage and Runs; a checklist in its header chooses which this
+// and Tasks (Spaces), Usage and Runs; a checklist in its header chooses which this
 // device shows, and which facts the minimized strip shows (context used,
 // active runs, tokens today, runner or web device online). It starts
 // minimized. The header's toggle and mod+shift+b open and minimize it.
@@ -29,7 +29,7 @@
 import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
-import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, watchRuns } from "../../store";
+import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, switchingSpace, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorExpanded, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
 import { inspectorCoversConversation, inspectorExpandedShown, inspectorSheetOpen as sheetOpen, sidePanelFits } from "../../conversationLayout";
 import { INSPECTOR_REMAINDER, inspectorHostWidth, InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
@@ -39,7 +39,10 @@ import { ensureSpaceAgents } from "../space/agents";
 import { contextPercent, ContextTab } from "./ContextTab";
 import { FilesTab } from "./FilesTab";
 import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
+import { TasksTab } from "./TasksTab";
+import { taskInspector } from "./taskState";
 import {
+  appInUse,
   chooseTab,
   currentTab,
   deviceTimeZone,
@@ -198,6 +201,16 @@ export function Inspector(props: { place: InspectorPlace }) {
     // Opening one of its tabs reads it again (the strip's answer may be old).
     triggers: [{ on: () => toolsOpened() + filesOpened() + contextOpened(), delayMs: () => 0 }],
   });
+  const taskRoom = () => switchingSpace() ? null : room();
+  const tasks = taskInspector({
+    room: taskRoom, events: activeEvents, runsEnded,
+    mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
+  });
+  const taskCaps = resource<SpaceCapabilities>({
+    key: () => { const r = taskRoom(); return r && wants("tasks") && !appSettingsOpen() && appInUse() ? `task-caps:${r.spaceId}` : null; },
+    load: (c, s) => c.spaceCapabilities(untracked(taskRoom)!.spaceId, s),
+    refreshMs: () => 30_000,
+  });
   effect(() => {
     const v = caps.value(), r = room();
     if (!r || !v || v.key !== `caps:${r.spaceId}` || !v.data) return;
@@ -249,7 +262,7 @@ export function Inspector(props: { place: InspectorPlace }) {
   effect(() => { if (chat() && wants("tools")) untracked(() => void loadSpaceAccess()); });
   effect(() => {
     const r = room();
-    if (r && wants("context")) untracked(() => void ensureSpaceAgents(r.spaceId).catch(() => {}));
+    if (r && (wants("context") || taskRoom() && wants("tasks") && !appSettingsOpen() && appInUse())) untracked(() => void ensureSpaceAgents(r.spaceId).catch(() => {}));
   });
   // A Space's runs list is read only while its Runs tab shows (the Chat reads it anyway).
   effect(() => {
@@ -270,6 +283,11 @@ export function Inspector(props: { place: InspectorPlace }) {
     if (f.runs) {
       const n = activeRuns();
       out.push({ key: "runs", text: n ? `${n} running` : narrow ? "No runs" : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
+    }
+    const taskCount = room() && f.tasks ? tasks.count()?.running : undefined;
+    if (taskCount !== undefined) {
+      out.push({ key: "tasks", text: taskCount === 0 ? "No tasks" : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`,
+        label: taskCount === 0 ? "no background tasks running" : `${taskCount} background ${taskCount === 1 ? "task" : "tasks"} running` });
     }
     if (f.tokens) {
       const today = usage.value()?.data?.today;
@@ -293,6 +311,7 @@ export function Inspector(props: { place: InspectorPlace }) {
     <InspectorContent place={props.place} target={target()} tab={tab()} onClose={onClose}
       closeGlyph={inDialog || inWindowSheet() ? "close" : "minimize"}
       context={context} caps={caps} usage={usage} spaceUsage={spaceUsage} devices={devices} webChat={webChat}
+      tasks={tasks} taskRunner={taskCaps.value()?.data?.runner}
       agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} inDialog={inDialog}
       expand={!inDialog && floating() ? { on: expanded(), set: inspectorExpanded.set } : null} />
   );
@@ -360,6 +379,8 @@ function InspectorContent(props: {
   spaceUsage: Res<SpaceUsage>;
   devices: Res<WebDevices>;
   webChat: Res<boolean | null>;
+  tasks: ReturnType<typeof taskInspector>;
+  taskRunner?: SpaceCapabilities["runner"];
   agentId: string | null;
   onAgent: (id: string | null) => void;
   /** Expand and Restore (a floating inspector only). */
@@ -409,6 +430,10 @@ function InspectorContent(props: {
             <If when={props.tab === "files" ? room() : null}>
               {r => <FilesTab target={r()} caps={props.caps.value()} />}
             </If>
+            <If when={props.tab === "tasks" ? room() : null}>
+              {r => <TasksTab target={r()} store={props.tasks} runner={props.taskRunner} visible={props.visible && !appSettingsOpen()}
+                onLeave={props.closeGlyph === "close" ? props.onClose : undefined} />}
+            </If>
             <If when={props.tab === "usage"}>
               <UsageTab target={t()} usage={props.usage.value()} spaceUsage={props.spaceUsage.value()} onRetry={props.usage.refresh} />
             </If>
@@ -430,7 +455,7 @@ function InspectorSettings(props: { place: InspectorPlace }) {
     <Column pad={2} gap={3}>
       <Column gap={1}>
         <Label variant="strong" heading>Tabs</Label>
-        <Each of={[...TABS]} key={t => t.value}>
+        <Each of={TABS.filter(t => t.value !== "tasks" || t.places.includes(props.place))} key={t => t.value}>
           {t => (
             <Checkbox testID={`inspector-tab-toggle:${t().value}`} label={t().label}
               hint={last(t().value) ? "Keep at least one tab" : t().places.includes("chat") ? undefined : "In Spaces only"}
@@ -441,7 +466,7 @@ function InspectorSettings(props: { place: InspectorPlace }) {
       </Column>
       <Column gap={1}>
         <Label variant="strong" heading>When minimized, show</Label>
-        <Each of={[...STRIP_FACTS]} key={f => f.value}>
+        <Each of={STRIP_FACTS.filter(f => f.places.includes(props.place))} key={f => f.value}>
           {f => <Checkbox testID={`inspector-fact-toggle:${f().value}`} label={f().label} checked={config().facts[f().value]}
             onChange={on => setFactShown(f().value, on)} />}
         </Each>

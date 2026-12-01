@@ -5,6 +5,8 @@
 
 import type { RequestFn } from "./client";
 import { reasonLabel } from "./runnerReasons";
+import { parseRunnerPlatform, parseTaskSupport } from "./tasks";
+import type { RunnerPlatform, TaskSupport } from "./tasks";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const count = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
@@ -52,7 +54,7 @@ export type McpStatus = "configured" | "ok" | "error" | "disabled";
 export type McpServer = { name: string; enabled: boolean; status: McpStatus; toolCount: number; reason: string | null };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type SpaceCapabilities = {
-  runner: { kind: "registered" | "dedicated"; name: string; builtIn: boolean; online: boolean } | null;
+  runner: { kind: "registered" | "dedicated"; name: string; builtIn: boolean; online: boolean; platform: RunnerPlatform | null; tasks: TaskSupport } | null;
   /** When the runner last reported; null when it never did (older than 0.7.0). */
   reportedAt: string | null;
   mcp: { available: boolean; reason: string | null };
@@ -71,7 +73,8 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
   const r = isRecord(v.runner) ? v.runner : null;
   return {
     runner: r && (r.kind === "registered" || r.kind === "dedicated")
-      ? { kind: r.kind, name: text(r.name, 120) || "Runner", builtIn: r.built_in === true, online: r.online === true } : null,
+      ? { kind: r.kind, name: text(r.name, 120) || "Runner", builtIn: r.built_in === true, online: r.online === true,
+        platform: parseRunnerPlatform(r.platform), tasks: parseTaskSupport(r.tasks) } : null,
     reportedAt: text(v.reported_at, 64),
     mcp: { available: v.mcp.available === true, reason: text(v.mcp.reason, 400) },
     mcpServers: v.mcp_servers.flatMap(s => isRecord(s) && typeof s.name === "string" ? [{

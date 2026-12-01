@@ -26,8 +26,8 @@ import { isWebApp } from "../../platform";
 import { inspectorPanel } from "../../ui/panels";
 import { pickDeviceZone } from "../discovery/time";
 
-export type InspectorTab = "context" | "tools" | "web" | "files" | "usage" | "runs";
-export type StripFactKey = "context" | "runs" | "tokens" | "presence";
+export type InspectorTab = "context" | "tools" | "web" | "files" | "tasks" | "usage" | "runs";
+export type StripFactKey = "context" | "runs" | "tasks" | "tokens" | "presence";
 export type InspectorPlace = "chat" | "space";
 
 export const TABS: readonly { value: InspectorTab; label: string; places: readonly InspectorPlace[] }[] = [
@@ -35,15 +35,17 @@ export const TABS: readonly { value: InspectorTab; label: string; places: readon
   { value: "tools", label: "Tools", places: ["chat", "space"] },
   { value: "web", label: "Web", places: ["chat", "space"] },
   { value: "files", label: "Files", places: ["space"] },
+  { value: "tasks", label: "Tasks", places: ["space"] },
   { value: "usage", label: "Usage", places: ["chat", "space"] },
   { value: "runs", label: "Runs", places: ["chat", "space"] },
 ];
 
-export const STRIP_FACTS: readonly { value: StripFactKey; label: string }[] = [
-  { value: "context", label: "Context used" },
-  { value: "runs", label: "Active runs" },
-  { value: "tokens", label: "Tokens today" },
-  { value: "presence", label: "Runner or web device online" },
+export const STRIP_FACTS: readonly { value: StripFactKey; label: string; places: readonly InspectorPlace[] }[] = [
+  { value: "context", label: "Context used", places: ["chat", "space"] },
+  { value: "runs", label: "Active runs", places: ["chat", "space"] },
+  { value: "tasks", label: "Running tasks", places: ["space"] },
+  { value: "tokens", label: "Tokens today", places: ["chat", "space"] },
+  { value: "presence", label: "Runner or web device online", places: ["chat", "space"] },
 ];
 
 export type InspectorConfig = {
@@ -55,8 +57,8 @@ export type InspectorConfig = {
 };
 
 export const DEFAULT_CONFIG: InspectorConfig = {
-  tabs: { context: true, tools: true, web: true, files: true, usage: true, runs: true },
-  facts: { context: true, runs: true, tokens: true, presence: true },
+  tabs: { context: true, tools: true, web: true, files: true, tasks: true, usage: true, runs: true },
+  facts: { context: true, runs: true, tasks: true, tokens: true, presence: true },
   // The Chat opens where its old Agent runs panel was; a room on its context.
   chatTab: "runs",
   spaceTab: "context",

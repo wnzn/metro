@@ -8,6 +8,7 @@ import type { App } from "nsh/test";
 import { BASE, TOKENS, world } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
 import { parseCapabilities, parseContext, parsePersonalUsage } from "../../api/inspector";
+import { parseTaskPage } from "../../api/tasks";
 import { formatTokens, groupDigits } from "./format";
 import { DEFAULT_CONFIG, readConfig } from "./state";
 import { fitTabs } from "../../ui/inspector";
@@ -70,6 +71,8 @@ function standard(f: F, over: Record<string, Route> = {}) {
     "GET /v1/spaces/acme/rooms/lobby/context": () => ok(CONTEXT),
     "GET /v1/chat/context": () => ok({ ...CONTEXT, total_tokens: 2000 }),
     "GET /v1/spaces/acme/capabilities": () => ok(caps()),
+    "GET /v1/spaces/acme/tasks": () => ok(tasksPage([], null, 0, 0, null)),
+    "GET /v1/spaces/side/tasks": () => ok(tasksPage([], null, 0, 0, null)),
     "GET /v1/usage": () => ok(USAGE),
     "GET /v1/spaces/acme/usage": () => ok({ total: totals(50_000, 9), members: [{ user_id: "alice", usage: totals(30_000, 5) }, { user_id: "bob", usage: totals(null, 4) }] }),
     "GET /v1/web-devices": () => ok({ devices: [{ id: "d1", label: "Laptop", online: true }] }),
@@ -129,7 +132,7 @@ test("a narrow inspector keeps the tabs that fit, the chosen one always, and the
   await inAcme(app);
   if (!app.shows("id:inspector")) await app.press("id:inspector-toggle");
   await app.waitFor("id:inspector-tab:context");
-  // The default panel has no room for all six: one row, the last in ⋯.
+  // The default panel has no room for all seven: one row, the last in ⋯.
   expect(app.shows("id:inspector-tabs-more")).toBe(true);
   expect(app.shows("id:inspector-tab:runs")).toBe(false);
   await app.press("id:inspector-tabs-more");
@@ -157,9 +160,220 @@ test("a saved configuration keeps what it can read and defaults the rest", () =>
   const c = readConfig(JSON.stringify({ tabs: { web: false, files: "no" }, facts: { tokens: false }, chatTab: "usage", spaceTab: "nope" }));
   expect(c.tabs.web).toBe(false);
   expect(c.tabs.files).toBe(true);
+  expect(c.tabs.tasks).toBe(true);
+  expect(c.facts.tasks).toBe(true);
   expect(c.facts.tokens).toBe(false);
   expect(c.chatTab).toBe("usage");
   expect(c.spaceTab).toBe("context");
+});
+
+// ---------------------------------------------------------------- background task fixtures
+
+const tasksPath = "/v1/spaces/acme/tasks";
+const tid = (n: number) => `tk-${n.toString(16).padStart(16, "0")}`;
+const taskRow = (n: number, label: string, fields: Record<string, unknown> = {}) => ({
+  id: tid(n), label, room_id: "lobby", room_name: "lobby",
+  command: "make watch", state: "running", runner_offline: false,
+  started_by: { id: "bob", name: "Bob", member: true }, agent: { id: "a1", name: "Builder", handle: "builder" },
+  created_at: "2026-11-29T00:00:00Z", output_bytes: 1251, tail: "1\n2\n3\n4\n5\n6\n7", ...fields,
+});
+const reportedRunner = { tasks: "supported", online: true, last_report_at: null };
+const tasksPage = (tasks: unknown[], next: string | null = null, running = 3, here = 2, runner: unknown = reportedRunner) => ({
+  runner, counts: { running, running_here: here }, tasks, next_cursor: next,
+});
+
+test("Tasks defensive API parsing preserves opaque cursors and server totals, and rejects unknown states", () => {
+  const page = parseTaskPage(tasksPage([taskRow(1, "Here"), taskRow(2, "Future", { state: "paused" })], "opaque+/?=", 900, 10));
+  expect(page?.counts).toEqual({ running: 900, runningHere: 10 });
+  expect(page?.nextCursor).toBe("opaque+/?=");
+  expect(page?.tasks.map(t => t.id)).toEqual([tid(1)]);
+  expect(parseTaskPage({ ...tasksPage([]), next_cursor: {} })).toBeNull();
+});
+
+test("Tasks strip uses Space totals, and pages put this room and ended tasks in their own groups", async () => {
+  const f = world();
+  f.addRoom("acme", { id: "build", name: "Build", parent_room_id: "lobby" });
+  f.post("acme/build", { kind: "message", actor: "bob", text: "Build thread loaded" });
+  const log = standard(f, {
+    "GET /v1/spaces/acme/capabilities": () => ok(caps({ runner: {
+      kind: "registered", name: "Build box", online: true, tasks: "supported",
+      platform: { os: "linux", os_version: "Ubuntu", arch: "x86_64", shell: "/bin/sh", sandbox: "docker" },
+    } })),
+    [`GET ${tasksPath}`]: (_, url) => ok(url.searchParams.get("limit") === "1" ? tasksPage([], null, 80, 40)
+      : url.searchParams.get("cursor") === "next+/?=" ? tasksPage([
+        taskRow(4, "Here on page two", { started_by: { id: "bob", name: "Bob", member: false } }),
+        taskRow(5, "Ended on page two", { state: "lost", stop_reason: "runner_unreachable" }),
+      ]) : tasksPage([
+        taskRow(2, "Elsewhere first", { room_id: "build", room_name: "Build", thread: true, runner_offline: true }),
+        taskRow(3, "Already ended", { state: "exited", exit_code: 3 }),
+        taskRow(1, "Here after ended"),
+      ], "next+/?=")),
+  });
+  const app = await signIn(f);
+  expect(log.some(r => r.path.endsWith("/tasks"))).toBe(false);
+  await app.press("id:inspector-toggle");
+  await app.press("id:inspector-settings-open");
+  expect(app.shows("id:inspector-tab-toggle:tasks")).toBe(false);
+  expect(app.shows("id:inspector-fact-toggle:tasks")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.press("id:inspector-minimize");
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:tasks >> text:80 tasks");
+  expect(log.find(r => r.path === tasksPath)?.search).toBe("?room_id=lobby&state=running&limit=1");
+  await openTab(app, "tasks");
+  await app.waitFor("id:tasks-here >> text:Here after ended");
+  await app.waitFor("id:tasks-elsewhere >> text:Elsewhere first");
+  await app.waitFor("text:Linux · Ubuntu · x86_64 · /bin/sh · container · tasks have network access");
+  expect(app.shows(`id:task:${tid(3)}`)).toBe(false);
+  await app.press("id:tasks-ended:toggle");
+  await app.waitFor(`id:task:${tid(3)}:status >> text:Failed · exit 3`);
+  expect(app.shows(`id:task:${tid(3)}:action:stop`)).toBe(false);
+  await app.press("id:tasks-more");
+  await app.waitFor("id:tasks-here >> text:Here on page two");
+  await app.waitFor("id:tasks-ended >> text:Ended on page two");
+  expect(log.some(r => r.path === tasksPath && r.search.endsWith("&cursor=next%2B%2F%3F%3D"))).toBe(true);
+  expect(app.shows("id:tasks-more")).toBe(false);
+  await app.press(`id:task:${tid(2)}:action:open`);
+  await app.waitFor("text:Build thread loaded");
+  await app.waitFor("id:tasks-here >> text:Elsewhere first");
+  expect(log.some(r => r.path === tasksPath && r.search === "?room_id=build&state=all")).toBe(true);
+});
+
+test("Tasks omits the strip count without support, and explains what the tab is waiting for", async () => {
+  const f = world();
+  let runner: typeof reportedRunner | null = null;
+  standard(f, { [`GET ${tasksPath}`]: () => ok(tasksPage([], null, 0, 0, runner)) });
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  expect(app.shows("id:inspector-fact:tasks")).toBe(false);
+  await openTab(app, "tasks");
+  await app.waitFor("text:This Space has no runner.");
+  runner = { ...reportedRunner, tasks: "unknown" };
+  await app.wait(3_100);
+  await app.waitFor("text:Checking what this Space's runner supports…");
+  runner = { ...reportedRunner, tasks: "unsupported" };
+  await app.wait(3_100);
+  await app.waitFor("text:It needs Metro 0.7.4 or later.");
+  await app.press("id:inspector-minimize");
+  expect(app.shows("id:inspector-fact:tasks")).toBe(false);
+  runner = reportedRunner;
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.waitFor("id:inspector-fact:tasks >> text:No tasks");
+});
+
+test("Tasks Stop works for a member, reconciles a 409 quietly, removes a 404, and can retry a failed request", async () => {
+  const f = world();
+  let rows = [taskRow(1, "Accept"), taskRow(2, "Race"), taskRow(3, "Gone"), taskRow(4, "Retry")];
+  let retries = 0;
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: () => ok(tasksPage(rows)),
+    [`POST ${tasksPath}/${tid(1)}/stop`]: () => {
+      rows = rows.map(r => r.id === tid(1) ? { ...r, state: "stopping" } : r);
+      return { status: 202, body: { state: "stopping" } };
+    },
+    [`POST ${tasksPath}/${tid(2)}/stop`]: () => {
+      rows = rows.map(r => r.id === tid(2) ? { ...r, state: "exited", exit_code: 0 } : r);
+      return fail(409);
+    },
+    [`POST ${tasksPath}/${tid(3)}/stop`]: () => {
+      rows = rows.filter(r => r.id !== tid(3));
+      return fail(404);
+    },
+    [`POST ${tasksPath}/${tid(4)}/stop`]: () => ++retries === 1 ? fail(503) : { status: 202, body: { state: "stopping" } },
+  });
+  const app = await signIn(f, { user: "bob" });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  const stop = (n: number) => app.press(`id:task:${tid(n)}:action:stop`);
+  await stop(1);
+  await app.waitFor(`id:task:${tid(1)}:status >> text:Stopping…`);
+  expect(log.find(r => r.path === `${tasksPath}/${tid(1)}/stop`)?.body).toEqual({});
+  await stop(2);
+  await app.waitFor(`id:task:${tid(2)}:action:stop`, { state: "gone" });
+  expect(app.shows("id:tasks-error")).toBe(false);
+  expect(app.shows(`id:task-stop-error:${tid(2)}`)).toBe(false);
+  await stop(3);
+  await app.waitFor(`id:task:${tid(3)}`, { state: "gone" });
+  await stop(4);
+  await app.waitFor(`id:task-stop-error:${tid(4)}`);
+  await app.press(`id:task-stop-retry:${tid(4)}`);
+  await app.waitFor(`id:task:${tid(4)}:status >> text:Stopping…`);
+  expect(retries).toBe(2);
+});
+
+test("Tasks only polls the visible tab in use and the strip has no polling timer", async () => {
+  const f = world();
+  const log = standard(f, { [`GET ${tasksPath}`]: () => ok(tasksPage([taskRow(1, "Live")], null, 1, 1)) });
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:tasks >> text:1 task");
+  const reads = () => log.filter(r => r.path === tasksPath).length;
+  const strip = reads();
+  await app.wait(10_000);
+  expect(reads()).toBe(strip);
+  await openTab(app, "tasks");
+  await app.waitFor("text:Live");
+  const open = reads();
+  await app.wait(3_100);
+  expect(reads()).toBeGreaterThan(open);
+  await app.setLifecycle("inactive");
+  const inactive = reads();
+  await app.wait(10_000);
+  expect(reads()).toBe(inactive);
+  await app.setLifecycle("active");
+  await app.waitUntil(() => reads() > inactive);
+  await openTab(app, "context");
+  const hidden = reads();
+  await app.wait(15_000);
+  expect(reads()).toBe(hidden);
+});
+
+test("Tasks drops late page and stop replies when the verified Space scope changes", async () => {
+  const f = world();
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: (_, url) => url.searchParams.has("cursor")
+      ? { ...ok(tasksPage([taskRow(2, "Old page")])), delay: 2_500 }
+      : ok(tasksPage([taskRow(1, "Acme only")], "next")),
+    [`POST ${tasksPath}/${tid(1)}/stop`]: () => ({ ...fail(404), delay: 2_500 }),
+    "GET /v1/spaces/side/tasks": () => ok(tasksPage([taskRow(1, "Side only")], null, 1, 1)),
+  });
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  await app.waitFor("text:Acme only");
+  await app.press(`id:task:${tid(1)}:action:stop`);
+  await app.press("id:tasks-more");
+  await app.waitUntil(() => log.some(r => r.search.endsWith("&cursor=next")));
+  await app.press("id:space:side");
+  await app.waitFor("text:side lobby only");
+  await app.waitFor("text:Side only");
+  await app.wait(4_000);
+  expect(app.shows("text:Side only")).toBe(true);
+  expect(app.shows("text:Old page")).toBe(false);
+  expect(app.shows("text:Acme only")).toBe(false);
+  expect(app.shows(`id:task-stop-error:${tid(1)}`)).toBe(false);
+});
+
+test("Tasks stops showing private task rows and rechecks membership on refusal", async () => {
+  const f = world();
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: () => f.state.spaces.get("acme")!.members.has("bob")
+      ? ok(tasksPage([taskRow(1, "Private task")])) : fail(404),
+    [`POST ${tasksPath}/${tid(1)}/stop`]: () => {
+      f.state.spaces.get("acme")!.members.delete("bob");
+      return fail(403);
+    },
+  });
+  const app = await signIn(f, { user: "bob" });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  await app.waitFor("text:Private task");
+  await app.press(`id:task:${tid(1)}:action:stop`);
+  await app.waitFor("text:Private task", { state: "gone" });
+  await app.waitFor("id:space:acme", { state: "gone" });
+  const refused = log.findIndex(r => r.path.endsWith("/stop"));
+  expect(log.slice(refused + 1).some(r => r.path === "/v1/spaces")).toBe(true);
 });
 
 test("the wire shapes decode, and unknown labels or statuses never leak through", () => {
@@ -252,7 +466,8 @@ test("it starts minimized: the strip shows context, runs, tokens today and the r
   f.post("acme/lobby", { kind: "activity", actor: "agent", text: "", activity: { id: "run_done", name: "Metro", source: "agent", phase: "started" } } as any);
   f.post("acme/lobby", { kind: "activity", actor: "agent", text: "", activity: { id: "run_done", name: "Metro", source: "agent", phase: "completed" } } as any);
   const log = standard(f);
-  const app = await signIn(f);
+  // This test exercises the panel's Escape, not the overflow menu's.
+  const app = await signIn(f, { storage: { "metro.layout.inspector.width": "480" } });
   await inAcme(app);
   const entered = log.length;
   await app.waitFor("id:inspector-strip");
@@ -313,7 +528,7 @@ test("the checklist hides tabs and strip facts, keeps the last tab, and is saved
   const saved = JSON.parse(app.storage()["metro.inspector"]!);
   expect(saved.tabs.web).toBe(false);
   expect(saved.facts.tokens).toBe(false);
-  for (const tab of ["context", "tools", "files", "usage"]) await app.press(`id:inspector-tab-toggle:${tab}`);
+  for (const tab of ["context", "tools", "files", "tasks", "usage"]) await app.press(`id:inspector-tab-toggle:${tab}`);
   // Runs is the last tab this Space shows: it can't be hidden.
   expect(app.enabled("id:inspector-tab-toggle:runs")).toBe(false);
   expect(app.shows("id:inspector-tab:runs")).toBe(true);
@@ -436,12 +651,12 @@ test("Tools: members read the state; no runner and refused MCP are explained", a
   await app.waitFor("id:tools-read-only");
   expect(app.texts().filter(t => t === "On")).toHaveLength(2); // the server and the skill, as text
   answer = caps({ can_manage: false, mcp: { available: false, reason: "MCP servers are off: the desktop app's built-in runner runs them only while it is attached to exactly one Space." } });
-  await app.press("id:inspector-tab:usage");
-  await app.press("id:inspector-tab:tools");
+  await openTab(app, "usage");
+  await openTab(app, "tools");
   await app.waitFor("id:tools-mcp-unavailable");
   answer = caps({ runner: null, reported_at: null, mcp: { available: false, reason: "This Space has no runner." }, mcp_servers: [], skills: [], can_manage: false });
-  await app.press("id:inspector-tab:usage");
-  await app.press("id:inspector-tab:tools");
+  await openTab(app, "usage");
+  await openTab(app, "tools");
   await app.waitFor("id:tools-no-runner");
   expect(app.shows("id:tools-attach-runner")).toBe(false); // owner only
 });
@@ -736,7 +951,7 @@ test("Runs in a Space: this conversation's first, the rest of the Space after; n
 // ---------------------------------------------------------------- reads
 
 const isInspectorRead = (r: { path: string; search: string }, space = "acme") =>
-  r.path.startsWith(`/v1/spaces/${space}/`) && /\/(context|capabilities|usage)$/.test(r.path)
+  r.path.startsWith(`/v1/spaces/${space}/`) && /\/(context|capabilities|usage|tasks)$/.test(r.path)
   || r.path === "/v1/usage" && r.search.includes(`space_id=${space}`)
   || r.path === "/v1/runs" && r.search.includes(`space_id=${space}`);
 
