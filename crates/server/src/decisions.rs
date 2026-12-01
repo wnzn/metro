@@ -988,8 +988,14 @@ pub struct Pending {
 
 impl Default for Pending {
     fn default() -> Self {
+        Self::with_epoch(&format!("epoch_{}", uuid::Uuid::new_v4().simple()))
+    }
+}
+
+impl Pending {
+    pub(crate) fn with_epoch(epoch: &str) -> Self {
         Self {
-            epoch: format!("epoch_{}", uuid::Uuid::new_v4().simple()),
+            epoch: epoch.to_owned(),
             shutting_down: Default::default(),
             chat_insert: Mutex::default(),
             entries: Arc::default(),

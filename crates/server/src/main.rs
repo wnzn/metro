@@ -65,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
     // Claimed and enqueued before the listener accepts anything, so no new
     // message can race the recovery; only the claimant ever dispatches.
     metro_server::decisions::resume(state.clone()).await?;
+    metro_server::task_wakes::resume(state.clone()).await?;
     // The daily verified release check (release builds, METRO_UPDATE_CHECK on).
     metro_server::updates::spawn(state.clone());
     metro_server::pages::spawn_cleanup(state.clone());

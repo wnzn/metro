@@ -403,6 +403,78 @@ fn user_turn(e: &Event, key: &TurnKey) -> Message {
     }
 }
 
+fn task_parts(e: &Event, key: Option<&TurnKey>) -> Vec<String> {
+    let payload: serde_json::Value = serde_json::from_str(&e.text).unwrap_or_default();
+    // Only values in this system event are data. In particular never
+    // interpolate a task command or its output as live instructions.
+    let mut meta = json!({ "kind": kind::TASK_ENDED, "event_id": e.id });
+    if let Some(key) = key {
+        meta["turn_key"] = json!(key.0);
+    }
+    for k in [
+        "task_id",
+        "label",
+        "command",
+        "state",
+        "exit_code",
+        "signal",
+        "stop_reason",
+        "stopped_by",
+        "started_by",
+        "agent",
+        "runtime_ms",
+        "output_bytes",
+        "run_id",
+    ] {
+        meta[k] = payload[k].clone();
+    }
+    let mut parts = vec![format!("{CONTEXT_PREFIX}{meta}")];
+    if let Some(id) = payload["task_id"]
+        .as_str()
+        .filter(|id| metro_runner_ext::tasks::valid_task_id(id))
+        && let Some(tail) = payload["tail"].as_str()
+    {
+        let block = crate::tools::tasks::output_block(id, tail, 4_096);
+        if !block.is_empty() {
+            parts.push(block);
+        }
+    }
+    parts
+}
+
+pub(crate) fn wake_routing_text(event: &Event) -> String {
+    task_parts(event, None).join("\n")
+}
+
+fn task_turn(
+    events: impl IntoIterator<Item = impl std::borrow::Borrow<Event>>,
+    key: &TurnKey,
+) -> Message {
+    Message::User {
+        content: events
+            .into_iter()
+            .flat_map(|e| task_parts(e.borrow(), Some(key)))
+            .map(UserContent::text)
+            .collect(),
+    }
+}
+
+fn wake_preview(event: &Event) -> String {
+    let payload: serde_json::Value = serde_json::from_str(&event.text).unwrap_or_default();
+    let title = payload["label"]
+        .as_str()
+        .or_else(|| {
+            payload["command"]
+                .as_str()
+                .and_then(|s| s.trim().lines().next())
+        })
+        .unwrap_or("task");
+    format!(
+        "Background task {} ended",
+        serde_json::Value::String(truncate(title, 60))
+    )
+}
+
 /// Of the replies written after a room run's message, before it started,
 /// only `agent`'s answers to `initiator`'s messages (runs this process
 /// knows): never the agent's work for someone else, nor another agent's.
@@ -1090,23 +1162,117 @@ pub async fn start_room_run_claimed(
     room: &Room,
     initiator: &Author,
     trigger: &Event,
-    mut route: Route,
+    route: Route,
     agent: &SpaceAgent,
     pick: Option<String>,
     planned: bool,
 ) -> Result<RunInfo, Refusal> {
+    start_room_run_inner(
+        state,
+        space_id,
+        room,
+        initiator,
+        trigger,
+        route,
+        agent,
+        pick,
+        if planned {
+            Planned::Message
+        } else {
+            Planned::None
+        },
+    )
+    .await
+    .map_err(|e| e.shown)
+}
+
+enum Planned {
+    None,
+    Message,
+    Wake(crate::task_wakes::Pending),
+}
+
+struct RoomStartError {
+    shown: Refusal,
+    wake: Option<crate::tasks::Refusal>,
+}
+
+impl RoomStartError {
+    fn new(shown: impl Into<Refusal>, wake: Option<crate::tasks::Refusal>) -> Self {
+        Self {
+            shown: shown.into(),
+            wake,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_wake_run(
+    state: &AppState,
+    space_id: &str,
+    room: &Room,
+    initiator: &Author,
+    trigger: &Event,
+    route: Route,
+    agent: &SpaceAgent,
+    pending: crate::task_wakes::Pending,
+) -> anyhow::Result<Option<crate::tasks::Refusal>> {
+    match start_room_run_inner(
+        state,
+        space_id,
+        room,
+        initiator,
+        trigger,
+        route,
+        agent,
+        None,
+        Planned::Wake(pending),
+    )
+    .await
+    {
+        Ok(_) => Ok(None),
+        Err(e) => match e.wake {
+            Some(why) => Ok(Some(why)),
+            None if e.shown.shown.is_empty() => Ok(None),
+            None => anyhow::bail!("wake run could not be registered"),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_room_run_inner(
+    state: &AppState,
+    space_id: &str,
+    room: &Room,
+    initiator: &Author,
+    trigger: &Event,
+    mut route: Route,
+    agent: &SpaceAgent,
+    pick: Option<String>,
+    planned: Planned,
+) -> Result<RunInfo, RoomStartError> {
+    use crate::tasks::Refusal as WakeRefusal;
     let Some(user_id) = initiator.id.clone() else {
-        return Err(Refusal::shown("runs must be started on behalf of a person"));
+        return Err(RoomStartError::new(
+            Refusal::shown("runs must be started on behalf of a person"),
+            None,
+        ));
     };
+    let member_gone = || WakeRefusal::NotMember(initiator.name.clone());
     // Rechecked at acceptance, before any model is built or called.
-    ensure_member(state, space_id, initiator).await?;
+    ensure_member(state, space_id, initiator)
+        .await
+        .map_err(|e| RoomStartError::new(e, Some(member_gone())))?;
     let model = match route_model(state, &user_id, Some(space_id), &mut route).await {
         Ok(model) => model,
         Err(e) => {
             state
                 .monitor_space(space_id, Code::ProviderUnavailable)
                 .await;
-            return Err(e);
+            return Err(RoomStartError::new(
+                e,
+                Some(WakeRefusal::Connection(initiator.name.clone())),
+            ));
         }
     };
     let active = state
@@ -1117,14 +1283,18 @@ pub async fn start_room_run_claimed(
         .count();
     if active >= state.config.limits.max_space_runs {
         state.monitor_space(space_id, Code::AgentBusy).await;
-        return Err(Refusal::shown(
-            "This Space already has the most agent runs it may have at once; try again shortly.",
+        return Err(RoomStartError::new(
+            Refusal::shown(
+                "This Space already has the most agent runs it may have at once; try again shortly.",
+            ),
+            Some(WakeRefusal::TooManyRuns),
         ));
     }
     let Ok(permit) = state.agent_runs.clone().try_acquire_owned() else {
         state.monitor_space(space_id, Code::AgentBusy).await;
-        return Err(Refusal::shown(
-            "The agent is busy with other requests; try again shortly.",
+        return Err(RoomStartError::new(
+            Refusal::shown("The agent is busy with other requests; try again shortly."),
+            Some(WakeRefusal::TooManyRuns),
         ));
     };
     enum AcceptanceError {
@@ -1137,12 +1307,17 @@ pub async fn start_room_run_claimed(
         space_id.to_owned(),
         room.id.clone(),
         agent.id.clone(),
-        truncate(&trigger.text, 200),
+        if matches!(&planned, Planned::Wake(_)) {
+            wake_preview(trigger)
+        } else {
+            truncate(&trigger.text, 200)
+        },
         state.runs.clone(),
         trigger.id,
         trigger.kind == kind::MESSAGE,
     );
-    let claim = planned.then(|| state.decisions.epoch().to_owned());
+    let (decisions, notices) = (state.decisions.clone(), state.tasks.notices.clone());
+    let max_space_runs = state.config.limits.max_space_runs;
     let (room_for_marker, note) = (room.clone(), route.note.clone());
     // Read the selected agent's current configuration while registering the
     // run. Routing/model selection may have awaited since it was selected.
@@ -1151,6 +1326,9 @@ pub async fn start_room_run_claimed(
         .call(move |db| {
             let mut conn = db.lock();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if matches!(&planned, Planned::Wake(_)) && decisions.shutting_down() {
+                return Ok(Err(AcceptanceError::Deleted));
+            }
             if !crate::db::Db::room_member_in(&tx, &sid, &rid, &user_id)? {
                 return Ok(Err(AcceptanceError::Room));
             }
@@ -1166,16 +1344,36 @@ pub async fn start_room_run_claimed(
                 return Ok(Err(AcceptanceError::Deleted));
             }
             // A planned run starts only for the process that claimed it.
-            if let Some(epoch) = &claim
-                && !crate::decisions::claim_target_in(&tx, epoch, trigger_id, &aid)?
+            let batch = match &planned {
+                Planned::None => Vec::new(),
+                Planned::Message => {
+                    if !crate::decisions::claim_target_in(&tx, decisions.epoch(), trigger_id, &aid)? {
+                        return Ok(Err(AcceptanceError::Deleted));
+                    }
+                    Vec::new()
+                }
+                Planned::Wake(p) => {
+                    let batch = crate::task_wakes::take_batch_in(&tx, decisions.epoch(), p, &notices)?;
+                    if batch.is_empty() {
+                        return Ok(Err(AcceptanceError::Deleted));
+                    }
+                    batch
+                }
+            };
+            if !batch.is_empty()
+                && runs.list().iter().filter(|r| r.space_id == sid && r.status == RunStatus::Running).count()
+                >= max_space_runs
             {
-                return Ok(Err(AcceptanceError::Deleted));
+                return Ok(Err(AcceptanceError::Registry(
+                    "This Space already has the most agent runs it may have at once; try again shortly.".into()
+                )));
             }
             // The stable user id authorizes stops. Create the guard here
             // too in case the caller goes away before receiving the result.
             let origin = crate::orchestration::RunOrigin {
                 agent_id: Some(agent.id.clone()),
-                trigger_event_id: Some(trigger_id),
+                trigger_event_id: batch.is_empty().then_some(trigger_id),
+                wake_event_id: (!batch.is_empty()).then_some(trigger_id),
             };
             let (info, cancel) = match runs.start_for(&sid, &rid, &user_id, &task, origin) {
                 Ok(started) => started,
@@ -1197,6 +1395,9 @@ pub async fn start_room_run_claimed(
             .with_agent(agent.badge());
             let mut started = turn.at(activity::STARTED).with_route(note);
             started.pick = pick;
+            if !batch.is_empty() {
+                started.woken_by = Some(batch.iter().map(|(id, _)| id.clone()).collect());
+            }
             crate::db::Db::append_event_in(
                 &tx,
                 &sid,
@@ -1208,31 +1409,35 @@ pub async fn start_room_run_claimed(
                 Some(&started),
             )?;
             tx.commit()?;
-            Ok(Ok((info, cancel, registration, agent, turn)))
+            Ok(Ok((info, cancel, registration, agent, turn, batch.into_iter().map(|(_, e)| e).collect::<Vec<_>>())))
         })
         .await
         .map_err(|error| {
             tracing::warn!(%error, "could not check Space run acceptance");
-            Refusal::shown("Could not verify this Space's run. No agent ran.")
+            RoomStartError::new(Refusal::shown("Could not verify this Space's run. No agent ran."), None)
         })?;
-    let (info, cancel, registration, agent, turn) = match accepted {
+    let (info, cancel, registration, agent, turn, wake_events) = match accepted {
         Ok(started) => started,
         Err(AcceptanceError::Room) => {
-            return Err(Refusal::shown(
-                "This room is no longer available to the sender. No agent ran.",
+            return Err(RoomStartError::new(
+                Refusal::shown("This room is no longer available to the sender. No agent ran."),
+                Some(member_gone()),
             ));
         }
         Err(AcceptanceError::Agent) => {
-            return Err(Refusal::shown(
-                "The requested agent is no longer available in this Space. No agent ran.",
+            return Err(RoomStartError::new(
+                Refusal::shown(
+                    "The requested agent is no longer available in this Space. No agent ran.",
+                ),
+                Some(WakeRefusal::AgentDeleted),
             ));
         }
         // Nothing to say in the room: the message is gone, or another
         // process holds this planned run.
-        Err(AcceptanceError::Deleted) => return Err(Refusal::shown("")),
+        Err(AcceptanceError::Deleted) => return Err(RoomStartError::new(Refusal::shown(""), None)),
         Err(AcceptanceError::Registry(e)) => {
             state.monitor_space(space_id, Code::AgentBusy).await;
-            return Err(e.into());
+            return Err(RoomStartError::new(e, Some(WakeRefusal::TooManyRuns)));
         }
     };
 
@@ -1245,12 +1450,26 @@ pub async fn start_room_run_claimed(
         info.id.clone(),
     );
     tokio::spawn(async move {
+        // Drop after the registration and permit, including on unwind:
+        // hand-back must not compete with this run for its own slot.
+        let mut notices = None;
         let _permit = permit;
         // The worker owns the run now; dropped when it ends, even by panic.
         let _registration = registration;
         execute_room_run(
-            &state, &space_id, &room, &initiator, &trigger, &run_id, &turn, &route, model, cancel,
+            &state,
+            &space_id,
+            &room,
+            &initiator,
+            &trigger,
+            &run_id,
+            &turn,
+            &route,
+            model,
+            cancel,
             &agent,
+            &wake_events,
+            &mut notices,
         )
         .await;
     });
@@ -1298,7 +1517,10 @@ async fn execute_room_run(
     model: RunModel,
     cancel: watch::Receiver<bool>,
     agent: &SpaceAgent,
+    wake_events: &[Event],
+    notices: &mut Option<Arc<crate::task_wakes::Inbox>>,
 ) {
+    let woken = !wake_events.is_empty();
     let built_from = model.built_from.clone();
     let limits = state.config.limits.clone();
     // A run answering a person's own message takes the messages that person
@@ -1466,41 +1688,61 @@ async fn execute_room_run(
                 crate::browser::Availability::AgentOptOut
             };
             let threads = !is_thread && agent.allows(crate::space_agents::THREADS_TOOL);
+            // Background tasks: only when the agent allows them and the
+            // runner says it runs them; its host, for the runner note.
+            let (support, platform) = if paired {
+                crate::runner_caps::tasks_support(state, space_id).await
+            } else {
+                (crate::runner_caps::TasksSupport::NoRunner, None)
+            };
+            let tasks =
+                crate::prompt::Tasks::of(agent.allows(crate::space_agents::TASKS_TOOL), support);
             let scope = ReactionScope::Space {
                 space_id: space_id.to_owned(),
                 room_id: room.id.clone(),
             };
             let reaction = reaction_tool(state, scope, trigger);
-            let mut prompt = crate::prompt::room(crate::prompt::RoomInput {
-                base: &base,
-                agent,
-                context: &context,
-                place: if room.is_reply_thread() {
-                    crate::prompt::Place::ReplyThread
-                } else if is_thread {
-                    crate::prompt::Place::Thread
-                } else {
-                    crate::prompt::Place::Room
+            let mut prompt = crate::prompt::room_for(
+                crate::prompt::RoomInput {
+                    base: &base,
+                    agent,
+                    context: &context,
+                    place: if room.is_reply_thread() {
+                        crate::prompt::Place::ReplyThread
+                    } else if is_thread {
+                        crate::prompt::Place::Thread
+                    } else {
+                        crate::prompt::Place::Room
+                    },
+                    runner: if paired {
+                        crate::prompt::Runner::Paired(allowed.clone())
+                    } else {
+                        crate::prompt::Runner::Unpaired
+                    },
+                    caps: &caps,
+                    tasks,
+                    platform: platform.as_ref(),
+                    threads,
+                    web,
+                    browser,
+                    pages: if offers_pages {
+                        crate::pages::agent_tools::allowed(agent)
+                    } else {
+                        Vec::new()
+                    },
+                    search: search_tool.is_some(),
+                    reaction: reaction.is_some(),
                 },
-                runner: if paired {
-                    crate::prompt::Runner::Paired(allowed.clone())
-                } else {
-                    crate::prompt::Runner::Unpaired
-                },
-                caps: &caps,
-                threads,
-                web,
-                browser,
-                pages: if offers_pages {
-                    crate::pages::agent_tools::allowed(agent)
-                } else {
-                    Vec::new()
-                },
-                search: search_tool.is_some(),
-                reaction: reaction.is_some(),
-            });
+                woken.then_some(initiator.name.as_str()),
+            );
             let key = TurnKey::new();
             let now = crate::db::now_ms();
+            let wake_overhead = wake_events
+                .iter()
+                .flat_map(|e| task_parts(e, Some(&key)))
+                .map(|part| part.len())
+                .sum::<usize>()
+                .saturating_sub(trigger.text.len());
             let window = crate::compaction::window(
                 state,
                 crate::compaction::Run {
@@ -1514,7 +1756,10 @@ async fn execute_room_run(
                     turn,
                     run_id: Some(run_id),
                     route,
-                    preamble_bytes: prompt.bytes() + crate::prompt::turn(now, &key.0).len() + 2,
+                    preamble_bytes: prompt.bytes()
+                        + crate::prompt::turn(now, &key.0).len()
+                        + 2
+                        + wake_overhead,
                 },
                 earlier.clone(),
                 &model.summarizer().with_usage(usage.clone()),
@@ -1538,6 +1783,11 @@ async fn execute_room_run(
                 initiator,
                 turn,
             ));
+            let request = if woken {
+                wake_preview(trigger)
+            } else {
+                trigger.text.clone()
+            };
             if paired && !allowed.is_empty() {
                 let bound = RunnerBinding {
                     state: state.clone(),
@@ -1545,7 +1795,7 @@ async fn execute_room_run(
                     room_id: room.id.clone(),
                     initiator: initiator.clone(),
                     turn: turn.clone(),
-                    request: trigger.text.clone(),
+                    request: request.clone(),
                     clock: clock.clone(),
                 };
                 builder = builder.dynamic_tools(
@@ -1554,6 +1804,26 @@ async fn execute_room_run(
                         .map(|t| runner_tool(bound.clone(), *t, caps.spec(*t)))
                         .collect(),
                 );
+            }
+            let mut notice_hook = None;
+            if tasks == crate::prompt::Tasks::Offered {
+                let binding = crate::tools::tasks::TaskBinding {
+                    state: state.clone(),
+                    space_id: space_id.to_owned(),
+                    room_id: room.id.clone(),
+                    initiator: initiator.clone(),
+                    turn: turn.clone(),
+                    request,
+                    agent_id: agent.id.clone(),
+                    clock: clock.clone(),
+                };
+                let notice_key = key.clone();
+                let (inbox, hook) = crate::task_wakes::Deliver::new(state, &binding, move |e| {
+                    task_turn(std::iter::once(e), &notice_key)
+                });
+                *notices = Some(inbox);
+                notice_hook = Some(hook);
+                builder = builder.dynamic_tools(crate::tools::tasks::tools(binding));
             }
             // Steered messages add theirs ([`crate::steering::Steer`]).
             let mut web_provenance = None;
@@ -1628,7 +1898,14 @@ async fn execute_room_run(
             if let Some(inbox) = &inbox {
                 builder = builder.add_hook(steer_hook(state, inbox, turn, &key, web_provenance));
             }
-            let prompt = user_turn(trigger, &key);
+            if let Some(hook) = notice_hook {
+                builder = builder.add_hook(hook);
+            }
+            let prompt = if woken {
+                task_turn(wake_events, &key)
+            } else {
+                user_turn(trigger, &key)
+            };
             let mut window = window;
             window
                 .events
@@ -1904,6 +2181,7 @@ async fn shell_call(
         activity: &b.turn,
         command,
         request: &b.request,
+        background: false,
     };
     let refused = match crate::shell::authorize(&b.state, &call).await {
         Ok(fence) => match ensure_member(&b.state, &b.space_id, &b.initiator).await {
@@ -1939,7 +2217,11 @@ async fn shell_call(
 }
 
 /// Delegated actions are checked when they happen, not when the run started.
-async fn ensure_member(state: &AppState, space_id: &str, who: &Author) -> Result<(), String> {
+pub(crate) async fn ensure_member(
+    state: &AppState,
+    space_id: &str,
+    who: &Author,
+) -> Result<(), String> {
     let Some(user_id) = who.id.clone() else {
         return Err("this run has no person behind it".to_owned());
     };

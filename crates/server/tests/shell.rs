@@ -302,6 +302,28 @@ impl Server {
         .0
     }
 
+    async fn shell_view(&self, token: &str, sid: &str) -> Value {
+        let (status, body) = self.get(token, &format!("/v1/spaces/{sid}/runner")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["shell"].clone()
+    }
+
+    async fn set_mode(
+        &self,
+        token: &str,
+        sid: &str,
+        room: &str,
+        mode: &str,
+        view: &Value,
+    ) -> (StatusCode, Value) {
+        self.put(
+            token,
+            &format!("/v1/spaces/{sid}/shell-mode"),
+            json!({"mode": mode, "room_id": room, "policy_revision": view["policy_revision"]}),
+        )
+        .await
+    }
+
     /// Set the Space's default agent's explicit tool allowlist.
     async fn set_tools(&self, sid: &str, tools: &[&str]) {
         let (_, body) = self.get(ALICE, &format!("/v1/spaces/{sid}/agents")).await;
@@ -527,8 +549,13 @@ async fn approve_queues_only_after_an_eligible_member_decides() {
     assert_eq!(
         runner["shell"],
         json!({"shell_mode": "approve", "approver": "owner", "effective_mode": "approve",
-               "downgraded_reason": null, "runner_name": "Dedicated Space runner", "source": "dedicated"})
+               "downgraded_reason": null, "runner_name": "Dedicated Space runner",
+               "source": "dedicated", "can_change": false,
+               "changer": {"kind": "space_owner", "name": "Alice"},
+               "policy_revision": runner["shell"]["policy_revision"],
+               "has_override": false, "runner_default_mode": null})
     );
+    assert!(runner["shell"]["policy_revision"].is_string());
 
     s.ask(BOB, &sid, "@agent list the files").await;
     let a = s.approval(&sid).await;
@@ -638,6 +665,299 @@ async fn approve_queues_only_after_an_eligible_member_decides() {
     // Approval events are run activity, never model history.
     assert!(!s.model_saw("shell_approval"));
     assert!(!s.model_saw(&id));
+}
+
+#[tokio::test]
+async fn composer_mode_requires_current_rights_and_writes_one_marker_in_the_selected_room() {
+    let s = Server::start().await;
+    let (sid, _) = dedicated_space(&s).await;
+    let empty = s.space(ALICE, "No runner").await;
+    let (_, room) = s
+        .post(
+            ALICE,
+            &format!("/v1/spaces/{sid}/rooms"),
+            json!({"name": "Other room"}),
+        )
+        .await;
+    let room = room["id"].as_str().unwrap();
+    let old = s.shell_view(ALICE, &sid).await;
+    assert_eq!(old["can_change"], true);
+    assert_eq!(
+        s.set_mode(BOB, &sid, room, "off", &old).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.set_mode(CAROL, &sid, room, "off", &old).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.set_mode(ALICE, &empty, room, "off", &old).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.set_mode(ALICE, &empty, "lobby", "off", &old).await,
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "this Space has no runner", "shell": null})
+        )
+    );
+    assert_eq!(
+        s.set_mode(ALICE, &sid, room, "inherit", &old).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(s.put(ALICE, &format!("/v1/spaces/{sid}/shell-mode"),
+        json!({"mode": "off", "room_id": room, "policy_revision": old["policy_revision"], "approver": "members"})).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY);
+    set_dedicated(&s, &sid, "approve", "members").await;
+    let (status, stale) = s.set_mode(ALICE, &sid, room, "off", &old).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(stale["code"], "stale_shell_policy");
+    let current = s.shell_view(ALICE, &sid).await;
+    assert_eq!(stale["shell"], current);
+    let (a, b) = tokio::join!(
+        s.set_mode(ALICE, &sid, room, "off", &current),
+        s.set_mode(ALICE, &sid, room, "off", &current),
+    );
+    let (winner, loser) = if a.0 == StatusCode::OK {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(winner.0, StatusCode::OK);
+    assert_eq!(loser.0, StatusCode::CONFLICT);
+    assert_eq!(winner.1["shell"], loser.1["shell"]);
+    assert_ne!(
+        winner.1["shell"]["policy_revision"],
+        current["policy_revision"]
+    );
+    assert_eq!(winner.1["shell"]["approver"], "members");
+    assert!(
+        s.events(ALICE, &sid)
+            .await
+            .iter()
+            .all(|e| e["kind"] != "shell_mode_changed")
+    );
+    let (_, body) = s
+        .get(BOB, &format!("/v1/spaces/{sid}/rooms/{room}/events"))
+        .await;
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["kind"], "shell_mode_changed");
+    assert_eq!(events[0]["actor"], "system");
+    assert_eq!(
+        serde_json::from_str::<Value>(events[0]["text"].as_str().unwrap()).unwrap(),
+        json!({"from": "approve", "to": "off", "effective": "off", "downgraded_reason": null,
+               "by": {"id": "alice", "name": "Alice"}, "runner_name": "Dedicated Space runner"})
+    );
+}
+
+#[tokio::test]
+async fn composer_mode_registered_override_inherits_only_the_mode_and_obeys_manager_rules() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Main").await;
+    let second = s.space(ALICE, "Second").await;
+    s.add(ALICE, &sid, "bob").await;
+    let (rid, _) = s
+        .register(
+            ALICE,
+            json!({"name": "Desktop", "visibility": "personal", "built_in": true}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &rid).await, StatusCode::OK);
+    assert_eq!(s.attach(ALICE, &second, &rid).await, StatusCode::OK);
+    let initial = s.shell_view(ALICE, &sid).await;
+    assert_eq!(initial["can_change"], true);
+    assert_eq!(
+        initial["changer"],
+        json!({"kind": "runner_owner", "name": "Alice"})
+    );
+    assert_eq!(s.shell_view(BOB, &sid).await["can_change"], false);
+    assert_eq!(
+        s.set_mode(BOB, &sid, "lobby", "allow", &initial).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.set_mode(CAROL, &sid, "lobby", "allow", &initial).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, set) = s.set_mode(ALICE, &sid, "lobby", "allow", &initial).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(set["shell"]["has_override"], true);
+    assert_eq!(set["shell"]["runner_default_mode"], "approve");
+    assert_eq!(set["shell"]["shell_mode"], "allow");
+    assert_eq!(set["shell"]["effective_mode"], "approve");
+    assert_eq!(
+        set["shell"]["downgraded_reason"],
+        "built_in_multiple_spaces"
+    );
+    let (status, clear) = s
+        .set_mode(ALICE, &sid, "lobby", "inherit", &set["shell"])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(clear["shell"]["source"], "runner_default");
+    assert_eq!(
+        s.set_mode(ALICE, &sid, "lobby", "off", &initial).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let settings = format!("/v1/runners/{rid}/spaces/{sid}/shell-policy");
+    assert_eq!(
+        s.put(
+            ALICE,
+            &settings,
+            json!({"shell_mode": "off", "approver": "members"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let before = s.shell_view(ALICE, &sid).await;
+    let (status, inherited) = s.set_mode(ALICE, &sid, "lobby", "inherit", &before).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(inherited["shell"]["shell_mode"], "approve");
+    assert_eq!(inherited["shell"]["approver"], "members");
+    assert_eq!(inherited["shell"]["source"], "space_override");
+    assert_eq!(inherited["shell"]["has_override"], false);
+
+    let (org, _) = s
+        .register(
+            CAROL,
+            json!({"name": "Org runner", "visibility": "organization"}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &org).await, StatusCode::OK);
+    let read_only = s.shell_view(ALICE, &sid).await;
+    assert_eq!(
+        read_only["changer"],
+        json!({"kind": "org_admins", "name": null})
+    );
+    assert_eq!(
+        s.set_mode(ALICE, &sid, "lobby", "off", &read_only).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.set_mode(CAROL, &sid, "lobby", "off", &read_only).await.0,
+        StatusCode::NOT_FOUND
+    );
+    s.add(ALICE, &sid, "carol").await;
+    let admin = s.shell_view(CAROL, &sid).await;
+    assert_eq!(admin["can_change"], true);
+    assert_eq!(
+        s.set_mode(CAROL, &sid, "lobby", "off", &inherited["shell"])
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        s.set_mode(CAROL, &sid, "lobby", "classify", &admin).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        s.set_mode(CAROL, &sid, "lobby", "off", &admin).await.0,
+        StatusCode::OK
+    );
+}
+
+/// A stale save must leave both the reviewed policy and its event stream alone.
+async fn assert_stale_allow(s: &Server, sid: &str, old: &Value, current: &Value) {
+    let before = s.events(ALICE, sid).await;
+    let (status, response) = s.set_mode(ALICE, sid, "lobby", "allow", old).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["code"], "stale_shell_policy");
+    assert_eq!(response["shell"], *current);
+    assert_eq!(s.shell_view(ALICE, sid).await, *current);
+    assert_eq!(s.events(ALICE, sid).await, before);
+}
+
+#[tokio::test]
+async fn composer_revision_fences_other_space_detach_and_reattach() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Main").await;
+    let other = s.space(ALICE, "Other").await;
+    let (rid, _) = s
+        .register(
+            ALICE,
+            json!({"name": "Desktop", "visibility": "personal", "built_in": true}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &rid).await, StatusCode::OK);
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    // An Allow choice currently needs approval. A stale write after the
+    // other Space detaches would unexpectedly allow unattended commands.
+    let old = s.shell_view(ALICE, &sid).await;
+    assert_eq!(
+        s.send(
+            reqwest::Method::DELETE,
+            ALICE,
+            &format!("/v1/spaces/{other}/runner"),
+            Some(json!({})),
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let detached = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &detached).await;
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    let reattached = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &reattached).await;
+    assert_stale_allow(&s, &sid, &detached, &reattached).await;
+}
+
+#[tokio::test]
+async fn composer_revision_fences_built_in_changes_but_not_plain_rotation() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Main").await;
+    let other = s.space(ALICE, "Other").await;
+    let (rid, _) = s
+        .register(
+            ALICE,
+            json!({"name": "Desktop", "visibility": "personal", "built_in": true}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &rid).await, StatusCode::OK);
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    let path = format!("/v1/runners/{rid}/token");
+    let old = s.shell_view(ALICE, &sid).await;
+    for same in [json!({}), json!({"built_in": true})] {
+        assert_eq!(s.post(ALICE, &path, same).await.0, StatusCode::OK);
+        assert_eq!(s.shell_view(ALICE, &sid).await, old);
+    }
+    assert_eq!(
+        s.post(ALICE, &path, json!({"built_in": false})).await.0,
+        StatusCode::OK
+    );
+    let standalone = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &standalone).await;
+    assert_eq!(
+        s.post(ALICE, &path, json!({"built_in": true})).await.0,
+        StatusCode::OK
+    );
+    let restored = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &restored).await;
+    assert_stale_allow(&s, &sid, &standalone, &restored).await;
+}
+
+#[tokio::test]
+async fn composer_mode_does_not_decide_a_waiting_approval() {
+    let s = Server::start().await;
+    let (sid, token) = dedicated_space(&s).await;
+    set_dedicated(&s, &sid, "approve", "members").await;
+    s.ask(BOB, &sid, "@agent list the files").await;
+    let a = s.approval(&sid).await;
+    let id = a["approval_id"].as_str().unwrap();
+    let path = format!("/v1/spaces/{sid}/shell-approvals");
+    let before = s.get(BOB, &path).await.1;
+    let mut view = s.shell_view(ALICE, &sid).await;
+    for mode in ["allow", "off"] {
+        let (status, body) = s.set_mode(ALICE, &sid, "lobby", mode, &view).await;
+        assert_eq!(status, StatusCode::OK);
+        view = body["shell"].clone();
+        assert_eq!(s.get(BOB, &path).await.1, before);
+        assert_eq!(s.claim_once(&token).await.0, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(s.decide(BOB, &sid, id, "deny").await.0, StatusCode::OK);
+    assert_eq!(s.resolved(&sid, id).await["decision"], "deny");
 }
 
 #[tokio::test]

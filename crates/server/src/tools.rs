@@ -11,6 +11,8 @@ use crate::AppState;
 use crate::db::{Activity, Author, actor, kind};
 use crate::jobs::{JobError, JobOutcome};
 
+pub mod tasks;
+
 const MAX_PATH_LEN: usize = 4096;
 const MAX_MCP_NAME_LEN: usize = 128;
 const MAX_MCP_ARGS_BYTES: usize = 64 * 1024;
@@ -401,33 +403,7 @@ pub async fn run_recorded(
             .unwrap_or(SHELL_DEFAULT_TIMEOUT_SECS);
         std::time::Duration::from_secs(secs + SHELL_LEASE_MARGIN_SECS)
     });
-    // The job is bound to whoever serves the Space right now; if that
-    // changes before a runner answers, the job fails instead of crossing to
-    // the new runner.
-    let pending = {
-        let space = space.to_owned();
-        let jobs = state.jobs.clone();
-        state
-            .db
-            .call(move |db| {
-                db.with_runner_queue_version(&space, |version| {
-                    if fence.is_some_and(|f| f as u64 != version.drop_before) {
-                        return Err(JobError::CredentialChanged);
-                    }
-                    jobs.enqueue_leased(&space, version, tool.runner_name(), arguments, lease)
-                })
-            })
-            .await
-    };
-    let result = match pending {
-        Ok(Some(Ok(waiter))) => waiter.await,
-        Ok(Some(Err(e))) => Err(e),
-        Ok(None) => Err(JobError::CredentialChanged),
-        Err(e) => {
-            tracing::error!(error = %format!("{e:#}"), "queuing work for the Space's current runner");
-            Err(JobError::CredentialChanged)
-        }
-    };
+    let result = queue_job(state, space, tool.runner_name(), arguments, fence, lease).await;
     match &result {
         Ok(outcome) => {
             let status = if outcome.ok { "ok" } else { "failed" };
@@ -466,6 +442,47 @@ pub async fn run_recorded(
         }
     }
     result
+}
+
+/// Queue job `name` for the runner serving `space` and wait for its answer,
+/// recording nothing in the room. With `fence`, only while the Space's
+/// assignment fence is still that value. A job that fails before it reaches
+/// a runner is reported to the Space owner's monitoring by the caller.
+pub(crate) async fn queue_job(
+    state: &AppState,
+    space: &str,
+    name: &'static str,
+    arguments: Value,
+    fence: Option<i64>,
+    lease: Option<std::time::Duration>,
+) -> Result<JobOutcome, JobError> {
+    // The job is bound to whoever serves the Space right now; if that
+    // changes before a runner answers, the job fails instead of crossing to
+    // the new runner.
+    let pending = {
+        let space = space.to_owned();
+        let jobs = state.jobs.clone();
+        state
+            .db
+            .call(move |db| {
+                db.with_runner_queue_version(&space, |version| {
+                    if fence.is_some_and(|f| f as u64 != version.drop_before) {
+                        return Err(JobError::CredentialChanged);
+                    }
+                    jobs.enqueue_leased(&space, version, name, arguments, lease)
+                })
+            })
+            .await
+    };
+    match pending {
+        Ok(Some(Ok(waiter))) => waiter.await,
+        Ok(Some(Err(e))) => Err(e),
+        Ok(None) => Err(JobError::CredentialChanged),
+        Err(e) => {
+            tracing::error!(error = %format!("{e:#}"), "queuing work for the Space's current runner");
+            Err(JobError::CredentialChanged)
+        }
+    }
 }
 
 #[cfg(test)]

@@ -57,6 +57,7 @@ mod space_context;
 pub mod space_prefs;
 pub mod spaces;
 pub mod steering;
+pub mod task_wakes;
 pub mod tasks;
 pub mod thread_deletion;
 pub mod tools;
@@ -179,7 +180,7 @@ impl AppState {
             page_builds: Arc::new(Semaphore::new(crate::pages::generate::MAX_PAGE_BUILDS)),
             chat_runs: Arc::default(),
             compaction: Arc::default(),
-            decisions: Arc::default(),
+            decisions: Arc::new(crate::decisions::Pending::with_epoch(&db.epoch)),
             steering: Arc::default(),
             shell: Arc::default(),
             browser: crate::browser::Hosts::default(),

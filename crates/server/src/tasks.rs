@@ -458,17 +458,20 @@ pub struct Tasks {
     started_at: i64,
     inner: Mutex<Inner>,
     ended_ids: broadcast::Sender<String>,
-    ended: Notify,
+    ended: Arc<Notify>,
+    pub(crate) notices: Arc<crate::task_wakes::Notices>,
     paging_sweep: Notify,
 }
 
 impl Tasks {
     pub fn new() -> Tasks {
+        let ended = Arc::new(Notify::new());
         Tasks {
             started_at: now_ms(),
             inner: Mutex::new(Inner::default()),
             ended_ids: broadcast::channel(256).0,
-            ended: Notify::new(),
+            notices: Arc::new(crate::task_wakes::Notices::new(ended.clone())),
+            ended,
             paging_sweep: Notify::new(),
         }
     }
@@ -503,9 +506,10 @@ impl Tasks {
             inner.live.retain(|(_, id), _| !ids.contains(id.as_str()));
         }
         for e in ended {
+            self.notices.announce(e);
             let _ = self.ended_ids.send(e.task_id.clone());
         }
-        self.ended.notify_waiters();
+        self.ended.notify_one();
     }
 
     /// Read orders queued for `key` and not yet sent, and reads waiting
@@ -859,10 +863,9 @@ pub struct TaskEnded {
     pub created_at: i64,
 }
 
-/// Lane L6 inserts the `pending_wakes` row here, in the transaction that
-/// ends the task, for every end with [`Wake::Run`].
-pub(crate) fn wake_in(_tx: &Connection, _ended: &TaskEnded) -> anyhow::Result<()> {
-    Ok(())
+/// Store work atomically with its task's `task_ended` event.
+pub(crate) fn wake_in(tx: &Connection, ended: &TaskEnded) -> anyhow::Result<()> {
+    crate::task_wakes::insert_in(tx, ended)
 }
 
 /// Why the agent wasn't told a task ended (§4.1). Lane L6 uses the other
@@ -2342,6 +2345,8 @@ pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
         inner.reports.retain(|_, at| now - *at < LOST_AFTER_MS * 30);
     }
     state.tasks.announce(&ended);
+    // Revisit pending work even if this sweep didn't end any tasks.
+    state.tasks.ended().notify_one();
     Ok(())
 }
 

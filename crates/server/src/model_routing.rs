@@ -237,7 +237,7 @@ pub fn init(conn: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn load(conn: &Connection, user_id: &str) -> anyhow::Result<RoutingSettings> {
+pub(crate) fn load(conn: &Connection, user_id: &str) -> anyhow::Result<RoutingSettings> {
     let raw: Option<String> = conn
         .query_row(
             "SELECT settings FROM model_routing_settings WHERE user_id = ?1",
@@ -552,6 +552,8 @@ pub enum AddressedBy {
     Classifier,
     /// The creator's scheduled prompt.
     Schedule,
+    /// A background task ended for the person who started it.
+    Wake,
     /// A parent agent's delegation.
     Thread,
 }

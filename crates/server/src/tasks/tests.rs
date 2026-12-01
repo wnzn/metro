@@ -99,6 +99,17 @@ impl Fixture {
         get_in(&self.db.lock(), id).unwrap()
     }
 
+    fn wake_count(&self, id: &str) -> i64 {
+        self.db
+            .lock()
+            .query_row(
+                "SELECT COUNT(*) FROM pending_wakes WHERE task_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
     fn report(&self, instance: &str, generation: u64, tasks: Value) -> Reconciled {
         self.report_body(json!({"instance": instance, "gen": generation, "tasks": tasks}))
     }
@@ -339,11 +350,16 @@ fn failed_and_unknown_ends_are_lost_keeping_the_exit_details() {
 #[test]
 fn a_late_tail_fills_a_missing_final_tail_only() {
     let f = fixture();
-    let id = f.started("alice", "x");
-    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let id = f.start("alice", "x");
+    assert!(matches!(
+        f.start_result(&id, StartState::Running, None),
+        Started::Running(_)
+    ));
+    assert!(f.row(&id).unwrap().start_ack);
     let mut e = ended(&id, &f.sid, json!({"how": "exited", "code": 0}));
     e.as_object_mut().unwrap().remove("tail");
     f.report(INSTANCE, 2, json!([e.clone()]));
+    assert_eq!(f.wake_count(&id), 1);
     assert_eq!(f.row(&id).unwrap().final_tail, None);
     e["tail"] = json!("late");
     f.report(INSTANCE, 3, json!([e.clone()]));
@@ -351,6 +367,9 @@ fn a_late_tail_fills_a_missing_final_tail_only() {
     e["tail"] = json!("later");
     f.report(INSTANCE, 4, json!([e]));
     assert_eq!(f.row(&id).unwrap().final_tail.as_deref(), Some("late"));
+    assert!(f.row(&id).unwrap().final_tail_confirmed);
+    assert_eq!(f.wake_count(&id), 1);
+    assert_eq!(f.events(kind::TASK_ENDED).len(), 1);
 }
 
 #[test]
@@ -419,6 +438,7 @@ fn an_agent_stop_does_not_wake() {
     );
     assert_eq!(out.ended[0].wake, Wake::None);
     assert_eq!(out.ended[0].stop_by_run.as_deref(), Some("run-9"));
+    assert_eq!(f.wake_count(&id), 0);
     assert_eq!(
         f.row(&id).unwrap().stop_reason.as_deref(),
         Some(reason::AGENT)
@@ -739,12 +759,32 @@ fn an_end_reported_before_the_start_result_waits_for_it() {
     assert!(out.ended.is_empty() && out.stop.is_empty() && out.forget.is_empty());
     assert_eq!(f.row(&id).unwrap().state, TaskState::Starting);
     assert!(f.events(kind::TASK_ENDED).is_empty());
+    assert_eq!(f.wake_count(&id), 0);
     // A row the start tool still reports on ends without a wake when the
     // assignment changes.
     f.db.detach_runner(&f.sid).unwrap();
     let e = &f.events(kind::TASK_ENDED)[0];
     assert_eq!(e["state"], "stopped");
     assert_eq!(e["wake"], "none");
+    assert_eq!(f.wake_count(&id), 0);
+}
+
+#[test]
+fn a_quick_exit_before_ack_is_in_the_start_result_and_never_queues_a_wake() {
+    let f = fixture();
+    let id = f.start("alice", "true");
+    let e = ended(&id, &f.sid, json!({"how": "exited", "code": 0}));
+    assert!(f.report(INSTANCE, 1, json!([e.clone()])).ended.is_empty());
+    assert_eq!(f.wake_count(&id), 0);
+    let Started::Ended(row) = f.start_result(&id, StartState::Exited, Some(0)) else {
+        panic!("the start result should tell the agent it already exited");
+    };
+    assert_eq!(row.state, TaskState::Exited);
+    assert_eq!(row.final_tail.as_deref(), Some("first"));
+    assert!(f.report(INSTANCE, 2, json!([e])).ended.is_empty());
+    assert_eq!(f.events(kind::TASK_ENDED)[0]["wake"], "none");
+    assert_eq!(f.events(kind::TASK_ENDED).len(), 1);
+    assert_eq!(f.wake_count(&id), 0);
 }
 
 #[test]

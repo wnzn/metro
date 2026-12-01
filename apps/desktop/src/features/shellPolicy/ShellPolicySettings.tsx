@@ -12,7 +12,7 @@ import type { RegisteredRunner } from "../../api/client";
 import type { RunnerShellPolicy, RunnerSpaceShell, ShellApprover, ShellMode, SpaceShell } from "../../api/shell";
 import { Action, Badge, Banner, Column, Disclosure, Label, Picker, Row, SettingRow, SettingsGroup } from "../../ui";
 import {
-  APPROVER_LABEL, approverItems, DEDICATED_APPROVER_LABEL, downgradeText, effectiveText, MODE_HELP, MODE_LABEL, modeItems,
+  APPROVER_LABEL, approverItems, DEDICATED_APPROVER_LABEL, downgradeText, effectiveText, MODE_HELP, MODE_LABEL, modeHelp, modeItems,
   ORG_APPROVER_LABEL,
 } from "./copy";
 import { loadRunnerShell, runnerShell, runnerShellBusy, runnerShellNotice, saveRunnerShellDefault, saveRunnerShellSpace } from "./runnerShellState";
@@ -20,7 +20,7 @@ import {
   isSettingsOwner, runnerBusy, runnerSnapshot, saveSpaceShell, shellBusy, shellNotice,
 } from "../space/spaceSettingsState";
 
-const BUILT_IN_ALLOW = "On a built-in runner, Always allow applies only while it serves exactly one Space.";
+const BUILT_IN_ALLOW = `On a built-in runner, ${MODE_LABEL.allow} applies only while it serves exactly one Space.`;
 const isMode = (v: string | null): v is ShellMode => v === "off" || v === "approve" || v === "classify" || v === "allow";
 const isApprover = (v: string | null): v is ShellApprover => v === "owner" || v === "members";
 
@@ -217,9 +217,9 @@ function DedicatedShellEditor(props: { shell: SpaceShell }) {
   const changed = () => mode() !== props.shell.mode || approver() !== props.shell.approver;
   const disabled = () => shellBusy() || !!runnerBusy();
   return (
-    <SettingRow label="Dedicated runner" testID="space-shell-editor" stacked description={MODE_HELP[mode()]}>
+    <SettingRow label="Dedicated runner" testID="space-shell-editor" stacked description={modeHelp(mode(), true)}>
       <Row gap={2} wrap align="center">
-        <Picker testID="space-shell-mode" accessibilityLabel="Shell commands" items={modeItems(false)} value={mode()}
+        <Picker testID="space-shell-mode" accessibilityLabel="Shell commands" items={modeItems(false, undefined, true)} value={mode()}
           disabled={disabled()} onChange={(v) => { if (isMode(v)) mode.set(v); }} />
         <Picker testID="space-shell-approver" accessibilityLabel="Who approves" items={approverItems(DEDICATED_APPROVER_LABEL)}
           value={approver()} disabled={disabled()}

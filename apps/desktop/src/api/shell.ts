@@ -12,6 +12,7 @@ import { ApiError } from "./client";
 import type { RequestFn, RunnerVisibility } from "./client";
 
 export type ShellMode = "off" | "approve" | "classify" | "allow";
+export type ShellModeChoice = ShellMode | "inherit";
 export type ShellApprover = "owner" | "members";
 export type ShellDowngrade = "built_in_multiple_spaces" | "classify_unavailable";
 export type ShellPolicy = { mode: ShellMode; approver: ShellApprover };
@@ -48,7 +49,20 @@ export type SpaceShell = {
   downgradedReason: ShellDowngrade | null;
   runnerName: string;
   source: "dedicated" | "runner_default" | "space_override";
+  /** Absent on servers without the guarded composer route. */
+  composer?: ComposerShellPolicy;
 };
+
+type ShellChanger = { kind: "space_owner" | "runner_owner" | "org_admins"; name: string | null };
+type ComposerShellPolicy = {
+  policyRevision: string;
+  canChange: boolean;
+  changer: ShellChanger;
+  hasOverride: boolean;
+  runnerDefaultMode: ShellMode | null;
+};
+export type ComposerSpaceShell = SpaceShell & { composer: ComposerShellPolicy };
+export const hasComposerShell = (shell: SpaceShell | null): shell is ComposerSpaceShell => !!shell?.composer;
 
 export type ShellPerson = { id: string; name: string };
 export type ShellReasonCode = "policy" | "classify_unsafe" | "classify_unsure" | "classify_failed" | "built_in_multiple_spaces";
@@ -100,11 +114,24 @@ export function readSpaceShell(v: unknown): SpaceShell | null {
   if (!object(v) || !isMode(v.shell_mode) || !isApprover(v.approver) || !isMode(v.effective_mode)) return null;
   const source = v.source === "dedicated" || v.source === "runner_default" || v.source === "space_override" ? v.source : null;
   if (!source) return null;
+  const changer = object(v.changer) ? v.changer : null;
+  const kind = changer?.kind === "space_owner" || changer?.kind === "runner_owner" || changer?.kind === "org_admins" ? changer.kind : null;
+  const runnerDefaultMode = isMode(v.runner_default_mode) ? v.runner_default_mode : null;
+  const composer = typeof v.policy_revision === "string" && v.policy_revision.length > 0 &&
+    typeof v.can_change === "boolean" &&
+    kind && (source === "dedicated") === (kind === "space_owner") &&
+    (source === "dedicated" || (typeof v.has_override === "boolean" && runnerDefaultMode !== null))
+    ? {
+      policyRevision: v.policy_revision, canChange: v.can_change,
+      changer: { kind, name: kind !== "org_admins" && text(changer?.name, 200) && changer.name.trim() ? changer.name : null },
+      hasOverride: source !== "dedicated" && v.has_override === true, runnerDefaultMode,
+    } satisfies ComposerShellPolicy : undefined;
   return {
     mode: v.shell_mode, approver: v.approver, effectiveMode: v.effective_mode,
     downgradedReason: downgrade(v.downgraded_reason),
     runnerName: text(v.runner_name, 200) ? v.runner_name : "",
     source,
+    ...(composer ? { composer } : {}),
   };
 }
 
@@ -215,6 +242,15 @@ export function shellApi(request: RequestFn) {
       const data = await request("PUT", `${sp(spaceId)}/shell-policy`, { shell_mode: policy.mode, approver: policy.approver });
       const shell = object(data) ? readSpaceShell(data.shell) : null;
       if (!shell) throw new ApiError("protocol", "PUT …/shell-policy did not return { shell }.");
+      return shell;
+    },
+    /** Only the mode changes; the server retains the existing approver and records it in this room's activity. */
+    async setShellMode(spaceId: string, roomId: string, mode: ShellModeChoice, policyRevision: string): Promise<ComposerSpaceShell> {
+      const data = await request("PUT", `${sp(spaceId)}/shell-mode`, {
+        mode, room_id: roomId, policy_revision: policyRevision,
+      });
+      const shell = object(data) ? readSpaceShell(data.shell) : null;
+      if (!hasComposerShell(shell)) throw new ApiError("protocol", "PUT …/shell-mode did not confirm the policy.");
       return shell;
     },
     async listShellApprovals(spaceId: string): Promise<PendingShellApproval[]> {
