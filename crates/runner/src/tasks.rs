@@ -34,6 +34,7 @@
 //!   verified previous boot of the same machine clears host-only records
 //!   without signaling.
 
+mod legacy_report;
 mod paging;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -291,15 +292,20 @@ impl Entry {
         }
     }
 
-    fn read_output(&self, order: &ReadOrder) -> ReadAnswer {
+    fn read_output(&self, order: &ReadOrder, legacy: bool) -> (ReadAnswer, Option<Vec<u8>>) {
         let ring = lock(&self.ring);
         if self.output_expired() {
             // The compact final tail is reserved for terminal reporting.
             // A fresh read sees all output as dropped at expiry.
             let end = ring.total();
-            ReadAnswer::ok(order, end, &[], end, end)
+            (ReadAnswer::ok(order, end, &[], end, end), None)
+        } else if legacy {
+            let (from, to) = order.range(ring.total(), ring.dropped());
+            let bytes = ring.slice(from, to);
+            let answer = ReadAnswer::ok(order, from, &bytes, ring.total(), ring.dropped());
+            (answer, Some(bytes))
         } else {
-            ring.answer(order)
+            (ring.answer(order), None)
         }
     }
 }
@@ -322,8 +328,7 @@ struct Inner {
     output_expiries: BTreeMap<(Instant, u64), String>,
     generation: u64,
     paging: paging::Mode,
-    /// Rotate which owed final tails get first use of a tight v1 budget.
-    legacy_tail_after: Option<String>,
+    legacy_packing: legacy_report::Packing,
     /// Read answers for the next report.
     reads: BTreeMap<String, PendingRead>,
     /// Something changed: report now.
@@ -395,6 +400,8 @@ struct PendingRead {
     expires: Instant,
     // Keep an acknowledged ID until its expiry to suppress repeated orders.
     answer: Option<ReadAnswer>,
+    /// Only a never-sent v1 answer may be shortened from these raw bytes.
+    legacy_window: Option<Vec<u8>>,
 }
 
 /// One report exchange: the HTTP status and body, or a transport failure
@@ -1200,7 +1207,11 @@ impl TaskTable {
 
     /// Take a report (and the tails it acknowledges once accepted), or
     /// `None` when there is nothing to report or the channel is refused.
-    fn take_report(&self, g: &mut Inner) -> Option<(TaskReport, Vec<SentTail>)> {
+    fn take_report(
+        &self,
+        g: &mut Inner,
+        final_report: bool,
+    ) -> Option<(TaskReport, Vec<SentTail>)> {
         g.dirty = false;
         if g.refused || !g.paging.is_legacy() {
             return None;
@@ -1261,14 +1272,20 @@ impl TaskTable {
                 instance: self.instance.clone(),
                 generation: g.generation,
                 tasks,
-                reads: g.reads.values().filter_map(|r| r.answer.clone()).collect(),
+                reads: vec![],
             };
-            match report.shrink_to_fit() {
-                Ok(deferred) => {
-                    sent.retain(|s| !deferred.tails.contains(&s.id));
-                    if deferred.tails.iter().any(|id| g.tasks[id].end.is_some()) {
-                        Self::rotate_legacy_terminals(g, &mut report);
-                    }
+            match g
+                .legacy_packing
+                .fit(&mut report, &g.reads, wire::MAX_REPORT_BYTES, final_report)
+            {
+                Ok(()) => {
+                    let with_tail: BTreeSet<_> = report
+                        .tasks
+                        .iter()
+                        .filter(|entry| entry.tail.is_some())
+                        .map(|entry| entry.id.as_str())
+                        .collect();
+                    sent.retain(|s| with_tail.contains(s.id.as_str()));
                     Some((report, sent))
                 }
                 Err(e) => {
@@ -1277,45 +1294,6 @@ impl TaskTable {
                 }
             }
         }
-    }
-
-    fn rotate_legacy_terminals(g: &mut Inner, report: &mut TaskReport) {
-        // Preserve shrink_to_fit's running-tail/read priority. When even
-        // the final tails don't all fit, give each owed task a turn rather
-        // than omitting the largest tail forever.
-        let start = report.tasks.partition_point(|entry| {
-            g.legacy_tail_after
-                .as_ref()
-                .is_some_and(|id| entry.id <= *id)
-        });
-        for entry in report.tasks.iter_mut().filter(|entry| entry.is_ended()) {
-            entry.tail = None;
-        }
-        let available = wire::MAX_REPORT_BYTES - report.to_json().len();
-        let mut remaining = available;
-        let (before, after) = report.tasks.split_at_mut(start);
-        for entry in after
-            .iter_mut()
-            .chain(before)
-            .filter(|entry| entry.is_ended())
-        {
-            let local = &g.tasks[&entry.id];
-            if local.end_acked {
-                continue;
-            }
-            let tail = lock(&local.ring).tail();
-            let cost = ",\"tail\":".len() + serde_json::to_string(&tail).expect("json").len();
-            if cost > available {
-                continue;
-            }
-            if cost > remaining {
-                break;
-            }
-            remaining -= cost;
-            g.legacy_tail_after = Some(entry.id.clone());
-            entry.tail = Some(tail);
-        }
-        debug_assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
     }
 
     /// Apply a `200` answer.
@@ -1389,15 +1367,19 @@ impl TaskTable {
                 if g.reads.contains_key(&order.id) {
                     continue;
                 }
-                let answer = match g.tasks.get(&order.task_id) {
-                    Some(e) if !e.forgotten => e.read_output(order),
-                    _ => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
+                let (answer, legacy_window) = match g.tasks.get(&order.task_id) {
+                    Some(e) if !e.forgotten => e.read_output(order, g.paging.is_legacy()),
+                    _ => (
+                        ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
+                        None,
+                    ),
                 };
                 g.reads.insert(
                     order.id.clone(),
                     PendingRead {
                         expires: Instant::now() + Duration::from_secs(10),
                         answer: Some(answer),
+                        legacy_window,
                     },
                 );
                 g.dirty = true;
@@ -1418,6 +1400,14 @@ impl TaskTable {
         self: &Arc<Self>,
         post: &dyn Fn(&str) -> Exchange,
     ) -> Option<Result<(), String>> {
+        self.report_legacy(post, false)
+    }
+
+    fn report_legacy(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        final_report: bool,
+    ) -> Option<Result<(), String>> {
         if lock(&self.off).is_some() {
             return None;
         }
@@ -1425,7 +1415,15 @@ impl TaskTable {
         let (report, sent, terminals) = {
             let mut g = lock(&self.inner);
             g.reads.retain(|_, r| r.expires > Instant::now());
-            let (report, sent) = self.take_report(&mut g)?;
+            let (report, sent) = self.take_report(&mut g, final_report)?;
+            for answer in &report.reads {
+                let pending = g.reads.get_mut(&answer.id).expect("buffered read");
+                if pending.legacy_window.take().is_some() {
+                    // Freeze the answer before POST, including for an
+                    // ambiguous delivery or failed response.
+                    pending.answer = Some(answer.clone());
+                }
+            }
             let terminals: Vec<_> = report
                 .tasks
                 .iter()
@@ -1612,7 +1610,7 @@ impl TaskTable {
     /// undoes the `closed` part if the update doesn't happen).
     pub fn shut_down(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
         self.stop_for_shutdown();
-        if let Some(Err(e)) = self.report_once(post) {
+        if let Some(Err(e)) = self.report_legacy(post, true) {
             eprintln!("metro-runner: the last task report failed: {e}");
         }
     }
@@ -1620,7 +1618,7 @@ impl TaskTable {
     pub(crate) fn shut_down_server(self: &Arc<Self>, client: &crate::client::ServerClient) {
         self.stop_for_shutdown();
         if lock(&self.inner).paging.is_legacy() {
-            if let Some(Err(e)) = self.report_once(&|body| client.post_tasks(body)) {
+            if let Some(Err(e)) = self.report_legacy(&|body| client.post_tasks(body), true) {
                 eprintln!("metro-runner: the last task report failed: {e}");
             }
         } else {
@@ -2623,7 +2621,7 @@ mod tests {
 
     fn report(t: &Arc<TaskTable>) -> TaskReport {
         let mut g = lock(&t.inner);
-        t.take_report(&mut g).unwrap().0
+        t.take_report(&mut g, false).unwrap().0
     }
 
     fn ended(t: &Arc<TaskTable>, n: u64) -> Option<Ended> {
@@ -3077,6 +3075,203 @@ mod tests {
     }
 
     #[test]
+    fn saturated_legacy_reports_rotate_reads_and_tails_and_freeze_attempted_answers() {
+        let t = table(Duration::from_millis(100));
+        let mut raw = b"\xff\n\"\\\x1b[33mhello".repeat(8000);
+        raw.truncate(100_000);
+        let total = raw.len() as u64;
+        let source = wire::task_id(1);
+        let live = wire::task_id(2);
+        let end = wire::task_id(3);
+        let n = {
+            let mut g = lock(&t.inner);
+            for (n, bytes) in [(1, raw.as_slice()), (2, &[b'l'; 750]), (3, &[b't'; 750])] {
+                let mut e = fake_running(n);
+                let mut ring = Ring::new(wire::RING_BYTES);
+                ring.push(bytes);
+                e.ring = Arc::new(Mutex::new(ring));
+                if n == 3 {
+                    end_fake(&mut e);
+                }
+                g.insert(wire::task_id(n), e);
+            }
+            let bare: Vec<_> = g
+                .tasks
+                .iter()
+                .map(|(id, e)| {
+                    let bytes = lock(&e.ring).total();
+                    match &e.end {
+                        Some(end) => {
+                            let mut task = ReportedTask::ended(
+                                id,
+                                &e.space_id,
+                                e.started_at,
+                                bytes,
+                                String::new(),
+                                end.ended,
+                                end.ended_at,
+                            );
+                            task.tail = None;
+                            task
+                        }
+                        None => ReportedTask::running(id, &e.space_id, e.started_at, bytes, None),
+                    }
+                })
+                .collect();
+            let size = TaskReport {
+                instance: RI.into(),
+                generation: 0,
+                tasks: bare,
+                reads: vec![],
+            }
+            .to_json()
+            .len();
+            let filler = ReportedTask::running(&wire::task_id(4), "s-1", 1, 4, None);
+            let per_task = serde_json::to_vec(&filler).unwrap().len() + 1;
+            let count = (wire::MAX_REPORT_BYTES - size - 1100) / per_task;
+            for n in 4..(4 + count as u64) {
+                let mut e = fake_running(n);
+                e.acked_seq = Some(lock(&e.ring).seq());
+                g.insert(wire::task_id(n), e);
+            }
+            g.tasks.len()
+        };
+        let orders = TaskOrders {
+            reads: (1..=4)
+                .map(|n| ReadOrder {
+                    id: wire::read_id(n),
+                    task_id: source.clone(),
+                    offset: (n % 2 == 1).then_some(5),
+                    max: wire::READ_MAX,
+                })
+                .collect(),
+            ..TaskOrders::default()
+        };
+        t.apply(orders.clone(), vec![]);
+        let first = std::cell::OnceCell::new();
+        assert!(
+            t.report_once(&|body| {
+                let report = TaskReport::parse(body.as_bytes()).unwrap();
+                assert_eq!(report.tasks.len(), n);
+                assert_eq!(report.reads.len(), 4);
+                first.set(report.reads).unwrap();
+                Exchange::failed("may already have reached peer")
+            })
+            .unwrap()
+            .is_err()
+        );
+        {
+            let mut g = lock(&t.inner);
+            for answer in first.get().unwrap() {
+                assert!(g.reads[&answer.id].legacy_window.is_none());
+                assert_eq!(g.reads[&answer.id].answer.as_ref(), Some(answer));
+            }
+            lock(&g.tasks[&source].ring).push(b"new bytes");
+            g.remove(&wire::task_id(4)); // Different budget on the retry.
+        }
+        let mut seen = BTreeMap::new();
+        let mut live_seen = false;
+        let mut end_seen = false;
+        for _ in 0..9 {
+            let captured = std::cell::OnceCell::new();
+            t.report_once(&|body| {
+                let report = TaskReport::parse(body.as_bytes()).unwrap();
+                let has_end = report
+                    .tasks
+                    .iter()
+                    .any(|entry| entry.id == end && entry.tail.is_some());
+                let reply = if has_end {
+                    orders.to_json()
+                } else {
+                    // Receipts for a terminal tail not in this report must
+                    // not be accepted even when reads consumed the budget.
+                    let mut reply = serde_json::to_value(&orders).unwrap();
+                    reply["terminal_ids"] = serde_json::json!([&end]);
+                    reply.to_string()
+                };
+                captured.set(report).unwrap();
+                Exchange::answered(200, reply.into_bytes())
+            })
+            .unwrap()
+            .unwrap();
+            let report = captured.into_inner().unwrap();
+            assert_eq!(report.tasks.len(), n - 1);
+            live_seen |= report.tasks.iter().any(|entry| {
+                entry.id == live && entry.tail.as_deref() == Some(&"l".repeat(750)[..])
+            });
+            end_seen |= report.tasks.iter().any(|entry| {
+                entry.id == end && entry.tail.as_deref() == Some(&"t".repeat(750)[..])
+            });
+            for answer in report.reads {
+                let order = orders
+                    .reads
+                    .iter()
+                    .find(|order| order.id == answer.id)
+                    .unwrap();
+                let from = answer.from.unwrap();
+                let to = answer.to.unwrap();
+                assert!((1..u64::from(order.max)).contains(&(to - from)));
+                assert_eq!(from, order.offset.unwrap_or(total - u64::from(order.max)));
+                assert!(to < from + u64::from(order.max));
+                assert_eq!(
+                    answer,
+                    ReadAnswer::ok(order, from, &raw[from as usize..to as usize], total, 0)
+                );
+                assert!(
+                    seen.insert(answer.id.clone(), answer).is_none(),
+                    "an acknowledged ID was resent"
+                );
+            }
+            let g = lock(&t.inner);
+            assert!(
+                !g.dirty,
+                "neither deferral nor repeated IDs should request an immediate report"
+            );
+            assert!(!g.tasks[&end].end_acked);
+            if seen.len() == 4 && live_seen && end_seen {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 4, "every read got a useful range");
+        assert!(live_seen && end_seen, "both tail classes got a turn");
+        for answer in first.into_inner().unwrap() {
+            assert_eq!(seen[&answer.id], answer, "retry keeps the first answer");
+        }
+        let from = seen[&wire::read_id(2)].to.unwrap();
+        let continuation = ReadOrder {
+            id: wire::read_id(5),
+            task_id: source,
+            offset: Some(from),
+            max: wire::READ_MAX,
+        };
+        lock(&t.inner).retain(|_, e| e.generation <= 3);
+        t.apply(
+            TaskOrders {
+                reads: vec![continuation.clone()],
+                ..TaskOrders::default()
+            },
+            vec![],
+        );
+        raw.extend_from_slice(b"new bytes");
+        t.report_once(&|body| {
+            let report = TaskReport::parse(body.as_bytes()).unwrap();
+            assert_eq!(
+                report.reads,
+                &[ReadAnswer::ok(
+                    &continuation,
+                    from,
+                    &raw[from as usize..],
+                    raw.len() as u64,
+                    0
+                )]
+            );
+            Exchange::answered(200, b"{}".to_vec())
+        })
+        .unwrap()
+        .unwrap();
+    }
+
+    #[test]
     fn too_many_tasks_are_refused_not_dropped() {
         let t = table(Duration::from_millis(500));
         {
@@ -3109,7 +3304,7 @@ mod tests {
                 );
             }
             assert!(n > 1000, "{n}");
-            let r = t.take_report(&mut g).unwrap().0;
+            let r = t.take_report(&mut g, false).unwrap().0;
             assert!(r.to_json().len() <= wire::MAX_REPORT_BYTES);
             assert_eq!(r.tasks.len() as u64, n);
             for e in g.tasks.values_mut() {
@@ -3122,7 +3317,7 @@ mod tests {
                 end.ended_at = wire::MAX_SAFE_INT as i64;
                 lock(&e.ring).total = wire::MAX_SAFE_INT;
             }
-            let report = t.take_report(&mut g).unwrap().0;
+            let report = t.take_report(&mut g, false).unwrap().0;
             assert_eq!(report.tasks.len() as u64, n);
             assert!(report.tasks.iter().all(ReportedTask::is_ended));
             assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
@@ -3145,9 +3340,10 @@ mod tests {
                         u64::from(wire::READ_MAX),
                         0,
                     )),
+                    legacy_window: None,
                 },
             );
-            let report = t.take_report(&mut g).unwrap().0;
+            let report = t.take_report(&mut g, false).unwrap().0;
             assert!(report.reads.is_empty());
             assert!(!g.dirty, "deferrals wait for the normal report cadence");
             g.reads.get_mut(&order.id).unwrap().expires = Instant::now();
@@ -3405,7 +3601,7 @@ mod tests {
         let sent = {
             let mut g = lock(&t.inner);
             g.tasks.insert(id.clone(), fake_running(60));
-            let (r, sent) = t.take_report(&mut g).unwrap();
+            let (r, sent) = t.take_report(&mut g, false).unwrap();
             assert_eq!(r.tasks[0].tail.as_deref(), Some("out\n"));
             // While that report is in flight, the task ends.
             end_fake(g.tasks.get_mut(&id).unwrap());
@@ -3414,7 +3610,7 @@ mod tests {
         // The running report's acknowledgement arrives.
         t.apply(TaskOrders::default(), sent);
         let mut g = lock(&t.inner);
-        let (r, _) = t.take_report(&mut g).unwrap();
+        let (r, _) = t.take_report(&mut g, false).unwrap();
         assert_eq!(r.tasks[0].state, ReportedState::Ended);
         assert_eq!(
             r.tasks[0].tail.as_deref(),
