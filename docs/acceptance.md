@@ -33,8 +33,10 @@ a person using the native desktop UI.
   wake. This is a launcher/bridge run, not a native GUI check.
 - **L8 web:** the builder reported 12 browser checks passing locally
   with the web build, real server and standalone runner. They included
-  the Tasks view, Stop, Show task and the Space command control. This
-  is browser evidence, not native-window evidence.
+  the Tasks view, Stop, Show task and the Space command control. The
+  second client signed in and opened the room after the save: this
+  proves a fresh read, not a live update in an already-open second
+  client. This is browser evidence, not native-window evidence.
 - **L8 Docker:** the builder reported the separate live
   `METRO_TEST_TASK_DOCKER_IMAGE` run passing with a pinned image and a
   private bridge HTTP fixture: the background task reached the fixture;
@@ -48,10 +50,12 @@ a person using the native desktop UI.
 
 **Pending for the integrated cut:** final reviewed standalone paging
 and a real negotiated standalone gate (including multi-page reporting
-and mixed-peer behavior); the full Rust/E2E/browser CI run and Windows
-native job-object unit gates. The manual native Linux desktop
-Start/Stop/wake gate, native Windows and macOS task use, and macOS crash
-behavior remain unverified. Keep the builder reports above separate
+and mixed-peer behavior); reviewed terminal-receipt implementation and
+its verification; an already-open second client's live policy refresh;
+and the full Rust/E2E/browser CI run. Work on the Windows native job-object
+gate is underway, with no result claimed here. The manual native Linux
+desktop Start/Stop/wake gate, native Windows and macOS task use, and macOS
+crash behavior remain unverified. Keep the builder reports above separate
 from any independently rerun checks or later release evidence.
 
 ## Source only: Metro docs tools for agents (2026-12-01, local)

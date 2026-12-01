@@ -181,8 +181,11 @@ to one Space's current assignment. Its start uses the same command
 policy as foreground shell, but current Space members can stop it
 without command-approval rights.
 
-With the Docker sandbox, background tasks have network access and
-foreground shell does not. Without it, both run as the runner's user
+With the Docker sandbox, background tasks can send data from the Space
+workspace over the network, including to external services or reachable
+host or LAN services; foreground shell has no network. Account for that
+access when approving a task or choosing who can approve or run tasks
+unattended. Without the sandbox, both run as the runner's user
 and can reach that user's other folders and network. Packaging the
 runner in a container does not turn on the task sandbox. A persistent
 workspace base or an explicit private `METRO_RUNNER_STATE_DIR` preserves

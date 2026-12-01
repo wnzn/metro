@@ -933,7 +933,9 @@ The rules describe the current source. For the published changes, see
   minutes without reports marks a task Lost on the server, not killed.
   Stop or revocation can reach it only when the runner reconnects. A
   report `401` (or terminal `400`/`404`/`405`/`413`/`422`) stops all tasks
-  under the refused channel; retryable failures do not.
+  under the refused channel. On the paged channel only authenticated
+  supersession (`410` with `Metro-Tasks-Fence: superseded`) is terminal;
+  an arbitrary `410` and other retryable failures don't stop tasks.
 - Task reports use outbound `/v1/runner/tasks` (legacy) or negotiated
   paged control and snapshot exchanges, fenced by runner tenure,
   instance and assignment. No legacy fallback after paging activates.
@@ -943,8 +945,10 @@ The rules describe the current source. For the published changes, see
   is pending verification/integration at this cut. Memory is bounded
   per task (1 MiB rolling output, 4 KiB tail), not across tasks.
   Docker tasks retain the sandbox limits and mount only the Space root
-  read-write; they have the daemon's default network, unlike foreground
-  `workspace.shell` which keeps `--network=none`. Host and Docker
+  read-write; they have the daemon's default network and can send
+  workspace data to reachable destinations (including host or LAN),
+  unlike foreground `workspace.shell` which keeps `--network=none`.
+  Approval and unattended-mode docs must explain that risk. Host and Docker
   recovery must not act without verified identity; preserve uncertain
   records. See [runner operation](docs/runner.md#background-task-operation)
   and [built-in limits](docs/install.md#built-in-background-tasks).
@@ -955,10 +959,12 @@ The rules describe the current source. For the published changes, see
   event metadata only. Deleted agent, departed starter or refused wake
   produces a visible origin note, not a replacement run. No separate
   wake when start already returns the end or an agent stops the task.
+  A late Stop notice goes only to the stopping run if it's still live.
   No wake-chain cap. These activity events and receipts aren't messages,
   unread items, model history or indexed; bounded task output reaches the
   receiving run separately as untrusted data. Ended rows are listed
   for 24 hours and swept after 7 days by default (independent org settings).
+  Sweeping task rows doesn't erase bounded excerpts in task activity.
 - The Space room/thread composer's **Agent commands** control changes only
   the Space mode or mode override, guards the live assignment/policy revision
   and never decides old approvals or stops running work. Only the

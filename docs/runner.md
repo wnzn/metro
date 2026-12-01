@@ -316,10 +316,12 @@ lease. The runner keeps a 1 MiB rolling buffer per task, combining stdout
 and stderr, and reports a tail of up to 4 KiB. Earlier output may roll
 out of the buffer. The inspector shows the tail; an enabled agent can
 list tasks and request retained output, with a stored tail as fallback
-when available. Full output isn't durable: after exit the runner keeps
-it for up to 30 minutes, and a restart or legacy report pressure can
-make it unavailable sooner. Output and commands are visible within the
-Space; don't put secrets in either.
+when available. Metro normally requests full output from the runner
+for up to 30 minutes after exit. A restart or legacy report pressure
+can make it unavailable sooner. This is a readback window, not a
+guaranteed expiry: the legacy standalone runner can retain an
+unacknowledged end and its output longer. Output and commands are
+visible within the Space; don't put secrets in either.
 
 **Network and files.** Unsandboxed tasks and foreground commands run
 with the runner user's filesystem and network access, including other
@@ -327,7 +329,13 @@ Spaces' folders if that user can reach them. With `METRO_SANDBOX=docker`,
 both mount only the claiming Space's root read-write and keep the other
 sandbox restrictions. **Background tasks can use the Docker daemon's
 default network; foreground `workspace.shell` still uses
-`--network=none`.** Docker failure never falls back to host execution.
+`--network=none`.** A background task can send any data it can read
+from the mounted workspace to destinations it can reach, including
+external services or reachable services on the runner host or LAN.
+Review the command and what it can read and contact before approving
+it. Use unattended modes or member approval only if you trust the
+people who can run commands with that access. A Decisions check is not
+a network control. Docker failure never falls back to host execution.
 
 **Reporting with mixed versions.** A runner that doesn't advertise task
 support can't receive task starts. With negotiated paged task reports
@@ -349,8 +357,11 @@ that leaves the group, for example by daemonizing, can escape that
 cleanup. The Docker path stops the task container with a five-second
 grace, then force-removes it as needed. A task report's credential
 refusal (`401`) or terminal protocol refusal (`400`, `404`, `405`,
-`413`, `422`) stops tasks; a transport failure does not. There is no
-supervision lease. The server marks overdue tasks Lost after about two
+`413`, `422`) stops tasks. On the paged channel, `410` is terminal
+only for an authenticated Metro supersession response marked
+`Metro-Tasks-Fence: superseded`; an arbitrary `410` is retryable, as
+is a transport failure. There is no supervision lease. The server
+marks overdue tasks Lost after about two
 minutes without reports and records the end for the agent. Remote Stop
 and revocation or assignment removal take effect only when the runner
 contacts the server again. While disconnected, stop a still-running
@@ -528,6 +539,9 @@ docker run --rm --label dev.metro.runner=1 --pull=never --network=none
 - The runner refuses to mount `/`, or a workspace that contains the Docker
   socket.
 
+From the directory containing `run-runner` in the verified, extracted
+Linux release archive:
+
 ```sh
 docker pull busybox:1.37
 METRO_SANDBOX_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' busybox:1.37)"
@@ -536,10 +550,10 @@ echo "$METRO_SANDBOX_IMAGE"   # busybox@sha256:...
 export METRO_SANDBOX=docker
 export METRO_SANDBOX_IMAGE
 export METRO_SERVER_URL='https://metro.example.com'
-export METRO_RUNNER_TOKEN="$(cat "$HOME/.config/metro-dev/space.runner-token")"
+export METRO_RUNNER_TOKEN_FILE="$HOME/.config/metro-dev/space.runner-token"
 export METRO_WORKSPACE="$HOME/src/my-project"
 export METRO_CHECK_ARGV='["/bin/ls","-la"]'
-metro-runner
+./run-runner
 ```
 
 Use the [prebuilt standalone Linux runner](install.md#a-standalone-runner-operators).

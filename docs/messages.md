@@ -206,8 +206,10 @@ If the starter has left the Space, the agent was deleted or a wake can't
 start (for example, its model route is refused), the origin gets a visible
 notice instead. A removed origin gets neither an end row nor a wake.
 There is no separate wake if the start tool already returned the end or
-the agent explicitly stopped the task: that result or notice belongs to
-the requesting run. A task started by a wake can in turn wake the agent;
+an agent explicitly stopped the task. If the Stop tool returns before
+the end is known, Metro can deliver the later notice only while the
+stopping run is still live. Otherwise the end is recorded without
+starting another run. A task started by a wake can in turn wake the agent;
 there is no wake-chain limit. The activity rows and receipts aren't
 messages, transcript history sent to models, unread items or search
 results. The receiving run gets the task notice separately, with bounded

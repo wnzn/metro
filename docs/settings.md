@@ -738,9 +738,10 @@ Organization admins can set two independent retention values in
 24 hours, range 1–168) controls how long ended tasks are listed;
 `ended_tasks_kept_days` (default 7 days, range 1–90) controls when the
 server sweeps their records and stored tails. Deletion can remove a task
-before its listing window ends. These settings don't promise that the
-runner will still hold the full output or erase the conversation's
-task-ending activity row.
+before its listing window ends. These settings don't guarantee that the
+runner will still hold the full output. The sweep doesn't erase the
+conversation's task-ending activity row or the bounded output excerpt
+stored in that row.
 
 ## Organization admins
 

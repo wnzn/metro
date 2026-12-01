@@ -122,11 +122,15 @@ The [acceptance record](acceptance.md#source-only-updater-lane-and-reviewed-inte
 lists the local updater checks against specific earlier source cuts. They
 do not demonstrate a live trust refresh or a published-to-published update.
 
-**Background tasks (in the source, not released).** Updating the desktop
-or a standalone runner stops its background tasks; tasks aren't moved to
-the new process. A normal shutdown attempts to report `runner_shutdown`
-so Metro can deliver the end. If Metro can't hear from the runner, it
-can mark the task Lost instead.
+**Background tasks (in the source, not released).** Tasks aren't moved
+to the updated process. A standalone self-update makes a bounded,
+best-effort stop attempt before replacing the process. If cleanup can't
+be confirmed in time, the runner warns and the update can proceed.
+The desktop updater, by contrast, won't proceed unless local process
+cleanup is confirmed. Failure to send the final task report alone
+doesn't block a desktop update. Where possible, shutdown reports
+`runner_shutdown` so Metro can deliver the end. Without a report, Metro
+can mark the task Lost; that doesn't confirm the process stopped.
 
 The desktop confirmation uses the built-in runner's local count when
 available. Before a standalone update confirmation, **Settings →
