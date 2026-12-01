@@ -329,6 +329,146 @@ fn definitions_match_the_tools() {
     assert_eq!(bytes, 1_564);
 }
 
+#[tokio::test]
+async fn stop_suppresses_a_notice_only_after_authorized_terminal_delivery() {
+    use crate::auth::{AuthFailure, AuthFuture, HumanAuth};
+    use crate::tasks::{End, Outcome, Wake};
+    use std::sync::Arc;
+    struct NoAuth;
+    impl HumanAuth for NoAuth {
+        fn identity<'a>(&'a self, _: &'a str) -> AuthFuture<'a> {
+            Box::pin(async { Err(AuthFailure::Rejected("fixture".into())) })
+        }
+        fn namespace(&self) -> &str {
+            "dev"
+        }
+    }
+    for revoke in [false, true] {
+        let db = Db::open_in_memory().unwrap();
+        let sid = db.create_space("alice", "Web", 10).unwrap().id;
+        let generation = db.set_runner_token(&sid, b"fixture").unwrap().unwrap() as i64;
+        let agent = crate::space_agents::list_in(&db.lock(), &sid)
+            .unwrap()
+            .remove(0);
+        let key = format!("space:{sid}");
+        db.lock()
+            .execute(
+                "INSERT INTO runner_hosts (runner_key, platform, features, generation, reported_at)
+             VALUES (?1, 'null', '[\"tasks_v1\"]', ?2, ?3)",
+                params![key, generation, now_ms()],
+            )
+            .unwrap();
+        let tid = insert_test_task(&db.lock(), &sid, &agent.id, "Dev server".into());
+        let state = AppState::new(
+            crate::Config {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                db_path: ":memory:".into(),
+                model: None,
+                limits: crate::Limits::default(),
+                org_admins: vec![],
+            },
+            db.clone(),
+            Arc::new(NoAuth),
+        )
+        .await
+        .unwrap();
+        let room = crate::db::LOBBY_ID;
+        let (run, _cancel) = state.runs.start(&sid, room, "alice", "Stop task").unwrap();
+        let b = TaskBinding {
+            state,
+            space_id: sid.clone(),
+            room_id: room.into(),
+            initiator: Author {
+                id: Some("alice".into()),
+                name: "Alice".into(),
+            },
+            turn: Activity::agent(&run.id, "Metro"),
+            request: String::new(),
+            agent_id: agent.id,
+            clock: Default::default(),
+        };
+        let (inbox, _hook) = crate::task_wakes::Deliver::new(&b.state, &b, |_| {
+            rig_core::message::Message::user("task ended")
+        });
+        let end = {
+            let mut conn = db.lock();
+            let tx = conn.transaction().unwrap();
+            crate::tasks::start_result_in(
+                &tx,
+                &tid,
+                &key,
+                &StartResult {
+                    task_id: tid.clone(),
+                    instance: wire::instance_id(1),
+                    generation: 1,
+                    state: wire::StartState::Running,
+                    exit_code: None,
+                    signal: None,
+                    tail: String::new(),
+                    output_bytes: 0,
+                },
+            )
+            .unwrap();
+            let by = Stopper::Agent {
+                run_id: run.id,
+                agent_id: b.agent_id.clone(),
+                initiator: "alice".into(),
+            };
+            assert!(matches!(
+                crate::tasks::request_stop_in(&tx, &sid, &tid, &by).unwrap(),
+                StopOutcome::Stopping
+            ));
+            let end = crate::tasks::end_in(
+                &tx,
+                &tid,
+                End {
+                    how: Outcome::Exited {
+                        code: Some(0),
+                        signal: None,
+                    },
+                    tail: None,
+                    tail_confirmed: false,
+                    output_bytes: Some(0),
+                    wake: None,
+                },
+            )
+            .unwrap()
+            .unwrap();
+            tx.commit().unwrap();
+            end
+        };
+        assert_eq!(end.wake, Wake::None);
+        b.state.tasks.announce(&[end]);
+        let output = b
+            .call_before_delivery(TaskTool::Stop, json!({"task_id": tid}), async {
+                assert!(
+                    inbox.has_waiting_stop(&tid),
+                    "not suppressed before the final access check"
+                );
+                if revoke {
+                    db.lock()
+                        .execute(
+                            "UPDATE space_agents SET tools = '[]' WHERE id = ?1",
+                            [&b.agent_id],
+                        )
+                        .unwrap();
+                }
+            })
+            .await;
+        if revoke {
+            assert!(
+                output
+                    .unwrap_err()
+                    .to_string()
+                    .contains("background task access changed")
+            );
+        } else {
+            assert!(output.is_ok());
+        }
+        assert_eq!(inbox.has_waiting_stop(&tid), revoke);
+    }
+}
+
 #[test]
 fn output_blocks_escape_lookalike_delimiters() {
     assert_eq!(escape_data("plain", true), "plain");

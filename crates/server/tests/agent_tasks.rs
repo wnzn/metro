@@ -713,9 +713,20 @@ async fn task_start_is_approved_like_shell_and_list_output_and_stop_work() {
     );
     let events = s.events(&sid).await;
     let ended = events.iter().find(|e| e["kind"] == "task_ended").unwrap();
+    let ended_id = ended["id"].clone();
     let ended: Value = serde_json::from_str(ended["text"].as_str().unwrap()).unwrap();
     assert_eq!(ended["wake"], "none");
     assert_eq!(ended["stop_reason"], "agent");
+    assert!(
+        !events
+            .iter()
+            .any(|e| e["kind"] == "steered" && e["activity"]["steered"] == ended_id)
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| e["activity"].get("woken_by").is_some())
+    );
 }
 
 #[tokio::test]

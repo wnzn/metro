@@ -554,6 +554,7 @@ struct Failure {
 struct Collected {
     text: String,
     task_ids: Vec<String>,
+    terminal_stop: Option<String>,
 }
 
 impl Collected {
@@ -561,6 +562,7 @@ impl Collected {
         Self {
             text,
             task_ids: vec![task_id],
+            terminal_stop: None,
         }
     }
 }
@@ -639,10 +641,7 @@ impl TaskBinding {
                 .output(&task_id, offset, bytes, max, &assignment)
                 .await
                 .map(|text| Collected::one(text, task_id)),
-            Call::Stop { task_id } => self
-                .stop(&task_id, max, &assignment)
-                .await
-                .map(|text| Collected::one(metro_runner_ext::clip(&text, max).to_owned(), task_id)),
+            Call::Stop { task_id } => self.stop(&task_id, max, &assignment).await,
         };
         let (author, text) = match &result {
             Ok(_) => (
@@ -671,6 +670,15 @@ impl TaskBinding {
                 self.check_delivery(assignment, collected.task_ids)
                     .await
                     .map_err(|f| ToolExecutionError::permission_denied(f.text))?;
+                // Only the terminal outcome we are actually returning can
+                // replace a stop notice. No suppression on a revoked grant
+                // or a still-ending result, and no await after this point.
+                if let Some(task_id) = collected.terminal_stop {
+                    self.state
+                        .tasks
+                        .notices
+                        .stop_result(&self.turn.id, &task_id);
+                }
                 Ok(ToolOutput::text(collected.text))
             }
             Err(f) => Err(ToolExecutionError::other(format!(
@@ -1012,7 +1020,7 @@ impl TaskBinding {
         task_id: &str,
         max: usize,
         assignment: &Assignment,
-    ) -> Result<String, Failure> {
+    ) -> Result<Collected, Failure> {
         if !wire::valid_task_id(task_id) {
             return Err(Failure::other("no such task in this Space"));
         }
@@ -1037,12 +1045,24 @@ impl TaskBinding {
             })
             .await
             .map_err(|e| boundary_error(e, "record the stop"))?;
+        let collected = |text: String, terminal: bool| {
+            let mut result = Collected::one(
+                metro_runner_ext::clip(&text, max).to_owned(),
+                task_id.to_owned(),
+            );
+            result.terminal_stop = terminal.then(|| task_id.to_owned());
+            result
+        };
         match outcome {
             StopOutcome::NotFound => Err(Failure::other("no such task in this Space")),
-            StopOutcome::Ended(s) => Ok(format!(
-                "Background task {task_id} had already ended ({}).",
-                s.as_str()
-            )),
+            StopOutcome::Ended(s) => {
+                let text = format!(
+                    "Background task {task_id} had already ended ({}).",
+                    s.as_str()
+                );
+                let complete = text.len() <= max;
+                Ok(collected(text, complete))
+            }
             StopOutcome::Stopping | StopOutcome::AlreadyStopping => {
                 let row = crate::tasks::wait_ended(&self.state, &self.space_id, task_id, STOP_WAIT)
                     .await
@@ -1050,10 +1070,13 @@ impl TaskBinding {
                 self.access(Some(assignment), Some(task_id)).await?;
                 match row {
                     None => Err(Failure::other("no such task in this Space")),
-                    Some(row) if row.state.is_live() => Ok(format!(
-                        "Stop requested for background task {} {}; it is still ending.",
-                        row.id,
-                        quoted(&row)
+                    Some(row) if row.state.is_live() => Ok(collected(
+                        format!(
+                            "Stop requested for background task {} {}; it is still ending.",
+                            row.id,
+                            quoted(&row)
+                        ),
+                        false,
                     )),
                     Some(row) => {
                         let facts = self.facts(&row).await;
@@ -1063,7 +1086,8 @@ impl TaskBinding {
                             quoted(&row),
                             describe(&row, &facts)
                         );
-                        Ok(match row.final_tail.as_deref().filter(|t| !t.is_empty()) {
+                        let complete = header.len() <= max;
+                        let text = match row.final_tail.as_deref().filter(|t| !t.is_empty()) {
                             Some(tail) => with_output(
                                 &format!("{header} Its last output:"),
                                 &row.id,
@@ -1071,7 +1095,8 @@ impl TaskBinding {
                                 max,
                             ),
                             None => header,
-                        })
+                        };
+                        Ok(collected(text, complete))
                     }
                 }
             }
@@ -1156,7 +1181,11 @@ fn model_list_page(
     } else {
         text.push_str(&footer);
     }
-    Ok(Some(Collected { text, task_ids }))
+    Ok(Some(Collected {
+        text,
+        task_ids,
+        terminal_stop: None,
+    }))
 }
 
 fn render_read(task_id: &str, read: ReadOutcome, max: usize) -> Result<String, Failure> {
