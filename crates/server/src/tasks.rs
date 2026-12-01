@@ -40,11 +40,12 @@ use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use metro_runner_ext::tasks::{
-    self as wire, Ended, EndedHow, EndedReason, ReadAnswer, ReadOrder, ReportedState, ReportedTask,
-    StartResult, StartState, TaskOrders,
+    self as wire, Ended, EndedHow, EndedReason, OrdersResponse, ReadAnswer, ReadOrder,
+    ReportedState, ReportedTask, StartResult, StartState, TaskOrders,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -357,6 +358,8 @@ struct Inner {
     reads: HashMap<String, VecDeque<ReadOrder>>,
     /// Read orders sent or queued, by read id.
     waiting: HashMap<String, Waiting>,
+    /// Per runner key: `forget` ids a response had no room for.
+    deferred_forget: HashMap<String, Vec<String>>,
     /// Per runner key: the host row last written (see
     /// [`crate::runner_caps::record_host`]).
     hosts: HashMap<String, crate::runner_caps::Host>,
@@ -1605,12 +1608,15 @@ fn key_of(runner: &Runner) -> String {
     crate::updates::runner_key(runner)
 }
 
-/// `POST /v1/runner/tasks` (runner credential).
+/// `POST /v1/runner/tasks` (runner credential). The answer is at most
+/// [`wire::MAX_REPORT_BYTES`] ([`TaskOrders::into_response`]): `forget` ids
+/// and read orders that don't fit wait for a later response; if the `stop`
+/// list alone doesn't fit, `413` with no body (the runner stops everything).
 async fn post_report(
     State(state): State<AppState>,
     runner: Runner,
     body: axum::body::Bytes,
-) -> ApiResult<Json<TaskOrders>> {
+) -> ApiResult<Response> {
     let report = parse_report(&body).map_err(|e| {
         if body.len() > wire::MAX_REPORT_BYTES {
             ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, e)
@@ -1658,6 +1664,11 @@ async fn post_report(
         for id in &orders.forget {
             inner.live.remove(id);
         }
+        if let Some(earlier) = inner.deferred_forget.remove(&key) {
+            orders.forget.extend(earlier);
+            orders.forget.sort();
+            orders.forget.dedup();
+        }
         for id in &report.rejected_reads {
             // Dropping the sender fails the wait (the stored tail is used).
             if inner.waiting.get(id).is_some_and(|w| w.key == key) {
@@ -1684,7 +1695,41 @@ async fn post_report(
         }
     }
     state.tasks.announce(&done.ended);
-    Ok(Json(orders))
+    let (forget, reads) = (orders.forget.clone(), orders.reads.clone());
+    let (response, deferred_forget, deferred_reads) = match orders.into_response() {
+        OrdersResponse::Send {
+            body,
+            deferred_forget,
+            deferred_reads,
+        } => (
+            (
+                StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                body,
+            )
+                .into_response(),
+            deferred_forget,
+            deferred_reads,
+        ),
+        OrdersResponse::TooLarge => (
+            StatusCode::from_u16(wire::ORDERS_TOO_LARGE_STATUS)
+                .unwrap_or(StatusCode::PAYLOAD_TOO_LARGE)
+                .into_response(),
+            forget,
+            reads,
+        ),
+    };
+    let mut inner = state.tasks.lock();
+    if !deferred_forget.is_empty() {
+        inner.deferred_forget.insert(key.clone(), deferred_forget);
+    }
+    if !deferred_reads.is_empty() {
+        let q = inner.reads.entry(key).or_default();
+        for o in deferred_reads.into_iter().rev() {
+            q.push_front(o);
+        }
+    }
+    Ok(response)
 }
 
 // ---------------------------------------------------------------------------

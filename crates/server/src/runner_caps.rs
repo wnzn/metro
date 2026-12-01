@@ -199,21 +199,20 @@ pub(crate) fn host_in(
     key: &str,
     generation: Option<i64>,
 ) -> rusqlite::Result<Option<Host>> {
-    Ok(conn
-        .query_row(
-            "SELECT platform, features, generation, reported_at FROM runner_hosts
+    conn.query_row(
+        "SELECT platform, features, generation, reported_at FROM runner_hosts
              WHERE runner_key = ?1 AND (?2 IS NULL OR generation = ?2)",
-            params![key, generation],
-            |r| {
-                Ok(Host::of_row(
-                    &r.get::<_, String>(0)?,
-                    &r.get::<_, String>(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                ))
-            },
-        )
-        .optional()?)
+        params![key, generation],
+        |r| {
+            Ok(Host::of_row(
+                &r.get::<_, String>(0)?,
+                &r.get::<_, String>(1)?,
+                r.get(2)?,
+                r.get(3)?,
+            ))
+        },
+    )
+    .optional()
 }
 
 /// What Space `sid`'s runner says about background tasks, and its
