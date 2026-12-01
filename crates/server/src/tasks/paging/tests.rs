@@ -224,6 +224,175 @@ async fn terminal_reply(state: &AppState, token: &str, body: &str) -> Value {
 }
 
 #[tokio::test]
+async fn paged_sweep_leaves_legacy_provisional_registration_until_start_result() {
+    let state = state().await;
+    let sid = state.db.create_space("alice", "Web", 1).unwrap().id;
+    let token = crate::auth::new_runner_token().unwrap();
+    state
+        .db
+        .set_runner_token(&sid, &runner_token_hash(&token))
+        .unwrap()
+        .unwrap();
+    let (runner, headers) = dedicated_runner(&state.db, &token);
+    let key = key_of(&runner);
+    let Inserted::Task { id, .. } = insert_starting(
+        &state,
+        NewTask {
+            space_id: sid.clone(),
+            room_id: LOBBY_ID.into(),
+            started_by: "alice".into(),
+            agent_id: "ag-agent".into(),
+            run_id: "run-1".into(),
+            label: None,
+            command: "true".into(),
+            expected_fence: None,
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("task insertion failed")
+    };
+    let waiter = state
+        .jobs
+        .enqueue_at(
+            &sid,
+            state.db.runner_queue_version(&sid).unwrap().unwrap(),
+            wire::START_JOB,
+            json!({"task_id": id, "command": "true"}),
+        )
+        .unwrap();
+    let (job, _) = claim(
+        &state,
+        runner.clone(),
+        &headers,
+        br#"{"runner":{"features":["tasks_v1"]}}"#,
+    )
+    .await
+    .unwrap();
+    let job = job.unwrap();
+    let running = json!({
+        "id": id, "space_id": sid, "state": "running", "started_at": now_ms(),
+        "tail": "running", "output_bytes": 7,
+    });
+    let report = post_report(
+        State(state.clone()),
+        runner.clone(),
+        headers.clone(),
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [running]})
+            .to_string()
+            .into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.status(), StatusCode::OK);
+    let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+    assert_eq!(row.state, TaskState::Running);
+    assert_eq!(row.instance.as_deref(), Some(INSTANCE));
+    assert_eq!(row.reg_gen, Some(1));
+    assert!(!row.start_ack);
+
+    let response = open(
+        State(state.clone()),
+        runner.clone(),
+        headers.clone(),
+        json!({"instance": INSTANCE, "previous_epoch": 0})
+            .to_string()
+            .into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let epoch = protocol::OpenReply::parse(
+        &axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap()
+    .epoch;
+    let page = |snapshot, entry: &Value| {
+        json!({"instance": INSTANCE, "epoch": epoch, "page": {
+        "position": {"snapshot": snapshot, "page": 0}, "gen": 2, "final": true, "tasks": [entry],
+    }}).to_string()
+    };
+    let first = terminal_reply(&state, &token, &page(1, &running)).await;
+    assert!(
+        first["progress"]["disposition"]
+            .get("terminal_ids")
+            .is_none()
+    );
+    assert_eq!(first["orders"]["stop"], json!([]));
+    assert_eq!(first["orders"]["forget"], json!([]));
+    assert!(origin(&state.db.lock(), &id).unwrap().seen_epoch.is_none());
+    assert!(state.tasks.live_output(&key, &id).is_none());
+    let counts = || {
+        let db = state.db.lock();
+        let events = db
+            .query_row(
+                "SELECT count(*) FROM space_events WHERE space_id = ?1 AND kind = 'task_ended'",
+                [&sid],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        let wakes = db
+            .query_row(
+                "SELECT count(*) FROM pending_wakes WHERE task_id = ?1",
+                [&id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        (events, wakes)
+    };
+    assert!(sweep_once(&state).await.unwrap());
+    assert_eq!(get_in(&state.db.lock(), &id).unwrap().unwrap(), row);
+    assert_eq!(counts(), (0, 0));
+
+    let result = StartResult {
+        task_id: id.clone(),
+        instance: INSTANCE.into(),
+        generation: 2,
+        state: StartState::Running,
+        exit_code: None,
+        signal: None,
+        tail: "running".into(),
+        output_bytes: 7,
+    };
+    complete(
+        &state,
+        runner,
+        &headers,
+        job.id,
+        crate::jobs::JobOutcome {
+            ok: true,
+            output: serde_json::to_string(&result).unwrap(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let accepted = waiter.await.unwrap();
+    let result = StartResult::parse(accepted.output.as_bytes()).unwrap();
+    assert!(matches!(
+        start_succeeded(&state, &id, &key, result).await.unwrap(),
+        Started::Running(_)
+    ));
+    let terminal = page(
+        2,
+        &json!({
+            "id": id, "space_id": sid, "state": "ended", "started_at": now_ms(),
+            "ended_at": now_ms(), "ended": {"how": "exited", "code": 0}, "tail": "", "output_bytes": 0,
+        }),
+    );
+    for _ in 0..2 {
+        let reply = terminal_reply(&state, &token, &terminal).await;
+        assert_eq!(
+            reply["progress"]["disposition"]["terminal_ids"],
+            json!([id])
+        );
+        assert_eq!(counts(), (1, 1));
+    }
+}
+
+#[tokio::test]
 async fn both_channels_defer_stale_registration_before_any_task_effect() {
     for paged in [false, true] {
         let state = state().await;

@@ -843,13 +843,12 @@ fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<Task
         let same =
             origin.observed_epoch().is_none_or(|e| e == p.epoch) && instance == Some(&p.instance);
         let reason = if same {
-            let seen: bool = tx.query_row(
-                "SELECT coalesce(paging_seen_epoch = ?2 AND paging_seen_snapshot = ?3, 0)
-                 FROM runner_tasks WHERE id = ?1",
-                params![row.id, p.epoch as i64, p.snapshot as i64],
-                |r| r.get(0),
-            )?;
-            if seen || row.reg_gen.is_none_or(|n| n as u64 > p.generation) {
+            let seen =
+                origin.seen_epoch == Some(p.epoch) && origin.seen_snapshot == Some(p.snapshot);
+            // A legacy running report may have left a provisional
+            // instance/gen while its start result is pending. A deferred
+            // page entry has no seen mark, but it cannot authorize loss.
+            if seen || !row.registered_by(&p.instance, p.generation) {
                 continue;
             }
             reason::RUNNER_LOST
