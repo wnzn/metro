@@ -117,14 +117,20 @@ async fn start(host: &TaskHost, f: &Folder, id: &str, command: &str) -> StartRes
 }
 
 fn host(hosted: Hosted) -> Arc<TaskHost> {
-    TaskHost::new(
+    let host = TaskHost::new(
         "rn-1",
         "k",
         hosted,
         Secret::new("metro_rt_v2_a"),
         None,
         Vec::new(),
-    )
+    );
+    legacy(&host, "metro_rt_v2_a");
+    host
+}
+
+fn legacy(host: &TaskHost, token: &str) {
+    assert!(host.observe_claim(host.claim_stamp(&Secret::new(token)), PagingOffer::Absent));
 }
 
 /// Orders as the server would send them, applied now.
@@ -219,7 +225,7 @@ fn bare_task(t: &mut Table, n: u64) {
             stop,
             done,
             forget_on_end: false,
-            published: true,
+            registration: Some(0),
         },
     );
 }
@@ -707,6 +713,7 @@ async fn a_refused_credential_stops_every_task_until_a_new_token() {
         );
         // A reconnected token reports again and may start tasks.
         host.resume(Secret::new("metro_rt_v2_b")).await;
+        legacy(&host, "metro_rt_v2_b");
         until("a report with the new token", 5, || reports(&f).len() > n).await;
         assert_eq!(reports(&f).last().unwrap().0, "Bearer metro_rt_v2_b");
         start(&host, &dir, &tid(10), "true").await;
@@ -751,6 +758,7 @@ async fn reconnecting_the_same_runner_keeps_its_tasks() {
     tokio::time::sleep(wire::REPORT_EVERY + Duration::from_millis(500)).await;
     assert_eq!(reports(&f).len(), n);
     host.resume(Secret::new("metro_rt_v2_b")).await;
+    legacy(&host, "metro_rt_v2_b");
     until("a report with the new token", 5, || reports(&f).len() > n).await;
     let (auth, r) = reports(&f).last().unwrap().clone();
     assert_eq!(auth, "Bearer metro_rt_v2_b");
