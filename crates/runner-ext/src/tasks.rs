@@ -43,6 +43,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+pub mod paging;
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -1577,12 +1579,17 @@ impl Supervision {
     /// transport failure. Returns what to do with this answer.
     pub fn record(&mut self, status: Option<u16>, now: std::time::Instant) -> ReportOutcome {
         let outcome = status.map_or(ReportOutcome::Retry, ReportOutcome::of_status);
+        self.record_outcome(outcome, now);
+        outcome
+    }
+
+    /// Record an exchange classified by a negotiated protocol.
+    pub fn record_outcome(&mut self, outcome: ReportOutcome, now: std::time::Instant) {
         match outcome {
             ReportOutcome::Orders => self.on_authenticated(now),
             ReportOutcome::StopAll => self.stop_all = true,
             ReportOutcome::Retry => {}
         }
-        outcome
     }
 
     /// An exchange the server answered with this runner's credential

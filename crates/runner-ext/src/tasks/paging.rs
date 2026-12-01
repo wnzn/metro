@@ -1,0 +1,1051 @@
+//! Opt-in `tasks_paged_v1` wire contract. See design §3.8 for transaction,
+//! authentication, replay, and sweep requirements. This module does no I/O.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::io::{self, Write};
+use std::marker::PhantomData;
+
+use super::*;
+use serde::de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde_json::value::RawValue;
+
+pub const FEATURE: &str = "tasks_paged_v1";
+pub const OFFER_HEADER: &str = "Metro-Tasks-Paging";
+pub const OPEN_PATH: &str = "/v1/runner/tasks/paged/open";
+pub const REPORT_PATH: &str = "/v1/runner/tasks/paged";
+pub const MAX_PAGE_TASKS: usize = 256;
+pub const MAX_READ_ANSWERS: usize = MAX_READS_PER_ORDER;
+/// Per list, not per runner. Leaves room for page-specific orders and a
+/// rotating batch of independent orders.
+pub const MAX_STOP_ORDERS: usize = 2 * MAX_PAGE_TASKS;
+pub const SUPERSEDED_STATUS: u16 = 410;
+pub const FENCE_HEADER: &str = "Metro-Tasks-Fence";
+pub const SUPERSEDED_MARKER: &str = "superseded";
+
+/// Add the opt-in to the claim's `runner` object after publishing v1 presence.
+pub fn advertise(runner: &mut Map<String, Value>, instance: &str) -> Result<(), String> {
+    if !valid_instance(instance) || !supports(runner, FEATURE_TASKS_V1) {
+        return Err("paging requires a valid instance and tasks_v1".into());
+    }
+    if !supports(runner, FEATURE) {
+        runner
+            .get_mut("features")
+            .and_then(Value::as_array_mut)
+            .expect("tasks_v1 was checked")
+            .push(FEATURE.into());
+    }
+    runner.insert(
+        "task_paging".into(),
+        serde_json::json!({ "instance": instance }),
+    );
+    Ok(())
+}
+
+fn supports(runner: &Map<String, Value>, feature: &str) -> bool {
+    runner
+        .get("features")
+        .and_then(Value::as_array)
+        .is_some_and(|names| names.iter().any(|name| name.as_str() == Some(feature)))
+}
+
+/// Read the instance from an opted-in, already authenticated claim.
+pub fn advertised_instance(runner: &Map<String, Value>) -> Option<&str> {
+    if !supports(runner, FEATURE_TASKS_V1) || !supports(runner, FEATURE) {
+        return None;
+    }
+    runner
+        .get("task_paging")?
+        .get("instance")?
+        .as_str()
+        .filter(|id| valid_instance(id))
+}
+
+/// Canonical decimal `OFFER_HEADER` value; zero means no previous epoch.
+/// An absent header is not an offer.
+pub fn parse_offer(value: &str) -> Option<u64> {
+    if value.len() > 16 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = value.parse().ok()?;
+    (n <= MAX_SAFE_INT && n.to_string() == value).then_some(n)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRequest {
+    pub instance: String,
+    pub previous_epoch: u64,
+}
+
+/// Server's durable CAS state for the authenticated logical runner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    /// None for a retired head. Retiring advances the epoch; it never
+    /// restores the initial `previous_epoch: 0` compare-and-swap value.
+    pub instance: Option<String>,
+    pub epoch: u64,
+    pub opened_after: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenDecision {
+    Resume,
+    Create,
+    Superseded,
+}
+
+impl OpenRequest {
+    pub fn parse(body: &[u8]) -> Result<Self, String> {
+        let req: Self = parse_object(body, "paging open")?;
+        req.validate()?;
+        Ok(req)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        encode_bounded(self)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !valid_instance(&self.instance) {
+            return Err("invalid instance".into());
+        }
+        check_count(self.previous_epoch, "previous_epoch")
+    }
+
+    /// Call only after authentication, inside the transaction that reads and
+    /// updates the current head. `None` means there has never been a head.
+    pub fn decide(&self, head: Option<&Session>) -> OpenDecision {
+        match head {
+            Some(s) if s.instance.as_deref() == Some(self.instance.as_str()) => {
+                if self.previous_epoch == s.epoch || self.previous_epoch == s.opened_after {
+                    OpenDecision::Resume
+                } else {
+                    OpenDecision::Superseded
+                }
+            }
+            _ if self.previous_epoch == head.map_or(0, |s| s.epoch) => OpenDecision::Create,
+            _ => OpenDecision::Superseded,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Position {
+    pub snapshot: u64,
+    pub page: u64,
+}
+
+impl<'de> Deserialize<'de> for Position {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            snapshot: u64,
+            page: u64,
+        }
+        let Fields { snapshot, page } = object_only(d)?;
+        Ok(Self { snapshot, page })
+    }
+}
+
+impl Position {
+    pub const FIRST: Self = Self {
+        snapshot: 1,
+        page: 0,
+    };
+
+    fn validate(self) -> Result<(), String> {
+        positive(self.snapshot, "snapshot")?;
+        check_count(self.page, "page")
+    }
+
+    pub fn after(self, final_page: bool) -> Option<Self> {
+        let p = if final_page {
+            Self {
+                snapshot: self.snapshot.checked_add(1)?,
+                page: 0,
+            }
+        } else {
+            Self {
+                snapshot: self.snapshot,
+                page: self.page.checked_add(1)?,
+            }
+        };
+        p.validate().ok()?;
+        Some(p)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenReply {
+    pub epoch: u64,
+    pub next: Position,
+    pub sweep_pending: bool,
+}
+
+impl OpenReply {
+    pub fn parse(body: &[u8]) -> Result<Self, String> {
+        let reply: Self = parse_object(body, "paging open reply")?;
+        reply.validate()?;
+        Ok(reply)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        encode_bounded(self)
+    }
+
+    fn validate(self) -> Result<(), String> {
+        positive(self.epoch, "epoch")?;
+        self.next.validate()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub position: Position,
+    #[serde(rename = "gen")]
+    pub generation: u64,
+    #[serde(rename = "final")]
+    pub final_page: bool,
+    pub tasks: Vec<ReportedTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Request {
+    pub instance: String,
+    pub epoch: u64,
+    /// Omitted for control-only exchanges. Explicit null is invalid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<Page>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<ReadAnswer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedRequest {
+    pub request: Request,
+    pub rejected_tasks: Vec<String>,
+    pub rejected_reads: Vec<String>,
+    pub unnamed_rejects: usize,
+}
+
+impl Request {
+    /// Server side. Treat envelope errors as whole-request failures, never
+    /// as an authoritative empty page. Task/read entries are parsed leniently.
+    pub fn parse(body: &[u8]) -> Result<ParsedRequest, String> {
+        #[derive(Deserialize)]
+        struct Envelope {
+            instance: String,
+            epoch: u64,
+            #[serde(default, deserialize_with = "present")]
+            page: Option<PageEnvelope>,
+            #[serde(default)]
+            reads: Vec<Value>,
+        }
+
+        #[derive(Deserialize)]
+        struct PageEnvelope {
+            position: Position,
+            #[serde(rename = "gen")]
+            generation: u64,
+            #[serde(rename = "final")]
+            final_page: bool,
+            tasks: Vec<Value>,
+        }
+
+        let wire: Envelope = parse_object(body, "paging report")?;
+        validate_identity(&wire.instance, wire.epoch)?;
+        check_entries(wire.reads.len(), MAX_READ_ANSWERS)?;
+        let (reads, rejected_reads, mut unnamed_rejects) = lenient_entries(
+            &wire.reads,
+            valid_read_id,
+            |v| {
+                serde_json::from_value::<ReadAnswer>(v.clone())
+                    .ok()
+                    .filter(|r| r.validate().is_ok())
+            },
+            |r| r.id.clone(),
+        );
+        let mut rejected_tasks = Vec::new();
+        let page = if let Some(p) = wire.page {
+            validate_page(p.position, p.generation, p.final_page, p.tasks.len())?;
+            let (tasks, rejected, unnamed) = lenient_entries(
+                &p.tasks,
+                valid_task_id,
+                |v| {
+                    serde_json::from_value::<ReportedTask>(v.clone())
+                        .ok()
+                        .filter(|t| t.validate().is_ok())
+                },
+                |t| t.id.clone(),
+            );
+            rejected_tasks = rejected;
+            unnamed_rejects += unnamed;
+            Some(Page {
+                position: p.position,
+                generation: p.generation,
+                final_page: p.final_page,
+                tasks,
+            })
+        } else {
+            None
+        };
+        Ok(ParsedRequest {
+            request: Request {
+                instance: wire.instance,
+                epoch: wire.epoch,
+                page,
+                reads,
+            },
+            rejected_tasks,
+            rejected_reads,
+            unnamed_rejects,
+        })
+    }
+
+    /// Runner side. If too large, put fewer entries on the page or send reads
+    /// separately before sending. Once sent, retain these exact bytes until
+    /// acknowledged. Never re-encode a sent page with different content.
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        validate_identity(&self.instance, self.epoch)?;
+        check_entries(self.reads.len(), MAX_READ_ANSWERS)?;
+        validate_entries(&self.reads, |r| &r.id, ReadAnswer::validate)?;
+        if let Some(p) = &self.page {
+            validate_page(p.position, p.generation, p.final_page, p.tasks.len())?;
+            validate_entries(&p.tasks, |t| &t.id, ReportedTask::validate)?;
+        }
+        encode_bounded(self)
+    }
+}
+
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    object_only(d).map(Some)
+}
+
+fn object_only<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    struct Object<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_map(Object(PhantomData))
+}
+
+fn validate_page(
+    p: Position,
+    generation: u64,
+    final_page: bool,
+    count: usize,
+) -> Result<(), String> {
+    p.validate()?;
+    check_count(generation, "gen")?;
+    check_entries(count, MAX_PAGE_TASKS)?;
+    if p.after(final_page).is_none() {
+        return Err("page has no representable successor".into());
+    }
+    if !final_page && count == 0 {
+        return Err("only a final page may be empty".into());
+    }
+    Ok(())
+}
+
+fn validate_entries<T>(
+    entries: &[T],
+    id: impl Fn(&T) -> &String,
+    validate: impl Fn(&T) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for entry in entries {
+        validate(entry)?;
+        if !seen.insert(id(entry)) {
+            return Err("duplicate entry id".into());
+        }
+    }
+    Ok(())
+}
+
+/// SHA-256 of the exact authenticated HTTP request bytes, computed by L4
+/// before parsing. Persist the receipt with the cursor in the same commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub position: Position,
+    pub digest: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageDecision {
+    Accept,
+    Replay,
+    Conflict,
+    SweepPending,
+}
+
+/// Call after the epoch/instance/fence checks, under the cursor transaction.
+/// The caller also checks that accepted pages have a consistent cutoff.
+/// Only one outstanding page is allowed, so only the last receipt is needed.
+pub fn decide_page(
+    next: Position,
+    last: Option<Receipt>,
+    incoming: Receipt,
+    sweep_pending: bool,
+) -> PageDecision {
+    if let Some(last) = last.filter(|last| last.position == incoming.position) {
+        return if last == incoming {
+            PageDecision::Replay
+        } else {
+            PageDecision::Conflict
+        };
+    }
+    if incoming.position != next {
+        return PageDecision::Conflict;
+    }
+    if sweep_pending {
+        return PageDecision::SweepPending;
+    }
+    PageDecision::Accept
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Disposition {
+    Ack { accepted: Position },
+    Conflict,
+    SweepPending,
+    Control,
+}
+
+impl<'de> Deserialize<'de> for Disposition {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            kind: String,
+            accepted: Option<Position>,
+        }
+        let Fields { kind, accepted } = object_only(d)?;
+        match (kind.as_str(), accepted) {
+            ("ack", Some(accepted)) => Ok(Self::Ack { accepted }),
+            ("conflict", None) => Ok(Self::Conflict),
+            ("sweep_pending", None) => Ok(Self::SweepPending),
+            ("control", None) => Ok(Self::Control),
+            _ => Err(D::Error::custom("invalid paging disposition")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub next: Position,
+    pub sweep_pending: bool,
+    pub disposition: Disposition,
+}
+
+impl Progress {
+    fn validate(self) -> Result<(), String> {
+        self.next.validate()?;
+        match self.disposition {
+            Disposition::Ack { accepted } => {
+                accepted.validate()?;
+                if accepted.after(false) != Some(self.next)
+                    && accepted.after(true) != Some(self.next)
+                {
+                    return Err("ack does not precede next position".into());
+                }
+            }
+            Disposition::SweepPending if !self.sweep_pending => {
+                return Err("sweep pending disposition requires sweep_pending".into());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reply {
+    pub progress: Progress,
+    pub orders: TaskOrders,
+}
+
+impl Reply {
+    /// Parse progress and orders independently. Valid orders remain usable
+    /// when progress is unknown or invalid. Never advance without a matching
+    /// acknowledgement (including its expected successor).
+    pub fn parse(body: &[u8]) -> Result<(Option<Progress>, TaskOrders), String> {
+        let fields = reply_fields(body, &["progress", "orders"])?;
+        let progress = fields
+            .get("progress")
+            .and_then(|f| *f)
+            .and_then(|p| parse_object::<Progress>(p.get().as_bytes(), "paging progress").ok())
+            .filter(|p| p.validate().is_ok());
+        let orders = fields
+            .get("orders")
+            .and_then(|f| *f)
+            .map_or_else(TaskOrders::default, parse_reply_orders);
+        Ok((progress, orders))
+    }
+
+    /// Server side. Select bounded lists before constructing this value.
+    /// If mandatory stop orders cannot fit even alone, reply 413, not 200.
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.progress.validate()?;
+        check_entries(self.orders.stop.len(), MAX_STOP_ORDERS)?;
+        check_entries(self.orders.forget.len(), MAX_STOP_ORDERS)?;
+        self.orders.validate()?;
+        encode_bounded(self)
+    }
+}
+
+/// Classify a response from the negotiated paged endpoint. Pass a fence
+/// marker only when the authenticated origin returned exactly one such
+/// header. A bare (or ambiguously marked) 410 is retryable, not a stop.
+pub fn outcome(status: u16, fence_marker: Option<&str>) -> ReportOutcome {
+    if status == SUPERSEDED_STATUS && fence_marker == Some(SUPERSEDED_MARKER) {
+        ReportOutcome::StopAll
+    } else {
+        ReportOutcome::of_status(status)
+    }
+}
+
+/// Keep slices of known fields so nested duplicate keys cannot be silently
+/// collapsed by Value. Mark any repeated known field unusable, independently
+/// of its siblings. Unknown fields are not retained.
+fn reply_fields<'a>(
+    body: &'a [u8],
+    names: &[&str],
+) -> Result<BTreeMap<String, Option<&'a RawValue>>, String> {
+    struct Fields<'a>(&'a [&'a str]);
+    impl<'de> Visitor<'de> for Fields<'_> {
+        type Value = BTreeMap<String, Option<&'de RawValue>>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut fields = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if self.0.contains(&key.as_str()) {
+                    let raw = map.next_value::<&RawValue>()?;
+                    fields
+                        .entry(key)
+                        .and_modify(|value| *value = None)
+                        .or_insert(Some(raw));
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(fields)
+        }
+    }
+    check_body(body, "paging reply")?;
+    let mut d = serde_json::Deserializer::from_slice(body);
+    let fields = d
+        .deserialize_map(Fields(names))
+        .map_err(|e| json_error("paging reply", e))?;
+    d.end().map_err(|e| json_error("paging reply", e))?;
+    Ok(fields)
+}
+
+fn parse_reply_orders(raw: &RawValue) -> TaskOrders {
+    let Ok(fields) = reply_fields(raw.get().as_bytes(), &["stop", "forget", "reads"]) else {
+        return TaskOrders::default();
+    };
+    let list = |key: &str| -> Vec<&RawValue> {
+        fields
+            .get(key)
+            .and_then(|f| *f)
+            .and_then(|f| serde_json::from_str(f.get()).ok())
+            .unwrap_or_default()
+    };
+    let ids = |key| {
+        let mut seen = BTreeSet::new();
+        list(key)
+            .into_iter()
+            .filter_map(|raw| serde_json::from_str::<String>(raw.get()).ok())
+            .filter(|id| valid_task_id(id) && seen.insert(id.clone()))
+            .collect()
+    };
+    let mut seen = BTreeSet::new();
+    let reads = list("reads")
+        .into_iter()
+        .filter_map(|raw| parse_object::<ReadOrder>(raw.get().as_bytes(), "paging read order").ok())
+        .filter(|r| r.validate().is_ok() && seen.insert(r.id.clone()))
+        .take(MAX_READS_PER_ORDER)
+        .collect();
+    TaskOrders {
+        stop: ids("stop"),
+        forget: ids("forget"),
+        reads,
+    }
+}
+
+fn validate_identity(instance: &str, epoch: u64) -> Result<(), String> {
+    if !valid_instance(instance) {
+        return Err("invalid instance".into());
+    }
+    positive(epoch, "epoch")
+}
+
+fn positive(n: u64, name: &str) -> Result<(), String> {
+    if n == 0 {
+        return Err(format!("invalid {name}"));
+    }
+    check_count(n, name)
+}
+
+fn check_entries(count: usize, max: usize) -> Result<(), String> {
+    if count > max {
+        return Err(format!("at most {max} entries in this list"));
+    }
+    Ok(())
+}
+
+fn parse_object<T: serde::de::DeserializeOwned>(body: &[u8], what: &str) -> Result<T, String> {
+    check_body(body, what)?;
+    serde_json::from_slice(body).map_err(|e| json_error(what, e))
+}
+
+struct Bounded(Vec<u8>);
+
+impl Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_REPORT_BYTES - self.0.len() {
+            return Err(io::Error::other("paging message exceeds byte limit"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode_bounded(value: &impl Serialize) -> Result<Vec<u8>, String> {
+    let mut writer = Bounded(Vec::new());
+    serde_json::to_writer(&mut writer, value).map_err(|e| json_error("paging message", e))?;
+    Ok(writer.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const INSTANCE: &str = "ri-0123456789abcdef";
+    const OTHER: &str = "ri-fedcba9876543210";
+
+    fn startup() -> Request {
+        Request {
+            instance: INSTANCE.into(),
+            epoch: 8,
+            page: Some(Page {
+                position: Position::FIRST,
+                generation: 0,
+                final_page: true,
+                tasks: Vec::new(),
+            }),
+            reads: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn opt_in_does_not_change_v1_features() {
+        let mut runner = Map::new();
+        assert!(advertise(&mut runner, INSTANCE).is_err());
+        runner.insert("features".into(), json!(["tasks_v1", "future"]));
+        assert_eq!(advertised_instance(&runner), None);
+        assert!(advertise(&mut runner, "bad").is_err());
+        advertise(&mut runner, INSTANCE).unwrap();
+        advertise(&mut runner, INSTANCE).unwrap();
+        assert_eq!(advertised_instance(&runner), Some(INSTANCE));
+        assert_eq!(runner["features"], json!(["tasks_v1", "future", FEATURE]));
+        assert!(Features::sanitize(&runner["features"]).tasks_v1);
+        assert_eq!(parse_offer("0"), Some(0));
+        assert_eq!(parse_offer(&MAX_SAFE_INT.to_string()), Some(MAX_SAFE_INT));
+        for bad in [
+            "",
+            " 0",
+            "+1",
+            "01",
+            "9007199254740992",
+            "18446744073709551616",
+        ] {
+            assert_eq!(parse_offer(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn open_cas_and_late_retry() {
+        let a = OpenRequest {
+            instance: INSTANCE.into(),
+            previous_epoch: 0,
+        };
+        assert_eq!(OpenRequest::parse(&a.encode().unwrap()).unwrap(), a);
+        assert_eq!(a.decide(None), OpenDecision::Create);
+        let head = Session {
+            instance: Some(INSTANCE.into()),
+            epoch: 8,
+            opened_after: 0,
+        };
+        assert_eq!(a.decide(Some(&head)), OpenDecision::Resume);
+        let b = OpenRequest {
+            instance: OTHER.into(),
+            previous_epoch: 8,
+        };
+        assert_eq!(b.decide(Some(&head)), OpenDecision::Create);
+        let head = Session {
+            instance: Some(OTHER.into()),
+            epoch: 9,
+            opened_after: 8,
+        };
+        assert_eq!(b.decide(Some(&head)), OpenDecision::Resume);
+        assert_eq!(a.decide(Some(&head)), OpenDecision::Superseded);
+        let too_new = OpenRequest {
+            previous_epoch: 10,
+            ..b.clone()
+        };
+        assert_eq!(too_new.decide(Some(&head)), OpenDecision::Superseded);
+        let current = OpenRequest {
+            previous_epoch: 9,
+            ..b
+        };
+        assert_eq!(current.decide(Some(&head)), OpenDecision::Resume);
+        let retired = Session {
+            instance: None,
+            epoch: 10,
+            opened_after: 9,
+        };
+        assert_eq!(current.decide(Some(&retired)), OpenDecision::Superseded);
+        let fresh = OpenRequest {
+            instance: INSTANCE.into(),
+            previous_epoch: 10,
+        };
+        assert_eq!(fresh.decide(Some(&retired)), OpenDecision::Create);
+        let reply = OpenReply {
+            epoch: 9,
+            next: Position::FIRST,
+            sweep_pending: true,
+        };
+        assert_eq!(OpenReply::parse(&reply.encode().unwrap()).unwrap(), reply);
+        assert_eq!(
+            outcome(SUPERSEDED_STATUS, Some(SUPERSEDED_MARKER)),
+            ReportOutcome::StopAll
+        );
+        assert_eq!(outcome(SUPERSEDED_STATUS, None), ReportOutcome::Retry);
+        assert_eq!(
+            outcome(SUPERSEDED_STATUS, Some("superseded, superseded")),
+            ReportOutcome::Retry
+        );
+        assert_eq!(outcome(503, Some(SUPERSEDED_MARKER)), ReportOutcome::Retry);
+        assert_eq!(
+            ReportOutcome::of_status(SUPERSEDED_STATUS),
+            ReportOutcome::Retry
+        );
+    }
+
+    #[test]
+    fn startup_and_control_are_distinct() {
+        let r = startup();
+        let encoded = r.encode().unwrap();
+        let v: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(v["page"]["tasks"], json!([]));
+        assert_eq!(v["page"]["final"], true);
+        assert_eq!(Request::parse(&encoded).unwrap().request, r);
+        let control = Request { page: None, ..r };
+        let encoded = control.encode().unwrap();
+        let v: Value = serde_json::from_slice(&encoded).unwrap();
+        assert!(v.get("page").is_none());
+        assert_eq!(Request::parse(&encoded).unwrap().request, control);
+    }
+
+    #[test]
+    fn malformed_envelopes_are_not_empty_pages() {
+        for bad in [
+            "[]".into(),
+            json!({"instance": INSTANCE, "epoch": 0}).to_string(),
+            json!({"instance": INSTANCE, "epoch": 1, "page": null}).to_string(),
+            json!({"instance": INSTANCE, "epoch": 1, "page": []}).to_string(),
+            json!({"instance": INSTANCE, "epoch": 1, "reads": null}).to_string(),
+            format!(r#"{{"instance":"{INSTANCE}","epoch":1,"epoch":2}}"#),
+            format!(
+                r#"{{"instance":"{INSTANCE}","epoch":1,"page":{{"position":{{"snapshot":1,"page":0}},"gen":0,"final":true,"tasks":null,"tasks":[]}}}}"#
+            ),
+        ] {
+            assert!(Request::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+        let original = serde_json::to_value(startup()).unwrap();
+        for (key, value) in [
+            ("tasks", Value::Null),
+            ("tasks", json!(vec![Value::Null; MAX_PAGE_TASKS + 1])),
+            ("position", json!([1, 0])),
+            ("position", json!({"snapshot":0,"page":0})),
+            ("position", json!({"snapshot":MAX_SAFE_INT,"page":0})),
+            ("gen", json!(MAX_SAFE_INT + 1)),
+            ("final", json!(false)), // non-final empty page
+        ] {
+            let mut bad = original.clone();
+            bad["page"][key] = value;
+            assert!(Request::parse(bad.to_string().as_bytes()).is_err(), "{bad}");
+        }
+        let mut bad = original;
+        bad["page"].as_object_mut().unwrap().remove("tasks");
+        assert!(Request::parse(bad.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn entries_are_lenient_but_counted_before_filtering() {
+        let mut v = serde_json::to_value(startup()).unwrap();
+        let id = task_id(1);
+        let read = read_id(2);
+        v["page"]["tasks"] = json!([{"id": id}, null]);
+        v["reads"] = json!([{"id": read}]);
+        v["extension"] = json!("ignored");
+        let got = Request::parse(v.to_string().as_bytes()).unwrap();
+        assert_eq!(got.rejected_tasks, [id]);
+        assert_eq!(got.rejected_reads, [read]);
+        assert_eq!(got.unnamed_rejects, 1);
+        assert!(got.request.page.unwrap().tasks.is_empty());
+        v["reads"] = json!(vec![Value::Null; MAX_READ_ANSWERS + 1]);
+        assert!(Request::parse(v.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn byte_limits_and_large_snapshot_pages() {
+        let mut at = startup().encode().unwrap();
+        at.resize(MAX_REPORT_BYTES, b' ');
+        Request::parse(&at).unwrap();
+        at.push(b' ');
+        assert!(Request::parse(&at).is_err());
+        assert!(Reply::parse(&at).is_err());
+        assert_eq!(
+            encode_bounded(&"a".repeat(MAX_REPORT_BYTES - 2))
+                .unwrap()
+                .len(),
+            MAX_REPORT_BYTES
+        );
+        assert!(encode_bounded(&"a".repeat(MAX_REPORT_BYTES - 1)).is_err());
+
+        let mut r = startup();
+        let p = r.page.as_mut().unwrap();
+        p.final_page = false;
+        p.tasks = (0..MAX_PAGE_TASKS as u64)
+            .map(|i| {
+                ReportedTask::running(
+                    &task_id(i),
+                    "s-1",
+                    1,
+                    TAIL_BYTES as u64,
+                    Some("\n".repeat(TAIL_BYTES)),
+                )
+            })
+            .collect();
+        assert!(
+            r.encode().is_err(),
+            "byte bound applies even below entry bound"
+        );
+        let mut rest = r.page.as_mut().unwrap().tasks.split_off(32);
+        let mut total = r.encode().unwrap().len();
+        let mut sent = 32;
+        let mut pos = Position::FIRST.after(false).unwrap();
+        while !rest.is_empty() {
+            let after = rest.split_off(rest.len().min(32));
+            let p = r.page.as_mut().unwrap();
+            p.position = pos;
+            p.tasks = rest;
+            p.final_page = after.is_empty();
+            sent += p.tasks.len();
+            let body = r.encode().unwrap();
+            total += body.len();
+            Request::parse(&body).unwrap();
+            pos = pos.after(false).unwrap();
+            rest = after;
+        }
+        assert_eq!(sent, MAX_PAGE_TASKS);
+        assert!(total > MAX_REPORT_BYTES);
+    }
+
+    #[test]
+    fn only_the_original_page_replays_even_during_sweep() {
+        let first = Receipt {
+            position: Position::FIRST,
+            digest: [1; 32],
+        };
+        let next = first.position.after(true).unwrap();
+        let new = Receipt {
+            position: next,
+            digest: [2; 32],
+        };
+        assert_eq!(
+            decide_page(first.position, None, first, false),
+            PageDecision::Accept
+        );
+        assert_eq!(
+            decide_page(next, Some(first), first, true),
+            PageDecision::Replay
+        );
+        let changed = Receipt {
+            digest: [9; 32],
+            ..first
+        };
+        assert_eq!(
+            decide_page(next, Some(first), changed, true),
+            PageDecision::Conflict
+        );
+        assert_eq!(
+            decide_page(next, Some(first), new, true),
+            PageDecision::SweepPending
+        );
+        assert_eq!(
+            decide_page(next, Some(first), new, false),
+            PageDecision::Accept
+        );
+        let gap = Receipt {
+            position: next.after(false).unwrap(),
+            ..new
+        };
+        assert_eq!(
+            decide_page(next, Some(first), gap, false),
+            PageDecision::Conflict
+        );
+    }
+
+    #[test]
+    fn orders_survive_unknown_progress_and_server_reply_is_bounded() {
+        let id = task_id(1);
+        let next = Position::FIRST.after(true).unwrap();
+        let future = json!({
+            "progress": {"next": next, "sweep_pending": false, "disposition": {"kind":"future"}},
+            "orders": {"stop":[id, "invalid"], "reads":[{"max":0}]}
+        });
+        let (p, o) = Reply::parse(future.to_string().as_bytes()).unwrap();
+        assert_eq!(p, None);
+        assert_eq!(o.stop, [id]);
+        assert!(o.reads.is_empty());
+        let mut reply = Reply {
+            progress: Progress {
+                next,
+                sweep_pending: true,
+                disposition: Disposition::Ack {
+                    accepted: Position::FIRST,
+                },
+            },
+            orders: TaskOrders {
+                stop: (0..MAX_STOP_ORDERS as u64).map(task_id).collect(),
+                forget: (0..MAX_STOP_ORDERS as u64).map(task_id).collect(),
+                reads: Vec::new(),
+            },
+        };
+        let body = reply.encode().unwrap();
+        assert!(body.len() < MAX_REPORT_BYTES);
+        assert_eq!(
+            Reply::parse(&body).unwrap(),
+            (Some(reply.progress), reply.orders.clone())
+        );
+        reply.orders.stop.push(task_id(MAX_STOP_ORDERS as u64));
+        assert!(reply.encode().is_err());
+    }
+
+    #[test]
+    fn ambiguous_progress_never_acknowledges_or_loses_orders() {
+        let id = task_id(1);
+        let rd = read_id(2);
+        let orders =
+            format!(r#"{{"stop":["{id}"],"reads":[{{"id":"{rd}","task_id":"{id}","max":1}}]}}"#);
+        let next = r#"{"snapshot":2,"page":0}"#;
+        let accepted = r#"{"snapshot":1,"page":0}"#;
+        let ack = format!(r#"{{"kind":"ack","accepted":{accepted}}}"#);
+        let ok = format!(r#""next":{next},"sweep_pending":false,"disposition":{ack}"#);
+        let conflict = r#"{"kind":"conflict"}"#;
+        let bad = [
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{conflict}}},"progress":{{{ok}}}"#
+            ),
+            format!(r#""progress":{{"disposition":{conflict},{ok}}}"#),
+            format!(r#""progress":{{"next":{next},{ok}}}"#),
+            format!(r#""progress":{{"sweep_pending":true,{ok}}}"#),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"conflict","kind":"ack","accepted":{accepted}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{accepted},"accepted":{accepted}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{{"snapshot":3,"snapshot":2,"page":0}},"sweep_pending":false,"disposition":{ack}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"ack","accepted":{{"snapshot":1,"page":1,"page":0}}}}}}"#
+            ),
+            format!(
+                r#""progress":{{"next":{next},"sweep_pending":false,"disposition":{{"kind":"conflict","accepted":null,"accepted":null}}}}"#
+            ),
+        ];
+        for fields in bad {
+            let body = format!(r#"{{{fields},"orders":{orders}}}"#);
+            let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+            assert!(progress.is_none(), "{body}");
+            assert_eq!(parsed.stop, std::slice::from_ref(&id), "{body}");
+            assert_eq!(parsed.reads[0].id, rd, "{body}");
+        }
+
+        let body = format!(r#"{{"progress":{{{ok}}},"orders":{orders},"orders":{{}}}}"#);
+        let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+        assert_eq!(
+            progress.unwrap().disposition,
+            Disposition::Ack {
+                accepted: Position::FIRST
+            }
+        );
+        assert_eq!(parsed, TaskOrders::default());
+
+        let body = format!(
+            r#"{{"progress":{{{ok}}},"orders":{{"stop":[],"stop":["{id}"],"forget":["{id}"],"reads":[{{"id":"{rd}","task_id":"{id}","max":2,"max":1}},{{"id":"{rd}","task_id":"{id}","max":1}}]}}}}"#
+        );
+        let (progress, parsed) = Reply::parse(body.as_bytes()).unwrap();
+        assert!(progress.is_some());
+        assert!(parsed.stop.is_empty());
+        assert_eq!(parsed.forget, [id]);
+        assert_eq!(parsed.reads.len(), 1);
+        assert_eq!(parsed.reads[0].id, rd);
+    }
+
+    #[test]
+    fn disposition_kind_must_be_an_exact_string_literal() {
+        let id = task_id(1);
+        let rd = read_id(2);
+        for (kind, valid) in [
+            (json!({"ack": null}), false),
+            (json!("Ack"), false),
+            (json!("ack "), false),
+            (json!("ack"), true),
+        ] {
+            let body = json!({
+                "progress": {
+                    "next": {"snapshot": 2, "page": 0},
+                    "sweep_pending": false,
+                    "disposition": {"kind": kind, "accepted": Position::FIRST},
+                },
+                "orders": {"stop": [id], "reads": [{"id": rd, "task_id": id, "max": 1}]},
+            });
+            let (progress, orders) = Reply::parse(body.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                progress.map(|p| p.disposition),
+                valid.then_some(Disposition::Ack {
+                    accepted: Position::FIRST,
+                }),
+                "{body}"
+            );
+            assert_eq!(orders.stop, std::slice::from_ref(&id));
+            assert_eq!(orders.reads.len(), 1);
+            assert_eq!(orders.reads[0].id, rd);
+        }
+    }
+}
