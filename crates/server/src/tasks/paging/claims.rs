@@ -47,12 +47,18 @@ pub(crate) async fn claim(
         let legacy = v1 && active.is_none() && instance.is_none();
         let spaces = versions(&tx, &auth)?;
         let job = jobs.claim_reporting_at(&claimer, &spaces, paged || legacy);
-        if paged
-            && let Some(job) = &job
+        if let Some(job) = &job
             && job.tool == wire::START_JOB
         {
-            let epoch = head.as_ref().expect("matched paging head").epoch;
-            bind_claim(&tx, &key, job, epoch, active.expect("matched instance"))?;
+            let origin = if paged {
+                Some((
+                    head.as_ref().expect("matched paging head").epoch,
+                    active.expect("matched instance"),
+                ))
+            } else {
+                None
+            };
+            bind_claim(&tx, &key, job, origin)?;
         }
         let offer = instance.map(|_| head.map_or(0, |h| h.epoch));
         tx.commit()?;
@@ -65,8 +71,7 @@ fn bind_claim(
     tx: &Connection,
     key: &str,
     job: &ClaimedJob,
-    epoch: u64,
-    instance: &str,
+    origin: Option<(u64, &str)>,
 ) -> anyhow::Result<()> {
     let id = job
         .arguments
@@ -79,10 +84,12 @@ fn bind_claim(
     };
     anyhow::ensure!(current == key, "task start claim changed assignment");
     let changed = tx.execute(
-        "UPDATE runner_tasks SET paging_epoch = ?5, paging_claim_instance = ?6
+        "UPDATE runner_tasks SET paging_epoch = ?5, paging_claim_instance = ?6, paging_legacy_claim = ?7
          WHERE id = ?1 AND runner_key = ?2 AND space_id = ?3 AND fence = ?4
-             AND start_ack = 0 AND paging_epoch IS NULL AND state IN ('starting', 'stopping')",
-        params![id, key, sid, fence, epoch as i64, instance],
+             AND start_ack = 0 AND paging_epoch IS NULL AND paging_legacy_claim = 0
+             AND state IN ('starting', 'stopping')",
+        params![id, key, sid, fence, origin.map(|(epoch, _)| epoch as i64),
+            origin.map(|(_, instance)| instance), origin.is_none()],
     )?;
     anyhow::ensure!(
         changed == 1,
@@ -127,7 +134,10 @@ pub(crate) fn bind_start_result(
         "task start changed runner assignment"
     );
     let origin = origin(tx, &row.id)?;
-    if origin.observed_epoch().is_some() || active_in(tx, &row.runner_key)? {
+    let head = Head::get(tx, &row.runner_key)?;
+    if origin.observed_epoch().is_some()
+        || head.as_ref().is_some_and(|h| h.session.instance.is_some())
+    {
         anyhow::ensure!(
             row.instance.as_deref().is_none_or(|i| i == result.instance),
             "task start result changed runner instance"
@@ -139,7 +149,7 @@ pub(crate) fn bind_start_result(
             "task start result came from another runner instance"
         );
         anyhow::ensure!(
-            Head::get(tx, &row.runner_key)?
+            head.as_ref()
                 .is_some_and(|h| h.session.epoch == epoch && h.session.instance == origin.instance),
             "task start claim has been superseded"
         );
@@ -154,6 +164,17 @@ pub(crate) fn bind_start_result(
          WHERE runner_tasks.id = ?1 AND p.runner_key = ?2 AND runner_tasks.start_ack = 0",
         params![row.id, row.runner_key],
     )?;
+    if origin.unbound_legacy(row)
+        && let Some(head) = head.filter(|h| h.session.instance.is_some() && h.next.page > 0)
+    {
+        // The open scan may already have enumerated this task while its
+        // origin was still unknown. Don't assign omission authority to it.
+        tx.execute(
+            "UPDATE runner_tasks SET paging_defer_epoch = ?2, paging_defer_snapshot = ?3
+             WHERE id = ?1",
+            params![row.id, head.session.epoch as i64, head.next.snapshot as i64],
+        )?;
+    }
     Ok(())
 }
 

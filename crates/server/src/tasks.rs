@@ -1661,6 +1661,7 @@ enum EntryAccess {
     Current,
     AssignmentChanged,
     Refused,
+    Deferred,
 }
 
 fn reconcile_entries_in(
@@ -1683,6 +1684,7 @@ fn reconcile_entries_in(
         };
         match access(&row, t)? {
             EntryAccess::Current => {}
+            EntryAccess::Deferred => continue,
             EntryAccess::AssignmentChanged => {
                 out.ended
                     .extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);

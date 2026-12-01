@@ -20,6 +20,7 @@ pub(super) fn init(conn: &Connection) -> rusqlite::Result<()> {
     for (name, kind) in [
         ("paging_epoch", "INTEGER"),
         ("paging_claim_instance", "TEXT"),
+        ("paging_legacy_claim", "INTEGER NOT NULL DEFAULT 0"),
         ("paging_seen_epoch", "INTEGER"),
         ("paging_seen_snapshot", "INTEGER"),
         ("paging_defer_epoch", "INTEGER"),
@@ -242,23 +243,48 @@ struct TaskOrigin {
     epoch: Option<u64>,
     instance: Option<String>,
     seen_epoch: Option<u64>,
+    seen_snapshot: Option<u64>,
+    legacy_claim: bool,
 }
 
 impl TaskOrigin {
     fn observed_epoch(&self) -> Option<u64> {
         self.epoch.or(self.seen_epoch)
     }
+
+    fn matches(&self, exchange: &Exchange<'_>, row: &TaskRow) -> bool {
+        let expected = self.instance.as_deref().or(row.instance.as_deref());
+        self.observed_epoch()
+            .is_none_or(|epoch| epoch == exchange.epoch)
+            && expected == Some(exchange.instance)
+            && row
+                .instance
+                .as_deref()
+                .is_none_or(|i| i == exchange.instance)
+    }
+
+    fn unbound_legacy(&self, row: &TaskRow) -> bool {
+        self.legacy_claim
+            && self.observed_epoch().is_none()
+            && self.instance.is_none()
+            && row.instance.is_none()
+            && !row.start_ack
+            && row.state.is_live()
+    }
 }
 
 fn origin(tx: &Connection, id: &str) -> rusqlite::Result<TaskOrigin> {
     tx.query_row(
-        "SELECT paging_epoch, paging_claim_instance, paging_seen_epoch FROM runner_tasks WHERE id = ?1",
+        "SELECT paging_epoch, paging_claim_instance, paging_seen_epoch, paging_seen_snapshot,
+                paging_legacy_claim FROM runner_tasks WHERE id = ?1",
         [id],
         |r| {
             Ok(TaskOrigin {
                 epoch: r.get::<_, Option<i64>>(0)?.map(|epoch| epoch as u64),
                 instance: r.get(1)?,
                 seen_epoch: r.get::<_, Option<i64>>(2)?.map(|epoch| epoch as u64),
+                seen_snapshot: r.get::<_, Option<i64>>(3)?.map(|snapshot| snapshot as u64),
+                legacy_claim: r.get(4)?,
             })
         },
     )
@@ -276,16 +302,6 @@ struct Exchange<'a> {
 }
 
 impl Exchange<'_> {
-    fn matches(&self, tx: &Connection, row: &TaskRow) -> rusqlite::Result<bool> {
-        let origin = origin(tx, &row.id)?;
-        let expected = origin.instance.as_deref().or(row.instance.as_deref());
-        Ok(origin
-            .observed_epoch()
-            .is_none_or(|epoch| epoch == self.epoch)
-            && expected == Some(self.instance)
-            && row.instance.as_deref().is_none_or(|i| i == self.instance))
-    }
-
     fn readable(&self, tx: &Connection, id: &str) -> rusqlite::Result<bool> {
         let Some(row) = get_in(tx, id)? else {
             return Ok(false);
@@ -293,7 +309,7 @@ impl Exchange<'_> {
         Ok(row.runner_key == self.key
             && row.state != TaskState::Lost
             && row.instance.as_deref() == Some(self.instance)
-            && self.matches(tx, &row)?
+            && origin(tx, &row.id)?.matches(self, &row)
             && assigned(tx, &row, self.key)?)
     }
 
@@ -318,9 +334,16 @@ impl Exchange<'_> {
                 if row.runner_key != self.key
                     || row.space_id != entry.space_id
                     || !assigned(tx, &row, self.key)?
-                    || !self.matches(tx, &row)?
                     || (!row.state.is_live() && entry.state == ReportedState::Running)
                 {
+                    out.refuse(&entry.id);
+                    continue;
+                }
+                let origin = origin(tx, &row.id)?;
+                if origin.unbound_legacy(&row) {
+                    continue;
+                }
+                if !origin.matches(self, &row) {
                     out.refuse(&entry.id);
                     continue;
                 }
@@ -329,6 +352,8 @@ impl Exchange<'_> {
                 }
                 if row.state.is_live()
                     && entry.state == ReportedState::Running
+                    && origin.seen_epoch == Some(self.epoch)
+                    && origin.seen_snapshot == Some(page.position.snapshot)
                     && !inner
                         .live
                         .contains_key(&(self.key.to_owned(), entry.id.clone()))
@@ -361,7 +386,13 @@ impl Exchange<'_> {
             if !assigned(tx, row, self.key)? {
                 return Ok(EntryAccess::AssignmentChanged);
             }
-            if !self.matches(tx, row)? {
+            let origin = origin(tx, &row.id)?;
+            if origin.unbound_legacy(row) {
+                // A real legacy claim may not have returned its instance
+                // yet. Ack the page without trusting this entry.
+                return Ok(EntryAccess::Deferred);
+            }
+            if !origin.matches(self, row) {
                 return Ok(EntryAccess::Refused);
             }
             if row.state.is_live() {
@@ -701,17 +732,42 @@ struct Publication {
 
 // New publications and unfinished batches join the same durable FIFO.
 // Only outstanding turns matter: an empty queue can start at zero again.
-// Keep SQLite from silently promoting integer overflow to a REAL (which
-// would lose ordering precision); an exhausted nonempty queue fails the
-// transaction rather than acknowledging an unordered publication.
-fn next_sweep_turn(tx: &Connection) -> anyhow::Result<i64> {
-    let tail: Option<i64> = tx.query_row(
-        "SELECT max(sweep_turn) FROM runner_task_publications",
-        [],
-        |r| r.get(0),
-    )?;
-    tail.map_or(Some(0), |last| last.checked_add(1))
-        .ok_or_else(|| anyhow::anyhow!("paged task sweep turn exhausted"))
+// SQLite orders BLOBs after integers and compares BLOBs bytewise. Widen to
+// a big-endian BLOB rather than letting SQLite promote overflow to REAL.
+// At an all-ones BLOB, its extension sorts after the shorter prefix.
+fn next_sweep_turn(tx: &Connection) -> anyhow::Result<rusqlite::types::Value> {
+    use rusqlite::types::Value as SqlValue;
+    let tail = tx
+        .query_row(
+            "SELECT sweep_turn FROM runner_task_publications
+         ORDER BY sweep_turn DESC, runner_key DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match tail {
+        None => SqlValue::Integer(0),
+        Some(SqlValue::Integer(i64::MAX)) => SqlValue::Blob(vec![0; 8]),
+        Some(SqlValue::Integer(last)) => SqlValue::Integer(last + 1),
+        Some(SqlValue::Blob(mut turn)) if !turn.is_empty() => {
+            let mut carry = true;
+            for byte in turn.iter_mut().rev() {
+                let (next, overflow) = byte.overflowing_add(1);
+                *byte = next;
+                carry = overflow;
+                if !carry {
+                    break;
+                }
+            }
+            if carry {
+                // The next block sorts after the all-ones prefix.
+                turn.fill(255);
+                turn.extend_from_slice(&[0; 8]);
+            }
+            SqlValue::Blob(turn)
+        }
+        _ => anyhow::bail!("invalid persisted paged task sweep turn"),
+    })
 }
 
 fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<TaskEnded>>> {

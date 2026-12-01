@@ -76,7 +76,7 @@ fn after(db: &Db, key: &str) -> Option<String> {
 }
 
 #[test]
-fn fresh_publications_cannot_jump_an_unfinished_sweep_even_after_restart() {
+fn fresh_publications_cannot_jump_an_unfinished_sweep_after_turn_rollover_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paging-fair.sqlite");
     let db = Db::open(&path).unwrap();
@@ -104,8 +104,26 @@ fn fresh_publications_cannot_jump_an_unfinished_sweep_even_after_restart() {
         .unwrap();
 
     publish(&db, &old);
+    db.lock()
+        .execute(
+            "UPDATE runner_task_publications SET sweep_turn = ?2 WHERE runner_key = ?1",
+            params![old, i64::MAX],
+        )
+        .unwrap();
+    drop(db);
+
+    let db = Db::open(&path).unwrap();
     batch(&db);
     assert_eq!(after(&db, &old), Some(wire::task_id(SWEEP_BATCH as u64)));
+    let turn = db
+        .lock()
+        .query_row(
+            "SELECT sweep_turn FROM runner_task_publications WHERE runner_key = ?1",
+            [&old],
+            |r| r.get::<_, rusqlite::types::Value>(0),
+        )
+        .unwrap();
+    assert_eq!(turn, rusqlite::types::Value::Blob(vec![0; 8]));
     publish(&db, &fresh);
     drop(db);
 
@@ -129,7 +147,10 @@ fn fresh_publications_cannot_jump_an_unfinished_sweep_even_after_restart() {
     assert!(after(&db, &fresh).is_some());
     batch(&db);
     assert!(after(&db, &fresh).is_none());
-    assert_eq!(next_sweep_turn(&db.lock()).unwrap(), 0);
+    assert_eq!(
+        next_sweep_turn(&db.lock()).unwrap(),
+        rusqlite::types::Value::Integer(0)
+    );
 }
 
 struct NoHuman;
@@ -143,8 +164,7 @@ impl HumanAuth for NoHuman {
     }
 }
 
-#[tokio::test]
-async fn stale_assignment_snapshot_cannot_open_accept_or_replay_a_page() {
+async fn state() -> AppState {
     let config = Config {
         bind: "127.0.0.1:0".parse().unwrap(),
         db_path: ":memory:".into(),
@@ -152,9 +172,222 @@ async fn stale_assignment_snapshot_cannot_open_accept_or_replay_a_page() {
         limits: Limits::default(),
         org_admins: vec![],
     };
-    let state = AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+    AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn legacy_claim_handover_defers_until_the_job_result_binds_the_instance() {
+    let state = state().await;
+    let sid = state.db.create_space("alice", "Web", 1).unwrap().id;
+    let token = crate::auth::new_runner_token().unwrap();
+    let generation = state
+        .db
+        .set_runner_token(&sid, &runner_token_hash(&token))
+        .unwrap()
+        .unwrap();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {token}").parse().unwrap(),
+    );
+    let runner = Runner {
+        credential: RunnerCredential::Dedicated,
+        spaces: vec![(sid.clone(), generation)],
+        protocol: 2,
+    };
+    let key = key_of(&runner);
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        ids.push(id);
+    }
+    let mut jobs = Vec::new();
+    for id in &ids[..2] {
+        let waiter = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let (job, offer) = claim(
+            &state,
+            runner.clone(),
+            &headers,
+            br#"{"runner":{"features":["tasks_v1"]}}"#,
+        )
         .await
         .unwrap();
+        assert_eq!(offer, None);
+        jobs.push((job.unwrap(), waiter));
+    }
+    let response = open(
+        State(state.clone()),
+        runner.clone(),
+        headers.clone(),
+        json!({"instance": INSTANCE, "previous_epoch": 0})
+            .to_string()
+            .into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let epoch = protocol::OpenReply::parse(
+        &axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap()
+    .epoch;
+    let entries: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id, "space_id": sid, "state": "running", "started_at": now_ms(),
+                "tail": "unverified tail", "output_bytes": 15,
+            })
+        })
+        .collect();
+    let page = |snapshot, number, final_page, entries: &[Value]| {
+        json!({
+            "instance": INSTANCE, "epoch": epoch, "page": {
+                "position": {"snapshot": snapshot, "page": number}, "gen": 2,
+                "final": final_page, "tasks": entries,
+            },
+        })
+        .to_string()
+    };
+    let report = async |body: &str| {
+        let response = post(
+            State(state.clone()),
+            runner.clone(),
+            headers.clone(),
+            body.to_owned().into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let (progress, orders) = protocol::Reply::parse(
+            &axum::body::to_bytes(response.into_body(), wire::MAX_REPORT_BYTES)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            progress.unwrap().disposition,
+            Disposition::Ack { .. }
+        ));
+        orders
+    };
+    let first = page(1, 0, false, &entries);
+    for _ in 0..2 {
+        // Includes exact replay before either result binds.
+        let orders = report(&first).await;
+        assert_eq!(orders.stop.as_slice(), std::slice::from_ref(&ids[2]));
+        assert_eq!(orders.forget, orders.stop);
+    }
+    for id in &ids[..2] {
+        let row = get_in(&state.db.lock(), id).unwrap().unwrap();
+        assert_eq!(row.state, TaskState::Starting);
+        assert!(row.instance.is_none() && row.reg_gen.is_none());
+        assert!(origin(&state.db.lock(), id).unwrap().seen_epoch.is_none());
+        assert!(state.tasks.live_output(&key, id).is_none());
+    }
+
+    let other = "ri-00000000000000bb";
+    for ((job, waiter), (id, instance)) in jobs.into_iter().zip(ids.iter().zip([INSTANCE, other])) {
+        let result = StartResult {
+            task_id: id.clone(),
+            instance: instance.into(),
+            generation: 1,
+            state: StartState::Running,
+            exit_code: None,
+            signal: None,
+            tail: "from result".into(),
+            output_bytes: 11,
+        };
+        complete(
+            &state,
+            runner.clone(),
+            &headers,
+            job.id,
+            crate::jobs::JobOutcome {
+                ok: true,
+                output: serde_json::to_string(&result).unwrap(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let accepted = waiter.await.unwrap();
+        let result = StartResult::parse(accepted.output.as_bytes()).unwrap();
+        assert!(matches!(
+            start_succeeded(&state, id, &key, result).await.unwrap(),
+            Started::Running(_)
+        ));
+    }
+    // Replaying a formerly deferred page must not install that old tail
+    // after binding, even if there is no cached output to protect.
+    state
+        .tasks
+        .lock()
+        .live
+        .remove(&(key.clone(), ids[0].clone()));
+    let orders = report(&first).await;
+    assert_eq!(orders.stop.len(), 2);
+    assert!(orders.stop.contains(&ids[1]) && orders.stop.contains(&ids[2]));
+    assert_eq!(orders.forget, orders.stop);
+    assert!(state.tasks.live_output(&key, &ids[0]).is_none());
+    report(&page(1, 1, true, &[])).await;
+    sweep_once(&state).await.unwrap();
+    for id in &ids[..2] {
+        assert_eq!(
+            get_in(&state.db.lock(), id).unwrap().unwrap().state,
+            TaskState::Running
+        );
+    }
+
+    let orders = report(&page(2, 0, true, &entries[..2])).await;
+    assert_eq!(orders.stop.as_slice(), std::slice::from_ref(&ids[1]));
+    assert_eq!(orders.forget, orders.stop);
+    sweep_once(&state).await.unwrap();
+    assert_eq!(
+        get_in(&state.db.lock(), &ids[0]).unwrap().unwrap().state,
+        TaskState::Running
+    );
+    assert_eq!(
+        get_in(&state.db.lock(), &ids[1])
+            .unwrap()
+            .unwrap()
+            .stop_reason
+            .as_deref(),
+        Some(reason::RUNNER_RESTARTED)
+    );
+}
+
+#[tokio::test]
+async fn stale_assignment_snapshot_cannot_open_accept_or_replay_a_page() {
+    let state = state().await;
     let token = new_registered_token().unwrap();
     let hash = runner_token_hash(&token);
     let mut headers = axum::http::HeaderMap::new();
