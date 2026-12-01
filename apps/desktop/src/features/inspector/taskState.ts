@@ -53,6 +53,7 @@ export function taskInspector(opts: {
   let pending: ReturnType<typeof setTimeout> | undefined;
   let lastReadAt = 0;
   let needsRead = true;
+  let focused: TaskInspectorTarget | null = null;
 
   function cancelRead() {
     reading?.abort();
@@ -73,6 +74,7 @@ export function taskInspector(opts: {
       problem.set(null);
       stops.set(new Map());
       reveal.set(null);
+      focused = null;
       scope.set(k && room ? { key: k, room, valid: sessionGuard(room.spaceId), access: 0, needsRecheck: false } : null);
     });
   });
@@ -94,6 +96,7 @@ export function taskInspector(opts: {
     count.set(null);
     stops.set(new Map());
     reveal.set(null);
+    focused = null;
     loadedPages = 0;
     if (untracked(problem)?.status !== status) recheckAccess(s);
   }
@@ -105,6 +108,10 @@ export function taskInspector(opts: {
     if (more && (showing !== "tab" || !prev?.nextCursor)) return;
     const requested = showing === "tab" ? untracked(reveal) : null;
     const seek = requested?.state === "searching" ? requested : null;
+    const reconciling = [...untracked(stops).values()].some(stop => stop.reconciling);
+    // A failed seek or stop reconciliation leaves the old pages on screen.
+    // A later page cannot reverify those rows or resolve either operation.
+    const append = more && !seek && !reconciling;
     const mine = new AbortController();
     const access = s.access;
     reading = mine;
@@ -114,12 +121,12 @@ export function taskInspector(opts: {
     const valid = () => reading === mine && same(s, access) && canRead() === showing;
     const cursors = new Set<string>();
     const rows = new Map<string, BackgroundTask>();
-    if (more) for (const row of prev!.tasks) rows.set(row.id, row);
-    let cursor = more ? prev!.nextCursor! : undefined;
+    if (append) for (const row of prev!.tasks) rows.set(row.id, row);
+    let cursor = append ? prev!.nextCursor! : undefined;
     let data: TaskPage;
     // Rebuild only the already-open depth, with fresh cursors. Never keep an
     // old later page (it could contain pruned, changed or newly unreadable rows).
-    const depth = more || showing === "strip" ? 1 : Math.max(loadedPages, 1);
+    const depth = append || showing === "strip" ? 1 : Math.max(loadedPages, 1) + (more ? 1 : 0);
     let pages = 0;
     const found = () => seek && rows.get(seek.target.taskId)?.roomId === seek.target.roomId;
     try {
@@ -141,7 +148,7 @@ export function taskInspector(opts: {
             if (!stop.pending && (stop.reconciling || !row || row.state === "stopping" || !taskIsLive(row.state))) next.delete(id);
           }
           stops.set(next);
-          loadedPages = more ? loadedPages + pages : pages;
+          loadedPages = append ? loadedPages + pages : pages;
           page.set({ ...data, tasks: [...rows.values()], nextCursor: cursor ?? null });
           if (seek && untracked(reveal) === seek) reveal.set({ target: seek.target, state: found() ? "found" : "missing" });
         }
@@ -252,11 +259,18 @@ export function taskInspector(opts: {
     requestReveal: (target: TaskInspectorTarget) => {
       const s = untracked(current);
       if (!s || target.spaceId !== s.room.spaceId || target.roomId !== s.room.roomId || !isBackgroundTaskId(target.taskId)) return false;
-      reveal.set({ target, state: "searching" });
+      reveal.set({ target: { ...target }, state: "searching" });
       if (canRead() === "tab") {
         cancelRead();
         void read();
       }
+      return true;
+    },
+    /** One focus per request, even if the card later mounts in another group. */
+    claimTaskFocus: (target: TaskInspectorTarget) => {
+      const request = untracked(reveal);
+      if (!untracked(current) || canRead() !== "tab" || request?.state !== "found" || request.target !== target || focused === target) return false;
+      focused = target;
       return true;
     },
     /** For task links, a late lookup may not take the user out of a newer view. */

@@ -181,7 +181,7 @@ export function TasksTab(props: {
     };
     return (
       <Column gap={1}>
-        <TaskFocusRegion target={focus()} label={cardLabel()}>
+        <TaskFocusRegion target={focus()} claim={store.claimTaskFocus} label={cardLabel()}>
           <BackgroundTaskCard testID={`task:${id()}`} title={title()} command={task().command} status={status(task())}
             accessibilityLabel={cardLabel()}
             meta={[task().agent?.handle ? `@${task().agent!.handle}` : task().agent?.name ?? "", starter(),
@@ -274,7 +274,7 @@ export function TasksTab(props: {
 }
 
 /** A transcript link makes just the matching card a reveal/focus destination. */
-function TaskFocusRegion(props: { target: TaskInspectorTarget | null; label: string; children?: JSX.Element }) {
+function TaskFocusRegion(props: { target: TaskInspectorTarget | null; claim: (target: TaskInspectorTarget) => boolean; label: string; children?: JSX.Element }) {
   const node = signal<ViewRef | null>(null);
   const reached = signal<TaskInspectorTarget | null>(null);
   effect(() => {
@@ -282,7 +282,7 @@ function TaskFocusRegion(props: { target: TaskInspectorTarget | null; label: str
     if (!target || !view || untracked(reached) === target || !appInUse()) return;
     let active = true;
     void view.measure().then(layout => {
-      if (!active || !layout || props.target !== target || !appInUse()) return;
+      if (!active || !layout || props.target !== target || !props.claim(target)) return;
       view.reveal({ vertical: "center", animated: false });
       view.focus();
       reached.set(target);

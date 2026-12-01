@@ -428,6 +428,42 @@ test("Tasks Stop 404 quarantines the whole snapshot when its list and membership
   await app.waitFor("text:Other private task");
 });
 
+test("Tasks Load more after a failed 409 reconciliation starts from page one and keeps Stop disabled", async () => {
+  const f = world();
+  let phase: "live" | "list-fails" | "reconcile" = "live";
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: (_, url) => {
+      if (phase === "live") return ok(tasksPage([taskRow(1, "Racing task")], "old"));
+      if (phase === "list-fails") return fail(503);
+      const cursor = url.searchParams.get("cursor");
+      if (cursor === "old") return ok(tasksPage([taskRow(2, "Wrong continuation")]));
+      if (cursor === "new") return ok(tasksPage([taskRow(3, "Next verified page")]));
+      return { ...ok(tasksPage([taskRow(1, "Racing task", { state: "exited", exit_code: 0 })], "new")), delay: 300 };
+    },
+    [`POST ${tasksPath}/${tid(1)}/stop`]: () => {
+      phase = "list-fails";
+      return fail(409);
+    },
+  });
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  const stop = `id:task:${tid(1)}:action:stop`;
+  await app.press(stop);
+  await app.waitFor("id:tasks-error");
+  expect(app.enabled(stop)).toBe(false);
+  phase = "reconcile";
+  const before = log.length;
+  await app.press("id:tasks-more");
+  expect(app.enabled(stop)).toBe(false);
+  await app.waitFor("text:Next verified page");
+  expect(log.slice(before).filter(r => r.path === tasksPath).map(r => r.search))
+    .toEqual(["?room_id=lobby&state=all", "?room_id=lobby&state=all&cursor=new"]);
+  expect(app.shows(stop)).toBe(false);
+  await app.press("id:tasks-ended:toggle");
+  await app.waitFor(`id:task:${tid(1)}:status >> text:Finished · exit 0`);
+});
+
 test("Tasks Show run does not select a late destination over newer room navigation", async () => {
   const f = world();
   f.addRoom("acme", { id: "newer", name: "Newer choice" });
@@ -500,6 +536,59 @@ test("Tasks transcript link reports an absent target without focusing a differen
   await app.press("id:tasks-ended:toggle");
   await app.waitFor("text:Not in this room");
   expect(app.shows(`id:task-focus:${tid(9)}`)).toBe(false);
+});
+
+test("Tasks Load more after a failed seek cannot focus a cached task that is no longer retained", async () => {
+  const f = world();
+  let phase: "cached" | "seek-fails" | "fresh" = "cached";
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: (_, url) => {
+      if (phase === "cached") return ok(tasksPage([taskRow(1, "Old cached task", { state: "exited" })], "old"));
+      if (phase === "seek-fails") return fail(503);
+      if (url.searchParams.has("cursor")) return ok(tasksPage([taskRow(3, "Fresh page two")]));
+      return ok(tasksPage([taskRow(2, "Fresh page one")], "new"));
+    },
+  });
+  const app = await signIn(f, { taskLinks: true, clock: true });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  await app.waitFor("id:tasks-more");
+  phase = "seek-fails";
+  await app.keyboard.press("alt+1");
+  await app.waitFor("id:tasks-error");
+  phase = "fresh";
+  const before = log.length;
+  await app.press("id:tasks-more");
+  await app.waitFor("id:tasks-target-missing");
+  await app.waitFor("text:Fresh page two");
+  expect(log.slice(before).filter(r => r.path === tasksPath).map(r => r.search))
+    .toEqual(["?room_id=lobby&state=all", "?room_id=lobby&state=all&cursor=new"]);
+  expect(app.shows(`id:task-focus:${tid(1)}`)).toBe(false);
+  expect(app.shows("text:Old cached task")).toBe(false);
+});
+
+test("Tasks transcript focus is consumed once and does not refocus when the card moves to Ended", async () => {
+  const f = world();
+  let running = true;
+  standard(f, {
+    [`GET ${tasksPath}`]: () => ok(tasksPage([
+      taskRow(1, "Moves between groups", running ? {} : { state: "exited", exit_code: 0 }),
+      taskRow(2, "Already ended task", { state: "exited" }),
+    ])),
+  });
+  const app = await signIn(f, { taskLinks: true, clock: true });
+  await inAcme(app);
+  await app.keyboard.press("alt+1");
+  await app.waitFor(`id:tasks-here >> id:task-focus:${tid(1)}`);
+  await app.press("id:tasks-ended:toggle");
+  await app.waitFor("text:Already ended task");
+  await app.type("id:composer", "draft");
+  running = false;
+  await app.wait(3_100);
+  await app.waitFor(`id:tasks-ended >> id:task:${tid(1)}`);
+  expect(app.shows(`id:task-focus:${tid(1)}`)).toBe(false);
+  await app.keyboard.press("x");
+  expect(app.value("id:composer")).toBe("draftx");
 });
 
 test("Tasks transcript link clears its pending cursor and old handler when the verified scope changes", async () => {
