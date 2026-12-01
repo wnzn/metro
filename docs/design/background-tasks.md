@@ -1,7 +1,9 @@
 # Design: background tasks and runner OS reporting (Metro 0.7.4)
 
 Status: **working design, not user documentation.** Nothing here is
-implemented. Whether this file ships is decided later. AGENTS.md is binding
+implemented. Whether this file ships is decided later. The owner decided
+the former open questions (§9) and added the composer command control
+(§10). AGENTS.md is binding
 wherever this design and it disagree; any disagreement is a bug in this file.
 
 ## 0. The request, as scenarios
@@ -182,15 +184,21 @@ fence, and the same lease rules as any job):
 
 1. Validate as `workspace.shell` (1..=16 KiB, no NUL) and `task_id` format;
    refuse an id this runner already holds.
-2. Refuse when the runner's task limit is reached (§9, Q2): the error names
-   the setting.
-3. Spawn exactly as the shell tool does (host: `/bin/sh -c` with the cleared
+2. There is **no limit** on how many tasks run (owner decision, §9 Q2).
+   Memory stays bounded per task (§3.3).
+3. Spawn as the shell tool does (host: `/bin/sh -c` with the cleared
    environment `PATH`, `HOME`, `LANG`, `TERM=dumb`, `METRO_SPACE_ROOT`;
-   Windows: `cmd.exe /d /s /c` with the Windows extras; docker: the shell
-   container with the root mounted read-write and `--network=none`), stdin
-   null, in its **own process group** (Unix `process_group(0)`) or **job
-   object** (Windows, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). Never a Metro
-   token in the environment (existing tests are extended to tasks).
+   Windows: `cmd.exe /d /s /c` with the Windows extras), stdin null, in its
+   **own process group** (Unix `process_group(0)`) or **job object**
+   (Windows, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). With docker the task
+   gets the shell container (root mounted read-write, same hardening:
+   read-only rootfs, `--cap-drop=ALL`, `no-new-privileges`, pids, memory and
+   CPU limits, unprivileged user) **with one difference: network access**
+   (owner decision, §9 Q6). Task containers omit `--network=none` and use
+   the docker daemon's default network. `workspace.shell` containers keep
+   `--network=none`. `exec::Mount` gains a `network: bool` field, true only
+   for tasks, and a test pins both. Never a Metro token in the environment
+   (the existing tests are extended to tasks).
 4. Register in the task table with the next `gen` (a per-process counter).
 5. Wait up to 2 s or until it exits, then answer:
    `{"task_id","instance","gen","state":"running"|"exited","exit_code"?,"signal"?,"tail","output_bytes"}`.
@@ -203,6 +211,10 @@ Docker containers for tasks get the extra labels
 
 ### 3.3 The task table and output
 
+- Memory is bounded **per task**: a 1 MiB output ring, a 4 KiB tail and
+  two reader threads or tasks. There is no task count limit and no
+  runner-side memory guard (owner decision). Total memory grows with the
+  number of tasks agents start; docs say so (§8.1).
 - One `TaskTable` per runner process (standalone) or per built-in runner
   record for the app's lifetime (desktop; see §3.7), holding, per task:
   Space id, process/group or job handle, container ref, `gen`, start time,
@@ -447,13 +459,10 @@ dropped when the run ends. It works like `steering::Inbox`:
 
 ### 4.5 Wake chains
 
-A task started by a wake run carries `wake_depth = depth of that run + 1`;
-a run started by a person has depth 0. When a task with
-`wake_depth ≥ task_wake_chain_limit` ends, its `task_ended` event is written
-but no wake is made. The room gets: "@builder wasn't woken again: N
-background tasks in a row ended and restarted without a person asking. Ask
-it again to continue." The limit is an organization setting (§9, Q3); a
-delivery into a live run is never limited.
+There is **no wake-chain limit** (owner decision, §9 Q3). Every task end
+that §4.2 doesn't exclude wakes the agent, including tasks started by a
+wake run. The tasks note (§5.5) tells the agent not to restart a task
+someone stopped unless asked, and any member can stop a looping task.
 
 ## 5. Server: storage, API, tools, events, prompt
 
@@ -480,7 +489,6 @@ CREATE TABLE IF NOT EXISTS runner_tasks (
     stop_reason    TEXT,
     stop_by_user   TEXT,                                -- person who pressed Stop
     stop_by_run    TEXT,                                -- run whose tool stopped it
-    wake_depth     INTEGER NOT NULL DEFAULT 0,
     output_bytes   INTEGER NOT NULL DEFAULT 0,
     final_tail     TEXT,
     created_at     INTEGER NOT NULL,
@@ -500,8 +508,8 @@ transaction:
 | Room or thread deleted (`thread_deletion.rs`) | delete the tasks and wakes of every deleted room or thread. The runner stops them at its next report. No wake (the room is gone). |
 | Assignment changed: detach, replace, revoke, runner deleted (the fence moves; `runners.rs`, `db.rs`) | running, starting and stopping tasks under the old fence → `stopped` / `runner_changed`, with `task_ended` events and wakes. The old runner is told to stop at its next report. |
 | Token rotation (fence unchanged) | nothing. A standalone runner restarted with the new token is a new instance, so its tasks become `lost`/`runner_restarted`. The desktop Reconnect keeps its tasks (§3.7). |
-| Member leaves or is removed | default: tasks keep running; a later wake is refused with the visible note (§4.1). See §9, Q1. |
-| Ended-task retention | sweeper (§9, Q4). |
+| Member leaves or is removed | tasks keep running; any member can stop them; when one ends the room gets the visible note instead of a wake (§4.1). Decided, §9 Q1. |
+| Ended-task retention | a sweeper deletes ended rows (and their final tail and any leftover wake row) after `ended_tasks_kept_days`; the list shows ended tasks for `ended_tasks_visible_hours`. Decided, §9 Q4. |
 
 ### 5.2 HTTP API (Space members; no admin bypass; outsiders and unknown ids 404)
 
@@ -582,10 +590,10 @@ tag, in the room or thread where the task started. Text is JSON:
  "started_by": {"id": "alice", "name": "Alice"},
  "runtime_ms": 734000, "output_bytes": 12345,
  "tail": "… ≤ 2 KiB …",
- "wake": "run" | "delivered" | "none" | "refused" | "chain_limit"}
+ "wake": "run" | "delivered" | "none" | "refused"}
 ```
 
-`wake` is final when written: `none` (§4.2) or `chain_limit`. Otherwise it
+`wake` is final when written only for `none` (§4.2). Otherwise it
 starts as `run`, and the outcome is visible through the run's `started`
 marker, the `steered` marker or the refusal note.
 
@@ -613,7 +621,9 @@ known; one sentence built from validated fields):
 - Windows: "This Space's runner is Windows (10.0.22631, x86_64);
   workspace_shell runs cmd.exe, so use Windows commands."
 - docker: "This Space's runner runs commands in a Linux container with
-  /bin/sh and no network access."
+  /bin/sh: workspace_shell has no network access, background tasks do."
+  (If task tools aren't offered, the sentence ends after "no network
+  access".)
 
 **Tasks note** (Tools segment, only when task tools are offered):
 
@@ -659,7 +669,13 @@ models are not carried over.
 
 Docs must say: a task runs with the runner user's access (other Spaces'
 folders too unless sandboxed), it keeps running after the run, members see
-its output, and anyone in the Space can stop it.
+its output, and anyone in the Space can stop it. With `METRO_SANDBOX=docker`,
+**background tasks can reach the network** (the docker daemon's default
+network: the internet, and the host's LAN and local services, as that
+network allows) while `workspace.shell` cannot. A sandboxed task can
+therefore send workspace contents anywhere it can reach, so the approver
+choice matters as much as on an unsandboxed runner. Container hardening is
+otherwise unchanged.
 
 ## 7. Desktop and web UI
 
@@ -675,7 +691,7 @@ new visual primitive lives in `src/ui/` and `theme/`.
 - Layout (`features/inspector/TasksTab.tsx`):
   1. **Runner line** (pinned): presence dot, runner name, platform
      ("Linux · Ubuntu 24.04.1 LTS · x86_64 · /bin/sh"; docker adds "·
-     container, no network").
+     container · tasks have network access").
   2. **Running here**: this room's or thread's live tasks.
   3. **Running elsewhere in this Space**: each with its room name and an
      **Open** action.
@@ -815,7 +831,11 @@ parsing like `api/inspector.ts`. `SpaceCapabilities.runner` gains
   assignment changes, retention.
 - `docs/messages.md`: `task_ended` rows and wake runs.
 - `docs/settings.md`: the agent tool toggle, inspector tab and strip fact,
-  the new admin settings.
+  the two retention settings, the composer's command control (§10) and the
+  renamed shell modes.
+- `docs/runner.md` and `docs/runners.md` also state that with the docker
+  sandbox, background tasks can reach the network and `workspace.shell`
+  can't, and that tasks have no count limit (memory is bounded per task).
 - `docs/next-source.md`: "in the source, not released".
 - `AGENTS.md`: a **Background tasks** rule block (states, who may stop, the
   wake rule, events never messages/history/indexed, the task channel, the
@@ -838,7 +858,9 @@ parsing like `api/inspector.ts`. `SpaceCapabilities.runner` gains
   instance change, unreachable sweep, idempotent end); hooks (Space, room,
   thread deletion, detach, revoke); `pending_wakes` claim-once across a
   simulated restart; batching; stale drop; wake refusal notes; live delivery
-  and hand-back; chain limit; the 0.7.4 migration (with shell, without
+  and hand-back; a wake-started task's end wakes again (no chain limit);
+  the retention sweeper; docker task containers have network and shell
+  containers don't; the 0.7.4 migration (with shell, without
   shell, unreadable); the stop API (member 202, outsider 404, ended 409);
   tools not offered without `tasks_v1`; prompt text; context breakdown.
 
@@ -868,12 +890,19 @@ parsing like `api/inspector.ts`. `SpaceCapabilities.runner` gains
    tasks.
 10. Delete the thread holding a task → the runner kills it; no event, no
     wake.
-11. Wake chain: with the limit set to 1, a wake-started task's end gives the
-    `chain_limit` note.
+11. Wake again: a task started by a wake run ends → it wakes again (no
+    chain limit).
 12. Agent `workspace_task_stop` within the wait → no wake.
 
 Add `tasks.py` to `ci.yml` beside `shell.py`. `webapp.browser-test.mjs`
 gains: open the Tasks tab, see a running task, press Stop, see "Stopped by".
+
+`tests/e2e/shell.py` gains the composer control (§10): the Space owner sets
+Deny all through `PUT …/shell-mode` → `shell_mode_changed` in that room → a
+`workspace_shell` call is refused; a member's PUT gets 403; a stale
+`policy_revision` gets 409; switching to Allow all leaves a pending approval
+pending. A docker-mode network check (task reaches a local HTTP fixture,
+shell can't) runs only in the existing docker CI segment.
 
 ### 8.4 Acceptance gates (record in `docs/acceptance.md`)
 
@@ -883,61 +912,215 @@ gains: open the Tasks tab, see a running task, press Stop, see "Stopped by".
   with a real dev server, Stop, a wake; macOS and Windows are listed
   **unverified** until a person runs them; crash cleanup on macOS.
 
-## 9. Open questions for the owner (each with a proposed default)
+## 9. Owner decisions (were open questions)
 
-1. **What happens to a person's tasks when they leave or are removed from
-   the Space?** *Default:* they keep running and are listed with "(left the
-   Space)"; anyone in the Space can stop them; their end gives the visible
-   "…wasn't told: … no longer a member" note and no run. Alternative: stop
-   them on leave or removal, like other per-person purges.
-2. **A limit on running tasks.** AGENTS.md forbids invented caps, but each
-   task holds a 1 MiB output buffer and processes on someone's machine.
-   *Default:* make it a setting, not a hard-coded cap, and flag it for the
-   owner: an org admin setting `max_running_tasks_per_space` (default 8,
-   range 1–64) checked at start, plus a runner-side setting for memory
-   (standalone `METRO_RUNNER_MAX_TASKS`, default 32; the built-in runner the
-   same default in its config). The error names the setting.
-3. **A wake-chain limit** (§4.5), so an agent that restarts a failing task
-   on every wake can't loop forever. *Default:* an org admin setting
-   `task_wake_chain_limit` (default 3, range 1–20), with the visible note
-   when it stops waking. It must be a setting, flagged for the owner.
-4. **How long ended tasks stay listed.** *Default:* the Tasks tab shows
-   ended tasks from the last 24 hours, and rows (with their final tail) are
-   deleted after 7 days. Both are org admin settings
-   (`ended_tasks_visible_hours`, `ended_tasks_kept_days`).
-5. **Runner updates and running tasks.** An update restarts the runner and
-   stops its tasks (the agent is woken with `runner_shutdown`). *Default:*
-   proceed when a person asks, but warn first where Metro can (desktop
-   update confirmation; Runner settings update button: "stops N background
-   tasks"); a standalone runner's own self-update waits for nothing.
-6. **Docker sandbox networking.** Task containers keep `--network=none`, so
-   a dev server in docker mode is unreachable from outside. *Default:* keep
-   it (secure; the prompt tells the agent). A port-publishing option would be
-   a separate operator setting later.
-7. **The lost timeout.** `LOST_AFTER` = 2 min without reports equals the
-   existing runner online window. *Default:* reuse it as a constant; make it
-   a setting only if the owner wants one.
+All decided by the owner; nothing here is open.
 
-## 10. Lanes
+1. **A member leaves or is removed:** their tasks keep running and are
+   listed with "(left the Space)". Any member can stop them. When one ends,
+   the room gets the visible "…wasn't told: … no longer a member" note
+   instead of a wake.
+2. **Running-task limit: none.** There's no per-Space setting and no
+   runner-side count or memory guard. Memory is bounded per task (1 MiB ring,
+   4 KiB tail), so no separate safety limit is needed. Docs say total memory
+   grows with the number of tasks.
+3. **Wake chains: no limit.** There's no setting and no stop-waking note
+   (§4.5).
+4. **Ended tasks:** shown for 24 h, deleted after 7 days. These are two org
+   admin settings in `/v1/admin/settings` and `/admin`:
+   `ended_tasks_visible_hours` (default 24, range 1–168) and
+   `ended_tasks_kept_days` (default 7, range 1–90).
+5. **Runner updates:** warn "Updating stops N background tasks", then
+   update. That's the desktop in-app update confirmation and the Runner
+   settings update action for a standalone runner. The runner stops tasks
+   gracefully (`runner_shutdown`, which wakes the agent). A self-update the
+   runner starts on its own waits for nothing.
+6. **Docker sandbox: background tasks get network access**, and
+   `workspace.shell` keeps `--network=none` (§3.2, §5.5, §6). Docs and the
+   security notes say so.
+7. **Lost timeout:** fixed at 2 minutes (`LOST_AFTER`), not a setting.
+
+## 10. Composer control for the Space's command policy
+
+### 10.1 The request, as scenarios
+
+The owner asked for "a control on the chat box (composer) to control the
+Space runner's Allow All, Ask for All, Classifier, or Deny All for tools".
+This is the Space's **effective shell policy mode** (`shell_mode`: allow,
+approve, classify, off), which gates `workspace.shell` and, from 0.7.4,
+`workspace_task_start`. Scenarios:
+
+1. The Space owner, whose Space has a dedicated runner, opens the control
+   in `#web`'s composer and picks **Deny all**. From now on agent commands
+   in every room are refused. A row in `#web` says "Alice set agent commands
+   to Deny all".
+2. Alice owns her desktop's built-in runner, attached to her Space and one
+   other. She picks **Allow all**. The control shows **Ask every time** with
+   a warning, because Allow all works only while the built-in runner serves
+   exactly one Space.
+3. Bob, a member, opens the control. He sees the current mode, the options
+   disabled and "Only Alice (the runner's owner) can change this."
+4. An organization runner: **Decisions checks** is shown disabled with
+   "Organization runners can't use Decisions checks."
+
+### 10.2 Placement and look (UI decision)
+
+- **Where:** in the composer's control row, beside the model picker
+  trigger, in **Space rooms, threads and reply-thread panes only**; never
+  personal Chat, Chat threads, DMs or Pages. It shows only when the Space has
+  a runner and the server reports `policy_revision` (§10.5). Otherwise it is
+  hidden: an old server, or no runner, where there is nothing to govern.
+- **Trigger:** a compact chip with the `server` icon and the **effective**
+  mode's short label: "Ask every time", "Allow all", "Decisions checks",
+  "Deny all". Tones: Deny all neutral, Ask neutral, Decisions neutral, Allow
+  all warning (commands run unattended). A downgraded mode shows the
+  effective label with a small warning dot. Accessible name: "Agent
+  commands: Ask every time. Change for this Space" (or "… Only Alice can
+  change this"). Tooltip: "Agent commands on this Space's runner".
+- **Menu** (an anchored popover, the same pattern as the model picker):
+  title "Agent commands", subtitle "Shell commands and background tasks on
+  <runner name>, for everyone in this Space". Then a radio list:
+
+  | Mode | Label | Detail |
+  | --- | --- | --- |
+  | allow | **Allow all** | Commands run without asking. |
+  | approve | **Ask every time** | Each command waits for an approver. |
+  | classify | **Decisions checks** | Decisions checks each command on <the runner owner's / the Space owner's> connection. Flagged or unclear ones wait for an approver. |
+  | off | **Deny all** | Agents can't run commands. |
+
+  For a registered runner with a per-Space override there is one more item
+  first: **Use runner default (Ask every time)**, which clears the mode
+  override. The override's approver, if any, stays.
+
+  Footer, two caption lines: "Approver: Space owner · change in Space
+  settings → Runner" (a link that opens it) and "Waiting approvals stay
+  until someone decides them."
+- **The same words everywhere:** `features/shellPolicy/copy.ts` `MODE_LABEL`
+  becomes Allow all / Ask every time / Decisions checks / Deny all, and
+  `MODE_HELP` matches the table, so Settings and the composer use one
+  vocabulary. (It is currently Always allow / Ask every time / Ask when
+  Decisions flags it / Off.)
+- **Downgrade:** under the list, from `downgraded_reason`, the existing
+  `downgradeText`: "A built-in runner allows commands only while it serves
+  exactly one Space, so each command asks." An organization runner's
+  Decisions checks item is disabled with `CLASSIFY_UNAVAILABLE`. The server
+  refuses to save classify there (unchanged).
+- **Read-only** (everyone who can't change it): the same menu with every
+  item disabled, the current one marked, and a note naming who can change it:
+  "Only the Space owner (Alice) can change this.", "Only Carol, the runner's
+  owner, can change this." or "Only organization admins can change this."
+- **Saving:** picking an item saves at once (no extra button). The chip
+  shows a busy state, then the new effective mode. Errors show inline in the
+  menu: a 409 says "The runner or its policy changed. Here's the current
+  setting." and reloads; 403 and 404 say what they say and reload. Keyboard:
+  arrow keys move, Enter or Space picks, Escape closes; the chip is a focus
+  stop.
+- **Web app:** the same; nothing is platform-gated.
+
+### 10.3 Who can change it (unchanged rights, no bypass)
+
+Exactly the people who can change it today:
+
+- **dedicated runner:** the Space owner (`space_shell_policy`);
+- **personal registered runner** (including the built-in one): its owner,
+  through the per-Space override (`runner_space_shell`), and only while they
+  are a Space member (the composer is inside the Space);
+- **organization runner:** any org admin who is a member of the Space, as
+  the per-Space override. Admins get no bypass into Spaces they aren't in.
+
+The runner's *default* policy and the approver are not editable here; they
+stay in Settings → Runners and Space settings → Runner.
+
+### 10.4 Pending approvals and running work when switching
+
+**A switch never decides waiting approvals.** Switching to Allow all
+doesn't approve them, and switching to Deny all doesn't deny them. Each
+waiting card stays until an eligible approver decides it or it expires.
+Reasons: an approval is an explicit decision by a person who may not be the
+person switching modes (with approver `members`); a mode change applies to
+the next command, as it does in Settings today; and auto-approving would
+run, without review, a command that was shown as needing approval.
+The menu footer says so. Running shell jobs and background tasks are
+unaffected. The new mode applies to each `workspace.shell` and
+`workspace_task_start` call from then on.
+
+### 10.5 API (server change, small)
+
+- `GET /v1/spaces/{sid}/runner` (members): the existing `shell` object gains
+  - `can_change`: whether the caller can change the mode here, computed with
+    the rules above;
+  - `changer`: `{"kind": "space_owner" | "runner_owner" | "org_admins",
+    "name": "Alice" | null}`. The name is given only for the Space owner or a
+    personal runner's owner, as members already see owners;
+  - `policy_revision`: an opaque string covering the assignment fence
+    (`runner_drop_before`), the runner id and the policy row's `updated_at`;
+  - `has_override` (registered runners) and `runner_default_mode`.
+- **New** `PUT /v1/spaces/{sid}/shell-mode`, body
+  `{"mode": "allow" | "approve" | "classify" | "off" | "inherit",
+  "room_id": "r-…", "policy_revision": "…"}` (`deny_unknown_fields`):
+  - Outsiders and unknown ids get 404. Not allowed gets 403 ("Only … can
+    change this"). No runner, or `inherit` on a dedicated runner, gets 409.
+    A stale `policy_revision` gets 409, nothing is written, and the response
+    carries the current view. `classify` on an organization runner gets 400
+    (the existing refusal).
+  - One immediate transaction rechecks membership and rights, compares the
+    revision, writes the dedicated policy or the registered per-Space
+    override (keeping the stored approver; `inherit` sets the mode to NULL
+    and deletes the row if both columns are NULL), and appends the marker
+    below.
+  - `room_id` must be a room or thread of the Space the caller can read.
+  - It returns the new `shell` view.
+- Existing endpoints are unchanged; Settings keeps using them. There is no
+  new bypass: the new route reuses `policy_in`, `managed_runner`-equivalent
+  checks and `refuse_org_classify`.
+
+### 10.6 Visible change
+
+The new event kind **`shell_mode_changed`**, author `system`, is written in
+the room or thread where the change was made, in the same transaction.
+Text JSON: `{"from": "approve", "to": "off", "effective": "off",
+"downgraded_reason": null, "by": {"id", "name"}, "runner_name"}`. It is an
+activity marker, never a message, model history or indexed, and not unread.
+It renders as a system row: "Alice set agent commands to **Deny all**" plus,
+when downgraded, "(works as Ask every time: …)". Changes made in Settings
+don't post a marker (there's no room context), as today.
+
+### 10.7 Tests
+
+- server unit: the rights matrix (dedicated owner and member; personal
+  runner owner, member, non-member admin; organization admin member and
+  non-admin); the revision race; inherit; classify refused on organization
+  runners; the downgraded view; the marker written once in the given room;
+  pending approvals untouched by a switch.
+- desktop: the chip is hidden in Chat and DMs and without a runner;
+  read-only copy; downgraded display; 409 reload; keyboard.
+- e2e: §8.3 (`shell.py` additions) and the browser test (the chip in a
+  room, the menu, saving).
+
+## 11. Lanes
 
 Every lane works through OpenChamber subagents. Reviews: Opus 5.5, then
 Astra 6.2, per lane, and again for the integrated branch. Only the
-orchestrator merges. A file shared between lanes is owned by one lane at a
-time and handed over when that lane merges (marked *then*).
+orchestrator merges. Everything stays on `feat/metro-help-docs` (one PR
+together with the Metro docs tools). A file shared between lanes is owned by
+one lane at a time and handed over when that lane merges (marked *then*).
 
 | Lane | Scope and files owned | Depends on | Model |
 | --- | --- | --- | --- |
 | **L1 Wire contract** | `crates/runner-ext/src/tasks.rs` (new), `runner-ext/src/lib.rs`: types, bounds, `Platform::sanitize`, parse/validate, tests | none | Opus 5.5 (validation of untrusted input) |
-| **L2 Standalone runner** | `crates/runner/src/{tasks.rs (new), exec.rs, tools.rs, runner.rs, client.rs, update.rs (claim body: platform, features), lib.rs, main.rs, config.rs (max tasks)}`; state file and docker sweep; tests | L1 | Opus 5.5 |
+| **L2 Standalone runner** | `crates/runner/src/{tasks.rs (new), exec.rs (task containers with network; `Mount.network`), tools.rs, runner.rs, client.rs, update.rs (claim body: platform, features; graceful stop before self-update), lib.rs, main.rs}`; state file and docker sweep; tests | L1 | Opus 5.5 |
 | **L3 Desktop built-in runner** | `crates/connector/src/desktop_tools/{tasks.rs (new), shell.rs (factor platform), runner.rs, hosted.rs}`; platform detection (macOS sysctl, Windows RtlGetVersion); Windows and macOS tests | L1 | Opus 5.5 |
-| **L4 Server tasks core** | `crates/server/src/tasks.rs` (new: tables, report endpoint, reconciliation, lost sweeper, list/stop API, in-memory tails, read orders), `updates.rs` (parse platform/features), `runner_caps.rs` (`runner_hosts`, capability view), hooks in `spaces.rs`, `thread_deletion.rs`, `runners.rs`, `db.rs` (assignment changes), `lib.rs` (router, state) *then L6*; tests | L1 | Opus 5.5 |
-| **L5 Server agent integration** | `crates/server/src/{tools.rs, agent.rs (runner binding, offering) then L6, shell.rs (background flag), prompt.rs then L6, context_breakdown.rs, space_agents.rs (entry, default, 0.7.4 migration), db.rs (migration call; after L4)}`; tests | L4 | Opus 5.5 (approvals and prompt) |
-| **L6 Server wakes** | `crates/server/src/task_wakes.rs` (new: `pending_wakes`, resume, batching, notices registry, refusal notes, chain limit), `agent.rs` (`Planned::Wake`, `task_turn`, notice hook), `db.rs` `Activity.woken_by`, `prompt.rs` core "who spoke", `decisions.rs` (startup ordering only), `main.rs`/`lib.rs` startup call, `admin_settings.rs` (Q2–Q4 settings); tests | L4, L5 | Opus 5.5 |
+| **L4 Server tasks core** | `crates/server/src/tasks.rs` (new: tables, report endpoint, reconciliation, lost sweeper, list/stop API, in-memory tails, read orders, retention sweeper), `admin_settings.rs` (the two retention settings), `updates.rs` (parse platform/features), `runner_caps.rs` (`runner_hosts`, capability view), hooks in `spaces.rs`, `thread_deletion.rs`, `runners.rs`, `db.rs` (assignment changes), `lib.rs` (router, state) *then L6*; tests | L1 | Opus 5.5 |
+| **L5 Server agent integration** | `crates/server/src/{tools.rs, agent.rs (runner binding, offering) then L6, shell.rs (background flag) then L10, prompt.rs (runner OS sentence with the docker network wording, tasks note) then L6, context_breakdown.rs, space_agents.rs (entry, default, 0.7.4 migration), db.rs (migration call; after L4)}`; tests | L4 | Opus 5.5 (approvals and prompt) |
+| **L6 Server wakes** | `crates/server/src/task_wakes.rs` (new: `pending_wakes`, resume, batching, notices registry, refusal notes), `agent.rs` (`Planned::Wake`, `task_turn`, notice hook), `db.rs` `Activity.woken_by`, `prompt.rs` core "who spoke", `decisions.rs` (startup ordering only), `main.rs`/`lib.rs` startup call; tests | L4, L5 | Opus 5.5 |
+| **L10 Server command-mode control** | `crates/server/src/shell.rs` (view fields `can_change`, `changer`, `policy_revision`, `has_override`, `runner_default_mode`; `PUT /v1/spaces/{sid}/shell-mode`; the marker), `runners.rs` (`get_space_runner` passes the caller), `db.rs` (`kind::SHELL_MODE_CHANGED`); tests | L5 (`shell.rs` handoff) | Opus 5.5 (authorization) |
 | **L7a Desktop Tasks UI** | `apps/desktop/src/api/tasks.ts` (new), `api/inspector.ts` (platform/tasks fields), `features/inspector/{TasksTab.tsx (new), Inspector.tsx, state.ts}`, tests | L4 API frozen | Sonnet 5.5 (medium) |
-| **L7b UI primitives** | `apps/desktop/src/ui/inspector.tsx` (`TaskCard`), `src/ui/index.ts`, `theme/` tokens if any, fixtures | none (props agreed in §7.1) | Sonnet 5.5 |
-| **L7c Transcript and settings UI** | `features/transcriptRows.ts`, `features/eventKinds.ts`, `features/activity/*` (task row, woken-by header, steered-to-task), the shell approval card, `features/space/SpaceManagementPages.tsx`, `RunnersSettings.tsx`, `installedRunner/InstalledRunnerSection.tsx`, agent tool copy (`toolInfo`), desktop update warning copy | L4, L6 event shapes | Sonnet 5.5 for the transcript rows; Sol 6.2 for OS rows and copy |
-| **L8 End to end** | `tests/e2e/tasks.py` (new), `smoke.py` helpers if needed, `.github/workflows/ci.yml` step, `tests/e2e/webapp.browser-test.mjs` addition | L2, L4–L7 | Sol 6.2 |
-| **L9 Docs** | `docs/*.md` listed in §8.1, `AGENTS.md`, `docs/acceptance.md` records | behaviour merged | Opus 5.5 |
+| **L7b UI primitives** | `apps/desktop/src/ui/inspector.tsx` (`TaskCard`), `src/ui/composerPolicyTrigger.tsx` (new chip and menu primitive for L7d), `src/ui/index.ts`, `theme/` tokens if any, fixtures | none (props agreed in §7.1 and §10.2) | Sonnet 5.5 |
+| **L7c Transcript and settings UI** | `features/transcriptRows.ts`, `features/eventKinds.ts`, `features/activity/*` (task row, woken-by header, steered-to-task, the `shell_mode_changed` row), the shell approval card, `features/space/SpaceManagementPages.tsx`, `RunnersSettings.tsx`, `installedRunner/InstalledRunnerSection.tsx`, agent tool copy (`toolInfo`), update warning copy | L4, L6, L10 event shapes | Sonnet 5.5 for the transcript rows; Sol 6.2 for OS rows and copy |
+| **L7d Composer command control** | `features/shellPolicy/{ComposerShellControl.tsx (new), runnerShellState.ts, copy.ts (one vocabulary)}`, `api/shell.ts` (new fields, `setShellMode`), the mount point in the Space composer (`features/composerModels/index.tsx` row or the Space composer, whichever renders the control row), tests | L10 API, L7b primitive | Sonnet 5.5 (medium: state, permissions, 409 handling); the `copy.ts` rename can go to Sol 6.2 |
+| **L8 End to end** | `tests/e2e/tasks.py` (new), `tests/e2e/shell.py` (composer API scenarios), `smoke.py` helpers if needed, `.github/workflows/ci.yml` step, `tests/e2e/webapp.browser-test.mjs` additions (Tasks tab, composer chip) | L2, L4–L7d, L10 | Sol 6.2 |
+| **L9 Docs** | `docs/*.md` listed in §8.1, `AGENTS.md` (background tasks rules, docker network rule, 0.7.4 migration, composer control and `shell_mode_changed`), `docs/acceptance.md` records | behaviour merged | Opus 5.5 |
 
-Order: L1 → (L2, L3, L4, L7b in parallel) → L5 → L6 → (L7a, L7c) → L8 →
-L9. L7a can start against the §5.2 shape with a fixture before L4 merges.
+Order: L1 → (L2, L3, L4, L7b in parallel) → L5 → (L6, L10) → (L7a, L7c,
+L7d) → L8 → L9. L7a and L7d can start against the §5.2 and §10.5 shapes
+with fixtures before their server lanes merge.
