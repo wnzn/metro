@@ -48,6 +48,8 @@ export function taskInspector(opts: {
   let loadedPages = 0;
   let reading: AbortController | null = null;
   let pending: ReturnType<typeof setTimeout> | undefined;
+  let lastReadAt = 0;
+  let needsRead = true;
 
   function cancelRead() {
     reading?.abort();
@@ -99,6 +101,8 @@ export function taskInspector(opts: {
     const mine = new AbortController();
     const access = s.access;
     reading = mine;
+    lastReadAt = Date.now();
+    needsRead = false;
     busy.set(true);
     const valid = () => reading === mine && same(s, access) && canRead() === showing;
     const cursors = new Set<string>();
@@ -146,14 +150,22 @@ export function taskInspector(opts: {
   }
 
   // The strip has no interval. Returning to the app or reopening a tab starts
-  // a fresh read, and hiding it aborts any list read/cursor walk already out.
+  // a fresh read only when due. Hiding it aborts any list read/cursor walk.
   let visibleGeneration = 0;
+  let previous: { scope: Scope | null; mode: Mode | null } | undefined;
   effect(() => {
-    if (!current() || !mode() || !appInUse()) return;
-    const showing = mode();
-    untracked(() => void read());
+    const s = current(), showing = mode(), active = appInUse();
+    if (previous?.scope !== s || previous?.mode !== showing) needsRead = true;
+    previous = { scope: s, mode: showing };
+    if (!s || !showing || !active) return;
+    if (needsRead || Date.now() - lastReadAt >= 30_000) untracked(() => void read());
     const timer = showing === "tab" ? setInterval(() => void read(), 3_000) : undefined;
-    return () => { visibleGeneration++; clearInterval(timer); cancelRead(); };
+    return () => {
+      visibleGeneration++;
+      clearInterval(timer);
+      if (reading || pending !== undefined) needsRead = true;
+      cancelRead();
+    };
   });
   let observed: { s: Scope | null; showing: Mode | null; marker: unknown; ends: number } | undefined;
   effect(() => {
@@ -163,7 +175,8 @@ export function taskInspector(opts: {
     observed = { s, showing, marker, ends };
     if (!s || !showing || !before || before.s !== s || before.showing !== showing) return;
     if (marker === before.marker && (showing !== "strip" || ends === before.ends)) return;
-    if (pending !== undefined || !canRead()) return;
+    if (!canRead()) { needsRead = true; return; }
+    if (pending !== undefined) return;
     pending = setTimeout(() => {
       pending = undefined;
       void read();
@@ -196,14 +209,14 @@ export function taskInspector(opts: {
       if (p.status === 409) {
         setStop(id, { pending: false, reconciling: true });
       } else if (p.status === 404) {
-        const data = untracked(page);
-        if (data) page.set({ ...data, tasks: data.tasks.filter(t => t.id !== id) });
-        setStop(id, null);
+        // The same 404 is used for an absent task and lost membership.
+        // Nothing from this snapshot can stay visible until a fresh list.
+        deny(s, p.status);
         if (canRead() === "tab") announce("That task is gone.");
-        recheckAccess(s);
       } else if (accessDenied(p)) {
         deny(s, p.status);
         problem.set(p);
+        needsRead = true;
         return;
       } else {
         setStop(id, { pending: false, problem: p });
@@ -213,6 +226,7 @@ export function taskInspector(opts: {
     // A pre-stop list response can't replace the acknowledgement or restore
     // a gone card. If hidden now, the next open will do this read instead.
     cancelRead();
+    needsRead = true;
     void read();
   }
 

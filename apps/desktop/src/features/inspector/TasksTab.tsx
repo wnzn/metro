@@ -109,8 +109,8 @@ export function TasksTab(props: {
         const run = await readHostedAccess(c, () => c.getRun(task.runId!));
         if (!current()) return;
         if (run.spaceId !== sid || run.roomId !== task.roomId) throw new Error("That run belongs to another conversation.");
-        props.onLeave?.();
-        await openRun(run);
+        const onLeave = props.onLeave;
+        if (await openRun(run, () => !!current())) onLeave?.();
         return;
       }
       if (await readHostedAccess(c, () => openExactRoom(sid, task.roomId, () => !!current()))) {
@@ -148,7 +148,7 @@ export function TasksTab(props: {
       if (taskIsLive(task().state)) out.push({
         id: "stop", kind: "stop", label: "Stop", busyLabel: "Stopping…",
         accessibilityLabel: `Stop background task ${title()}`, busy: stopping(),
-        disabled: !appInUse(), onPress: () => void store.stop(id()),
+        disabled: !appInUse() || !!stop()?.reconciling, onPress: () => void store.stop(id()),
       });
       if (elsewhere) out.push({
         id: "open", kind: "open", label: "Open", accessibilityLabel: `Open ${roomLabel(task())}`,

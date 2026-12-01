@@ -207,8 +207,9 @@ export function Inspector(props: { place: InspectorPlace }) {
     mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
   });
   const taskCaps = resource<SpaceCapabilities>({
-    key: () => { const r = taskRoom(); return r && wants("tasks") && !appSettingsOpen() && appInUse() ? `task-caps:${r.spaceId}` : null; },
+    key: () => { const r = taskRoom(); return r && wants("tasks") && !appSettingsOpen() ? `task-caps:${r.spaceId}` : null; },
     load: (c, s) => c.spaceCapabilities(untracked(taskRoom)!.spaceId, s),
+    activeOnly: true,
     refreshMs: () => 30_000,
   });
   effect(() => {

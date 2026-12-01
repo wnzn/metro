@@ -219,6 +219,8 @@ export function resource<T>(opts: {
   key: () => string | null;
   load: (client: Client, signal: AbortSignal) => Promise<T>;
   refreshMs?: () => number | null;
+  /** Defer even the first read of a newly shown key while inactive. */
+  activeOnly?: boolean;
   /** Back in use, read again if the last read is at least this old (in ms). */
   returnMs?: number;
   triggers?: readonly Trigger[];
@@ -233,6 +235,7 @@ export function resource<T>(opts: {
   let missed = false;
   let pending: ReturnType<typeof setTimeout> | null = null;
   const run = (key: string, quiet: boolean) => {
+    if (opts.activeOnly && !appInUse()) { missed = true; return; }
     const client = apiClient();
     if (!client) return;
     controller?.abort();
@@ -275,7 +278,7 @@ export function resource<T>(opts: {
       // A new key is read by the effect above.
       const age = Date.now() - lastRead;
       const due = missed || every !== null && age >= every || opts.returnMs !== undefined && age >= opts.returnMs;
-      if (lastKey === current && due) run(current, true);
+      if (due && (lastKey === current || opts.activeOnly && missed)) run(current, true);
     });
     if (every === null) return;
     const timer = setInterval(() => run(current, true), every);

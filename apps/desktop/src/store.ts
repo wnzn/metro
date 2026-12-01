@@ -2280,15 +2280,21 @@ async function sendDraft(intent: DraftSend): Promise<void> {
 // ------------------------------------------------------------------ runs and dispatch (Chat meta controls)
 
 /** Opens the room or thread a run works in. */
-export async function openRun(run: Run): Promise<void> {
+export async function openRun(run: Run, stillHere?: () => boolean): Promise<boolean> {
+  if (stillHere && !stillHere()) return false;
   const space = spaces().find((s) => s.id === run.spaceId);
   if (!space) {
     runsError.set("That run belongs to a Space you're no longer a member of.");
-    return;
+    return false;
   }
-  lastRoomBySpace.set(run.spaceId, run.roomId);
-  await selectSpace(run.spaceId);
-  if (activeSpaceId() !== run.spaceId) return;
+  // A scoped link starts in its verified Space. Don't update its remembered
+  // room (or start a second navigation) before the exact destination wins.
+  if (!stillHere) {
+    lastRoomBySpace.set(run.spaceId, run.roomId);
+    await selectSpace(run.spaceId);
+  }
+  if (activeSpaceId() !== run.spaceId) return false;
+  const generation = navigationGeneration;
   if (!rooms().some((r) => r.id === run.roomId)) {
     try {
       await refreshLists(true); // a thread created moments ago
@@ -2296,8 +2302,13 @@ export async function openRun(run: Run): Promise<void> {
       /* the loop reports connection problems */
     }
   }
-  if (rooms().some((r) => r.id === run.roomId)) selectRoom(run.roomId);
-  else notice.set("That room or thread isn't visible to you (yet).");
+  if (stillHere && (!stillHere() || generation !== navigationGeneration || activeSpaceId() !== run.spaceId)) return false;
+  if (rooms().some((r) => r.id === run.roomId)) {
+    selectRoom(run.roomId);
+    return true;
+  }
+  notice.set("That room or thread isn't visible to you (yet).");
+  return false;
 }
 
 // This epoch records user intent, not cache/permission cleanup of the selected target.

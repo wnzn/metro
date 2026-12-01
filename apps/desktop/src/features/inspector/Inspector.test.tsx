@@ -258,6 +258,7 @@ test("Tasks omits the strip count without support, and explains what the tab is 
   expect(app.shows("id:inspector-fact:tasks")).toBe(false);
   runner = reportedRunner;
   await app.setLifecycle("inactive");
+  await app.wait(30_000);
   await app.setLifecycle("active");
   await app.waitFor("id:inspector-fact:tasks >> text:No tasks");
 });
@@ -266,14 +267,20 @@ test("Tasks Stop works for a member, reconciles a 409 quietly, removes a 404, an
   const f = world();
   let rows = [taskRow(1, "Accept"), taskRow(2, "Race"), taskRow(3, "Gone"), taskRow(4, "Retry")];
   let retries = 0;
+  let reconciling = false;
   const log = standard(f, {
-    [`GET ${tasksPath}`]: () => ok(tasksPage(rows)),
+    [`GET ${tasksPath}`]: () => {
+      const delay = reconciling ? 750 : undefined;
+      reconciling = false;
+      return { ...ok(tasksPage(rows)), delay };
+    },
     [`POST ${tasksPath}/${tid(1)}/stop`]: () => {
       rows = rows.map(r => r.id === tid(1) ? { ...r, state: "stopping" } : r);
       return { status: 202, body: { state: "stopping" } };
     },
     [`POST ${tasksPath}/${tid(2)}/stop`]: () => {
       rows = rows.map(r => r.id === tid(2) ? { ...r, state: "exited", exit_code: 0 } : r);
+      reconciling = true;
       return fail(409);
     },
     [`POST ${tasksPath}/${tid(3)}/stop`]: () => {
@@ -290,6 +297,8 @@ test("Tasks Stop works for a member, reconciles a 409 quietly, removes a 404, an
   await app.waitFor(`id:task:${tid(1)}:status >> text:Stopping…`);
   expect(log.find(r => r.path === `${tasksPath}/${tid(1)}/stop`)?.body).toEqual({});
   await stop(2);
+  expect(app.shows(`id:task:${tid(2)}:action:stop`)).toBe(true);
+  expect(app.enabled(`id:task:${tid(2)}:action:stop`)).toBe(false);
   await app.waitFor(`id:task:${tid(2)}:action:stop`, { state: "gone" });
   expect(app.shows("id:tasks-error")).toBe(false);
   expect(app.shows(`id:task-stop-error:${tid(2)}`)).toBe(false);
@@ -312,6 +321,15 @@ test("Tasks only polls the visible tab in use and the strip has no polling timer
   const strip = reads();
   await app.wait(10_000);
   expect(reads()).toBe(strip);
+  await app.setLifecycle("inactive");
+  await app.wait(10_000);
+  await app.setLifecycle("active");
+  await app.wait(100);
+  expect(reads()).toBe(strip); // returning within 30 s isn't a new reason to read
+  await app.setLifecycle("inactive");
+  await app.wait(30_000);
+  await app.setLifecycle("active");
+  await app.waitUntil(() => reads() > strip);
   await openTab(app, "tasks");
   await app.waitFor("text:Live");
   const open = reads();
@@ -322,6 +340,9 @@ test("Tasks only polls the visible tab in use and the strip has no polling timer
   await app.wait(10_000);
   expect(reads()).toBe(inactive);
   await app.setLifecycle("active");
+  await app.wait(100);
+  expect(reads()).toBe(inactive);
+  await app.wait(3_000);
   await app.waitUntil(() => reads() > inactive);
   await openTab(app, "context");
   const hidden = reads();
@@ -374,6 +395,73 @@ test("Tasks stops showing private task rows and rechecks membership on refusal",
   await app.waitFor("id:space:acme", { state: "gone" });
   const refused = log.findIndex(r => r.path.endsWith("/stop"));
   expect(log.slice(refused + 1).some(r => r.path === "/v1/spaces")).toBe(true);
+});
+
+test("Tasks Stop 404 quarantines the whole snapshot when its list and membership recheck fail", async () => {
+  const f = world();
+  let failed = false;
+  const base = f.network[`GET ${BASE}/v1/*`]!;
+  f.network[`GET ${BASE}/v1/*`] = req => failed && new URL(req.url).pathname === "/v1/spaces" ? fail(503) : base(req);
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: () => failed ? fail(503) : ok(tasksPage([taskRow(1, "Selected task"), taskRow(2, "Other private task")])),
+    [`POST ${tasksPath}/${tid(1)}/stop`]: () => {
+      failed = true;
+      return fail(404);
+    },
+  });
+  const app = await signIn(f, { user: "bob" });
+  await inAcme(app);
+  await app.waitFor("id:inspector-fact:tasks >> text:3 tasks");
+  await openTab(app, "tasks");
+  await app.waitFor("text:Other private task");
+  await app.press(`id:task:${tid(1)}:action:stop`);
+  await app.waitFor("id:tasks-error");
+  expect(app.shows(`id:task:${tid(1)}`)).toBe(false);
+  expect(app.shows(`id:task:${tid(2)}`)).toBe(false);
+  expect(app.shows("id:tasks-runner")).toBe(false);
+  const refused = log.findIndex(r => r.path.endsWith("/stop"));
+  expect(log.slice(refused + 1).map(r => r.path)).toContain("/v1/spaces");
+  await app.press("id:inspector-minimize");
+  expect(app.shows("id:inspector-fact:tasks")).toBe(false);
+  failed = false;
+  await openTab(app, "tasks");
+  await app.waitFor("text:Other private task");
+});
+
+test("Tasks Show run does not select a late destination over newer room navigation", async () => {
+  const f = world();
+  f.addRoom("acme", { id: "newer", name: "Newer choice" });
+  f.post("acme/newer", { kind: "message", actor: "bob", text: "Newer transcript" });
+  let resolving = false;
+  const log = standard(f, {
+    [`GET ${tasksPath}`]: () => ok(tasksPage([taskRow(1, "Elsewhere run", { room_id: "yet-unlisted", run_id: "run-late" })])),
+    "GET /v1/runs/run-late": () => {
+      resolving = true;
+      f.addRoom("acme", { id: "yet-unlisted", name: "Late destination" });
+      f.post("acme/yet-unlisted", { kind: "message", actor: "bob", text: "Late transcript" });
+      return ok({ id: "run-late", space_id: "acme", room_id: "yet-unlisted", status: "completed", actor: "bob", task: "Watch build" });
+    },
+    "GET /v1/spaces/acme/rooms": () => ({
+      ...ok({ rooms: f.state.rooms.get("acme") }),
+      delay: resolving ? 2_000 : undefined,
+    }),
+  });
+  const app = await signIn(f, { clock: true });
+  await inAcme(app);
+  await openTab(app, "tasks");
+  await app.waitFor("text:Elsewhere run");
+  expect(app.shows("id:room:yet-unlisted")).toBe(false);
+  await app.press(`id:task:${tid(1)}:action:run`);
+  await app.waitUntil(() => {
+    const run = log.findIndex(r => r.path === "/v1/runs/run-late");
+    return run >= 0 && log.slice(run + 1).some(r => r.path === "/v1/spaces/acme/rooms");
+  });
+  await app.press("id:room:newer");
+  await app.waitFor("text:Newer transcript");
+  await app.wait(2_500);
+  await app.waitFor("id:room:yet-unlisted"); // the delayed list itself was usable
+  expect(app.shows("text:Newer transcript")).toBe(true);
+  expect(app.shows("text:Late transcript")).toBe(false);
 });
 
 test("the wire shapes decode, and unknown labels or statuses never leak through", () => {
