@@ -625,6 +625,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runner_without_reporting_skips_background_start_but_can_claim_following_job() {
+        let q = queue();
+        let version = RunnerVersion {
+            generation: 1,
+            drop_before: 1,
+        };
+        let spaces = vec![("s".into(), version)];
+        let first = q
+            .enqueue_at("s", version, metro_runner_ext::tasks::START_JOB, json!({}))
+            .unwrap();
+        let second = q
+            .enqueue_at("s", version, "workspace.list", json!({}))
+            .unwrap();
+        let job = q.claim_reporting_at(D, &spaces, false).unwrap();
+        assert_eq!(job.tool, "workspace.list");
+        q.complete_at(D, &spaces, &job.id, ok("list")).unwrap();
+        assert_eq!(second.await.unwrap().output, "list");
+        assert!(q.claim_reporting_at(D, &spaces, false).is_none());
+        let job = q.claim_reporting_at(D, &spaces, true).unwrap();
+        assert_eq!(job.tool, metro_runner_ext::tasks::START_JOB);
+        q.complete_at(D, &spaces, &job.id, ok("start")).unwrap();
+        assert_eq!(first.await.unwrap().output, "start");
+    }
+
+    #[tokio::test]
     async fn claim_and_complete_within_one_space() {
         let q = queue();
         let runner = q.clone();

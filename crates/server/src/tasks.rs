@@ -1935,29 +1935,41 @@ fn verify_legacy_auth(
     auth: &ReportAuth,
     key: &str,
 ) -> rusqlite::Result<Result<(), ReportRefused>> {
-    let authenticated = verify_report_auth(tx, auth)?;
-    if authenticated.is_ok() && paging::active_in(tx, key)? {
+    if !live_report_credential(tx, auth)? {
+        return Ok(Err(ReportRefused::Credential));
+    }
+    if paging::active_in(tx, key)? {
         return Ok(Err(ReportRefused::Paged));
     }
-    Ok(authenticated)
+    verify_report_assignment(tx, auth)
 }
 
-fn verify_report_auth(
+fn live_report_credential(tx: &Connection, auth: &ReportAuth) -> rusqlite::Result<bool> {
+    match &auth.credential {
+        RunnerCredential::Registered { runner_id } => tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runners WHERE id = ?1 AND token_hash = ?2)",
+            params![runner_id, auth.token_hash],
+            |r| r.get(0),
+        ),
+        RunnerCredential::Dedicated => {
+            let Some((sid, _)) = auth.spaces.first() else {
+                return Ok(false);
+            };
+            tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM spaces WHERE id = ?1 AND runner_token_hash = ?2)",
+                params![sid, auth.token_hash],
+                |r| r.get(0),
+            )
+        }
+    }
+}
+
+fn verify_report_assignment(
     tx: &Connection,
     auth: &ReportAuth,
 ) -> rusqlite::Result<Result<(), ReportRefused>> {
     let mut now_serving: Vec<(String, u64)> = match &auth.credential {
         RunnerCredential::Registered { runner_id } => {
-            let owner: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM runners WHERE token_hash = ?1",
-                    [&auth.token_hash],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if owner.as_deref() != Some(runner_id.as_str()) {
-                return Ok(Err(ReportRefused::Credential));
-            }
             let mut stmt = tx.prepare_cached(
                 "SELECT s.id, s.runner_generation FROM space_runners a
                  JOIN spaces s ON s.id = a.space_id WHERE a.runner_id = ?1",
@@ -1976,7 +1988,7 @@ fn verify_report_auth(
                 )
                 .optional()?
             else {
-                return Ok(Err(ReportRefused::Credential));
+                return Ok(Err(ReportRefused::AssignmentChanged));
             };
             vec![space]
         }
@@ -2022,7 +2034,7 @@ async fn post_report(
         spaces: runner.spaces.clone(),
     };
     let tasks = state.tasks.clone();
-    let response = db(&state, move |db| {
+    db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Err(refused) = verify_legacy_auth(&tx, &auth, &k)? {
@@ -2159,8 +2171,7 @@ async fn post_report(
         tasks.announce(&done.ended);
         Ok(Ok(response))
     })
-    .await?;
-    response
+    .await?
 }
 
 impl ReportRefused {
@@ -2296,6 +2307,11 @@ pub(crate) fn sweep_in(
 pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
     if state.decisions.shutting_down() {
         return Ok(());
+    }
+    // Also picks up a durable publication left by a previous process, or
+    // retries after a transient worker error.
+    if paging::sweep_once(state).await? {
+        state.tasks.paging_sweep.notify_one();
     }
     let limits = &state.config.limits;
     let input = {

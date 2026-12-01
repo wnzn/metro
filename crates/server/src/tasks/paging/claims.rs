@@ -38,8 +38,8 @@ pub(crate) async fn claim(
     db(state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Err(e) = verify_report_auth(&tx, &auth)? {
-            return Ok(Err(e.error()));
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
         }
         let head = Head::get(&tx, &key)?.map(|head| head.session);
         let active = head.as_ref().and_then(|h| h.instance.as_deref());
@@ -104,8 +104,8 @@ pub(crate) async fn complete(
     db(state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Err(e) = verify_report_auth(&tx, &auth)? {
-            return Ok(Err(e.error()));
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
         }
         Ok(Ok(jobs.complete_at(
             &claimer,
@@ -126,11 +126,13 @@ pub(crate) fn bind_start_result(
         assigned(tx, row, &row.runner_key)?,
         "task start changed runner assignment"
     );
-    anyhow::ensure!(
-        row.instance.as_deref().is_none_or(|i| i == result.instance),
-        "task start result changed runner instance"
-    );
     let origin = origin(tx, &row.id)?;
+    if origin.observed_epoch().is_some() || active_in(tx, &row.runner_key)? {
+        anyhow::ensure!(
+            row.instance.as_deref().is_none_or(|i| i == result.instance),
+            "task start result changed runner instance"
+        );
+    }
     if let Some(epoch) = origin.epoch {
         anyhow::ensure!(
             origin.instance.as_deref() == Some(&result.instance),
@@ -153,4 +155,235 @@ pub(crate) fn bind_start_result(
         params![row.id, row.runner_key],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthFailure, AuthFuture, HumanAuth, new_runner_token, runner_token_hash};
+    use crate::{Config, Limits};
+
+    const A: &str = "ri-1111111111111111";
+    const B: &str = "ri-2222222222222222";
+
+    struct NoHuman;
+    impl HumanAuth for NoHuman {
+        fn identity<'a>(&'a self, _: &'a str) -> AuthFuture<'a> {
+            Box::pin(async { Err(AuthFailure::Rejected("runner only".into())) })
+        }
+        fn namespace(&self) -> &str {
+            "dev"
+        }
+    }
+
+    #[tokio::test]
+    async fn paged_start_uses_the_claim_epoch_not_the_current_matching_instance() {
+        let config = Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: ":memory:".into(),
+            model: None,
+            limits: Limits::default(),
+            org_admins: vec![],
+        };
+        let state = AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+            .await
+            .unwrap();
+        let sid = state.db.create_space("alice", "Web", 10).unwrap().id;
+        let token = new_runner_token().unwrap();
+        let generation = state
+            .db
+            .set_runner_token(&sid, &runner_token_hash(&token))
+            .unwrap()
+            .unwrap();
+        let runner = Runner {
+            credential: RunnerCredential::Dedicated,
+            spaces: vec![(sid.clone(), generation)],
+            protocol: 2,
+        };
+        let key = key_of(&runner);
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        let open_head = |instance: &str, previous_epoch| {
+            open_in(
+                &state.db.lock(),
+                &key,
+                &OpenRequest {
+                    instance: instance.into(),
+                    previous_epoch,
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .epoch
+        };
+        let presence = |instance: &str| {
+            let mut ad = json!({"features": ["tasks_v1"]});
+            protocol::advertise(ad.as_object_mut().unwrap(), instance).unwrap();
+            json!({"runner": ad}).to_string()
+        };
+
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: crate::db::LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        let wait = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let advert = presence(A);
+        assert_eq!(
+            claim(&state, runner.clone(), &headers, advert.as_bytes())
+                .await
+                .unwrap(),
+            (None, Some(0))
+        );
+        let epoch = open_head(A, 0);
+        assert_eq!(
+            claim(
+                &state,
+                runner.clone(),
+                &headers,
+                br#"{"runner":{"features":["tasks_v1"]}}"#
+            )
+            .await
+            .unwrap(),
+            (None, None)
+        );
+        assert_eq!(
+            claim(&state, runner.clone(), &headers, presence(B).as_bytes())
+                .await
+                .unwrap(),
+            (None, Some(epoch))
+        );
+        let (job, offered) = claim(&state, runner.clone(), &headers, advert.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(offered, Some(epoch));
+        let job = job.unwrap();
+        assert_eq!(job.tool, wire::START_JOB);
+        assert_eq!(origin(&state.db.lock(), &id).unwrap().epoch, Some(epoch));
+
+        let b = open_head(B, epoch);
+        let publication = json!({"instance": B, "epoch": b, "page": {
+            "position": {"snapshot": 1, "page": 0}, "gen": 4, "final": true, "tasks": []
+        }});
+        assert_eq!(
+            post(
+                State(state.clone()),
+                runner.clone(),
+                headers.clone(),
+                publication.to_string().into()
+            )
+            .await
+            .unwrap()
+            .status(),
+            StatusCode::OK
+        );
+        let replacement_epoch = open_head(A, b);
+        assert!(replacement_epoch > epoch);
+        let result = StartResult {
+            task_id: id.clone(),
+            instance: A.into(),
+            generation: 1,
+            state: StartState::Running,
+            exit_code: None,
+            signal: None,
+            tail: "running".into(),
+            output_bytes: 7,
+        };
+        let outcome = JobOutcome {
+            ok: true,
+            output: serde_json::to_string(&result).unwrap(),
+        };
+        complete(&state, runner.clone(), &headers, job.id, outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        let accepted = wait.await.unwrap();
+        let parsed = StartResult::parse(accepted.output.as_bytes()).unwrap();
+        assert!(start_succeeded(&state, &id, &key, parsed).await.is_err());
+        let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        assert!(!row.start_ack);
+        assert_eq!(row.state, TaskState::Starting);
+        assert_eq!(origin(&state.db.lock(), &id).unwrap().epoch, Some(epoch));
+
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: crate::db::LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        let wait = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let (job, _) = claim(&state, runner.clone(), &headers, advert.as_bytes())
+            .await
+            .unwrap();
+        let current_job = job.unwrap();
+        let mut current = result;
+        current.task_id.clone_from(&id);
+        let outcome = JobOutcome {
+            ok: true,
+            output: serde_json::to_string(&current).unwrap(),
+        };
+        complete(&state, runner, &headers, current_job.id, outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        let accepted = wait.await.unwrap();
+        let parsed = StartResult::parse(accepted.output.as_bytes()).unwrap();
+        assert!(matches!(
+            start_succeeded(&state, &id, &key, parsed).await.unwrap(),
+            Started::Running(_)
+        ));
+        assert_eq!(
+            origin(&state.db.lock(), &id).unwrap().epoch,
+            Some(replacement_epoch)
+        );
+        super::sweep_once(&state).await.unwrap();
+        let row = get_in(&state.db.lock(), &id).unwrap().unwrap();
+        assert_eq!(
+            row.state,
+            TaskState::Running,
+            "the older publication cannot retire a replacement task"
+        );
+    }
 }

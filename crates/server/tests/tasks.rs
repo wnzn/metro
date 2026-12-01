@@ -53,10 +53,15 @@ struct Server {
     base: String,
     http: reqwest::Client,
     state: AppState,
+    serving: tokio::task::JoinHandle<()>,
 }
 
 impl Server {
     async fn start() -> Self {
+        Self::start_on(Db::open_in_memory().unwrap()).await
+    }
+
+    async fn start_on(db: Db) -> Self {
         let config = Config {
             bind: "127.0.0.1:0".parse().unwrap(),
             db_path: ":memory:".into(),
@@ -68,17 +73,16 @@ impl Server {
             },
             org_admins: Vec::new(),
         };
-        let state = AppState::new(config, Db::open_in_memory().unwrap(), auth())
-            .await
-            .unwrap();
+        let state = AppState::new(config, db, auth()).await.unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let app = router(state.clone());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             base,
             http: reqwest::Client::new(),
             state,
+            serving,
         }
     }
 
@@ -184,6 +188,15 @@ impl Server {
         }
     }
 }
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.serving.abort();
+    }
+}
+
+#[path = "tasks/paging.rs"]
+mod paging;
 
 fn linux() -> Value {
     json!({"version": "0.7.4", "channel": "release", "install": "managed",

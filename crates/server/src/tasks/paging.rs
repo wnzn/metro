@@ -62,7 +62,8 @@ pub(super) fn init(conn: &Connection) -> rusqlite::Result<()> {
              ON runner_tasks (runner_key, id)
              WHERE state IN ('running', 'stopping') AND instance IS NOT NULL;
          CREATE INDEX IF NOT EXISTS runner_task_paging_stop
-             ON runner_tasks (runner_key, instance, id) WHERE state = 'stopping';
+             ON runner_tasks (runner_key, coalesce(instance, paging_claim_instance), id)
+             WHERE state = 'stopping';
          CREATE TRIGGER IF NOT EXISTS runner_task_paging_retire_dedicated
          AFTER UPDATE OF runner_token_hash ON spaces
          WHEN OLD.runner_token_hash IS NOT NULL AND NEW.runner_token_hash IS NULL
@@ -190,8 +191,8 @@ pub(super) async fn open(
     db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Err(e) = verify_report_auth(&tx, &auth)? {
-            return Ok(Err(e.error()));
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
         }
         let Some(reply) = open_in(&tx, &key, &req)? else {
             return Ok(Ok(fenced()));
@@ -237,16 +238,24 @@ fn open_in(tx: &Connection, key: &str, req: &OpenRequest) -> anyhow::Result<Opti
 struct TaskOrigin {
     epoch: Option<u64>,
     instance: Option<String>,
+    seen_epoch: Option<u64>,
+}
+
+impl TaskOrigin {
+    fn observed_epoch(&self) -> Option<u64> {
+        self.epoch.or(self.seen_epoch)
+    }
 }
 
 fn origin(tx: &Connection, id: &str) -> rusqlite::Result<TaskOrigin> {
     tx.query_row(
-        "SELECT paging_epoch, paging_claim_instance FROM runner_tasks WHERE id = ?1",
+        "SELECT paging_epoch, paging_claim_instance, paging_seen_epoch FROM runner_tasks WHERE id = ?1",
         [id],
         |r| {
             Ok(TaskOrigin {
                 epoch: r.get::<_, Option<i64>>(0)?.map(|epoch| epoch as u64),
                 instance: r.get(1)?,
+                seen_epoch: r.get::<_, Option<i64>>(2)?.map(|epoch| epoch as u64),
             })
         },
     )
@@ -267,7 +276,11 @@ impl Exchange<'_> {
     fn matches(&self, tx: &Connection, row: &TaskRow) -> rusqlite::Result<bool> {
         let origin = origin(tx, &row.id)?;
         let expected = origin.instance.as_deref().or(row.instance.as_deref());
-        Ok(origin.epoch.is_none_or(|epoch| epoch == self.epoch) && expected == Some(self.instance))
+        Ok(origin
+            .observed_epoch()
+            .is_none_or(|epoch| epoch == self.epoch)
+            && expected == Some(self.instance)
+            && row.instance.as_deref().is_none_or(|i| i == self.instance))
     }
 
     fn readable(&self, tx: &Connection, id: &str) -> rusqlite::Result<bool> {
@@ -374,8 +387,8 @@ pub(super) async fn post(
     db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Err(e) = verify_report_auth(&tx, &auth)? {
-            return Ok(Err(e.error()));
+        if !live_report_credential(&tx, &auth)? {
+            return Ok(Err(ApiError::unauthorized()));
         }
         let request = parsed.request;
         let Some(head) = Head::get(&tx, &key)?.filter(|head| {
@@ -530,18 +543,28 @@ impl Exchange<'_> {
         let mut last = after.clone();
         let mut visited = 0;
         for (bound, wrap) in [(&after[..], false), ("", true)] {
+            // Advance over a bounded candidate window, including a fenced
+            // row if its assignment hook hasn't cleaned it up yet.
             let mut stmt = tx.prepare_cached(
-                "SELECT t.id FROM runner_tasks t JOIN spaces s ON s.id = t.space_id
+                "WITH candidates AS MATERIALIZED (
+                    SELECT id, space_id, runner_key, fence, paging_epoch, paging_seen_epoch
+                    FROM runner_tasks WHERE runner_key = ?1 AND state = 'stopping'
+                      AND coalesce(instance, paging_claim_instance) = ?2
+                      AND id > ?3 AND (NOT ?4 OR id <= ?5)
+                    ORDER BY id LIMIT ?7
+                 )
+                 SELECT t.id, coalesce(
+                   coalesce(t.paging_epoch, t.paging_seen_epoch, ?6) = ?6
+                   AND t.fence = s.runner_drop_before
+                   AND t.runner_key = CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
+                                           WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END,
+                   0
+                 )
+                 FROM candidates t LEFT JOIN spaces s ON s.id = t.space_id
                  LEFT JOIN space_runners a ON a.space_id = s.id
-                 WHERE t.runner_key = ?1 AND t.state = 'stopping' AND t.instance = ?2
-                   AND t.id > ?3 AND (NOT ?4 OR t.id <= ?5)
-                   AND (t.paging_epoch IS NULL OR t.paging_epoch = ?6)
-                   AND t.fence = s.runner_drop_before AND
-                   t.runner_key = CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
-                                       WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END
-                 ORDER BY t.id LIMIT ?7",
+                 ORDER BY t.id",
             )?;
-            for id in stmt.query_map(
+            for candidate in stmt.query_map(
                 params![
                     self.key,
                     self.instance,
@@ -551,10 +574,10 @@ impl Exchange<'_> {
                     self.epoch as i64,
                     (SWEEP_BATCH - visited) as i64
                 ],
-                |r| r.get::<_, String>(0),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
             )? {
-                let id = id?;
-                if !stop.contains(&id) {
+                let (id, eligible) = candidate?;
+                if eligible && !stop.contains(&id) {
                     stop.push(id.clone());
                 }
                 last = id;
@@ -709,7 +732,8 @@ fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<Task
         }
         let origin = origin(tx, &row.id)?;
         let instance = row.instance.as_deref();
-        let same = origin.epoch.is_none_or(|e| e == p.epoch) && instance == Some(&p.instance);
+        let same =
+            origin.observed_epoch().is_none_or(|e| e == p.epoch) && instance == Some(&p.instance);
         let reason = if same {
             let seen: bool = tx.query_row(
                 "SELECT coalesce(paging_seen_epoch = ?2 AND paging_seen_snapshot = ?3, 0)
@@ -721,7 +745,7 @@ fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<Task
                 continue;
             }
             reason::RUNNER_LOST
-        } else if origin.epoch.is_none_or(|e| e < p.epoch) {
+        } else if origin.observed_epoch().is_none_or(|e| e < p.epoch) {
             reason::RUNNER_RESTARTED
         } else {
             continue;
@@ -759,31 +783,15 @@ fn sweep_batch(tx: &Connection, inner: &Inner) -> anyhow::Result<Option<Vec<Task
 
 pub(super) fn spawn(state: AppState) {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(SWEEP_EVERY);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::select! {
-                _ = tick.tick() => {},
-                _ = state.tasks.paging_sweep.notified() => {},
-            }
+            state.tasks.paging_sweep.notified().await;
             loop {
                 if state.decisions.shutting_down() {
                     return;
                 }
-                let tasks = state.tasks.clone();
-                let next = state
-                    .db
-                    .call(move |db| {
-                        let mut conn = db.lock();
-                        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                        let ended = sweep_batch(&tx, &tasks.lock())?;
-                        tx.commit()?;
-                        Ok(ended)
-                    })
-                    .await;
-                match next {
-                    Ok(Some(ended)) => state.tasks.announce(&ended),
-                    Ok(None) => break,
+                match sweep_once(&state).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
                     Err(e) => {
                         tracing::error!(error = %format!("{e:#}"), "paged task omission sweep");
                         break;
@@ -793,4 +801,23 @@ pub(super) fn spawn(state: AppState) {
             }
         }
     });
+}
+
+pub(super) async fn sweep_once(state: &AppState) -> anyhow::Result<bool> {
+    let tasks = state.tasks.clone();
+    let ended = state
+        .db
+        .call(move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let ended = sweep_batch(&tx, &tasks.lock())?;
+            tx.commit()?;
+            Ok(ended)
+        })
+        .await?;
+    if let Some(ended) = ended {
+        state.tasks.announce(&ended);
+        return Ok(true);
+    }
+    Ok(false)
 }
