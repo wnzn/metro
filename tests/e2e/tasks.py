@@ -5,6 +5,9 @@ Only a loopback scripted model is used. Commands use files in a temporary
 workspace as barriers so delivery does not depend on a task's sleep duration.
 Optional gates: METRO_TEST_TASK_DOCKER_IMAGE (pinned Node Alpine image,
 already present locally), or METRO_TEST_BUILTIN_DESKTOP_BIN (Linux launcher).
+METRO_TEST_STRICT_LEGACY_START=1 additionally checks the known legacy
+running-Start output gap. The quick Start and negotiated built-in gates
+always check the actual Start output block.
 """
 
 from collections import deque
@@ -16,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -33,6 +37,64 @@ from smoke import (
 
 TASK_TOOLS = {"workspace_task_" + name for name in ("start", "list", "output", "stop")}
 TASK_ID = re.compile(r"\btk-[a-f0-9]{16}\b")
+FIXTURE_LIFETIME = 90
+
+
+def fixture_process(root, tag, release, exit_code, tree):
+    """An in-group watchdog; it can clean up even after the runner is gone."""
+    root = Path(root)
+    group = os.getpgrp()
+    require(group == os.getpid(), "fixture must exec as its own group leader")
+    deadline = time.monotonic() + FIXTURE_LIFETIME
+    if tree == "tree":
+        os.fork()  # Both members watch cleanup, even if the leader dies first.
+
+    def kill_own_group():
+        require(os.getpgrp() == group, "fixture left its own group")
+        # The caller is still a member, so this group cannot be recycled.
+        os.killpg(group, signal.SIGKILL)
+
+    pid = os.getpid()
+    try:
+        record = root / f"{tag}.{pid}"
+        temp = record.with_suffix(f".{pid}.tmp")
+        temp.write_text(proc_identity(pid), encoding="ascii")
+        temp.rename(record)
+    except FileNotFoundError:
+        kill_own_group()  # The harness closed before this task got to run.
+    while True:
+        if not root.is_dir() or (root / "cleanup").exists() or time.monotonic() >= deadline:
+            kill_own_group()
+        if release == "release" and (root / f"release-{tag}").is_file():
+            return int(exit_code)
+        time.sleep(0.05)
+
+
+def fixture_identities(root, tag="*"):
+    return [(int(p.suffix[1:]), p.read_text(encoding="ascii"))
+            for p in root.glob(f"{tag}.*") if p.suffix[1:].isdigit()]
+
+
+def fixture_cleanup(root):
+    """Tell the exact owned groups to stop, then verify identities disappeared."""
+    root = Path(root)
+    (root / "cleanup").touch()
+    deadline = time.monotonic() + 5
+    while any(proc_identity(pid) == identity for pid, identity in fixture_identities(root)):
+        require(time.monotonic() < deadline, "fixture process group survived independent cleanup")
+        time.sleep(0.05)
+
+
+def fixture_command(root, tag, output=None, *, gated=False, exit_code=0, tree=False,
+                    check_env=False):
+    prefix = ('if [ "${METRO_RUNNER_TOKEN+x}" = x ]; then echo token-present; '
+              'else echo clean-env; fi; ') if check_env else ""
+    if output is not None:
+        prefix += f"printf '%s\\n' {shlex.quote(output)}; "
+    return prefix + "exec " + shlex.join([
+        sys.executable, str(Path(__file__).resolve()), "--fixture-process", str(root), tag,
+        "release" if gated else "-", str(exit_code), "tree" if tree else "-",
+    ])
 
 
 def wait_for(children, model, deadline, probe, what):
@@ -48,6 +110,18 @@ def wait_for(children, model, deadline, probe, what):
 
 def text(message):
     return "\n".join(content_parts(message.get("content")))
+
+
+def start_id(result, first_output=None):
+    task = TASK_ID.search(result)
+    require(task, "task Start result has no id")
+    tid = task.group()
+    if first_output is not None:
+        block = re.search(rf'<task-output id="{tid}">\n(.*?)\n</task-output>',
+                          result, re.DOTALL)
+        require(block and first_output in block[1].splitlines(),
+                f"task Start result did not contain {first_output!r} in its output block")
+    return tid
 
 
 class TaskModel(OpenAIModel):
@@ -111,6 +185,11 @@ def run_tasks(server, runner, timeout):
     alice, bob, outsider = (secrets.token_hex(24) for _ in range(3))
     with temp_state() as directory, ExitStack() as stack:
         state = Path(directory)
+        control = state / "fixture-processes"
+        control.mkdir(mode=0o700)
+        # Runs after the child shutdown callbacks, including after SIGKILL
+        # of a runner whose replacement failed to sweep the orphan group.
+        stack.callback(fixture_cleanup, control)
         workspace = state / "workspace"
         workspace.mkdir()
         model = TaskModel()
@@ -187,15 +266,18 @@ def run_tasks(server, runner, timeout):
                         and r["room_id"] == task["room_id"] for r in runs),
                     "wake didn't act as the task's starter in its source room")
 
-        def begin(label, command, *, who=alice, where=room, allow_quick=False):
+        def begin(label, command, *, who=alice, where=room, allow_quick=False, first_output=None):
             after = mark(where)
             ack = f"accepted {label}"
+
+            def started(result):
+                start_id(result, first_output)
+                return text_reply(ack)
+
             model.steps.extend([
                 model.first(label, lambda: model.call("workspace_task_start",
                                                      label=label, command=command)),
-                model.result(lambda result: text_reply(ack) if TASK_ID.search(result)
-                             else text_reply("missing task id"),
-                             label, *(() if allow_quick else ("Started background task",))),
+                model.result(started, label, *(() if allow_quick else ("Started background task",))),
             ])
             ask(label, who, where=where)
             return after, ack
@@ -207,24 +289,21 @@ def run_tasks(server, runner, timeout):
             return wait(find, f"{label} in state {state}")
 
         def gated(tag, output, exit_code=0):
-            return (f"printf '{output}\\n'; "
-                    f"while [ ! -f release-{tag} ]; do sleep 0.05; done; exit {exit_code}")
+            return fixture_command(control, tag, output, gated=True, exit_code=exit_code)
 
         def release(tag):
-            (workspace / f"release-{tag}").touch()
+            (control / f"release-{tag}").touch()
 
-        def process_tree(tag):
-            return f"sleep 120 & echo \"$!\" > child-{tag}; echo \"$$\" > parent-{tag}; wait"
+        def process_tree(tag, output=None):
+            return fixture_command(control, tag, output, tree=True)
 
         def identities(tag):
-            ids = []
-            for name in ("child", "parent"):
-                pid = wait(lambda: (workspace / f"{name}-{tag}").read_text().strip()
-                           if (workspace / f"{name}-{tag}").exists() else "",
-                           f"{name} PID for {tag}")
-                identity = proc_identity(int(pid))
-                require(identity, f"{name} for {tag} already gone before Stop")
-                ids.append((int(pid), identity))
+            def pair():
+                ids = fixture_identities(control, tag)
+                return ids if len(ids) == 2 else None
+            ids = wait(pair, f"parent and child PIDs for {tag}")
+            require(all(proc_identity(pid) == identity for pid, identity in ids),
+                    f"fixture process for {tag} already gone before Stop")
             return ids
 
         def gone(ids):
@@ -252,10 +331,15 @@ def run_tasks(server, runner, timeout):
 
         # Start under the default policy. The originating run completes, but
         # the task and its whole process tree are still live.
-        after, ack = begin("stop fixture", "printf 'ready\\n'; " + process_tree("stop"))
+        # A legacy report can install an empty live tail before the Start
+        # result arrives. Keep that reproduction opt-in until fixed; the
+        # real paged built-in Start below requires running output outright.
+        strict = os.environ.get("METRO_TEST_STRICT_LEGACY_START") == "1"
+        after, ack = begin("stop fixture", process_tree("stop", "ready"),
+                           first_output="ready" if strict else None)
         approval = since(after, lambda e: e["kind"] == "shell_approval", "task approval")
         approve = json.loads(approval["text"])["approval_id"]
-        require(not (workspace / "child-stop").exists(), "task ran before approval")
+        require(not fixture_identities(control, "stop"), "task ran before approval")
         call(alice, "POST", f"{space}/shell-approvals/{approve}", body={"decision": "approve"})
         reply(after, ack)
         task = wait_row("stop fixture")
@@ -291,9 +375,8 @@ def run_tasks(server, runner, timeout):
         call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
         # Observe that the actual task environment lacks the runner token.
         # Only print a sentinel, so a regression cannot put a secret in the transcript.
-        after, ack = begin("failure fixture", 'if [ "${METRO_RUNNER_TOKEN+x}" = x ]; then '
-                           "echo token-present; else echo clean-env; fi; "
-                           + gated("failure", "failure-tail", 3))
+        after, ack = begin("failure fixture", fixture_command(
+            control, "failure", "failure-tail", gated=True, exit_code=3, check_env=True))
         reply(after, ack)
         task = wait_row("failure fixture")
         model.steps.extend([
@@ -315,7 +398,7 @@ def run_tasks(server, runner, timeout):
         live_id = []
         def hold(result):
             live_id.append(TASK_ID.search(result).group())
-            return model.call("workspace_shell", command="while [ ! -f unblock ]; do sleep 0.05; done")
+            return model.call("workspace_shell", command=fixture_command(control, "hold", gated=True))
 
         model.steps.extend([
             model.first("live fixture", lambda: model.call("workspace_task_start",
@@ -330,7 +413,7 @@ def run_tasks(server, runner, timeout):
               "the starting run's foreground tool call")
         release("live")
         ended, _ = end(after, task)
-        (workspace / "unblock").touch()
+        release("hold")
         reply(after, "live delivery")
         receipts = [e for e in events(after) if e["kind"] == "steered"
                     and e["activity"]["steered"] == ended["id"]]
@@ -340,11 +423,12 @@ def run_tasks(server, runner, timeout):
         # Immediate exit returns either a start result with a following notice
         # or the already-ended result. Both orders must produce one end event
         # and must not start a second run.
-        after, ack = begin("quick fixture", "printf 'quick-tail\\n'; exit 0", allow_quick=True)
+        after, ack = begin("quick fixture", "printf 'ready\\n'; exit 0",
+                           allow_quick=True, first_output="ready")
         reply(after, ack)
         task = wait_row("quick fixture", "exited")
         _, payload = end(after, task)
-        require(payload["exit_code"] == 0 and "quick-tail" in (payload["tail"] or ""),
+        require(payload["exit_code"] == 0 and "ready" in (payload["tail"] or ""),
                 "quick exit lost its result")
         require(not wake_marks(events(after), task["id"]), "quick exit started a duplicate run")
 
@@ -583,6 +667,9 @@ def run_builtin_paging(server, timeout):
     deadline = time.monotonic() + timeout
     with temp_state() as directory, ExitStack() as stack:
         state = Path(directory)
+        control = state / "fixture-processes"
+        control.mkdir(mode=0o700)
+        stack.callback(fixture_cleanup, control)
         model = TaskModel()
         env = clean_env(directory)
         port, children = start_server(stack, server, state, env, {"alice": alice}, model, deadline)
@@ -640,17 +727,16 @@ def run_builtin_paging(server, timeout):
         tasks = []
 
         def read_output(result):
-            match = TASK_ID.search(result)
-            require(match, "built-in task start omitted the id")
-            tid = match.group()
+            tid = start_id(result, "ready")
             tasks.append(tid)
             return model.call("workspace_task_output", task_id=tid, offset=0)
 
         model.steps.extend([
             model.first("built-in paging probe", lambda: model.call("workspace_task_start",
-                command="echo built-in-paged-output; sleep 120", label="Built-in task fixture")),
+                command=fixture_command(control, "built-in", "ready"),
+                label="Built-in task fixture")),
             model.result(read_output, "Started background task"),
-            model.result(lambda _: text_reply("built-in read succeeded"), "built-in-paged-output"),
+            model.result(lambda _: text_reply("built-in read succeeded"), "ready"),
         ])
         call(alice, "POST", f"{room}/messages", body={"text": "@agent built-in paging probe",
                                                    "invoke_agent": True})
@@ -670,7 +756,7 @@ def run_builtin_paging(server, timeout):
 
         wait(received_page, "accepted paged report containing the built-in task")
         model.steps.append(model.notice([tid], lambda: text_reply("built-in Stop received"),
-                                        wake=True, tail="built-in-paged-output"))
+                                        wake=True, tail="ready"))
         call(alice, "POST", f"{space}/tasks/{tid}/stop", body={}, expect=(202,))
         wait(lambda: any(e["kind"] == "agent" and e["text"] == "built-in Stop received"
                          for e in read_events(call, alice, room)), "built-in Stop wake")
@@ -683,6 +769,11 @@ def run_builtin_paging(server, timeout):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--fixture-process"]:
+        raise SystemExit(fixture_process(*sys.argv[2:]))
+    if sys.argv[1:2] == ["--fixture-cleanup"]:
+        fixture_cleanup(sys.argv[2])
+        raise SystemExit(0)
     signal.signal(signal.SIGTERM, terminate)
     if "METRO_TEST_BUILTIN_DESKTOP_BIN" in os.environ:
         raise SystemExit(main(run_builtin_paging, binaries=("metro-server",), description=__doc__))

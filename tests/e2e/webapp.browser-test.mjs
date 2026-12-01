@@ -11,7 +11,7 @@
 // where the token is kept (this tab only, or this browser when asked) and
 // that signing out clears it, and fails on any console error, such as a
 // Content-Security-Policy violation.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -37,10 +38,39 @@ if (shotDir) mkdirSync(shotDir, { recursive: true });
 if (runnerBin && !existsSync(runnerBin)) throw new Error("--runner-bin not found");
 
 const work = mkdtempSync(join(process.env.METRO_TEST_TMP || tmpdir(), "metro-webapp-test-"));
+const fixturePath = fileURLToPath(new URL("./tasks.py", import.meta.url));
+const control = join(work, "fixture-processes");
+if (runnerBin) mkdirSync(control, { mode: 0o700 });
+const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 const TOKEN = "jm-web-" + randomBytes(16).toString("hex");
 const MEMBER_TOKEN = "member-web-" + randomBytes(16).toString("hex");
 const redact = (s) => String(s).replaceAll(TOKEN, "<token>").replaceAll(MEMBER_TOKEN, "<token>");
 let server, runner, model, chrome, ws;
+let teardown;
+
+function cleanup() {
+  return teardown ??= (async () => {
+    try {
+      // Signal the fixture independently of the runner, even if the runner
+      // died while the task was still active. The task owns the group signal.
+      if (runnerBin) execFileSync("python3", [fixturePath, "--fixture-cleanup", control],
+        { timeout: 7000, stdio: "ignore" });
+    } finally {
+      try { ws?.send(JSON.stringify({ id: ++nextId, method: "Browser.close" })); } catch { /* closed */ }
+      await delay(300);
+      chrome?.kill("SIGKILL");
+      if (runner && runner.exitCode === null && runner.signalCode === null) {
+        runner.kill("SIGTERM");
+        await Promise.race([once(runner, "exit"), delay(3000)]);
+        if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGKILL");
+      }
+      server?.kill("SIGTERM");
+      model?.close();
+      await delay(200);
+      rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+    }
+  })();
+}
 
 const TASK_LABEL = "Browser task fixture";
 const TASK_OUTPUT = "browser-task-ready";
@@ -60,7 +90,9 @@ async function startTaskModel() {
       if (start) assert(tools.some(t => t.function.name === "workspace_task_start"), "task tool missing");
       const message = start ? { role: "assistant", content: null, tool_calls: [{
         id: "call-browser-task", type: "function", function: { name: "workspace_task_start",
-          arguments: JSON.stringify({ label: TASK_LABEL, command: `echo ${TASK_OUTPUT}; sleep 120` }) },
+          arguments: JSON.stringify({ label: TASK_LABEL, command: `echo ${TASK_OUTPUT}; exec ${
+            ["python3", fixturePath, "--fixture-process", control, "web", "-", "0", "-"].map(shellQuote).join(" ")
+          }` }) },
       }] } : { role: "assistant", content: input.includes("task_ended") ? "Browser stop received."
         : "Browser start received." };
       res.writeHead(200, { "content-type": "application/json" });
@@ -151,6 +183,11 @@ async function startChrome() {
 }
 
 let nextId = 0;
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.once(sig, async () => {
+    try { await cleanup(); } finally { process.exit(code); }
+  });
+}
 const pending = new Map();
 const problems = [];
 function listen() {
@@ -379,7 +416,7 @@ try {
       throw new Error(`timed out waiting for ${what}`);
     }
 
-    await test("composer saves the mode for this room and a second client reads it", async () => {
+    await test("composer saves the mode and an already-open member composer refreshes it", async () => {
       assert(!await evaluate(byId(chip)), "command chip appeared in Chat");
       await api(base, "POST", `${spacePath}/members`, { user_id: "member" });
       const { token } = await api(base, "POST", `${spacePath}/runner-token`, {});
@@ -395,21 +432,31 @@ try {
       }, "real runner capabilities");
       await openRoom();
       await waitFor(hasText(`${chip}:value`, "Ask every time"), "the command-mode chip");
-      await pressId(chip);
-      await pressId(`${chip}:off`);
-      await waitFor(hasText(`${chip}:value`, "Deny all"), "Deny all in the same composer");
-      await waitFor(`document.querySelector('[data-testid^="shell-mode-changed:"]')`,
-        "the composer change in the room transcript");
       const primary = sessionId;
       let other;
       try {
         other = await newTab(true);
+        const member = sessionId;
         await open(base + "/");
         await typeInto("Access token", MEMBER_TOKEN);
         await press("Sign in");
         await openRoom();
-        await waitFor(hasText(`${chip}:value`, "Deny all"), "Deny all in the member's composer");
+        await waitFor(hasText(`${chip}:value`, "Ask every time"), "initial mode on the member's open room");
+
+        sessionId = primary;
+        await page("Page.bringToFront");
         await pressId(chip);
+        await pressId(`${chip}:off`);
+        await waitFor(hasText(`${chip}:value`, "Deny all"), "Deny all in the same composer");
+        await waitFor(`document.querySelector('[data-testid^="shell-mode-changed:"]')`,
+          "the composer change in the room transcript");
+
+        sessionId = member;
+        await page("Page.bringToFront");
+        // Opening the policy menu refreshes its view without navigating or
+        // signing the member back in. The room was open before the save.
+        await pressId(chip);
+        await waitFor(hasText(`${chip}:value`, "Deny all"), "refreshed mode in the member's open room");
         await waitFor(byId(`${chip}:read-only`), "the member's read-only mode menu");
       } finally {
         if (other) await cdp("Target.closeTarget", { targetId: other });
@@ -525,18 +572,7 @@ try {
     assert(unexpected.length === 0, unexpected.map(redact).join("\n"));
   });
 } finally {
-  try { ws?.send(JSON.stringify({ id: ++nextId, method: "Browser.close" })); } catch { /* closed */ }
-  await delay(300);
-  chrome?.kill("SIGKILL");
-  if (runner && runner.exitCode === null) {
-    runner.kill("SIGTERM");
-    await Promise.race([once(runner, "exit"), delay(3000)]);
-    if (runner.exitCode === null && runner.signalCode === null) runner.kill("SIGKILL");
-  }
-  server?.kill("SIGTERM");
-  model?.close();
-  await delay(200);
-  rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  await cleanup();
 }
 process.stdout.write(`\n${passed} passed, ${failures.length} failed\n`);
 process.exit(failures.length ? 1 : 0);
