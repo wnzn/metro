@@ -359,10 +359,12 @@ that the server stored or verified the matching end and its final tail.
 Until then the runner can report the compact end and tail again, even
 after a page ACK, or release the obligation when the server explicitly
 orders it to forget the task. Legacy exchanges can also carry terminal
-receipts; success alone doesn't count. When replaying an identical
-committed page, the server returns the original receipt without another
-end or wake. This durability is on the server, not a guarantee that
-the runner will preserve unconfirmed ends across its own restart.
+receipts; success alone doesn't count. The server returns the original
+receipt only for a byte-identical replay of the most recently committed
+page of the still-current authenticated paging session, without another
+end or wake. It doesn't keep a receipt history. This durability is on
+the server, not a guarantee that the runner will preserve unconfirmed
+ends across its own restart.
 
 **Stop and disconnects.** On Unix a normal Stop sends TERM to the
 managed process group, then KILL after a five-second grace if needed.

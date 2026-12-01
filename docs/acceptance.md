@@ -5,12 +5,12 @@ hasn't been demonstrated.
 
 ## Source only: background tasks and agent commands (2026-12-01)
 
-Unreleased. L9 is checked against the reviewed product cut `a387bea`,
-which includes standalone and built-in paging, durable terminal receipts
-and legacy output fairness. L8's test commits are separate and have
-not yet been accepted or merged at this cut. Local builder and
-independent checks below are not a completed CI run, a release result
-or evidence of a person using the native desktop UI.
+Unreleased. The reviewed product cut `a387bea` includes standalone and
+built-in paging, durable terminal receipts and legacy output fairness.
+The reviewed L8 tests merged in `33ec3de`. Each result below keeps its
+original test and runtime scope; merging the tests doesn't turn those
+checks into an integrated CI run, a release result or evidence of
+a person using the native desktop UI.
 
 - **Broad desktop checks:** the local NSH sweep at `0a27faf` recorded
   1,293 tests with 15 failures. Rerunning the five affected suites at
@@ -27,18 +27,31 @@ or evidence of a person using the native desktop UI.
   wake chains included), membership loss, standalone crash recovery,
   agent Stop, thread deletion, batched detach and API list cursors.
   It did not exercise negotiated standalone reporting.
-- **L8 built-in runner (`ca3fedc` test lane):** the builder reported the separate
-  `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
+- **L8 built-in runner (`ca3fedc` tests on `d82d46a`):** the builder
+  reported the separate `METRO_TEST_BUILTIN_DESKTOP_BIN` gate passing with the real Linux
   launcher, a stand-in UI process, a real server and a scripted model:
   negotiated paging, reporting the task, reading output, Stop and a
   wake. This is a launcher/bridge run, not a native GUI check.
-- **L8 web:** the builder reported 12 browser checks passing locally
+- **Early L8 web (`ca3fedc` test lane):** the builder and Sol's
+  independent check each reported 12/12 in Playwright Chromium
   with the web build, real server and standalone runner. They included
   the Tasks view, Stop, Show task and the Space command control. The
   second client signed in and opened the room after the save: this
   proves a fresh read, not a live update in an already-open second
-  client. The separate Chromium gate was independently verified.
-  This is browser evidence, not native-window evidence.
+  client. Host Chromium stalled before sign-in and supplied no passing
+  evidence. This is browser evidence, not native-window evidence.
+- **Later L8 web (scenario introduced in `46f2875`):** the builder and Sol's
+  independent review each reported 12/12 using Chromium in a Playwright
+  container, including **Show task**. Sol reran with copied binaries,
+  without rebuilding in the builder's target. In this check the member
+  already had the room open when the owner saved
+  the policy. Opening the member's **Agent commands** menu explicitly
+  refreshed the mode without reloading or navigating. This verifies
+  a user-triggered refresh, not passive push to an open client.
+  A supplemental docs-review rerun with host Chromium had 3 passes
+  and 9 timeouts as DevTools stalled during sign-in or refresh. It
+  establishes neither a passing gate nor a regression; the passing
+  explicit-refresh runs were in the Playwright container.
 - **L8 Docker:** the builder reported the separate live
   `METRO_TEST_TASK_DOCKER_IMAGE` run passing with a pinned image and a
   private bridge HTTP fixture: the background task reached the fixture;
@@ -60,19 +73,20 @@ or evidence of a person using the native desktop UI.
   committed terminal page whose ACK was dropped. After a real server
   restart, the exact page was replayed and the original receipt returned;
   the task produced one end and one wake.
-- **`84bd8af`**, test commit `739eee6`: real Linux built-in launcher
-  with a UI stand-in received the terminal receipt and produced one wake.
-  No built-in ACK loss or restart was injected.
+- **`84bd8af`**, test commit `739eee6`: with a real Linux built-in
+  launcher and a UI stand-in, the test inspected SQLite to verify that
+  the server persisted the terminal receipt and confirmed the final
+  tail. It also observed one wake. The test did not verify launcher
+  consumption of the receipt or inject built-in ACK loss or a restart.
 - **Exact product cut `3a4c60e`**, test commit `217c67a`: the normal
   legacy standalone gate verified that the Start result contained
   `ready` in its initial task-output block, without an opt-in.
 
-**Pending:** L8 reviews and accepted test integration, and a completed
-full integrated Rust/E2E/browser run. The full integrated Rust run had
-started at the time of writing; no result is recorded here. The
-already-open second client's live policy refresh and built-in
-lost-ACK/restart fault injection remain unverified. Work on the Windows
-native job-object gate is underway, with no result claimed here.
+**Pending:** a completed full integrated Rust/E2E/browser run. The full
+integrated Rust run had started at the time of writing; no result is
+recorded here. Built-in lost-ACK/restart fault injection remains
+unverified. The Windows workflow selects the exact native job-object
+tests, but no native execution result is recorded here.
 Manual native Linux desktop Start/Stop/wake, native Windows and macOS
 task use, and macOS crash behavior remain unverified.
 

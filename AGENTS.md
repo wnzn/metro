@@ -950,8 +950,10 @@ The rules describe the current source. For the published changes, see
   unreceipted terminal metadata and final tails after the normal
   30-minute ring expiry, until a valid durable terminal receipt or
   authoritative `forget`. Legacy success alone isn't a receipt either.
-  Exact committed-page replay preserves the original terminal receipt
-  without another end or wake. Receipt durability is server-side.
+  Return the original terminal receipt without another end or wake
+  only on byte-identical replay of the most recently committed page
+  in the still-current authenticated paging session. There is no receipt
+  history; durability is server-side.
   Docker tasks retain the sandbox limits and mount only the Space root
   read-write; they have the daemon's default network and can send
   workspace data to reachable destinations (including host or LAN),
