@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 from smoke import (
     HOST, SPACES, OpenAIModel, check_processes, clean_env, content_parts, create_space,
-    issue_token, main, read_events, remaining, request, require, start_child, start_server,
+    issue_token, main, proc_identity, read_events, remaining, request, require, start_child, start_server,
     temp_state, terminate, text_reply, tool_reply,
 )
 
@@ -39,7 +39,10 @@ class ShellModel(OpenAIModel):
                     "arguments": json.dumps({"path": "notes/hello.txt", "content": "hello from metro\n"})}
         elif "sleep" in prompt:
             call = {"name": "workspace_shell",
-                    "arguments": json.dumps({"command": "touch started; sleep 30; touch finished"})}
+                    "arguments": json.dumps({"command": 'echo "$$" > started; sleep 30; touch finished'})}
+        elif "composer fixture" in prompt:
+            call = {"name": "workspace_shell",
+                    "arguments": json.dumps({"command": "touch composer-ran"})}
         else:
             call = {"name": "workspace_shell",
                     "arguments": json.dumps({"command": "cat notes/hello.txt; echo \"$TERM\"; pwd"})}
@@ -139,22 +142,90 @@ def run_shell(server, runner, timeout):
             require(needle in reply["text"], f"shell output is missing {needle!r}")
         idle()
 
+        # The composer uses a different endpoint from Settings. A second
+        # client viewing the same room sees the committed change and event.
+        mode_path = f"{space}/shell-mode"
+        def shell(user):
+            return call(user, "GET", f"{space}/runner", read_json=True)["shell"]
+
+        def change(user, mode, revision, **kwargs):
+            return call(user, "PUT", mode_path, body={
+                "mode": mode, "room_id": "lobby", "policy_revision": revision,
+            }, **kwargs)
+
+        before = shell(alice)
+        require(before["can_change"] and not shell(bob)["can_change"],
+                "composer permission view is wrong for owner or member")
+        revision = before["policy_revision"]
+        mark = reply["id"]
+        change(bob, "off", revision, expect=(403,))
+        denied = change(alice, "off", revision, read_json=True)["shell"]
+        require(denied["shell_mode"] == "off" and denied["policy_revision"] != revision,
+                "Deny all didn't update the policy revision")
+        stale = change(alice, "allow", revision, expect=(409,), read_json=True)
+        require(stale["code"] == "stale_shell_policy"
+                and stale["shell"]["policy_revision"] == denied["policy_revision"],
+                "stale composer save didn't return the current view")
+        require(shell(bob)["shell_mode"] == "off", "the second client didn't see the change")
+        markers = [e for e in read_events(call, bob, room, mark)
+                   if e["kind"] == "shell_mode_changed"]
+        require(len(markers) == 1, "expected one marker, only for the committed change")
+        payload = json.loads(markers[0]["text"])
+        require(payload["from"] == "approve" and payload["to"] == "off"
+                and payload["effective"] == "off" and payload["by"]["id"] == "alice",
+                "shell mode marker has incorrect attribution or modes")
+        require(not any(e["kind"] == "shell_mode_changed"
+                        for e in read_events(call, alice, f"{SPACES}/{sid}/rooms/lobby")),
+                "shell mode marker leaked to a different Space")
+        ask("composer fixture while off")
+        reply = reply_after(markers[0]["id"])
+        require("turned off" in reply["text"] and not (workspace / "composer-ran").exists(),
+                "Deny all didn't refuse the shell call")
+        idle()
+
+        # Switching to Allow all doesn't decide an approval already waiting.
+        asking = change(alice, "approve", denied["policy_revision"], read_json=True)["shell"]
+        ask("composer fixture awaiting approval")
+        event, _ = wait_events(call, bob, room, lambda e: e["kind"] == "shell_approval",
+                               children, model, deadline, reply["id"])
+        approval = approval_of(event)
+        change(alice, "allow", asking["policy_revision"])
+        require(shell(bob)["shell_mode"] == "allow", "second client didn't see Allow all")
+        require(not (workspace / "composer-ran").exists()
+                and not any(e["kind"] == "shell_approval_resolved"
+                            for e in read_events(call, bob, room, event["id"])),
+                "changing the mode resolved a pending approval")
+        call(alice, "POST", f"{space}/shell-approvals/{approval['approval_id']}",
+             body={"decision": "approve"})
+        reply = reply_after(event["id"])
+        require("exit: 0" in reply["text"] and (workspace / "composer-ran").is_file(),
+                "a pending approval could not be approved after the mode change")
+        idle()
+
         # A stopped run kills its running command through the heartbeat.
-        call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
         ask("sleep for a while")
-        while not (workspace / "started").exists():
+        pid = None
+        while pid is None:
             check_processes(children, model)
-            time.sleep(min(0.05, remaining(deadline)))
+            ready = workspace / "started"
+            if ready.exists() and (value := ready.read_text().strip()):
+                pid = int(value)
+            else:
+                time.sleep(min(0.05, remaining(deadline)))
+        identity = proc_identity(pid)
+        require(identity, "expected a live foreground shell PID in Linux procfs")
         runs = call(alice, "GET", "/v1/runs", read_json=True)["runs"]
         running = [r["id"] for r in runs if r["status"] == "running"]
         require(len(running) == 1, "expected one running run")
         call(alice, "POST", f"/v1/runs/{running[0]}/stop", body={})
-        time.sleep(min(5, remaining(deadline)))
-        require(not (workspace / "finished").exists(), "the stopped command kept running")
-        check_processes(children, model)
+        while proc_identity(pid) == identity:
+            check_processes(children, model)
+            time.sleep(min(0.05, remaining(deadline)))
+        require(not (workspace / "finished").exists(), "the stopped command ran to completion")
     print("PASS: upgraded agent received write and shell; write needed no approval; "
           "shell waited for the owner and ran in the workspace "
-          "with TERM=dumb; stopping the run killed the command.")
+          "with TERM=dumb; composer changes were revision-checked, visible to a member, "
+          "and preserved pending approval; stopping the run killed the command.")
 
 
 if __name__ == "__main__":
