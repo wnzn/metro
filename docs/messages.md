@@ -191,16 +191,13 @@ origin room or thread shows an activity row when Metro records its end
 who stopped it when applicable. **Show task** opens its card in the
 verified conversation's inspector while the record is still listed.
 
-Metro normally tells the task's original agent as the person who started
-it. If an eligible run can receive the notice at its next model call,
-Metro delivers it there rather than starting another run. If that run
-ends before receiving it, the notice goes back for delivery. A delivery
-into another conversation in the same Space also leaves a receipt beside
-the task end in the origin conversation. That receipt names the agent and
-links the notice to the end event internally; it doesn't copy the receiving
-conversation, its run details or its messages. When a new run is needed,
-pending ends for the same person, agent and origin can be delivered
-together; the run's activity says it was woken by a task.
+For an ordinary completion, Metro delivers the notice to the run that
+started the task, in the original conversation, if that run can receive
+it at its next model call. If the run is no longer available or ends
+before receiving the notice, Metro starts the original agent there as
+the person who started the task. Pending ends for the same person,
+agent and origin can be delivered together; the new run's activity
+says it was woken by a task.
 
 If the starter has left the Space, the agent was deleted or a wake can't
 start (for example, its model route is refused), the origin gets a visible
@@ -208,8 +205,13 @@ notice instead. A removed origin gets neither an end row nor a wake.
 There is no separate wake if the start tool already returned the end or
 an agent explicitly stopped the task. If the Stop tool returns before
 the end is known, Metro can deliver the later notice only while the
-stopping run is still live. Otherwise the end is recorded without
-starting another run. A task started by a wake can in turn wake the agent;
+stopping run is still live, even if it's in another room or thread in the
+same Space. A cross-conversation delivery leaves a receipt beside the
+task end in the origin. The receipt stores the opaque stopping run ID,
+the agent badge and the task end event ID, but not the receiving
+conversation's name, messages or output. If the stopping run has ended,
+Metro records the task end without starting another run.
+A task started by a wake can in turn wake the agent;
 there is no wake-chain limit. The activity rows and receipts aren't
 messages, transcript history sent to models, unread items or search
 results. The receiving run gets the task notice separately, with bounded

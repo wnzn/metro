@@ -952,14 +952,17 @@ The rules describe the current source. For the published changes, see
   recovery must not act without verified identity; preserve uncertain
   records. See [runner operation](docs/runner.md#background-task-operation)
   and [built-in limits](docs/install.md#built-in-background-tasks).
-- `task_ended` belongs to the origin conversation. Durable pending
-  wakes deliver to an eligible live run at the next model call or
-  start the original agent as the starter in the origin; they can batch.
-  Cross-room live delivery writes a source receipt with agent and end
-  event metadata only. Deleted agent, departed starter or refused wake
-  produces a visible origin note, not a replacement run. No separate
-  wake when start already returns the end or an agent stops the task.
-  A late Stop notice goes only to the stopping run if it's still live.
+- `task_ended` belongs to the origin conversation. Ordinary completion
+  wakes deliver to the still-live starting run in that conversation at
+  its next model call. Otherwise durable pending wakes can batch and
+  start the original agent as the starter in the origin. Deleted agent,
+  departed starter or refused wake produces a visible origin note, not
+  a replacement run. No separate wake when start already returns the end
+  or an agent stops the task. A late Stop notice goes only to the
+  still-live stopping run, which may be in another room or thread in the
+  same Space. Cross-conversation Stop delivery writes an origin receipt
+  with the opaque stopping run ID, agent badge and end event ID, but no
+  receiving conversation name, messages or output.
   No wake-chain cap. These activity events and receipts aren't messages,
   unread items, model history or indexed; bounded task output reaches the
   receiving run separately as untrusted data. Ended rows are listed
