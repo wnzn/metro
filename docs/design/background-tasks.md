@@ -165,7 +165,8 @@ Semantics (implemented in L4):
 - Every read (capabilities, runner views, the tasks list, runs) goes
   through the database, so every server process on it agrees. An unchanged
   report advances `observed_at` but leaves `reported_at` unchanged. The
-  write refuses older observations and superseded dedicated generations.
+  write rechecks the presented token for both runner kinds and refuses
+  older observations and superseded dedicated generations.
 
 ### 2.3 Where it shows
 
@@ -417,7 +418,8 @@ the Space's current fence (`spaces.runner_drop_before`) equals the row's
   `final_tail` (≤ 4 KiB), write the `task_ended` event, insert the
   `pending_wakes` row (§4). Ended rows the runner still reports are ignored
   (idempotent), except that a missing or provisional `final_tail` takes the
-  first confirmed final tail reported later (the runner deferred it, §3.4).
+  first confirmed final tail reported later by the original bound instance
+  on the same assignment fence (the runner deferred it, §3.4).
 - `failed` (any reason), an unknown `how` and an unknown state are stored as
   `lost` / `runner_lost`, keeping any exit code or signal reported.
 - Rows in `stopping` are listed in `stop` on every response until they end.
@@ -443,6 +445,11 @@ result ends it without a wake (the tool result already says it ended), or,
 if the start result says it runs, the next report ends it and wakes the
 agent. Any end of a row whose `start_ack` is false (an assignment
 change, the sweeper) writes `wake: "none"`: the start tool reports it.
+
+Start-binding follow-up (not implemented in L4): before `start_succeeded`
+accepts a result, bind it to the originating job claim and the runner's
+credential tenure, Space assignment fence, and process instance. Keep this
+separate from page cursor revisions and from `start_ack`.
 
 Report times are shared through the database (`runner_task_reports`:
 runner key, instance, time), written on every report that changed a row
@@ -659,8 +666,11 @@ transaction:
   passed back as `cursor` gives the next page, so every task is reachable.
   A cursor uses the first page's database revision: new tasks wait for
   a fresh traversal, and tasks ending between pages keep their original
-  sort group but display their current state. Continue with the same room
-  and state filters. Deleted or purged records do not appear. `counts` are
+  sort group but display their current state. Cursors are authenticated
+  by this server process and bound to the Space, room and state filters.
+  Start a fresh traversal after a restart. All pages honor the current
+  visibility limit if it is stricter than the first page's. Deleted or
+  purged records do not appear. `counts` are
   always the Space's totals (`running` counts running
   and stopping tasks), whatever the page. `tail` is the in-memory tail for live tasks (null
   after a server restart until the next report) and `final_tail` for ended
@@ -707,7 +717,9 @@ existing `tool_result` events and `max_tool_output_to_model` truncation.
 For output reads, L5 passes those checks as the admission guard to
 `tasks::read_output_checked`. The guard and the task lookup share the
 order's transaction. A refusal queues nothing; the runner wait happens
-after commit, and dropping that wait removes its pending order.
+after commit. Cancellation before publication vetoes admission, even
+while the database worker is still running. Cancellation afterward
+removes the pending order.
 
 ### 5.4 Events (activity only; never messages, model history or indexed)
 
