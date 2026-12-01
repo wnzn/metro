@@ -171,7 +171,7 @@ test("a saved configuration keeps what it can read and defaults the rest", () =>
 
 const tasksPath = "/v1/spaces/acme/tasks";
 const tid = (n: number) => `tk-${n.toString(16).padStart(16, "0")}`;
-const postTaskEnd = (f: F, n: number) => f.post("acme/lobby", {
+const postTaskEnd = (f: F, n: number, roomId = "lobby") => f.post(`acme/${roomId}`, {
   kind: "task_ended", actor: "system",
   text: JSON.stringify({ task_id: tid(n), label: "Background build", state: "exited", exit_code: 0, wake: "run" }),
 });
@@ -546,6 +546,41 @@ test("Tasks transcript link reports an absent target without focusing a differen
   await app.press("id:tasks-ended:toggle");
   await app.waitFor("text:Not in this room");
   expect(app.shows(`id:task-focus:${tid(9)}`)).toBe(false);
+});
+
+test("Tasks transcript links follow the verified reply pane scope while both transcripts are visible", async () => {
+  const f = world();
+  const anchor = f.state.events.get("acme/lobby")![0]!;
+  const parentEnd = postTaskEnd(f, 1);
+  const thread = { id: "reply-room", name: "Replies", parent_room_id: "lobby", anchor_event_id: anchor.id };
+  f.addRoom("acme", thread);
+  const threadEnd = postTaskEnd(f, 2, thread.id);
+  const log = standard(f, {
+    [`POST /v1/spaces/acme/rooms/lobby/events/${anchor.id}/thread`]: () => ok(thread),
+    [`GET ${tasksPath}`]: (_, url) => ok(tasksPage(url.searchParams.get("room_id") === thread.id
+      ? [taskRow(2, "Thread task", { room_id: thread.id, thread: true, state: "exited" })]
+      : [taskRow(1, "Parent task", { state: "exited" })])),
+  });
+  const app = await signIn(f, { width: 1560 });
+  await inAcme(app);
+  const parentLink = `id:show-task:${parentEnd.id}`;
+  const threadLink = `id:show-task:${threadEnd.id}`;
+  await app.waitFor(parentLink);
+  await app.press(`id:reply:${anchor.id}`);
+  await app.waitFor(`id:thread-aside >> ${threadLink}`);
+  expect(app.shows(`id:task-ended:${parentEnd.id}`)).toBe(true);
+  expect(app.shows(parentLink)).toBe(false);
+
+  await app.press(threadLink);
+  await app.waitFor(`id:task-focus:${tid(2)}`);
+  expect(app.shows(`id:task-focus:${tid(1)}`)).toBe(false);
+  expect(log.some(r => r.path === tasksPath && r.search === "?room_id=reply-room&state=all")).toBe(true);
+
+  await app.press("id:inspector-minimize");
+  await app.press("id:close-thread");
+  await app.waitFor(parentLink);
+  expect(app.shows("id:thread-aside")).toBe(false);
+  expect(app.shows(threadLink)).toBe(false);
 });
 
 test("Tasks Load more after a failed seek cannot focus a cached task that is no longer retained", async () => {

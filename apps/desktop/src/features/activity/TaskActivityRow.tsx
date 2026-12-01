@@ -2,7 +2,7 @@ import type { RoomEvent } from "../../api/client";
 import { Column, Icon, InlineLink, Label, Row } from "../../ui";
 import { CommandBlock, DisclosureToggle } from "../../ui/activity";
 import { toneForEvent } from "../eventKinds";
-import { taskInspectorNavigation as showTaskInInspector } from "../inspector/taskNavigation";
+import { taskInspectorForRoom } from "../inspector/taskNavigation";
 import { MODE_LABEL } from "../shellPolicy/copy";
 import { disclosureKey, disclosureScope, isOpen, toggle } from "./disclosure";
 import { readShellModeChange, readTaskEnd, taskEndSummary } from "./taskActivity";
@@ -10,6 +10,7 @@ import { readShellModeChange, readTaskEnd, taskEndSummary } from "./taskActivity
 export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; spaceId: string; roomId: string }) {
   const task = () => readTaskEnd(props.event.text);
   const key = () => disclosureKey(disclosureScope(), `task:${props.event.id}`, "output");
+  const navigation = () => taskInspectorForRoom(props.spaceId, props.roomId);
   return (
     <Column gap={1} testID={`task-ended:${props.event.id}`}>
       <If when={task()} else={<Label variant="caption" color="muted">Background task ended. Details are unavailable.</Label>}>
@@ -20,10 +21,15 @@ export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; space
               <Label variant="caption" color="muted">Background task</Label>
               <Label variant="strong">{t().label}</Label>
               <Label variant="caption" color={toneForEvent("task_ended", "system", t())}>{taskEndSummary(t())}</Label>
-              <If when={showTaskInInspector()}>
-                {(show) => <InlineLink label="Show task" accessibilityLabel={`Show background task ${t().label}`}
+              <If when={navigation()}>
+                {registration => <InlineLink label="Show task" accessibilityLabel={`Show background task ${t().label}`}
                   testID={`show-task:${props.event.id}`}
-                  onPress={() => show()({ spaceId: props.spaceId, roomId: props.roomId, taskId: t().id })} />}
+                  onPress={() => {
+                    const current = navigation();
+                    if (current && current === registration()) {
+                      current.show({ spaceId: props.spaceId, roomId: props.roomId, taskId: t().id });
+                    }
+                  }} />}
               </If>
             </Row>
             <If when={props.delivery}>
