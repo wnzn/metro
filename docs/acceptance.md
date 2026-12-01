@@ -49,7 +49,8 @@ a person using the native desktop UI.
   refreshed the mode without reloading or navigating. This verifies
   a user-triggered refresh, not passive push to an open client.
   A supplemental docs-review rerun with host Chromium had 3 passes
-  and 9 timeouts as DevTools stalled during sign-in or refresh. It
+  and 9 failures, including DevTools timeouts during sign-in or refresh
+  and one runner-fixture failure. It
   establishes neither a passing gate nor a regression; the passing
   explicit-refresh runs were in the Playwright container.
 - **L8 Docker:** the builder reported the separate live
