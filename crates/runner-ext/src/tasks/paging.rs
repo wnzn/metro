@@ -7,7 +7,9 @@ use std::io::{self, Write};
 use std::marker::PhantomData;
 
 use super::*;
-use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{
+    DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer,
+};
 use serde_json::value::RawValue;
 
 pub const FEATURE: &str = "tasks_paged_v1";
@@ -624,7 +626,8 @@ impl Reply {
     }
 
     /// Parse optional terminal proof independently of progress and orders.
-    /// Bad or duplicate receipt fields never make a valid cursor unusable.
+    /// Bad, duplicate or misplaced receipt fields never make a valid cursor
+    /// unusable, but invalidate the entire optional receipt.
     pub fn parse_with_terminal(body: &[u8]) -> Result<ParsedReply, String> {
         let fields = reply_fields(body, &["progress", "orders"])?;
         let raw_progress = fields.get("progress").and_then(|f| *f);
@@ -645,6 +648,7 @@ impl Reply {
                 .and_then(|raw| reply_fields(raw.get().as_bytes(), &["terminal_ids"]).ok())
                 .and_then(|f| f.get("terminal_ids").copied().flatten())
                 .and_then(TerminalIds::parse)
+                .filter(|_| exclusive_terminal_path(body, ReceiptPath::Disposition))
                 .unwrap_or_default()
         } else {
             TerminalIds::default()
@@ -695,16 +699,16 @@ pub struct LegacyReply {
 
 impl LegacyReply {
     pub fn parse(body: &[u8]) -> Result<Self, String> {
-        let fields = reply_fields(body, &["stop", "forget", "reads", "terminal_ids"])?;
-        let receipt = fields
-            .get("terminal_ids")
-            .and_then(|f| *f)
+        // Keep v1 order semantics, including its handling of repeated
+        // fields. Only the additive terminal receipt needs a strict parse.
+        let orders = TaskOrders::parse(body)?;
+        let receipt = reply_fields(body, &["terminal_ids"])
+            .ok()
+            .and_then(|fields| fields.get("terminal_ids").copied().flatten())
             .and_then(TerminalIds::parse)
+            .filter(|_| exclusive_terminal_path(body, ReceiptPath::Root))
             .unwrap_or_default();
-        Ok(Self {
-            orders: orders_from_fields(&fields),
-            receipt,
-        })
+        Ok(Self { orders, receipt })
     }
 
     /// Pass only the terminals of the exact full report that received this
@@ -745,6 +749,112 @@ pub fn outcome(status: u16, fence_marker: Option<&str>) -> ReportOutcome {
     } else {
         ReportOutcome::of_status(status)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiptPath {
+    Root,
+    Progress,
+    Disposition,
+    Other,
+}
+
+/// Check field placement without materializing a tree or collapsing
+/// duplicate keys. Count a misplaced key as two, so only exactly one
+/// correctly placed key can pass. Run only on byte-bounded replies with a
+/// candidate receipt. `deserialize_any` keeps serde_json's container depth
+/// limit enabled; a scan error only invalidates the optional receipt.
+fn exclusive_terminal_path(body: &[u8], allowed: ReceiptPath) -> bool {
+    struct Scan<'a> {
+        path: ReceiptPath,
+        allowed: ReceiptPath,
+        hits: &'a mut u8,
+    }
+
+    impl<'de> DeserializeSeed<'de> for Scan<'_> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_any(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Scan<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON value")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "terminal_ids" {
+                    *self.hits =
+                        self.hits
+                            .saturating_add(if self.path == self.allowed { 1 } else { 2 });
+                }
+                let path = match (self.path, key.as_str()) {
+                    (ReceiptPath::Root, "progress") => ReceiptPath::Progress,
+                    (ReceiptPath::Progress, "disposition") => ReceiptPath::Disposition,
+                    _ => ReceiptPath::Other,
+                };
+                map.next_value_seed(Scan {
+                    path,
+                    allowed: self.allowed,
+                    hits: &mut *self.hits,
+                })?;
+            }
+            Ok(())
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq
+                .next_element_seed(Scan {
+                    path: ReceiptPath::Other,
+                    allowed: self.allowed,
+                    hits: &mut *self.hits,
+                })?
+                .is_some()
+            {}
+            Ok(())
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_str<E>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_unit<E>(self) -> Result<(), E> {
+            Ok(())
+        }
+    }
+
+    let mut hits = 0;
+    let mut d = serde_json::Deserializer::from_slice(body);
+    Scan {
+        path: ReceiptPath::Root,
+        allowed,
+        hits: &mut hits,
+    }
+    .deserialize(&mut d)
+    .is_ok()
+        && d.end().is_ok()
+        && hits == 1
 }
 
 /// Keep slices of known fields so nested duplicate keys cannot be silently
@@ -969,6 +1079,57 @@ mod tests {
                 "{invalid}"
             );
         }
+        for scope in ["root", "progress", "orders", "next", "accepted"] {
+            for nested in [true, false] {
+                for misplaced in [json!([id]), json!([other]), Value::Null] {
+                    let mut misplaced_body: Value = serde_json::from_str(&body).unwrap();
+                    if !nested {
+                        misplaced_body["progress"]["disposition"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("terminal_ids");
+                    }
+                    let fields = match scope {
+                        "root" => &mut misplaced_body,
+                        "progress" => &mut misplaced_body["progress"],
+                        "orders" => &mut misplaced_body["orders"],
+                        "next" => &mut misplaced_body["progress"]["next"],
+                        "accepted" => &mut misplaced_body["progress"]["disposition"]["accepted"],
+                        _ => unreachable!(),
+                    };
+                    fields["terminal_ids"] = misplaced;
+                    let parsed =
+                        Reply::parse_with_terminal(misplaced_body.to_string().as_bytes()).unwrap();
+                    assert_eq!(parsed.progress, Some(ack.progress), "{misplaced_body}");
+                    assert_eq!(parsed.orders, ack.orders, "{misplaced_body}");
+                    assert!(
+                        parsed.confirmed_terminals(pos, next, &sent).is_empty(),
+                        "{misplaced_body}"
+                    );
+                }
+            }
+        }
+        // A duplicate unknown container cannot hide a misplaced key. A
+        // decoded JSON key counts, but mentions in string values do not.
+        for (extension, valid) in [
+            (
+                r#""extension":[{"terminal_\u0069ds":null}],"extension":{}"#,
+                false,
+            ),
+            (
+                r#""extension":[{"note":"terminal_ids"}, "terminal_ids"]"#,
+                true,
+            ),
+        ] {
+            let with_extension = format!("{{{extension},{}", &body[1..]);
+            let parsed = Reply::parse_with_terminal(with_extension.as_bytes()).unwrap();
+            assert_eq!(parsed.progress, Some(ack.progress));
+            assert_eq!(parsed.orders, ack.orders);
+            assert_eq!(
+                parsed.confirmed_terminals(pos, next, &sent).len(),
+                usize::from(valid)
+            );
+        }
         let mut control = ack;
         control.progress.disposition = Disposition::Control;
         assert!(control.encode_with_terminal(&ids).is_err());
@@ -1008,8 +1169,22 @@ mod tests {
                 r#"{{"stop":["{}"],"terminal_ids":[3],"terminal_ids":["{id}"]}}"#,
                 orders.stop[0]
             ),
+            format!(
+                r#"{{"stop":["{}"],"extension":[{{"terminal_ids":null}}],"terminal_ids":["{id}"]}}"#,
+                orders.stop[0]
+            ),
         ] {
             let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, orders);
+            assert!(parsed.confirmed_terminals(&sent).is_empty());
+        }
+        let stop = &orders.stop[0];
+        for first in [stop, &task_id(2)] {
+            let body = format!(
+                r#"{{"stop":["{first}"],"stop":["{stop}"],"terminal_ids":["{id}","{id}"]}}"#
+            );
+            let parsed = LegacyReply::parse(body.as_bytes()).unwrap();
+            assert_eq!(parsed.orders, TaskOrders::parse(body.as_bytes()).unwrap());
             assert_eq!(parsed.orders, orders);
             assert!(parsed.confirmed_terminals(&sent).is_empty());
         }
@@ -1026,6 +1201,19 @@ mod tests {
         assert_eq!(body, large.to_json());
         large.stop.push(task_id(stop_count as u64));
         assert_eq!(encode_legacy_reply(large, &ids), OrdersResponse::TooLarge);
+    }
+
+    #[test]
+    fn receipt_placement_scan_keeps_json_depth_limit() {
+        let nested = format!(
+            r#"{{"terminal_ids":[],"extension":{}null{}}}"#,
+            "[".repeat(200),
+            "]".repeat(200),
+        );
+        assert!(!exclusive_terminal_path(
+            nested.as_bytes(),
+            ReceiptPath::Root
+        ));
     }
 
     fn startup() -> Request {
