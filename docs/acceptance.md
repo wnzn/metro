@@ -3,6 +3,54 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro docs tools for agents (2026-12-01, local)
+
+`metro_docs_find` and `metro_docs_read`, in the source after 0.7.3, on
+branch `feat/metro-help-docs` (`be0b14a`, review fixes `7569188` and the
+commit that adds this record). Not a release.
+
+**Automated tool and prompt checks (scripted models only).**
+
+- `cargo fmt --all --check` and `cargo clippy -p metro-server --all-targets
+  -- -D warnings` passed.
+- `cargo test -p metro-server` on the final source: **968 passed, 0 failed,
+  1 ignored** (the manual grouped-history benchmark). Earlier runs on
+  `be0b14a` (958 passed) and `7569188` (965 passed) also had no failures.
+  - 21 `metro_docs` unit tests cover splitting into sections (ids,
+    heading paths, code fences, indented headings), word forms and the
+    fixed synonyms, whole-word phrases ("return online" stays as typed),
+    reading in parts, unknown ids, release-name parsing, and output that
+    stays valid JSON in a complete `<docs-data>` envelope within small
+    limits and with multibyte text.
+  - Fixed ranking checks: "delete a space" lists `spaces#spaces-and-members`
+    in the top 5, and "connect a runner to my space" puts
+    `runners#5-attach-it-to-a-space` first. Six more everyday questions
+    are checked the same way.
+  - The prompt tests show the one tools note and both schemas in room and
+    Chat prompts, never in the locked core or Page prompts.
+  - The HTTP tests show both tools offered to a personal Chat model.
+  - The prompt-size guard measured Space `(4480, 4662, 10)` and Chat
+    `(3264, 2333, 5)` (system characters, tool-schema characters, tools):
+    386 and 786 characters more than without the tools.
+- `python3 -B -m unittest discover -s packaging`: 306 tests passed and 23
+  were skipped. That includes the CI change rule: Markdown directly under
+  `docs/`, except this file and `development.md`, runs the `rust` and
+  `containers` segments.
+- With a temporary `docs/released-1.md`, the server build failed with the
+  release-name message; it built again once the file was removed.
+- End-to-end scripts against freshly built debug binaries and local model
+  doubles passed: `smoke.py`, `threads.py`, `meta_agent.py`,
+  `settings.py`, `device_connector.py` and `web_search.py` on the final
+  source. On `be0b14a`, `shell.py`, `messaging.py`, `compaction.py`,
+  `intelligence.py`, `pages.py`, `schedules.py`, `library.py`,
+  `attachments.py` and `agent_pages.py` also passed.
+
+**Not done.** No live model answered questions about Metro with these
+tools, so answer quality and the advice an agent gives are unverified. The
+desktop's activity labels for the tools were not checked: `nsh check` and
+`nsh test` weren't available locally. The server image wasn't built with
+the new `docs/` copy, and nothing ran on macOS or Windows.
+
 ## Source only: public HTTPS agent browser (2026-12-01, local)
 
 - Targeted Metro server browser unit tests and HTTP tests exercised opt-ins,

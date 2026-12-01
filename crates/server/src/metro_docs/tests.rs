@@ -37,12 +37,8 @@ fn every_doc_is_bundled_or_deliberately_left_out() {
     }
     // build.rs bundles the newest release notes, and only those: a new
     // docs/released-<version>.md replaces the old one with no manual bump.
-    let version = |f: &str| -> Vec<u32> {
-        f.trim_start_matches("released-")
-            .trim_end_matches(".md")
-            .split('.')
-            .map(|p| p.parse().unwrap())
-            .collect()
+    let version = |f: &str| {
+        release_name::release_version(f).unwrap_or_else(|| panic!("docs/{f}: bad release name"))
     };
     releases.sort_by_key(|f| version(f));
     assert_eq!(releases.last().map(String::as_str), Some(RELEASE_NOTES));
@@ -384,4 +380,89 @@ fn read_ids_are_bounded() {
         read(&"a".repeat(ID_MAX + 1), None),
         Err(ReadError::Invalid(_))
     ));
+}
+
+#[test]
+fn release_names_have_exactly_three_numbers() {
+    use release_name::release_version as v;
+    assert_eq!(v("released-0.7.3.md"), Some([0, 7, 3]));
+    assert_eq!(v("released-10.0.12.md"), Some([10, 0, 12]));
+    for bad in [
+        "released-1.md",
+        "released-1.2.md",
+        "released-1.2.3.4.md",
+        "released-1..3.md",
+        "released-1.2.x.md",
+        "released-+1.2.3.md",
+        "released-1.2.3.txt",
+        "released-.md",
+        "notes-1.2.3.md",
+    ] {
+        assert_eq!(v(bad), None, "{bad}");
+    }
+    // Ordered as versions, not text.
+    assert!(v("released-0.10.0.md") > v("released-0.9.9.md"));
+}
+
+#[test]
+fn phrases_match_whole_consecutive_words() {
+    assert_eq!(rewrite_phrases("Turn on web search"), "enable web search");
+    assert_eq!(
+        rewrite_phrases("switch  OFF the browser"),
+        "disable the browser"
+    );
+    // Inside other words, or not consecutive: unchanged.
+    assert_eq!(rewrite_phrases("return online"), "return online");
+    assert_eq!(
+        rewrite_phrases("turn the browser on"),
+        "turn the browser on"
+    );
+    let terms: Vec<String> = query_groups("return online")
+        .into_iter()
+        .map(|g| g[0].0.clone())
+        .collect();
+    assert_eq!(terms, [stem("return"), stem("online")]);
+    assert_eq!(query_groups("turn on web search")[0][0].0, stem("enable"));
+}
+
+/// The JSON inside a complete `<docs-data>` envelope.
+fn unwrap_envelope(text: &str) -> Value {
+    let (open, rest) = text.split_once('\n').expect("opening line");
+    let id = open
+        .strip_prefix("<docs-data id=\"")
+        .and_then(|r| r.strip_suffix("\">"))
+        .expect("opening delimiter");
+    let close = format!("\n</docs-data id=\"{id}\">");
+    let body = rest.strip_suffix(&close).expect("closing delimiter");
+    serde_json::from_str(body).expect("valid JSON")
+}
+
+#[test]
+fn output_always_fits_in_a_complete_envelope() {
+    let long = "é—日本語 <b> ".repeat(800);
+    let read = json!({"id": "x#y", "path": "x.md › Y", "offset": 100, "total_chars": 9_000,
+                      "text": long, "subsections": []});
+    for max in [400, 700, 1_500, 5_000] {
+        let text = fit(read.clone(), max);
+        assert!(text.len() <= max, "{max}: {}", text.len());
+        let v = unwrap_envelope(&text);
+        let kept = v["text"].as_str().unwrap().chars().count();
+        assert!(kept > 0 && long.starts_with(v["text"].as_str().unwrap()));
+        assert_eq!(v["next_offset"], 100 + kept);
+    }
+    let items: Vec<Value> = (0..8)
+        .map(|i| json!({"id": format!("s#{i}"), "path": "p", "snippet": "ü".repeat(240)}))
+        .collect();
+    let found = json!({"query": "q", "items": items});
+    let text = fit(found.clone(), 2_000);
+    assert!(text.len() <= 2_000);
+    let v = unwrap_envelope(&text);
+    assert!(v["truncated"] == true && !v["items"].as_array().unwrap().is_empty());
+    // Whole when it fits.
+    assert_eq!(unwrap_envelope(&fit(found.clone(), 1 << 20)), found);
+    // Too small for any part: a short complete error, or nothing at all.
+    let tiny = fit(read.clone(), 200);
+    assert!(tiny.len() <= 200);
+    assert_eq!(unwrap_envelope(&tiny)["error"], TOO_LARGE);
+    assert_eq!(fit(read, 20), "");
 }

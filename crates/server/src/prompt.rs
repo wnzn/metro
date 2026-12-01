@@ -374,9 +374,9 @@ const NO_SPACES: &str = "You have no access to the user's Spaces from here; they
 /// The Metro docs tools ([`crate::metro_docs`]), in every room and Chat run.
 const METRO_DOCS: &str = "For questions about Metro itself (features, settings, permissions, setup, \
 what you can do here), search Metro's docs with metro_docs_find and read the section with \
-metro_docs_read before answering; don't guess. When a setting, permission or connection stops you, say \
-exactly what the person who asked (or the Space owner or an org admin, if it's theirs to change) should \
-change and where, and that they can ask again once it's done.";
+metro_docs_read before answering; don't guess. When a setting, permission or connection stops you, tell \
+the person who asked what to change first, where, and who can change it, and that they can ask again \
+once it's done.";
 
 /// The Metro docs note and tools.
 fn metro_docs(p: &mut Prompt) {

@@ -9,13 +9,9 @@ use std::path::Path;
 /// (user docs never ask anyone to compile).
 const EXCLUDED: &[&str] = &["acceptance.md", "development.md"];
 
-fn version(file: &str) -> Option<Vec<u64>> {
-    file.strip_prefix("released-")?
-        .strip_suffix(".md")?
-        .split('.')
-        .map(|p| p.parse().ok())
-        .collect()
-}
+#[path = "src/metro_docs/release_name.rs"]
+mod release_name;
+use release_name::release_version as version;
 
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
@@ -45,7 +41,8 @@ fn main() {
     for f in &releases {
         assert!(
             version(f).is_some(),
-            "docs/{f}: expected released-<major>.<minor>.<patch>.md"
+            "docs/{f}: release notes must be named released-<major>.<minor>.<patch>.md \
+             (three numbers, e.g. released-0.7.3.md); rename it or move it out of docs/"
         );
     }
     let newest = releases

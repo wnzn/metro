@@ -413,21 +413,46 @@ const SYNONYMS: &[&[&str]] = &[
 ];
 const SYNONYM_WEIGHT: f32 = 0.6;
 
-/// Phrases rewritten before a query is split into words.
-const PHRASES: &[(&str, &str)] = &[
-    ("turn on", "enable"),
-    ("switch on", "enable"),
-    ("turn off", "disable"),
-    ("switch off", "disable"),
+/// Two-word phrases rewritten to one word before a query is tokenized;
+/// they match whole consecutive words only ("return online" stays).
+const PHRASES: &[(&str, &str, &str)] = &[
+    ("turn", "on", "enable"),
+    ("switch", "on", "enable"),
+    ("turn", "off", "disable"),
+    ("switch", "off", "disable"),
 ];
+
+/// `query`'s lowercase words, with [`PHRASES`] rewritten.
+fn rewrite_phrases(query: &str) -> String {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let mut out: Vec<&str> = Vec::with_capacity(words.len());
+    let mut i = 0;
+    while i < words.len() {
+        let phrase = words
+            .get(i + 1)
+            .and_then(|next| PHRASES.iter().find(|(a, b, _)| *a == words[i] && b == next));
+        match phrase {
+            Some((_, _, word)) => {
+                out.push(word);
+                i += 2;
+            }
+            None => {
+                out.push(&words[i]);
+                i += 1;
+            }
+        }
+    }
+    out.join(" ")
+}
 
 /// The query as groups of weighted terms: one group per query word, with
 /// its synonyms. A section matches a group when it has any of its terms.
 fn query_groups(query: &str) -> Vec<Vec<(String, f32)>> {
-    let mut text = query.to_lowercase();
-    for (phrase, word) in PHRASES {
-        text = text.replace(phrase, word);
-    }
+    let text = rewrite_phrases(query);
     let mut seen = Vec::new();
     let mut groups = Vec::new();
     for t in tokens(&text) {
@@ -791,6 +816,61 @@ fn delimited(value: &Value) -> String {
     format!("<docs-data id=\"{id}\">\n{body}\n</docs-data id=\"{id}\">")
 }
 
+/// What a result says when even its smallest form doesn't fit.
+const TOO_LARGE: &str = "this result doesn't fit this run's tool output limit";
+
+/// `value` delimited ([`delimited`]) in at most `max` bytes, always valid
+/// JSON in a complete envelope: `find` drops its last items, `read` ends
+/// its text early (with `next_offset` to read on). Failing that, a short
+/// error; with a limit too small even for that, nothing.
+fn fit(mut value: Value, max: usize) -> String {
+    let text = delimited(&value);
+    if text.len() <= max {
+        return text;
+    }
+    if value["items"].is_array() {
+        while value["items"].as_array().is_some_and(|i| !i.is_empty()) {
+            if let Some(items) = value["items"].as_array_mut() {
+                items.pop();
+            }
+            value["truncated"] = json!(true);
+            let text = delimited(&value);
+            if text.len() <= max {
+                return text;
+            }
+        }
+    } else if let Some(full) = value["text"].as_str().map(str::to_owned) {
+        let offset = value["offset"].as_u64().unwrap_or(0) as usize;
+        let chars: Vec<char> = full.chars().collect();
+        // The most characters of the text that fit: sizes only grow with it.
+        let attempt = |n: usize, value: &mut Value| {
+            value["text"] = json!(chars[..n].iter().collect::<String>());
+            value["next_offset"] = json!(offset + n);
+            value["note"] =
+                json!("Cut to fit this run's tool output limit; read on from next_offset.");
+            delimited(value)
+        };
+        let (mut lo, mut hi) = (0, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if attempt(mid, &mut value).len() <= max {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo > 0 {
+            return attempt(lo, &mut value);
+        }
+    }
+    let error = delimited(&json!({"error": TOO_LARGE}));
+    if error.len() <= max {
+        error
+    } else {
+        String::new()
+    }
+}
+
 /// Where a run's docs tool events go, and what they're tagged with.
 #[derive(Clone)]
 struct Ctx {
@@ -815,14 +895,11 @@ impl Ctx {
         .await;
     }
 
-    fn output(&self, value: &Value) -> ToolOutput {
-        let text = delimited(value);
-        let max = self.state.config.limits.max_tool_output_to_model;
-        ToolOutput::text(if text.len() > max {
-            crate::tools::truncate(&text, max)
-        } else {
-            text
-        })
+    fn output(&self, value: Value) -> ToolOutput {
+        ToolOutput::text(fit(
+            value,
+            self.state.config.limits.max_tool_output_to_model,
+        ))
     }
 
     async fn fail(&self, tool: &str, why: String) -> ToolExecutionError {
@@ -851,7 +928,7 @@ impl Ctx {
                 let what = if n == 1 { "section" } else { "sections" };
                 self.note(kind::TOOL_RESULT, &format!("{FIND} ok\n{n} {what}"))
                     .await;
-                Ok(self.output(&value))
+                Ok(self.output(value))
             }
             Err(why) => Err(self.fail(FIND, why).await),
         }
@@ -888,7 +965,7 @@ impl Ctx {
                     ),
                 };
                 self.note(kind::TOOL_RESULT, &summary).await;
-                Ok(self.output(&value))
+                Ok(self.output(value))
             }
             Err(e) => Err(self.fail(READ, e.message()).await),
         }
@@ -931,5 +1008,7 @@ pub fn tools(
     ]
 }
 
+#[cfg(test)]
+mod release_name;
 #[cfg(test)]
 mod tests;

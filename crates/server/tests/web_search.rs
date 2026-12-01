@@ -1845,13 +1845,13 @@ async fn typical_space_and_chat_prompts_stay_small() {
     // locked core's tagged-items note (about 290 characters, both runs) and
     // the fuller default Chat base prompt (about 700): (3990, 3876, 8) and
     // (2774, 1547, 3). After 0.7.3, metro_docs_find and metro_docs_read are
-    // offered in both runs: 434 more system characters (one note) and 786
-    // more schema characters: (4528, 4662, 10) and (3312, 2333, 5).
+    // offered in both runs: 386 more system characters (one note) and 786
+    // more schema characters: (4480, 4662, 10) and (3264, 2333, 5).
     assert!(
-        space.0 < 4_540 && space.1 < 4_700 && space.2 == 10,
+        space.0 < 4_500 && space.1 < 4_700 && space.2 == 10,
         "{space:?}"
     );
-    assert!(chat.0 < 3_340 && chat.1 < 2_400 && chat.2 == 5, "{chat:?}");
+    assert!(chat.0 < 3_290 && chat.1 < 2_400 && chat.2 == 5, "{chat:?}");
 }
 
 #[tokio::test]
