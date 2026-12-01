@@ -67,6 +67,7 @@ use crate::auth::{Human, Runner, RunnerCredential};
 use crate::db::{Addressed, Author, Db, ThreadGone, actor, kind, now_ms, rfc3339_utc};
 
 pub(crate) mod paging;
+mod terminal_receipts;
 
 /// No report from a runner key for this long: its running tasks are lost
 /// (`runner_unreachable`). Fixed (owner decision), the same as the runner
@@ -98,6 +99,7 @@ const TITLE_BYTES: usize = 60;
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     init_tables(conn)?;
     paging::init(conn)?;
+    terminal_receipts::init(conn)?;
     // Added during 0.7.4 development: databases that already have the
     // table gain them.
     for column in [
@@ -299,6 +301,17 @@ pub struct TaskRow {
     pub start_ack: bool,
     /// `final_tail` is the runner's own final tail (not provisional).
     pub final_tail_confirmed: bool,
+}
+
+impl TaskRow {
+    /// A report's generation is the scan cutoff, not permission to affect a
+    /// later registration of the same task. The start result, not an early
+    /// running observation, supplies the exact registration generation.
+    fn registered_by(&self, instance: &str, generation: u64) -> bool {
+        self.start_ack
+            && self.instance.as_deref() == Some(instance)
+            && self.reg_gen.is_some_and(|g| g as u64 <= generation)
+    }
 }
 
 const COLUMNS: &str = "id, space_id, room_id, started_by, agent_id, run_id, label, command, \
@@ -699,9 +712,9 @@ pub fn start_result_in(
         params![task_id, r.instance, r.generation as i64, now_ms()],
     )?;
     let ended = if r.state == StartState::Exited {
-        end_in(
+        terminal_receipts::end_from_runner(
             tx,
-            task_id,
+            &row,
             End {
                 how: Outcome::Exited {
                     code: r.exit_code,
@@ -841,6 +854,36 @@ pub struct End {
     pub output_bytes: Option<u64>,
     /// Forces the event's `wake`; `None` decides as [`end_in`] says.
     pub wake: Option<Wake>,
+}
+
+fn normalize_end(
+    how: Outcome,
+    pending_stop: bool,
+    requested_reason: Option<&str>,
+) -> (TaskState, Option<&str>, Option<i64>, Option<i64>) {
+    match how {
+        Outcome::Lost {
+            reason,
+            code,
+            signal,
+        } => (TaskState::Lost, Some(reason), code, signal),
+        Outcome::Exited { code, signal } if !pending_stop => {
+            (TaskState::Exited, None, code, signal)
+        }
+        Outcome::Exited { code, signal } => (TaskState::Stopped, requested_reason, code, signal),
+        Outcome::Stopped {
+            reason,
+            code,
+            signal,
+        } => {
+            let reason = if pending_stop {
+                requested_reason.unwrap_or(reason)
+            } else {
+                reason
+            };
+            (TaskState::Stopped, Some(reason), code, signal)
+        }
+    }
 }
 
 /// Tasks a transaction ended, to [`Tasks::announce`] after it commits.
@@ -1007,31 +1050,8 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
         return Ok(None);
     }
     let pending_stop = row.state == TaskState::Stopping;
-    let (state, stop_reason, code, signal) = match end.how {
-        Outcome::Lost {
-            reason,
-            code,
-            signal,
-        } => (TaskState::Lost, Some(reason.to_owned()), code, signal),
-        Outcome::Exited { code, signal } if !pending_stop => {
-            (TaskState::Exited, None, code, signal)
-        }
-        Outcome::Exited { code, signal } => {
-            (TaskState::Stopped, row.stop_reason.clone(), code, signal)
-        }
-        Outcome::Stopped {
-            reason,
-            code,
-            signal,
-        } => {
-            let r = if pending_stop {
-                row.stop_reason.clone().unwrap_or_else(|| reason.to_owned())
-            } else {
-                reason.to_owned()
-            };
-            (TaskState::Stopped, Some(r), code, signal)
-        }
-    };
+    let (state, stop_reason, code, signal) =
+        normalize_end(end.how, pending_stop, row.stop_reason.as_deref());
     let tail = end
         .tail
         .as_deref()
@@ -1544,6 +1564,7 @@ pub(crate) fn parse_report(body: &[u8]) -> Result<ParsedReport, String> {
 /// What one report changed.
 #[derive(Debug, Default)]
 pub(crate) struct Reconciled {
+    terminal_ids: wire::paging::TerminalIds,
     pub stop: Vec<String>,
     pub forget: Vec<String>,
     pub ended: Vec<TaskEnded>,
@@ -1672,6 +1693,7 @@ fn reconcile_entries_in(
     mut access: impl FnMut(&TaskRow, &ReportedTask) -> anyhow::Result<EntryAccess>,
 ) -> anyhow::Result<Reconciled> {
     let mut out = Reconciled::default();
+    let mut terminals = Vec::new();
     let now = now_ms();
     for id in &report.rejected {
         out.refuse(id);
@@ -1696,17 +1718,31 @@ fn reconcile_entries_in(
                 continue;
             }
         }
+        if row
+            .instance
+            .as_deref()
+            .is_some_and(|i| i != report.instance)
+        {
+            if row.state.is_live() || t.state == ReportedState::Running {
+                out.refuse(&t.id);
+            }
+            continue;
+        }
+        // Defer same-instance entries outside this scan's cutoff: Stop or
+        // Forget here could kill the newer registration a later scan owns.
+        if row.reg_gen.is_some_and(|g| g as u64 > report.generation) {
+            continue;
+        }
+        let registered = row.registered_by(&report.instance, report.generation);
+        if t.state != ReportedState::Running && !registered {
+            // Before start_ack only the start result may report an end.
+            // A subsequent report can end a task that result says ran.
+            continue;
+        }
         match (t.state, row.state) {
             (ReportedState::Running, s) if s.is_live() => {
-                if row
-                    .instance
-                    .as_deref()
-                    .is_some_and(|i| i != report.instance)
-                {
-                    // Held by another instance than the one it was started on.
-                    out.refuse(&t.id);
-                    continue;
-                }
+                // Legacy may observe a running start early; its output is
+                // not authoritative until the exact registration is known.
                 out.changed |= row.instance.is_none() || row.state == TaskState::Starting;
                 if row.instance.is_none() {
                     let started = t.started_at.min(now).max(row.created_at);
@@ -1726,32 +1762,16 @@ fn reconcile_entries_in(
                 if row.state == TaskState::Stopping {
                     out.stop.push(row.id.clone());
                 }
-                out.live
-                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+                if registered {
+                    out.live
+                        .push((row.id.clone(), t.tail.clone(), t.output_bytes));
+                }
             }
             (ReportedState::Running, _) => {
                 out.refuse(&t.id);
                 continue;
             }
-            // Ended, or a state this version doesn't know (stored as lost).
-            // Ended before the start result was processed (whether or not a
-            // report saw it running): leave it live, so the start result
-            // ends it without a wake (the tool result says so), or, if the
-            // start result says it runs, a later report ends it and wakes.
-            // Exactly one of them tells the agent.
-            (_, s) if s.is_live() && !row.start_ack => {
-                out.live
-                    .push((row.id.clone(), t.tail.clone(), t.output_bytes));
-            }
             (_, s) if s.is_live() => {
-                if row
-                    .instance
-                    .as_deref()
-                    .is_some_and(|i| i != report.instance)
-                {
-                    out.refuse(&t.id);
-                    continue;
-                }
                 let how = if t.state == ReportedState::Ended {
                     outcome_of(t.ended.as_ref(), s == TaskState::Stopping)
                 } else {
@@ -1768,17 +1788,19 @@ fn reconcile_entries_in(
                     .tail
                     .clone()
                     .or_else(|| known.get(&row.id).and_then(|l| l.tail.clone()));
-                if let Some(ended) = end_in(
-                    tx,
-                    &row.id,
-                    End {
-                        how,
-                        tail,
-                        tail_confirmed,
-                        output_bytes: Some(t.output_bytes),
-                        wake: None,
-                    },
-                )? {
+                let end = End {
+                    how,
+                    tail,
+                    tail_confirmed,
+                    output_bytes: Some(t.output_bytes),
+                    wake: None,
+                };
+                let ended = if t.state == ReportedState::Ended {
+                    terminal_receipts::end_from_runner(tx, &row, end)?
+                } else {
+                    end_in(tx, &row.id, end)?
+                };
+                if let Some(ended) = ended {
                     out.ended.push(ended);
                 }
             }
@@ -1790,6 +1812,7 @@ fn reconcile_entries_in(
                     && let Some(tail) = &t.tail
                     && !row.final_tail_confirmed
                     && wire::is_clean_text(tail)
+                    && terminal_receipts::permits_late_tail(tx, &row, report, t)?
                 {
                     tx.execute(
                         "UPDATE runner_tasks SET final_tail = ?2, final_tail_confirmed = 1
@@ -1799,13 +1822,20 @@ fn reconcile_entries_in(
                 }
             }
         }
-        if get_in(tx, &t.id)?.is_some_and(|current| {
-            current.instance.as_deref() == Some(report.instance.as_str())
+        if let Some(current) = get_in(tx, &t.id)? {
+            if current.registered_by(&report.instance, report.generation)
                 && current.state != TaskState::Lost
-        }) {
-            out.readable.insert(t.id.clone());
+            {
+                out.readable.insert(t.id.clone());
+            }
+            if terminals.len() < wire::paging::MAX_TERMINAL_IDS
+                && terminal_receipts::matches_entry(tx, &current, report, t)?
+            {
+                terminals.push(t.id.clone());
+            }
         }
     }
+    out.terminal_ids = wire::paging::TerminalIds::try_new(terminals).map_err(anyhow::Error::msg)?;
     out.changed |= !out.ended.is_empty();
     Ok(out)
 }
@@ -2155,29 +2185,30 @@ async fn post_report(
             }
         }
         let (forget, reads) = (orders.forget.clone(), orders.reads.clone());
-        let (response, deferred_forget, deferred_reads) = match orders.into_response() {
-            OrdersResponse::Send {
-                body,
-                deferred_forget,
-                deferred_reads,
-            } => (
-                (
-                    StatusCode::OK,
-                    [(axum::http::header::CONTENT_TYPE, "application/json")],
+        let (response, deferred_forget, deferred_reads) =
+            match wire::paging::encode_legacy_reply(orders, &done.terminal_ids) {
+                OrdersResponse::Send {
                     body,
-                )
-                    .into_response(),
-                deferred_forget,
-                deferred_reads,
-            ),
-            OrdersResponse::TooLarge => (
-                StatusCode::from_u16(wire::ORDERS_TOO_LARGE_STATUS)
-                    .unwrap_or(StatusCode::PAYLOAD_TOO_LARGE)
-                    .into_response(),
-                forget,
-                reads,
-            ),
-        };
+                    deferred_forget,
+                    deferred_reads,
+                } => (
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        body,
+                    )
+                        .into_response(),
+                    deferred_forget,
+                    deferred_reads,
+                ),
+                OrdersResponse::TooLarge => (
+                    StatusCode::from_u16(wire::ORDERS_TOO_LARGE_STATUS)
+                        .unwrap_or(StatusCode::PAYLOAD_TOO_LARGE)
+                        .into_response(),
+                    forget,
+                    reads,
+                ),
+            };
         if !deferred_forget.is_empty() {
             inner.deferred_forget.insert(key.clone(), deferred_forget);
         }
