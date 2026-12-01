@@ -33,7 +33,6 @@ from smoke import (
 
 
 TASK_TOOLS = {"workspace_task_" + name for name in ("start", "list", "output", "stop")}
-TASK_ID = re.compile(r"\btk-[a-f0-9]{16}\b")
 FIXTURE_LIFETIME = 90
 
 
@@ -43,16 +42,17 @@ def fixture_process(root, tag, release, exit_code, tree):
     group = os.getpgrp()
     require(group == os.getpid(), "fixture must exec as its own group leader")
     deadline = time.monotonic() + FIXTURE_LIFETIME
-    if tree == "tree":
-        os.fork()  # Both members watch cleanup, even if the leader dies first.
 
     def kill_own_group():
         require(os.getpgrp() == group, "fixture left its own group")
         # The caller is still a member, so this group cannot be recycled.
         os.killpg(group, signal.SIGKILL)
 
-    pid = os.getpid()
     try:
+        (root / f"{tag}.expires").write_text(str(deadline), encoding="ascii")
+        if tree == "tree":
+            os.fork()  # Both members watch cleanup, even if the leader dies first.
+        pid = os.getpid()
         record = root / f"{tag}.{pid}"
         temp = record.with_suffix(f".{pid}.tmp")
         temp.write_text(proc_identity(pid), encoding="ascii")
@@ -60,7 +60,13 @@ def fixture_process(root, tag, release, exit_code, tree):
     except FileNotFoundError:
         kill_own_group()  # The harness closed before this task got to run.
     while True:
-        if not root.is_dir() or (root / "cleanup").exists() or time.monotonic() >= deadline:
+        if not root.is_dir() or (root / "cleanup").exists():
+            kill_own_group()
+        if time.monotonic() >= deadline:
+            try:
+                (root / f"{tag}.watchdog").touch()
+            except FileNotFoundError:
+                pass
             kill_own_group()
         if release == "release" and (root / f"release-{tag}").is_file():
             return int(exit_code)
@@ -110,15 +116,41 @@ def text(message):
 
 
 def start_id(result, first_output=None):
-    task = TASK_ID.search(result)
+    # Only the leading Start header identifies this call's task. The echoed
+    # command and output are data and can contain other task IDs or fake blocks.
+    header, _, _ = result.partition("\n")
+    label = r'"(?:[^"\\]|\\.)*"'
+    task = (re.match(rf'^Started background task (tk-[a-f0-9]{{16}}) {label}: ', header)
+            or re.match(rf'^Background task (tk-[a-f0-9]{{16}}) {label} already ended: ', header))
     require(task, "task Start result has no id")
-    tid = task.group()
+    tid = task[1]
     if first_output is not None:
-        block = re.search(rf'<task-output id="{tid}">\n(.*?)\n</task-output>',
+        block = re.search(rf'(?:^|\n)<task-output id="{tid}">\n(.*?)\n</task-output>$',
                           result, re.DOTALL)
         require(block and first_output in block[1].splitlines(),
                 f"task Start result did not contain {first_output!r} in its output block")
     return tid
+
+
+def check_start_id_examples():
+    tid, other = "tk-" + "0" * 16, "tk-" + "1" * 16
+    header = f'Started background task {tid} "{other}": "echo ready {other}".'
+    block = f'<task-output id="{tid}">\nready\n</task-output>'
+    require(start_id(f"{header}\n{block}", "ready") == tid, "wrong running Start id")
+    ended = f'Background task {tid} "quick" already ended: finished. Its output:'
+    require(start_id(f"{ended}\n{block}", "ready") == tid, "wrong quick Start id")
+    for bogus in (
+        f"Echo {tid}.\n{block}",
+        f"{header} No output yet.",
+        f"{header}\n{block.replace(tid, other)}",
+        f"{header}\n{block.replace('ready', 'not ready')}",
+        f"{header}\n{block}\nextra text",
+    ):
+        try:
+            start_id(bogus, "ready")
+        except RuntimeError:
+            continue
+        raise RuntimeError("Start parser accepted unrelated output")
 
 
 class TaskModel(OpenAIModel):
@@ -179,6 +211,7 @@ class TaskModel(OpenAIModel):
 def run_tasks(server, runner, timeout):
     require(sys.platform == "linux" and Path("/proc/self/stat").is_file(),
             "the task gate requires Linux procfs for process-tree checks")
+    check_start_id_examples()
     alice, bob, outsider = (secrets.token_hex(24) for _ in range(3))
     with temp_state() as directory, ExitStack() as stack:
         state = Path(directory)
@@ -266,9 +299,10 @@ def run_tasks(server, runner, timeout):
         def begin(label, command, *, who=alice, where=room, allow_quick=False, first_output=None):
             after = mark(where)
             ack = f"accepted {label}"
+            result_ids = []
 
             def started(result):
-                start_id(result, first_output)
+                result_ids.append(start_id(result, first_output))
                 return text_reply(ack)
 
             model.steps.extend([
@@ -277,11 +311,15 @@ def run_tasks(server, runner, timeout):
                 model.result(started, label, *(() if allow_quick else ("Started background task",))),
             ])
             ask(label, who, where=where)
-            return after, ack
+            return after, ack, result_ids
 
-        def wait_row(label, state="running"):
+        def wait_row(label, result_ids, state="running"):
             def find():
+                if not result_ids:
+                    return None
                 task = row(label)
+                if task:
+                    require(task["id"] == result_ids[0], f"{label}: Start and authenticated task row disagree")
                 return task if task and task["state"] == state else None
             return wait(find, f"{label} in state {state}")
 
@@ -303,9 +341,21 @@ def run_tasks(server, runner, timeout):
                     f"fixture process for {tag} already gone before Stop")
             return ids
 
-        def gone(ids):
-            wait(lambda: all(proc_identity(p) != identity for p, identity in ids),
-                 "the task's shell and child to be gone")
+        def death_check(tag, ids):
+            expiry = float((control / f"{tag}.expires").read_text(encoding="ascii"))
+            cutoff = min(deadline, time.monotonic() + 15, expiry - 1)
+            require(cutoff > time.monotonic(), f"{tag}: fixture is too old to prove process death")
+            require(all(proc_identity(p) == identity for p, identity in ids),
+                    f"{tag}: process already gone before the operation")
+
+            def prove():
+                def disappeared():
+                    require(not (control / f"{tag}.watchdog").exists(),
+                            f"{tag}: the fixture watchdog fired instead of runner cleanup")
+                    require(time.monotonic() < cutoff, f"{tag}: process-death deadline exceeded")
+                    return all(proc_identity(p) != identity for p, identity in ids)
+                wait_for(children, model, cutoff, disappeared, f"{tag} process group to die")
+            return prove
 
         caps = wait(lambda: (lambda r: r if r and r["tasks"] == "supported" else None)(
             call(alice, "GET", f"{space}/capabilities", read_json=True)["runner"]),
@@ -328,14 +378,14 @@ def run_tasks(server, runner, timeout):
 
         # Start under the default policy. The originating run completes, but
         # the task and its whole process tree are still live.
-        after, ack = begin("stop fixture", process_tree("stop", "ready"),
-                           first_output="ready")
+        after, ack, result_ids = begin("stop fixture", process_tree("stop", "ready"),
+                                       first_output="ready")
         approval = since(after, lambda e: e["kind"] == "shell_approval", "task approval")
         approve = json.loads(approval["text"])["approval_id"]
         require(not fixture_identities(control, "stop"), "task ran before approval")
         call(alice, "POST", f"{space}/shell-approvals/{approve}", body={"decision": "approve"})
         reply(after, ack)
-        task = wait_row("stop fixture")
+        task = wait_row("stop fixture", result_ids)
         ids = identities("stop")
         page = wait(lambda: (lambda p: p if any(t["id"] == task["id"] and "ready" in
                                                (t["tail"] or "") for t in p["tasks"]) else None)(
@@ -356,11 +406,12 @@ def run_tasks(server, runner, timeout):
         call(alice, "POST", f"{legacy}/tasks/{task['id']}/stop", body={}, expect=(404,))
         model.steps.append(model.notice([task["id"]], lambda: text_reply("stop wake"),
                                         wake=True, tail="ready"))
+        died = death_check("stop", ids)
         call(bob, "POST", stop, body={}, expect=(202,))
+        died()
         _, payload = end(after, task)
         require(payload["state"] == "stopped" and payload["stop_reason"] == "person"
                 and payload["stopped_by"]["id"] == "bob", "wrong Stop attribution")
-        gone(ids)
         reply(after, "stop wake")
         assert_wake(after, task)
         call(bob, "POST", stop, body={}, expect=(409,))
@@ -368,10 +419,10 @@ def run_tasks(server, runner, timeout):
         call(alice, "PUT", f"{space}/shell-policy", body={"shell_mode": "allow", "approver": "owner"})
         # Observe that the actual task environment lacks the runner token.
         # Only print a sentinel, so a regression cannot put a secret in the transcript.
-        after, ack = begin("failure fixture", fixture_command(
+        after, ack, result_ids = begin("failure fixture", fixture_command(
             control, "failure", "failure-tail", gated=True, exit_code=3, check_env=True))
         reply(after, ack)
-        task = wait_row("failure fixture")
+        task = wait_row("failure fixture", result_ids)
         model.steps.extend([
             model.notice([task["id"]], lambda: model.call("workspace_task_output",
                                                          task_id=task["id"], offset=0),
@@ -390,7 +441,7 @@ def run_tasks(server, runner, timeout):
         after = mark()
         live_id = []
         def hold(result):
-            live_id.append(TASK_ID.search(result).group())
+            live_id.append(start_id(result))
             return model.call("workspace_shell", command=fixture_command(control, "hold", gated=True))
 
         model.steps.extend([
@@ -401,7 +452,7 @@ def run_tasks(server, runner, timeout):
             model.notice(live_id, lambda: text_reply("live delivery"), wake=False, tail="live-tail"),
         ])
         ask("live fixture")
-        task = wait_row("live fixture")
+        task = wait_row("live fixture", live_id)
         since(after, lambda e: e["kind"] == "tool_call" and "workspace.shell" in e["text"],
               "the starting run's foreground tool call")
         release("live")
@@ -416,10 +467,10 @@ def run_tasks(server, runner, timeout):
         # Immediate exit returns either a start result with a following notice
         # or the already-ended result. Both orders must produce one end event
         # and must not start a second run.
-        after, ack = begin("quick fixture", "printf 'ready\\n'; exit 0",
-                           allow_quick=True, first_output="ready")
+        after, ack, result_ids = begin("quick fixture", "printf 'ready\\n'; exit 0",
+                                       allow_quick=True, first_output="ready")
         reply(after, ack)
-        task = wait_row("quick fixture", "exited")
+        task = wait_row("quick fixture", result_ids, "exited")
         _, payload = end(after, task)
         require(payload["exit_code"] == 0 and "ready" in (payload["tail"] or ""),
                 "quick exit lost its result")
@@ -427,9 +478,9 @@ def run_tasks(server, runner, timeout):
 
         # Membership is checked again at termination, and a member can stop
         # the task even after the starter loses access.
-        after, ack = begin("removed fixture", gated("removed", "left-running"), who=bob)
+        after, ack, result_ids = begin("removed fixture", gated("removed", "left-running"), who=bob)
         reply(after, ack)
-        task = wait_row("removed fixture")
+        task = wait_row("removed fixture", result_ids)
         call(alice, "DELETE", f"{space}/members", body={"user_id": "bob"})
         require(not row("removed fixture")["started_by"]["member"],
                 "removed starter is still shown as a member")
@@ -444,35 +495,42 @@ def run_tasks(server, runner, timeout):
 
         # Keep the host and credential, but replace a crashed runner. The
         # real journal sweep must kill the orphan and report it lost.
-        after, ack = begin("restart fixture", process_tree("crash"))
+        after, ack, result_ids = begin("restart fixture", process_tree("crash"))
         reply(after, ack)
-        task = wait_row("restart fixture")
+        task = wait_row("restart fixture", result_ids)
         ids = identities("crash")
         model.steps.append(model.notice([task["id"]], lambda: text_reply("restart wake"), wake=True))
+        died = death_check("crash", ids)
         child, _ = standalone
         child.kill()
         child.wait(timeout=remaining(deadline))
         children.remove(standalone)
         start_runner()
+        died()
         _, payload = end(after, task)
         require(payload["state"] == "lost" and payload["stop_reason"] == "runner_restarted",
                 "replacement runner did not report a restart loss")
-        gone(ids)
         reply(after, "restart wake")
         assert_wake(after, task)
 
-        after, ack = begin("chain source", gated("chain-source", "first-tail"))
+        after, ack, result_ids = begin("chain source", gated("chain-source", "first-tail"))
         reply(after, ack)
-        task = wait_row("chain source")
+        task = wait_row("chain source", result_ids)
+        chain_ids = []
+
+        def chain_started(result):
+            chain_ids.append(start_id(result))
+            return text_reply("chain child started")
+
         model.steps.extend([
             model.notice([task["id"]], lambda: model.call("workspace_task_start",
                          label="chain child", command=gated("chain-child", "second-tail")), wake=True),
-            model.result(lambda _: text_reply("chain child started"), "Started background task"),
+            model.result(chain_started, "Started background task"),
         ])
         release("chain-source")
         reply(after, "chain child started")
         assert_wake(after, task)
-        chain_child = wait_row("chain child")
+        chain_child = wait_row("chain child", chain_ids)
         require(chain_child["run_id"] == wake_marks(events(after), task["id"])[0]["activity"]["id"],
                 "the new task did not originate in the wake run")
         model.steps.append(model.notice([chain_child["id"]], lambda: text_reply("chain child ended"),
@@ -481,22 +539,23 @@ def run_tasks(server, runner, timeout):
         reply(after, "chain child ended")
         assert_wake(after, chain_child)
 
-        after, ack = begin("agent stop target", process_tree("agent"))
+        after, ack, result_ids = begin("agent stop target", process_tree("agent"))
         reply(after, ack)
-        task = wait_row("agent stop target")
+        task = wait_row("agent stop target", result_ids)
         ids = identities("agent")
         model.steps.extend([
             model.first("agent stop request", lambda: model.call("workspace_task_stop",
                                                                 task_id=task["id"])),
             model.result(lambda _: text_reply("agent stop finished"), "stopped by"),
         ])
+        died = death_check("agent", ids)
         ask("agent stop request")
+        died()
         reply(after, "agent stop finished")
         _, payload = end(after, task)
         require(payload["state"] == "stopped" and payload["stop_reason"] == "agent"
                 and payload["wake"] == "none" and not wake_marks(events(after), task["id"]),
                 "agent Stop didn't suppress the redundant wake")
-        gone(ids)
 
         after = mark()
         call(alice, "POST", f"{room}/messages", body={"text": "thread deletion anchor"})
@@ -505,15 +564,16 @@ def run_tasks(server, runner, timeout):
         thread = call(alice, "POST", f"{room}/events/{anchor_event['id']}/thread", body={},
                       read_json=True)
         thread_path = f"{space}/rooms/{thread['id']}"
-        after, ack = begin("thread task", process_tree("thread"), where=thread_path)
+        after, ack, result_ids = begin("thread task", process_tree("thread"), where=thread_path)
         reply(after, ack, where=thread_path)
         ids = identities("thread")
-        thread_task = wait_row("thread task")
+        thread_task = wait_row("thread task", result_ids)
         require(thread_task["room_id"] == thread["id"] and thread_task["thread"],
                 "task didn't keep its source thread")
         after = mark()
+        died = death_check("thread", ids)
         call(alice, "DELETE", thread_path)
-        gone(ids)
+        died()
         call(alice, "GET", f"{thread_path}/events", expect=(404,))
         require(row("thread task") is None and not any(e["kind"] == "task_ended" for e in events(after)),
                 "deleted thread left a task row or posted an end to its parent")
@@ -522,17 +582,20 @@ def run_tasks(server, runner, timeout):
         after = mark()
         for i in (1, 2):
             label = f"detach fixture {i}"
-            started, ack = begin(label, process_tree(f"detach{i}"))
+            tag = f"detach{i}"
+            started, ack, result_ids = begin(label, process_tree(tag))
             reply(started, ack)
-            detach.append((wait_row(label), identities(f"detach{i}")))
-        model.steps.append(model.notice([t["id"] for t, _ in detach],
+            detach.append((wait_row(label, result_ids), tag, identities(tag)))
+        model.steps.append(model.notice([t["id"] for t, _, _ in detach],
                                         lambda: text_reply("batched detach wake"), wake=True))
+        checks = [death_check(tag, ids) for _, tag, ids in detach]
         call(alice, "DELETE", f"{space}/runner-token")
-        for task, ids in detach:
+        for check in checks:
+            check()
+        for task, _, _ in detach:
             _, payload = end(after, task)
             require(payload["state"] == "stopped" and payload["stop_reason"] == "runner_changed",
                     "detach did not end every task as stopped")
-            gone(ids)
         reply(after, "batched detach wake")
         batches = wake_marks(events(after), detach[0][0]["id"])
         require(len(batches) == 1 and batches == wake_marks(events(after), detach[1][0]["id"]),
@@ -567,19 +630,19 @@ def run_docker_network(server, runner, timeout):
     deadline = time.monotonic() + timeout
     alice = secrets.token_hex(24)
     with temp_state() as directory, ExitStack() as stack:
-        fixture = "metro-task-http-" + secrets.token_hex(8)
-
         def docker(*args):
             result = subprocess.run(["docker", *args], capture_output=True, text=True,
                                     timeout=remaining(deadline), check=False)
             require(result.returncode == 0, f"Docker fixture: {args[0]} failed")
             return result.stdout.strip()
 
+        fixture = docker("run", "--pull=never", "--rm", "-d", "--network", "bridge", image,
+                         "node", "-e", "setTimeout(() => process.exit(0), 90000); "
+                         "require('node:http').createServer((_, res) => "
+                         "res.end('metro-task-http-ok\\n')).listen(8080, '0.0.0.0')")
+        require(re.fullmatch(r"[0-9a-f]{64}", fixture), "Docker did not return a full container ID")
         stack.callback(subprocess.run, ["docker", "rm", "-f", fixture],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        docker("run", "--pull=never", "-d", "--name", fixture, "--network", "bridge", image,
-               "node", "-e", "require('node:http').createServer((_, res) => "
-               "res.end('metro-task-http-ok\\n')).listen(8080, '0.0.0.0')")
         host = ipaddress.IPv4Address(docker(
             "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", fixture))
         require(host.is_private and not host.is_loopback, "fixture is not on a private bridge")
@@ -620,9 +683,7 @@ def run_docker_network(server, runner, timeout):
             return model.call("workspace_task_start", command=fetch, label="Docker HTTP probe")
 
         def started(result):
-            match = TASK_ID.search(result)
-            require(match, "Docker task start did not return an id")
-            test_task_id.append(match.group())
+            test_task_id.append(start_id(result))
             return text_reply("Docker probes dispatched")
 
         model.steps.extend([
