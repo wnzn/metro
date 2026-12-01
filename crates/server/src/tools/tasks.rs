@@ -870,6 +870,9 @@ impl TaskBinding {
                 return Err(Failure::other(why));
             }
         };
+        // Keep the job's own tail until reconciliation accepts the result.
+        // An earlier running report can already have cached no tail.
+        let start_tail = result.tail.clone();
         let started = crate::tasks::start_succeeded(&self.state, &task_id, &runner_key, result)
             .await
             .map_err(|e| {
@@ -888,12 +891,17 @@ impl TaskBinding {
         self.access(Some(assignment), None).await?;
         match started {
             crate::tasks::Started::Running(row) => {
-                let tail = self
-                    .state
-                    .tasks
-                    .live_output(&row.runner_key, &row.id)
-                    .and_then(|(t, _)| t)
-                    .unwrap_or_default();
+                // The live byte count can advance without updating its
+                // tail, so it cannot establish that the cached tail is newer.
+                let tail = if start_tail.is_empty() {
+                    self.state
+                        .tasks
+                        .live_output(&row.runner_key, &row.id)
+                        .and_then(|(tail, _)| tail)
+                        .unwrap_or_default()
+                } else {
+                    start_tail
+                };
                 let header = format!(
                     "Started background task {} {}: {}.",
                     row.id,

@@ -536,6 +536,17 @@ async fn task_start_is_approved_like_shell_and_list_output_and_stop_work() {
     );
     let (_, tasks) = s.get(BOB, &format!("/v1/spaces/{sid}/tasks")).await;
     assert_eq!(tasks["tasks"][0]["state"], "starting");
+    // The standalone runner can report the live process before its start
+    // job answers. This report creates a live cache entry without a tail.
+    s.report(
+        &token,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [{"id": tid, "space_id": sid,
+               "state": "running", "started_at": 1_764_633_600_000i64, "output_bytes": 0}]}),
+    )
+    .await;
+    let (_, tasks) = s.get(BOB, &format!("/v1/spaces/{sid}/tasks")).await;
+    assert_eq!(tasks["tasks"][0]["state"], "running");
+    assert!(tasks["tasks"][0]["tail"].is_null());
     let started = json!({"task_id": tid, "instance": INSTANCE, "gen": 1, "state": "running",
                          "tail": "ready on :5173", "output_bytes": 14});
     s.result(&token, &job, true, &started.to_string()).await;
@@ -546,9 +557,24 @@ async fn task_start_is_approved_like_shell_and_list_output_and_stop_work() {
         )),
         "{reply}"
     );
-    assert!(reply.contains(&format!(
-        "<task-output id=\"{tid}\">\nready on :5173\n</task-output>"
-    )));
+    let output = format!("<task-output id=\"{tid}\">\nready on :5173\n</task-output>");
+    assert!(reply.contains(&output), "{reply}");
+    assert!(!reply.contains("No output yet"), "{reply}");
+    assert!(
+        s.model.lock().unwrap().iter().any(|request| {
+            request["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|message| {
+                    message["role"] == "tool"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|content| content.contains(&output))
+                })
+        }),
+        "the authenticated start tail must reach Rig as tool output"
+    );
     let (_, tasks) = s.get(BOB, &format!("/v1/spaces/{sid}/tasks")).await;
     let t = &tasks["tasks"][0];
     assert_eq!(t["state"], "running");
