@@ -439,6 +439,104 @@ async fn bad_progress_keeps_exact_bytes_but_applies_orders_and_polling() {
 }
 
 #[tokio::test]
+async fn bad_control_progress_keeps_original_read_until_valid_control_during_sweep() {
+    let host = host();
+    let s = &host.shared;
+    let (first_stop, second_stop) = {
+        let mut t = lock(&s.table);
+        insert(&mut t, 1, b"original output");
+        (insert(&mut t, 2, b""), insert(&mut t, 3, b""))
+    };
+    let read = ReadOrder {
+        id: wire::read_id(1),
+        task_id: wire::task_id(1),
+        offset: Some(0),
+        max: 32,
+    };
+    let mut p = Paging::new(&s.instance, 0);
+    open(&mut p, s, protocol::Position::FIRST, true);
+    control(
+        &mut p,
+        s,
+        true,
+        TaskOrders {
+            reads: vec![read.clone()],
+            ..Default::default()
+        },
+    );
+    let original = lock(&s.table).answers[0].clone();
+    assert_eq!(original.text.as_deref(), Some("original output"));
+    {
+        let mut t = lock(&s.table);
+        t.tasks.get_mut(&read.task_id).unwrap().end = Some(TaskEnd {
+            ended: Ended::wait_failed(),
+            at: now_ms(),
+            since: Instant::now() - wire::RETAIN_ENDED,
+        });
+    }
+    s.expire();
+    // The ring no longer serves the original bytes. A repeated read order
+    // must keep the buffered answer, not take a fresh reading.
+    assert_ne!(
+        lock(&lock(&s.table).tasks[&read.task_id].out)
+            .answer(&read)
+            .text,
+        original.text,
+    );
+
+    let wrong = protocol::Progress {
+        next: protocol::Position::FIRST,
+        sweep_pending: false,
+        disposition: protocol::Disposition::Conflict,
+    };
+    let malformed = json!({
+        "next": {"snapshot": 1, "page": 0},
+        "sweep_pending": false,
+        "disposition": {"kind": ["control"]},
+    });
+    let next_control = |p: &mut Paging| {
+        assert!(
+            plan(p, s).is_none(),
+            "sweep blocks pages and control waits for its cadence"
+        );
+        p.next_control = Instant::now();
+        let req = plan(p, s).unwrap();
+        let parsed = protocol::Request::parse(&req.body).unwrap().request;
+        assert!(parsed.page.is_none());
+        assert_eq!(parsed.reads.len(), 1);
+        assert_eq!(
+            serde_json::to_vec(&parsed.reads[0]).unwrap(),
+            serde_json::to_vec(&original).unwrap()
+        );
+        req
+    };
+    let mut retry = next_control(&mut p);
+    let first_body = retry.body.clone();
+    for (progress, task, stop) in [(malformed, 2, first_stop), (json!(wrong), 3, second_stop)] {
+        let reply = json!({"progress": progress, "orders": {"stop": [wire::task_id(task)], "reads": [read]}});
+        assert!(p.reply(s, retry.kind, &serde_json::to_vec(&reply).unwrap()));
+        assert_eq!(*stop.borrow(), Some(EndedReason::Requested));
+        retry = next_control(&mut p);
+        assert_eq!(retry.body, first_body);
+    }
+
+    response(
+        &mut p,
+        s,
+        retry.kind,
+        protocol::Progress {
+            // Control acknowledgements do not depend on the page cursor.
+            next: protocol::Position::FIRST.after(true).unwrap(),
+            sweep_pending: true,
+            disposition: protocol::Disposition::Control,
+        },
+        TaskOrders::default(),
+    );
+    assert!(lock(&s.table).answers.is_empty());
+    assert!(plan(&mut p, s).is_none());
+}
+
+#[tokio::test]
 async fn old_transport_cannot_stop_a_task_after_same_instance_rotation() {
     use axum::{Router, body::Bytes, routing::post};
     let entered = Arc::new(Notify::new());
@@ -508,6 +606,15 @@ async fn old_transport_cannot_stop_a_task_after_same_instance_rotation() {
     assert!(host.advertise_claim(old_stamp));
     assert!(host.observe_claim(old_stamp, PagingOffer::Epoch(4)));
     let stopped = insert(&mut lock(&host.shared.table), 77, b"still here");
+    host.shared.apply_orders(TaskOrders {
+        reads: vec![ReadOrder {
+            id: wire::read_id(1),
+            task_id: wire::task_id(77),
+            offset: Some(0),
+            max: 32,
+        }],
+        ..Default::default()
+    });
     let old_control = tokio::spawn({
         let host = host.clone();
         async move { host.shared.exchange_once(false, true).await }
@@ -522,6 +629,7 @@ async fn old_transport_cannot_stop_a_task_after_same_instance_rotation() {
     release.notify_one();
     assert_eq!(old_control.await.unwrap(), Step::Idle);
     assert_eq!(*stopped.borrow(), None);
+    assert_eq!(lock(&host.shared.table).answers.len(), 1);
     assert_eq!(host.shared.exchange_once(false, true).await, Step::Sent);
     assert!(host.observe_claim(host.claim_stamp(&new), PagingOffer::Epoch(4)));
     let requests = lock(&requests);

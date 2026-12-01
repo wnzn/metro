@@ -219,10 +219,13 @@ impl Paging {
                 };
                 match kind {
                     RequestKind::Control(ids) => {
-                        lock(&shared.table).answers.retain(|r| !ids.contains(&r.id));
                         if let Some(p) =
                             progress.filter(|p| p.disposition == protocol::Disposition::Control)
                         {
+                            // Only a control reply acknowledges this batch. Keep
+                            // it buffered on bad progress so repeated read orders
+                            // cannot replace the original answers.
+                            lock(&shared.table).answers.retain(|r| !ids.contains(&r.id));
                             self.sweep = p.sweep_pending;
                         }
                     }
