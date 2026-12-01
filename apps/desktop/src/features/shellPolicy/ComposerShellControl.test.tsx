@@ -18,6 +18,7 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
   let delayNextRead = 0;
   let revision = 1;
   let override: ShellMode | null = kind === "personal" ? "allow" : null;
+  let defaultMode: ShellMode = "approve";
   let fail: number | null = null;
   const writes: { mode: ShellModeChoice; room_id: string; policy_revision: string }[] = [];
   let reads = 0;
@@ -27,7 +28,7 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
     f.state.attached.set("acme", f.addRunner("Build box", kind, "alice").id);
   }
   function shell(manager: boolean) {
-    const mode = override ?? "approve";
+    const mode = override ?? defaultMode;
     const downgraded = kind === "personal" && mode === "allow";
     return {
       shell_mode: mode, effective_mode: downgraded ? "approve" : mode, approver: "members",
@@ -36,12 +37,19 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
       downgraded_reason: downgraded ? "built_in_multiple_spaces" : null,
       ...(oldServer ? {} : {
         policy_revision: `fence/${revision}`, can_change: manager && canChange, has_override: kind !== "dedicated" && !!override,
-        runner_default_mode: kind === "dedicated" ? null : "approve",
+        runner_default_mode: kind === "dedicated" ? null : defaultMode,
         changer: { kind: kind === "organization" ? "org_admins" : kind === "dedicated" ? "space_owner" : "runner_owner",
           name: kind === "organization" ? null : "Alice" },
       }),
     };
   }
+  const registeredPolicy = () => ({
+    runner_id: f.state.attached.get("acme"), runner_name: "Build box", visibility: kind, built_in: kind === "personal",
+    default: { shell_mode: defaultMode, approver: "owner" },
+    spaces: [{ space_id: "acme", space_name: "Acme", shell_mode: override, approver: "members",
+      effective_mode: shell(true).effective_mode, effective_approver: "members", downgraded_reason: shell(true).downgraded_reason }],
+  });
+  const settingRunnerPath = () => `/v1/runners/${f.state.attached.get("acme")}`;
   const get = f.network[wildcard("GET")]!, put = f.network[wildcard("PUT")]!, post = f.network[wildcard("POST")]!;
   f.network[wildcard("GET")] = req => {
     const path = new URL(req.url).pathname;
@@ -53,12 +61,7 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
       const answer = get(req) as { status: number; body: { runners: Record<string, unknown>[] } };
       return { ...answer, body: { runners: answer.body.runners.map(r => ({ ...r, can_manage: isAlice(req) })) } };
     }
-    if (/^\/v1\/runners\/[^/]+\/shell-policy$/.test(path)) return { status: 200, body: {
-      runner_id: f.state.attached.get("acme"), runner_name: "Build box", visibility: kind, built_in: kind === "personal",
-      default: { shell_mode: "approve", approver: "owner" },
-      spaces: [{ space_id: "acme", space_name: "Acme", shell_mode: override, approver: "members",
-        effective_mode: shell(true).effective_mode, effective_approver: "members", downgraded_reason: shell(true).downgraded_reason }],
-    } };
+    if (path === `${settingRunnerPath()}/shell-policy`) return { status: 200, body: registeredPolicy() };
     const answer = get(req) as { status: number; body: Record<string, unknown> };
     if (heldRoom && path === "/v1/spaces/acme/rooms/lobby/events") return { ...answer, delay: 2000 };
     if (path !== runnerPath || answer.status !== 200) return answer;
@@ -71,7 +74,22 @@ function fixture(kind: "dedicated" | "personal" | "organization" = "dedicated", 
     }, ...(delay ? { delay } : {}) };
   };
   f.network[wildcard("PUT")] = req => {
-    if (new URL(req.url).pathname !== modePath) return put(req);
+    const path = new URL(req.url).pathname;
+    if (path === "/v1/spaces/acme/shell-policy") {
+      if (fail) return { status: fail, body: { error: "Policy change refused" } };
+      const body = JSON.parse(req.body ?? "{}");
+      override = body.shell_mode;
+      revision++;
+      return { status: 200, body: { shell: { ...shell(true), policy_revision: undefined } }, ...(heldWrite ? { delay: 2000 } : {}) };
+    }
+    if (path === `${settingRunnerPath()}/shell-policy` || path === `${settingRunnerPath()}/spaces/acme/shell-policy`) {
+      const body = JSON.parse(req.body ?? "{}");
+      if (path.endsWith("/spaces/acme/shell-policy")) override = body.shell_mode;
+      else defaultMode = body.shell_mode;
+      revision++;
+      return { status: 200, body: registeredPolicy() };
+    }
+    if (path !== modePath) return put(req);
     const body = JSON.parse(req.body ?? "{}") as (typeof writes)[number];
     writes.push(body);
     if (detached) return { status: 409, body: { shell: null } };
@@ -406,6 +424,97 @@ test("closing Space Settings doesn't re-read the same assignment; opening the po
   await app.press(CHIP);
   await app.waitFor(modeLabel("Decisions checks"));
   expect(f.reads()).toBe(reads + 1);
+});
+
+async function openSpaceRunner(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:manage-space");
+  await app.waitFor("id:space-settings-tab:runner");
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-shell-mode");
+}
+
+test("a confirmed dedicated policy save refreshes the chip when Space Settings closes", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  await openSpaceRunner(app);
+  const reads = f.reads();
+  await app.press("id:space-shell-mode");
+  await app.press("id:space-shell-mode:allow");
+  await app.press("id:space-shell-save");
+  await app.waitFor("id:space-shell-notice");
+  expect(f.reads()).toBe(reads);
+  await app.press("id:space-settings-close");
+  await app.waitFor(modeLabel("Allow all"), { timeout: 1000 });
+  expect(f.reads()).toBe(reads + 1);
+});
+
+test("a failed dedicated policy save doesn't invalidate the composer on close", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  await openSpaceRunner(app);
+  const first = f.reads();
+  f.fail(500);
+  await app.press("id:space-shell-mode");
+  await app.press("id:space-shell-mode:allow");
+  await app.press("id:space-shell-save");
+  await app.waitFor("id:space-shell-error");
+  await app.waitUntil(() => f.reads() > first); // Settings' own recovery read.
+  const reads = f.reads();
+  await app.press("id:space-settings-close");
+  await app.waitFor(modeLabel("Ask every time"));
+  await app.wait(100);
+  expect(f.reads()).toBe(reads);
+});
+
+test("a dedicated save reply that outlives its Settings visit doesn't invalidate the composer", async () => {
+  const f = fixture();
+  const app = await signIn(f);
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  await openSpaceRunner(app);
+  const reads = f.reads();
+  f.holdWrite();
+  await app.press("id:space-shell-mode");
+  await app.press("id:space-shell-mode:allow");
+  await app.press("id:space-shell-save");
+  await app.waitUntil(() => !app.enabled("id:space-shell-save"));
+  await app.press("id:space-settings-close");
+  await app.waitFor(modeLabel("Ask every time"));
+  await app.wait(2100);
+  expect(f.reads()).toBe(reads);
+  await app.press(CHIP);
+  await app.waitFor(modeLabel("Allow all"));
+});
+
+test("confirmed registered default and per-Space policy saves refresh the attached room", async () => {
+  const f = fixture("organization");
+  const app = await signIn(f);
+  const runner = f.f.state.attached.get("acme");
+  await app.press("id:space:acme");
+  await app.waitFor(modeLabel("Ask every time"));
+  async function save(modeId: string, saveId: string, option: ShellMode, label: string) {
+    await app.press(CHIP);
+    await app.waitFor(`${CHIP}:footer`);
+    await app.press(`${CHIP}:footer`);
+    await app.waitFor("id:runners-settings");
+    await app.press(`id:runner-shell:${runner}:toggle`);
+    await app.waitFor(modeId);
+    const reads = f.reads();
+    await app.press(modeId);
+    await app.press(`${modeId}:${option}`);
+    await app.press(saveId);
+    await app.waitFor(`id:runner-shell-notice:${runner}`);
+    expect(f.reads()).toBe(reads);
+    await app.press("id:settings-close");
+    await app.waitFor(modeLabel(label), { timeout: 1000 });
+    expect(f.reads()).toBe(reads + 1);
+  }
+  await save(`id:runner-shell-mode:${runner}`, `id:runner-shell-save:${runner}`, "allow", "Allow all");
+  await save(`id:runner-shell-space-mode:${runner}:acme`, `id:runner-shell-space-save:${runner}:acme`, "off", "Deny all");
 });
 
 test("a write interrupted by Space Settings cannot overwrite policy read after closing it", async () => {

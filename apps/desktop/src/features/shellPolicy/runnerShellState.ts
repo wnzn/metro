@@ -16,6 +16,7 @@ import type { RunnerShellPolicy, ShellApprover, ShellMode, ShellPolicy } from ".
 import { apiClient, disconnect, isAborted, onSessionEnd, readHostedAccess, sessionGuard } from "../../store";
 import { runnerSessionKey } from "../../runnersState";
 import { CLASSIFY_UNAVAILABLE } from "./copy";
+import { noteSettingsPolicySaved, registeredPolicyKey } from "./settingsPolicyChanges";
 
 type Entry = { policy: RunnerShellPolicy | null; loading: boolean; error: string | null };
 
@@ -86,7 +87,7 @@ export async function loadRunnerShell(runnerId: string): Promise<void> {
   }
 }
 
-async function save(runnerId: string, busy: string, send: () => Promise<RunnerShellPolicy>, done: string) {
+async function save(runnerId: string, busy: string, send: () => Promise<RunnerShellPolicy>, done: string, spaceId?: string) {
   const c = apiClient();
   const current = runnerShell(runnerId)?.policy;
   if (!c || !current || runnerShellBusy()) return;
@@ -96,9 +97,12 @@ async function save(runnerId: string, busy: string, send: () => Promise<RunnerSh
   try {
     const policy = await send();
     if (!valid()) return;
+    if (policy.runnerId !== runnerId) throw new ApiError("protocol", "The server did not confirm the requested runner.");
     batch(() => {
       put(runnerId, { policy, loading: false, error: null });
       notice(runnerId, { ok: true, message: done });
+      noteSettingsPolicySaved(policy.spaces.filter(s => s.spaceName !== null && (spaceId === undefined || s.spaceId === spaceId))
+        .map(s => s.spaceId), registeredPolicyKey(runnerId));
     });
   } catch (error) {
     if (!valid() || isAborted(error)) return;
@@ -125,5 +129,5 @@ export function saveRunnerShellSpace(runnerId: string, spaceId: string, policy: 
   const c = apiClient();
   if (!c || !runnerShell(runnerId)?.policy?.spaces.some((s) => s.spaceId === spaceId)) return Promise.resolve();
   return save(runnerId, `space:${runnerId}:${spaceId}`, () => c.setRunnerSpaceShellPolicy(runnerId, spaceId, policy),
-    policy.mode === null && policy.approver === null ? "This Space now inherits the default." : "Space override saved.");
+    policy.mode === null && policy.approver === null ? "This Space now inherits the default." : "Space override saved.", spaceId);
 }

@@ -16,6 +16,7 @@ import { spaceSettingsFor } from "../space/spaceSettingsState";
 import {
   APPROVER_LABEL, CLASSIFY_UNAVAILABLE, DEDICATED_APPROVER_LABEL, MODE_LABEL, ORG_APPROVER_LABEL, downgradeText, modeHelp,
 } from "./copy";
+import { settingsPolicyChanges, settingsPolicyKey } from "./settingsPolicyChanges";
 
 function whoCanChange({ composer: { changer } }: ComposerSpaceShell) {
   switch (changer.kind) {
@@ -80,15 +81,16 @@ export function ComposerShellControl(props: { thread?: boolean }) {
   });
   // Settings cover a conversation; opening or closing one isn't navigation.
   const visible = computed(() => !!scope() && !settingsOpen() && !spaceSettingsFor());
-  type Evidence = { hints: string | null; assignment: string | undefined };
+  type Evidence = { hints: string | null; assignment: string | undefined; settings: ReturnType<typeof settingsPolicyChanges> };
   type Visit = {
     sequence: number;
     coverEpoch: number;
     roomMissing: boolean;
     readEvidence?: Evidence;
     runner?: string;
+    settingsKey?: string | null;
     current: () => boolean;
-    read: () => Promise<{ shell: ComposerSpaceShell | null; runner: string }>;
+    read: () => Promise<{ shell: ComposerSpaceShell | null; runner: SpaceRunner | null }>;
     write: (mode: ShellModeChoice, revision: string) => Promise<ComposerSpaceShell>;
   };
   let visit: Visit | null = null;
@@ -112,7 +114,7 @@ export function ComposerShellControl(props: { thread?: boolean }) {
       current: () => visit === next && sameSession() && scope() === key && apiClient() === client,
       read: async () => {
         const { shell: value, runner } = await readHostedAccess(client, () => client.getSpaceRunnerAssignment(sid));
-        return { shell: hasComposerShell(value) ? value : null, runner: assignmentKey(runner) };
+        return { shell: hasComposerShell(value) ? value : null, runner };
       },
       write: (mode, revision) => readHostedAccess(client, () => client.setShellMode(sid, rid, mode, revision)),
     };
@@ -137,7 +139,10 @@ export function ComposerShellControl(props: { thread?: boolean }) {
     const runner = sid && scope() ? spaceRunners()[sid] : undefined;
     return runner === undefined ? undefined : assignmentKey(runner);
   });
-  const evidence = (): Evidence => ({ hints: hints(), assignment: observedAssignment() });
+  const evidence = (): Evidence => {
+    const sid = activeSpaceId();
+    return { hints: hints(), assignment: observedAssignment(), settings: sid && scope() ? settingsPolicyChanges(sid) : undefined };
+  };
   let returned = false;
   effect(() => {
     const key = scope();
@@ -164,8 +169,11 @@ export function ComposerShellControl(props: { thread?: boolean }) {
       const previous = visit.readEvidence;
       // Settings may only have corroborated the assignment already read here.
       // That isn't a change, and needs no second request when the modal closes.
+      const runner = visit.settingsKey;
+      const savedHere = runner ? previous?.settings?.get(runner) !== now.settings?.get(runner)
+        : runner === undefined && previous?.settings !== now.settings;
       const changed = !previous || previous.hints !== now.hints ||
-        (previous.assignment !== now.assignment && now.assignment !== visit.runner);
+        savedHere || (previous.assignment !== now.assignment && now.assignment !== visit.runner);
       if (changed || returned) refreshVisible();
       returned = false;
     });
@@ -190,7 +198,8 @@ export function ComposerShellControl(props: { thread?: boolean }) {
     try {
       const { shell: latest, runner } = await target.read();
       if (!current()) return;
-      target.runner = runner;
+      target.runner = assignmentKey(runner);
+      target.settingsKey = runner && latest ? settingsPolicyKey(runner) : null;
       batch(() => {
         shell.set(target.roomMissing ? null : latest);
         if (!shell()) open.set(false);
