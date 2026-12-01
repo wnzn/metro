@@ -49,11 +49,11 @@ export function downgradeText(reason: ShellDowngrade): string {
 
 export const CLASSIFY_UNAVAILABLE = "Organization runners can't use Decisions checks.";
 
-export function modeItems(organization: boolean, inherit?: ShellMode): PickerItem[] {
+export function modeItems(organization: boolean, inherit?: ShellMode, dedicated = false): PickerItem[] {
   const items: PickerItem[] = (["off", "approve", "classify", "allow"] as const).map((mode) => ({
     value: mode,
     label: MODE_LABEL[mode],
-    detail: mode === "classify" && organization ? CLASSIFY_UNAVAILABLE : MODE_HELP[mode],
+    detail: mode === "classify" && organization ? CLASSIFY_UNAVAILABLE : modeHelp(mode, dedicated),
     disabled: mode === "classify" && organization,
   }));
   return inherit ? [{ value: "inherit", label: `Inherit (${MODE_LABEL[inherit]})`, detail: "Use the runner default." }, ...items] : items;
