@@ -5,9 +5,6 @@ Only a loopback scripted model is used. Commands use files in a temporary
 workspace as barriers so delivery does not depend on a task's sleep duration.
 Optional gates: METRO_TEST_TASK_DOCKER_IMAGE (pinned Node Alpine image,
 already present locally), or METRO_TEST_BUILTIN_DESKTOP_BIN (Linux launcher).
-METRO_TEST_STRICT_LEGACY_START=1 additionally checks the known legacy
-running-Start output gap. The quick Start and negotiated built-in gates
-always check the actual Start output block.
 """
 
 from collections import deque
@@ -331,12 +328,8 @@ def run_tasks(server, runner, timeout):
 
         # Start under the default policy. The originating run completes, but
         # the task and its whole process tree are still live.
-        # A legacy report can install an empty live tail before the Start
-        # result arrives. Keep that reproduction opt-in until fixed; the
-        # real paged built-in Start below requires running output outright.
-        strict = os.environ.get("METRO_TEST_STRICT_LEGACY_START") == "1"
         after, ack = begin("stop fixture", process_tree("stop", "ready"),
-                           first_output="ready" if strict else None)
+                           first_output="ready")
         approval = since(after, lambda e: e["kind"] == "shell_approval", "task approval")
         approve = json.loads(approval["text"])["approval_id"]
         require(not fixture_identities(control, "stop"), "task ran before approval")
@@ -560,7 +553,7 @@ def run_tasks(server, runner, timeout):
         require(len(ends) == len(set(ends)) == 11, "a task end event was missing or duplicated")
         require(not model.steps, "the scripted model did not receive every expected turn")
         check_processes(children, model)
-    print("PASS: runner OS and legacy capability; approval, running count and output; "
+    print("PASS: runner OS and legacy capability; approval, initial Start output, running count; "
           "member Stop and process tree; exit, wake and live delivery; quick exit; "
           "membership revocation; crash recovery; wake chains; agent Stop; "
           "thread deletion; batched detach; task list cursor.")
