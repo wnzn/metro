@@ -96,18 +96,18 @@ This covers `metro-server`, `metro-runner` and `metro-runner-ext`, not
 the connector or desktop suites, native platform gates, or L8 E2E and
 browser runs.
 
-**Pending:** full integrated E2E/browser and CI results. Built-in
-lost-ACK/restart fault injection remains
-unverified. The Windows workflow selects the exact native job-object
-tests, but no native execution result is recorded here.
-Manual native Linux desktop Start/Stop/wake, native Windows and macOS
-task use, and macOS crash behavior remain unverified.
+See the [PR #39 CI follow-up](#pr-39-ci-follow-up-2026-12-01) for the
+later integrated CI and automated native Windows results.
+
+**Pending:** built-in lost-ACK/restart fault injection, manual native
+Linux desktop Start/Stop/wake, manual native Windows and macOS task
+use, and macOS crash behavior remain unverified.
 
 ## PR #39 CI follow-up (2026-12-01)
 
 The [initial PR run, `46643254755`](https://github.com/wnzn/metro/actions/runs/46643254755),
-was not green. The checks after the fixes below were local, not a fresh
-passing CI run.
+was not green. The desktop, Rust and packaging fixes below were first
+checked locally; the subsequent GitHub Actions results are listed separately.
 
 - **Desktop:** the initial CI job reported 14 failures across five
   files. The pinned harness locally reproduced those 14 at `f16fbb0`,
@@ -132,9 +132,34 @@ passing CI run.
   commands even when prefixed by environment assignments. Local full
   packaging discovery passed **338 tests, 30 skipped, 0 failed**.
 - **Containers:** the initial job's browser gate passed **12/12**,
-  then the Docker network fixture failed because its runner exited
-  with status 2. The fixture failure is still under investigation;
-  earlier local Docker passes are not a pass of this job.
+  then the Docker network fixture failed. All three fixes were
+  test-only:
+  - `9eb9d3f`: preserve the rootless Docker endpoint or context in
+    the fixture. It previously cleared `HOME` and lost the rootless
+    `DOCKER_HOST` or context selection, so the runner's Docker preflight
+    exited `2`.
+  - `b9a44c0`: use shared `RUNNER_TEMP` for the workspace. The CI
+    service's `PrivateTmp` hid the `/tmp` workspace from the separate
+    rootless Docker daemon, so Docker exited `125` before the probe ran.
+  - `6509815`: set the workspace directory to `0755` and the probe file
+    to `0644` so the sandbox user can read the bind probe even under a
+    restrictive umask. The private state directory stays private.
+
+**Subsequent GitHub Actions runs:**
+
+- [`46662162189`](https://github.com/wnzn/metro/actions/runs/46662162189)
+  at `9eb9d3f`: failed in `containers`; all other jobs that ran passed.
+- [`46667682652`](https://github.com/wnzn/metro/actions/runs/46667682652)
+  at `b9a44c0`: all checks that ran passed, including `containers`.
+- [`46671886232`](https://github.com/wnzn/metro/actions/runs/46671886232)
+  at `6509815`: all checks that ran passed, including `containers`.
+
+All three runs skipped release and publish jobs. In each run,
+`package-smoke / windows-tests` passed the native Windows step that
+requires one passing result for each exact built-in task test: running
+under `cmd.exe` and stopping the task through its Job Object, and
+reporting the Windows platform and shell. This is automated native
+coverage, not a manual Windows or macOS GUI check.
 
 ## Source only: Metro docs tools for agents (2026-12-01, local)
 
