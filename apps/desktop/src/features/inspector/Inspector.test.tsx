@@ -856,6 +856,17 @@ test("Context: an older server says it's not available; a failure offers Try aga
 
 // ---------------------------------------------------------------- Tools
 
+test("Tools: the runner line shows sanitized OS metadata, or the legacy fallback", async () => {
+  const f = world();
+  const current = caps({ runner: { ...caps().runner,
+    platform: { os: "linux", os_version: "Ubuntu 24.04.1 LTS", arch: "x86_64", shell: "/bin/sh", sandbox: "docker" } } });
+  standard(f, { "GET /v1/spaces/acme/capabilities": () => ok(current) });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "tools");
+  await app.waitFor("id:tools-runner >> text:Linux · Ubuntu 24.04.1 LTS · x86_64 · /bin/sh · runs in a container");
+});
+
 test("Tools: the owner turns an MCP server and a skill off for the Space", async () => {
   const f = world();
   let current = caps();
@@ -874,6 +885,7 @@ test("Tools: the owner turns an MCP server and a skill off for the Space", async
   await inAcme(app);
   await openTab(app, "tools");
   await app.waitFor("id:tools-runner >> text:Build box");
+  await app.waitFor("id:tools-runner >> text:OS not reported (the runner is older than Metro 0.7.4).");
   expect(app.shows("text:1 skill · 1 MCP server")).toBe(true);
   expect(app.shows("id:tools-mcp:github >> text:Ready")).toBe(true);
   await app.press("id:tools-mcp-toggle:github");

@@ -187,7 +187,7 @@ function RunnerRow(props: { runner: RegisteredRunner }) {
       <RunnerManagement runner={r()}>
         {(management) => (
           <>
-            <SettingRow label={r().name} description={`${runnerStatus(r())}\n${runnerPlatformLabel(r().platform)}`}>
+            <SettingRow label={r().name} description={runnerStatus(r())}>
               <Row align="center" gap={2} wrap justify="end">
                 <If when={r().visibility === "organization"}>
                   <Badge tone="agent" label="Organization" />
@@ -198,6 +198,7 @@ function RunnerRow(props: { runner: RegisteredRunner }) {
               </Row>
             </SettingRow>
             <Column padX={4} gap={2}>
+              <Label variant="caption" color="muted">{runnerPlatformLabel(r().platform)}</Label>
               <RunnerUpdateControls runner={r()} scope={registrationScope(r())} />
               <If when={r().canManage}>
                 <RunnerShellSection runner={r()} builtIn={r().builtIn} />
@@ -293,6 +294,12 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
   const failure = () => u()?.lastResult?.state === "failed" && u()?.lastResult?.target === target() && !u()?.pending ? u()?.lastResult : null;
   const error = () => runnerUpdateErrors()[r().id];
   const eligible = () => selfUpdateTarget(r());
+  const taskWarning = () => {
+    const count = r().canManage ? r().runningTasks : undefined;
+    return count === undefined ? "Any background tasks on this runner will stop."
+      : count === 0 ? "No running background tasks reported."
+      : `Updating stops ${count} background ${count === 1 ? "task" : "tasks"}.`;
+  };
   const intent = signal<{ target: string; scope: string } | null>(null);
   const confirmOpen = signal(false);
   const submitting = signal(false);
@@ -410,7 +417,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
         confirmLabel="Update runner" variant="primary" scopeKey={confirmationKey()}
         open={confirmOpen()} onOpenChange={changeConfirmation}
         disabled={!eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"
-        message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. Any background tasks on this runner will stop.`}
+        message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. ${taskWarning()}`}
         returnFocusOnClose={restoreToResult} returnFocusAfterBusy={restoreToResult}
         onConfirm={() => void confirm()} />
     </Column>

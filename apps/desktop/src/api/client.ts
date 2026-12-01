@@ -21,7 +21,7 @@ import type { PageDraftEvent } from "./pages";
 import { profileApi } from "./profile";
 import { voiceApi } from "./voice";
 import { serverUpdateApi } from "./serverUpdate";
-import { readRunnerPlatform } from "./runnerPlatform";
+import { readRunnerPlatform, readTaskCount } from "./runnerPlatform";
 import type { RunnerPlatform } from "./runnerPlatform";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
@@ -184,6 +184,8 @@ export type RegisteredRunner = {
   id: string; name: string; visibility: RunnerVisibility; canManage: boolean;
   presence?: RunnerPresence; update?: RunnerUpdate;
   platform?: RunnerPlatform;
+  /** Runner-wide inventory count, when reported to the runner manager. */
+  runningTasks?: number;
   /** Marked by the server as a desktop app's built-in runner (set at Set up and Reconnect). */
   builtIn?: boolean;
 };
@@ -1209,7 +1211,7 @@ function isRegisteredRunner(v: unknown): v is { id: string | number; name: strin
   return isObject(v) && isId(v.id) && typeof v.name === "string" && isVisibility(v.visibility);
 }
 
-function toRegisteredRunner(v: { id: string | number; name: string; visibility: RunnerVisibility; can_manage?: unknown; presence?: unknown; update?: unknown; platform?: unknown }): RegisteredRunner {
+function toRegisteredRunner(v: { id: string | number; name: string; visibility: RunnerVisibility; can_manage?: unknown; presence?: unknown; update?: unknown; platform?: unknown; running_tasks?: unknown }): RegisteredRunner {
   const presence = isObject(v.presence) ? v.presence : undefined;
   const update = isObject(v.update) ? v.update : undefined;
   const install = presence?.install;
@@ -1218,10 +1220,12 @@ function toRegisteredRunner(v: { id: string | number; name: string; visibility: 
   const target = isObject(last) ? runnerVersion(last.target) : null;
   const at = isObject(last) ? runnerTimestamp(last.at) : null;
   const platform = readRunnerPlatform(v.platform);
+  const runningTasks = v.can_manage === true ? readTaskCount(v.running_tasks) : null;
   return {
     id: String(v.id), name: v.name, visibility: v.visibility, canManage: v.can_manage === true,
     ...((v as { built_in?: unknown }).built_in === true ? { builtIn: true } : {}),
     ...(platform ? { platform } : {}),
+    ...(runningTasks !== null ? { runningTasks } : {}),
     presence: presence && {
       seenAt: runnerTimestamp(presence.seen_at), online: presence.online === true, version: runnerVersion(presence.version),
       install: install === "managed" || install === "unmanaged" || install === "container" || install === "desktop" ? install : null,
@@ -1689,7 +1693,7 @@ export function toActivity(v: unknown): EventActivity | undefined {
   if (typeof v.phase === "string" && ACTIVITY_PHASES.includes(v.phase)) activity.phase = v.phase as ActivityPhase;
   if (activity.source === "agent" && activity.phase === "started" && Array.isArray(v.woken_by)) {
     const ids = v.woken_by.filter((id): id is string => typeof id === "string" && /^tk-[a-f0-9]{16}$/.test(id));
-    if (ids.length) activity.wokenBy = [...new Set(ids)];
+    if (ids.length) activity.wokenBy = ids;
   }
   if (activity.phase === "completed" && (v.outcome === "reply" || v.outcome === "reaction" || v.outcome === "no_reply")) {
     activity.outcome = v.outcome;
