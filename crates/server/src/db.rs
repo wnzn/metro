@@ -541,6 +541,10 @@ pub mod kind {
     pub const BROWSER_APPROVAL: &str = "browser_approval";
     /// How a browser approval ended. JSON text; run activity.
     pub const BROWSER_APPROVAL_RESOLVED: &str = "browser_approval_resolved";
+    /// A background task ended ([`crate::tasks`]), in the room or thread
+    /// where it started; JSON text. Activity only: never a message, model
+    /// history, indexed, searched or unread.
+    pub const TASK_ENDED: &str = "task_ended";
 }
 
 /// Actors the server writes for non-human events.
@@ -712,6 +716,7 @@ impl Db {
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;
+        crate::tasks::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -1032,6 +1037,8 @@ impl Db {
             params![space_id, hash],
             |r| r.get(0),
         )?;
+        // A rotation keeps the fence (nothing ends); a new token moves it.
+        crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
         Ok(Some(generation as u64))
     }
@@ -1057,6 +1064,7 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
+        crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
         Ok(Some(generation as u64))
     }

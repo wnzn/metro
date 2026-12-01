@@ -43,8 +43,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use metro_runner_ext::tasks::{
-    self as wire, Ended, EndedHow, EndedReason, ReadAnswer, ReadOrder, ReportedState,
-    ReportedTask, StartResult, StartState, TaskOrders,
+    self as wire, Ended, EndedHow, EndedReason, ReadAnswer, ReadOrder, ReportedState, ReportedTask,
+    StartResult, StartState, TaskOrders,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -294,15 +294,24 @@ pub(crate) fn get_in_space(
     Ok(get_in(conn, id)?.filter(|t| t.space_id == sid))
 }
 
-fn rows_where(conn: &Connection, filter: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<TaskRow>> {
-    let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM runner_tasks WHERE {filter}"))?;
+fn rows_where(
+    conn: &Connection,
+    filter: &str,
+    p: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<TaskRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM runner_tasks WHERE {filter}"
+    ))?;
     let rows = stmt.query_map(p, row_of)?;
     rows.collect()
 }
 
 /// The runner key (`runner:<id>` or `space:<sid>`) serving Space `sid` and
 /// its assignment fence, or `None` without a runner.
-pub(crate) fn assignment_in(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, i64)>> {
+pub(crate) fn assignment_in(
+    conn: &Connection,
+    sid: &str,
+) -> rusqlite::Result<Option<(String, i64)>> {
     Ok(conn
         .query_row(
             "SELECT CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
@@ -327,7 +336,7 @@ fn random_u64() -> anyhow::Result<u64> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default)]
-struct Live {
+pub(crate) struct Live {
     tail: Option<String>,
     output_bytes: u64,
 }
@@ -436,7 +445,7 @@ impl Tasks {
         now - last >= OFFLINE_AFTER_MS
     }
 
-    pub(crate) fn host(&self, key: &str) -> Option<crate::runner_caps::Host> {
+    pub fn host(&self, key: &str) -> Option<crate::runner_caps::Host> {
         self.lock().hosts.get(key).cloned()
     }
 
@@ -707,8 +716,13 @@ pub enum Outcome {
         code: Option<i64>,
         signal: Option<i64>,
     },
-    /// Metro can't account for it (one of [`reason`]'s `lost` values).
-    Lost(&'static str),
+    /// Metro can't account for it (one of [`reason`]'s `lost` values),
+    /// keeping any exit code or signal the runner reported.
+    Lost {
+        reason: &'static str,
+        code: Option<i64>,
+        signal: Option<i64>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -791,7 +805,11 @@ pub(crate) fn display_name_in(conn: &Connection, uid: &str) -> rusqlite::Result<
 }
 
 /// `{id, handle, name}` of an agent (handle and name null once deleted).
-pub(crate) fn agent_json_in(conn: &Connection, sid: &str, agent_id: &str) -> rusqlite::Result<Value> {
+pub(crate) fn agent_json_in(
+    conn: &Connection,
+    sid: &str,
+    agent_id: &str,
+) -> rusqlite::Result<Value> {
     let found = conn
         .query_row(
             "SELECT handle, name FROM space_agents WHERE space_id = ?1 AND id = ?2",
@@ -880,7 +898,11 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
     }
     let pending_stop = row.state == TaskState::Stopping;
     let (state, stop_reason, code, signal) = match end.how {
-        Outcome::Lost(r) => (TaskState::Lost, Some(r.to_owned()), None, None),
+        Outcome::Lost {
+            reason,
+            code,
+            signal,
+        } => (TaskState::Lost, Some(reason.to_owned()), code, signal),
         Outcome::Exited { code, signal } if !pending_stop => {
             (TaskState::Exited, None, code, signal)
         }
@@ -1301,8 +1323,9 @@ pub(crate) fn assignment_changed_in(tx: &Connection, sid: &str) -> anyhow::Resul
 // The task channel
 // ---------------------------------------------------------------------------
 
-/// A report read entry by entry: entries that fail validation are refused
-/// one by one (their ids go in `stop` + `forget`).
+/// A report read entry by entry ([`wire::TaskReport::parse_lenient`]):
+/// entries that fail validation are refused one by one (their ids go in
+/// `stop` + `forget` and count as omitted).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParsedReport {
     pub instance: String,
@@ -1311,80 +1334,29 @@ pub(crate) struct ParsedReport {
     pub reads: Vec<ReadAnswer>,
     /// Task ids of refused entries.
     pub rejected: Vec<String>,
+    /// Read ids of refused answers (their reads fail).
+    pub rejected_reads: Vec<String>,
 }
 
 /// Parse a report. `Err` only when the body can't be read as a report at
-/// all (not an object, bad instance or `gen`, `tasks` not an array).
+/// all (too large, not an object, bad instance or `gen`, a list that isn't
+/// an array).
 pub(crate) fn parse_report(body: &[u8]) -> Result<ParsedReport, String> {
-    if body.len() > wire::MAX_REPORT_BYTES {
-        return Err(format!(
-            "task report is larger than {} bytes",
-            wire::MAX_REPORT_BYTES
-        ));
+    let l = wire::TaskReport::parse_lenient(body)?;
+    if l.unnamed_rejects > 0 {
+        tracing::debug!(
+            count = l.unnamed_rejects,
+            "task report entries without a usable id were ignored"
+        );
     }
-    let v: Value = serde_json::from_slice(body).map_err(|_| "invalid task report: not JSON")?;
-    let o = v.as_object().ok_or("invalid task report: must be a JSON object")?;
-    let instance = o
-        .get("instance")
-        .and_then(Value::as_str)
-        .filter(|i| wire::valid_instance(i))
-        .ok_or("invalid task report: bad instance")?
-        .to_owned();
-    let generation = o
-        .get("gen")
-        .and_then(Value::as_u64)
-        .filter(|g| *g <= wire::MAX_SAFE_INT)
-        .ok_or("invalid task report: bad gen")?;
-    let mut out = ParsedReport {
-        instance,
-        generation,
-        ..Default::default()
-    };
-    let empty = Vec::new();
-    let tasks = match o.get("tasks") {
-        None | Some(Value::Null) => &empty,
-        Some(Value::Array(a)) => a,
-        Some(_) => return Err("invalid task report: tasks must be an array".into()),
-    };
-    let mut seen = HashSet::new();
-    for entry in tasks {
-        let id = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|i| wire::valid_task_id(i))
-            .map(str::to_owned);
-        let parsed = serde_json::from_value::<ReportedTask>(entry.clone())
-            .map_err(|e| e.to_string())
-            .and_then(|t| t.validate().map(|()| t));
-        match (parsed, id) {
-            (Ok(t), _) if seen.insert(t.id.clone()) => out.tasks.push(t),
-            (Ok(t), _) => {
-                // Listed twice: refuse both.
-                out.tasks.retain(|x| x.id != t.id);
-                out.rejected.push(t.id);
-            }
-            (Err(_), Some(id)) => {
-                seen.insert(id.clone());
-                out.tasks.retain(|x| x.id != id);
-                out.rejected.push(id);
-            }
-            (Err(_), None) => {}
-        }
-    }
-    out.rejected.sort();
-    out.rejected.dedup();
-    if let Some(Value::Array(reads)) = o.get("reads") {
-        let mut seen = HashSet::new();
-        for r in reads {
-            if let Ok(a) = serde_json::from_value::<ReadAnswer>(r.clone())
-                && a.validate().is_ok()
-                && seen.insert(a.id.clone())
-            {
-                out.reads.push(a);
-            }
-        }
-    }
-    Ok(out)
+    Ok(ParsedReport {
+        instance: l.report.instance,
+        generation: l.report.generation,
+        tasks: l.report.tasks,
+        reads: l.report.reads,
+        rejected: l.rejected_tasks,
+        rejected_reads: l.rejected_reads,
+    })
 }
 
 /// What one report changed.
@@ -1438,26 +1410,43 @@ fn served_in(
     }
 }
 
-fn outcome_of(e: &Ended) -> Outcome {
-    let signal = e.signal.map(i64::from);
+/// Lost for `why`, with no exit details.
+pub fn lost(why: &'static str) -> Outcome {
+    Outcome::Lost {
+        reason: why,
+        code: None,
+        signal: None,
+    }
+}
+
+/// How a reported end is stored (§3.6): an exit as `exited`; a shutdown
+/// as `stopped` / `runner_shutdown`; a stop the server asked for as the
+/// pending stop (with the requester); anything else (`failed`, an unknown
+/// `how`, reason or state, or a stop nobody here asked for) as `lost` /
+/// `runner_lost`, keeping any exit code or signal.
+fn outcome_of(e: Option<&Ended>, stop_pending: bool) -> Outcome {
+    let Some(e) = e else {
+        return lost(reason::RUNNER_LOST);
+    };
+    let (code, signal) = (e.code, e.signal.map(i64::from));
     match (e.how, e.reason) {
-        (EndedHow::Exited, _) => Outcome::Exited {
-            code: e.code,
-            signal,
-        },
+        (EndedHow::Exited, _) => Outcome::Exited { code, signal },
         (EndedHow::Stopped, Some(EndedReason::RunnerShutdown)) => Outcome::Stopped {
             reason: reason::RUNNER_SHUTDOWN,
-            code: e.code,
+            code,
             signal,
         },
-        // Stopped as asked: only meaningful with a stop pending (then the
-        // requester is kept); otherwise Metro can't say why.
-        (EndedHow::Stopped, Some(EndedReason::Requested)) => Outcome::Stopped {
+        (EndedHow::Stopped, Some(EndedReason::Requested)) if stop_pending => Outcome::Stopped {
+            // The pending stop's reason is kept by `end_in`.
             reason: reason::RUNNER_LOST,
-            code: e.code,
+            code,
             signal,
         },
-        _ => Outcome::Lost(reason::RUNNER_LOST),
+        _ => Outcome::Lost {
+            reason: reason::RUNNER_LOST,
+            code,
+            signal,
+        },
     }
 }
 
@@ -1472,7 +1461,8 @@ pub(crate) fn reconcile_in(
 ) -> anyhow::Result<Reconciled> {
     let mut out = Reconciled::default();
     let now = now_ms();
-    let mut present: HashSet<&str> = report.rejected.iter().map(String::as_str).collect();
+    // Refused entries count as omitted.
+    let mut present: HashSet<&str> = HashSet::new();
     for id in &report.rejected {
         out.refuse(id);
     }
@@ -1485,13 +1475,18 @@ pub(crate) fn reconcile_in(
         };
         if served.get(&row.space_id) != Some(&row.fence) {
             // Fenced off: a hook should already have ended it.
-            out.ended.extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);
+            out.ended
+                .extend(end_runner_changed(tx, std::slice::from_ref(&row.id))?);
             out.refuse(&t.id);
             continue;
         }
         match (t.state, row.state) {
             (ReportedState::Running, s) if s.is_live() => {
-                if row.instance.as_deref().is_some_and(|i| i != report.instance) {
+                if row
+                    .instance
+                    .as_deref()
+                    .is_some_and(|i| i != report.instance)
+                {
                     // Held by another instance than the one it was started on.
                     out.refuse(&t.id);
                     continue;
@@ -1518,14 +1513,24 @@ pub(crate) fn reconcile_in(
                     .push((row.id.clone(), t.tail.clone(), t.output_bytes));
             }
             (ReportedState::Running, _) => out.refuse(&t.id),
-            (ReportedState::Ended, s) if s.is_live() => {
-                if row.instance.as_deref().is_some_and(|i| i != report.instance) {
+            // Ended, or a state this version doesn't know (stored as lost).
+            (_, s) if s.is_live() => {
+                if row
+                    .instance
+                    .as_deref()
+                    .is_some_and(|i| i != report.instance)
+                {
                     out.refuse(&t.id);
                     continue;
                 }
-                let Some(e) = &t.ended else {
-                    out.refuse(&t.id);
-                    continue;
+                let how = if t.state == ReportedState::Ended {
+                    outcome_of(t.ended.as_ref(), s == TaskState::Stopping)
+                } else {
+                    Outcome::Lost {
+                        reason: reason::RUNNER_LOST,
+                        code: t.ended.and_then(|e| e.code),
+                        signal: t.ended.and_then(|e| e.signal).map(i64::from),
+                    }
                 };
                 let tail = t
                     .tail
@@ -1535,7 +1540,7 @@ pub(crate) fn reconcile_in(
                     tx,
                     &row.id,
                     End {
-                        how: outcome_of(e),
+                        how,
                         tail,
                         output_bytes: Some(t.output_bytes),
                         wake: None,
@@ -1544,7 +1549,7 @@ pub(crate) fn reconcile_in(
                     out.ended.push(ended);
                 }
             }
-            (ReportedState::Ended, _) => {
+            (_, _) => {
                 // Already ended here: idempotent. A late final tail fills a
                 // missing one.
                 if let Some(tail) = &t.tail
@@ -1579,7 +1584,7 @@ pub(crate) fn reconcile_in(
                 tx,
                 &row.id,
                 End {
-                    how: Outcome::Lost(why),
+                    how: lost(why),
                     tail: known.get(&row.id).and_then(|l| l.tail.clone()),
                     output_bytes: known.get(&row.id).map(|l| l.output_bytes),
                     wake: None,
@@ -1653,6 +1658,12 @@ async fn post_report(
         for id in &orders.forget {
             inner.live.remove(id);
         }
+        for id in &report.rejected_reads {
+            // Dropping the sender fails the wait (the stored tail is used).
+            if inner.waiting.get(id).is_some_and(|w| w.key == key) {
+                inner.waiting.remove(id);
+            }
+        }
         for a in report.reads {
             let ours = inner
                 .waiting
@@ -1694,78 +1705,107 @@ pub fn spawn(state: AppState) {
     });
 }
 
-/// One sweep: fenced-off tasks end (`runner_changed`), starts that never
-/// reached a runner are deleted, tasks of runners silent for
-/// [`LOST_AFTER_MS`] are lost (`runner_unreachable`), and ended rows past
-/// `ended_tasks_kept_days` are deleted.
+/// What a sweep needs from memory.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SweepInput {
+    /// When each runner key last reported.
+    pub reports: HashMap<String, i64>,
+    /// When this process started (the baseline after a restart).
+    pub since: i64,
+    /// How long a start may take before its row is deleted.
+    pub start_grace_ms: i64,
+    pub known: HashMap<String, Live>,
+}
+
+/// One sweep at `now`, in the caller's transaction: fenced-off tasks end
+/// (`runner_changed`), starts that never reached a runner are deleted,
+/// tasks of runners silent for [`LOST_AFTER_MS`] are lost
+/// (`runner_unreachable`), and ended rows past `ended_tasks_kept_days` are
+/// deleted. Returns the ended tasks and the ids still live.
+pub(crate) fn sweep_in(
+    tx: &Connection,
+    now: i64,
+    input: &SweepInput,
+) -> anyhow::Result<(Vec<TaskEnded>, HashSet<String>)> {
+    let mut ended = end_runner_changed(tx, &fenced_off_in(tx, None)?)?;
+    tx.execute(
+        "DELETE FROM runner_tasks WHERE instance IS NULL AND state IN ('starting', 'stopping')
+           AND created_at < ?1",
+        [now - input.start_grace_ms],
+    )?;
+    let rows = rows_where(
+        tx,
+        "state IN ('running', 'stopping') AND instance IS NOT NULL",
+        [],
+    )?;
+    for row in rows {
+        let last = input
+            .reports
+            .get(&row.runner_key)
+            .copied()
+            .unwrap_or(0)
+            .max(input.since)
+            .max(row.started_at.unwrap_or(0));
+        if now - last < LOST_AFTER_MS {
+            continue;
+        }
+        let known = input.known.get(&row.id);
+        if let Some(e) = end_in(
+            tx,
+            &row.id,
+            End {
+                how: lost(reason::RUNNER_UNREACHABLE),
+                tail: known.and_then(|l| l.tail.clone()),
+                output_bytes: known.map(|l| l.output_bytes),
+                wake: None,
+            },
+        )? {
+            ended.push(e);
+        }
+    }
+    let keep = crate::admin_settings::task_retention(tx)?;
+    tx.execute(
+        &format!("DELETE FROM runner_tasks WHERE state IN {ENDED} AND ended_at < ?1"),
+        [now - i64::from(keep.ended_tasks_kept_days) * 86_400_000],
+    )?;
+    let mut stmt = tx.prepare(&format!(
+        "SELECT id FROM runner_tasks WHERE state IN {LIVE}"
+    ))?;
+    let live: HashSet<String> = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<_, _>>()?;
+    Ok((ended, live))
+}
+
+/// [`sweep_in`] now, then the memory it leaves behind.
 pub async fn sweep_once(state: &AppState) -> anyhow::Result<()> {
-    let reports = state.tasks.lock().reports.clone();
-    let since = state.tasks.started_at;
     let limits = &state.config.limits;
-    let start_grace =
-        (limits.claim_timeout + limits.run_timeout).as_millis() as i64 + START_GRACE_MS;
-    let known: HashMap<String, Live> = state.tasks.lock().live.clone();
+    let input = {
+        let inner = state.tasks.lock();
+        SweepInput {
+            reports: inner.reports.clone(),
+            since: state.tasks.started_at,
+            start_grace_ms: (limits.claim_timeout + limits.run_timeout).as_millis() as i64
+                + START_GRACE_MS,
+            known: inner.live.clone(),
+        }
+    };
     let (ended, live_ids) = state
         .db
         .call(move |db| {
             let mut conn = db.lock();
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let now = now_ms();
-            let mut ended = end_runner_changed(&tx, &fenced_off_in(&tx, None)?)?;
-            tx.execute(
-                "DELETE FROM runner_tasks WHERE instance IS NULL AND state IN ('starting', 'stopping')
-                   AND created_at < ?1",
-                [now - start_grace],
-            )?;
-            let rows = rows_where(
-                &tx,
-                "state IN ('running', 'stopping') AND instance IS NOT NULL",
-                [],
-            )?;
-            for row in rows {
-                let last = reports
-                    .get(&row.runner_key)
-                    .copied()
-                    .unwrap_or(0)
-                    .max(since)
-                    .max(row.started_at.unwrap_or(0));
-                if now - last < LOST_AFTER_MS {
-                    continue;
-                }
-                if let Some(e) = end_in(
-                    &tx,
-                    &row.id,
-                    End {
-                        how: Outcome::Lost(reason::RUNNER_UNREACHABLE),
-                        tail: known.get(&row.id).and_then(|l| l.tail.clone()),
-                        output_bytes: known.get(&row.id).map(|l| l.output_bytes),
-                        wake: None,
-                    },
-                )? {
-                    ended.push(e);
-                }
-            }
-            let keep = crate::admin_settings::task_retention(&tx)?;
-            tx.execute(
-                &format!("DELETE FROM runner_tasks WHERE state IN {ENDED} AND ended_at < ?1"),
-                [now - i64::from(keep.ended_tasks_kept_days) * 86_400_000],
-            )?;
-            let mut stmt = tx.prepare(&format!("SELECT id FROM runner_tasks WHERE state IN {LIVE}"))?;
-            let live: HashSet<String> = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<Result<_, _>>()?;
-            drop(stmt);
+            let out = sweep_in(&tx, now_ms(), &input)?;
             tx.commit()?;
-            Ok((ended, live))
+            Ok(out)
         })
         .await?;
     {
         let mut inner = state.tasks.lock();
         inner.live.retain(|id, _| live_ids.contains(id));
         let now = now_ms();
-        inner
-            .reports
-            .retain(|_, at| now - *at < 7 * 86_400_000);
+        // Keys that stopped reporting long ago.
+        inner.reports.retain(|_, at| now - *at < LOST_AFTER_MS * 30);
     }
     state.tasks.announce(&ended);
     Ok(())
@@ -1893,7 +1933,13 @@ async fn get_tasks(
         let rows = list_in(&conn, &sid, filter)?;
         let views = rows
             .iter()
-            .map(|t| Ok((t.room_id.clone(), t.state.is_live(), view_in(&conn, t, &st.tasks, now)?)))
+            .map(|t| {
+                Ok((
+                    t.room_id.clone(),
+                    t.state.is_live(),
+                    view_in(&conn, t, &st.tasks, now)?,
+                ))
+            })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok((
             runner,
@@ -1907,11 +1953,18 @@ async fn get_tasks(
         tasks.sort_by_key(|(room, live, _)| (!*live, room != rid));
     }
     let tasks: Vec<Value> = tasks.into_iter().map(|(_, _, v)| v).collect();
-    Ok(Json(json!({"runner": runner, "counts": counts, "tasks": tasks})))
+    Ok(Json(
+        json!({"runner": runner, "counts": counts, "tasks": tasks}),
+    ))
 }
 
 /// The `runner` object of the tasks list: null without a runner.
-fn runner_view_in(conn: &Connection, state: &AppState, sid: &str, now: i64) -> anyhow::Result<Value> {
+fn runner_view_in(
+    conn: &Connection,
+    state: &AppState,
+    sid: &str,
+    now: i64,
+) -> anyhow::Result<Value> {
     let Some((key, _)) = assignment_in(conn, sid)? else {
         return Ok(Value::Null);
     };
@@ -1942,10 +1995,9 @@ async fn post_stop(
         .await
         .map_err(ApiError::internal)?
     {
-        StopOutcome::Stopping | StopOutcome::AlreadyStopping => Ok((
-            StatusCode::ACCEPTED,
-            Json(json!({"state": "stopping"})),
-        )),
+        StopOutcome::Stopping | StopOutcome::AlreadyStopping => {
+            Ok((StatusCode::ACCEPTED, Json(json!({"state": "stopping"}))))
+        }
         StopOutcome::Ended(s) => Err(ApiError::conflict(format!(
             "this task already ended ({})",
             s.as_str()

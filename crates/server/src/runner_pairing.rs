@@ -136,8 +136,9 @@ impl Db {
         let Ok(generation) = i64::try_from(generation) else {
             return Ok(None);
         };
-        let conn = self.lock();
-        Ok(conn
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let revoked = tx
             .query_row(
                 "UPDATE spaces
                      SET runner_token_hash = NULL, runner_generation = runner_generation + 1,
@@ -153,7 +154,13 @@ impl Db {
                 |r| r.get::<_, i64>(0),
             )
             .optional()?
-            .map(|g| g as u64))
+            .map(|g| g as u64);
+        if revoked.is_some() {
+            // The fence moved: its background tasks are stopped.
+            crate::tasks::assignment_changed_in(&tx, space_id)?;
+        }
+        tx.commit()?;
+        Ok(revoked)
     }
 }
 
@@ -241,6 +248,7 @@ async fn revoke_generation(
         ));
     };
     state.jobs.revoke(&space.id, new_generation);
+    state.tasks.poke();
     tracing::info!(space = %space.id, generation = new_generation, "runner token revoked (guarded)");
     Ok(StatusCode::NO_CONTENT.into_response())
 }

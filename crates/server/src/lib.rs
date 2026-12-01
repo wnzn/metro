@@ -57,6 +57,7 @@ mod space_context;
 pub mod space_prefs;
 pub mod spaces;
 pub mod steering;
+pub mod tasks;
 pub mod thread_deletion;
 pub mod tools;
 pub mod updates;
@@ -128,6 +129,9 @@ pub struct AppState {
     /// People's desktop apps that run the agent browser, and their jobs
     /// (memory only).
     pub browser: crate::browser::Hosts,
+    /// Background tasks: live output tails, report times and read orders
+    /// (memory only), and the runner host cache.
+    pub tasks: Arc<crate::tasks::Tasks>,
     /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
     pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
@@ -158,6 +162,9 @@ impl AppState {
         let retention = crate::monitoring::Retention::of(&config.limits);
         db.call(move |db| crate::monitoring::prune(db, retention))
             .await?;
+        let hosts = db
+            .call(|db| Ok(crate::runner_caps::load_hosts(&db.lock())?))
+            .await?;
         let state = Self {
             updates: {
                 let updates =
@@ -179,6 +186,7 @@ impl AppState {
             steering: Arc::default(),
             shell: Arc::default(),
             browser: crate::browser::Hosts::default(),
+            tasks: Arc::new(crate::tasks::Tasks::new(hosts)),
             web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
@@ -456,6 +464,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::admin_users::web_router())
         .merge(human)
         .merge(runner)
+        // Background tasks: the runner's task channel (its own body limit)
+        // and the members' list and Stop.
+        .merge(crate::tasks::router())
         .merge(root)
         .with_state(state)
 }

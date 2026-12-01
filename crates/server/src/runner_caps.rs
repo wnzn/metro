@@ -30,6 +30,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use metro_runner_ext::report::{Report, Status};
 use metro_runner_ext::skills::{Skill, valid_skill_name};
+use metro_runner_ext::tasks::{Features, Platform};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,6 +68,16 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
              enabled    INTEGER NOT NULL CHECK (enabled IN (0, 1)),
              updated_at INTEGER NOT NULL,
              PRIMARY KEY (space_id, kind, name)
+         );
+         -- What each runner says about its host (0.7.4): validated platform
+         -- JSON (`null` when not reported) and known features. A dedicated
+         -- token's row counts only for the generation it was sent under.
+         CREATE TABLE IF NOT EXISTS runner_hosts (
+             runner_key  TEXT PRIMARY KEY NOT NULL,
+             platform    TEXT NOT NULL,
+             features    TEXT NOT NULL,
+             generation  INTEGER,
+             reported_at INTEGER NOT NULL
          );",
     )
 }
@@ -82,6 +93,10 @@ pub(crate) fn space_deleted(tx: &Connection, sid: &str) -> rusqlite::Result<()> 
         "DELETE FROM runner_capabilities WHERE runner_key = ?1",
         [format!("space:{sid}")],
     )?;
+    tx.execute(
+        "DELETE FROM runner_hosts WHERE runner_key = ?1",
+        [format!("space:{sid}")],
+    )?;
     Ok(())
 }
 
@@ -90,7 +105,227 @@ pub(crate) fn runner_deleted(tx: &Connection, runner_id: &str) -> rusqlite::Resu
         "DELETE FROM runner_capabilities WHERE runner_key = ?1",
         [format!("runner:{runner_id}")],
     )?;
+    tx.execute(
+        "DELETE FROM runner_hosts WHERE runner_key = ?1",
+        [format!("runner:{runner_id}")],
+    )?;
     Ok(())
+}
+
+// ---- runner hosts: OS and features (0.7.4) ----
+
+/// What a runner last said about its host (`runner_hosts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    /// `None`: not reported (a runner older than 0.7.4).
+    pub platform: Option<Platform>,
+    pub features: Features,
+    /// A dedicated token's runner generation when it was sent.
+    pub generation: Option<i64>,
+    pub reported_at: i64,
+}
+
+impl Host {
+    /// The same report (time aside).
+    pub(crate) fn same_report(&self, other: &Host) -> bool {
+        self.platform == other.platform
+            && self.features == other.features
+            && self.generation == other.generation
+    }
+
+    fn of_row(platform: &str, features: &str, generation: Option<i64>, at: i64) -> Host {
+        // Stored only after validation; validated again on the way out.
+        let platform = serde_json::from_str::<Value>(platform)
+            .ok()
+            .and_then(|v| Platform::sanitize(&v));
+        let features = serde_json::from_str::<Value>(features)
+            .map(|v| Features::sanitize(&v))
+            .unwrap_or_default();
+        Host {
+            platform,
+            features,
+            generation,
+            reported_at: at,
+        }
+    }
+}
+
+/// Whether a Space's runner can run background tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TasksSupport {
+    NoRunner,
+    /// Never claimed since it was attached (or since a dedicated token
+    /// changed).
+    Unknown,
+    /// It claimed without `tasks_v1` (older than 0.7.4).
+    Unsupported,
+    Supported,
+}
+
+impl TasksSupport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TasksSupport::NoRunner => "none",
+            TasksSupport::Unknown => "unknown",
+            TasksSupport::Unsupported => "unsupported",
+            TasksSupport::Supported => "supported",
+        }
+    }
+}
+
+/// Every stored host row, for [`crate::tasks::Tasks`]'s cache at startup.
+pub fn load_hosts(conn: &Connection) -> rusqlite::Result<std::collections::HashMap<String, Host>> {
+    let mut stmt = conn.prepare(
+        "SELECT runner_key, platform, features, generation, reported_at FROM runner_hosts",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            Host::of_row(
+                &r.get::<_, String>(1)?,
+                &r.get::<_, String>(2)?,
+                r.get(3)?,
+                r.get(4)?,
+            ),
+        ))
+    })?;
+    rows.collect()
+}
+
+/// The host row of `key`; for a dedicated token only if it was sent under
+/// `generation`.
+pub(crate) fn host_in(
+    conn: &Connection,
+    key: &str,
+    generation: Option<i64>,
+) -> rusqlite::Result<Option<Host>> {
+    Ok(conn
+        .query_row(
+            "SELECT platform, features, generation, reported_at FROM runner_hosts
+             WHERE runner_key = ?1 AND (?2 IS NULL OR generation = ?2)",
+            params![key, generation],
+            |r| {
+                Ok(Host::of_row(
+                    &r.get::<_, String>(0)?,
+                    &r.get::<_, String>(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                ))
+            },
+        )
+        .optional()?)
+}
+
+/// What Space `sid`'s runner says about background tasks, and its
+/// platform when reported.
+pub fn tasks_support_in(
+    conn: &Connection,
+    sid: &str,
+) -> rusqlite::Result<(TasksSupport, Option<Platform>)> {
+    let Some((key, generation)) = runner_of(conn, sid)? else {
+        return Ok((TasksSupport::NoRunner, None));
+    };
+    Ok(match host_in(conn, &key, generation)? {
+        None => (TasksSupport::Unknown, None),
+        Some(h) if h.features.tasks_v1 => (TasksSupport::Supported, h.platform),
+        Some(h) => (TasksSupport::Unsupported, h.platform),
+    })
+}
+
+/// [`tasks_support_in`] for a run (lane L5); a read failure reads as
+/// unsupported, so no task tools are offered.
+pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option<Platform>) {
+    let sid = sid.to_owned();
+    state
+        .db
+        .call(move |db| Ok(tasks_support_in(&db.lock(), &sid)?))
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %format!("{e:#}"), "reading the Space's runner host");
+            (TasksSupport::Unsupported, None)
+        })
+}
+
+/// The runner key serving `sid` and, for a dedicated token, its generation.
+fn runner_of(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT a.runner_id, s.runner_token_hash IS NOT NULL, s.runner_generation
+             FROM spaces s LEFT JOIN space_runners a ON a.space_id = s.id WHERE s.id = ?1",
+            [sid],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, bool>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .and_then(|(registered, dedicated, generation)| match registered {
+            Some(id) => Some((format!("runner:{id}"), None)),
+            None if dedicated => Some((format!("space:{sid}"), Some(generation))),
+            None => None,
+        }))
+}
+
+/// The platform of runner `key` as stored (memory mirror; `generation` as
+/// in [`host_in`]).
+pub(crate) fn platform_of(state: &AppState, key: &str, generation: Option<i64>) -> Value {
+    state
+        .tasks
+        .host(key)
+        .filter(|h| generation.is_none() || h.generation == generation)
+        .and_then(|h| h.platform)
+        .map_or(Value::Null, |p| p.to_value())
+}
+
+/// Record what a claim said about the runner's host, writing only when it
+/// changed (called on every claim). `generation`: a dedicated token's.
+pub(crate) async fn record_host(
+    state: &AppState,
+    key: &str,
+    generation: Option<i64>,
+    platform: Option<Platform>,
+    features: Features,
+) {
+    let host = Host {
+        platform,
+        features,
+        generation,
+        reported_at: now_ms(),
+    };
+    if !state.tasks.host_changed(key, &host) {
+        return;
+    }
+    let (k, h) = (key.to_owned(), host.clone());
+    let written = state
+        .db
+        .call(move |db| {
+            let platform = h.platform.as_ref().map_or(Value::Null, Platform::to_value);
+            db.lock().execute(
+                "INSERT INTO runner_hosts (runner_key, platform, features, generation, reported_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (runner_key) DO UPDATE SET platform = ?2, features = ?3,
+                     generation = ?4, reported_at = ?5",
+                params![
+                    k,
+                    platform.to_string(),
+                    h.features.to_value().to_string(),
+                    h.generation,
+                    h.reported_at
+                ],
+            )?;
+            Ok(())
+        })
+        .await;
+    match written {
+        Ok(()) => state.tasks.set_host(key, host),
+        Err(e) => {
+            state.tasks.forget_host(key);
+            tracing::error!(error = %format!("{e:#}"), "recording a runner's host");
+        }
+    }
 }
 
 // ---- what a Space has ----
@@ -110,6 +345,7 @@ struct SpaceRunnerInfo {
 #[derive(Clone, Debug, Default)]
 struct SpaceCaps {
     runner: Option<SpaceRunnerInfo>,
+    host: Option<Host>,
     report: Option<(Report, i64)>,
     off_mcp: BTreeSet<String>,
     off_skills: BTreeSet<String>,
@@ -166,8 +402,13 @@ fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
             .and_then(|(j, at)| Report::parse(j.as_bytes()).ok().map(|r| (r, at))),
         None => None,
     };
+    let host = match &runner {
+        Some(r) => host_in(conn, &r.key, r.generation)?,
+        None => None,
+    };
     let mut caps = SpaceCaps {
         runner,
+        host,
         report,
         ..Default::default()
     };
@@ -230,11 +471,18 @@ impl SpaceCaps {
 
     fn view(&self, state: &AppState, can_manage: bool) -> Value {
         let runner = self.runner.as_ref().map(|r| {
+            let tasks = match &self.host {
+                None => TasksSupport::Unknown,
+                Some(h) if h.features.tasks_v1 => TasksSupport::Supported,
+                Some(_) => TasksSupport::Unsupported,
+            };
             json!({
                 "kind": r.kind,
                 "name": r.name,
                 "built_in": r.built_in,
                 "online": crate::updates::last_seen(state, &r.key).is_some_and(|(_, on)| on),
+                "platform": self.host.as_ref().and_then(|h| h.platform.as_ref()).map(Platform::to_value),
+                "tasks": tasks.as_str(),
             })
         });
         let refusal = self.mcp_refusal();

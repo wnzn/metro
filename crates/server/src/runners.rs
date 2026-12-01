@@ -326,6 +326,9 @@ impl Db {
         crate::runner_caps::runner_deleted(&tx, id)?;
         tx.execute("DELETE FROM space_runners WHERE runner_id = ?1", [id])?;
         tx.execute("DELETE FROM runners WHERE id = ?1", [id])?;
+        for (space, _) in &bumped {
+            crate::tasks::assignment_changed_in(&tx, space)?;
+        }
         tx.commit()?;
         Ok(Some(bumped))
     }
@@ -527,6 +530,7 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
+        crate::tasks::assignment_changed_in(&tx, space_id)?;
         tx.commit()?;
         Ok(Attach::Attached(runner, generation as u64))
     }
@@ -648,6 +652,7 @@ impl Db {
             [space_id],
             |r| r.get(0),
         )?;
+        crate::tasks::assignment_changed_in(tx, space_id)?;
         Ok(Some(generation as u64))
     }
 }
@@ -662,6 +667,7 @@ fn view(runner: &RegisteredRunner, who: &Human, state: &AppState) -> serde_json:
         "visibility": runner.visibility,
         "built_in": runner.built_in,
         "can_manage": runner.manageable_by(&who.id, state.config.is_org_admin(&who.id)),
+        "platform": crate::runner_caps::platform_of(state, &format!("runner:{}", runner.id), None),
         "presence": presence,
         "update": update,
     })
@@ -670,17 +676,30 @@ fn view(runner: &RegisteredRunner, who: &Human, state: &AppState) -> serde_json:
 /// How a Space's runner is shown to its members. A dedicated token has no
 /// registered runner behind it, so it has no id. `presence` and `update`
 /// are display data (see [`crate::updates`]).
-fn space_view(state: &AppState, space_id: &str, runner: &SpaceRunner) -> serde_json::Value {
+///
+/// `platform` is what the runner last reported about its host (null when
+/// not reported); `generation` is a dedicated token's current runner
+/// generation (its report counts only for that generation).
+fn space_view(
+    state: &AppState,
+    space_id: &str,
+    runner: &SpaceRunner,
+    generation: Option<i64>,
+) -> serde_json::Value {
     match runner {
         SpaceRunner::None => serde_json::Value::Null,
         SpaceRunner::Dedicated => {
-            let (presence, update) =
-                crate::updates::runner_fields(state, &format!("space:{space_id}"));
+            let key = format!("space:{space_id}");
+            let (presence, update) = crate::updates::runner_fields(state, &key);
             json!({
                 "id": null,
                 "name": "Dedicated Space runner",
                 "visibility": "dedicated",
                 "kind": "dedicated",
+                "platform": match generation {
+                    Some(g) => crate::runner_caps::platform_of(state, &key, Some(g)),
+                    None => serde_json::Value::Null,
+                },
                 "presence": presence,
                 "update": update,
             })
@@ -693,6 +712,7 @@ fn space_view(state: &AppState, space_id: &str, runner: &SpaceRunner) -> serde_j
                 "name": r.name,
                 "visibility": r.visibility,
                 "kind": "registered",
+                "platform": crate::runner_caps::platform_of(state, &format!("runner:{}", r.id), None),
                 "presence": presence,
                 "update": update,
             })
@@ -890,6 +910,7 @@ pub async fn delete_runner(
     for (space, generation) in &bumped {
         state.jobs.revoke(space, *generation);
     }
+    state.tasks.poke();
     tracing::info!(runner = %runner.id, detached = bumped.len(), "runner deleted");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -907,7 +928,7 @@ pub async fn get_space_runner(
         api::db(&state, move |db| db.space_runner_for(&space_id, &who.id))
             .await?
             .ok_or_else(|| ApiError::not_found("no such Space"))?;
-    let mut body = json!({"runner": space_view(&state, &sid, &runner)});
+    let mut body = json!({"runner": space_view(&state, &sid, &runner, Some(revision))});
     let space_id = sid.clone();
     let shell = api::db(&state, move |db| {
         Ok(crate::shell::policy_in(&db.lock(), &space_id)?)
@@ -987,14 +1008,15 @@ async fn attach_space_runner(
              (DELETE /v1/spaces/{sid}/runner-token or DELETE /v1/spaces/{sid}/runner)",
         )),
         Attach::Unchanged(runner) => Ok(Json(
-            json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner))}),
+            json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), None)}),
         )),
         Attach::Attached(runner, generation) => {
-            // Whatever was queued or claimed for the previous runner fails.
+            // Whatever was queued or claimed for the previous runner fails,
+            // and its background tasks were stopped.
             state.jobs.revoke(&space.id, generation);
+            state.tasks.poke();
             tracing::info!(space = %space.id, runner = %runner.id, generation, "runner attached");
-            let mut body =
-                json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner))});
+            let mut body = json!({"runner": space_view(&state, &space.id, &SpaceRunner::Registered(runner), None)});
             if empty_only {
                 body["assignment_revision"] = json!(generation.to_string());
             }
@@ -1015,6 +1037,7 @@ pub async fn delete_space_runner(
     let space_id = space.id.clone();
     if let Some(generation) = api::db(&state, move |db| db.detach_runner(&space_id)).await? {
         state.jobs.revoke(&space.id, generation);
+        state.tasks.poke();
         tracing::info!(space = %space.id, generation, "runner detached");
     }
     Ok(StatusCode::NO_CONTENT)
@@ -1071,6 +1094,7 @@ async fn remove_current_runner_assignment(
     .await?
     .generation()?;
     state.jobs.revoke(&space.id, generation);
+    state.tasks.poke();
     tracing::info!(space = %space.id, generation, "runner removed (guarded)");
     Ok(StatusCode::NO_CONTENT)
 }

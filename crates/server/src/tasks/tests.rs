@@ -1,0 +1,684 @@
+//! Reconciliation, hooks and the sweeper against a real database (§8.2).
+
+use super::*;
+use crate::db::LOBBY_ID;
+use crate::runners::Visibility;
+
+const INSTANCE: &str = "ri-00000000000000aa";
+const OTHER_INSTANCE: &str = "ri-00000000000000bb";
+
+struct Fixture {
+    db: Db,
+    sid: String,
+    runner_id: String,
+    key: String,
+}
+
+fn fixture() -> Fixture {
+    let db = Db::open_in_memory().unwrap();
+    let space = db.create_space("alice", "Web", 10).unwrap();
+    db.add_member(&space.id, "bob", 10).unwrap();
+    let runner = db
+        .create_runner("alice", "Laptop", Visibility::Personal, b"hash-1", 10)
+        .unwrap();
+    assert!(matches!(
+        db.attach_runner(&space.id, &runner.id, "alice").unwrap(),
+        crate::runners::Attach::Attached(..)
+    ));
+    Fixture {
+        key: format!("runner:{}", runner.id),
+        runner_id: runner.id,
+        sid: space.id,
+        db,
+    }
+}
+
+impl Fixture {
+    fn start(&self, by: &str, command: &str) -> String {
+        let conn = self.db.lock();
+        match insert_starting_in(
+            &conn,
+            &NewTask {
+                space_id: self.sid.clone(),
+                room_id: LOBBY_ID.into(),
+                started_by: by.into(),
+                agent_id: "ag-builder".into(),
+                run_id: "run-1".into(),
+                label: Some("dev server".into()),
+                command: command.into(),
+                expected_fence: None,
+            },
+        )
+        .unwrap()
+        {
+            Inserted::Task { id, runner_key, .. } => {
+                assert_eq!(runner_key, self.key);
+                id
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn row(&self, id: &str) -> Option<TaskRow> {
+        get_in(&self.db.lock(), id).unwrap()
+    }
+
+    fn report(&self, instance: &str, generation: u64, tasks: Value) -> Reconciled {
+        self.report_body(json!({"instance": instance, "gen": generation, "tasks": tasks}))
+    }
+
+    fn report_body(&self, body: Value) -> Reconciled {
+        let parsed = parse_report(body.to_string().as_bytes()).unwrap();
+        let mut conn = self.db.lock();
+        let tx = conn.transaction().unwrap();
+        let served = served_in(
+            &tx,
+            &RunnerCredential::Registered {
+                runner_id: self.runner_id.clone(),
+            },
+            None,
+        )
+        .unwrap();
+        let out = reconcile_in(&tx, &self.key, &served, &parsed, &HashMap::new()).unwrap();
+        tx.commit().unwrap();
+        out
+    }
+
+    fn events(&self, kind_: &str) -> Vec<Value> {
+        let conn = self.db.lock();
+        let mut stmt = conn
+            .prepare("SELECT text FROM space_events WHERE space_id = ?1 AND kind = ?2 ORDER BY id")
+            .unwrap();
+        stmt.query_map(params![self.sid, kind_], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|t| {
+                let t = t.unwrap();
+                serde_json::from_str(&t).unwrap_or(Value::String(t))
+            })
+            .collect()
+    }
+}
+
+fn running(id: &str, sid: &str) -> Value {
+    json!({"id": id, "space_id": sid, "state": "running", "started_at": 1_764_633_600_000i64,
+           "output_bytes": 5, "tail": "ready"})
+}
+
+fn ended(id: &str, sid: &str, end: Value) -> Value {
+    json!({"id": id, "space_id": sid, "state": "ended", "started_at": 1_764_633_600_000i64,
+           "output_bytes": 9, "tail": "bye", "ended": end, "ended_at": 1_764_633_700_000i64})
+}
+
+#[test]
+fn a_report_confirms_a_start_and_an_end_is_recorded_once() {
+    let f = fixture();
+    let id = f.start("alice", "npm run dev");
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Starting);
+    let out = f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    assert!(out.stop.is_empty() && out.forget.is_empty(), "{out:?}");
+    assert_eq!(out.live, vec![(id.clone(), Some("ready".into()), 5)]);
+    let row = f.row(&id).unwrap();
+    assert_eq!(row.state, TaskState::Running);
+    assert_eq!(row.instance.as_deref(), Some(INSTANCE));
+    assert_eq!(row.reg_gen, Some(1));
+
+    let end = json!({"how": "exited", "code": 1});
+    let out = f.report(INSTANCE, 2, json!([ended(&id, &f.sid, end.clone())]));
+    assert_eq!(out.ended.len(), 1);
+    assert_eq!(out.ended[0].wake, Wake::Run);
+    let row = f.row(&id).unwrap();
+    assert_eq!((row.state, row.exit_code), (TaskState::Exited, Some(1)));
+    assert_eq!(row.final_tail.as_deref(), Some("bye"));
+    // Reported again: idempotent, no second event, no orders.
+    let out = f.report(INSTANCE, 3, json!([ended(&id, &f.sid, end)]));
+    assert!(out.ended.is_empty() && out.stop.is_empty() && out.forget.is_empty());
+    let events = f.events(kind::TASK_ENDED);
+    assert_eq!(events.len(), 1);
+    let e = &events[0];
+    assert_eq!(e["task_id"], id.as_str());
+    assert_eq!(e["state"], "exited");
+    assert_eq!(e["exit_code"], 1);
+    assert_eq!(e["label"], "dev server");
+    assert_eq!(e["started_by"]["id"], "alice");
+    assert_eq!(e["tail"], "bye");
+    assert_eq!(e["wake"], "run");
+    // Not a message: no unread, no model history.
+    assert!(f.events(kind::MESSAGE).is_empty());
+}
+
+#[test]
+fn unknown_foreign_rejected_and_fenced_off_tasks_are_stopped_and_forgotten() {
+    let f = fixture();
+    let id = f.start("alice", "sleep 100");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    // Another Space, another runner.
+    let other = f.db.create_space("carol", "Other", 10).unwrap();
+    let r2 =
+        f.db.create_runner("carol", "Box", Visibility::Personal, b"hash-2", 10)
+            .unwrap();
+    f.db.attach_runner(&other.id, &r2.id, "carol").unwrap();
+    let foreign = {
+        let conn = f.db.lock();
+        match insert_starting_in(
+            &conn,
+            &NewTask {
+                space_id: other.id.clone(),
+                room_id: LOBBY_ID.into(),
+                started_by: "carol".into(),
+                agent_id: "ag".into(),
+                run_id: "run-2".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .unwrap()
+        {
+            Inserted::Task { id, .. } => id,
+            o => panic!("{o:?}"),
+        }
+    };
+    let unknown = wire::task_id(7);
+    let bad = wire::task_id(8);
+    let out = f.report(
+        INSTANCE,
+        2,
+        json!([
+            running(&id, &f.sid),
+            running(&unknown, &f.sid),
+            running(&foreign, &other.id),
+            // Invalid entry (a tail with a control character): refused by id.
+            {"id": bad, "space_id": f.sid, "state": "running", "started_at": 1, "output_bytes": 0,
+             "tail": "\u{7}"},
+        ]),
+    );
+    let mut expect = vec![unknown.clone(), foreign.clone(), bad.clone()];
+    expect.sort();
+    assert_eq!(out.stop, expect);
+    assert_eq!(out.forget, expect);
+    // The foreign row is untouched.
+    assert_eq!(f.row(&foreign).unwrap().state, TaskState::Starting);
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Running);
+}
+
+#[test]
+fn a_rejected_entry_counts_as_omitted() {
+    let f = fixture();
+    let id = f.start("alice", "sleep 100");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let out = f.report(
+        INSTANCE,
+        2,
+        json!([{"id": id, "space_id": f.sid, "state": "running", "started_at": 1,
+                "output_bytes": 0, "tail": "\u{1b}"}]),
+    );
+    assert_eq!(out.stop, vec![id.clone()]);
+    let row = f.row(&id).unwrap();
+    assert_eq!(
+        (row.state, row.stop_reason.as_deref()),
+        (TaskState::Lost, Some(reason::RUNNER_LOST))
+    );
+}
+
+#[test]
+fn the_gen_check_removes_the_start_race_and_an_omission_is_lost() {
+    let f = fixture();
+    let id = f.start("alice", "sleep 100");
+    // The start result registered it at gen 5 on INSTANCE.
+    f.db.lock()
+        .execute(
+            "UPDATE runner_tasks SET instance = ?2, reg_gen = 5, state = 'running', started_at = 1
+             WHERE id = ?1",
+            params![id, INSTANCE],
+        )
+        .unwrap();
+    // A snapshot taken before the spawn omits it: not lost.
+    let out = f.report(INSTANCE, 4, json!([]));
+    assert!(out.ended.is_empty());
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Running);
+    // A later snapshot that omits it: lost.
+    let out = f.report(INSTANCE, 5, json!([]));
+    assert_eq!(out.ended.len(), 1);
+    let row = f.row(&id).unwrap();
+    assert_eq!(row.state, TaskState::Lost);
+    assert_eq!(row.stop_reason.as_deref(), Some(reason::RUNNER_LOST));
+    // Reported again later: it ended here, so the runner stops it.
+    let out = f.report(INSTANCE, 6, json!([running(&id, &f.sid)]));
+    assert_eq!(out.stop, vec![id.clone()]);
+    assert_eq!(out.forget, vec![id]);
+}
+
+#[test]
+fn a_new_instance_means_the_runner_restarted() {
+    let f = fixture();
+    let id = f.start("alice", "sleep 100");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let out = f.report(OTHER_INSTANCE, 1, json!([]));
+    assert_eq!(out.ended.len(), 1);
+    let row = f.row(&id).unwrap();
+    assert_eq!(
+        (row.state, row.stop_reason.as_deref()),
+        (TaskState::Lost, Some(reason::RUNNER_RESTARTED))
+    );
+    assert_eq!(f.events(kind::TASK_ENDED)[0]["state"], "lost");
+}
+
+#[test]
+fn failed_and_unknown_ends_are_lost_keeping_the_exit_details() {
+    let f = fixture();
+    let a = f.start("alice", "a");
+    let b = f.start("alice", "b");
+    f.report(
+        INSTANCE,
+        1,
+        json!([running(&a, &f.sid), running(&b, &f.sid)]),
+    );
+    f.report(
+        INSTANCE,
+        2,
+        json!([
+            ended(&a, &f.sid, json!({"how": "failed", "reason": "wait_failed"})),
+            {"id": b, "space_id": f.sid, "state": "vanished", "started_at": 1, "output_bytes": 0,
+             "ended": {"how": "teleported", "code": 3}, "ended_at": 2},
+        ]),
+    );
+    let (a, b) = (f.row(&a).unwrap(), f.row(&b).unwrap());
+    assert_eq!(
+        (a.state, a.stop_reason.as_deref()),
+        (TaskState::Lost, Some(reason::RUNNER_LOST))
+    );
+    assert_eq!(
+        (b.state, b.stop_reason.as_deref(), b.exit_code),
+        (TaskState::Lost, Some(reason::RUNNER_LOST), Some(3))
+    );
+}
+
+#[test]
+fn a_late_tail_fills_a_missing_final_tail_only() {
+    let f = fixture();
+    let id = f.start("alice", "x");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let mut e = ended(&id, &f.sid, json!({"how": "exited", "code": 0}));
+    e.as_object_mut().unwrap().remove("tail");
+    f.report(INSTANCE, 2, json!([e.clone()]));
+    assert_eq!(f.row(&id).unwrap().final_tail, None);
+    e["tail"] = json!("late");
+    f.report(INSTANCE, 3, json!([e.clone()]));
+    assert_eq!(f.row(&id).unwrap().final_tail.as_deref(), Some("late"));
+    e["tail"] = json!("later");
+    f.report(INSTANCE, 4, json!([e]));
+    assert_eq!(f.row(&id).unwrap().final_tail.as_deref(), Some("late"));
+}
+
+#[test]
+fn a_stop_is_ordered_until_it_ends_and_keeps_the_requester() {
+    let f = fixture();
+    let id = f.start("alice", "npm run dev");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let by = Stopper::Person("bob".into());
+    assert_eq!(
+        request_stop_in(&f.db.lock(), &f.sid, &id, &by).unwrap(),
+        StopOutcome::Stopping
+    );
+    assert_eq!(
+        request_stop_in(&f.db.lock(), &f.sid, &id, &by).unwrap(),
+        StopOutcome::AlreadyStopping
+    );
+    // Outsiders and other Spaces see nothing.
+    assert_eq!(
+        request_stop_in(&f.db.lock(), &f.sid, &id, &Stopper::Person("carol".into())).unwrap(),
+        StopOutcome::NotFound
+    );
+    for _ in 0..2 {
+        let out = f.report(INSTANCE, 2, json!([running(&id, &f.sid)]));
+        assert_eq!(out.stop, vec![id.clone()]);
+        assert!(out.forget.is_empty());
+    }
+    // It exits on its own after the stop: stopped, by Bob, code kept.
+    f.report(
+        INSTANCE,
+        3,
+        json!([ended(&id, &f.sid, json!({"how": "exited", "code": 143}))]),
+    );
+    let row = f.row(&id).unwrap();
+    assert_eq!(row.state, TaskState::Stopped);
+    assert_eq!(row.stop_reason.as_deref(), Some(reason::PERSON));
+    assert_eq!(row.stop_by_user.as_deref(), Some("bob"));
+    assert_eq!(row.exit_code, Some(143));
+    let e = &f.events(kind::TASK_ENDED)[0];
+    assert_eq!(e["stopped_by"]["name"], "bob");
+    assert_eq!(e["wake"], "run");
+    assert_eq!(
+        request_stop_in(&f.db.lock(), &f.sid, &id, &by).unwrap(),
+        StopOutcome::Ended(TaskState::Stopped)
+    );
+}
+
+#[test]
+fn an_agent_stop_does_not_wake() {
+    let f = fixture();
+    let id = f.start("alice", "x");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    let by = Stopper::Agent {
+        run_id: "run-9".into(),
+        agent_id: "ag-builder".into(),
+        initiator: "bob".into(),
+    };
+    request_stop_in(&f.db.lock(), &f.sid, &id, &by).unwrap();
+    let out = f.report(
+        INSTANCE,
+        2,
+        json!([ended(
+            &id,
+            &f.sid,
+            json!({"how": "stopped", "reason": "requested"})
+        )]),
+    );
+    assert_eq!(out.ended[0].wake, Wake::None);
+    assert_eq!(out.ended[0].stop_by_run.as_deref(), Some("run-9"));
+    assert_eq!(
+        f.row(&id).unwrap().stop_reason.as_deref(),
+        Some(reason::AGENT)
+    );
+}
+
+#[test]
+fn a_starter_who_left_gets_a_room_note_instead_of_a_wake() {
+    let f = fixture();
+    let id = f.start("bob", "sleep 1");
+    f.report(INSTANCE, 1, json!([running(&id, &f.sid)]));
+    f.db.remove_member(&f.sid, "bob").unwrap();
+    // It keeps running.
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Running);
+    let out = f.report(
+        INSTANCE,
+        2,
+        json!([ended(&id, &f.sid, json!({"how": "exited", "code": 0}))]),
+    );
+    assert_eq!(out.ended[0].wake, Wake::Refused);
+    assert_eq!(f.events(kind::TASK_ENDED)[0]["wake"], "refused");
+    let notes = f.events(kind::ERROR);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0],
+        "Background task \"dev server\" ended, but the agent wasn't told: bob is no longer a \
+         member of this Space."
+    );
+}
+
+#[test]
+fn detach_and_runner_deletion_stop_tasks_with_events() {
+    let f = fixture();
+    let a = f.start("alice", "a");
+    let b = f.start("alice", "b");
+    f.report(INSTANCE, 1, json!([running(&a, &f.sid)]));
+    f.db.detach_runner(&f.sid).unwrap();
+    for id in [&a, &b] {
+        let row = f.row(id).unwrap();
+        assert_eq!(
+            (row.state, row.stop_reason.as_deref()),
+            (TaskState::Stopped, Some(reason::RUNNER_CHANGED))
+        );
+    }
+    assert_eq!(f.events(kind::TASK_ENDED).len(), 2);
+    // The old runner is told to stop and forget them.
+    let out = f.report(INSTANCE, 2, json!([running(&a, &f.sid)]));
+    assert_eq!(out.stop, vec![a.clone()]);
+    assert_eq!(out.forget, vec![a]);
+
+    let g = fixture();
+    let c = g.start("alice", "c");
+    g.db.delete_runner(&g.runner_id).unwrap();
+    assert_eq!(g.row(&c).unwrap().state, TaskState::Stopped);
+}
+
+#[test]
+fn rotation_keeps_tasks_and_revoking_a_dedicated_token_stops_them() {
+    let f = fixture();
+    let id = f.start("alice", "x");
+    f.db.rotate_runner_token(&f.runner_id, b"hash-3").unwrap();
+    assert_eq!(f.row(&id).unwrap().state, TaskState::Starting);
+
+    let db = Db::open_in_memory().unwrap();
+    let space = db.create_space("alice", "Ded", 10).unwrap();
+    db.set_runner_token(&space.id, b"ded-1").unwrap();
+    let id = match insert_starting_in(
+        &db.lock(),
+        &NewTask {
+            space_id: space.id.clone(),
+            room_id: LOBBY_ID.into(),
+            started_by: "alice".into(),
+            agent_id: "ag".into(),
+            run_id: "run".into(),
+            label: None,
+            command: "x".into(),
+            expected_fence: None,
+        },
+    )
+    .unwrap()
+    {
+        Inserted::Task { id, runner_key, .. } => {
+            assert_eq!(runner_key, format!("space:{}", space.id));
+            id
+        }
+        o => panic!("{o:?}"),
+    };
+    // Rotation (fence unchanged): nothing ends.
+    db.set_runner_token(&space.id, b"ded-2").unwrap();
+    assert!(get_in(&db.lock(), &id).unwrap().unwrap().state.is_live());
+    db.clear_runner_token(&space.id).unwrap();
+    let row = get_in(&db.lock(), &id).unwrap().unwrap();
+    assert_eq!(
+        (row.state, row.stop_reason.as_deref()),
+        (TaskState::Stopped, Some(reason::RUNNER_CHANGED))
+    );
+}
+
+#[test]
+fn a_fence_moved_since_approval_refuses_the_start() {
+    let f = fixture();
+    let fence = assignment_in(&f.db.lock(), &f.sid).unwrap().unwrap().1;
+    let mut new = NewTask {
+        space_id: f.sid.clone(),
+        room_id: LOBBY_ID.into(),
+        started_by: "alice".into(),
+        agent_id: "ag".into(),
+        run_id: "run".into(),
+        label: None,
+        command: "x".into(),
+        expected_fence: Some(fence - 1),
+    };
+    assert_eq!(
+        insert_starting_in(&f.db.lock(), &new).unwrap(),
+        Inserted::FenceMoved
+    );
+    new.started_by = "carol".into();
+    new.expected_fence = Some(fence);
+    assert_eq!(
+        insert_starting_in(&f.db.lock(), &new).unwrap(),
+        Inserted::NotMember
+    );
+    new.started_by = "alice".into();
+    new.label = Some("bad\nlabel".into());
+    assert!(matches!(
+        insert_starting_in(&f.db.lock(), &new).unwrap(),
+        Inserted::Invalid(_)
+    ));
+}
+
+#[test]
+fn deleting_the_space_or_room_deletes_its_tasks_without_events() {
+    let f = fixture();
+    let room = f.db.create_room(&f.sid, "web", None, 50, 50).unwrap();
+    let in_room = {
+        let conn = f.db.lock();
+        match insert_starting_in(
+            &conn,
+            &NewTask {
+                space_id: f.sid.clone(),
+                room_id: room.id.clone(),
+                started_by: "alice".into(),
+                agent_id: "ag".into(),
+                run_id: "run".into(),
+                label: None,
+                command: "x".into(),
+                expected_fence: None,
+            },
+        )
+        .unwrap()
+        {
+            Inserted::Task { id, .. } => id,
+            o => panic!("{o:?}"),
+        }
+    };
+    let in_lobby = f.start("alice", "y");
+    let who = Human {
+        id: "alice".into(),
+        name: "Alice".into(),
+    };
+    crate::thread_deletion::delete_in(&f.db, &f.sid, &room.id, &who, None)
+        .unwrap()
+        .unwrap();
+    assert!(f.row(&in_room).is_none());
+    assert!(f.row(&in_lobby).is_some());
+    assert!(f.events(kind::TASK_ENDED).is_empty());
+    let out = f.report(INSTANCE, 1, json!([running(&in_room, &f.sid)]));
+    assert_eq!(out.stop, vec![in_room]);
+
+    match f.db.delete_space(&f.sid, "alice", "Web").unwrap() {
+        crate::spaces::Deleted::Done { .. } => {}
+        _ => panic!("not deleted"),
+    }
+    assert!(f.row(&in_lobby).is_none());
+}
+
+#[test]
+fn the_sweeper_loses_silent_runners_deletes_stale_starts_and_old_ended_rows() {
+    let f = fixture();
+    let live = f.start("alice", "a");
+    let stale = f.start("alice", "b");
+    let old = f.start("alice", "c");
+    f.report(
+        INSTANCE,
+        1,
+        json!([running(&live, &f.sid), running(&old, &f.sid)]),
+    );
+    f.report(
+        INSTANCE,
+        2,
+        json!([
+            running(&live, &f.sid),
+            ended(&old, &f.sid, json!({"how": "exited", "code": 0}))
+        ]),
+    );
+    let now = now_ms();
+    let mut input = SweepInput {
+        reports: HashMap::from([(f.key.clone(), now)]),
+        since: now - 1_000,
+        start_grace_ms: 70_000,
+        known: HashMap::new(),
+    };
+    let sweep = |at: i64, input: &SweepInput| {
+        let mut conn = f.db.lock();
+        let tx = conn.transaction().unwrap();
+        let out = sweep_in(&tx, at, input).unwrap();
+        tx.commit().unwrap();
+        out
+    };
+    // Recent report: nothing happens.
+    let (ended_, live_ids) = sweep(now + 1_000, &input);
+    assert!(ended_.is_empty());
+    assert!(live_ids.contains(&live) && live_ids.contains(&stale));
+    // The start never reached a runner: deleted after its grace.
+    let (_, live_ids) = sweep(now + 71_000, &input);
+    assert!(f.row(&stale).is_none() && !live_ids.contains(&stale));
+    // No report for two minutes: lost, unreachable.
+    let (ended_, _) = sweep(now + LOST_AFTER_MS + 1, &input);
+    assert_eq!(ended_.len(), 1);
+    let row = f.row(&live).unwrap();
+    assert_eq!(
+        (row.state, row.stop_reason.as_deref()),
+        (TaskState::Lost, Some(reason::RUNNER_UNREACHABLE))
+    );
+    // After a server restart the baseline is the start time.
+    let g = fixture();
+    let t = g.start("alice", "a");
+    g.report(INSTANCE, 1, json!([running(&t, &g.sid)]));
+    input.reports.clear();
+    input.since = now;
+    let mut conn = g.db.lock();
+    let tx = conn.transaction().unwrap();
+    assert!(sweep_in(&tx, now + 60_000, &input).unwrap().0.is_empty());
+    assert_eq!(
+        sweep_in(&tx, now + LOST_AFTER_MS + 10_000, &input)
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+    drop(tx);
+    drop(conn);
+    // Retention: ended rows go after `ended_tasks_kept_days` (7 by default).
+    assert!(f.row(&old).is_some());
+    sweep(now + 6 * 86_400_000, &input);
+    assert!(f.row(&old).is_some());
+    sweep(now + 8 * 86_400_000, &input);
+    assert!(f.row(&old).is_none() && f.row(&live).is_none());
+}
+
+#[test]
+fn the_list_shows_live_first_then_ended_within_the_window() {
+    let f = fixture();
+    let a = f.start("alice", "a");
+    let b = f.start("alice", "b");
+    f.report(
+        INSTANCE,
+        1,
+        json!([running(&a, &f.sid), running(&b, &f.sid)]),
+    );
+    f.report(
+        INSTANCE,
+        2,
+        json!([
+            running(&a, &f.sid),
+            ended(&b, &f.sid, json!({"how": "exited", "code": 0}))
+        ]),
+    );
+    let conn = f.db.lock();
+    let all = list_in(&conn, &f.sid, ListFilter::All).unwrap();
+    assert_eq!(
+        all.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        [a.as_str(), b.as_str()]
+    );
+    assert_eq!(list_in(&conn, &f.sid, ListFilter::Live).unwrap().len(), 1);
+    assert_eq!(list_in(&conn, &f.sid, ListFilter::Ended).unwrap().len(), 1);
+    conn.execute(
+        "UPDATE runner_tasks SET ended_at = ended_at - 25 * 3600000 WHERE id = ?1",
+        [&b],
+    )
+    .unwrap();
+    assert!(
+        list_in(&conn, &f.sid, ListFilter::Ended)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn refusal_notes_name_no_connection_details() {
+    assert_eq!(
+        refusal_note(
+            "dev server",
+            Some("builder"),
+            &Refusal::NotMember("Alice".into())
+        ),
+        "Background task \"dev server\" ended, but @builder wasn't told: Alice is no longer a \
+         member of this Space."
+    );
+    assert_eq!(
+        refusal_note("x", Some("b"), &Refusal::Connection("Alice".into())),
+        "Background task \"x\" ended, but @b wasn't told: Alice's model connection can't be used \
+         here."
+    );
+    assert!(refusal_note("x", None, &Refusal::Restarted).starts_with("Metro restarted;"));
+}
