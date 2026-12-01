@@ -529,7 +529,11 @@ fn agent_stop_only_reaches_the_stopping_run_if_the_result_did_not_tell_it() {
     let offers = stopper.take();
     assert_eq!(offers.len(), 1);
     assert_eq!(Some(offers[0].event), c.event_id);
-    let mut marker = Activity::agent("stopper", "Builder");
+    let badge = crate::space_agents::get_in(&f.db.lock(), &listener.space, &listener.agent)
+        .unwrap()
+        .unwrap()
+        .badge();
+    let mut marker = Activity::agent("stopper", "Receiving thread name").with_agent(badge.clone());
     marker.steered = c.event_id;
     let decisions = crate::decisions::Pending::with_epoch(&f.db.epoch);
     assert!(
@@ -537,15 +541,124 @@ fn agent_stop_only_reaches_the_stopping_run_if_the_result_did_not_tell_it() {
             .unwrap()
             .is_some()
     );
-    assert_eq!(
-        f.events(&listener.room, kind::STEERED)[0]
-            .activity
-            .as_ref()
-            .unwrap()
-            .steered,
-        c.event_id
-    );
+    let mut origin = Activity::agent("stopper", &badge.name).with_agent(badge);
+    origin.steered = c.event_id;
+    for (room, expected) in [(&listener.room, &marker), (&f.group.room, &origin)] {
+        let receipts = f.events(room, kind::STEERED);
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].activity.as_ref(), Some(expected));
+        assert!(receipts[0].text.is_empty());
+    }
     assert!(pending(&f.db).is_empty());
+}
+
+#[test]
+fn a_same_room_stop_notice_writes_only_one_receipt() {
+    let f = Fixture::new(Db::open_in_memory().unwrap());
+    let registry = notices();
+    let inbox = registry.open("stopper", f.group.clone());
+    let end = f.end(&f.group, "origin", "Late", Some("stopper"));
+    registry.announce(&end);
+    let offer = inbox.take().remove(0);
+    let decisions = crate::decisions::Pending::with_epoch(&f.db.epoch);
+    let mut marker = Activity::agent("stopper", "Builder");
+    marker.steered = end.event_id;
+    assert!(
+        deliver_in(&mut f.db.lock(), &f.group, &decisions, &offer, &marker)
+            .unwrap()
+            .is_some()
+    );
+    let receipts = f.events(&f.group.room, kind::STEERED);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].activity.as_ref(), Some(&marker));
+}
+
+#[test]
+fn cross_room_stop_receipts_share_the_delivery_guards_and_commit() {
+    for guard in [
+        "stopped run",
+        "member removed",
+        "source deleted",
+        "destination deleted",
+    ] {
+        let f = Fixture::new(Db::open_in_memory().unwrap());
+        let who = Human {
+            id: "alice".into(),
+            name: "Alice".into(),
+        };
+        let mut source = f.group.clone();
+        source.room =
+            f.db.create_room(&source.space, "Origin", None, 10, 10)
+                .unwrap()
+                .id;
+        let mut listener = f.group.clone();
+        listener.room =
+            f.db.create_room(&listener.space, "Stopping", None, 10, 10)
+                .unwrap()
+                .id;
+        listener.user = "bob".into();
+        let runs = crate::orchestration::RunRegistry::new();
+        let (run, _cancel) = runs
+            .start(&listener.space, &listener.room, &listener.user, "Stop")
+            .unwrap();
+        let registry = notices();
+        let inbox = registry.open(&run.id, listener.clone());
+        let end = f.end(&source, "origin", "Late", Some(&run.id));
+        registry.announce(&end);
+        let offer = inbox.take().remove(0);
+        let decisions = crate::decisions::Pending::with_epoch(&f.db.epoch);
+        let mut marker = Activity::agent(&run.id, "Builder");
+        marker.steered = end.event_id;
+        match guard {
+            "stopped run" => {
+                let mut conn = f.db.lock();
+                let (tx, event) =
+                    prepare_delivery(&mut conn, &listener, &decisions, &offer, &marker)
+                        .unwrap()
+                        .unwrap();
+                runs.stop(&run.id).unwrap();
+                let history = History::default();
+                publish(
+                    &runs,
+                    &run.id,
+                    tx,
+                    &Mutex::new(false),
+                    &history,
+                    event.map(|e| (0, Arc::new(Message::user(e.text)))),
+                )
+                .unwrap();
+                assert!(history.lock().unwrap().is_empty());
+            }
+            _ => {
+                match guard {
+                    "member removed" => {
+                        f.db.remove_member(&listener.space, &listener.user).unwrap();
+                    }
+                    "source deleted" | "destination deleted" => {
+                        let room = if guard == "source deleted" {
+                            &source.room
+                        } else {
+                            &listener.room
+                        };
+                        crate::thread_deletion::delete_in(&f.db, &listener.space, room, &who, None)
+                            .unwrap()
+                            .unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    deliver_in(&mut f.db.lock(), &listener, &decisions, &offer, &marker)
+                        .unwrap()
+                        .is_none(),
+                    "{guard}"
+                );
+            }
+        }
+        for room in [&listener.room, &source.room] {
+            assert!(f.events(room, kind::STEERED).is_empty(), "{guard}");
+        }
+        assert!(pending(&f.db).is_empty(), "{guard}");
+    }
 }
 
 #[test]
