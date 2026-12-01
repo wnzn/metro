@@ -23,7 +23,105 @@ use serde_json::Value;
 const TK: &str = "tk-00000000000000a1";
 
 #[test]
-fn startup_lock_excludes_a_second_process_even_with_a_bad_journal() {
+fn live_docker_task_starts_after_create_and_confirms_stop() {
+    let Ok(image) = std::env::var("METRO_TEST_DOCKER_IMAGE") else {
+        return;
+    };
+    use metro_runner::exec::{ContainerRef, Prepared};
+    let table = TaskTable::new("ri-00000000000000c4".into(), Ok(None));
+    let command = "echo started; sleep 30";
+    // Exercise the real daemon's create/attach/stop handshake without
+    // depending on its bind-mount filesystem. Sandbox argv has its own test.
+    let container = ContainerRef {
+        docker_bin: "docker".into(),
+        name: format!(
+            "metro-runner-{}-{:016x}",
+            std::process::id(),
+            metro_runner::util::random_u64()
+        ),
+    };
+    let mut create = std::process::Command::new(&container.docker_bin);
+    create.args([
+        "create",
+        "--pull=never",
+        "--rm",
+        "--name",
+        &container.name,
+        "--entrypoint",
+        "/bin/sh",
+        &image,
+        "-c",
+        command,
+    ]);
+    for key in metro_runner::exec::DOCKER_CLI_ENV_ALLOWLIST {
+        if let Some(value) = std::env::var_os(key) {
+            create.env(key, value);
+        }
+    }
+    let prepared = Prepared {
+        command: create,
+        container: Some(container.clone()),
+    };
+    struct Remove(metro_runner::exec::ContainerRef);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            metro_runner::exec::force_remove_container(&self.0);
+        }
+    }
+    let _cleanup = Remove(container);
+    let result = table
+        .start(
+            "s-1",
+            &metro_runner_ext::tasks::StartArgs {
+                task_id: TK.into(),
+                command: command.into(),
+                label: None,
+            },
+            prepared,
+        )
+        .unwrap();
+    assert_eq!(result.state, StartState::Running);
+    let tail = Mutex::new(result.tail);
+    assert!(
+        wait_for(|| {
+            table
+                .report_once(&|body| {
+                    let report = TaskReport::parse(body.as_bytes()).unwrap();
+                    if let Some(text) = &report.tasks[0].tail {
+                        *tail.lock().unwrap() = text.clone();
+                    }
+                    tasks::Exchange::answered(200, b"{}".to_vec())
+                })
+                .unwrap()
+                .unwrap();
+            tail.lock().unwrap().contains("started")
+        }),
+        "task never printed its output: {}; Docker inspect: {:?}",
+        tail.lock().unwrap(),
+        std::process::Command::new("docker")
+            .args(["inspect", "--format", "{{json .State}}", &_cleanup.0.name])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    );
+    assert!(!tail.lock().unwrap().contains("created"));
+    table.stop(TK, EndedReason::Requested);
+    assert!(table.wait_all_ended(Duration::from_secs(15)));
+    table
+        .report_once(&|body| {
+            let report = TaskReport::parse(body.as_bytes()).unwrap();
+            let end = report.tasks[0].ended.unwrap();
+            assert_eq!(
+                (end.how, end.reason),
+                (EndedHow::Stopped, Some(EndedReason::Requested))
+            );
+            tasks::Exchange::answered(200, b"{}".to_vec())
+        })
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn startup_identity_lock_excludes_other_journal_dirs_even_with_a_bad_journal() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Child, Command, Stdio};
@@ -40,6 +138,8 @@ fn startup_lock_excludes_a_second_process_even_with_a_bad_journal() {
     let ws = fs::canonicalize(ws.path()).unwrap();
     let state = tempfile::tempdir().unwrap();
     fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let other_state = tempfile::tempdir().unwrap();
+    fs::set_permissions(other_state.path(), fs::Permissions::from_mode(0o700)).unwrap();
     for bad in [
         None,
         Some("{\"version\":900,\"instance\":\"ri-00000000000000aa\",\"tasks\":[]}"),
@@ -57,19 +157,19 @@ fn startup_lock_excludes_a_second_process_even_with_a_bad_journal() {
             fs::write(&journal, bad).unwrap();
             fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
         }
-        let command = || {
+        let command = |state: &std::path::Path| {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_metro-runner"));
             cmd.env_clear()
                 .env("METRO_RUNNER_TOKEN", "test-token")
                 .env("METRO_SERVER_URL", &srv.url)
                 .env("METRO_WORKSPACE", &ws)
                 .env("METRO_POLL_INTERVAL_MS", "60000")
-                .env(tasks::STATE_DIR_ENV, state.path())
+                .env(tasks::STATE_DIR_ENV, state)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             cmd
         };
-        let _first = Running(command().spawn().unwrap());
+        let _first = Running(command(state.path()).spawn().unwrap());
         let claim = || {
             srv.requests()
                 .into_iter()
@@ -86,13 +186,16 @@ fn startup_lock_excludes_a_second_process_even_with_a_bad_journal() {
             assert_eq!(offers, &[serde_json::json!("tasks_v1")]);
             assert!(wait_for(|| !reports(&srv.requests()).is_empty()));
         }
-        let mut second = Running(command().spawn().unwrap());
+        let report_count = reports(&srv.requests()).len();
+        let mut second = Running(command(other_state.path()).spawn().unwrap());
         let mut status = None;
         assert!(wait_for(|| {
             status = second.0.try_wait().unwrap();
             status.is_some()
         }));
         assert_eq!(status.unwrap().code(), Some(75));
+        assert_eq!(reports(&srv.requests()).len(), report_count);
+        assert_eq!(fs::read_dir(other_state.path()).unwrap().count(), 0);
         assert_eq!(
             srv.requests()
                 .iter()

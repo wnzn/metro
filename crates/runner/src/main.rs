@@ -288,6 +288,13 @@ fn main() -> ExitCode {
     };
 
     let platform = tasks::host_platform(&cfg);
+    let _identity_lock = match tasks::lock_identity(&cfg) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("metro-runner: {e}; exiting before claiming work");
+            return ExitCode::from(75);
+        }
+    };
     let (table, _disabled_lock) = match task_table(&cfg) {
         Ok(state) => state,
         Err(e) => {

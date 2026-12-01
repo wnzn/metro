@@ -225,7 +225,7 @@ fn prepare_sh(
             let mut c = Command::new(&d.docker_bin);
             c.env_clear().envs(filtered_env(DOCKER_CLI_ENV_ALLOWLIST));
             c.current_dir("/");
-            c.args(docker_args(
+            let mut docker = docker_args(
                 d,
                 &name,
                 workspace,
@@ -238,7 +238,13 @@ fn prepare_sh(
                     env: &["TERM=dumb", "METRO_SPACE_ROOT=/workspace"],
                     labels,
                 },
-            ));
+            );
+            if network {
+                // Only tasks use the daemon's default network. They create
+                // first and wait for a second durable release before start.
+                docker[0] = "create".into();
+            }
+            c.args(docker);
             Ok(Prepared {
                 command: c,
                 container: Some(ContainerRef {
@@ -1069,10 +1075,13 @@ mod tests {
         // workspace.shell keeps --network=none and has no task labels.
         assert!(shell.contains(&"--network=none".to_string()));
         assert!(!shell.join(" ").contains("dev.metro.task"));
-        // The only difference is the network and the labels.
+        // Task containers use split create/start. The creation flags differ
+        // only in the network and the labels.
+        assert_eq!(task[0], "create");
+        assert_eq!(shell[0], "run");
         let strip = |v: &[String]| -> Vec<String> {
             let mut out = Vec::new();
-            let mut i = 0;
+            let mut i = 1;
             while i < v.len() {
                 if v[i] == "--label" && v[i + 1] != "dev.metro.runner=1" {
                     i += 2;

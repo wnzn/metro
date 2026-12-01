@@ -13,8 +13,10 @@
 //! - **End**: a waiter thread sees the top shell exit without reaping it
 //!   (`waitid(WNOWAIT)`, so its pid and process group id can't be reused
 //!   meanwhile), kills whatever is left in the group, then reaps.
-//! - **Stop**: `SIGTERM` to the group (docker: `docker stop -t 5`, then
-//!   `docker rm -f`), `SIGKILL` after the grace.
+//! - **Stop**: `SIGTERM` to the group, `SIGKILL` after the grace. Docker
+//!   creates before starting; Stop during create withholds start. After
+//!   create, Docker uses `docker stop -t 5` and `docker rm -f`, and an end
+//!   isn't reported until the daemon confirms absence.
 //! - **The task channel** ([`TaskTable::run_channel`], its own thread):
 //!   full reports to `POST /v1/runner/tasks`, the server's stop, forget and
 //!   read orders back. Every exchange goes through [`wire::Supervision`]:
@@ -28,7 +30,9 @@
 //!   recorded groups only through a process-group pidfd signal (Linux 6.9+,
 //!   same boot/PID namespace and matching leader start time). Missing or
 //!   unverifiable leaders and unconfirmed Docker cleanup leave the journal
-//!   unresolved and disable the task channel until recovery succeeds.
+//!   unresolved and disable the task channel until recovery succeeds. A
+//!   verified previous boot of the same machine clears host-only records
+//!   without signaling.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -36,7 +40,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +92,7 @@ pub struct Ring {
     seq: u64,
     /// Readers still draining a pipe.
     open: u8,
+    frozen: bool,
 }
 
 impl Ring {
@@ -98,11 +103,12 @@ impl Ring {
             total: 0,
             seq: 0,
             open: 0,
+            frozen: false,
         }
     }
 
     pub fn push(&mut self, data: &[u8]) {
-        if data.is_empty() {
+        if self.frozen || data.is_empty() {
             return;
         }
         self.total += data.len() as u64;
@@ -235,6 +241,9 @@ struct Proc {
     /// A stop sent SIGTERM; SIGKILL is due at this time ([`TaskTable::tick`]).
     kill_at: Option<Instant>,
     docker_stop_in_flight: bool,
+    /// A create acknowledgement was observed. Until then even an empty
+    /// listing cannot rule out an in-flight create.
+    docker_created: bool,
 }
 
 #[derive(Debug)]
@@ -409,6 +418,7 @@ impl TaskTable {
                     pgid: e.proc.pid,
                     start_time: e.proc.start_time,
                     container: e.proc.container.as_ref().map(|c| c.name.clone()),
+                    docker_created: e.proc.docker_created,
                 })
                 .collect();
             f.write(&self.instance, tasks)?;
@@ -535,8 +545,8 @@ impl TaskTable {
         // The threads first: if one can't start, nothing has been spawned.
         // They wait for their pipe or the child (a dropped sender ends them).
         let ring = Arc::new(Mutex::new(Ring::new(wire::RING_BYTES)));
-        let (out_tx, out_rx) = mpsc::channel::<Box<dyn Read + Send>>();
-        let (err_tx, err_rx) = mpsc::channel::<Box<dyn Read + Send>>();
+        let (out_tx, out_rx) = mpsc::channel();
+        let (err_tx, err_rx) = mpsc::channel();
         let (child_tx, child_rx) = mpsc::channel::<Child>();
         let no_thread = |e: io::Error| format!("workspace.task_start: can't start a thread: {e}");
         spawn_reader(out_rx, ring.clone(), self.clone()).map_err(no_thread)?;
@@ -554,9 +564,14 @@ impl TaskTable {
             })
             .map_err(no_thread)?;
         let Prepared { command, container } = prepared;
-        let mut child = gated_command(&command)
-            .spawn()
-            .map_err(|e| format!("workspace.task_start: failed to start process: {e}"))?;
+        let docker = container.is_some();
+        let mut child = if let Some(c) = &container {
+            gated_docker(&command, c)
+        } else {
+            gated_command(&command)
+        }
+        .spawn()
+        .map_err(|e| format!("workspace.task_start: failed to start process: {e}"))?;
         let pid = child.id() as i32;
         let mut gate = child.stdin.take().expect("piped");
         // Crash cleanup needs the start time: without it, don't run it.
@@ -594,6 +609,7 @@ impl TaskTable {
                     exited: false,
                     kill_at: None,
                     docker_stop_in_flight: false,
+                    docker_created: false,
                 },
                 stop: None,
                 forgotten: false,
@@ -616,16 +632,6 @@ impl TaskTable {
                  so it was not started"
             ));
         }
-        for (tx, pipe) in [
-            (out_tx, Box::new(out) as Box<dyn Read + Send>),
-            (err_tx, Box::new(err)),
-        ] {
-            if tx.send(pipe).is_err() {
-                // Its reader is gone (it can't be, short of a panic).
-                let mut r = lock(&ring);
-                r.open = r.open.saturating_sub(1);
-            }
-        }
         if let Err(mpsc::SendError(mut child)) = child_tx.send(child) {
             g.tasks.remove(&id);
             self.update_state(&g);
@@ -641,7 +647,29 @@ impl TaskTable {
                 "workspace.task_start: could not release start gate: {e}"
             ));
         }
-        drop(gate);
+        let docker_gate = docker.then_some((id.clone(), gate));
+        for (tx, input) in [
+            (
+                out_tx,
+                ReaderInput {
+                    pipe: Box::new(out),
+                    docker_gate,
+                },
+            ),
+            (
+                err_tx,
+                ReaderInput {
+                    pipe: Box::new(err),
+                    docker_gate: None,
+                },
+            ),
+        ] {
+            if tx.send(input).is_err() {
+                // It drops the unreleased second gate too.
+                let mut r = lock(&ring);
+                r.open = r.open.saturating_sub(1);
+            }
+        }
         // A start proves the server takes reports again.
         g.refused = false;
         g.dirty = true;
@@ -696,6 +724,25 @@ impl TaskTable {
         })
     }
 
+    fn docker_created(&self, id: &str, mut gate: ChildStdin) {
+        let mut g = lock(&self.inner);
+        let Some(e) = g.tasks.get_mut(id) else { return };
+        e.proc.docker_created = true;
+        let may_start = !e.proc.exited
+            && e.stop.is_none()
+            && !g.closed
+            && !g.refused
+            && !crate::shutdown_requested();
+        if let Err(e) = self.write_state(&g) {
+            eprintln!("metro-runner: task {id}: cannot persist Docker create acknowledgement: {e}");
+        } else if may_start && let Err(e) = gate.write_all(b"go\n") {
+            eprintln!("metro-runner: task {id}: cannot release Docker start gate: {e}");
+        }
+        // With Stop, or on a journal failure, EOF closes the gate without
+        // starting the container. The waiter owns cleanup.
+        self.changed.notify_all();
+    }
+
     /// The waiter thread of one task.
     fn wait_task(&self, id: &str, mut child: Child, pid: i32, ring: Arc<Mutex<Ring>>) {
         let seen = wait_exit_nowait(pid);
@@ -709,9 +756,24 @@ impl TaskTable {
         self.changed.notify_all();
         if let Some(c) = &container {
             // Client exit does not establish container exit. Keep the entry
-            // and crash record until the daemon can confirm absence.
-            while !exec::container_absent(c) {
-                exec::force_remove_container(c);
+            // and crash record until creation is settled and absence can
+            // be confirmed. A successful remove witnesses the create even
+            // if the create client never returned its acknowledgement.
+            loop {
+                let settled = lock(&self.inner)
+                    .tasks
+                    .get(id)
+                    .is_some_and(|e| e.proc.docker_created);
+                if settled && exec::container_absent(c) {
+                    break;
+                }
+                if exec::remove_container(c) {
+                    let mut g = lock(&self.inner);
+                    if let Some(e) = g.tasks.get_mut(id) {
+                        e.proc.docker_created = true;
+                        self.update_state(&g);
+                    }
+                }
                 std::thread::sleep(wire::REPORT_EVERY);
             }
         }
@@ -745,12 +807,19 @@ impl TaskTable {
                 None
             }
         };
+        self.finish_task(id, status, &ring);
+    }
+
+    fn finish_task(&self, id: &str, status: Option<ExitStatus>, ring: &Mutex<Ring>) {
         let until = Instant::now() + DRAIN_WAIT;
-        while lock(&ring).open > 0 && Instant::now() < until {
+        while lock(ring).open > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
         let mut g = lock(&self.inner);
         if let Some(e) = g.tasks.get_mut(id) {
+            // Readers can still be blocked in read after the drain deadline.
+            // Freeze the contents and offsets before publishing the end.
+            lock(ring).frozen = true;
             let (code, signal) = match status {
                 Some(s) => (s.code().map(wire::exit_code_from), s.signal()),
                 None => (None, None),
@@ -845,11 +914,9 @@ impl TaskTable {
     fn spawn_stopper(self: &Arc<Self>, id: String, container: Option<ContainerRef>) {
         if container.is_some() {
             let mut g = lock(&self.inner);
-            let Some(e) = g
-                .tasks
-                .get_mut(&id)
-                .filter(|e| !e.proc.exited && !e.proc.docker_stop_in_flight)
-            else {
+            let Some(e) = g.tasks.get_mut(&id).filter(|e| {
+                e.proc.docker_created && !e.proc.exited && !e.proc.docker_stop_in_flight
+            }) else {
                 return;
             };
             e.proc.docker_stop_in_flight = true;
@@ -874,7 +941,11 @@ impl TaskTable {
             .tasks
             .iter()
             .filter_map(|(id, e)| {
-                if e.stop.is_some() && !e.proc.exited && !e.proc.docker_stop_in_flight {
+                if e.stop.is_some()
+                    && e.proc.docker_created
+                    && !e.proc.exited
+                    && !e.proc.docker_stop_in_flight
+                {
                     Some((id.clone(), Some(e.proc.container.clone()?)))
                 } else {
                     None
@@ -1257,6 +1328,7 @@ impl TaskTable {
                         .0;
                     if g.tasks.values().any(|e| {
                         e.stop.is_some()
+                            && e.proc.docker_created
                             && !e.proc.exited
                             && e.proc.container.is_some()
                             && !e.proc.docker_stop_in_flight
@@ -1320,6 +1392,35 @@ fn gated_command(command: &std::process::Command) -> std::process::Command {
         "metro-task-gate",
     ]);
     gate.arg(command.get_program()).args(command.get_args());
+    prepare_gate(gate, command)
+}
+
+const CREATED: &[u8; 8] = b"created\n";
+
+fn gated_docker(command: &std::process::Command, c: &ContainerRef) -> std::process::Command {
+    let mut gate = std::process::Command::new("/bin/sh");
+    gate.args([
+        "-c",
+        concat!(
+            "IFS= read -r release && [ \"$release\" = go ] || exit 125; ",
+            "docker=$1; name=$2; shift 2; ",
+            "\"$docker\" \"$@\" </dev/null >/dev/null || exit $?; ",
+            "printf 'created\\n' || exit 125; ",
+            "IFS= read -r release && [ \"$release\" = go ] || exit 125; ",
+            "exec \"$docker\" start --attach \"$name\" </dev/null"
+        ),
+        "metro-docker-gate",
+        &c.docker_bin,
+        &c.name,
+    ]);
+    gate.args(command.get_args());
+    prepare_gate(gate, command)
+}
+
+fn prepare_gate(
+    mut gate: std::process::Command,
+    command: &std::process::Command,
+) -> std::process::Command {
     gate.env_clear();
     for (key, value) in command.get_envs() {
         if let Some(value) = value {
@@ -1336,16 +1437,33 @@ fn gated_command(command: &std::process::Command) -> std::process::Command {
     gate
 }
 
+struct ReaderInput {
+    pipe: Box<dyn Read + Send>,
+    docker_gate: Option<(String, ChildStdin)>,
+}
+
 /// A reader thread: waits for its pipe, then drains it into `ring`.
 fn spawn_reader(
-    rx: mpsc::Receiver<Box<dyn Read + Send>>,
+    rx: mpsc::Receiver<ReaderInput>,
     ring: Arc<Mutex<Ring>>,
     table: Arc<TaskTable>,
 ) -> io::Result<()> {
     std::thread::Builder::new()
         .name("metro-task-read".into())
         .spawn(move || {
-            let Ok(mut r) = rx.recv() else { return };
+            let Ok(ReaderInput {
+                pipe: mut r,
+                docker_gate,
+            }) = rx.recv()
+            else {
+                return;
+            };
+            if let Some((id, gate)) = docker_gate {
+                let mut ack = [0; CREATED.len()];
+                if r.read_exact(&mut ack).is_ok() && &ack == CREATED {
+                    table.docker_created(&id, gate);
+                }
+            }
             let mut buf = [0u8; 8192];
             loop {
                 match r.read(&mut buf) {
@@ -1433,6 +1551,60 @@ pub fn lock_state(cfg: &Config, get: impl Fn(&str) -> Option<String>) -> Result<
     Ok(opened)
 }
 
+/// The process lock is deliberately separate from the configurable journal
+/// path. Never unlink a lock file: doing so could split holders across inodes.
+pub struct IdentityLock {
+    _file: File,
+    _directory: File,
+}
+
+pub fn lock_identity(cfg: &Config) -> Result<IdentityLock, String> {
+    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt};
+    let tmp = Path::new("/tmp");
+    let meta = fs::symlink_metadata(tmp).map_err(|e| format!("can't inspect /tmp: {e}"))?;
+    if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o1000 == 0 {
+        return Err("the runner identity lock requires a root-owned sticky /tmp".into());
+    }
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let dir = tmp.join(format!("metro-runner-identity-{uid}"));
+    check_outside_spaces(cfg, &dir)?;
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("can't create {}: {e}", dir.display())),
+    }
+    let anchor = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(&dir)
+        .map_err(|e| format!("can't open {}: {e}", dir.display()))?;
+    let meta = anchor
+        .metadata()
+        .map_err(|e| format!("can't inspect {}: {e}", dir.display()))?;
+    check_private(&meta, &dir)?;
+    // A shared directory flock tells lock-aware tmp cleaners not to sweep
+    // it while any Metro process is using it.
+    anchor
+        .lock_shared()
+        .map_err(|e| format!("can't lock {}: {e}", dir.display()))?;
+    let current =
+        fs::symlink_metadata(&dir).map_err(|e| format!("can't inspect {}: {e}", dir.display()))?;
+    if (meta.dev(), meta.ino()) != (current.dev(), current.ino()) {
+        return Err(format!(
+            "runner identity lock directory {} changed",
+            dir.display()
+        ));
+    }
+    let key = state_key(&cfg.server_url, &cfg.workspace);
+    let path =
+        PathBuf::from(format!("/proc/self/fd/{}", anchor.as_raw_fd())).join(format!("{key}.lock"));
+    Ok(IdentityLock {
+        _file: take_lock_file(&path)?,
+        _directory: anchor,
+    })
+}
+
 /// `p` with its longest existing prefix canonicalized and the rest
 /// appended. Refuses `..`.
 fn resolve(p: &Path) -> Result<PathBuf, String> {
@@ -1517,6 +1689,9 @@ pub struct StateTask {
     pub start_time: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
+    /// Missing (older journals) is conservatively treated as pending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docker_created: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1567,7 +1742,8 @@ impl StateFile {
             .mode(0o700)
             .create(dir)
             .map_err(|e| format!("can't create {}: {e}", dir.display()))?;
-        let meta = fs::metadata(dir).map_err(|e| format!("can't read {}: {e}", dir.display()))?;
+        let meta =
+            fs::symlink_metadata(dir).map_err(|e| format!("can't read {}: {e}", dir.display()))?;
         if !meta.is_dir() {
             return Err(format!("{} isn't a folder", dir.display()));
         }
@@ -1582,31 +1758,37 @@ impl StateFile {
             }
         }
         let lock_path = dir.join(format!("tasks-state-{key}.lock"));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&lock_path)
-            .map_err(|e| format!("can't open {}: {e}", lock_path.display()))?;
-        let meta = lock
-            .metadata()
-            .map_err(|e| format!("can't read {}: {e}", lock_path.display()))?;
-        if !meta.is_file() {
-            return Err(format!("{} isn't a file", lock_path.display()));
-        }
-        check_private(&meta, &lock_path)?;
-        lock.try_lock().map_err(|e| match e {
-            std::fs::TryLockError::WouldBlock => format!("{LOCK_BUSY}{}", lock_path.display()),
-            std::fs::TryLockError::Error(e) => format!("can't lock {}: {e}", lock_path.display()),
-        })?;
         Ok(Self {
             path: dir.join(format!("tasks-state-{key}.json")),
-            _lock: lock,
+            _lock: take_lock_file(&lock_path)?,
         })
     }
+}
 
+fn take_lock_file(lock_path: &Path) -> Result<File, String> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(lock_path)
+        .map_err(|e| format!("can't open {}: {e}", lock_path.display()))?;
+    let meta = lock
+        .metadata()
+        .map_err(|e| format!("can't read {}: {e}", lock_path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} isn't a file", lock_path.display()));
+    }
+    check_private(&meta, lock_path)?;
+    lock.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => format!("{LOCK_BUSY}{}", lock_path.display()),
+        std::fs::TryLockError::Error(e) => format!("can't lock {}: {e}", lock_path.display()),
+    })?;
+    Ok(lock)
+}
+
+impl StateFile {
     pub fn read(&self) -> Result<Option<StateDoc>, String> {
         let path = &self.path;
         let prev = match OpenOptions::new()
@@ -1702,7 +1884,72 @@ fn process_scope() -> Option<String> {
     }
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     let ns = fs::metadata("/proc/self/ns/pid").ok()?;
-    Some(format!("{}:{}", boot.trim(), ns.ino()))
+    let scope = format!("{}:{}", boot.trim(), ns.ino());
+    scope_parts(&scope)?;
+    let machine = ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+        .into_iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .find(|s| valid_machine(s.trim()));
+    Some(match machine {
+        Some(machine) => format!("{}@{scope}", machine.trim()),
+        None => scope,
+    })
+}
+
+fn valid_machine(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()) && s.bytes().any(|b| b != b'0')
+}
+
+fn scope_parts(scope: &str) -> Option<(Option<&str>, &str, u64)> {
+    let (machine, scope) = match scope.split_once('@') {
+        Some((machine, scope)) if valid_machine(machine) => (Some(machine), scope),
+        Some(_) => return None,
+        None => (None, scope),
+    };
+    let (boot, namespace) = scope.split_once(':')?;
+    if boot.len() != 36
+        || !boot.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+        || !boot.bytes().any(|b| b.is_ascii_hexdigit() && b != b'0')
+    {
+        return None;
+    }
+    Some((
+        machine,
+        boot,
+        namespace.parse::<u64>().ok().filter(|n| *n > 0)?,
+    ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Same,
+    PreviousBoot,
+    Unverified,
+}
+
+fn compare_scopes(previous: Option<&str>, current: Option<&str>) -> Scope {
+    let (Some((old_host, old_boot, old_ns)), Some((host, boot, ns))) = (
+        previous.and_then(scope_parts),
+        current.and_then(scope_parts),
+    ) else {
+        return Scope::Unverified;
+    };
+    if old_boot == boot
+        && old_ns == ns
+        && (old_host == host || old_host.is_none() || host.is_none())
+    {
+        Scope::Same
+    } else if old_host.is_some() && old_host == host && old_boot != boot {
+        Scope::PreviousBoot
+    } else {
+        Scope::Unverified
+    }
 }
 
 fn valid_container_name(name: &str) -> bool {
@@ -1756,12 +2003,20 @@ fn kill_recorded_group(pid: i32, start_time: u64) -> bool {
 
 /// Try every recorded cleanup, leaving unresolved work in the same journal.
 /// Docker must confirm absence; a transport or daemon failure proves nothing.
-pub fn sweep(mut prev: StateDoc, docker_bin: Option<&str>) -> StateDoc {
+pub fn sweep(prev: StateDoc, docker_bin: Option<&str>) -> StateDoc {
     let scope = process_scope();
-    let same_scope = scope.is_some() && prev.process_scope == scope;
+    sweep_in_scope(prev, docker_bin, scope.as_deref())
+}
+
+fn sweep_in_scope(mut prev: StateDoc, docker_bin: Option<&str>, current: Option<&str>) -> StateDoc {
+    let scope = compare_scopes(prev.process_scope.as_deref(), current);
     prev.tasks.retain(|t| {
         let Some(name) = &t.container else {
-            return !same_scope || !kill_recorded_group(t.pid, t.start_time);
+            return match scope {
+                Scope::PreviousBoot => false, // Only host processes are covered.
+                Scope::Same => !kill_recorded_group(t.pid, t.start_time),
+                Scope::Unverified => true,
+            };
         };
         let Some(docker_bin) = docker_bin else {
             return true;
@@ -1770,24 +2025,33 @@ pub fn sweep(mut prev: StateDoc, docker_bin: Option<&str>) -> StateDoc {
             docker_bin: docker_bin.into(),
             name: name.clone(),
         };
-        let removed = exec::remove_container(&c);
-        // Never kill a possibly still launching client solely on an empty
-        // listing. A successful remove proves a create had reached Docker.
-        let client_gone = fs::metadata(format!("/proc/{}", t.pid))
-            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-        if !client_gone && !(removed && same_scope && kill_recorded_group(t.pid, t.start_time)) {
+        if !t.docker_created && !exec::remove_container(&c) {
+            // A delayed create may still reach the daemon after this
+            // listing, even when its original client is already gone.
             return true;
         }
-        !exec::container_absent(&c)
+        if !exec::container_absent(&c) {
+            exec::force_remove_container(&c);
+            if !exec::container_absent(&c) {
+                return true;
+            }
+        }
+        if scope == Scope::Same {
+            kill_recorded_group(t.pid, t.start_time);
+        }
+        false
     });
     if let Some(docker) = docker_bin {
-        prev.stale_instances
-            .retain(|inst| !sweep_instance(docker, inst));
+        // Old instance-only records have no per-create acknowledgement.
+        // Remove anything visible, but absence cannot settle those records.
+        for instance in &prev.stale_instances {
+            sweep_instance(docker, instance);
+        }
     }
     prev
 }
 
-fn sweep_instance(docker: &str, instance: &str) -> bool {
+fn sweep_instance(docker: &str, instance: &str) {
     let filter = format!("label={}={instance}", exec::INSTANCE_LABEL);
     let task_filter = format!("label={}", exec::TASK_LABEL);
     let list = || {
@@ -1797,20 +2061,19 @@ fn sweep_instance(docker: &str, instance: &str) -> bool {
             Duration::from_secs(30),
         )
     };
-    let Some(out) = list() else { return false };
+    let Some(out) = list() else { return };
     let Ok(text) = std::str::from_utf8(&out) else {
-        return false;
+        return;
     };
     for id in text.lines() {
         if !(12..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return false;
+            continue;
         }
         exec::force_remove_container(&ContainerRef {
             docker_bin: docker.into(),
             name: id.into(),
         });
     }
-    list().is_some_and(|out| out.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -2397,6 +2660,7 @@ mod tests {
                             exited: false,
                             kill_at: None,
                             docker_stop_in_flight: false,
+                            docker_created: false,
                         },
                         stop: None,
                         forgotten: false,
@@ -2509,6 +2773,7 @@ mod tests {
                 exited: true,
                 kill_at: None,
                 docker_stop_in_flight: false,
+                docker_created: false,
             },
             stop: None,
             forgotten: false,
@@ -2676,6 +2941,7 @@ mod tests {
                 exited: false,
                 kill_at: None,
                 docker_stop_in_flight: false,
+                docker_created: false,
             },
             stop: None,
             forgotten: false,
@@ -2906,7 +3172,7 @@ mod tests {
     #[test]
     fn docker_recovery_keeps_unresolved_records_over_restarts() {
         use std::os::unix::fs::PermissionsExt;
-        let _spawning = crate::test_gate::spawning();
+        let _exclusive = crate::test_gate::exclusive();
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let docker = dir.path().join("docker");
@@ -2921,6 +3187,7 @@ mod tests {
                 pgid: i32::MAX,
                 start_time: 1,
                 container: Some("metro-runner-1".into()),
+                docker_created: true,
             }],
         };
         for healthy in [false, false, true] {
@@ -2939,7 +3206,8 @@ mod tests {
             assert_eq!(previous, doc);
             let remaining = sweep(previous, docker.to_str());
             if healthy {
-                assert!(remaining.tasks.is_empty() && remaining.stale_instances.is_empty());
+                assert!(remaining.tasks.is_empty());
+                assert_eq!(remaining.stale_instances, doc.stale_instances);
             } else {
                 assert_eq!(remaining, doc);
             }
@@ -2959,7 +3227,8 @@ mod tests {
         fs::write(&present, "").unwrap();
         fs::write(&cli, format!(
             "#!/bin/sh\ncase \"$1\" in\n\
-             run) while :; do sleep 1; done;;\n\
+             create) exit 0;;\n\
+             start) while :; do sleep 1; done;;\n\
              stop) : > '{attempted}'; [ -f '{healthy}' ];;\n\
              rm) [ -f '{healthy}' ] && rm -f '{present}';;\n\
              ps) [ -f '{healthy}' ] || exit 1; if [ -f '{present}' ]; then echo abcdefabcdef; fi;;\n\
@@ -2969,7 +3238,7 @@ mod tests {
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
         let table = table(Duration::from_millis(100));
         let mut command = std::process::Command::new(&cli);
-        command.arg("run");
+        command.arg("create");
         let id = wire::task_id(42);
         let result = table
             .start(
@@ -3000,6 +3269,193 @@ mod tests {
             ended(&table, 42).unwrap().reason,
             Some(EndedReason::Requested)
         );
+    }
+
+    #[test]
+    fn docker_stop_during_delayed_create_never_releases_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let _spawning = crate::test_gate::spawning();
+        let ws = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let (file, _) = StateFile::open(state.path(), "late").unwrap();
+        let journal = file.path().to_owned();
+        let table = TaskTable::with_grace(RI.into(), Ok(Some(file)), Duration::from_millis(100));
+        let cli = ws.path().join("docker");
+        fs::write(
+            &cli,
+            format!(
+                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
+             create) : > pending; for i in $(seq 1 100); do \
+                 if [ -f release ]; then : > present; exit 0; fi; sleep .1; done; exit 1;;\n\
+             start) : > started;;\n\
+             stop) : > stopped;;\n\
+             rm) : > removed; [ -e present ] && rm present;;\n\
+             ps) if [ -e present ]; then echo abcdefabcdef; fi;;\n\
+             esac\n",
+                ws.path().display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut command = std::process::Command::new(&cli);
+        command.arg("create");
+        let result = table
+            .start(
+                "s-1",
+                &args(43, "unused"),
+                Prepared {
+                    command,
+                    container: Some(ContainerRef {
+                        docker_bin: cli.to_string_lossy().into_owned(),
+                        name: "metro-runner-2".into(),
+                    }),
+                },
+            )
+            .unwrap();
+        assert_eq!(result.state, StartState::Running);
+        let doc: StateDoc = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        assert!(ws.path().join("pending").exists());
+        assert!(!doc.tasks[0].docker_created);
+        table.stop(&result.task_id, EndedReason::Requested);
+        assert!(!table.wait_all_ended(Duration::from_millis(200)));
+        assert!(!ws.path().join("removed").exists());
+        assert!(!ws.path().join("stopped").exists());
+        fs::write(ws.path().join("release"), "").unwrap();
+        assert!(table.wait_all_ended(Duration::from_secs(10)));
+        assert!(ws.path().join("removed").exists());
+        assert!(!ws.path().join("present").exists());
+        assert!(!ws.path().join("started").exists());
+        assert_eq!(
+            ended(&table, 43).unwrap().reason,
+            Some(EndedReason::Requested)
+        );
+    }
+
+    #[test]
+    fn crash_recovery_keeps_pending_create_until_the_daemon_witnesses_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let _exclusive = crate::test_gate::exclusive();
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = dir.path().join("docker");
+        fs::write(
+            &cli,
+            format!(
+                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n\
+             rm) [ -e present ] && rm present;;\n\
+             ps) if [ -e present ]; then echo abcdefabcdef; fi;;\n\
+             start) : > started;;\n\
+             esac\n",
+                dir.path().display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+        // The original process and its create client are already gone, but
+        // the fake daemon has a create request that hasn't committed yet.
+        {
+            let (file, _) = StateFile::open(dir.path(), "crash").unwrap();
+            file.write(
+                RI,
+                vec![StateTask {
+                    id: wire::task_id(44),
+                    pid: i32::MAX,
+                    pgid: i32::MAX,
+                    start_time: 1,
+                    container: Some("metro-runner-3".into()),
+                    docker_created: false,
+                }],
+            )
+            .unwrap();
+        }
+        for late in [false, false, true] {
+            if late {
+                fs::write(dir.path().join("present"), "").unwrap();
+            }
+            let (file, doc) = StateFile::open(dir.path(), "crash").unwrap();
+            let doc = doc.unwrap();
+            let recovered = sweep(doc.clone(), cli.to_str());
+            if late {
+                assert!(recovered.tasks.is_empty());
+                assert!(!dir.path().join("present").exists());
+                assert!(!dir.path().join("started").exists());
+            } else {
+                assert_eq!(recovered, doc);
+            }
+            file.write_doc(&recovered).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_verified_previous_boot_clears_host_records_without_signalling() {
+        let host = "22".repeat(16);
+        let old = "11111111-1111-1111-1111-111111111111";
+        let now = "33333333-3333-3333-3333-333333333333";
+        let doc = StateDoc {
+            version: STATE_VERSION,
+            instance: RI.into(),
+            process_scope: Some(format!("{host}@{old}:10")),
+            stale_instances: vec![],
+            tasks: vec![StateTask {
+                id: wire::task_id(45),
+                pid: i32::MAX,
+                pgid: i32::MAX,
+                start_time: 1,
+                container: None,
+                docker_created: false,
+            }],
+        };
+        let other_boot = format!("{host}@{now}:20");
+        assert!(
+            sweep_in_scope(doc.clone(), None, Some(&other_boot))
+                .tasks
+                .is_empty()
+        );
+        for ambiguous in [
+            format!("{host}@{old}:20"),
+            format!("{now}:20"),
+            "corrupt".into(),
+        ] {
+            assert_eq!(sweep_in_scope(doc.clone(), None, Some(&ambiguous)), doc);
+        }
+        assert_eq!(sweep_in_scope(doc.clone(), None, None), doc);
+    }
+
+    #[test]
+    fn a_late_reader_cannot_change_the_first_terminal_snapshot() {
+        use std::os::unix::net::UnixStream;
+        let t = table(Duration::from_millis(100));
+        let id = wire::task_id(46);
+        let entry = fake_running(46);
+        let ring = entry.ring.clone();
+        lock(&ring).open = 1;
+        lock(&t.inner).tasks.insert(id.clone(), entry);
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let (tx, rx) = mpsc::channel();
+        spawn_reader(rx, ring.clone(), t.clone()).unwrap();
+        tx.send(ReaderInput {
+            pipe: Box::new(reader),
+            docker_gate: None,
+        })
+        .ok()
+        .unwrap();
+        t.finish_task(&id, Some(ExitStatus::from_raw(0)), &ring);
+        let (post, seen) = posting(vec![]);
+        t.report_once(&post).unwrap().unwrap();
+        assert_eq!(lock(&seen)[0].tasks[0].tail.as_deref(), Some("out\n"));
+        assert_eq!(lock(&ring).open, 1, "the reader has not finished yet");
+        writer.write_all(b"late\n").unwrap();
+        drop(writer);
+        assert!(wait_for(|| lock(&ring).open == 0, 3));
+        assert_eq!(lock(&ring).tail(), "out\n");
+        t.report_once(&post).unwrap().unwrap();
+        let reports = lock(&seen);
+        assert_eq!(
+            reports[0].tasks[0].output_bytes,
+            reports[1].tasks[0].output_bytes
+        );
+        assert!(reports[1].tasks[0].tail.is_none());
     }
 
     #[test]
