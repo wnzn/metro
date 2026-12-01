@@ -858,6 +858,86 @@ async fn composer_mode_registered_override_inherits_only_the_mode_and_obeys_mana
     );
 }
 
+/// A stale save must leave both the reviewed policy and its event stream alone.
+async fn assert_stale_allow(s: &Server, sid: &str, old: &Value, current: &Value) {
+    let before = s.events(ALICE, sid).await;
+    let (status, response) = s.set_mode(ALICE, sid, "lobby", "allow", old).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["code"], "stale_shell_policy");
+    assert_eq!(response["shell"], *current);
+    assert_eq!(s.shell_view(ALICE, sid).await, *current);
+    assert_eq!(s.events(ALICE, sid).await, before);
+}
+
+#[tokio::test]
+async fn composer_revision_fences_other_space_detach_and_reattach() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Main").await;
+    let other = s.space(ALICE, "Other").await;
+    let (rid, _) = s
+        .register(
+            ALICE,
+            json!({"name": "Desktop", "visibility": "personal", "built_in": true}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &rid).await, StatusCode::OK);
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    // An Allow choice currently needs approval. A stale write after the
+    // other Space detaches would unexpectedly allow unattended commands.
+    let old = s.shell_view(ALICE, &sid).await;
+    assert_eq!(
+        s.send(
+            reqwest::Method::DELETE,
+            ALICE,
+            &format!("/v1/spaces/{other}/runner"),
+            Some(json!({})),
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let detached = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &detached).await;
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    let reattached = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &reattached).await;
+    assert_stale_allow(&s, &sid, &detached, &reattached).await;
+}
+
+#[tokio::test]
+async fn composer_revision_fences_built_in_changes_but_not_plain_rotation() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Main").await;
+    let other = s.space(ALICE, "Other").await;
+    let (rid, _) = s
+        .register(
+            ALICE,
+            json!({"name": "Desktop", "visibility": "personal", "built_in": true}),
+        )
+        .await;
+    assert_eq!(s.attach(ALICE, &sid, &rid).await, StatusCode::OK);
+    assert_eq!(s.attach(ALICE, &other, &rid).await, StatusCode::OK);
+    let path = format!("/v1/runners/{rid}/token");
+    let old = s.shell_view(ALICE, &sid).await;
+    for same in [json!({}), json!({"built_in": true})] {
+        assert_eq!(s.post(ALICE, &path, same).await.0, StatusCode::OK);
+        assert_eq!(s.shell_view(ALICE, &sid).await, old);
+    }
+    assert_eq!(
+        s.post(ALICE, &path, json!({"built_in": false})).await.0,
+        StatusCode::OK
+    );
+    let standalone = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &standalone).await;
+    assert_eq!(
+        s.post(ALICE, &path, json!({"built_in": true})).await.0,
+        StatusCode::OK
+    );
+    let restored = s.shell_view(ALICE, &sid).await;
+    assert_stale_allow(&s, &sid, &old, &restored).await;
+    assert_stale_allow(&s, &sid, &standalone, &restored).await;
+}
+
 #[tokio::test]
 async fn composer_mode_does_not_decide_a_waiting_approval() {
     let s = Server::start().await;

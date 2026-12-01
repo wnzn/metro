@@ -100,7 +100,7 @@ pub const CLASSIFY_UNAVAILABLE: &str = "classify_unavailable";
 
 // ---- Storage ----
 
-/// Additive: runner columns and the two policy tables. After `runners`.
+/// Additive shell-policy schema. After `runners`.
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     for (table, col, def) in [
         ("runners", "built_in", "INTEGER NOT NULL DEFAULT 0"),
@@ -143,7 +143,31 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
          );
          CREATE INDEX IF NOT EXISTS runner_space_shell_space ON runner_space_shell (space_id);
          CREATE INDEX IF NOT EXISTS space_events_shell ON space_events (space_id, id)
-             WHERE kind IN ('shell_approval', 'shell_approval_resolved');",
+             WHERE kind IN ('shell_approval', 'shell_approval_resolved');
+
+         -- Allow may change meaning in every Space of this runner. Bump in
+         -- the same transaction as each change, including detach/reattach
+         -- and true/false ABA, even if no caller observed the middle state.
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_insert
+         AFTER INSERT ON space_runners BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = NEW.runner_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_delete
+         AFTER DELETE ON space_runners BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = OLD.runner_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_attachment_replace
+         AFTER UPDATE OF runner_id ON space_runners WHEN OLD.runner_id <> NEW.runner_id BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id IN (OLD.runner_id, NEW.runner_id);
+         END;
+         CREATE TRIGGER IF NOT EXISTS shell_policy_built_in_change
+         AFTER UPDATE OF built_in ON runners WHEN OLD.built_in <> NEW.built_in BEGIN
+             UPDATE runners SET shell_policy_revision = shell_policy_revision + 1
+             WHERE id = NEW.id;
+         END;",
     )
 }
 
@@ -210,7 +234,7 @@ pub struct SpacePolicy {
     has_mode_override: bool,
     updated_at: Option<i64>,
     space_revision: i64,
-    default_revision: Option<i64>,
+    runner_revision: Option<i64>,
 }
 
 impl SpacePolicy {
@@ -228,13 +252,14 @@ impl SpacePolicy {
     fn revision(&self, sid: &str) -> String {
         // The counters disambiguate same-millisecond writes and prevent an
         // absent override from reusing a token after the row is deleted.
+        // The runner counter also fences changes to built_in and attachments.
         format!(
             "{sid}:{}:{}:{}:{}:{}",
             self.runner_id.as_deref().unwrap_or("dedicated"),
             self.fence,
             self.updated_at.unwrap_or(-1),
             self.space_revision,
-            self.default_revision.unwrap_or(-1),
+            self.runner_revision.unwrap_or(-1),
         )
     }
 
@@ -347,7 +372,7 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
                     has_mode_override: om.is_some(),
                     updated_at: r.get(11)?,
                     space_revision: r.get(12)?,
-                    default_revision: Some(r.get(13)?),
+                    runner_revision: Some(r.get(13)?),
                 })
             },
         )
@@ -380,7 +405,7 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
                  has_mode_override: false,
                  updated_at: r.get(4)?,
                  space_revision: r.get(5)?,
-                 default_revision: None,
+                 runner_revision: None,
             }))
         },
     )
@@ -1515,7 +1540,7 @@ mod tests {
             has_mode_override: false,
             updated_at: None,
             space_revision: 0,
-            default_revision: None,
+            runner_revision: None,
         };
         let check = |p: &SpacePolicy, user: &str, admin: bool| {
             eligible_in(&conn, p, &sid, user, admin).unwrap()
