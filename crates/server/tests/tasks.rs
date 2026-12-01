@@ -637,6 +637,40 @@ async fn task_ended_events(s: &Server, sid: &str) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn legacy_report_receipts_only_acknowledge_a_durable_terminal() {
+    let s = Server::start().await;
+    let sid = s.space(ALICE, "Web").await;
+    let (token, _) = s.runner(ALICE, &sid).await;
+    s.claim(&token, linux()).await;
+    let (id, key) = s.start_task(&sid, "alice").await;
+    let body = json!({"instance": INSTANCE, "gen": 1, "tasks": [{
+        "id": id, "space_id": sid, "state": "ended", "started_at": 1764633600000_i64,
+        "ended_at": 1764633600001_i64, "ended": {"how": "exited", "code": 0},
+        "tail": "", "output_bytes": 0
+    }]});
+    let (status, pending) = s.report(&token, body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(pending.get("terminal_ids").is_none());
+    assert!(task_ended_events(&s, &sid).await.is_empty());
+
+    tasks::start_succeeded(
+        &s.state,
+        &id,
+        &key,
+        start_result(&id, StartState::Running, None, ""),
+    )
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        let (status, reply) = s.report(&token, body.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["terminal_ids"], json!([id]));
+        assert_eq!(reply["stop"], json!([]));
+    }
+    assert_eq!(task_ended_events(&s, &sid).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_quick_exit_reported_first_is_told_once_by_the_start_result() {
     let s = Server::start().await;
     let sid = s.space(ALICE, "Web").await;

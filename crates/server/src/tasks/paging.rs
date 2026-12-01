@@ -3,7 +3,7 @@
 
 use super::*;
 use protocol::{
-    Disposition, OpenDecision, OpenReply, OpenRequest, PageDecision, Position, Receipt,
+    Disposition, OpenDecision, OpenReply, OpenRequest, PageDecision, Position, Receipt, TerminalIds,
 };
 use sha2::{Digest, Sha256};
 use wire::paging as protocol;
@@ -225,7 +225,7 @@ fn open_in(tx: &Connection, key: &str, req: &OpenRequest) -> anyhow::Result<Opti
                     epoch = excluded.epoch, instance = excluded.instance,
                     opened_after = excluded.opened_after, snapshot = 1, page = 0, gen = 0,
                     receipt_snapshot = NULL, receipt_page = NULL, receipt_digest = NULL,
-                    stop_after = ''",
+                    receipt_terminal_ids = NULL, stop_after = ''",
                 params![key, epoch as i64, req.instance, req.previous_epoch as i64],
             )?;
             (epoch, Position::FIRST)
@@ -470,7 +470,9 @@ pub(super) async fn post(
             exchange.answers(&tx, &inner, request.reads, parsed.rejected_reads)?;
         orders.reads = exchange.read_orders(&tx, &inner, &answers, &refused)?;
         let sent: Vec<_> = orders.reads.iter().map(|order| order.id.clone()).collect();
-        let Ok(body) = (protocol::Reply { progress, orders }).encode() else {
+        let Ok(body) =
+            (protocol::Reply { progress, orders }).encode_with_terminal(&done.terminal_ids)
+        else {
             return Ok(Ok(StatusCode::PAYLOAD_TOO_LARGE.into_response()));
         };
         tx.commit()?;
@@ -522,6 +524,15 @@ fn accept_in(
         progress.disposition = match decision {
             PageDecision::Replay => {
                 done = exchange.page_effects(tx, &page, rejected, inner, true)?;
+                let ids: Option<String> = tx.query_row(
+                    "SELECT receipt_terminal_ids FROM runner_task_paging WHERE runner_key = ?1",
+                    [exchange.key],
+                    |r| r.get(0),
+                )?;
+                done.terminal_ids = match ids {
+                    Some(ids) => serde_json::from_str::<TerminalIds>(&ids)?,
+                    None => TerminalIds::default(),
+                };
                 Disposition::Ack { accepted: position }
             }
             PageDecision::SweepPending => Disposition::SweepPending,
@@ -534,9 +545,15 @@ fn accept_in(
                     return Ok((done, progress, false));
                 };
                 done = exchange.page_effects(tx, &page, rejected, inner, false)?;
+                let terminal_ids = if done.terminal_ids.as_slice().is_empty() {
+                    None
+                } else {
+                    Some(serde_json::to_string(&done.terminal_ids)?)
+                };
                 tx.execute(
                     "UPDATE runner_task_paging SET snapshot = ?2, page = ?3, gen = ?4,
-                        receipt_snapshot = ?5, receipt_page = ?6, receipt_digest = ?7
+                        receipt_snapshot = ?5, receipt_page = ?6, receipt_digest = ?7,
+                        receipt_terminal_ids = ?8
                      WHERE runner_key = ?1",
                     params![
                         exchange.key,
@@ -545,7 +562,8 @@ fn accept_in(
                         page.generation as i64,
                         position.snapshot as i64,
                         position.page as i64,
-                        digest.as_slice()
+                        digest.as_slice(),
+                        terminal_ids,
                     ],
                 )?;
                 if page.final_page {

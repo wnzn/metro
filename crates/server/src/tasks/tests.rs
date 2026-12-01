@@ -200,6 +200,93 @@ fn a_report_confirms_a_start_and_an_end_is_recorded_once() {
     assert!(f.events(kind::MESSAGE).is_empty());
 }
 
+#[test]
+fn receipt_requires_matching_outcome_origin_generation_and_confirmed_tail() {
+    let f = fixture();
+    let id = f.start("alice", "true");
+    f.start_result(&id, StartState::Running, None);
+    request_stop_in(&f.db.lock(), &f.sid, &id, &Stopper::Person("alice".into())).unwrap();
+    let mut entry = ended(&id, &f.sid, json!({"how": "exited", "code": 7}));
+    entry.as_object_mut().unwrap().remove("tail");
+    let out = f.report(INSTANCE, 1, json!([entry.clone()]));
+    assert!(out.terminal_ids.as_slice().is_empty());
+    assert_eq!(out.ended.len(), 1);
+    let r = f.row(&id).unwrap();
+    assert_eq!(r.state, TaskState::Stopped);
+    assert_eq!(r.exit_code, Some(7));
+    assert!(!r.final_tail_confirmed);
+
+    entry["tail"] = json!("");
+    assert!(
+        f.report(OTHER_INSTANCE, 1, json!([entry.clone()]))
+            .terminal_ids
+            .as_slice()
+            .is_empty()
+    );
+    assert!(!f.row(&id).unwrap().final_tail_confirmed);
+    assert!(
+        f.report(INSTANCE, 0, json!([entry.clone()]))
+            .terminal_ids
+            .as_slice()
+            .is_empty()
+    );
+    let mut mismatched = entry.clone();
+    mismatched["ended"]["code"] = json!(8);
+    mismatched["tail"] = json!("must not replace the provisional tail");
+    assert!(
+        f.report(INSTANCE, 1, json!([mismatched]))
+            .terminal_ids
+            .as_slice()
+            .is_empty()
+    );
+    assert!(!f.row(&id).unwrap().final_tail_confirmed);
+    let confirmed = f.report(INSTANCE, 1, json!([entry.clone()]));
+    assert_eq!(confirmed.terminal_ids.as_slice(), std::slice::from_ref(&id));
+    assert!(confirmed.ended.is_empty());
+    let r = f.row(&id).unwrap();
+    assert_eq!(r.stop_by_user.as_deref(), Some("alice"));
+    assert_eq!(r.final_tail.as_deref(), Some(""));
+    entry["ended"]["code"] = json!(8);
+    assert!(
+        f.report(INSTANCE, 1, json!([entry.clone()]))
+            .terminal_ids
+            .as_slice()
+            .is_empty()
+    );
+    entry["ended"]["code"] = json!(7);
+    entry["tail"] = json!("other tail");
+    assert!(
+        f.report(INSTANCE, 1, json!([entry]))
+            .terminal_ids
+            .as_slice()
+            .is_empty()
+    );
+    assert_eq!(f.events(kind::TASK_ENDED).len(), 1);
+}
+
+#[test]
+fn matching_tail_on_an_unrelated_server_end_is_not_a_receipt() {
+    let f = fixture();
+    let id = f.start("alice", "true");
+    f.start_result(&id, StartState::Running, None);
+    // Omission and an explicit runner failure can both normalize to lost /
+    // runner_lost with no exit details. The matching tail isn't enough.
+    let omission = f.report(INSTANCE, 1, json!([]));
+    assert_eq!(omission.ended.len(), 1);
+    let entry = ended(
+        &id,
+        &f.sid,
+        json!({"how": "failed", "reason": "wait_failed"}),
+    );
+    let out = f.report(INSTANCE, 1, json!([entry]));
+    assert!(out.terminal_ids.as_slice().is_empty());
+    assert!(out.ended.is_empty());
+    let row = f.row(&id).unwrap();
+    assert_eq!(row.stop_reason.as_deref(), Some(reason::RUNNER_LOST));
+    assert_eq!(row.final_tail.as_deref(), Some("bye"));
+    assert!(row.final_tail_confirmed);
+}
+
 #[tokio::test]
 async fn announcing_an_end_removes_only_its_runner_cache_entry_and_signals_wakes() {
     let f = fixture();

@@ -165,6 +165,10 @@ impl HumanAuth for NoHuman {
 }
 
 async fn state() -> AppState {
+    state_on(Db::open_in_memory().unwrap()).await
+}
+
+async fn state_on(db: Db) -> AppState {
     let config = Config {
         bind: "127.0.0.1:0".parse().unwrap(),
         db_path: ":memory:".into(),
@@ -172,9 +176,278 @@ async fn state() -> AppState {
         limits: Limits::default(),
         org_admins: vec![],
     };
-    AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+    AppState::new(config, db, Arc::new(NoHuman)).await.unwrap()
+}
+
+fn dedicated_runner(db: &Db, token: &str) -> (Runner, axum::http::HeaderMap) {
+    let spaces = vec![
+        db.runner_by_token_hash(&runner_token_hash(token))
+            .unwrap()
+            .unwrap(),
+    ];
+    let runner = Runner {
+        credential: RunnerCredential::Dedicated,
+        spaces,
+        protocol: 2,
+    };
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {token}").parse().unwrap(),
+    );
+    (runner, headers)
+}
+
+async fn terminal_reply(state: &AppState, token: &str, body: &str) -> Value {
+    let (runner, headers) = dedicated_runner(&state.db, token);
+    let response = post(
+        State(state.clone()),
+        runner,
+        headers,
+        body.to_owned().into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), wire::MAX_REPORT_BYTES)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(value["progress"]["disposition"]["kind"], "ack");
+    assert!(
+        value.get("terminal_ids").is_none(),
+        "paged receipts belong inside the ACK"
+    );
+    value
+}
+
+#[tokio::test]
+async fn terminal_receipts_replay_the_original_ids_through_binding_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("terminal-receipt.sqlite");
+    let state = state_on(Db::open(&path).unwrap()).await;
+    let sid = state.db.create_space("alice", "Web", 1).unwrap().id;
+    let token = crate::auth::new_runner_token().unwrap();
+    state
+        .db
+        .set_runner_token(&sid, &runner_token_hash(&token))
+        .unwrap()
+        .unwrap();
+    let (runner, headers) = dedicated_runner(&state.db, &token);
+    let key = key_of(&runner);
+    let mut starts = Vec::new();
+    let mut epoch = 0;
+    for paged in [false, true] {
+        let Inserted::Task { id, .. } = insert_starting(
+            &state,
+            NewTask {
+                space_id: sid.clone(),
+                room_id: LOBBY_ID.into(),
+                started_by: "alice".into(),
+                agent_id: "ag-agent".into(),
+                run_id: "run-1".into(),
+                label: None,
+                command: "true".into(),
+                expected_fence: None,
+            },
+        )
+        .await
+        .unwrap() else {
+            panic!("task insertion failed")
+        };
+        let wait = state
+            .jobs
+            .enqueue_at(
+                &sid,
+                state.db.runner_queue_version(&sid).unwrap().unwrap(),
+                wire::START_JOB,
+                json!({"task_id": id, "command": "true"}),
+            )
+            .unwrap();
+        let mut advert = json!({"features": ["tasks_v1"]});
+        if paged {
+            protocol::advertise(advert.as_object_mut().unwrap(), INSTANCE).unwrap();
+        }
+        let (job, _) = claim(
+            &state,
+            runner.clone(),
+            &headers,
+            json!({"runner": advert}).to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+        starts.push((id, job.unwrap(), wait));
+        if !paged {
+            let out = open(
+                State(state.clone()),
+                runner.clone(),
+                headers.clone(),
+                json!({"instance": INSTANCE, "previous_epoch": 0})
+                    .to_string()
+                    .into(),
+            )
+            .await
+            .unwrap();
+            epoch = protocol::OpenReply::parse(
+                &axum::body::to_bytes(out.into_body(), 1024).await.unwrap(),
+            )
+            .unwrap()
+            .epoch;
+        }
+    }
+    let ids: Vec<_> = starts.iter().map(|(id, _, _)| id.clone()).collect();
+    let entries: Vec<_> = ids
+        .iter()
+        .zip(["", "known tail"])
+        .map(|(id, tail)| {
+            json!({
+                "id": id, "space_id": sid, "state": "ended", "started_at": now_ms(),
+                "ended_at": now_ms(), "tail": tail, "output_bytes": tail.len(),
+                "ended": {"how": "exited", "code": 0}
+            })
+        })
+        .collect();
+    let page = |snapshot| {
+        json!({"instance": INSTANCE, "epoch": epoch, "page": {
+            "position": {"snapshot": snapshot, "page": 0}, "gen": 2, "final": true, "tasks": entries
+        }})
+        .to_string()
+    };
+    let first = page(1);
+    let original = terminal_reply(&state, &token, &first).await;
+    assert!(
+        original["progress"]["disposition"]
+            .get("terminal_ids")
+            .is_none()
+    );
+    assert!(original["orders"]["stop"].as_array().unwrap().is_empty());
+    assert!(original["orders"]["forget"].as_array().unwrap().is_empty());
+    for id in &ids {
+        let row = get_in(&state.db.lock(), id).unwrap().unwrap();
+        assert!(row.state.is_live() && !row.start_ack);
+    }
+    for ((id, job, wait), (status, tail)) in starts.into_iter().zip([
+        (StartState::Exited, ""),
+        (StartState::Running, "provisional"),
+    ]) {
+        let result = StartResult {
+            task_id: id.clone(),
+            instance: INSTANCE.into(),
+            generation: 2,
+            state: status,
+            exit_code: (status == StartState::Exited).then_some(0),
+            signal: None,
+            tail: tail.into(),
+            output_bytes: tail.len() as u64,
+        };
+        complete(
+            &state,
+            runner.clone(),
+            &headers,
+            job.id,
+            crate::jobs::JobOutcome {
+                ok: true,
+                output: serde_json::to_string(&result).unwrap(),
+            },
+        )
         .await
         .unwrap()
+        .unwrap();
+        let accepted = wait.await.unwrap();
+        start_succeeded(
+            &state,
+            &id,
+            &key,
+            StartResult::parse(accepted.output.as_bytes()).unwrap(),
+        )
+        .await
+        .unwrap();
+    }
+    let replay = terminal_reply(&state, &token, &first).await;
+    assert!(
+        replay["progress"]["disposition"]
+            .get("terminal_ids")
+            .is_none()
+    );
+    // Mimic a database written before the terminal-receipt column was
+    // introduced, leaving the original retirement trigger in place.
+    state
+        .db
+        .lock()
+        .execute_batch(
+            "DROP TRIGGER runner_task_paging_retire_terminal_receipt;
+         ALTER TABLE runner_task_paging DROP COLUMN receipt_terminal_ids;",
+        )
+        .unwrap();
+    drop(state);
+
+    let state = state_on(Db::open(&path).unwrap()).await;
+    let replay = terminal_reply(&state, &token, &first).await;
+    assert!(
+        replay["progress"]["disposition"]
+            .get("terminal_ids")
+            .is_none()
+    );
+    sweep_once(&state).await.unwrap();
+    let second = page(2);
+    let confirmed = terminal_reply(&state, &token, &second).await;
+    assert_eq!(
+        confirmed["progress"]["disposition"]["terminal_ids"],
+        json!(ids)
+    );
+    assert_eq!(
+        get_in(&state.db.lock(), &ids[0])
+            .unwrap()
+            .unwrap()
+            .final_tail
+            .as_deref(),
+        Some("")
+    );
+    let wake_count = |db: &Db| {
+        db.lock()
+            .query_row(
+                "SELECT count(*) FROM pending_wakes WHERE task_id = ?1",
+                [&ids[1]],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(wake_count(&state.db), 1);
+    drop(state);
+
+    let state = state_on(Db::open(&path).unwrap()).await;
+    let replacement = crate::auth::new_runner_token().unwrap();
+    state
+        .db
+        .set_runner_token(&sid, &runner_token_hash(&replacement))
+        .unwrap()
+        .unwrap();
+    let stale = post(State(state.clone()), runner, headers, second.clone().into())
+        .await
+        .unwrap_err();
+    assert_eq!(stale.into_response().status(), StatusCode::UNAUTHORIZED);
+    let replay = terminal_reply(&state, &replacement, &second).await;
+    assert_eq!(
+        replay["progress"]["disposition"]["terminal_ids"],
+        json!(ids)
+    );
+    assert_eq!(
+        wake_count(&state.db),
+        1,
+        "replay must not enqueue another wake"
+    );
+    state.db.clear_runner_token(&sid).unwrap().unwrap();
+    let cleared: (Option<String>, Option<i64>) = state.db.lock().query_row(
+        "SELECT receipt_terminal_ids, receipt_snapshot FROM runner_task_paging WHERE runner_key = ?1",
+        [&key], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    assert_eq!(
+        cleared,
+        (None, None),
+        "retirement must clear both receipt fields"
+    );
 }
 
 #[tokio::test]
