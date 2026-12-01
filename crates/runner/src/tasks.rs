@@ -34,6 +34,8 @@
 //!   verified previous boot of the same machine clears host-only records
 //!   without signaling.
 
+mod paging;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -266,22 +268,62 @@ struct Entry {
     end: Option<End>,
     /// The tail change counter the server last acknowledged.
     acked_seq: Option<u64>,
-    /// A report holding its end and final tail was acknowledged.
+    /// A receipt confirmed its exact terminal outcome and explicit final tail.
     end_acked: bool,
 }
 
-/// A tail a report carried: acknowledged once the report is accepted.
+impl Entry {
+    fn output_expired(&self) -> bool {
+        self.end
+            .as_ref()
+            .is_some_and(|end| end.at.elapsed() >= wire::RETAIN_ENDED)
+    }
+
+    fn compact_expired_output(&self) {
+        if self.output_expired() {
+            let mut ring = lock(&self.ring);
+            if ring.cap > wire::TAIL_BYTES {
+                // Keep only the bytes needed to reproduce the exact final
+                // wire tail, including the case of an empty final tail.
+                ring.buf = ring.last(wire::TAIL_BYTES).into();
+                ring.cap = wire::TAIL_BYTES;
+            }
+        }
+    }
+
+    fn read_output(&self, order: &ReadOrder) -> ReadAnswer {
+        let ring = lock(&self.ring);
+        if self.output_expired() {
+            // The compact final tail is reserved for terminal reporting.
+            // A fresh read sees all output as dropped at expiry.
+            let end = ring.total();
+            ReadAnswer::ok(order, end, &[], end, end)
+        } else {
+            ring.answer(order)
+        }
+    }
+}
+
+/// A running tail a legacy report carried.
 #[derive(Debug)]
 struct SentTail {
     id: String,
+    generation: u64,
     seq: u64,
-    ended: bool,
 }
 
 #[derive(Debug, Default)]
 struct Inner {
     tasks: BTreeMap<String, Entry>,
+    // Walk snapshots by generation, so registrations after the cutoff
+    // don't add unbounded work to any page.
+    registrations: BTreeMap<u64, String>,
+    /// Do not tie full-output expiry to page or receipt delivery.
+    output_expiries: BTreeMap<(Instant, u64), String>,
     generation: u64,
+    paging: paging::Mode,
+    /// Rotate which owed final tails get first use of a tight v1 budget.
+    legacy_tail_after: Option<String>,
     /// Read answers for the next report.
     reads: BTreeMap<String, PendingRead>,
     /// Something changed: report now.
@@ -292,6 +334,60 @@ struct Inner {
     /// Shutting down (or about to replace the process): no new starts and
     /// no reports from the channel thread.
     closed: bool,
+}
+
+impl Inner {
+    fn compact_due_output(&mut self, now: Instant) {
+        // An outage or a slow page can leave many ended records. Bound
+        // maintenance under the shared lock so control retains its lane.
+        for _ in 0..wire::paging::MAX_PAGE_TASKS {
+            let Some((&(deadline, generation), _)) = self.output_expiries.first_key_value() else {
+                break;
+            };
+            if deadline > now {
+                break;
+            }
+            let (_, id) = self.output_expiries.pop_first().unwrap();
+            if let Some(entry) = self.tasks.get(&id).filter(|e| e.generation == generation) {
+                entry.compact_expired_output();
+            }
+        }
+    }
+
+    fn confirm_terminals(&mut self, confirmed: Vec<&wire::paging::SentTerminal>) {
+        for sent in confirmed {
+            if let Some(e) = self
+                .tasks
+                .get_mut(sent.id())
+                .filter(|e| e.generation == sent.registration_generation() && e.end.is_some())
+            {
+                e.end_acked = true;
+            }
+        }
+    }
+
+    fn insert(&mut self, id: String, entry: Entry) {
+        self.registrations.insert(entry.generation, id.clone());
+        self.tasks.insert(id, entry);
+    }
+
+    fn remove(&mut self, id: &str) {
+        if let Some(e) = self.tasks.remove(id) {
+            self.registrations.remove(&e.generation);
+            if let Some(end) = e.end {
+                self.output_expiries
+                    .remove(&(end.at + wire::RETAIN_ENDED, e.generation));
+            }
+        }
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&String, &mut Entry) -> bool) {
+        self.tasks.retain(keep);
+        self.registrations
+            .retain(|_, id| self.tasks.contains_key(id));
+        self.output_expiries
+            .retain(|_, id| self.tasks.contains_key(id));
+    }
 }
 
 #[derive(Debug)]
@@ -346,10 +442,11 @@ pub struct TaskTable {
     /// refused). `Ok(None)` only in tests.
     state: Result<Option<StateFile>, String>,
     grace: Duration,
-    /// One report at a time (the channel thread, the shutdown report); it
+    /// One legacy report or paged open/page at a time; it
     /// also holds what the exchanges so far mean ([`wire::Supervision`]: no
     /// lease, only a stop-all status stops the tasks).
     sending: Mutex<wire::Supervision>,
+    control_sending: Mutex<()>,
     /// Set when the runner can't supervise tasks (the channel thread
     /// couldn't start): every start is refused with this reason.
     off: Mutex<Option<String>>,
@@ -381,6 +478,7 @@ impl TaskTable {
             state,
             grace,
             sending: Mutex::new(wire::Supervision::new()),
+            control_sending: Mutex::new(()),
             off: Mutex::new(None),
             start_time_of: proc_start_time,
         })
@@ -516,10 +614,13 @@ impl TaskTable {
         if g.closed || crate::shutdown_requested() {
             return Err("the runner is shutting down".into());
         }
+        if !g.paging.is_legacy() && g.refused {
+            return Err("the server refused this runner's paged task session".into());
+        }
         if g.tasks.contains_key(&id) {
             return Err(format!("this runner already holds task {id}"));
         }
-        if !self.fits_one_more(&g, &id, space_id) {
+        if g.paging.is_legacy() && !self.fits_one_more(&g, &id, space_id) {
             // Ended tasks only keep their output readable: drop the oldest
             // of those the server has acknowledged as ended. An end it
             // hasn't seen yet is never dropped; then the start is refused.
@@ -532,7 +633,7 @@ impl TaskTable {
             ended.sort();
             let mut fits = false;
             for (_, old) in ended {
-                g.tasks.remove(&old);
+                g.remove(&old);
                 if self.fits_one_more(&g, &id, space_id) {
                     fits = true;
                     break;
@@ -595,7 +696,7 @@ impl TaskTable {
         g.generation += 1;
         let generation = g.generation;
         let started_at = now_ms();
-        g.tasks.insert(
+        g.insert(
             id.clone(),
             Entry {
                 space_id: space_id.to_owned(),
@@ -620,7 +721,7 @@ impl TaskTable {
         );
         // No start is answered without its crash record on disk.
         if let Err(e) = self.write_state(&g) {
-            g.tasks.remove(&id);
+            g.remove(&id);
             drop(g);
             eprintln!(
                 "metro-runner: task {id}: can't write the task state file ({e}); stopping it"
@@ -633,7 +734,7 @@ impl TaskTable {
             ));
         }
         if let Err(mpsc::SendError(mut child)) = child_tx.send(child) {
-            g.tasks.remove(&id);
+            g.remove(&id);
             self.update_state(&g);
             drop(g);
             drop(gate);
@@ -861,10 +962,17 @@ impl TaskTable {
                 ended_at: now_ms().max(e.started_at),
                 at: Instant::now(),
             });
-            // Forgotten by the server, or reporting is refused: nothing
-            // will ever read it.
-            if e.forgotten || g.refused {
-                g.tasks.remove(id);
+            // Refusal stops tasks and reporting, but is not a terminal
+            // receipt. Only an authoritative Forget can discard an owed end.
+            if e.forgotten {
+                g.remove(id);
+            } else {
+                let e = &g.tasks[id];
+                let expiry = (
+                    e.end.as_ref().unwrap().at + wire::RETAIN_ENDED,
+                    e.generation,
+                );
+                g.output_expiries.insert(expiry, id.to_owned());
             }
             g.dirty = true;
             self.update_state(&g);
@@ -1070,66 +1178,62 @@ impl TaskTable {
 
     /// The server refused the channel: stop everything, report nothing
     /// until a new start.
-    fn refuse(self: &Arc<Self>, why: &str) {
-        let n = self.running();
-        eprintln!(
-            "metro-runner: task channel refused ({why}); stopping {n} background task(s) and \
-             no longer reporting"
-        );
+    fn refuse(self: &Arc<Self>, why: &str, legacy: bool) -> bool {
         // One lock: no start can slip in between refusing and stopping.
         let started = {
             let mut g = lock(&self.inner);
+            if legacy != g.paging.is_legacy() || g.refused {
+                return false;
+            }
+            eprintln!(
+                "metro-runner: task channel refused ({why}); stopping background tasks and no longer reporting"
+            );
             g.refused = true;
             g.reads.clear();
-            g.tasks.retain(|_, e| e.end.is_none());
             self.begin_stop_all(&mut g, EndedReason::ServerUnknown)
         };
         for (id, container) in started {
             self.spawn_stopper(id, container);
         }
+        true
     }
 
     /// Take a report (and the tails it acknowledges once accepted), or
     /// `None` when there is nothing to report or the channel is refused.
     fn take_report(&self, g: &mut Inner) -> Option<(TaskReport, Vec<SentTail>)> {
         g.dirty = false;
-        if g.refused {
+        if g.refused || !g.paging.is_legacy() {
             return None;
         }
         // Retention.
-        g.tasks.retain(|_, e| match &e.end {
+        g.retain(|_, e| match &e.end {
             Some(end) => !e.forgotten && (!e.end_acked || end.at.elapsed() < wire::RETAIN_ENDED),
             None => true,
         });
-        loop {
+        {
             let mut sent = Vec::new();
             let tasks: Vec<ReportedTask> = g
                 .tasks
                 .iter()
                 .filter(|(_, e)| !e.forgotten)
                 .map(|(id, e)| {
+                    e.compact_expired_output();
                     let r = lock(&e.ring);
                     match &e.end {
                         Some(end) => {
-                            // An ended entry carries its final tail until a
-                            // report holding it was acknowledged.
+                            // An ended entry carries its final tail until
+                            // the server confirms it with a receipt.
                             let mut t = ReportedTask::ended(
                                 id,
                                 &e.space_id,
                                 e.started_at,
                                 r.total(),
-                                r.tail(),
+                                if e.end_acked { String::new() } else { r.tail() },
                                 end.ended,
                                 end.ended_at,
                             );
                             if e.end_acked {
                                 t.tail = None;
-                            } else {
-                                sent.push(SentTail {
-                                    id: id.clone(),
-                                    seq: r.seq(),
-                                    ended: true,
-                                });
                             }
                             t
                         }
@@ -1138,8 +1242,8 @@ impl TaskTable {
                             if changed {
                                 sent.push(SentTail {
                                     id: id.clone(),
+                                    generation: e.generation,
                                     seq: r.seq(),
-                                    ended: false,
                                 });
                             }
                             ReportedTask::running(
@@ -1162,42 +1266,92 @@ impl TaskTable {
             match report.shrink_to_fit() {
                 Ok(deferred) => {
                     sent.retain(|s| !deferred.tails.contains(&s.id));
-                    return Some((report, sent));
+                    if deferred.tails.iter().any(|id| g.tasks[id].end.is_some()) {
+                        Self::rotate_legacy_terminals(g, &mut report);
+                    }
+                    Some((report, sent))
                 }
                 Err(e) => {
-                    // Never discard an unacknowledged end.
-                    let oldest = g
-                        .tasks
-                        .iter()
-                        .filter(|(_, e)| e.end_acked)
-                        .filter_map(|(id, e)| e.end.as_ref().map(|end| (end.at, id.clone())))
-                        .min();
-                    match oldest {
-                        Some((_, id)) => {
-                            g.tasks.remove(&id);
-                        }
-                        None => {
-                            eprintln!("metro-runner: warning: task report not sent: {e}");
-                            return None;
-                        }
-                    }
+                    eprintln!("metro-runner: warning: task report not sent: {e}");
+                    None
                 }
             }
         }
     }
 
+    fn rotate_legacy_terminals(g: &mut Inner, report: &mut TaskReport) {
+        // Preserve shrink_to_fit's running-tail/read priority. When even
+        // the final tails don't all fit, give each owed task a turn rather
+        // than omitting the largest tail forever.
+        let start = report.tasks.partition_point(|entry| {
+            g.legacy_tail_after
+                .as_ref()
+                .is_some_and(|id| entry.id <= *id)
+        });
+        for entry in report.tasks.iter_mut().filter(|entry| entry.is_ended()) {
+            entry.tail = None;
+        }
+        let available = wire::MAX_REPORT_BYTES - report.to_json().len();
+        let mut remaining = available;
+        let (before, after) = report.tasks.split_at_mut(start);
+        for entry in after
+            .iter_mut()
+            .chain(before)
+            .filter(|entry| entry.is_ended())
+        {
+            let local = &g.tasks[&entry.id];
+            if local.end_acked {
+                continue;
+            }
+            let tail = lock(&local.ring).tail();
+            let cost = ",\"tail\":".len() + serde_json::to_string(&tail).expect("json").len();
+            if cost > available {
+                continue;
+            }
+            if cost > remaining {
+                break;
+            }
+            remaining -= cost;
+            g.legacy_tail_after = Some(entry.id.clone());
+            entry.tail = Some(tail);
+        }
+        debug_assert!(report.to_json().len() <= wire::MAX_REPORT_BYTES);
+    }
+
     /// Apply a `200` answer.
+    #[cfg(test)]
     fn apply(self: &Arc<Self>, orders: TaskOrders, sent: Vec<SentTail>) {
+        self.apply_guarded(orders, sent, |_, _| true, |_| true);
+    }
+
+    fn apply_guarded(
+        self: &Arc<Self>,
+        mut orders: TaskOrders,
+        sent: Vec<SentTail>,
+        order_matches: impl Fn(&str, u64) -> bool,
+        active: impl FnOnce(&mut Inner) -> bool,
+    ) {
         let mut to_stop = Vec::new();
         {
             let mut g = lock(&self.inner);
+            if !active(&mut g) {
+                return;
+            }
+            let eligible = |id: &str| {
+                g.tasks
+                    .get(id)
+                    .is_none_or(|e| order_matches(id, e.generation))
+            };
+            orders.stop.retain(|id| eligible(id));
+            orders.forget.retain(|id| eligible(id));
+            orders.reads.retain(|order| eligible(&order.task_id));
             for s in sent {
-                if let Some(e) = g.tasks.get_mut(&s.id) {
-                    if s.ended {
-                        e.end_acked = true;
-                    } else {
-                        e.acked_seq = Some(s.seq);
-                    }
+                if let Some(e) = g
+                    .tasks
+                    .get_mut(&s.id)
+                    .filter(|e| e.generation == s.generation)
+                {
+                    e.acked_seq = Some(s.seq);
                 }
             }
             let forget: BTreeSet<&String> = orders.forget.iter().collect();
@@ -1220,10 +1374,15 @@ impl TaskTable {
                     None => continue,
                 };
                 if ended {
-                    g.tasks.remove(id);
+                    g.remove(id);
                 } else if let Some(c) = self.begin_stop(&mut g, id, EndedReason::ServerUnknown) {
                     // A task the server forgot never runs unaccounted for.
                     to_stop.push((id.clone(), c));
+                }
+                // Keep a live task's process handle, but do not walk a
+                // forgotten registration in subsequent pages.
+                if let Some(generation) = g.tasks.get(id).map(|e| e.generation) {
+                    g.registrations.remove(&generation);
                 }
             }
             for order in &orders.reads {
@@ -1231,7 +1390,7 @@ impl TaskTable {
                     continue;
                 }
                 let answer = match g.tasks.get(&order.task_id) {
-                    Some(e) if !e.forgotten => lock(&e.ring).answer(order),
+                    Some(e) if !e.forgotten => e.read_output(order),
                     _ => ReadAnswer::failed(order, wire::read_error::UNKNOWN_TASK),
                 };
                 g.reads.insert(
@@ -1263,10 +1422,18 @@ impl TaskTable {
             return None;
         }
         let mut sup = lock(&self.sending);
-        let (report, sent) = {
+        let (report, sent, terminals) = {
             let mut g = lock(&self.inner);
             g.reads.retain(|_, r| r.expires > Instant::now());
-            self.take_report(&mut g)?
+            let (report, sent) = self.take_report(&mut g)?;
+            let terminals: Vec<_> = report
+                .tasks
+                .iter()
+                .filter_map(|entry| {
+                    wire::paging::SentTerminal::from_entry(entry, g.tasks[&entry.id].generation)
+                })
+                .collect();
+            (report, sent, terminals)
         };
         let now = Instant::now();
         if sup.must_stop_all(now) {
@@ -1277,35 +1444,47 @@ impl TaskTable {
         let outcome = sup.record(ex.status, Instant::now());
         if sup.must_stop_all(Instant::now()) {
             let why = stop_all_reason(ex.status);
-            self.refuse(&why);
-            return Some(Err(why));
+            return self.refuse(&why, true).then_some(Err(why));
         }
         let orders = match outcome {
-            wire::ReportOutcome::Orders => TaskOrders::parse(&ex.body),
+            wire::ReportOutcome::Orders => wire::paging::LegacyReply::parse(&ex.body),
             _ => Err(match (ex.status, ex.error) {
                 (Some(s), _) => format!("HTTP {s}"),
                 (None, e) => e.unwrap_or_else(|| "transport failure".into()),
             }),
         };
         match orders {
-            Ok(o) => {
+            Ok(mut reply) => {
                 // Still holding `sending`: acknowledgements land before the
                 // next report is taken.
-                let mut g = lock(&self.inner);
-                for answer in report.reads {
-                    if let Some(r) = g.reads.get_mut(&answer.id) {
-                        r.answer = None;
-                    }
-                }
-                drop(g);
-                self.apply(o, sent);
+                self.apply_guarded(
+                    std::mem::take(&mut reply.orders),
+                    sent,
+                    |_, _| true,
+                    |g| {
+                        if !g.paging.is_legacy() {
+                            return false;
+                        }
+                        g.confirm_terminals(reply.confirmed_terminals(&terminals));
+                        for answer in report.reads {
+                            if let Some(r) = g.reads.get_mut(&answer.id) {
+                                r.answer = None;
+                            }
+                        }
+                        true
+                    },
+                );
                 Some(Ok(()))
             }
             // Retry (an unusable 200 body too); never stops a task.
             Err(why) => {
                 let mut g = lock(&self.inner);
-                g.dirty = true;
-                Some(Err(why))
+                if g.paging.is_legacy() {
+                    g.dirty = true;
+                    Some(Err(why))
+                } else {
+                    None
+                }
             }
         }
     }
@@ -1315,9 +1494,35 @@ impl TaskTable {
     /// Returns when shutdown is requested. A panic inside is logged and the
     /// loop starts again.
     pub fn run_channel(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+        self.run_channel_with(post, None);
+    }
+
+    pub(crate) fn run_server_channel(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        let table = Arc::clone(self);
+        let control_client = client.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("metro-task-control".into())
+            .spawn(move || table.run_paged_control(&control_client))
+        {
+            let why = format!("the task control thread can't start ({e})");
+            self.turn_off(why.clone());
+            self.refuse(&why, false);
+        }
+        self.run_channel_with(
+            &|body| client.post_tasks(body),
+            Some(&|open, body| client.post_paged_tasks(open, body, None)),
+        );
+    }
+
+    fn run_channel_with(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        paged: Option<&paging::Post<'_>>,
+    ) {
         loop {
-            let r =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.channel_loop(post)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.channel_loop(post, paged)
+            }));
             if r.is_ok() || !crate::util::sleep_interruptible(Duration::from_secs(1)) {
                 return;
             }
@@ -1325,13 +1530,17 @@ impl TaskTable {
         }
     }
 
-    fn channel_loop(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+    fn channel_loop(
+        self: &Arc<Self>,
+        post: &dyn Fn(&str) -> Exchange,
+        paged: Option<&paging::Post<'_>>,
+    ) {
         let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
         let mut next_at = Instant::now();
         let mut retry_at = Instant::now();
         loop {
             self.retry_docker_stops();
-            {
+            let use_paged = {
                 let mut g = lock(&self.inner);
                 loop {
                     if crate::shutdown_requested() {
@@ -1339,14 +1548,18 @@ impl TaskTable {
                     }
                     self.tick(&mut g);
                     let now = Instant::now();
-                    let due = !g.closed
-                        && !g.refused
-                        && ((g.dirty && now >= retry_at)
-                            || ((!g.tasks.is_empty()
-                                || g.reads.values().any(|r| r.answer.is_some()))
-                                && now >= next_at));
-                    if due {
-                        break;
+                    if !g.closed && !g.refused {
+                        if g.paging.ready(now, paging::Lane::Page) && paged.is_some() {
+                            break true;
+                        }
+                        if g.paging.is_legacy()
+                            && ((g.dirty && now >= retry_at)
+                                || ((!g.tasks.is_empty()
+                                    || g.reads.values().any(|r| r.answer.is_some()))
+                                    && now >= next_at))
+                        {
+                            break false;
+                        }
                     }
                     g = self
                         .changed
@@ -1365,6 +1578,17 @@ impl TaskTable {
                         g = lock(&self.inner);
                     }
                 }
+            };
+            if use_paged {
+                if let Some(Err(e)) = self.paged_on(
+                    paging::Lane::Page,
+                    paged.unwrap(),
+                    wire::MAX_REPORT_BYTES,
+                    false,
+                ) {
+                    eprintln!("metro-runner: task paging exchange failed: {e}");
+                }
+                continue;
             }
             match self.report_once(post) {
                 Some(Ok(())) | None => {
@@ -1387,6 +1611,24 @@ impl TaskTable {
     /// before a self-update replaces the process ([`TaskTable::reopen`]
     /// undoes the `closed` part if the update doesn't happen).
     pub fn shut_down(self: &Arc<Self>, post: &dyn Fn(&str) -> Exchange) {
+        self.stop_for_shutdown();
+        if let Some(Err(e)) = self.report_once(post) {
+            eprintln!("metro-runner: the last task report failed: {e}");
+        }
+    }
+
+    pub(crate) fn shut_down_server(self: &Arc<Self>, client: &crate::client::ServerClient) {
+        self.stop_for_shutdown();
+        if lock(&self.inner).paging.is_legacy() {
+            if let Some(Err(e)) = self.report_once(&|body| client.post_tasks(body)) {
+                eprintln!("metro-runner: the last task report failed: {e}");
+            }
+        } else {
+            self.flush_paged(client);
+        }
+    }
+
+    fn stop_for_shutdown(self: &Arc<Self>) {
         let n = {
             let mut g = lock(&self.inner);
             g.closed = true;
@@ -1398,9 +1640,6 @@ impl TaskTable {
         self.stop_all(EndedReason::RunnerShutdown);
         if !self.wait_all_ended(self.grace + SHUTDOWN_EXTRA) {
             eprintln!("metro-runner: warning: some background tasks did not end in time");
-        }
-        if let Some(Err(e)) = self.report_once(post) {
-            eprintln!("metro-runner: the last task report failed: {e}");
         }
     }
 
@@ -1876,7 +2115,6 @@ pub struct StateDoc {
 }
 
 const STATE_VERSION: u32 = 1;
-const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 pub const LOCK_BUSY: &str = "another runner process uses ";
 
 /// The open state file, locked for this process's lifetime.
@@ -1959,10 +2197,13 @@ fn take_lock_file(lock_path: &Path) -> Result<File, String> {
 impl StateFile {
     pub fn read(&self) -> Result<Option<StateDoc>, String> {
         let path = &self.path;
-        let Some(bytes) = read_private_file(path, MAX_STATE_BYTES)? else {
+        let Some(file) = open_private_file(path)? else {
             return Ok(None);
         };
-        let doc: StateDoc = serde_json::from_slice(&bytes)
+        // Unlike network requests, the operator-owned crash journal must
+        // hold every process. An aggregate byte cap would make a journal
+        // we durably wrote impossible to read after a crash.
+        let doc: StateDoc = serde_json::from_reader(std::io::BufReader::new(file))
             .map_err(|_| format!("task journal {} is malformed", path.display()))?;
         if doc.version != STATE_VERSION
             || !wire::valid_instance(&doc.instance)
@@ -2003,15 +2244,19 @@ impl StateFile {
     }
 
     pub fn write_doc(&self, doc: &StateDoc) -> io::Result<()> {
-        write_atomic(
+        write_atomic_with(
             &self.path,
-            &serde_json::to_vec(doc).expect("json"),
             &File::open(self.path.parent().expect("journal parent"))?,
+            |output| {
+                let mut writer = std::io::BufWriter::new(output);
+                serde_json::to_writer(&mut writer, doc)?;
+                writer.flush()
+            },
         )
     }
 }
 
-fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+fn open_private_file(path: &Path) -> Result<Option<File>, String> {
     let f = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -2028,6 +2273,13 @@ fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
         return Err(format!("{} isn't a file", path.display()));
     }
     check_private(&meta, path)?;
+    Ok(Some(f))
+}
+
+fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let Some(f) = open_private_file(path)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
     f.take(max + 1)
         .read_to_end(&mut bytes)
@@ -2039,6 +2291,14 @@ fn read_private_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8], directory: &File) -> io::Result<()> {
+    write_atomic_with(path, directory, |f| f.write_all(bytes))
+}
+
+fn write_atomic_with(
+    path: &Path,
+    directory: &File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let _ = fs::remove_file(&tmp);
     let mut f = OpenOptions::new()
@@ -2047,7 +2307,7 @@ fn write_atomic(path: &Path, bytes: &[u8], directory: &File) -> io::Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)?;
-    f.write_all(bytes)?;
+    write(&mut f)?;
     f.sync_all()?;
     fs::rename(&tmp, path)?;
     directory.sync_all()
@@ -2647,7 +2907,8 @@ mod tests {
         let grandchild = read_pid(&pidf);
         let (post, seen) = posting(vec![Exchange::answered(401, vec![])]);
         assert!(matches!(t.report_once(&post), Some(Err(_))));
-        assert!(wait_for(|| lock(&t.inner).tasks.is_empty(), 5));
+        assert!(wait_for(|| t.running() == 0, 5));
+        assert!(lock(&t.inner).tasks.values().all(|e| !e.end_acked));
         assert!(wait_for(|| !alive(grandchild), 2));
         // No more reports...
         assert_eq!(t.report_once(&post), None);
@@ -2709,14 +2970,21 @@ mod tests {
     }
 
     #[test]
-    fn ended_tails_are_sent_until_acknowledged() {
+    fn ended_tails_are_sent_until_a_legacy_receipt() {
         let _spawning = crate::test_gate::spawning();
         let ws = tempfile::tempdir().unwrap();
         let t = table(Duration::from_millis(500));
         start(&t, ws.path(), 30, "echo done");
         assert!(wait_for(|| ended(&t, 30).is_some(), 5));
-        let (post, seen) = posting(vec![Exchange::answered(503, vec![])]);
+        let id = wire::task_id(30);
+        let receipt = serde_json::json!({"terminal_ids": [&id]});
+        let (post, seen) = posting(vec![
+            Exchange::answered(503, vec![]),
+            Exchange::answered(200, b"{}".to_vec()),
+            Exchange::answered(200, receipt.to_string().into_bytes()),
+        ]);
         assert!(matches!(t.report_once(&post), Some(Err(_))));
+        assert_eq!(t.report_once(&post), Some(Ok(())));
         assert_eq!(t.report_once(&post), Some(Ok(())));
         assert_eq!(t.report_once(&post), Some(Ok(())));
         let s = lock(&seen);
@@ -2726,8 +2994,9 @@ mod tests {
             Some("done\n"),
             "not acknowledged yet"
         );
-        assert_eq!(s[2].tasks[0].tail, None, "acknowledged");
-        assert_eq!(s[2].tasks[0].state, ReportedState::Ended);
+        assert_eq!(s[2].tasks[0].tail.as_deref(), Some("done\n"), "bare 200");
+        assert_eq!(s[3].tasks[0].tail, None, "confirmed by receipt");
+        assert_eq!(s[3].tasks[0].state, ReportedState::Ended);
     }
 
     #[test]
@@ -3838,7 +4107,7 @@ mod tests {
             reports[0].tasks[0].output_bytes,
             reports[1].tasks[0].output_bytes
         );
-        assert!(reports[1].tasks[0].tail.is_none());
+        assert_eq!(reports[1].tasks[0].tail.as_deref(), Some("out\n"));
     }
 
     #[test]

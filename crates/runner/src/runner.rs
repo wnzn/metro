@@ -76,7 +76,7 @@ fn around_switch(
     update(&mut || {
         if let Some(t) = tasks {
             stopped = true;
-            t.shut_down(&|body| client.post_tasks(body));
+            t.shut_down_server(client);
         }
     });
     if stopped && let Some(t) = tasks {
@@ -202,7 +202,7 @@ impl Runner {
         let t = table.clone();
         let spawned = std::thread::Builder::new()
             .name("metro-tasks".into())
-            .spawn(move || t.run_channel(&|body| client.post_tasks(body)));
+            .spawn(move || t.run_server_channel(&client));
         if let Err(e) = spawned {
             // Tasks nobody reports on can't be stopped: refuse them.
             let why = format!("the task channel thread can't start ({e})");
@@ -221,7 +221,7 @@ impl Runner {
     fn shut_down_tasks(&self) {
         if let Some(t) = &self.tasks {
             let client = self.client.clone();
-            t.shut_down(&|body| client.post_tasks(body));
+            t.shut_down_server(&client);
         }
     }
 
@@ -283,10 +283,27 @@ impl Runner {
     }
 
     pub fn step(&mut self) -> Step {
+        let mut body = self.updates.body();
+        let advertised = if let Some(t) = &self.tasks {
+            let mut value = serde_json::from_str(&body).expect("runner presence is JSON");
+            let advertised = t.paging_advertisement(&mut value);
+            if advertised {
+                body = value.to_string();
+            }
+            advertised
+        } else {
+            false
+        };
         let claimed = self
             .client
-            .claim_with(&self.updates.body())
-            .map(|(claim, update)| {
+            .claim_with_paging(&body)
+            .map(|(claim, update, offer)| {
+                if advertised
+                    && let Some(t) = &self.tasks
+                    && let Some(offer) = offer
+                {
+                    t.accept_paging_offer(offer);
+                }
                 self.updates.claim_succeeded();
                 self.update_request = update;
                 claim
