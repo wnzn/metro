@@ -1040,3 +1040,52 @@ async fn the_chat_owner_browses_reads_and_saves_files_in_the_chosen_folder_and_n
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(s.get(ALICE, "/v1/chat/files").await.0, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn a_command_approved_under_docker_is_refused_when_the_runner_restarted_without_it() {
+    let s = Server::start().await;
+    let (rid, rt) = s.register(CAROL, "organization").await;
+    s.setup(ALICE, &rid, &rt, FEATURES, Some("docker"), "/srv/alice")
+        .await;
+    let me = s.clone();
+    let turn =
+        tokio::spawn(
+            async move { ask(&me, ALICE, r#"do:workspace_shell:{"command":"ls"}"#).await },
+        );
+    let events = s.wait(ALICE, |e| e["kind"] == "shell_approval").await;
+    let approval: Value = serde_json::from_str(
+        events
+            .iter()
+            .find(|e| e["kind"] == "shell_approval")
+            .unwrap()["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    // The runner is still the one that had a sandbox when Alice approves:
+    // the call is allowed and queued for it.
+    let path = format!(
+        "/v1/chat/shell-approvals/{}",
+        approval["approval_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        s.post(ALICE, &path, json!({"decision": "approve"})).await.0,
+        StatusCode::OK
+    );
+    // The job is queued and nobody has claimed it. The runner now restarts
+    // without Docker and its first claim is the one that would take the job.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        s.claim_once(&rt, FEATURES, Some("none")).await.0,
+        StatusCode::NO_CONTENT,
+        "nothing is handed to a runner without the sandbox"
+    );
+    let reply = turn.await.unwrap();
+    assert!(reply.contains("refused at claim"), "{reply}");
+    assert!(reply.contains("Docker sandbox"), "{reply}");
+    // And a later claim, with or without the waiver, finds nothing left to run.
+    assert_eq!(
+        s.claim_once(&rt, WAIVER, Some("none")).await.0,
+        StatusCode::NO_CONTENT
+    );
+}
