@@ -3,6 +3,7 @@ import { expect, open, test } from "nsh/test";
 import { BASE, TOKENS, world } from "../../test/fakeServer";
 import { launched } from "../../test/launched";
 import { MAX_MESSAGE_MARKDOWN_BYTES, messageMarkdown } from "./messageMarkdown";
+import { pageRichText } from "./pageMarkdown";
 
 const span = (source: string, literal: string, from = 0) => {
   const start = source.indexOf(literal, from);
@@ -120,4 +121,34 @@ test("narrow transcript renders people and agents, confirms links and copies fol
   await app.type("id:composer", "**Still plain input**");
   expect(app.shows("text:Markdown supported")).toBe(false);
   expect(app.value("id:composer")).toBe("**Still plain input**");
+});
+
+test("a fence's language reaches the code block: rust, ts, json, bash, python and an unknown name", () => {
+  const fence = (info: string, code: string) => "```" + info + "\n" + code + "\n```\n\n";
+  const source = fence("rust", 'fn main() { println!("hi"); }') + fence("ts", "const x: number = 1;")
+    + fence("json", '{"a": [1, 2]}') + fence("bash", "echo hi # note") + fence("python", "def f(): return 1")
+    + fence("nonsense-lang", "plain 12") + fence("", "no language");
+  const blocks = messageMarkdown(source).document!.blocks;
+  expect(blocks.map(b => b.type)).toEqual(Array(7).fill("codeBlock"));
+  const languages = blocks.map(b => b.type === "codeBlock" ? b.language : "?");
+  expect(languages).toEqual(["rust", "ts", "json", "bash", "python", "nonsense-lang", undefined]);
+  expect(blocks.map(b => b.type === "codeBlock" ? b.wrap : null)).toEqual(Array(7).fill(true));
+});
+
+test("only the info string's first word is kept, lower-cased; odd names show as plain text", () => {
+  const language = (info: string) => {
+    const block = messageMarkdown("```" + info + "\nx\n```").document!.blocks[0];
+    return block?.type === "codeBlock" ? { language: block.language, meta: block.meta } : null;
+  };
+  expect(language("Rust title=\"main.rs\"")).toEqual({ language: "rust", meta: undefined });
+  expect(language("c++")).toEqual({ language: "c++", meta: undefined });
+  expect(language("x".repeat(33))).toEqual({ language: undefined, meta: undefined });
+  expect(language("{.rust}")).toEqual({ language: undefined, meta: undefined });
+  expect(language("../../etc")).toEqual({ language: undefined, meta: undefined });
+});
+
+test("page Markdown keeps the language too, and code in text stays inline", () => {
+  const document = pageRichText().document(["```python\nprint(1)\n```\n\nand `inline` code"]);
+  expect(document!.blocks[0]).toEqual({ type: "codeBlock", code: "print(1)", language: "python" });
+  expect(JSON.stringify(document!.blocks[1])).toContain('"type":"code","code":"inline"');
 });

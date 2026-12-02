@@ -11,6 +11,7 @@ import { Button, TextView } from "nsh/base";
 import type { TextViewCustomNode } from "nsh/base";
 import type { JSX, ViewRef } from "nsh";
 import { messageMarkdown } from "./messageMarkdown";
+import { codeBlockProps } from "./codeBlock";
 import { httpsLink } from "./pageMarkdown";
 import { Modal } from "./chrome";
 import { Action, ActionBar, Column, Label } from "./primitives";
@@ -48,6 +49,7 @@ export function MessageBody(props: {
       document={rich().document}
       selectable
       links="report"
+      {...codeBlockProps}
       renderCustom={renderCustom}
       onLinkPress={e => {
         const url = httpsLink(e.url);

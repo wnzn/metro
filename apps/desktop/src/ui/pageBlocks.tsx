@@ -7,6 +7,7 @@ import type { JSX, ScrollRef } from "nsh";
 import { Icon } from "./chrome";
 import { cx, focusRingClass, textClass, toneSolidClass, tooltipClass } from "./tokens";
 import type { Tone } from "./tokens";
+import { codeBlockProps } from "./codeBlock";
 import { httpsLink } from "./pageMarkdown";
 export { httpsLink } from "./pageMarkdown";
 
@@ -119,7 +120,7 @@ export function PageTable(props: { label?: string; headings: string[]; rows: Tab
 }
 
 export function PageMarkdown(props: { document: TextViewDocument; onLink?: (url: string) => void }) {
-  return <TextView document={props.document} classes={{ link: "text-accent-foreground underline" }} links="report" selectable onLinkPress={e => {
+  return <TextView document={props.document} classes={{ link: "text-accent-foreground underline" }} links="report" selectable {...codeBlockProps} onLinkPress={e => {
     const url = httpsLink(e.url);
     if (url) props.onLink?.(url);
   }} />;

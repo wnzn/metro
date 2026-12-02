@@ -13,6 +13,14 @@ export function httpsLink(url: string): string | null {
   } catch { return null; }
 }
 
+/** A fence's language as the highlighter should see it: the first word of the
+ * info string, lower-cased, a plain name (`rust`, `c++`, `objective-c`, `tsx`).
+ * Anything else (empty, too long, symbols) shows the block as plain text. */
+export function codeLanguage(value: string | undefined): string | undefined {
+  const name = value?.trim().toLowerCase();
+  return name && /^[a-z0-9][a-z0-9+#._-]{0,31}$/.test(name) ? name : undefined;
+}
+
 /** Scan only the prefix we might parse. A surrogate pair is one code point;
  * a lone surrogate takes 3 bytes (UTF-8's replacement character). */
 export function utf8Prefix(text: string, available: number) {
@@ -102,7 +110,12 @@ export function pageRichText(maxBytes = MAX_PAGE_MARKDOWN_BYTES, maxNodes = MAX_
           break;
         }
         case "rule": out.push({ type: "rule" }); break;
-        case "codeBlock": out.push({ type: "codeBlock", code: n.code }); break;
+        case "codeBlock": {
+          // The fence's language reaches the block so NSH colors it; meta (the rest of the info string) never does.
+          const language = codeLanguage(n.language);
+          out.push(language ? { type: "codeBlock", code: n.code, language } : { type: "codeBlock", code: n.code });
+          break;
+        }
       }
     }
     return out;

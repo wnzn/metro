@@ -2,8 +2,11 @@
 // these names (or theme/theme.json) to change the look without touching features.
 //
 // Importing it also starts the appearance (dark by default, then the saved
-// preference) before the app's first frame: see ./appearance.
+// preference) before the app's first frame: see ./appearance. The chosen
+// JSON theme is applied the same way: see ./themes.
 export * from "./appearance";
+export * from "./themes";
+export * from "./themeEditor";
 export * from "./panels";
 export * from "./resize";
 import "./fonts/InterVariable.ttf";
