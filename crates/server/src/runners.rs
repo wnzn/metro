@@ -187,7 +187,22 @@ fn bump_attached(conn: &Connection, runner_id: &str, removing: bool) -> rusqlite
     let rows = stmt.query_map(params![runner_id, removing], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
     })?;
-    rows.collect()
+    let mut bumped: Bumped = rows.collect::<rusqlite::Result<_>>()?;
+    // The Chats it serves move with it (a Chat's folder and attachment stay
+    // unless the runner is going away).
+    let mut chats = conn.prepare_cached(
+        "UPDATE chat_scopes SET runner_generation = runner_generation + 1,
+             runner_drop_before = CASE WHEN ?2 THEN runner_generation + 1 ELSE runner_drop_before END
+         WHERE runner_id = ?1
+         RETURNING scope_id, runner_generation",
+    )?;
+    let rows = chats.query_map(params![runner_id, removing], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+    })?;
+    for row in rows {
+        bumped.push(row?);
+    }
+    Ok(bumped)
 }
 
 impl Db {
@@ -325,6 +340,11 @@ impl Db {
             return Ok(None);
         }
         let bumped = bump_attached(&tx, id, true)?;
+        // Chats served by it have no runner now (their folders go with it).
+        tx.execute(
+            "UPDATE chat_scopes SET runner_id = NULL WHERE runner_id = ?1",
+            [id],
+        )?;
         crate::shell::runner_deleted(&tx, id)?;
         crate::runner_caps::runner_deleted(&tx, id)?;
         tx.execute("DELETE FROM space_runners WHERE runner_id = ?1", [id])?;
@@ -707,13 +727,23 @@ fn list_runners_in(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Reg
 /// count: running or stopping, but only once observed on the runner.
 /// A token rotation preserves the logical runner and the assignment fence;
 /// detaching or replacing the runner invalidates the old fence.
-fn running_tasks_in(conn: &Connection, runner_id: &str, key: &str) -> rusqlite::Result<i64> {
+pub(crate) fn running_tasks_in(
+    conn: &Connection,
+    runner_id: &str,
+    key: &str,
+) -> rusqlite::Result<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM runner_tasks t
-         JOIN space_runners a ON a.space_id = t.space_id AND a.runner_id = ?1
-         JOIN spaces s ON s.id = t.space_id AND s.runner_drop_before = t.fence
-         WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
-           AND t.instance IS NOT NULL",
+        "SELECT
+           (SELECT COUNT(*) FROM runner_tasks t
+            JOIN space_runners a ON a.space_id = t.space_id AND a.runner_id = ?1
+            JOIN spaces s ON s.id = t.space_id AND s.runner_drop_before = t.fence
+            WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
+              AND t.instance IS NOT NULL)
+         + (SELECT COUNT(*) FROM runner_tasks t
+            JOIN chat_scopes c ON c.scope_id = t.space_id AND c.runner_id = ?1
+              AND c.runner_drop_before = t.fence
+            WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
+              AND t.instance IS NOT NULL)",
         params![runner_id, key],
         |row| row.get(0),
     )
@@ -721,7 +751,7 @@ fn running_tasks_in(conn: &Connection, runner_id: &str, key: &str) -> rusqlite::
 
 /// `platform`: what the runner last reported about its host
 /// ([`crate::runner_caps::platform_value`]), read from the database.
-fn view(
+pub(crate) fn view(
     runner: &RegisteredRunner,
     who: &Human,
     state: &AppState,
@@ -850,7 +880,7 @@ fn not_claimed_text(seen: Option<Option<(i64, bool)>>) -> String {
     }
 }
 
-const NO_RUNNER: &str = "no such runner";
+pub(crate) const NO_RUNNER: &str = "no such runner";
 
 /// A runner `who` may see; 404 otherwise.
 async fn visible_runner(state: &AppState, id: &str, who: &Human) -> ApiResult<RegisteredRunner> {

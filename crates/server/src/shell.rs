@@ -333,7 +333,8 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
         .query_row(
             "SELECT r.name, r.visibility, r.owner_id, r.built_in, r.shell_mode, r.shell_approver,
                     o.shell_mode, o.shell_approver,
-                    (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id),
+                    (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
+                      + (SELECT COUNT(*) FROM chat_scopes c WHERE c.runner_id = r.id),
                     s.runner_drop_before, r.id, o.updated_at, s.shell_policy_revision,
                     r.shell_policy_revision
              FROM space_runners a
@@ -1358,9 +1359,13 @@ async fn runner_view(state: &AppState, rid: &str, who: &Human) -> ApiResult<Valu
                 "downgraded_reason": p.as_ref().and_then(|p| p.downgraded),
             }));
         }
+        // How many Chats it serves (a count: whose Chat is nobody else's to
+        // know). The built-in runner counts them in its "exactly one" rules.
+        let chats = crate::scope::chats_attached_in(&conn, &rid)?;
         Ok(json!({
             "runner_id": rid,
             "runner_name": name,
+            "chats": chats,
             "visibility": visibility,
             "built_in": built_in,
             "default": {"shell_mode": Mode::parse(&mode), "approver": Approver::parse(&approver)},

@@ -80,6 +80,17 @@ pub(crate) fn router() -> Router<AppState> {
 /// The scope's generation when `actor` may choose its folder now: the Space's
 /// owner (for a Space).
 fn guard_in(tx: &rusqlite::Connection, scope: &str, actor: &str) -> rusqlite::Result<Option<i64>> {
+    use rusqlite::OptionalExtension;
+    if crate::scope::Scope::is_chat_id(scope) {
+        // A Chat's folder is its owner's alone: no one else, no admin.
+        return tx
+            .query_row(
+                "SELECT runner_generation FROM chat_scopes WHERE scope_id = ?1 AND user_id = ?2",
+                rusqlite::params![scope, actor],
+                |r| r.get(0),
+            )
+            .optional();
+    }
     Ok(match Db::assignment_owner(tx, scope, actor)? {
         Some((true, generation)) => Some(generation),
         _ => None,
@@ -90,14 +101,16 @@ fn guard_in(tx: &rusqlite::Connection, scope: &str, actor: &str) -> rusqlite::Re
 /// changed. The new generation.
 fn bump_in(tx: &rusqlite::Connection, scope: &str) -> rusqlite::Result<Option<i64>> {
     use rusqlite::OptionalExtension;
-    tx.query_row(
+    let table = if crate::scope::Scope::is_chat_id(scope) {
+        "UPDATE chat_scopes SET runner_generation = runner_generation + 1,
+             runner_drop_before = runner_generation + 1
+         WHERE scope_id = ?1 RETURNING runner_generation"
+    } else {
         "UPDATE spaces SET runner_generation = runner_generation + 1,
              runner_drop_before = runner_generation + 1
-         WHERE id = ?1 RETURNING runner_generation",
-        [scope],
-        |r| r.get(0),
-    )
-    .optional()
+         WHERE id = ?1 RETURNING runner_generation"
+    };
+    tx.query_row(table, [scope], |r| r.get(0)).optional()
 }
 
 fn gone() -> ApiError {
@@ -105,7 +118,7 @@ fn gone() -> ApiError {
 }
 
 fn stale() -> ApiError {
-    ApiError::conflict("this Space's runner assignment changed; nothing was changed")
+    ApiError::conflict("this runner assignment changed; nothing was changed")
         .with_code("assignment_changed")
 }
 
@@ -114,7 +127,7 @@ fn update_required() -> ApiError {
 }
 
 fn no_runner() -> ApiError {
-    ApiError::conflict("this Space has no runner").with_code("runner_not_configured")
+    ApiError::conflict("there is no runner attached here").with_code("runner_not_configured")
 }
 
 // ---- the runner's answers ----
@@ -332,6 +345,13 @@ pub(crate) async fn clear_folder(
     actor: &str,
     revision: i64,
 ) -> ApiResult<i64> {
+    if crate::scope::Scope::is_chat_id(scope) {
+        // A Chat has no default folder: to have none, detach the runner.
+        return Err(ApiError::conflict(
+            "a Chat's runner always needs a folder; detach the runner instead",
+        )
+        .with_code("folder_required"));
+    }
     let (scope_id, actor_id) = (scope.to_owned(), actor.to_owned());
     let (new_generation, ended) = db(state, move |db| {
         let mut conn = db.lock();

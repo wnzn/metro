@@ -15,6 +15,7 @@ pub mod attachments;
 pub mod auth;
 pub mod browser;
 pub mod chat_clear;
+pub mod chat_runner;
 pub mod chat_threads;
 pub mod compaction;
 pub mod config;
@@ -420,6 +421,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::spaces::router())
         .merge(crate::files::router())
         .merge(crate::folders::router())
+        .merge(crate::chat_runner::router())
         .merge(crate::icons::router())
         .merge(crate::usage::router())
         .merge(crate::space_agents::router())

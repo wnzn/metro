@@ -105,8 +105,18 @@ pub(crate) fn queue_version_in(
                 },
             )
             .optional(),
-        // Chat scopes arrive with their table; until then nothing serves one.
-        Kind::Chat => Ok(None),
+        Kind::Chat => conn
+            .query_row(
+                "SELECT runner_generation, runner_drop_before FROM chat_scopes WHERE scope_id = ?1",
+                [scope_id],
+                |r| {
+                    Ok(RunnerVersion {
+                        generation: r.get::<_, i64>(0)? as u64,
+                        drop_before: r.get::<_, i64>(1)? as u64,
+                    })
+                },
+            )
+            .optional(),
     }
 }
 
@@ -128,7 +138,14 @@ pub(crate) fn assignment_in(
             )
             .optional()?
             .and_then(|(key, fence)| key.map(|k| (k, fence)))),
-        Kind::Chat => Ok(None),
+        Kind::Chat => Ok(conn
+            .query_row(
+                "SELECT runner_id, runner_drop_before FROM chat_scopes WHERE scope_id = ?1",
+                [scope_id],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?
+            .and_then(|(runner, fence)| runner.map(|id| (format!("runner:{id}"), fence)))),
     }
 }
 
@@ -148,7 +165,11 @@ pub(crate) fn served_by_runner_in(
     let mut stmt = conn.prepare_cached(
         "SELECT s.id, s.runner_generation, s.runner_drop_before
          FROM space_runners a JOIN spaces s ON s.id = a.space_id
-         WHERE a.runner_id = ?1 ORDER BY s.id",
+         WHERE a.runner_id = ?1
+         UNION ALL
+         SELECT scope_id, runner_generation, runner_drop_before
+         FROM chat_scopes WHERE runner_id = ?1
+         ORDER BY 1",
     )?;
     stmt.query_map(params![runner_id], |r| {
         Ok(Served {
@@ -158,6 +179,80 @@ pub(crate) fn served_by_runner_in(
         })
     })?
     .collect()
+}
+
+// ---- Chat scopes ----
+
+/// A person's Chat as a scope: one row per person, created at their first
+/// attach and kept after a detach (`runner_id` null), so its generation only
+/// goes up and a late job or report for an old attachment can never match a
+/// new one. The scope id is random and opaque.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChatScope {
+    pub user_id: String,
+    pub scope_id: String,
+    pub runner_id: Option<String>,
+    pub generation: i64,
+}
+
+fn row_chat(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatScope> {
+    Ok(ChatScope {
+        user_id: r.get(0)?,
+        scope_id: r.get(1)?,
+        runner_id: r.get(2)?,
+        generation: r.get(3)?,
+    })
+}
+
+const CHAT_COLUMNS: &str = "user_id, scope_id, runner_id, runner_generation";
+
+pub(crate) fn chat_scope_of_user_in(
+    conn: &Connection,
+    user_id: &str,
+) -> rusqlite::Result<Option<ChatScope>> {
+    conn.query_row(
+        &format!("SELECT {CHAT_COLUMNS} FROM chat_scopes WHERE user_id = ?1"),
+        [user_id],
+        row_chat,
+    )
+    .optional()
+}
+
+/// The person's Chat scope, created now if they never had one.
+pub(crate) fn ensure_chat_scope_in(tx: &Connection, user_id: &str) -> rusqlite::Result<ChatScope> {
+    if let Some(c) = chat_scope_of_user_in(tx, user_id)? {
+        return Ok(c);
+    }
+    let scope_id = format!("{CHAT_PREFIX}{}", crate::db::short_id());
+    tx.execute(
+        "INSERT INTO chat_scopes (user_id, scope_id) VALUES (?1, ?2)",
+        params![user_id, scope_id],
+    )?;
+    Ok(ChatScope {
+        user_id: user_id.to_owned(),
+        scope_id,
+        runner_id: None,
+        generation: 0,
+    })
+}
+
+/// Whose Chat the scope is.
+pub(crate) fn chat_owner_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT user_id FROM chat_scopes WHERE scope_id = ?1",
+        [scope_id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// How many Chats the runner serves.
+pub(crate) fn chats_attached_in(conn: &Connection, runner_id: &str) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM chat_scopes WHERE runner_id = ?1",
+        [runner_id],
+        |r| r.get(0),
+    )
 }
 
 // ---- folders ----
@@ -196,6 +291,23 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
          CREATE TRIGGER IF NOT EXISTS scope_folders_space_deleted
          AFTER DELETE ON spaces BEGIN
              DELETE FROM scope_folders WHERE scope_id = OLD.id;
+         END;
+         CREATE TABLE IF NOT EXISTS chat_scopes (
+             user_id            TEXT PRIMARY KEY NOT NULL,
+             scope_id           TEXT NOT NULL UNIQUE,
+             runner_id          TEXT REFERENCES runners (id),
+             attached_at        INTEGER,
+             runner_generation  INTEGER NOT NULL DEFAULT 0,
+             runner_drop_before INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS chat_scopes_runner ON chat_scopes (runner_id);
+         CREATE TRIGGER IF NOT EXISTS scope_folders_chat_moved
+         AFTER UPDATE OF runner_id ON chat_scopes BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.scope_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS scope_folders_chat_deleted
+         AFTER DELETE ON chat_scopes BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.scope_id;
          END;",
     )
 }

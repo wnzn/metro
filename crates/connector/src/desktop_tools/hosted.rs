@@ -502,11 +502,16 @@ impl Hosted {
                 "the Metro server sent no attachment list".into(),
             ));
         };
-        Ok(list
+        let mut ids: Vec<String> = list
             .iter()
             .filter_map(|x| x.get("space_id").and_then(Value::as_str))
             .map(str::to_owned)
-            .collect())
+            .collect();
+        // A Chat served by this runner counts as an attachment too (its
+        // number only; whose it is isn't for anyone to know).
+        let chats = v.get("chats").and_then(Value::as_u64).unwrap_or(0);
+        ids.extend((0..chats).map(|_| "chat".to_owned()));
+        Ok(ids)
     }
 
     /// Use a separate route so an older server cannot ignore the guard.

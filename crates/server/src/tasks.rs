@@ -97,6 +97,7 @@ const EVENT_TAIL_BYTES: usize = 2_048;
 const TITLE_BYTES: usize = 60;
 
 pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
+    drop_spaces_reference(conn)?;
     init_tables(conn)?;
     paging::init(conn)?;
     terminal_receipts::init(conn)?;
@@ -146,11 +147,76 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// 0.7.5: a task may belong to a Chat scope, which has no row in `spaces`.
+/// A database that has the table with its old `REFERENCES spaces` gets it
+/// rebuilt without that, once: the stored statement is used as is (so every
+/// column the later migrations added, and every `CHECK`, survives), the rows
+/// are copied, and the indexes and triggers are made again by `init`.
+fn drop_spaces_reference(conn: &Connection) -> rusqlite::Result<()> {
+    let ddl: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runner_tasks'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(ddl) = ddl.filter(|d| d.contains("REFERENCES spaces")) else {
+        return Ok(());
+    };
+    let upgrade_error =
+        |m: &str| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(1), Some(m.to_owned()));
+    let new_ddl = ddl
+        .replacen("runner_tasks", "runner_tasks_unreferenced", 1)
+        .replace(" REFERENCES spaces (id)", "")
+        .replace(" REFERENCES spaces(id)", "");
+    if new_ddl.contains("REFERENCES spaces") {
+        return Err(upgrade_error("unexpected runner_tasks definition"));
+    }
+    let foreign_keys: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    // Inside a transaction the pragma is a no-op, and dropping the table with
+    // foreign keys on would delete the wakes that follow its rows: refuse.
+    let off: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    if off != 0 {
+        return Err(upgrade_error(
+            "cannot rebuild runner_tasks inside a transaction",
+        ));
+    }
+    let rebuilt = conn
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             {new_ddl};
+             INSERT INTO runner_tasks_unreferenced SELECT * FROM runner_tasks;
+             DROP TABLE runner_tasks;
+             ALTER TABLE runner_tasks_unreferenced RENAME TO runner_tasks;"
+        ))
+        .and_then(|()| {
+            let broken: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM pragma_foreign_key_check WHERE parent = 'runner_tasks'",
+                [],
+                |r| r.get(0),
+            )?;
+            if broken == 0 {
+                conn.execute_batch("COMMIT;")
+            } else {
+                Err(upgrade_error("rebuilding runner_tasks broke a reference"))
+            }
+        });
+    if rebuilt.is_err() && !conn.is_autocommit() {
+        let _ = conn.execute_batch("ROLLBACK;");
+    }
+    conn.execute_batch(&format!("PRAGMA foreign_keys = {foreign_keys};"))?;
+    rebuilt
+}
+
 fn init_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS runner_tasks (
              id             TEXT PRIMARY KEY NOT NULL,
-             space_id       TEXT NOT NULL REFERENCES spaces (id),
+             -- A Space id, or a Chat scope id (`c-...`): the origin
+             -- conversation is `room_id` (a Chat's thread id, or `main`).
+             -- No reference to `spaces`: a Chat scope isn't one.
+             space_id       TEXT NOT NULL,
              room_id        TEXT NOT NULL,
              started_by     TEXT NOT NULL,
              agent_id       TEXT NOT NULL,
@@ -1072,6 +1138,25 @@ pub fn end_in(tx: &Connection, id: &str, end: End) -> anyhow::Result<Option<Task
         return Ok(None);
     }
     let row = get_in(tx, id)?.expect("row just updated");
+    if crate::scope::Scope::is_chat_id(&row.space_id) {
+        // A Chat's task ends here like any other, but it has no room to tell:
+        // its event and wake belong to the Chat conversation.
+        return Ok(Some(TaskEnded {
+            task_id: row.id.clone(),
+            runner_key: row.runner_key.clone(),
+            space_id: row.space_id.clone(),
+            room_id: row.room_id.clone(),
+            event_id: None,
+            started_by: row.started_by.clone(),
+            agent_id: row.agent_id.clone(),
+            run_id: row.run_id.clone(),
+            state: row.state,
+            stop_reason: row.stop_reason.clone(),
+            stop_by_run: row.stop_by_run.clone(),
+            wake: Wake::None,
+            created_at: now,
+        }));
+    }
     let mut wake = end.wake.unwrap_or_else(|| {
         if !row.start_ack {
             // The start result wasn't processed: the start tool reports the
@@ -1461,19 +1546,65 @@ pub(crate) fn room_deleted(tx: &Connection, sid: &str, rid: &str) -> rusqlite::R
     Ok(())
 }
 
+/// The origin conversation of a Chat task that belongs to the main Chat.
+pub const CHAT_MAIN: &str = "main";
+
+/// A Chat conversation deleted (a Chat thread deleted, or the main Chat or a
+/// thread cleared): its task records go like a room's do, with no event and
+/// no wake (the conversation they would wake is gone). The runner stops them
+/// at its next report. `thread`: the Chat thread, or `None` for the main
+/// Chat. Call it in the transaction that deletes the conversation's events.
+pub(crate) fn chat_conversation_deleted(
+    tx: &Connection,
+    user_id: &str,
+    thread: Option<&str>,
+) -> rusqlite::Result<()> {
+    let Some(chat) = crate::scope::chat_scope_of_user_in(tx, user_id)? else {
+        return Ok(());
+    };
+    tx.execute(
+        "DELETE FROM runner_tasks WHERE space_id = ?1 AND room_id = ?2",
+        params![chat.scope_id, thread.unwrap_or(CHAT_MAIN)],
+    )?;
+    Ok(())
+}
+
 /// Live tasks whose Space's current runner or fence no longer matches the
 /// row (`sid`: one Space, or every Space).
 fn fenced_off_in(tx: &Connection, sid: Option<&str>) -> rusqlite::Result<Vec<String>> {
+    // A scope is a Space or a Chat: its current runner and fence come from
+    // `scope`, never from joining one table.
     let mut stmt = tx.prepare(&format!(
-        "SELECT t.id FROM runner_tasks t JOIN spaces s ON s.id = t.space_id
-         LEFT JOIN space_runners a ON a.space_id = t.space_id
-         WHERE t.state IN {LIVE} AND (?1 IS NULL OR t.space_id = ?1)
-           AND (s.runner_drop_before <> t.fence
-                OR t.runner_key IS NOT CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
-                                            WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END)"
+        "SELECT t.id, t.space_id, t.runner_key, t.fence FROM runner_tasks t
+         WHERE t.state IN {LIVE} AND (?1 IS NULL OR t.space_id = ?1)"
     ))?;
-    let ids = stmt.query_map([sid], |r| r.get::<_, String>(0))?;
-    ids.collect()
+    let rows = stmt
+        .query_map([sid], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut ids = Vec::new();
+    for (id, scope, key, fence) in rows {
+        let current = crate::scope::assignment_in(tx, &scope)?;
+        // A task of a Space that no longer exists has no fence to match.
+        let exists = match crate::scope::Scope::is_chat_id(&scope) {
+            true => crate::scope::chat_owner_in(tx, &scope)?.is_some(),
+            false => crate::scope::queue_version_in(tx, &scope)?.is_some(),
+        };
+        if exists
+            && current
+                .as_ref()
+                .is_none_or(|(k, f)| *k != key || *f != fence)
+        {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 fn end_runner_changed(tx: &Connection, ids: &[String]) -> anyhow::Result<Vec<TaskEnded>> {

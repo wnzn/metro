@@ -247,6 +247,10 @@ pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option
 
 /// The runner key serving `sid` and, for a dedicated token, its generation.
 fn runner_of(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    if crate::scope::Scope::is_chat_id(sid) {
+        // A Chat is served by a registered runner only.
+        return Ok(crate::scope::assignment_in(conn, sid)?.map(|(key, _)| (key, None)));
+    }
     Ok(conn
         .query_row(
             "SELECT a.runner_id, s.runner_token_hash IS NOT NULL, s.runner_generation
@@ -376,6 +380,7 @@ fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
         .query_row(
             "SELECT r.id, r.name, r.built_in,
                     (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
+                      + (SELECT COUNT(*) FROM chat_scopes c WHERE c.runner_id = r.id)
              FROM space_runners a JOIN runners r ON r.id = a.runner_id WHERE a.space_id = ?1",
             [sid],
             |r| {
