@@ -1,7 +1,10 @@
-# New in Metro 0.7.4 — draft, not released
+# New in Metro 0.7.4
 
-These changes are in the source, not released. [Metro 0.7.3](released-0.7.3.md)
-is still the current release.
+[Download Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)
+or see [Install](install.md) and [Deploy](deploy.md). This release builds
+on [Metro 0.7.3](released-0.7.3.md). See the
+[release record](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
+for publication checks and release CI.
 
 ## Agents can read Metro's docs
 
@@ -83,7 +86,7 @@ used scripted models. The
 [task checks](acceptance.md#source-only-background-tasks-and-agent-commands-2026-12-01)
 covered Linux runners, the web app and the Docker network difference.
 The [PR checks](acceptance.md#pr-39-ci-follow-up-2026-12-01) also covered
-built-in tasks on automated native Windows. These aren't checks of
-published packages. Manual native desktop task use on Linux, Windows
-and macOS, macOS crash behavior, and built-in lost-acknowledgement and
-restart fault injection remain unverified.
+built-in tasks on automated native Windows. These local and PR checks
+didn't use published packages. Manual native desktop task use on Linux,
+Windows and macOS, macOS crash behavior, and built-in
+lost-acknowledgement and restart fault injection remain unverified.

@@ -185,7 +185,7 @@ shell commands require approval.
 
 ## Task endings in the transcript
 
-**In the source, not released.** A [background task's](spaces.md#background-tasks)
+**Since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
 origin room or thread shows an activity row when Metro records its end
 (`task_ended`), with the outcome, exit code or signal when known, and
 who stopped it when applicable. **Show task** opens its card in the

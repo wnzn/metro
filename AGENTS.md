@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.3](docs/released-0.7.3.md); for later changes, see
+[New in Metro 0.7.4](docs/released-0.7.4.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -144,7 +144,7 @@ The rules describe the current source. For the published changes, see
     (`agent_space_search_v071`).
   - 0.7.3: `browser` to every readable list
     (`agent_browser_tool_v073`). Owners can remove it after the upgrade.
-  - 0.7.4 source, not released: `workspace.tasks` on readable lists
+  - 0.7.4: `workspace.tasks` on readable lists
     already holding `workspace.shell` (`agent_task_tools_v074`).
 
   Shell and browser stay gated by their own policies below.
@@ -913,7 +913,7 @@ The rules describe the current source. For the published changes, see
   process started just before job-object assignment can escape (known
   limit).
 
-#### Background tasks (in the source, not released)
+#### Background tasks (since 0.7.4)
 
 - Report sanitized runner platform (OS, version or distro, architecture,
   shell and sandbox when known) for the current runner, never the
@@ -1100,21 +1100,22 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.3**, stable GitHub release `v0.7.3`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.3, 2026-11-30T22:29:14Z),
-  tag on `8b2ce30` (PR #37), made by CI run 46521888001, with 22 assets,
+- **Current release: Metro 0.7.4**, stable GitHub release `v0.7.4`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.4, 2026-12-01T16:58:51Z),
+  tag on `6483974` (PR #39), made by CI run 46690989638, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-073-2026-11-30-github-release-v073)):
-  `Metro-0.7.3-linux-x64.tar.gz`, `Metro-0.7.3-windows-x64.zip`,
-  `Metro-0.7.3-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.3-macos-arm64.tar.gz`, `Metro-runner-0.7.3-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074)):
+  `Metro-0.7.4-linux-x64.tar.gz`, `Metro-0.7.4-windows-x64.zip`,
+  `Metro-0.7.4-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.4-macos-arm64.tar.gz`, `Metro-runner-0.7.4-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.3`, `ghcr.io/wnzn/metro-runner:v0.7.3`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.3` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.4`, `ghcr.io/wnzn/metro-runner:v0.7.4`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
   archive is ad hoc signed.
-- Earlier releases (0.7.2 on `df93255`, 0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
+- Earlier releases (0.7.3 on `8b2ce30`, 0.7.2 on `df93255`,
+  0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
   0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
   0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and
