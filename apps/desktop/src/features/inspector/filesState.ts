@@ -22,14 +22,16 @@ export const MAX_SAVE_BYTES = 1024 * 1024;
 /** What a failed read or save means for the person: one short title and what to do. */
 export type FilesProblem = { title: string; text: string; retry: boolean; runnerSettings?: boolean };
 
-export function filesProblem(p: Problem): FilesProblem {
+export function filesProblem(p: Problem, subject: "folder" | "file" = "folder"): FilesProblem {
   if (p.offline) return { title: "Metro didn't answer", text: "Check your connection, then try again.", retry: true };
   switch (p.status) {
     case 409: return /no runner/i.test(p.message)
       ? { title: "No runner", text: "Files live on the Space's runner. The owner can attach one.", retry: false, runnerSettings: true }
       : { title: "The runner changed", text: "The Space's runner was replaced or its token rotated. Try again.", retry: true };
     case 404: return { title: "Not available", text: "You may no longer be a member of this Space, or this server can't browse files.", retry: false };
-    case 422: return { title: "Can't open this", text: "It may be missing, not allowed, or not that kind of item.", retry: true };
+    case 422: return subject === "file"
+      ? { title: "Can't open this", text: "It may be missing, not allowed, or not UTF-8 text. Files only opens (and never rewrites) text it can read exactly.", retry: true }
+      : { title: "Can't open this", text: "It may be missing, not allowed, or not that kind of item.", retry: true };
     case 429: return { title: "The runner is busy", text: "Too many requests are waiting. Try again in a moment.", retry: true };
     case 504: return { title: "The runner didn't answer", text: "It may be offline or busy. Try again when it's back.", retry: true };
     case 502: return { title: "The runner's answer was unreadable", text: "Try again. If it keeps happening, update the runner.", retry: true };
@@ -40,16 +42,71 @@ export function filesProblem(p: Problem): FilesProblem {
 
 // ---------------------------------------------------------------- text
 
-/** The line endings a file uses: CRLF only when every line break is one. The editor works in LF. */
-export function eolOf(text: string): "\n" | "\r\n" {
-  return text.includes("\r\n") && !/(?:^|[^\r])\n/.test(text) ? "\r\n" : "\n";
+/**
+ * How a file's bytes map to the editor's text, so a save changes only what
+ * was edited. The editor works in LF with no byte order mark, so the file's
+ * own line endings (one per line break, CRLF and LF may mix), its BOM and
+ * whether it ends in a newline are kept here and put back on save.
+ * `locked` is why a file can't be edited without changing something the
+ * editor can't hold (null when it can).
+ */
+export type Layout = {
+  bom: boolean;
+  /** The text the editor shows: LF only, no BOM. */
+  text: string;
+  /** The editor's lines of `text`, as they were opened. */
+  lines: string[];
+  /** The ending after each line but the last (a file without a final newline has an empty last line only when it ends in one). */
+  ends: ("\n" | "\r\n")[];
+  /** What new line breaks use: CRLF when most of the file's do. */
+  dominant: "\n" | "\r\n";
+  locked: string | null;
+};
+
+export function layoutOf(file: string): Layout {
+  const bom = file.startsWith("\uFEFF");
+  const body = bom ? file.slice(1) : file;
+  const lines: string[] = [];
+  const ends: ("\n" | "\r\n")[] = [];
+  let crlf = 0, start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== "\n") continue;
+    const cr = i > start && body[i - 1] === "\r";
+    lines.push(body.slice(start, cr ? i - 1 : i));
+    ends.push(cr ? "\r\n" : "\n");
+    if (cr) crlf++;
+    start = i + 1;
+  }
+  lines.push(body.slice(start));
+  let locked: string | null = null;
+  // A lone CR (an old Mac line break) or a NUL can't be shown or kept by the editor.
+  if (/\r(?!\n)/.test(body.replace(/\r\n/g, ""))) locked = "This file has old-style line breaks (a lone CR) that the editor can't keep, so it's shown read only.";
+  else if (body.includes("\u0000")) locked = "This file contains NUL characters that the editor can't keep, so it's shown read only.";
+  return { bom, text: lines.join("\n"), lines, ends, dominant: crlf * 2 > ends.length ? "\r\n" : "\n", locked };
 }
 
-/** What the editor shows for a file's text. */
-export const forEditor = (text: string) => text.replace(/\r\n/g, "\n");
-
-/** What a save writes for the editor's text: the file's own line endings. */
-export const forFile = (text: string, eol: "\n" | "\r\n") => eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text;
+/**
+ * The file's bytes for the editor's `text`: lines that weren't edited keep
+ * their own ending, the BOM and the (missing) final newline stay, and only
+ * lines the edit added take the file's dominant ending.
+ */
+export function forFile(text: string, layout: Layout): string {
+  const now = text.split("\n"), was = layout.lines;
+  let head = 0;
+  while (head < now.length && head < was.length && now[head] === was[head]) head++;
+  let tail = 0;
+  while (tail < now.length - head && tail < was.length - head && now[now.length - 1 - tail] === was[was.length - 1 - tail]) tail++;
+  const endOf = (i: number): string => {
+    if (i >= now.length - 1) return "";
+    if (i < head) return layout.ends[i] ?? layout.dominant;
+    if (i >= now.length - tail) return layout.ends[was.length - (now.length - i)] ?? layout.dominant;
+    // Inside the edit: line for line when the count is the same, else the file's usual ending.
+    return now.length === was.length ? layout.ends[i] ?? layout.dominant : layout.dominant;
+  };
+  let out = layout.bom ? "\uFEFF" : "";
+  for (let i = 0; i < now.length; i++) out += now[i] + endOf(i);
+  return out;
+}
 
 /** Bytes of `text` as UTF-8. */
 export function utf8Length(text: string): number {
@@ -66,9 +123,11 @@ export function utf8Length(text: string): number {
 
 // ---------------------------------------------------------------- open files
 
-/** Why a save didn't happen: the file changed on the runner, the runner can't check that, or something else. */
+/** Why a save didn't happen: the file changed on the runner, the runner can't check that, nobody can say what happened, or something else. */
 export type SaveProblem =
   | { kind: "conflict" }
+  /** No answer came back: the runner may or may not have written the file. */
+  | { kind: "unknown" }
   | { kind: "unchecked" }
   | { kind: "error"; problem: FilesProblem };
 
@@ -77,7 +136,8 @@ export type OpenFile = {
   path: string;
   /** The file as the runner last had it, as opened or last saved. */
   base: { text: string; sha256: string | null; size: number | null; editable: boolean; truncated: boolean };
-  eol: "\n" | "\r\n";
+  /** How the file's bytes map to the editor's text (line endings, BOM). */
+  layout: Layout;
   /** The editor's text (LF). */
   text: string;
   editing: boolean;
@@ -96,11 +156,14 @@ onSpacePurged(sid => files.set(Object.fromEntries(Object.entries(files()).filter
 export const openFileOf = (spaceId: string, path: string): OpenFile | null => files()[fileKey(spaceId, path)] ?? null;
 
 /** Edits not saved yet. */
-export const isDirty = (f: OpenFile | null | undefined): boolean => !!f && f.text !== forEditor(f.base.text);
+export const isDirty = (f: OpenFile | null | undefined): boolean => !!f && f.text !== f.layout.text;
 
 /** How many files in `spaceId` (every Space without it) have unsaved edits. */
 export const unsavedCount = (spaceId?: string): number =>
   Object.values(files()).filter(f => (!spaceId || f.spaceId === spaceId) && isDirty(f)).length;
+
+/** The files with unsaved edits, as `space path` for the quit dialog (every Space). */
+export const unsavedPaths = (): string[] => Object.values(files()).filter(isDirty).map(f => f.path);
 
 function update(spaceId: string, path: string, change: (f: OpenFile) => OpenFile) {
   const key = fileKey(spaceId, path);
@@ -116,12 +179,13 @@ function update(spaceId: string, path: string, change: (f: OpenFile) => OpenFile
 export function adopt(spaceId: string, path: string, preview: FilePreview) {
   const key = fileKey(spaceId, path);
   if (untracked(files)[key]) return;
+  const layout = layoutOf(preview.text);
   files.set({
     ...untracked(files),
     [key]: {
       spaceId, path,
-      base: { text: preview.text, sha256: preview.sha256, size: preview.size, editable: preview.editable, truncated: preview.truncated },
-      eol: eolOf(preview.text), text: forEditor(preview.text),
+      base: { text: preview.text, sha256: preview.sha256, size: preview.size, editable: preview.editable && layout.locked === null, truncated: preview.truncated },
+      layout, text: layout.text,
       editing: false, saving: false, saved: false, problem: null,
     },
   });
@@ -142,7 +206,7 @@ export const setText = (spaceId: string, path: string, text: string) =>
 
 /** Back to read only: what was typed is thrown away. */
 export const discardEdits = (spaceId: string, path: string) =>
-  update(spaceId, path, f => ({ ...f, editing: false, text: forEditor(f.base.text), saved: false, problem: null }));
+  update(spaceId, path, f => ({ ...f, editing: false, text: f.layout.text, saved: false, problem: null }));
 
 export const clearProblem = (spaceId: string, path: string) => update(spaceId, path, f => ({ ...f, problem: null }));
 
@@ -159,6 +223,10 @@ export function saveProblem(error: unknown): SaveProblem {
   if (known === "workspace_path_unavailable") {
     return { kind: "error", problem: { title: "Couldn't save this file", text: "It may be a folder or a link, not allowed, or not writable.", retry: false } };
   }
+  // No answer, a timeout, a runner swapped while it ran, a server error: the job may have run.
+  const status = error instanceof ApiError ? error.status : null;
+  const silent = error instanceof ApiError && (error.kind === "timeout" || error.kind === "network");
+  if (silent || status === 504 || status === 502 || (status !== null && status >= 500) || (status === 409 && known === "runner_changed")) return { kind: "unknown" };
   const p = filesProblem(problemOf(error));
   return { kind: "error", problem: { ...p, title: p.title === "Can't open this" ? "Couldn't save this file" : p.title } };
 }
@@ -173,7 +241,7 @@ export async function save(spaceId: string, path: string, opts: { overwrite?: bo
   const f = openFileOf(spaceId, path);
   const client = apiClient();
   if (!f || !client || f.saving || !f.editing) return false;
-  const content = forFile(f.text, f.eol);
+  const content = forFile(f.text, f.layout);
   if (utf8Length(content) > MAX_SAVE_BYTES) {
     update(spaceId, path, g => ({ ...g, problem: saveProblem(new ApiError("http", "too large", 413, { code: "file_too_large" })) }));
     return false;
@@ -192,6 +260,7 @@ export async function save(spaceId: string, path: string, opts: { overwrite?: bo
       ...g, saving: false, saved: true, problem: null,
       // What the runner holds now; edits typed while it saved stay as unsaved ones.
       base: { ...g.base, text: content, sha256: saved.sha256, size: saved.bytes, editable: true, truncated: false },
+      layout: layoutOf(content),
     }));
     return true;
   } catch (error) {

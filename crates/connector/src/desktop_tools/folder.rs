@@ -740,6 +740,35 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_utf8_is_never_read_so_it_can_never_be_overwritten_lossily() {
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        for (name, bytes) in [
+            ("bad.bin", &b"f\xffo"[..]),
+            ("cont.txt", &b"a\x80b"[..]),
+            ("utf16.txt", &b"\xff\xfea\x00b\x00"[..]),
+            ("latin1.txt", &b"caf\xe9\n"[..]),
+        ] {
+            std::fs::write(ws.join(name), bytes).unwrap();
+            assert!(
+                matches!(folder(&ws).read(name), Err(FolderError::Unsupported(_))),
+                "{name}"
+            );
+        }
+        // Cut inside a multi-byte character at the limit: a valid prefix, said to be cut.
+        let mut big = "a".repeat(MAX_READ_BYTES - 1).into_bytes();
+        big.extend("é".as_bytes());
+        std::fs::write(ws.join("big.txt"), &big).unwrap();
+        let c = folder(&ws).read("big.txt").unwrap();
+        assert!(c.truncated && c.text.len() == MAX_READ_BYTES - 1);
+        let mut late = vec![b'a'; MAX_READ_BYTES];
+        late.push(0xff);
+        std::fs::write(ws.join("late.txt"), &late).unwrap();
+        assert!(folder(&ws).read("late.txt").unwrap().truncated);
+    }
+
+    #[test]
     fn a_checked_write_needs_the_bytes_it_opened() {
         use metro_runner_ext::files::sha256_hex;
         let t = tempfile::tempdir().unwrap();

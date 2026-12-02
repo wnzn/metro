@@ -2348,6 +2348,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_read_job_refuses_text_that_is_not_utf8_instead_of_replacing_bytes() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let default = spaces_path(&s.root_path, "http://127.0.0.1:9", "alice").join("s-a");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(default.join("latin1.txt"), b"caf\xe9").unwrap();
+        let (ok, out) = call(&s, "workspace.read", json!({"path": "latin1.txt"})).await;
+        assert!(!ok && !out.contains('\u{fffd}'), "{out}");
+    }
+
+    #[tokio::test]
     async fn a_write_job_with_a_hash_conflicts_when_the_file_changed() {
         use metro_runner_ext::files::{CONFLICT_MARKER, sha256_hex};
         let t = tempfile::tempdir().unwrap();

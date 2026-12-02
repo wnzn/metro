@@ -814,6 +814,35 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_not_utf8_is_never_read_so_it_can_never_be_overwritten_lossily() {
+        let (_o, r, w) = ws();
+        // Invalid UTF-8 anywhere, a lone continuation byte, a UTF-16 file and Latin-1 text.
+        for (name, bytes) in [
+            ("bad.bin", &b"f\xffo"[..]),
+            ("cont.txt", &b"a\x80b"[..]),
+            ("utf16.txt", &b"\xff\xfea\x00b\x00"[..]),
+            ("latin1.txt", &b"caf\xe9\n"[..]),
+        ] {
+            std::fs::write(r.path().join(name), bytes).unwrap();
+            assert!(
+                matches!(w.read(name), Err(ConfineError::Unsupported(_))),
+                "{name}"
+            );
+        }
+        // A read cut inside a multi-byte character at the limit keeps a valid prefix and says it is cut.
+        let mut big = "a".repeat(MAX_READ_BYTES - 1).into_bytes();
+        big.extend("é".as_bytes());
+        std::fs::write(r.path().join("big.txt"), &big).unwrap();
+        let c = w.read("big.txt").unwrap();
+        assert!(c.truncated && c.text.len() == MAX_READ_BYTES - 1);
+        // Bad bytes past the cut are never seen: still cut, so still never editable.
+        let mut late = vec![b'a'; MAX_READ_BYTES];
+        late.push(0xff);
+        std::fs::write(r.path().join("late.txt"), &late).unwrap();
+        assert!(w.read("late.txt").unwrap().truncated);
+    }
+
+    #[test]
     fn a_checked_write_needs_the_bytes_it_opened() {
         use metro_runner_ext::files::sha256_hex;
         let (_o, r, w) = ws();

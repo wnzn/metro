@@ -8,7 +8,8 @@ import type { App } from "nsh/test";
 import { BASE, TOKENS, world } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
 import { parseCapabilities, parseContext, parseListing, parsePersonalUsage, parsePreview, parseSaved } from "../../api/inspector";
-import { eolOf, forEditor, forFile, utf8Length } from "./filesState";
+import { forFile, layoutOf, saveProblem, utf8Length } from "./filesState";
+import { ApiError } from "../../api/client";
 import { sortEntries } from "./FilesTab";
 import { binaryReason, workspaceFileIcon } from "../../ui/fileTypes";
 import { parseTaskPage } from "../../api/tasks";
@@ -1267,14 +1268,56 @@ test("Files: folders come first, then the sort key either way; what has no value
   expect(names("modified", true)).toEqual(["alpha", "Zed", "b.txt", "a2.txt", "a10.txt"]);
 });
 
-test("Files: line endings, UTF-8 size and which files are never text", () => {
-  expect(eolOf("a\r\nb\r\n")).toBe("\r\n");
-  expect(eolOf("a\nb\n")).toBe("\n");
-  expect(eolOf("a\r\nb\n")).toBe("\n");
-  expect(eolOf("")).toBe("\n");
-  expect(forEditor("a\r\nb")).toBe("a\nb");
-  expect(forFile("a\nb\n", "\r\n")).toBe("a\r\nb\r\n");
-  expect(forFile("a\nb\n", "\n")).toBe("a\nb\n");
+/** The file as bytes after the editor changed its text from `from` to `to`. */
+const saved = (from: string, to: string) => forFile(to, layoutOf(from));
+
+test("Files: an edit changes only the edited line; every other line keeps its own ending, the BOM and the missing final newline stay", () => {
+  // Unchanged text comes back byte for byte, whatever the file mixes.
+  for (const file of ["", "a", "a\n", "a\r\nb\nc\r\nd", "\uFEFFa\r\nb\n", "\n\n\r\n\r\n", "a\r\nb\r\n", "x\ny", "\uFEFF"]) {
+    expect(saved(file, layoutOf(file).text)).toBe(file);
+  }
+  const mixed = "one\r\ntwo\nthree\r\nfour\nfive";
+  const text = layoutOf(mixed).text;
+  expect(text).toBe("one\ntwo\nthree\nfour\nfive");
+  // One line edited, at the start, middle or end (no final newline stays missing).
+  expect(saved(mixed, text.replace("one", "ONE"))).toBe("ONE\r\ntwo\nthree\r\nfour\nfive");
+  expect(saved(mixed, text.replace("three", "THREE"))).toBe("one\r\ntwo\nTHREE\r\nfour\nfive");
+  expect(saved(mixed, text.replace("five", "FIVE"))).toBe("one\r\ntwo\nthree\r\nfour\nFIVE");
+  // Lines added take the file's usual ending (LF here: CRLF is only two of four); removed lines take their ending with them.
+  expect(saved(mixed, text.replace("two\n", "two\nnew\n"))).toBe("one\r\ntwo\nnew\nthree\r\nfour\nfive");
+  expect(saved(mixed, "one\ntwo\nthree\nfour\nfive\nsix")).toBe("one\r\ntwo\nthree\r\nfour\nfive\nsix");
+  expect(saved("a\r\nb\r\nc\r\n", "a\nb\nc\nd\n")).toBe("a\r\nb\r\nc\r\nd\r\n");
+  expect(saved(mixed, "one\nthree\nfour\nfive")).toBe("one\r\nthree\r\nfour\nfive");
+  expect(saved(mixed, "one\ntwo\nthree\nfour\nfive\n")).toBe("one\r\ntwo\nthree\r\nfour\nfive\n");
+  // A BOM stays, and a file that ends in a newline keeps ending in it.
+  expect(saved("\uFEFFhi\r\nthere\r\n", "hello\nthere\n")).toBe("\uFEFFhello\r\nthere\r\n");
+  expect(saved("a\nb\n", "a\nB\n")).toBe("a\nB\n");
+  expect(saved("a\nb", "a\nB")).toBe("a\nB");
+  expect(saved("a\r\nb", "a\nB")).toBe("a\r\nB");
+  // The BOM never shows in the editor; line endings are not part of what it holds.
+  expect(layoutOf("\uFEFFx\r\ny").text).toBe("x\ny");
+  expect(layoutOf("a\r\nb\nc\r\n")).toMatchObject({ dominant: "\r\n", bom: false, locked: null });
+  expect(layoutOf("a\nb\nc\r\n").dominant).toBe("\n");
+  // What the editor can't hold is read only, with a reason, instead of being rewritten.
+  expect(layoutOf("a\rb\n").locked).toMatch(/lone CR/);
+  expect(layoutOf("a\r\nb\rc").locked).toMatch(/lone CR/);
+  expect(layoutOf("a\u0000b").locked).toMatch(/NUL/);
+  expect(layoutOf("a\r\nb\n\r\n").locked).toBeNull();
+});
+
+test("Files: a save that got no answer is 'not sure', never 'couldn't save'; a refusal the runner gave is", () => {
+  const http = (status: number, code?: string) => saveProblem(new ApiError("http", "x", status, code ? { code } : undefined));
+  for (const unsure of [saveProblem(new ApiError("timeout", "x")), saveProblem(new ApiError("network", "x")), http(504, "runner_timeout"), http(502), http(500), http(409, "runner_changed")]) {
+    expect(unsure.kind).toBe("unknown");
+  }
+  expect(http(409, "file_changed").kind).toBe("conflict");
+  expect(http(409, "conflict_check_unsupported").kind).toBe("unchecked");
+  for (const refused of [http(422, "workspace_path_unavailable"), http(413, "file_too_large"), http(429, "runner_queue_full"), http(404), http(409, "runner_not_configured")]) {
+    expect(refused.kind).toBe("error");
+  }
+});
+
+test("Files: UTF-8 size and which files are never text", () => {
   expect([utf8Length("a"), utf8Length("é"), utf8Length("€"), utf8Length("🚀")]).toEqual([1, 2, 3, 4]);
   expect(binaryReason("logo.PNG")).toMatch(/image/);
   expect(binaryReason("movie.mp4")).toMatch(/audio or video/);
@@ -1583,14 +1626,103 @@ test("Files: a save the runner refuses says why and keeps the edits", async () =
   await app.press("id:files-save");
   await app.waitFor("id:files-save-error >> text:Couldn't save this file");
   expect(app.shows("id:files-unsaved")).toBe(true);
-  w.saveFails = fail(504, "Workspace request timed out.", "runner_timeout");
-  await app.press("id:files-save-error-dismiss");
-  await app.press("id:files-save");
-  await app.waitFor("id:files-save-error >> text:The runner didn't answer");
   w.saveFails = null;
   await app.press("id:files-save-error-dismiss");
   await app.press("id:files-save");
   await app.waitFor("id:files-saved");
+});
+
+test("Files: a save that timed out says it may or may not have saved, and Save again can't clobber what did land", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  const put = routes["PUT /v1/spaces/acme/files/content"]!;
+  let landThenTimeOut = true;
+  routes["PUT /v1/spaces/acme/files/content"] = (req, url) => {
+    const answer = put(req, url);
+    // The runner wrote the file; the answer never came back.
+    return landThenTimeOut ? fail(504, "Workspace request timed out.", "runner_timeout") : answer;
+  };
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// maybe\n");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  await app.press("id:files-save");
+  await app.waitFor("id:files-unknown");
+  // Not "couldn't save", and the edits are kept.
+  expect(app.shows("id:files-save-error")).toBe(false);
+  expect(app.shows("id:files-conflict")).toBe(false);
+  expect(app.shows("id:files-unsaved")).toBe(true);
+  expect(w.text).toContain("// maybe");
+  // Save again names the old version: the file changed (it did land), so a conflict, not a blind overwrite.
+  landThenTimeOut = false;
+  await app.press("id:files-unknown-again");
+  await app.waitFor("id:files-conflict");
+  expect(w.puts).toHaveLength(2);
+  expect(w.puts[1].expected_sha256).toBe(HASH(1));
+  await app.press("id:files-conflict-reload");
+  await app.waitFor("text:/maybe/");
+  expect(app.shows("id:files-unsaved")).toBe(false);
+  // Reload straight from the "not sure" banner works too.
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// again\n");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  landThenTimeOut = true;
+  await app.press("id:files-save");
+  await app.waitFor("id:files-unknown");
+  await app.press("id:files-unknown-reload");
+  await app.waitFor("id:files-edit");
+  expect(app.shows("id:files-unknown")).toBe(false);
+});
+
+test("Files: editing one line of a file that mixes CRLF and LF, has a BOM and no final newline rewrites nothing else", async () => {
+  for (const original of ["one\r\ntwo\nthree\r\nfour\nfive", "\uFEFFone\r\ntwo\nthree", "a\r\nb\r\nc\n"]) {
+    const f = world();
+    const { w, routes } = workspace({ text: original });
+    standard(f, routes);
+    const app = await signIn(f);
+    await openMain(app);
+    await app.press("id:files-edit");
+    await app.type("id:files-preview-text", "Z");
+    await app.waitUntil(() => app.enabled("id:files-save"));
+    await app.press("id:files-save");
+    await app.waitFor("id:files-saved");
+    expect(w.puts).toHaveLength(1);
+    // Exactly one character was added; every ending, the BOM and the missing newline are as they were.
+    expect(w.puts[0].content.replace("Z", "")).toBe(original);
+    expect(w.puts[0].content.length).toBe(original.length + 1);
+  }
+});
+
+test("Files: a file the editor can't hold exactly (a lone CR) is read only, with the reason", async () => {
+  const f = world();
+  const { w, routes } = workspace({ text: "old\rmac\rfile" });
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  expect(app.enabled("id:files-edit")).toBe(false);
+  expect(app.texts().some(t => /lone CR/.test(t))).toBe(true);
+  expect(w.puts).toHaveLength(0);
+});
+
+test("Files: a file that isn't UTF-8 text is never opened, so it can't be edited or overwritten", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  routes["GET /v1/spaces/acme/files/content"] = () => fail(422, "the runner could not open this path; it may be missing, not allowed, or not the requested file type", "workspace_path_unavailable");
+  standard(f, routes);
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:src");
+  await app.press("id:files-entry:src");
+  await app.waitFor("id:files-entry:main.rs");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("id:files-preview-error");
+  expect(app.texts().some(t => /not UTF-8 text/.test(t))).toBe(true);
+  expect(app.shows("id:files-edit")).toBe(false);
+  expect(app.shows("id:files-save")).toBe(false);
+  expect(w.puts).toHaveLength(0);
 });
 
 test("Files: find marks matches in the open file, and Wrap is a switch", async () => {

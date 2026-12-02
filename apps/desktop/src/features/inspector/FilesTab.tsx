@@ -210,8 +210,8 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
 
 // ---------------------------------------------------------------- the list
 
-function ProblemNote(props: { problem: Problem | FilesProblem; onRetry: () => void; spaceId: string; owner: boolean; testID: string }) {
-  const p = (): FilesProblem => "title" in props.problem ? props.problem : filesProblem(props.problem);
+function ProblemNote(props: { problem: Problem | FilesProblem; file?: boolean; onRetry: () => void; spaceId: string; owner: boolean; testID: string }) {
+  const p = (): FilesProblem => "title" in props.problem ? props.problem : filesProblem(props.problem, props.file ? "file" : "folder");
   return (
     <InspectorNote testID={props.testID} tone={p().retry ? "danger" : "muted"} title={p().title} text={p().text}>
       <If when={p().retry}><Action compact testID={`${props.testID}-retry`} label="Try again" onPress={props.onRetry} /></If>
@@ -277,8 +277,9 @@ function Listing(props: {
 
 // ---------------------------------------------------------------- the open file
 
-function readOnlyReason(base: { editable: boolean; truncated: boolean; sha256: string | null }): string | null {
+function readOnlyReason(base: { editable: boolean; truncated: boolean; sha256: string | null }, locked: string | null): string | null {
   if (base.editable) return null;
+  if (locked) return locked;
   if (base.truncated) return "This file is longer than 1 MiB, so it's shown read only.";
   if (base.sha256 === null) return "This Metro server can't save files yet. Update it to edit.";
   return "This file can't be edited.";
@@ -325,7 +326,7 @@ function Detail(props: {
           {reason => <InspectorNote testID="files-binary" title="Preview only" text={reason()} />}
         </If>
         <If when={!binary() && props.preview?.state === "error" && !f() ? props.preview.problem : null}>
-          {p => <ProblemNote testID="files-preview-error" problem={p()} onRetry={props.onRetry} spaceId="" owner={false} />}
+          {p => <ProblemNote testID="files-preview-error" file problem={p()} onRetry={props.onRetry} spaceId="" owner={false} />}
         </If>
         <If when={!binary() && !f() && props.preview?.state !== "error"}>
           <InspectorNote testID="files-preview-loading" title="Reading the file…" />
@@ -341,7 +342,7 @@ function Detail(props: {
 function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<ReturnType<typeof openFileOf>> }) {
   const f = props.file;
   const dirty = () => isDirty(f());
-  const reason = () => readOnlyReason(f().base);
+  const reason = () => readOnlyReason(f().base, f().layout.locked);
   const problem = () => f().problem;
   return (
     <>
@@ -373,6 +374,16 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
             <Action compact variant="primary" testID="files-conflict-reload" label="Reload" onPress={props.onReload} />
             <Action compact variant="destructive" testID="files-conflict-overwrite" label="Overwrite" onPress={() => { void props.onSave(true); }} />
             <Action compact variant="ghost" testID="files-conflict-keep" label="Keep editing" onPress={() => clearProblem(props.spaceId, f().path)} />
+          </ActionBar>
+        </Banner>
+      </If>
+      <If when={problem()?.kind === "unknown"}>
+        <Banner variant="inline" tone="warning" testID="files-unknown" title="Not sure whether this saved"
+          message="Metro didn't hear back from the runner, so the file may or may not have been written. Reload to see what's there now (your edits are dropped), or save again: if the first save did land, Metro says the file changed instead of overwriting it.">
+          <ActionBar>
+            <Action compact variant="primary" testID="files-unknown-reload" label="Reload" onPress={props.onReload} />
+            <Action compact variant="secondary" testID="files-unknown-again" label="Save again" onPress={() => { void props.onSave(); }} />
+            <Action compact variant="ghost" testID="files-unknown-keep" label="Keep editing" onPress={() => clearProblem(props.spaceId, f().path)} />
           </ActionBar>
         </Banner>
       </If>
@@ -409,8 +420,11 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
           find={props.find} onMatches={props.onMatches} handle={props.onHandle}
           onChange={text => setText(props.spaceId, f().path, text)} />
       </If>
-      <If when={f().eol === "\r\n"}>
-        <Label variant="caption" color="muted" testID="files-eol">Windows line endings (CRLF) are kept when you save.</Label>
+      <If when={f().layout.locked === null && (f().layout.ends.includes("\r\n") || f().layout.bom)}>
+        <Label variant="caption" color="muted" testID="files-eol">
+          {[f().layout.ends.includes("\r\n") ? (f().layout.ends.includes("\n") ? "Each line keeps its own ending (CRLF and LF)" : "Windows line endings (CRLF)") : "", f().layout.bom ? "a byte order mark" : ""]
+            .filter(Boolean).join(" and ")} stay as they are when you save.
+        </Label>
       </If>
     </>
   );

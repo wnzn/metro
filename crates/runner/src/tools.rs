@@ -839,6 +839,16 @@ mod tests {
     }
 
     #[test]
+    fn the_read_tool_refuses_text_that_is_not_utf8_instead_of_replacing_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let r = registry(d.path(), "tok");
+        std::fs::write(d.path().join("latin1.txt"), b"caf\xe9").unwrap();
+        let out = r.dispatch("workspace.read", &json!({"path": "latin1.txt"}));
+        assert!(!out.ok, "{}", out.output);
+        assert!(!out.output.contains('\u{fffd}'));
+    }
+
+    #[test]
     fn write_tool_reports_and_confines() {
         let d = tempfile::tempdir().unwrap();
         let r = registry(d.path(), "tok");

@@ -21,9 +21,12 @@ import { registerUnsentCheck } from "../savedWorkspaces";
 import { watchNotifications } from "../notifications";
 import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
 import { BridgeProbe } from "./inspector/BridgeProbe";
+import { UnsavedFilesGuard } from "./inspector/UnsavedGuard";
+import { unsavedCount } from "./inspector/filesState";
 import { BrowserLayer } from "./inspector/WebTab";
 
 registerUnsentCheck(dmDraftPending);
+registerUnsentCheck(() => unsavedCount() > 0);
 
 /**
  * The signed-in app: the sidebar (its icon rail while collapsed; nothing on
@@ -106,6 +109,7 @@ export function Shell() {
       </Column>
       <BrowserLayer />
       <BridgeProbe />
+      <UnsavedFilesGuard />
       <SettingsModal />
       <SpaceSettingsModal />
       <VoicePlayer />
