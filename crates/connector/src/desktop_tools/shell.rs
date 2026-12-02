@@ -886,6 +886,10 @@ mod windows_tests {
 
     #[tokio::test]
     async fn runs_with_exit_code_and_scrubbed_environment() {
+        assert!(
+            std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|value| !value.is_empty()),
+            "the parent must have CARGO_MANIFEST_DIR for this test to check scrubbing"
+        );
         let (ok, out) = cmd("echo %TERM%& exit /b 3", 30).await;
         assert!(!ok);
         assert!(
@@ -898,12 +902,12 @@ mod windows_tests {
         )
         .await;
         assert!(ok && out.contains("set"), "{out}");
-        let (_, out) = cmd(
-            "if defined METRO_RUNNER_TOKEN (echo leaked) else (echo clean)",
+        let (ok, out) = cmd(
+            "(if defined CARGO_MANIFEST_DIR (echo leaked) else (echo clean))",
             30,
         )
         .await;
-        assert!(out.contains("clean"), "{out}");
+        assert!(ok && out.lines().any(|line| line == "clean"), "{out}");
     }
 
     #[tokio::test]
