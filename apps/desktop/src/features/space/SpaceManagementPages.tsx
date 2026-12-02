@@ -147,7 +147,7 @@ export function RunnerPage() {
           <SpaceShellSection />
           <ChooseRunner />
           <If when={isSettingsOwner()}>
-            <Disclosure title={desktopOnly.builtInRunner() ? "Advanced: dedicated token and local tools" : "Advanced: dedicated token"} testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
+            <Disclosure title={desktopOnly.builtInRunner() ? "Advanced: Dedicated Token and Local Tools" : "Advanced: Dedicated Token"} testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>
               <If when={runnerAdvanced()}>
                 <DedicatedAndLocalTools />
               </If>

@@ -9,7 +9,7 @@ import {
   requestPermission, saveNotifyPrefs, systemNotificationsName,
 } from "../notifications";
 import type { NotifyPrefs } from "../notifications";
-import { Action, Banner, Column, compactWidth, Label, PageHeader, SettingsPageLayout, Row, SegmentedControl, SettingRow, SettingsGroup, Toggle } from "../ui";
+import { Action, Banner, Column, compactWidth, Label, PageHeader, SettingsPageLayout, ProblemNote, Row, titleCase, SegmentedControl, SettingRow, SettingsGroup, Toggle } from "../ui";
 
 const MODES = [
   { value: "all", label: "All Messages" },
@@ -46,10 +46,10 @@ export function NotificationSettings() {
               {flip("sound", "Sound", "notify-sound")}
             </Row>
           </SettingRow>
-          <SettingRow label={systemNotificationsName()} description={web
+          <SettingRow label={titleCase(systemNotificationsName())} description={web
             ? "While this tab isn't in front. They show who wrote, where, and the start of the message."
             : "While Metro isn't in front. They show who wrote, where, and the start of the message."}>
-            {flip("system", systemNotificationsName(), "notify-system")}
+            {flip("system", titleCase(systemNotificationsName()), "notify-system")}
           </SettingRow>
           <If when={prefs().system && notifyPermission() === "default"}>
             <SettingRow label={web ? "This Browser Hasn't Allowed Them Yet" : "This Computer Hasn't Allowed Them Yet"}>
@@ -57,7 +57,7 @@ export function NotificationSettings() {
             </SettingRow>
           </If>
           <If when={prefs().system && permissionNote()}>
-            <Column padX={4} padY={2}><Label variant="caption" color="muted" testID="notify-permission">{permissionNote()}</Label></Column>
+            <ProblemNote flush tone="system" testID="notify-permission" text={permissionNote()} />
           </If>
         </SettingsGroup>
         <SettingsGroup title="What">

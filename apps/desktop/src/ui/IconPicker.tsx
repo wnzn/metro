@@ -16,7 +16,7 @@ export function IconPicker(props: {
 }) {
   const open = signal(false);
   let trigger: ViewRef | undefined;
-  const display = () => iconChoice(props.value)?.label ?? (props.value ? "Custom icon" : "No icon");
+  const display = () => iconChoice(props.value)?.label ?? (props.value ? "Custom Icon" : "No Icon");
   function close() {
     open.set(false);
     queueMicrotask(() => trigger?.focus());
@@ -108,7 +108,7 @@ function Choices(props: { id: string; current: string | null; close: () => void;
       onSubmit={() => { const value = first(); if (value) props.select(value); }}
       testID={`${props.id}-search`} accessibilityLabel="Search icons" placeholder="Search icons"
       class={cx("h-[36px] rounded-(--radius-sm) border bg-background px-(--space-2) text-foreground", controlEdgeClass, focusRingClass)} />
-    {choice(NONE, "No icon")}
+    {choice(NONE, "No Icon")}
     <Scroll class="min-h-0 shrink">
       <If when={!groups().length}><Text class={cx(textClass.sm, "px-(--space-2) text-muted-foreground")}>No matching icons</Text></If>
       <Each of={groups()} key={g => g.label}>{g =>

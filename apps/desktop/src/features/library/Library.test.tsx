@@ -97,7 +97,7 @@ test("Library is its own page listing only what I can access; Search's file mode
 
   // A first Index with no media model leads straight to the choice in Settings › Model choices: nothing is sent.
   await app.press(`id:library-actions:${s.mine.id}`);
-  await app.waitFor("text:Choose a media model to index");
+  await app.waitFor("text:Choose a Media Model to Index");
   await app.press(`id:library-index:${s.mine.id}`);
   await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.waitFor("id:library-model");
@@ -426,7 +426,7 @@ test("an unchanged reload after a lost save acknowledgement keeps Index and Sear
   expect(w.l.modelCalls).toEqual([]);
 
   w.l.heldSelectionSave!();
-  await app.press("id:library-media-paused >> label:Reload media model");
+  await app.press("id:library-media-paused >> label:Reload Media Model");
   await app.waitFor("text:/sends your query to Beta/");
   expect(lib(w, SEARCH, "POST")).toHaveLength(0); // reload never replays consent
   await searchFiles(app, "now search");
@@ -516,7 +516,7 @@ test("the media model settings offer only media-capable connections and disclose
   expect(app.shows(`id:library-index:${s.mine.id}`)).toBe(false);
   await app.press(`id:library-actions:${s.mine.id}`);
   await app.waitFor(`id:library-index:${s.mine.id}`);
-  expect(text(app)).toContain("Choose a media model to index");
+  expect(text(app)).toContain("Choose a Media Model to Index");
   await app.press(`id:library-index:${s.mine.id}`);
   await app.waitFor("id:library-model-asked");
   expect(lib(w, INDEX, "POST").length).toBe(0);

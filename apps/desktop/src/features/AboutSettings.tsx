@@ -6,7 +6,7 @@ import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../s
 import { desktopUpdates, JOURNAL_UNCERTAIN, METRO_LICENSES, METRO_RELEASES, METRO_SOURCE, needsManualRecovery, newerVersion, officialReleaseUrl, outcomeKey, stableVersion } from "../updates";
 import type { DesktopUpdates, UpdateOffer, UpdateState } from "../updates";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, Label, PageHeader,
-  SettingsPageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
+  SettingsPageLayout, titleCase, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 import { readInstalledRunner } from "./installedRunner/installedRunner";
 
@@ -180,7 +180,7 @@ function UpdateOutcome(props: { updates: DesktopUpdates }) {
       try { await Clipboard.writeText(report); copied.set("Details copied."); }
       catch { copied.set("Couldn't copy details."); }
     };
-    return <SettingRow label={label()} description={detail()} testID="update-outcome" stacked>
+    return <SettingRow label={titleCase(label())} description={detail()} testID="update-outcome" stacked>
       <ActionBar>
         <If when={last().outcome !== "updated"}>
           <Action label="Copy Details" variant="ghost" testID="update-copy-details" onPress={() => void copyDetails()} />

@@ -768,7 +768,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
             testID={`model-add:${c().id}`}
             thinking={c().customThinking}
             contextSize={connectionCapability(c()) === "chat"}
-            submitLabel="Add model"
+            submitLabel="Add Model"
             busy={providerBusy() === `model:${c().id}`}
             onCancel={() => addOpen.set(false)}
             onSubmit={async (draft) => {
@@ -1447,7 +1447,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
         <Action testID={`sharing-close:${c().id}`} label="Close" variant="ghost" onPress={closeSharing} />
         <Action
           testID={`sharing-save:${c().id}`}
-          label={saveLabel()}
+          label={titleCase(saveLabel())}
           busyLabel="Saving…"
           busy={shareBusy() === c().id}
           disabled={!d() || (unchanged() && gone() === 0) || (d()!.visibility !== "personal" && !c().model)}
@@ -1796,7 +1796,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
                 </Row>
               )}
             </Each>
-            <ModelDraftForm testID="provider-model" thinking={thinking} submitLabel={models().length ? "Add another" : "Add model"} onSubmit={addDraft} />
+            <ModelDraftForm testID="provider-model" thinking={thinking} submitLabel={models().length ? "Add Another" : "Add Model"} onSubmit={addDraft} />
           </Column>
         </SettingRow>
       </If>

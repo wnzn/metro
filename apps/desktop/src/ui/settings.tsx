@@ -1,5 +1,5 @@
 // Settings form primitives: a percentage field, short fact rows, and a
-// "Learn more" disclosure for the explanation behind a one-sentence header. Feature
+// "Learn More" disclosure for the explanation behind a one-sentence header. Feature
 // code passes only semantic props; the styling lives here, like
 // ./primitives.tsx.
 
@@ -95,7 +95,7 @@ export function FactList(props: Testable & { facts: readonly Fact[] }) {
 export function LearnMore(props: { testID: string; children?: JSX.Element }) {
   const open = signal(false);
   return (
-    <Disclosure testID={props.testID} title="Learn more" open={open()} onToggle={open.set}>
+    <Disclosure testID={props.testID} title="Learn More" open={open()} onToggle={open.set}>
       {props.children}
     </Disclosure>
   );
