@@ -211,18 +211,7 @@ stdin closed. The environment is cleared, then `TERM=dumb` and
 the runner also keeps `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`,
 `TEMP` and `TMP`. No Metro token is passed.
 
-**In the source, not released:** On Windows, foreground commands and
-background tasks keep only the following inherited variables when set:
-`SystemDrive`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `PATH`, `TEMP`,
-`TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`,
-`APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`,
-`ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
-`CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`,
-`PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `NUMBER_OF_PROCESSORS`
-and `LANG`. Built-in MCP servers and the private **Use locally** server
-share this Windows allowlist. MCP servers still take their configured
-non-secret variables, and the local server still keeps its existing
-locale, certificate and proxy settings.
+For the updated allowlist, see [Windows environment](#windows-environment).
 
 The foreground result looks like this:
 
@@ -251,6 +240,21 @@ reach. With `METRO_SANDBOX=docker`, the command runs in the same locked-down
 container as checks, with no network, and only the Space's root mounted, this
 time read-write. So who may approve commands matters, and `classify` is a
 model's judgement, not containment.
+
+### Windows environment
+
+**In the source, not released:** On Windows, foreground commands and
+background tasks keep only the following inherited variables when set:
+`SystemDrive`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `PATH`, `TEMP`,
+`TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`,
+`APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`,
+`ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
+`CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`,
+`PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `NUMBER_OF_PROCESSORS`
+and `LANG`. Built-in MCP servers and the private **Use locally** server
+share this Windows allowlist. MCP servers still take their configured
+non-secret variables, and the local server still keeps its existing
+locale, certificate and proxy settings.
 
 ### Shell policy
 

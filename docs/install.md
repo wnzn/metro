@@ -286,7 +286,7 @@ Available since 0.6.3.
   machine.
   **In the source, not released:** Shell commands, background tasks and
   built-in MCP servers inherit only
-  [allowlisted Windows variables](runner.md#shell-commands), including
+  [allowlisted Windows variables](runner.md#windows-environment), including
   `SystemDrive` and `APPDATA` so tools like npm can resolve standard
   paths. They do not inherit Metro credentials.
 - Per-Space **Local tools** in **Use locally** stay list and read only.

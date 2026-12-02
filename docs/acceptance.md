@@ -3,6 +3,19 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: runner docs search (2026-12-02, local)
+
+- Before the docs change, `everyday_questions_find_their_sections` failed:
+  `runner#shell-commands` ranked fourth for “shell commands”, outside the top
+  three. Moving the Windows allowlist into its own subsection restored second
+  place without changing the search or the test.
+- With `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`,
+  `cargo test --locked -p metro-server --lib metro_docs` passed all 22 tests.
+  The full `cargo test --locked -p metro-server --lib` run had 623 passed,
+  0 failed and 1 ignored benchmark.
+- All nine relative links to the Shell commands and Windows environment
+  headings resolved.
+
 ## Source only: Metro 0.7.4 release preparation (2026-12-01, local)
 
 - `cargo update -w --offline` changed only the ten workspace package
