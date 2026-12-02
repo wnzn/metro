@@ -155,7 +155,8 @@ The rules describe the current source. For the published changes, see
   conversations get none. They read only the docs compiled into the server
   (`crate::metro_docs`; `crates/server/build.rs` bundles every `docs/*.md`
   except its `EXCLUDED` list and older release notes, picking the newest
-  `released-*.md` itself), never user data, the network or a model. A
+  `released-*.md` and marking a title ending in `(draft)` as unreleased),
+  never user data, the network or a model. A
   docs-only change (except the excluded files) therefore runs the Rust and
   container CI segments. Doc text never goes into the prompt, only one
   tools note; activity reports the query or id and what the model got (a
@@ -418,8 +419,9 @@ The rules describe the current source. For the published changes, see
   One transaction removes events, reactions, attachment links (not library
   files), search vectors, summaries, usage, pending decisions, task records
   and wakes. Main-Chat reply anchors remain as `deleted` tombstones while
-  their threads exist. `chat_cleared` tells readers; it is never a message,
-  model history, indexed or unread. Read positions and mutes stay.
+  their threads exist; any summaries that covered those anchors are also
+  removed. `chat_cleared` tells readers; it is never a message, model history,
+  indexed or unread. Read positions and mutes stay.
 - **Chat threads** belong to the Chat's owner alone (no admin bypass;
   unknown is 404): a new thread, or a reply thread anchored to a main-Chat
   message or reply, one level deep. Each is its own Chat-agent conversation
@@ -427,10 +429,10 @@ The rules describe the current source. For the published changes, see
   a reply thread's history starts with its anchor unless deleted. Only the
   owner renames one. Deleting a thread is permanent and in one transaction
   removes its events, reactions, attachment links, search vectors,
-  summaries, usage, pending decisions, task records and wakes, and stops its turns (their later
-  events are dropped, not logged as errors); a deleted anchor stays as a
-  tombstone while its thread exists. Scheduled prompts target the main
-  Chat only.
+  summaries, usage, pending decisions, task records and wakes, and stops
+  its turns (their later events are dropped, not logged as errors); a deleted
+  anchor stays as a tombstone while its thread exists. Scheduled prompts
+  target the main Chat only.
 - **Metro in Chat** can read and act as the user in their eligible Spaces.
   The per-account switch is on by default but gated on showing the notice,
   with per-Space exclusions and live access checks. Space content read goes
@@ -689,8 +691,8 @@ The rules describe the current source. For the published changes, see
 
 - `browser` in an agent's allowlist (or the person's Chat browser switch,
   both on by default since 0.7.3) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
-  `_console`, `_back`, `_forward`, `_tabs` and `_use_tab`. They run only in the **initiator's
-  own desktop app**: it claims jobs with the person's session (`POST
+  `_console`, `_back`, `_forward`, `_tabs` and `_use_tab`. They run only in
+  the **initiator's own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
   runner, another person's app or the web app. For public HTTPS browsing
   the desktop needs a working WebView, not a saved site.
@@ -897,8 +899,9 @@ The rules describe the current source. For the published changes, see
   read-only. Dedicated runners keep their existing check and MCP
   behaviour. The built-in runner's MCP exception is below.
 - `workspace.write` (one UTF-8 file, at most 1 MiB, parents created, atomic
-  replace) is jailed like read: Space-root relative, no absolute path,
-  `..`, symlink anywhere in the path or hard link. It never needs approval.
+  replace) is jailed like read: paths relative to the assignment's folder,
+  no absolute path, `..` or symlink in the path. Atomic replacement doesn't
+  write through a hard link. It never needs approval.
 - **Runner MCP servers and skills.** Each runner has its own config file
   (`METRO_RUNNER_CONFIG`; the built-in runner's lives in its data folder)
   with named MCP servers (JSON argv, never a shell; timeouts within the job
@@ -944,8 +947,8 @@ The rules describe the current source. For the published changes, see
   has one default plus per-Space overrides (null inherits), read and
   changed only by its manager; a dedicated runner has one per Space, set by
   the Space owner. Members read the effective policy. `allow` on a built-in
-  runner takes effect only while it has exactly one attachment (Space or Chat), else
-  it's `approve` with `downgraded_reason`. Organization runners can't save
+  runner takes effect only with exactly one attachment (Space or Chat);
+  otherwise it's `approve` with `downgraded_reason`. Organization runners can't save
   `classify`. `owner` means the personal runner's owner, any org admin, or
   the dedicated Space's owner; every Space approver must be a current
   Space member at decision time. Chat uses the runner's default policy;

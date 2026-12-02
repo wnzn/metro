@@ -207,7 +207,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
 - Since 0.6.3, it also runs `workspace.write` and
   `workspace.shell`:
   - **Folder per Space.** **Change** under this computer's runner picks an
-    existing folder for an attached Space; **Use default** returns to the
+    existing folder for an attached Space; **Use Default** returns to the
     Space's own folder. Links and junctions, roots, the home folder
     itself, anything inside or containing Metro's data folder, and folders
     overlapping another Space's chosen folder are refused. Nothing is
@@ -501,7 +501,7 @@ by automated tests. Windows and macOS weren't checked.
     No command or template contains the token. Rotate and delete are offered
     only to whoever manages the runner (its owner, or org admins). Both are
     confirmed first, with the Spaces you can see that use the runner.
-  - **Model connections:** the providers come from the server's
+  - **Model Connections:** the providers come from the server's
     `/v1/provider-catalog`, grouped by vendor in a searchable dropdown.
     **On this device** connections run inside the packaged app: **Connect
     this device** pairs it without showing a token, and **Manage

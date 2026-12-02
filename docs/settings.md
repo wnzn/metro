@@ -1,12 +1,14 @@
 # Settings: model connections, appearance and org admins
 
-In 0.5.0, **Settings** opens over the app and groups its pages as follows:
+**Settings** opens over the app. The pages are grouped as follows in the
+source; **Chat** is not released yet.
 
 | Group | Pages |
 | --- | --- |
-| **You** | [Profile](spaces.md#profiles), Model connections, [Model choices](system-one.md#use-case-routing), [Runners](runners.md) |
-| **This Computer** | [Web search](web-search.md), [Appearance](#appearance) |
-| **Metro** | [Monitoring](spaces.md#monitoring-events), [About & updates](updates.md) |
+| **You** | [Profile](spaces.md#profiles), Model Connections, [Model Choices](system-one.md#use-case-routing), [Metro in Chat](spaces.md#personal-chat), [Notifications](messages.md#unread-and-notifications), [Runners](runners.md), [Chat](#your-chats-runner-and-tools) |
+| **Voice** | [Speech to Text, Text to Speech](voice.md) |
+| **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
+| **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
 
 Open **Settings** from the sidebar. **Model Connections** also holds
 **Documents & media**, where you choose the media model that indexes and
@@ -26,7 +28,7 @@ This page also covers the server settings that operators set behind them.
 
 - **Settings → Metro in Chat** controls [which Spaces Metro may use in
   Chat](released-0.6.0.md#metro-in-chat).
-- **Settings → Model Choices → Conversation Summaries** controls
+- **Settings → Model Choices → Conversation summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
   you start. **Space Classification** has a
   [new threshold and disclosure](system-one.md#classification-since-060).
