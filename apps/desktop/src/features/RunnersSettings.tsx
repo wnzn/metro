@@ -22,7 +22,7 @@ import {
   runnersError,
 } from "../settings";
 import type { RegisteredRunner, RunnerVisibility } from "../settings";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, PageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, SettingsPageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
 import { pinnedRunnerImage, requestRunnerUpdate, runnerAttachBusy, runnerAttachFeedback, runnerSessionKey, runnerUpdateBusy, runnerUpdateErrors, runnerUpdateTarget, selfUpdateTarget, watchInstalledRunner } from "../runnersState";
 import { runnerPlatformLabel } from "./runnerPlatformLabel";
 import { TokenReveal } from "./TokenReveal";
@@ -45,14 +45,14 @@ export function RunnersSettings() {
     adding.set(false);
   });
   return (
-    <PageLayout testID="runners-settings" pad={compactWidth() ? 4 : 6} gap={6} footer={hasMessages() ? <Messages /> : undefined}>
+    <SettingsPageLayout testID="runners-settings" footer={hasMessages() ? <Messages /> : undefined}>
       <If
         when={token()}
         else={
-          <Column gap={6}>
+          <Column>
             <Column gap={2}>
               <PageHeader title="Runners" subtitle="A runner runs workspace tools for the Spaces you attach it to.">
-                <Action testID="runner-add-toggle" label={adding() ? "Cancel" : "Add runner"} variant={adding() ? "ghost" : "primary"}
+                <Action testID="runner-add-toggle" label={adding() ? "Cancel" : "Add Runner"} variant={adding() ? "ghost" : "primary"}
                   disabled={!!runnerBusy()} onPress={() => adding.set(!adding())} />
               </PageHeader>
               <LearnMore testID="runners-learn-more">
@@ -83,7 +83,7 @@ export function RunnersSettings() {
       >
         <TokenReveal />
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -109,12 +109,12 @@ function AddRunner(props: { onAdded: () => void }) {
     }
   };
   return (
-    <SettingsGroup title="Add a runner" description="You'll get its token once, with the steps to start it." testID="add-runner-group">
+    <SettingsGroup title="Add a Runner" description="You'll get its token once, with the steps to start it." testID="add-runner-group">
       <SettingRow label="Name" description="Such as the machine it runs on." stacked>
         <Field testID="runner-name" accessibilityLabel="Runner name" value={name()} onChange={name.set} placeholder="Build box" maxLength={80} onSubmit={() => void submit()} />
       </SettingRow>
       <SettingRow
-        label="Who can attach it"
+        label="Who Can Attach It"
         description={
           orgAdmin()
             ? "Personal: only you, to Spaces you own. Organization: any Space owner; org admins manage it."
@@ -133,7 +133,7 @@ function AddRunner(props: { onAdded: () => void }) {
         />
       </SettingRow>
       <Row padX={4} padY={3} justify="end">
-        <Action testID="add-runner" label="Add runner" busyLabel="Adding…" busy={runnerBusy() === "create"} variant="primary" onPress={() => void submit()} />
+        <Action testID="add-runner" label="Add Runner" busyLabel="Adding…" busy={runnerBusy() === "create"} variant="primary" onPress={() => void submit()} />
       </Row>
     </SettingsGroup>
   );
@@ -152,13 +152,13 @@ function RunnerList(props: { visibility: RunnerVisibility }) {
       <If
         when={runners()}
         else={
-          <SettingRow label="Loading runners…" />
+          <SettingRow label="Loading Runners…" />
         }
       >
         {(list) => (
           <Column>
             <If when={group(list()).length === 0}>
-              <SettingRow label={personal() ? "No other personal runners" : "No organization runners"} />
+              <SettingRow label={personal() ? "No Other Personal Runners" : "No Organization Runners"} />
             </If>
             <Each of={group(list())} key={(r) => r.id}>
               {(r) => <RunnerRow runner={r()} />}
@@ -257,8 +257,8 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
     <MoreMenu testID={`runner-menu:${r().id}`} accessibilityLabel={`More for ${r().name}`} triggerRef={(node) => { menuNode = node; }}
       disabled={busy()}
       items={[
-        ...(canRotate() ? [{ id: `rotate-runner:${r().id}`, label: "Rotate token…", onPress: () => changeConfirmation("rotate", true) }] : []),
-        { id: `delete-runner:${r().id}`, label: "Delete runner…", destructive: true, onPress: () => changeConfirmation("delete", true) },
+        ...(canRotate() ? [{ id: `rotate-runner:${r().id}`, label: "Rotate Token…", onPress: () => changeConfirmation("rotate", true) }] : []),
+        { id: `delete-runner:${r().id}`, label: "Delete Runner…", destructive: true, onPress: () => changeConfirmation("delete", true) },
       ]} />
   );
   const panels = (
@@ -277,7 +277,7 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
         disabled={busy() || (confirming() === "delete" && !deleteReady())}
         onConfirm={() => void remove()} />
       <If when={retryImpact()}>
-        <Action testID={`delete-runner:${r().id}:retry-impact`} label="Retry impact check" variant="ghost"
+        <Action testID={`delete-runner:${r().id}:retry-impact`} label="Retry Impact Check" variant="ghost"
           disabled={busy()} onPress={() => { if (retryImpact()) void confirmRunnerAction("delete", r().id, scope); }} />
       </If>
     </Column>
@@ -407,13 +407,13 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
         <Label variant="caption" color="muted">An org admin can update it.</Label>
       </If>
       <If when={target() && r().canManage && r().presence?.install === "container" && u()?.action === "container"}>
-        <Disclosure title="How to update" testID={`runner-update-docker:${r().id}`} open={dockerOpen()} onToggle={dockerOpen.set}>
+        <Disclosure title="How to Update" testID={`runner-update-docker:${r().id}`} open={dockerOpen()} onToggle={dockerOpen.set}>
           <If when={pinnedRunnerImage(r())} else={<ProblemNote text="The server did not provide a valid pinned Metro runner image. Check the official release before updating." />}>
             {(image) => (
               <Column gap={2}>
                 <Label variant="mono">{`docker pull ${image()}`}</Label>
                 <Label variant="caption" color="muted">Pull the pinned image, then recreate the runner container with that image. Keep its existing configuration and volume mounts. Restarting the old container won't change its image. Metro can't reach Docker from here.</Label>
-                <Action testID={`runner-copy-image:${r().id}`} label={copied() === image() ? "Copied" : "Copy image"} onPress={() => {
+                <Action testID={`runner-copy-image:${r().id}`} label={copied() === image() ? "Copied" : "Copy Image"} onPress={() => {
                   Clipboard.writeText(image());
                   copied.set(image());
                 }} />
@@ -426,7 +426,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
         (r().presence?.install === "managed" || r().presence?.install === "unmanaged")}>
         <Row align="center" gap={2} wrap>
           <Label variant="caption" color="muted">Update manually on the runner's host using the verified Metro runner release and install instructions.</Label>
-          <Action testID={`runner-update-release:${r().id}`} label="Open Metro release" variant="ghost"
+          <Action testID={`runner-update-release:${r().id}`} label="Open Metro Release" variant="ghost"
             onPress={() => {
               const version = target();
               if (version) void openUrl(`${RELEASES_URL}/tag/v${version}`).catch(() => {});

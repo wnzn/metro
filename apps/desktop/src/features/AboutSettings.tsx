@@ -6,7 +6,7 @@ import { apiClient, connectedTo, me, orgAdmin, sessionGuard, status } from "../s
 import { desktopUpdates, JOURNAL_UNCERTAIN, METRO_LICENSES, METRO_RELEASES, METRO_SOURCE, needsManualRecovery, newerVersion, officialReleaseUrl, outcomeKey, stableVersion } from "../updates";
 import type { DesktopUpdates, UpdateOffer, UpdateState } from "../updates";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, Label, PageHeader,
-  PageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
+  SettingsPageLayout, ProgressLine, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 import { readInstalledRunner } from "./installedRunner/installedRunner";
 
@@ -124,12 +124,12 @@ function ServerNotice(props: { data: ServerUpdate }) {
   };
   const releaseUrl = () => officialReleaseUrl(latest()?.version, latest()?.releaseUrl);
   return <SettingsGroup title="Server">
-    <SettingRow label="Server updates" testID="about-server-update" stacked
+    <SettingRow label="Server Updates" testID="about-server-update" stacked
       description={`This server runs ${props.data.current}.${latest() ? ` ${latest()!.version} is available.` : ""} The operator updates the server.`}>
       <ActionBar>
         <Badge label="Org admin" tone="neutral" />
         <If when={releaseUrl()}>
-          {url => <OfficialLink label="Server release notes" url={url()} testID="about-server-release" />}
+          {url => <OfficialLink label="Server Release Notes" url={url()} testID="about-server-release" />}
         </If>
       </ActionBar>
     </SettingRow>
@@ -138,17 +138,17 @@ function ServerNotice(props: { data: ServerUpdate }) {
 
 function Privacy(props: { focusTitle?: boolean }) {
   return <SettingsGroup title="Privacy" testID="about-privacy" focusTitle={props.focusTitle}>
-    <SettingRow label="Update checks"
+    <SettingRow label="Update Checks"
       description="Metro contacts github.com and its release asset hosts (release-assets.githubusercontent.com or objects.githubusercontent.com). A newer release can also make a request to api.github.com for notes. If verification data is out of date, Metro can refresh it at tuf-repo-cdn.sigstore.dev. These requests don't send your account, device ID or usage data. If you're offline, the check can't confirm the latest release." />
-    <SettingRow label="Web search" description={webDeviceSelection} />
-    <SettingRow label="Web providers" description={webProviderDisclosure} />
-    <SettingRow label="Web activity" description={webActivityDisclosure} />
-    <SettingRow label="Web results" description={webModelDisclosure} />
-    <SettingRow label="Model connections"
+    <SettingRow label="Web Search" description={webDeviceSelection} />
+    <SettingRow label="Web Providers" description={webProviderDisclosure} />
+    <SettingRow label="Web Activity" description={webActivityDisclosure} />
+    <SettingRow label="Web Results" description={webModelDisclosure} />
+    <SettingRow label="Model Connections"
       description="What you send goes to the connection that answers. A shared connection's owner can see those requests and may pay for them." />
-    <SettingRow label="Your Metro server"
+    <SettingRow label="Your Metro Server"
       description="Your server stores your messages, files and settings. Its operator can read them." />
-    <SettingRow label="Analytics and crash reports" description="Metro sends neither." />
+    <SettingRow label="Analytics and Crash Reports" description="Metro sends neither." />
     <SettingRow label="Monitoring"
       description="This computer's monitoring events aren't sent by update checks. A server also keeps its own monitoring events." />
   </SettingsGroup>;
@@ -183,7 +183,7 @@ function UpdateOutcome(props: { updates: DesktopUpdates }) {
     return <SettingRow label={label()} description={detail()} testID="update-outcome" stacked>
       <ActionBar>
         <If when={last().outcome !== "updated"}>
-          <Action label="Copy details" variant="ghost" testID="update-copy-details" onPress={() => void copyDetails()} />
+          <Action label="Copy Details" variant="ghost" testID="update-copy-details" onPress={() => void copyDetails()} />
         </If>
         <Action label="Dismiss" variant="ghost" testID="update-dismiss-outcome" onPress={() => { updates.dismissOutcome(last()); copied.set(""); }} />
       </ActionBar>
@@ -201,7 +201,7 @@ function ReleaseNotes(props: { release: NonNullable<UpdateState["latest"]> }) {
     </Column>
     <If when={props.release.notesTruncated}><Label variant="caption" color="muted">These notes were shortened.</Label></If>
     <If when={props.release.url}>
-      {url => <OfficialLink label="Release notes on GitHub" url={url()} testID="update-release-link" />}
+      {url => <OfficialLink label="Release Notes on GitHub" url={url()} testID="update-release-link" />}
     </If>
   </Disclosure>;
 }
@@ -261,13 +261,13 @@ function RestartUpdate(props: { target: UpdateOffer; updates: DesktopUpdates }) 
   };
   return <Column gap={2}>
     <If when={deferred()} else={<ActionBar>
-      <Action label="Restart now" variant="primary" testID="update-restart" viewRef={node => { restartButton = node; }}
+      <Action label="Restart Now" variant="primary" testID="update-restart" viewRef={node => { restartButton = node; }}
         busyLabel="Checking work…" busy={(checkingTasks() || updates.pending() === "restart") && !confirmation()}
         disabled={checkingTasks() || !!updates.pending() || !!confirmation()} onPress={() => void checkTasksAndRestart()} />
       <Action label="Later" variant="ghost" testID="update-later" disabled={checkingTasks() || !!updates.pending()}
         onPress={() => { confirmation.set(null); deferred.set(true); }} />
     </ActionBar>}>
-      <Action label="Show restart options" variant="ghost" testID="update-show-restart" onPress={() => deferred.set(false)} />
+      <Action label="Show Restart Options" variant="ghost" testID="update-show-restart" onPress={() => deferred.set(false)} />
     </If>
     <ConfirmInline open={!!confirmation()} onOpenChange={open => { if (!open) confirmation.set(null); }}
       returnFocus={() => restartButton} scopeKey={props.target.identity}
@@ -341,7 +341,7 @@ function PublishedUpdates(props: { updates: DesktopUpdates }) {
         <ProgressLine testID="update-progress" label={progressText()}
           value={phase() === "downloading" && !updates.cancelling() ? s().progress : undefined} />
         <If when={phase() === "downloading" || phase() === "verifying"}>
-          <Action label="Cancel download" variant="ghost" testID="update-cancel" disabled={actionBusy() || updates.cancelling()}
+          <Action label="Cancel Download" variant="ghost" testID="update-cancel" disabled={actionBusy() || updates.cancelling()}
             onPress={() => void updates.cancel()} />
         </If>
       </If>
@@ -357,20 +357,20 @@ function PublishedUpdates(props: { updates: DesktopUpdates }) {
       </If>
     </SettingRow>
     <If when={!s().canUpdateInApp}>
-      <SettingRow label="Manual updates" description={notInApp(s())} testID="update-manual" stacked>
-        <OfficialLink label="Open Metro releases" url={offer()?.url ?? METRO_RELEASES} testID="update-download-page" />
+      <SettingRow label="Manual Updates" description={notInApp(s())} testID="update-manual" stacked>
+        <OfficialLink label="Open Metro Releases" url={offer()?.url ?? METRO_RELEASES} testID="update-download-page" />
       </SettingRow>
     </If>
     <If when={journalBlocked()}>
-      <SettingRow label="Update recovery" testID="update-journal-recovery" stacked
+      <SettingRow label="Update Recovery" testID="update-journal-recovery" stacked
         description={`Stop Metro, its bundled server and any installer. Keep the installation, update records and both database copies. Do not remove locks or records, change the current version, or run install, update or uninstall.${diagnostic()}`}>
-        <OfficialLink label="Contact Metro maintainers" url={`${METRO_SOURCE}/issues`} testID="update-recovery-support" />
+        <OfficialLink label="Contact Metro Maintainers" url={`${METRO_SOURCE}/issues`} testID="update-recovery-support" />
       </SettingRow>
     </If>
     <If when={!journalBlocked() && blocked()}>
-      {version => <SettingRow label="Manual recovery" testID="update-manual-recovery" stacked
+      {version => <SettingRow label="Manual Recovery" testID="update-manual-recovery" stacked
         description={`The staged update to ${version()} wasn't used. To update manually, get ${recoveryInstaller()} from Metro's official releases.`}>
-        <OfficialLink label="Open Metro releases" url={METRO_RELEASES} testID="update-recovery-release" />
+        <OfficialLink label="Open Metro Releases" url={METRO_RELEASES} testID="update-recovery-release" />
       </SettingRow>}
     </If>
     <If when={updates.problem()}>{problem => {
@@ -380,15 +380,15 @@ function PublishedUpdates(props: { updates: DesktopUpdates }) {
         if (command === "restart" && code === "unreachable") return "Metro didn't confirm the restart. Don't assume the update was installed.";
         return failureMessage(code);
       };
-      return <SettingRow label="Update action" testID="update-action-error" stacked><Banner tone="warning" variant="inline" message={message()} /></SettingRow>;
+      return <SettingRow label="Update Action" testID="update-action-error" stacked><Banner tone="warning" variant="inline" message={message()} /></SettingRow>;
     }}</If>
     <If when={updates.notice()}>{message => <SettingRow label="Download" description={message()} testID="update-notice" />}</If>
     <SettingRow label={autoLabel} description={checkDescription}>
       <Toggle label={autoLabel} testID="update-auto" checked={s().autoCheck}
         disabled={actionBusy() || phase() === "applying"} onChange={value => void updates.setAutoCheck(value)} />
     </SettingRow>
-    <SettingRow label="Last checked" description={lastChecked()} testID="update-last-checked">
-      <Action label={error() || updates.problem() ? "Check again" : "Check now"} busyLabel="Checking…" busy={checking()}
+    <SettingRow label="Last Checked" description={lastChecked()} testID="update-last-checked">
+      <Action label={error() || updates.problem() ? "Check Again" : "Check Now"} busyLabel="Checking…" busy={checking()}
         disabled={actionBusy() || transfer() || phase() === "applying"} testID="update-check" onPress={() => void updates.check()} />
     </SettingRow>
     <Each of={offer() ? [offer()!] : []} key={release => release.identity}>{release => <SettingRow label={`Metro ${release().version}`} stacked>
@@ -414,9 +414,9 @@ function UpdatePanel(props: { updates: DesktopUpdates }) {
         old_launcher: "This desktop launcher doesn't report update status. Use Metro Releases to update manually.",
         update_unavailable: "Updates are handled by the first Metro window.",
       } as Record<string, string>)[code()] ?? "Metro couldn't read the updater's status on this computer.";
-      return <SettingRow label="Updates unavailable" description={detail()} testID="update-unavailable">
+      return <SettingRow label="Updates Unavailable" description={detail()} testID="update-unavailable">
         <If when={code() !== "no_launcher"}>
-          <Action label="Refresh status" variant="ghost" testID="update-refresh" onPress={() => void updates.refresh()} />
+          <Action label="Refresh Status" variant="ghost" testID="update-refresh" onPress={() => void updates.refresh()} />
         </If>
       </SettingRow>;
     }}</If>
@@ -425,7 +425,7 @@ function UpdatePanel(props: { updates: DesktopUpdates }) {
     </If>
     <If when={s() && !problem()}>
       <If when={s()!.canCheck} else={
-        <SettingRow label="Updates unavailable"
+        <SettingRow label="Updates Unavailable"
           testID={s()?.current.channel === "source" ? "update-source-build" : "update-unsupported"}
           description={s()?.current.channel === "source" ? "This is a source build. It doesn't check for or install updates."
             : s()?.current.channel === "preview" ? "Preview builds don't check for or install updates."
@@ -449,7 +449,7 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
   const build = () => [ui.build !== null ? `Build ${ui.build}` : null, info() ? installName[info()!.install] : isWebApp() ? null : "Launcher details unavailable"]
     .filter(Boolean).join(" · ");
   const currentRelease = () => info()?.channel === "release" ? `${METRO_RELEASES}/tag/v${info()!.version}` : METRO_RELEASES;
-  return <PageLayout testID="about-settings" pad={compactWidth() ? 4 : 6} gap={6}>
+  return <SettingsPageLayout testID="about-settings">
     <PageHeader title={isWebApp() ? "About" : "About & updates"} scope={isWebApp() ? undefined : { kind: "computer" }} />
     <SettingsGroup title="Metro">
       <SettingRow label="Version" description={version()} testID="about-version">
@@ -457,15 +457,15 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
       </SettingRow>
       <SettingRow label="Build" description={build()} testID="about-build" />
       <SettingRow label="Platform" description={platformName[platform.name] ?? platform.name} testID="about-platform" />
-      <SettingRow label="Connected server" testID="about-server-version"
+      <SettingRow label="Connected Server" testID="about-server-version"
         description={connectedTo() ? `${serverHost(connectedTo())} · ${server() ? `server ${server()!.current}` : "version unknown"}` : "Not connected"} />
       <SettingRow label="Links" stacked>
         <Row gap={2} wrap>
-          <OfficialLink label="Release notes" url={currentRelease()} testID="about-releases" />
+          <OfficialLink label="Release Notes" url={currentRelease()} testID="about-releases" />
           <OfficialLink label="Source (GitHub)" url={METRO_SOURCE} testID="about-source" />
-          <OfficialLink label="Third-party license sources" url={METRO_LICENSES} testID="about-licenses" />
+          <OfficialLink label="Third-Party License Sources" url={METRO_LICENSES} testID="about-licenses" />
           <If when={isWebApp() && webOrigin()}>{origin =>
-            <OfficialLink label="Third-party notices" url={`${origin()}/licenses/NOTICES.txt`} testID="about-notices" />}</If>
+            <OfficialLink label="Third-Party Notices" url={`${origin()}/licenses/NOTICES.txt`} testID="about-notices" />}</If>
         </Row>
         <Label variant="caption" color="muted">{isWebApp()
           ? "This server publishes the web app's license notices."
@@ -473,11 +473,11 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
       </SettingRow>
     </SettingsGroup>
     <If when={!isWebApp()} else={<SettingsGroup title="Updates">
-      <SettingRow label="Web app" description="Served by your Metro server, so it updates when the server does." testID="update-web" />
+      <SettingRow label="Web App" description="Served by your Metro server, so it updates when the server does." testID="update-web" />
     </SettingsGroup>}>
       <UpdatePanel updates={updates} />
     </If>
     <If when={server()}>{data => <ServerNotice data={data()} />}</If>
     <Privacy focusTitle={props.focusPrivacy} />
-  </PageLayout>;
+  </SettingsPageLayout>;
 }

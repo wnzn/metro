@@ -15,7 +15,7 @@ import { DESKTOP_ONLY, desktopOnly } from "../../platform";
 import { VOICE_EXAMPLE_URL } from "../../device/bridge";
 import { VOICE_WAYS } from "../providerGroups";
 import { startAdding } from "../ProvidersSettings";
-import { Action, Banner, Column, compactWidth, Field, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
+import { Action, Banner, Column, compactWidth, Field, Label, PageHeader, SettingsPageLayout, Picker, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
 import type { PickerItem } from "../../ui";
 import {
   canRecord,
@@ -58,7 +58,7 @@ async function loadUsable() {
 function choiceItems(kind: Kind): PickerItem[] {
   const list = (usable() ?? []).filter((m) => m.capability === kind && m.model);
   return [
-    { value: "", label: "Your default", detail: "Your own default connection of this kind" },
+    { value: "", label: "Your Default", detail: "Your own default connection of this kind" },
     ...list.map((m) => ({
       value: m.connectionId,
       label: m.name,
@@ -105,7 +105,7 @@ function AddWays(props: { kind: Kind; testID: string }) {
           </SettingRow>
         </If>
         <If when={offered(ways().custom)}>
-          <SettingRow label="Custom endpoint (server)" testID={`${props.testID}-custom`}
+          <SettingRow label="Custom Endpoint (Server)" testID={`${props.testID}-custom`}
             description={approved()
               ? `An OpenAI-compatible server your operator approved. Metro's server sends it the ${what}.`
               : `An OpenAI-compatible server that Metro's server calls. Your operator has to approve its URL first, and none is approved yet: ask them, or use On this computer.`}>
@@ -113,10 +113,10 @@ function AddWays(props: { kind: Kind; testID: string }) {
           </SettingRow>
         </If>
         <If when={offered(ways().device)}>
-          <SettingRow label="On this computer" testID={`${props.testID}-device`}
+          <SettingRow label="On This Computer" testID={`${props.testID}-device`}
             description={`${stt ? "A local Whisper server" : "A local text to speech server"}, such as ${VOICE_EXAMPLE_URL}. Metro reaches it from this computer while Metro is open; any key stays here.`}>
             <If when={desktopOnly.bridge()} else={<Label testID={`${props.testID}-device-desktop-only`} color="muted">{DESKTOP_ONLY}</Label>}>
-              <Action testID={`${props.testID}-add-device`} label="Set up…" compact onPress={() => addWay(ways().device)} />
+              <Action testID={`${props.testID}-add-device`} label="Set Up…" compact onPress={() => addWay(ways().device)} />
             </If>
           </SettingRow>
         </If>
@@ -136,10 +136,10 @@ function ConnectionChoice(props: { kind: Kind; testID: string }) {
           <Picker testID={`${props.testID}-connection`} accessibilityLabel="Connection" items={choiceItems(props.kind)}
             value={choice()?.connectionId ?? ""} disabled={voiceSaving() || !settings()}
             onChange={(v) => void saveVoiceSettings(props.kind === "speech" ? { speechConnectionId: v || null } : { transcriptionConnectionId: v || null })} />
-          <Action testID={`${props.testID}-add`} variant="ghost" compact label="Model connections" onPress={() => openSettings("connections")} />
+          <Action testID={`${props.testID}-add`} variant="ghost" compact label="Model Connections" onPress={() => openSettings("connections")} />
         </Row>
       </SettingRow>
-      <SettingRow label="In use" description={effective()
+      <SettingRow label="In Use" description={effective()
         ? `${effective()!.name} · ${effective()!.model}${effective()!.owned ? "" : " · shared with you"}`
         : voiceSupport() === "loading" ? "Checking voice settings…"
         : voiceSupport() === "unavailable" ? "Voice settings couldn't be loaded from this server."
@@ -168,8 +168,8 @@ export function SpeechToTextSettings() {
   const tested = signal<string | null>(null);
   const state = () => dictationFor(key);
   return (
-    <PageLayout testID="speech-to-text-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-      <PageHeader title="Speech to text" subtitle="Dictate into any message box: record, check the text, then send it yourself." scope={settingsAccountScope()} />
+    <SettingsPageLayout testID="speech-to-text-settings">
+      <PageHeader title="Speech to Text" subtitle="Dictate into any message box: record, check the text, then send it yourself." scope={settingsAccountScope()} />
       <Problems />
       <SettingsGroup title="Dictation" description={PRIVACY_STT}>
         <ConnectionChoice kind="transcription" testID="stt" />
@@ -179,10 +179,10 @@ export function SpeechToTextSettings() {
             <Column gap={2}>
               <Row gap={2} align="center" wrap>
                 <If when={state()?.phase === "recording"}>
-                  <Action testID="stt-test-stop" variant="primary" label="Stop and transcribe" onPress={() => void finishDictation()} />
+                  <Action testID="stt-test-stop" variant="primary" label="Stop and Transcribe" onPress={() => void finishDictation()} />
                 </If>
                 <If when={state()?.phase === "starting" || state()?.phase === "recording" || state()?.phase === "transcribing"} else={
-                  <Action testID="stt-test" label="Record a test" disabled={!!dictationBlock()}
+                  <Action testID="stt-test" label="Record a Test" disabled={!!dictationBlock()}
                     onPress={() => { tested.set(null); void startDictation(key, null, (t) => tested.set(t)); }} />
                 }>
                   <If when={state()?.phase === "starting"}><Label>Waiting for the microphone…</Label></If>
@@ -199,7 +199,7 @@ export function SpeechToTextSettings() {
         </SettingRow>
       </SettingsGroup>
       <AddWays kind="transcription" testID="stt" />
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -214,10 +214,10 @@ export function TextToSpeechSettings() {
   };
   const testKey = "settings:test-speech";
   return (
-    <PageLayout testID="text-to-speech-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-      <PageHeader title="Text to speech" subtitle="Have messages read aloud." scope={settingsAccountScope()} />
+    <SettingsPageLayout testID="text-to-speech-settings">
+      <PageHeader title="Text to Speech" subtitle="Have messages read aloud." scope={settingsAccountScope()} />
       <Problems />
-      <SettingsGroup title="Read aloud" description={PRIVACY_TTS}>
+      <SettingsGroup title="Read Aloud" description={PRIVACY_TTS}>
         <ConnectionChoice kind="speech" testID="tts" />
         <SettingRow label="Voice" description={`Empty uses ${voiceSettings()?.defaultVoice ?? "alloy"}. OpenAI offers ${SUGGESTED_VOICES.join(", ")}; other endpoints list their own.`} stacked>
           <Row gap={2} align="center" wrap>
@@ -230,7 +230,7 @@ export function TextToSpeechSettings() {
         </SettingRow>
         <SettingRow label="Test" description="Hear the voice with a short sentence." stacked>
           <Row gap={2} align="center">
-            <Action testID="tts-test" label={readingKey() === testKey ? "Stop" : "Play a sample"}
+            <Action testID="tts-test" label={readingKey() === testKey ? "Stop" : "Play a Sample"}
               busy={false} disabled={!voiceSettings()?.speech.effective}
               onPress={() => readingKey() === testKey ? stopReading() : void readAloud(testKey, "Hello! This is how Metro reads messages aloud.", null)} />
           </Row>
@@ -238,13 +238,13 @@ export function TextToSpeechSettings() {
         </SettingRow>
       </SettingsGroup>
       <AddWays kind="speech" testID="tts" />
-      <SettingsGroup title="Agent replies">
-        <SettingRow label="Read agent replies aloud"
+      <SettingsGroup title="Agent Replies">
+        <SettingRow label="Read Agent Replies Aloud"
           description="New replies in the conversation you're viewing, only while Metro is in use. Earlier messages are never read by themselves.">
-          <Toggle testID="tts-auto" label="Read agent replies aloud" checked={voiceSettings()?.readRepliesAloud === true}
+          <Toggle testID="tts-auto" label="Read Agent Replies Aloud" checked={voiceSettings()?.readRepliesAloud === true}
             disabled={voiceSaving() || !voiceSettings()} onChange={(on) => void saveVoiceSettings({ readRepliesAloud: on })} />
         </SettingRow>
       </SettingsGroup>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

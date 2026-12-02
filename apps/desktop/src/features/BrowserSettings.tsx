@@ -75,7 +75,7 @@ function SiteList() {
     if (!why) draft.set("");
   };
   return (
-    <SettingRow stacked testID="browser-sites" label="Saved sites"
+    <SettingRow stacked testID="browser-sites" label="Saved Sites"
       description="Public HTTPS sites don’t need to be saved. To let an agent ask to open a private development site you control, add its exact address here. This list stays on this computer; saving a site does not approve it.">
       <If when={browserSites().length} else={
         <Label variant="caption" color="muted" testID="browser-sites-empty">No saved sites.</Label>
@@ -88,7 +88,7 @@ function SiteList() {
         <Field grow verbatim value={draft()} placeholder="https://example.com" accessibilityLabel="Site to add"
           testID="browser-site-input" error={problem()} disabled={busy()} maxLength={2048}
           onChange={v => { draft.set(v); problem.set(null); }} onSubmit={add} keepFocusOnSubmit />
-        <Action label="Add site" testID="browser-site-add" variant="secondary" disabled={busy() || !draft().trim()} onPress={add} />
+        <Action label="Add Site" testID="browser-site-add" variant="secondary" disabled={busy() || !draft().trim()} onPress={add} />
       </Row>
       <If when={problem()}>{m => <Label variant="caption" color="danger" testID="browser-site-error">{m()}</Label>}</If>
       <Label variant="meta" testID="browser-sites-count">{`${browserDeviceSiteCount()} saved on this computer`}</Label>
@@ -136,7 +136,7 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
   };
   void load();
   return (
-    <SettingsGroup title="Agent browser" testID="browser-settings" focusTitle={props.focusTitle} titleAlignment="center"
+    <SettingsGroup title="Agent Browser" testID="browser-settings" focusTitle={props.focusTitle} titleAlignment="center"
       description={isWebApp()
         ? `Agents can use a private browser tab in your Metro desktop app, which you watch live. ${DESKTOP_ONLY}.`
         : "Agents can browse in a private tab in the Web tab. Keep it in view while they work, or choose Take over to pause them."}>
@@ -157,15 +157,15 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
       }>
         {p => (
           <>
-            <SettingRow stacked label="When an agent wants your browser"
+            <SettingRow stacked label="When an Agent Wants Your Browser"
               description={p().publicAlwaysSupported
                 ? "Ask every time: approve each site once per run. Allow always: agents can open any public HTTPS site without asking, including sites a page links to. What agents type or open can send parts of your conversation to those sites. Private sites still ask. Off: agents get no browser."
                 : "Ask every time: approve each exact site once per run. Off: agents get no browser."}>
               <SegmentedControl accessibilityLabel="When an agent wants your browser" testID="browser-mode" options={modes(p()).map(m => ({ value: m, label: LABELS[m], testID: `browser-mode:${m}` }))}
                 value={askMode(p().mode)} disabled={busy()} onChange={mode => void save(c => c.setBrowserPrefs({ mode }))} />
             </SettingRow>
-            <SettingRow label="Allow the browser in personal Chat" description="On by default. The Chat agent follows your browser policy above.">
-              <Toggle label="Allow the browser in personal Chat" testID="browser-chat-opt-in" checked={p().personalChat} disabled={busy()}
+            <SettingRow label="Allow the Browser in Personal Chat" description="On by default. The Chat agent follows your browser policy above.">
+              <Toggle label="Allow the Browser in Personal Chat" testID="browser-chat-opt-in" checked={p().personalChat} disabled={busy()}
                 onChange={on => void save(c => c.setBrowserPrefs({ personalChat: on }))} />
             </SettingRow>
             <Each of={spaces()} key={s => s.id}>

@@ -38,7 +38,7 @@ import type { AvailableModel, DraftCase, RoutingDraft } from "../routing";
 import { providerById, settingsAccountScope } from "../settings";
 import type { Capability } from "../settings";
 import { openSettings, settingsExtensionAvailable } from "../store";
-import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, PageLayout, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
+import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import type { Fact, ModelOption } from "../ui";
 import { vendorOf } from "./providerGroups";
 import { MediaModelSettings, MediaModelFeedback, MediaModelSaveBar } from "./library/LibraryView";
@@ -84,10 +84,8 @@ const catalogReady = () => !!available() && !availableLoading() && !availableErr
 
 export function ModelChoicesSettings() {
   return (
-    <PageLayout
+    <SettingsPageLayout
       testID="routing-settings"
-      pad={compactWidth() ? 4 : 6}
-      gap={6}
       footer={
         <Column gap={2}>
           <Messages />
@@ -99,12 +97,12 @@ export function ModelChoicesSettings() {
         </Column>
       }
     >
-      <PageHeader title="Model choices" subtitle="Choose how Metro routes requests, summarizes conversations, searches messages and indexes files." scope={settingsAccountScope()} />
+      <PageHeader title="Model Choices" subtitle="Choose how Metro routes requests, summarizes conversations, searches messages and indexes files." scope={settingsAccountScope()} />
       <If when={!routingUnsupported()}>
-        <If when={draft()} else={<If when={!routingError()}><SettingsGroup><SettingRow label="Loading your model choices…" /></SettingsGroup></If>}>
+        <If when={draft()} else={<If when={!routingError()}><SettingsGroup><SettingRow label="Loading Your Model Choices…" /></SettingsGroup></If>}>
           {(d) => (
-            <Column gap={6}>
-              <If when={availableLoading()}><SettingsGroup><SettingRow label="Loading the models you can use…" /></SettingsGroup></If>
+            <Column>
+              <If when={availableLoading()}><SettingsGroup><SettingRow label="Loading the Models You Can Use…" /></SettingsGroup></If>
               <ClassifierGroup draft={d()} />
               <RoutingGroup draft={d()} />
               <AddressingGroup draft={d()} />
@@ -118,7 +116,7 @@ export function ModelChoicesSettings() {
       <If when={routingUnsupported() ? null : draft()}>
         {(d) => <DataFlow draft={d()} />}
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -138,10 +136,10 @@ function Messages() {
   return (
     <Column gap={2}>
       <If when={availableError()}>{(message) => <Banner variant="inline" tone="danger" testID="available-error" message={message()}
-        action={<Action label="Try again" onPress={() => void loadAvailable()} />} />}</If>
+        action={<Action label="Try Again" onPress={() => void loadAvailable()} />} />}</If>
       <If when={routingUnsupported()}><Unsupported /></If>
       <If when={routingError()}>{(message) => <Banner variant="inline" tone="danger" testID="routing-error" message={message()}
-        action={!draft() ? <Action label="Try again" onPress={() => void loadRouting()} /> : undefined} />}</If>
+        action={!draft() ? <Action label="Try Again" onPress={() => void loadRouting()} /> : undefined} />}</If>
       <If when={routingNotice()}>{(message) => <Banner variant="inline" tone="success" testID="routing-notice" message={message()} />}</If>
     </Column>
   );
@@ -231,7 +229,7 @@ function RoutingModelPicker(props: {
           text={props.none
             ? "This selection is unavailable. Metro won't replace it automatically; pick another model or clear the selection and save."
             : "This selection is unavailable. Metro won't replace it automatically; choose another model or remove this use case."}
-          action={props.none ? <Action label="Clear selection" testID={`${props.testID}-clear`} variant="ghost" disabled={routingSaving()} onPress={() => props.onChange(null)} /> : undefined}
+          action={props.none ? <Action label="Clear Selection" testID={`${props.testID}-clear`} variant="ghost" disabled={routingSaving()} onPress={() => props.onChange(null)} /> : undefined}
         />
       </If>
     </Column>
@@ -245,7 +243,7 @@ function NoneOf(props: { capability: Capability; what: string; testID: string })
         <Label variant="caption" color="muted">
           {`You have no ${props.what} connection, and none is shared with you.`}
         </Label>
-        <Action label="Open Model connections" variant="ghost" onPress={() => openSettings("connections")} />
+        <Action label="Open Model Connections" variant="ghost" onPress={() => openSettings("connections")} />
       </Row>
     </If>
   );
@@ -272,7 +270,7 @@ function ClassifierGroup(props: { draft: RoutingDraft }) {
       <SectionMore testID="classifier-learn-more">
         <FactList facts={[{ label: "Answers", value: "Typed questions: Noul, choice and score." }, { label: "Used by", value: "Use-case routing, Space classification when enabled, and search, which reranks with it." }]} />
       </SectionMore>
-      <SettingRow label="Decisions connection" stacked>
+      <SettingRow label="Decisions Connection" stacked>
         <RoutingModelPicker
           testID="routing-classifier"
           label="Decisions classifier"
@@ -291,7 +289,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
   const d = () => props.draft;
   return (
     <SettingsGroup
-      title="Use-case routing"
+      title="Use-Case Routing"
       description="Decisions picks a use case; that use case's model answers."
       testID="routing-group"
     >
@@ -300,16 +298,16 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
           facts={[
             { label: "Applies to", value: "Agent runs you start when use-case routing is on and no model choice overrides it." },
             { label: "Override", value: "A model you pick for one turn overrides it. Models chosen for a Space or agent also take priority there." },
-            { label: "When off", value: "Your default chat connection answers." },
-            { label: "Use cases", value: "Decisions reads each name and description to tell them apart." },
+            { label: "When Off", value: "Your default chat connection answers." },
+            { label: "Use Cases", value: "Decisions reads each name and description to tell them apart." },
           ]}
         />
       </SectionMore>
-      <SettingRow label="Route by use case" description="Send eligible agent requests to Decisions to pick an answering model. Off by default.">
-        <Toggle testID="routing-enabled" label="Route by use case" checked={d().enabled} disabled={routingSaving()} onChange={(on) => editRouting({ enabled: on })} />
+      <SettingRow label="Route by Use Case" description="Send eligible agent requests to Decisions to pick an answering model. Off by default.">
+        <Toggle testID="routing-enabled" label="Route by Use Case" checked={d().enabled} disabled={routingSaving()} onChange={(on) => editRouting({ enabled: on })} />
       </SettingRow>
-      <SettingRow label="Space-only connections" description="A model shared only with a Space can answer there, not in personal Chat." />
-      <SettingRow label="Minimum confidence" description="0 to 100%. Below it, the fallback model answers." stacked>
+      <SettingRow label="Space-Only Connections" description="A model shared only with a Space can answer there, not in personal Chat." />
+      <SettingRow label="Minimum Confidence" description="0 to 100%. Below it, the fallback model answers." stacked>
         <PercentField
           testID="routing-min-route"
           accessibilityLabel="Minimum confidence to route"
@@ -320,7 +318,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
           placeholder="65"
         />
       </SettingRow>
-      <SettingRow label="Fallback answer model" description="Answers when there's no match or the confidence is below the minimum. If Decisions fails, no model answers." stacked>
+      <SettingRow label="Fallback Answer Model" description="Answers when there's no match or the confidence is below the minimum. If Decisions fails, no model answers." stacked>
         <RoutingModelPicker
           testID="routing-default-chat"
           label="Fallback answer model"
@@ -334,11 +332,11 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
         {(c, i) => <CaseRow item={c()} index={i()} />}
       </Each>
       <If when={d().cases.length === 0}>
-        <SettingRow label="No use cases yet" description="Add one per kind of request, such as Code review." />
+        <SettingRow label="No Use Cases Yet" description="Add one per kind of request, such as Code review." />
       </If>
       <NoneOf capability="chat" what="chat" testID="routing-no-chat" />
       <Row padX={4} padY={3} gap={2} align="center">
-        <Action testID="routing-add-case" label="Add use case" disabled={d().cases.length >= MAX_CASES || routingSaving()} onPress={addCase} />
+        <Action testID="routing-add-case" label="Add Use Case" disabled={d().cases.length >= MAX_CASES || routingSaving()} onPress={addCase} />
         <Label variant="caption" color="muted">
           {`${d().cases.length} of ${MAX_CASES}`}
         </Label>
@@ -389,9 +387,9 @@ function CaseRow(props: { item: DraftCase; index: number }) {
 function AddressingGroup(props: { draft: RoutingDraft }) {
   const d = () => props.draft;
   return (
-    <SettingsGroup title="Space classification" description="Turn classification on or off in each Space's preferences. Personal Chat sends directly to your agent." testID="addressing-group">
+    <SettingsGroup title="Space Classification" description="Turn classification on or off in each Space's preferences. Personal Chat sends directly to your agent." testID="addressing-group">
       <SettingRow
-        label="Minimum confidence"
+        label="Minimum Confidence"
         description={`${FLOOR_PERCENT} to 100%. Lower values let an agent decide more often whether to reply, react, or stay quiet.`}
         stacked
       >
@@ -412,7 +410,7 @@ function AddressingGroup(props: { draft: RoutingDraft }) {
 function SearchGroup(props: { draft: RoutingDraft }) {
   return (
     <SettingsGroup title="Search" description="Finds messages by meaning in your Chat and the Spaces you're in. Needs an embeddings model." testID="search-model-group">
-      <SettingRow label="Embeddings model" stacked>
+      <SettingRow label="Embeddings Model" stacked>
         <RoutingModelPicker
           testID="routing-embedding"
           label="Embeddings model"
@@ -440,7 +438,7 @@ export function endpointFacts(m: AvailableModel | null, to = "To"): Fact[] {
   const owner = m.ownerId ?? "its owner";
   const facts: Fact[] = [{ label: to, value: `“${m.name}” (${name})` }];
   if (m.runsOn === "your_own_sign_in") {
-    facts.push({ label: "Runs on", value: `Your own sign-in. ${owner} shared only the preset` }, { label: "Who sees it", value: `Not ${owner}: they see none of it` });
+    facts.push({ label: "Runs on", value: `Your own sign-in. ${owner} shared only the preset` }, { label: "Who Sees It", value: `Not ${owner}: they see none of it` });
     return facts;
   }
   const device = m.execution === "device";
@@ -450,9 +448,9 @@ export function endpointFacts(m: AvailableModel | null, to = "To"): Fact[] {
   }
   facts.push(
     { label: "Runs on", value: device ? `${owner}'s computer, shared by ${owner}` : `${owner}'s connection, shared by ${owner}` },
-    { label: "Who sees it", value: `${owner} can see these requests` },
+    { label: "Who Sees It", value: `${owner} can see these requests` },
   );
-  if (m.billing === "owner") facts.push({ label: "Who pays", value: `${owner} may pay for them` });
+  if (m.billing === "owner") facts.push({ label: "Who Pays", value: `${owner} may pay for them` });
   return facts;
 }
 
@@ -482,9 +480,9 @@ function DataFlow(props: { draft: RoutingDraft }) {
     return endpointFacts(model, label);
   };
   return (
-    <SettingsGroup title="Where your text goes" description="Draft changes take effect only after you save." testID="routing-dataflow">
-      <SettingRow label="Send in personal Chat" description="Send starts your Chat agent directly; Decisions never decides whether to start it." testID="dataflow-chat-send" />
-      <SettingRow label="Save note in personal Chat" description="Save note keeps the message in your Chat without starting an agent or routing a request." testID="dataflow-chat-note" />
+    <SettingsGroup title="Where Your Text Goes" description="Draft changes take effect only after you save." testID="routing-dataflow">
+      <SettingRow label="Send in Personal Chat" description="Send starts your Chat agent directly; Decisions never decides whether to start it." testID="dataflow-chat-send" />
+      <SettingRow label="Save Note in Personal Chat" description="Save note keeps the message in your Chat without starting an agent or routing a request." testID="dataflow-chat-note" />
       <FlowRow
         label="Use-case routing"
         on={d().enabled}
@@ -498,7 +496,7 @@ function DataFlow(props: { draft: RoutingDraft }) {
         ]}
       />
       <SettingRow
-        label="Space classification"
+        label="Space Classification"
         description="Where enabled, Decisions gets your unaddressed message, the Space name and description, the room name, members' names, and up to eight recent messages or agent replies from the room or thread, including the message that started a reply thread unless deleted. It also gets who wrote those messages and whom they addressed. It receives your requests to the generic agent without this message history. This never applies to personal Chat."
         testID="dataflow-addressing"
       />
@@ -516,14 +514,14 @@ function DataFlow(props: { draft: RoutingDraft }) {
         ]}
       />
       <SettingRow
-        label="Messages addressed to people"
+        label="Messages Addressed to People"
         description="Messages addressed only to people don't start routing or classification. Recent room messages can be sent as classification context. Search can include messages you can read."
         testID="dataflow-never"
       />
       <If when={settingsExtensionAvailable("websearch")}>
-        <SettingRow label="Web search" stacked testID="dataflow-websearch"
+        <SettingRow label="Web Search" stacked testID="dataflow-websearch"
           description="For runs you start, Metro relays each permitted web request through your most recently seen online web device on this server, regardless of the model connection. Contacted providers may receive queries, page URLs and options like keywords or page focus. Metro keeps activity; the model may see limited web results for that run.">
-          <Action label="Open Web search" variant="ghost" onPress={() => openSettings("websearch")} />
+          <Action label="Open Web Search" variant="ghost" onPress={() => openSettings("websearch")} />
         </SettingRow>
       </If>
     </SettingsGroup>
@@ -555,7 +553,7 @@ function SaveBar() {
         <Action testID="routing-revert" label="Revert" variant="ghost" disabled={!routing() || !routingDirty() || routingSaving()} onPress={revertRouting} />
         <Action
           testID="routing-save"
-          label="Save routing & search"
+          label="Save Routing & Search"
           busyLabel="Saving…"
           busy={routingSaving()}
           disabled={!routingDirty() || invalid() || !catalogReady()}

@@ -1,29 +1,29 @@
 import { settingsAccountScope } from "../../settings";
 import { spaces } from "../../store";
-import { Action, Banner, Checkbox, Column, compactWidth, Label, PageHeader, PageLayout, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
+import { Action, Banner, Checkbox, Column, compactWidth, Label, PageHeader, SettingsPageLayout, Row, SettingRow, SettingsGroup, Toggle } from "../../ui";
 import { loadSpaceAccess, NOTICE_BODY, saveSpaceAccess, setSpaceIncluded, spaceAccess, spaceAccessBusy, spaceAccessError, spaceAccessSaved, spaceAccessUnsupported } from "./state";
 
 export function MetaSettings() {
   void loadSpaceAccess();
-  return <PageLayout pad={compactWidth() ? 4 : 6} gap={6} testID="metro-chat-settings">
+  return <SettingsPageLayout testID="metro-chat-settings">
     <PageHeader title="Metro in Chat" subtitle="Let Chat read and post in your Spaces, as you." scope={settingsAccountScope()} />
     <If when={spaceAccessUnsupported()}>
       <Label color="muted">This feature needs a newer Metro Server.</Label>
     </If>
     <If when={spaceAccessError()}>
       <Banner title={spaceAccessError()} tone="danger">
-        <Row><Action compact label="Reload settings" disabled={spaceAccessBusy()} onPress={() => void loadSpaceAccess()} /></Row>
+        <Row><Action compact label="Reload Settings" disabled={spaceAccessBusy()} onPress={() => void loadSpaceAccess()} /></Row>
       </Banner>
     </If>
     <If when={spaceAccess()} else={<If when={spaceAccessBusy()}><Label color="muted">Loading…</Label></If>}>
       {access => <>
         <SettingsGroup title="Access">
-          <SettingRow label="Use my Spaces in Chat" description="Metro reads and posts only where you can, as you.">
-            <Toggle label="Use my Spaces in Chat" testID="metro-chat-enabled" checked={access().enabled}
+          <SettingRow label="Use My Spaces in Chat" description="Metro reads and posts only where you can, as you.">
+            <Toggle label="Use My Spaces in Chat" testID="metro-chat-enabled" checked={access().enabled}
               disabled={spaceAccessBusy()} onChange={enabled => void saveSpaceAccess({ enabled })} />
           </SettingRow>
         </SettingsGroup>
-        <SettingsGroup title="Spaces Metro can use">
+        <SettingsGroup title="Spaces Metro Can Use">
           <If when={spaces().length > 0} else={<SettingRow label="You're not in any Spaces." />}>
             <Column padX={4} padY={3} gap={2}>
               <Each of={spaces()} key={s => s.id}>{s =>
@@ -40,5 +40,5 @@ export function MetaSettings() {
         </Column>
       </>}
     </If>
-  </PageLayout>;
+  </SettingsPageLayout>;
 }

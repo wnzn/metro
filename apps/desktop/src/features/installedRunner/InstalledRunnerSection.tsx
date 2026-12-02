@@ -122,7 +122,7 @@ function Notes() {
 
 function SetUp(props: { r: InstalledRunner }) {
   return (
-    <SettingsGroup title="This computer's runner" description={DESCRIPTION} testID="installed-runner">
+    <SettingsGroup title="This Computer's Runner" description={DESCRIPTION} testID="installed-runner">
       <If when={props.r.detail}>
         {(d) => (
           <Column padX={4} padY={2}>
@@ -132,7 +132,7 @@ function SetUp(props: { r: InstalledRunner }) {
       </If>
       <Notes />
       <Row padX={4} padY={3} justify="end">
-        <Action testID="installed-runner-setup" label="Set up" busyLabel="Setting up…" variant="primary"
+        <Action testID="installed-runner-setup" label="Set Up" busyLabel="Setting up…" variant="primary"
           busy={installedBusy() === "setup"} disabled={!props.r.canSetUp || !!installedBusy() || runnerAttachBusy() || !!runnerBusy()}
           onPress={() => void setupInstalledRunner()} />
       </Row>
@@ -159,7 +159,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
   });
   return (
     <SettingsGroup
-      title="This computer's runner"
+      title="This Computer's Runner"
       description={DESCRIPTION}
       testID="installed-runner"
     >
@@ -180,7 +180,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       </If>
       <AttachPicks picks={props.picks} />
       <SettingRow
-        label="Folders on this computer"
+        label="Folders on This Computer"
         description={runnerSpaces().length ? "Each Space uses its own folder here unless you choose one. Changing it moves no files and applies to the next job."
           : installedFolderRefreshExhausted() ? "Couldn’t verify attached Spaces." : "Attached Spaces will appear here."}
         stacked
@@ -236,12 +236,12 @@ function FolderRow(props: { space: { id: string; name: string }; copied: string 
           <Label variant="strong">{props.space.name}</Label>
         </Column>
         <If when={shown()} else={
-          <Action testID={`installed-runner-folder:${sid()}`} label="Show folder" busyLabel="Opening…"
+          <Action testID={`installed-runner-folder:${sid()}`} label="Show Folder" busyLabel="Opening…"
             busy={installedBusy() === `folder:${sid()}`} disabled={folderBusy()} variant="ghost"
             onPress={() => void showRunnerFolder(sid())} />
         }>
           {(path) => (
-            <Action testID={`installed-runner-copy:${sid()}`} label={props.copied === sid() ? "Copied" : "Copy path"} variant="ghost"
+            <Action testID={`installed-runner-copy:${sid()}`} label={props.copied === sid() ? "Copied" : "Copy Path"} variant="ghost"
               onPress={() => {
                 Clipboard.writeText(path());
                 props.onCopied(sid());
@@ -257,7 +257,7 @@ function FolderRow(props: { space: { id: string; name: string }; copied: string 
             }} />
         </If>
         <If when={custom()}>
-          <Action testID={`installed-runner-folder-default:${sid()}`} label="Use default" busyLabel="Resetting…" variant="ghost"
+          <Action testID={`installed-runner-folder-default:${sid()}`} label="Use Default" busyLabel="Resetting…" variant="ghost"
             busy={installedBusy() === `folder-clear:${sid()}`} disabled={folderBusy()}
             accessibilityLabel={`Use the default folder for ${props.space.name}`}
             onPress={() => void clearRunnerFolder(sid())} />
@@ -312,7 +312,7 @@ function StaleFolders() {
   };
   return (
     <If when={stale().length > 0}>
-      <SettingRow label="Folders for Spaces it no longer serves" testID="installed-runner-stale-folders" stacked
+      <SettingRow label="Folders for Spaces It No Longer Serves" testID="installed-runner-stale-folders" stacked
         description="Other Spaces can't use these folders until you clear them.">
         <Column gap={2}>
           <Each of={stale()} key={(f) => f.sid}>
@@ -320,7 +320,7 @@ function StaleFolders() {
               <Column gap={1} testID={`installed-runner-stale-folder:${f().sid}`}>
                 <Row align="center" gap={2} wrap>
                   <Column grow><Label variant="strong">{f().name}</Label></Column>
-                  <Action testID={`installed-runner-stale-default:${f().sid}`} label="Use default" busyLabel="Clearing…" variant="ghost"
+                  <Action testID={`installed-runner-stale-default:${f().sid}`} label="Use Default" busyLabel="Clearing…" variant="ghost"
                     busy={installedBusy() === `folder-clear:${f().sid}`} disabled={folderBusy()}
                     accessibilityLabel={`Clear the chosen folder for ${f().name}`}
                     onPress={() => void clearRunnerFolder(f().sid)} />
@@ -395,7 +395,7 @@ function AttachPicks(props: { picks: AttachSelection }) {
     return "Agents in the Spaces you choose work in their own folders on this computer.";
   };
   return (
-    <SettingRow label="Spaces without a runner" description={state()} stacked testID="runner-attach-list">
+    <SettingRow label="Spaces Without a Runner" description={state()} stacked testID="runner-attach-list">
       <If when={eligibleSpaces().length > 0}>
         <Column gap={2}>
           <Each of={eligibleSpaces()} key={(s) => s.id}>

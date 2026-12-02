@@ -30,7 +30,7 @@ import {
   ModelPicker,
   MoreMenu,
   PageHeader,
-  PageLayout,
+  SettingsPageLayout,
   Row,
   SettingRow,
   SettingsGroup,
@@ -111,7 +111,7 @@ const PAGES: readonly { section: SpaceSettingsSection; label: string; icon: Icon
   { section: "members", label: "Members", icon: "person" },
   { section: "runner", label: "Runner", icon: "server" },
   { section: "agents", label: "Agents", icon: "agent" },
-  { section: "preferences", label: "Your preferences", icon: "routing" },
+  { section: "preferences", label: "Your Preferences", icon: "routing" },
 ];
 
 /** The Space settings modal. Mount it once (the Shell); it shows while a Space's settings are open. */
@@ -226,10 +226,8 @@ const pad = () => (compactWidth() ? 4 : 6);
 
 function GeneralPage() {
   return (
-    <PageLayout
+    <SettingsPageLayout
       testID="space-general"
-      pad={pad()}
-      gap={6}
       footer={
         <Column gap={2}>
           <Notice />
@@ -270,7 +268,7 @@ function GeneralPage() {
       <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member sees this Space’s name, description and icon." : "Only the owner can change this."} />
       <If when={detailsError()}>
         {(m) => (
-          <Banner variant="inline" tone="danger" testID="space-details-error" message={m()} action={<Action label="Try again" onPress={() => void loadDetails()} />} />
+          <Banner variant="inline" tone="danger" testID="space-details-error" message={m()} action={<Action label="Try Again" onPress={() => void loadDetails()} />} />
         )}
       </If>
       <If
@@ -284,7 +282,7 @@ function GeneralPage() {
         }
       >
         {(d) => (
-          <SettingsGroup title="About this Space">
+          <SettingsGroup title="About This Space">
             <If
               when={isSettingsOwner()}
               else={
@@ -323,19 +321,19 @@ function GeneralPage() {
         )}
       </If>
       <DangerZone />
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
 function DangerZone() {
   const name = () => details()?.name ?? settingsSpace()?.name ?? "";
   return (
-    <SettingsGroup title="Danger zone" testID="space-danger">
+    <SettingsGroup title="Danger Zone" testID="space-danger">
       <If
         when={isSettingsOwner()}
         else={
           <SettingRow
-            label="Leave this Space"
+            label="Leave This Space"
             description="You stop seeing its rooms, messages and files, and runs you started here stop. The owner can add you again."
             stacked={dangerOpen() === "leave"}
           >
@@ -361,7 +359,7 @@ function DangerZone() {
         }
       >
         <SettingRow
-          label="Delete this Space"
+          label="Delete This Space"
           description="Permanently deletes its rooms, threads, messages, library files, scheduled prompts and Space Pages, including page history and drafts. It detaches its runner. You can’t recover this Space from Trash."
           stacked={dangerOpen() === "delete"}
         >
@@ -392,7 +390,7 @@ function DangerZone() {
                 <Action
                   testID="delete-confirm"
                   variant="danger"
-                  label="Delete this Space for good"
+                  label="Delete This Space for Good"
                   busyLabel="Deleting…"
                   busy={dangerBusy()}
                   disabled={!deleteNameMatches()}
@@ -413,10 +411,8 @@ function AgentsPage() {
   const sid = () => spaceSettingsFor() ?? "";
   const list = () => agentList(sid());
   return (
-    <PageLayout
+    <SettingsPageLayout
       testID="space-agents"
-      pad={pad()}
-      gap={6}
       footer={
         // Only when there is something to say or save: an empty footer would draw a bare bar.
         spaceNotice() || editing() ? (
@@ -443,7 +439,7 @@ function AgentsPage() {
               }
             >
               <If when={isSettingsOwner()}>
-                <Action testID="add-agent" label="Add agent" variant="primary" icon="plus" disabled={!canAddAgent()} onPress={startNewAgent} />
+                <Action testID="add-agent" label="Add Agent" variant="primary" icon="plus" disabled={!canAddAgent()} onPress={startNewAgent} />
               </If>
             </PageHeader>
             <If when={list()?.error}>
@@ -464,7 +460,7 @@ function AgentsPage() {
       >
         <AgentEditor />
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -519,7 +515,7 @@ function AgentCard(props: { agent: SpaceAgent }) {
               compact
               variant="ghost"
               testID={`default-agent:${a().id}`}
-              label="Make default"
+              label="Make Default"
               accessibilityLabel={`Make ${a().name} the default agent`}
               busyLabel="Saving…"
               busy={agentBusy() === `default:${a().id}`}
@@ -561,7 +557,7 @@ function EditorFooter() {
       <Action testID="agent-cancel" label="Cancel" variant="ghost" onPress={cancelAgentEdit} />
       <Action
         testID="agent-save"
-        label={editing()?.mode === "new" ? "Add agent" : "Save"}
+        label={editing()?.mode === "new" ? "Add Agent" : "Save"}
         busyLabel="Saving…"
         variant="primary"
         busy={savingAgent()}
@@ -581,7 +577,7 @@ function AgentEditor() {
   const hasPicture = () => (isNew() ? !!pendingPicture() : !!current()?.avatarVersion);
   return (
     <If when={agentDraft()}>
-      <Column gap={6} testID="agent-editor">
+      <Column testID="agent-editor">
         <PageHeader title={isNew() ? "New agent" : `Edit ${current()?.name ?? "agent"}`} scope={{ kind: "space" }} subtitle="Members see everything on this page, including the instructions." />
 
         <SettingsGroup title="Picture" description="PNG or JPEG, up to 1 MB. Without one, the initial shows on the colour below.">
@@ -596,7 +592,7 @@ function AgentEditor() {
               <Row gap={2} wrap>
                 <Action
                   testID="agent-picture-choose"
-                  label={hasPicture() ? "Change picture…" : "Choose picture…"}
+                  label={hasPicture() ? "Change Picture…" : "Choose Picture…"}
                   busyLabel="Uploading…"
                   busy={busyPicture()}
                   disabled={!!agentBusy()}
@@ -699,14 +695,14 @@ function AgentToolGroups() {
             <If when={ids().length}>
               <SettingsGroup title={group().title} description={group().description} testID={`agent-tools:${group().key}`}>
                 <If when={group().key === "web"}>
-                  <SettingRow label="Queries are visible to this Space" description="Members can see exact queries in run activity. Providers see queries or addresses; keys stay on the starter's computer." />
+                  <SettingRow label="Queries Are Visible to This Space" description="Members can see exact queries in run activity. Providers see queries or addresses; keys stay on the starter's computer." />
                 </If>
                 <Each of={ids()} key={(id) => id}>
                   {(id) => {
                     const tool = () => toolInfo(id());
                     const label = () => tool()?.label ?? id();
                     return (
-                      <SettingRow label={tool() ? label() : "Allow tool"} description={tool()?.description}>
+                      <SettingRow label={tool() ? label() : "Allow Tool"} description={tool()?.description}>
                         <If when={!tool()}><Label variant="mono">{id()}</Label></If>
                         <Toggle testID={`agent-tool:${id()}`} label={`Allow ${label()}`}
                           checked={!!agentDraft()?.tools.includes(id())} disabled={savingAgent()}
@@ -740,10 +736,10 @@ function PreferencesPage() {
   const spaceOptions = () => spaceModelOptions(catalog(), fallbackDetail());
   const agentOptions = () => spaceModelOptions(catalog(), "Your model for this Space, or the rule after it");
   return (
-    <PageLayout testID="space-preferences" pad={pad()} gap={6} footer={spaceNotice() ? <Notice /> : undefined}>
-      <PageHeader title="Your preferences" scope={{ kind: "space", personal: true }} subtitle="These choices apply to your own messages in this Space." />
+    <SettingsPageLayout testID="space-preferences" footer={spaceNotice() ? <Notice /> : undefined}>
+      <PageHeader title="Your Preferences" scope={{ kind: "space", personal: true }} subtitle="These choices apply to your own messages in this Space." />
       <If when={prefsError()}>
-        {(m) => <Banner variant="inline" tone="danger" testID="prefs-error" message={m()} action={<Action label="Try again" onPress={() => void loadPreferences()} />} />}
+        {(m) => <Banner variant="inline" tone="danger" testID="prefs-error" message={m()} action={<Action label="Try Again" onPress={() => void loadPreferences()} />} />}
       </If>
       <If
         when={p()}
@@ -756,16 +752,16 @@ function PreferencesPage() {
         }
       >
         {(v) => (
-          <Column gap={6}>
-            <SettingsGroup title="Agent pickup">
+          <Column>
+            <SettingsGroup title="Agent Pickup">
               <SettingRow
                 testID="classify-row"
-                label="Classify my unaddressed messages"
+                label="Classify My Unaddressed Messages"
                 description="Decisions can decide whether your unaddressed messages here are for an agent, and pick which one. Off by default." stacked
               >
                 <Toggle
                   testID="classify-unaddressed"
-                  label="Classify my unaddressed messages"
+                  label="Classify My Unaddressed Messages"
                   checked={v().classifyUnaddressed}
                   disabled={prefsBusy() !== null || (!v().classifierAvailable && !v().classifyUnaddressed)}
                   onChange={setClassifyUnaddressed}
@@ -784,7 +780,7 @@ function PreferencesPage() {
                   <Action
                     compact
                     testID="open-model-providers"
-                    label="Open Model connections"
+                    label="Open Model Connections"
                     onPress={() => {
                       closeSpaceSettings();
                       openSettings("providers");
@@ -804,7 +800,7 @@ function PreferencesPage() {
                   </Row>
                 )}
               </If>
-              <SettingRow label="Default model in this Space" description="Used for every agent here unless you pick one for that agent below." stacked>
+              <SettingRow label="Default Model in This Space" description="Used for every agent here unless you pick one for that agent below." stacked>
                 <ModelPicker
                   testID="space-default-model"
                   rememberAs="space-prefs"
@@ -840,14 +836,14 @@ function PreferencesPage() {
                 </If>
               </SettingRow>
               <SettingRow
-                label="Use model routing in this Space"
+                label="Use Model Routing in This Space"
                 description="Let your use-case routing pick the answering model here when you haven't chosen one for the turn, agent or Space."
               >
-                <Toggle testID="space-routing" label="Use model routing in this Space" checked={v().routing} disabled={prefsBusy() !== null} onChange={setSpaceRouting} />
+                <Toggle testID="space-routing" label="Use Model Routing in This Space" checked={v().routing} disabled={prefsBusy() !== null} onChange={setSpaceRouting} />
               </SettingRow>
             </SettingsGroup>
 
-            <SettingsGroup title="Per agent" description="Your model for one agent here; it overrides your default model in this Space.">
+            <SettingsGroup title="Per Agent" description="Your model for one agent here; it overrides your default model in this Space.">
               <Each of={[...spaceAgents(sid())]} key={(a) => a.id}>
                 {(a) => (
                   <SettingRow label={`${a().name} (@${a().handle})`} stacked testID={`agent-model-row:${a().id}`}>
@@ -889,6 +885,6 @@ function PreferencesPage() {
           </Column>
         )}
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
