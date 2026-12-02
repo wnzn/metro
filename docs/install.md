@@ -259,6 +259,37 @@ Available since 0.6.3.
   can't be used later (for example it was deleted), the Space's row says
   why, and that Space's jobs fail with an error until you change it or
   choose **Use default**; Metro never falls back to the default folder.
+- **In the source, not released (0.7.5): the server keeps the choice.**
+  Every runner now has [chosen folders](runner.md#chosen-folders), kept on
+  the server with the Space's runner. The app page for this hasn't landed in
+  the source yet. Until it does, pressing the old **Change** on a 0.7.5
+  server is refused, because the server holds the choice. **Show
+  folder** stays on this computer, and for now it knows only the folders
+  kept here: for a Space whose choice is on the server, it shows the default
+  folder.
+  - **Your old choices move by themselves.** The app kept them in
+    `folders.json`. It sends them to the server without asking you, and
+    tries again every 30 seconds until all are taken. The server takes a
+    choice only for a Space this runner serves now that has no folder yet.
+    If the server already has a folder for that Space, the server's wins.
+  - **What can't move stays in `folders.json`:** a Space this runner doesn't
+    serve now, an unusable path, or a stale choice. Until it's moved or
+    you choose again, that Space's jobs fail instead of using the default
+    folder. A moved choice is checked before every job like any other.
+  - **The old file is kept** as `folders.json.migrated` the first time
+    something moves.
+  - **Older server (before 0.7.5):** the choice stays in `folders.json` and
+    works as before. But choices that already moved aren't in that file any
+    more. If you go back to an older server, those Spaces use the
+    **default** folder until you choose again.
+  - **Older app on a 0.7.5 server:** it gets no jobs for a Space with a
+    chosen folder, so nothing runs in the wrong folder. Update the app.
+  - **`folder_roots`** in the built-in runner's `runner-config.json` also
+    [limits the choice](runner.md#limit-the-choice-folder_roots).
+  - **Your Chat** can use this runner too
+    ([how](spaces.md#a-runner-for-your-chat)). It counts as an attachment:
+    with one Space and your Chat, **Always allow** asks every time and MCP
+    is off.
 - **Shell mode.** **Settings → Runners → Shell commands** sets this
   runner's mode: **Off**, **Ask every time** (the default), **Ask when
   Decisions flags it** or **Always allow**, and who approves: **Runner

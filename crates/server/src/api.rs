@@ -1233,6 +1233,8 @@ pub(crate) enum ChatRoute {
 pub(crate) enum TurnEnd {
     /// It could not start and said why in the Chat.
     Refused,
+    /// Its owner stopped it before it started.
+    Stopped,
     /// It started, or ended some other way (message deleted, stopped).
     Other,
 }
@@ -1289,10 +1291,15 @@ pub(crate) async fn chat_turn(
             // stopped meanwhile goes to no model.
             match live_chat_message(&state, &user, event.id).await {
                 Some(_) if !stopped(&state, &cancel, event.id).await => {}
-                _ => {
+                // Deleted (its wake went with its task), or stopped.
+                found => {
                     watch.done();
                     forget(&state, Scope::Personal, event.id).await;
-                    return TurnEnd::Other;
+                    return if found.is_some() {
+                        TurnEnd::Stopped
+                    } else {
+                        TurnEnd::Other
+                    };
                 }
             }
             // A background task's end is routed on what it says, as a
@@ -1317,7 +1324,7 @@ pub(crate) async fn chat_turn(
     if stopped(&state, &cancel, event.id).await {
         watch.done();
         forget(&state, Scope::Personal, event.id).await;
-        return TurnEnd::Other;
+        return TurnEnd::Stopped;
     }
     let (started, written) = tokio::sync::oneshot::channel();
     let start = crate::agent::ChatStart {
@@ -1428,10 +1435,11 @@ pub(crate) async fn wake_chat_turn(state: &AppState, group: crate::chat_task_wak
             Delivery::Queue,
         )
         .await;
-        // A turn that said why it couldn't start has answered the wake. One
+        // A turn that said why it couldn't start, or that its owner stopped,
+        // has answered the wake. One
         // that started deleted it with its `started` marker; any other end
         // leaves it for the next start.
-        if end == TurnEnd::Refused && !state.decisions.shutting_down() {
+        if matches!(end, TurnEnd::Refused | TurnEnd::Stopped) && !state.decisions.shutting_down() {
             let _ = state
                 .db
                 .call(move |db| {

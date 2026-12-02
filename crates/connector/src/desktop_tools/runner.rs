@@ -2206,8 +2206,12 @@ async fn only_space(spec: &Spec, sid: &str) -> Result<(), &'static str> {
 }
 
 fn one_space(ids: &[String], sid: &str) -> Result<(), &'static str> {
+    // A Chat's scope id is its own (`c-…`); the server lists a Chat served
+    // by this runner only as a count, which `runner_space_ids` shows as
+    // `chat`.
+    let is_chat = sid.starts_with("c-");
     match ids {
-        [one] if one == sid => Ok(()),
+        [one] if one == sid || (is_chat && one == "chat") => Ok(()),
         _ => Err(MCP_ONE_SPACE),
     }
 }
@@ -3075,6 +3079,14 @@ mod tests {
         assert!(!marker.exists());
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(one_space(&ids(&["s-a"]), "s-a").is_ok());
+        // A Chat served alone counts as the one attachment; a Space beside it
+        // (or a Chat beside a Space) doesn't.
+        assert!(one_space(&ids(&["chat"]), "c-0123").is_ok());
+        assert_eq!(
+            one_space(&ids(&["chat", "s-a"]), "c-0123"),
+            Err(MCP_ONE_SPACE)
+        );
+        assert_eq!(one_space(&ids(&["chat"]), "s-a"), Err(MCP_ONE_SPACE));
         for bad in [ids(&[]), ids(&["s-b"]), ids(&["s-a", "s-b"])] {
             assert_eq!(one_space(&bad, "s-a"), Err(MCP_ONE_SPACE));
         }

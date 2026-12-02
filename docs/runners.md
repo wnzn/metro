@@ -81,6 +81,19 @@ Someone else's personal runner doesn't exist as far as you can tell: it gets
 **404**. Trying to manage an organization runner without being an org admin
 gets **403**. Members never see or manage any runner credential.
 
+### A runner for your Chat
+
+**In the source, not released (0.7.5).** You can attach one runner to your
+personal Chat: your own personal runner (the built-in one included) or an
+organization runner. A dedicated token never serves a Chat. Only you attach,
+replace, detach or choose its folder; nothing does it for you. Your Chat
+counts as an attachment wherever the built-in runner needs exactly one. See
+[A runner for your Chat](spaces.md#a-runner-for-your-chat).
+
+On an organization runner, a [provisional
+rule](runner.md#chat-on-an-organization-runner-provisional) limits commands,
+background tasks and MCP in Chats.
+
 Limits: 20 personal runners per user, and 100 organization runners per
 server.
 
@@ -134,6 +147,22 @@ tool root. Each Space gets its own root under it:
   repo for Space `s-0123456789abcdef` goes into
   `/workspace/spaces/s-0123456789abcdef/`. The Space's id
   is shown in the desktop app, and `GET /v1/spaces` returns it as `id`.
+
+### Choosing a folder instead
+
+**In the source, not released (0.7.5).** You don't have to use the layout
+above. The Space's owner can choose an existing folder on the runner's
+machine, and that Space's jobs run there. The runner checks the folder
+before every job and never falls back to `spaces/<sid>/`. Chosen folders
+can't be inside `METRO_WORKSPACE` on a registered runner, and can't overlap
+each other. A runner in a container sees only the folders you mount into it.
+See [Chosen folders](runner.md#chosen-folders) and the
+[routes](spaces.md#choose-the-folder).
+
+> **If you run an organization runner, set
+> [`folder_roots`](runner.md#limit-the-choice-folder_roots).** Without it,
+> any Space owner, and any signed-in user for their Chat, can pick any
+> folder the runner's user can read or write.
 
 ### Check and MCP on a registered runner
 
@@ -368,6 +397,9 @@ first, because a Space uses at most one runner.
 
 ### 6. Put each Space's checkout in its directory
 
+(In the source, not released: the Space's owner can [choose a
+folder](#choosing-a-folder-instead) instead.)
+
 Clone into `/workspace/spaces/<sid>/` as the runner's user, so that the runner
 can read the files. One way is a throwaway `git` container on the same volume:
 
@@ -411,6 +443,8 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - Every member of an attached Space can make the agent read anything in that
   Space's directory. Put only what all of them may see there.
+- *In the source, not released (0.7.5):* the runner's operator can also read
+  the folder of every Chat it serves, and sees the commands run there.
 - The runner's operator can read every Space directory on the runner. Attach a
   personal runner only to Spaces whose files you're willing to hold, and use
   an organization runner only if you trust whoever runs it.
