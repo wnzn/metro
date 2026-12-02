@@ -77,7 +77,7 @@ export function TokenReveal() {
                 <Column gap={2}>
                   <SecretValue testID="runner-token-value" value={revealShown() ? r().token ?? MASK : MASK} />
                   <Row gap={2} wrap>
-                    <Action testID="copy-runner-token" label={revealCopied() ? "Copied" : "Copy token"} variant="primary" onPress={copy} />
+                    <Action testID="copy-runner-token" label={revealCopied() ? "Copied" : "Copy Token"} variant="primary" onPress={copy} />
                     <Action
                       testID="reveal-toggle"
                       label={revealShown() ? "Hide" : "Show"}
@@ -121,7 +121,7 @@ function DeviceSteps(props: { connectionId: string; connectionName: string; prov
   const guide = () => deviceGuide({ serverUrl: connectedTo() ?? "", connectionName: props.connectionName, providerId: props.providerId });
   const listing = () => modelListings()[props.connectionId];
   return (
-    <SettingsGroup title="On a headless computer (operators and development builds)" description={guide().note} testID="connector-steps">
+    <SettingsGroup title="On a Headless Computer (Operators and Development Builds)" description={guide().note} testID="connector-steps">
       <Each of={guide().steps.map((step, i) => ({ ...step, n: i + 1 }))} key={(s) => `${s.n}`}>
         {(s) => (
           <SettingRow label={`${s().n}. ${s().text}`} stacked={!!s().command}>
@@ -132,10 +132,10 @@ function DeviceSteps(props: { connectionId: string; connectionName: string; prov
       <SettingRow label="Connector" description={deviceStatusText(props.connectionId)}>
         <DeviceStatusBadge connectionId={props.connectionId} />
       </SettingRow>
-      <SettingRow label="Test connection" description="Asks your metro-connector for its models. It answers only while it's running and signed in.">
+      <SettingRow label="Test Connection" description="Asks your metro-connector for its models. It answers only while it's running and signed in.">
         <Action
           testID="reveal-test-connection"
-          label="Test connection"
+          label="Test Connection"
           busyLabel="Testing…"
           busy={listing()?.state === "loading"}
           onPress={() => void fetchModels(props.connectionId)}

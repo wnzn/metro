@@ -504,7 +504,7 @@ test("Settings work without any Space; a personal runner's setup tabs never incl
   for (const banned of ["docker build", "cargo", "git clone", "isn't published"]) expect(text(app)).not.toContain(banned);
   const tabs = "id:runner-install-method:";
   for (const method of ["linux", "docker-run", "docker-compose", "cloud"]) expect(app.shows(tabs + method)).toBe(true);
-  expect(text(app)).toContain("Cloud · Coming soon");
+  expect(text(app)).toContain("Cloud · Coming Soon");
   expect(app.enabled(tabs + "cloud")).toBe(false);
 
   // Docker uses an env file and named volume, never a token in a command.

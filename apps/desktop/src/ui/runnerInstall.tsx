@@ -10,9 +10,9 @@ import { Action, Column, Label, Row, SegmentedControl, SettingRow, SettingsGroup
 type Method = "linux" | "docker-run" | "docker-compose";
 const options = [
   { value: "linux", label: "Linux" },
-  { value: "docker-run", label: "Docker run" },
+  { value: "docker-run", label: "Docker Run" },
   { value: "docker-compose", label: "Docker Compose" },
-  { value: "cloud", label: "Cloud · Coming soon", disabled: true },
+  { value: "cloud", label: "Cloud · Coming Soon", disabled: true },
 ] as const;
 
 const key = "metro.runner-install.method";
@@ -76,7 +76,7 @@ export function RunnerInstall(props: RunnerInstallProps) {
         options={options} value={method()} onChange={select} wrap />
       <If when={method() === "linux"} else={<DockerSteps {...props} workspace={workspace()} afterStart={afterStart()} />}>
         <SettingsGroup
-          title="Run the prebuilt runner"
+          title="Run the Prebuilt Runner"
           description={`Linux x64, kernel 5.6 or newer. ${RUNNER_SOURCE_NOTE}`}
           testID="setup-standalone"
         >
@@ -93,7 +93,7 @@ export function RunnerInstall(props: RunnerInstallProps) {
             <CopyBlock testID="setup-standalone-run" label="the command that starts the runner" text={standaloneRunCommand(props)} />
           </Step>
           <Step n={4} text={afterStart()} />
-          <If when={!props.dedicated}><SettingRow label="What it can do" description={RUNNER_TOOLS_NOTE} /></If>
+          <If when={!props.dedicated}><SettingRow label="What It Can Do" description={RUNNER_TOOLS_NOTE} /></If>
         </SettingsGroup>
       </If>
     </Column>

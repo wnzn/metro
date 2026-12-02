@@ -189,7 +189,7 @@ test("Settings → Notifications saves to the account; the web app names browser
   await app.press("id:nav-settings");
   await app.press("id:nav-settings:notifications");
   await app.waitFor("id:notification-settings");
-  expect(app.shows("text:Browser notifications")).toBe(true);
+  expect(app.shows("text:Browser Notifications")).toBe(true);
   await app.press("id:notify-sound");
   await app.waitUntil(() => calls.some(c => c.path === "/v1/notifications/prefs"));
   expect(calls.find(c => c.path === "/v1/notifications/prefs")!.body).toEqual(
