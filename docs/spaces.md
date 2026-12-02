@@ -680,7 +680,8 @@ app it's the inspector's **Usage** tab.
 - Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the
   Space owner and the run's initiator while they're members. Manual
   `/compact` usage is listed as `compact:<id>`.
-- Deleting a Space, a Space thread or a Chat thread deletes its usage.
+- Deleting a Space, a Space thread or a Chat thread deletes its usage, and
+  so does [`/clear`](messages.md#clear-a-chat) for the Chat or thread it clears.
 
 ## Context
 

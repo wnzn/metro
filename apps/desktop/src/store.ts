@@ -34,7 +34,7 @@
 //   here with onTransientClear / onSessionEnd).
 
 import { announce, batch, computed, effect, signal, Storage, untracked } from "nsh";
-import { ApiError, createClient, isCanonicalMessageRow, parseDeletion, parseReaction, parseRoomDeleted } from "./api/client";
+import { ApiError, createClient, isCanonicalMessageRow, parseChatCleared, parseDeletion, parseReaction, parseRoomDeleted } from "./api/client";
 import type { ChatDelivery, ChatThread, Client, Deletion, Me, Member, Mention, ReplyAddress, Room, RoomEvent, Run, Space, SpaceMessageBody, TurnModelChoice } from "./api/client";
 export { ApiError };
 import { DEFAULT_SERVER_URL, parseServerUrl, serverHost } from "./api/serverUrl";
@@ -42,7 +42,7 @@ import { plainHttpAccepted } from "./plainHttp";
 import { webOrigin } from "./platform";
 import { inspectorCoversConversation } from "./conversationLayout";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
-import type { CommandPlace } from "./features/commands/registry";
+import type { CommandConfirmation, CommandPlace } from "./features/commands/registry";
 import { isRoomCompactionMiss } from "./features/activity/group";
 import { acceptSpaceRunnerSummary, clearSpaceRunnerOrder } from "./spaceRunnerOrder";
 import {
@@ -312,6 +312,8 @@ export const sending = signal<null | "message" | "agent">(null);
 const commandsRunning = signal<ReadonlySet<string>>(new Set());
 export const compacting = computed(() => commandsRunning().has(activeScope()));
 export const commandHint = signal<string | null>(null);
+/** A command waiting for the person to confirm it (`/clear`): where it was typed, and what it asks. */
+export const pendingCommand = signal<(CommandConfirmation & { scope: string; text: string }) | null>(null);
 export const demoPending = signal(false);
 export const creatingRoom = signal(false);
 export const creatingSpace = signal(false);
@@ -1627,7 +1629,7 @@ export function composerCommandPlace(): CommandPlace {
 }
 
 /** Commands never enter the message path, including Save note and Ask agent. */
-export async function runComposerCommand(): Promise<void> {
+export async function runComposerCommand(confirmed = false): Promise<void> {
   const c = client;
   const scope = activeScope();
   const text = draft();
@@ -1651,6 +1653,12 @@ export async function runComposerCommand(): Promise<void> {
   if (hint || !parsed.command) return;
 
   const to: SendDestination = chat ? chatDestination() : { kind: "room", spaceId: sid!, roomId: rid! };
+  // An irreversible command asks first; the draft stays as typed until it ran.
+  const confirmation = parsed.command.confirm?.(to);
+  if (confirmation && !confirmed) {
+    pendingCommand.set({ ...confirmation, scope, text });
+    return;
+  }
   const origin = captureSendOrigin(c, to);
   const sameSession = guard();
   const navigation = navigationGeneration;
@@ -1659,14 +1667,17 @@ export async function runComposerCommand(): Promise<void> {
   const unchanged = () => chat ? draft() === text : mentionDraft() === submitted;
   commandsRunning.set(new Set(commandsRunning()).add(scope));
   try {
-    await parsed.command.run(c, to, parsed.args);
+    const result = await parsed.command.run(c, to, parsed.args);
     if (!origin.current() || !origin.canRetireDraft()) return;
     // Read through the regular event cursor: inserting the POST result first
     // could skip another event that arrived while the summary was running.
+    // A command that removes everything older may apply its events now.
+    if (parsed.command.immediate && Array.isArray(result)) merge(scope, result);
     if (here()) {
       if (unchanged()) setDraft("");
-      notice.set("Conversation summarized");
-      announce("Conversation summarized");
+      const done = parsed.command.done(to);
+      notice.set(done);
+      announce(done);
     } else if (chat ? stashedDrafts()[scope]?.text === text : stashedDrafts()[scope]?.mention === submitted) {
       const { [scope]: _sent, ...rest } = stashedDrafts();
       stashedDrafts.set(rest);
@@ -1677,7 +1688,7 @@ export async function runComposerCommand(): Promise<void> {
       disconnect(error.message);
       return;
     }
-    if (here() && unchanged()) commandHint.set(commandError(error));
+    if (here() && unchanged()) commandHint.set(commandError(error, parsed.command.name));
     if (isAccessDenial(error)) origin.deny();
   } finally {
     if (sameSession()) {
@@ -1686,6 +1697,21 @@ export async function runComposerCommand(): Promise<void> {
       commandsRunning.set(running);
     }
   }
+}
+
+/** The person confirmed the waiting command (`/clear`): runs it if they are still where they typed it. */
+export async function confirmPendingCommand(): Promise<void> {
+  const waiting = pendingCommand();
+  if (!waiting) return;
+  try {
+    if (activeScope() === waiting.scope && draft() === waiting.text) await runComposerCommand(true);
+  } finally {
+    pendingCommand.set(null);
+  }
+}
+
+export function dismissPendingCommand(): void {
+  pendingCommand.set(null);
 }
 
 /**
@@ -2018,6 +2044,13 @@ function detachThreads(scope: string, gone: ReadonlySet<string>, rows: readonly 
   });
   eventsByScope.set({ ...eventsByScope(), [scope]: next });
   return next;
+}
+
+/** What a `chat_cleared` event removes from `rows`: all before it, tombstoning the listed anchors; a tombstone stays. */
+function clearedBy(clear: { id: number; tombstones: readonly number[] }, rows: readonly RoomEvent[]): Deletion[] {
+  const stones = new Set(clear.tombstones);
+  return rows.filter(row => row.id < clear.id && row.kind !== "deleted")
+    .map(row => ({ targetEventId: row.id, tombstone: stones.has(row.id) }));
 }
 
 /** Removes (or tombstones) deleted events of `scope` and drops their reactions; the rows after. */
@@ -3187,6 +3220,7 @@ function endSession() {
     sending.set(null);
     commandsRunning.set(new Set());
     commandHint.set(null);
+    pendingCommand.set(null);
     demoPending.set(false);
     creatingRoom.set(false);
     deletingRoom.set(false);
@@ -3781,8 +3815,15 @@ function merge(key: string, events: RoomEvent[]): number {
   const shown: RoomEvent[] = [];
   let reactions: Reactions | null = null;
   const deletions: Deletion[] = [];
+  const clears: { id: number; tombstones: readonly number[] }[] = [];
   const goneThreads = new Set<string>();
   for (const event of fresh) {
+    if (event.kind === "chat_cleared") {
+      // Never a line: everything of this conversation before it is gone, but the anchors of reply threads.
+      clears.push({ id: event.id, tombstones: parseChatCleared(event) ?? [] });
+      if (isChatScope(key)) lastChatThreadsRefresh = 0;
+      continue;
+    }
     if (event.kind === "message_deleted") {
       // Like a reaction: a change to an earlier row, never a line of its own.
       const d = parseDeletion(event);
@@ -3840,6 +3881,7 @@ function merge(key: string, events: RoomEvent[]): number {
       eventsByScope.set({ ...eventsByScope(), [key]: rows });
     }
     rows = applyDeletions(key, deletions, rows);
+    for (const clear of clears) rows = applyDeletions(key, clearedBy(clear, rows), rows);
     rows = detachThreads(key, goneThreads, rows);
     reconcileSenderNotices(key, through, rows);
   });

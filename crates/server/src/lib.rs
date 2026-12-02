@@ -14,6 +14,7 @@ pub mod archive;
 pub mod attachments;
 pub mod auth;
 pub mod browser;
+pub mod chat_clear;
 pub mod chat_threads;
 pub mod compaction;
 pub mod config;
@@ -434,6 +435,7 @@ pub fn router(state: AppState) -> Router {
         // Deleting a message: Space rooms and threads, personal Chat, DMs.
         .merge(crate::deletion::router())
         .merge(crate::chat_threads::router())
+        .merge(crate::chat_clear::router())
         .merge(crate::archive::router())
         // Shell policy and approvals for `workspace.shell`.
         .merge(crate::shell::router())

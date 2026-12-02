@@ -96,7 +96,7 @@ const REACTION_TARGET: &str =
     "CASE WHEN json_valid(text) THEN json_extract(text, '$.target_event_id') END";
 
 /// A summary whose range includes the event bound as parameter `?{n}`.
-fn covers(n: usize) -> String {
+pub(crate) fn covers(n: usize) -> String {
     format!(
         "CASE WHEN json_valid(activity) THEN json_extract(activity, '$.compaction.from_event_id') END <= ?{n}
          AND CASE WHEN json_valid(activity) THEN json_extract(activity, '$.compaction.through_event_id') END >= ?{n}"

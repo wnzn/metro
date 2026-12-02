@@ -555,6 +555,12 @@ pub mod kind {
     /// where it started; JSON text. Activity only: never a message, model
     /// history, indexed, searched or unread.
     pub const TASK_ENDED: &str = "task_ended";
+    /// A personal Chat conversation (the main Chat or one Chat thread) was
+    /// cleared ([`crate::chat_clear`]); JSON text lists the `tombstones`
+    /// that stay. Written into the cleared conversation, replacing any
+    /// earlier one. Never a message, never model history, never indexed or
+    /// unread.
+    pub const CHAT_CLEARED: &str = "chat_cleared";
 }
 
 /// Actors the server writes for non-human events.
