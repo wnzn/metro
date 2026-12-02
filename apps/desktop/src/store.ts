@@ -88,7 +88,7 @@ export type Place = "chat" | "space" | "settings" | "search" | "library" | "page
 export type MainPlace = Exclude<Place, "settings">;
 /** The pages of Settings. Reachable with or without any Space. */
 export type SettingsExtension = "websearch" | "about";
-export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "notifications" | "monitoring" | "appearance"
+export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "chat" | "notifications" | "monitoring" | "appearance"
   | "speech-to-text" | "text-to-speech" | SettingsExtension;
 type SettingsAlias = "providers" | "routing";
 const settingsExtensions = signal<readonly SettingsExtension[]>([]);

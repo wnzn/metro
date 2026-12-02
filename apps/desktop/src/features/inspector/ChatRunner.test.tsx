@@ -312,6 +312,30 @@ test("Chat Files: an older runner that can't check says so and asks before overw
   await app.waitFor("id:files-saved");
 });
 
+test("Chat Files: files_check false asks before overwriting without sending a checked save first", async () => {
+  const f = world();
+  const log = standard(f, {
+    "GET /v1/chat/runner": () => ok(runnerView({ files_check: false })),
+    "GET /v1/chat/files": () => ok(listing(".")),
+    "GET /v1/chat/files/content": () => ok({ path: "README.md", text: "hello\n", truncated: false, size: 6, sha256: SHA_A, editable: true }),
+    "PUT /v1/chat/files/content": () => ok({ path: "README.md", bytes: 3, sha256: SHA_B }),
+  });
+  const app = await signIn(f);
+  await openTab(app, "files");
+  await app.press("id:files-entry:README.md");
+  await app.waitFor("id:files-preview-text >> text:hello");
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "x");
+  await app.press("id:files-save");
+  await app.waitFor("id:files-unchecked");
+  expect(log.filter(r => r.method === "PUT").length).toBe(0);
+  await app.press("id:files-unchecked-overwrite");
+  await app.waitFor("id:files-saved");
+  const puts = log.filter(r => r.method === "PUT");
+  expect(puts.length).toBe(1);
+  expect(puts[0]!.body.expected_sha256).toBeUndefined();
+});
+
 for (const [state, title] of [
   ["needs_folder", "Choose a folder for your Chat"],
   ["stale_folder", "/folder can.t be used now/"],

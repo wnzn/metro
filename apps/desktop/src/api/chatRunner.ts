@@ -14,6 +14,8 @@ import { parseListing, parsePreview, parseSaved } from "./inspector";
 import type { FileListing, FilePreview, FileSaved } from "./inspector";
 import { ApiError } from "./client";
 import type { RequestFn } from "./client";
+import { folderRoutes } from "./spaces";
+import type { FolderRoutes } from "./spaces";
 import { readRunnerPlatform } from "./runnerPlatform";
 import type { RunnerPlatform } from "./runnerPlatform";
 import { isApprovalId, readShellRequest } from "./shell";
@@ -68,6 +70,8 @@ export type ChatRunnerView = {
   /** Decimal string; send it back to change or detach exactly this assignment. */
   assignmentRevision: string;
   workspace: ChatWorkspace;
+  /** The runner can refuse a save of a file that changed (`files_check`); null when the server didn't say. */
+  filesCheck: boolean | null;
 };
 
 function parseTool(v: unknown): ChatTool | null {
@@ -117,6 +121,7 @@ export function parseChatRunnerView(v: unknown): ChatRunnerView | null {
   const support = v.folder_support;
   return {
     runner, folder, workspace, assignmentRevision: v.assignment_revision,
+    filesCheck: typeof v.files_check === "boolean" ? v.files_check : null,
     folderSupport: support === "supported" || support === "unsupported" || support === "unknown" ? support : "none",
   };
 }
@@ -190,6 +195,10 @@ export function chatRunnerApi(request: RequestFn) {
       const data = parseFolderListing(await request("POST", "/v1/chat/runner/folders/browse", path === undefined ? {} : { path }, signal, RUNNER_DEADLINE_MS));
       if (!data) throw new ApiError("protocol", "The folder list this app got can't be read.");
       return data;
+    },
+    /** The Change Folder… dialog's routes for the Chat's runner: no default folder, so no clear. */
+    chatFolderRoutes(): FolderRoutes {
+      return folderRoutes(request, "/v1/chat/runner", { clear: false });
     },
     async getChatRunnerTools(signal?: AbortSignal): Promise<ChatWorkspace> {
       return workspace(await request("GET", "/v1/chat/runner/tools", undefined, signal), "GET …/runner/tools");

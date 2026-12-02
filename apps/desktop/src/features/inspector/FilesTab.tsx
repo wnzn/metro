@@ -112,8 +112,9 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
   const blocked = () => chat() ? (chatView() ? chatWorkspaceNote() : { title: "Reading your Chat's runner…", text: "", settings: false }) : null;
   const known = () => chat() ? !!chatView() : !!props.caps?.data;
   const offline = () => known() && !blocked() && (!runner() || !runner()!.online) && !tryAnyway();
-  // A Chat's server checks it (an older runner answers 409 `conflict_check_unsupported`, shown as the unchecked-save choice).
-  const canCheck = () => chat() ? true : spaceRunner()?.filesCheck === true;
+  // A Chat's runner view says whether it can check a save (`files_check`); a server that doesn't say is asked anyway, and an older
+  // runner's 409 `conflict_check_unsupported` is shown as the same unchecked-save choice.
+  const canCheck = () => chat() ? chatView()?.filesCheck !== false : spaceRunner()?.filesCheck === true;
   const clock = () => clockFor(localeSettings());
   const split = signal(false);
 
