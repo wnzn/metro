@@ -134,6 +134,8 @@ class SegmentTests(GitFixture):
             ".cargo/config.toml": only("rust", "updates", "previews", "windows_updates"),
             "tests/e2e/smoke.py": only("rust", "updates", "containers"),
             "tests/e2e/library_reference.py": only("rust", "containers"),
+            "tests/e2e/folders.py": only("rust", "containers"),
+            "tests/e2e/chat_runner.py": only("rust", "containers"),
             "tests/README.md": only("rust"),
             "examples/workspace/check.sh": only("rust"),
             "examples/workspace/README.md": only("rust"),

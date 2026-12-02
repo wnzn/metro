@@ -624,10 +624,11 @@ def smoke(server, runner, timeout):
           "Bob-only mention stayed human; @agent invoked Rig and Bob saw its reply.")
 
 
-def main(run=smoke, binaries=("metro-server", "metro-runner"), description=__doc__):
+def main(run=smoke, binaries=("metro-server", "metro-runner"), description=__doc__, *, default_timeout=30):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--bin-dir", type=Path, default=ROOT / "target" / "debug")
-    parser.add_argument("--timeout", type=float, default=30, help="overall deadline in seconds")
+    parser.add_argument("--timeout", type=float, default=default_timeout,
+                        help="overall deadline in seconds (default: %(default)s)")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be finite and positive")

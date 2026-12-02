@@ -377,4 +377,4 @@ def run_chat_runner(server, runner, timeout):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, terminate)
-    raise SystemExit(main(run_chat_runner, description=__doc__))
+    raise SystemExit(main(run_chat_runner, description=__doc__, default_timeout=90))

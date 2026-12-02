@@ -3,6 +3,28 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 final local gate
+
+Final local verification on `fad7630`, before the release PR:
+
+- Cargo formatting passed. Strict Clippy (`-D warnings`) and Cargo tests
+  for the workspace excluding `metro-desktop` ran on `1ea31bc`: 1,933
+  tests passed, 0 failed, and 3 were ignored. Only documentation and
+  doc-comment changes merged between `1ea31bc` and `fad7630`.
+  `metro-desktop` was not built locally because `libasound2-dev` was missing.
+- `nsh check` passed, all 1,445 `nsh test` tests passed, and the Settings
+  label check passed for 885 labels across 18 pages.
+- Packaging ran 309 tests, with 23 skipped and no failures.
+- `smoke.py`, `threads.py`, `shell.py`, `folders.py`, and `tasks.py`
+  passed; the tasks run used a 120-second deadline. `chat_runner.py`
+  expired once at its then-default 30 seconds, then passed three of
+  three runs with `--timeout 120`, taking about 35 seconds per run.
+- The real-Docker gate passed on the merged code. See the
+  [Docker gate record](#source-only-metro-075-chat-runner-docker-gate)
+  for its coverage and limits.
+
+This is a local source record, not a publication or CI result.
+
 ## Source only: Metro 0.7.5 Chat runner Docker gate
 
 The folders lane reported five passing runs of the opt-in

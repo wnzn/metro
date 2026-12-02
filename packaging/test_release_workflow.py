@@ -844,7 +844,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         rust = jobs["rust"]["steps"]
         build = self.assert_ci_normal_build(rust)
         for fixture, timeout in (("pages.py", 60), ("agent_pages.py", 90), ("web_search.py", 90),
-                                 ("messaging.py", 60), ("meta_agent.py", 90), ("compaction.py", 60)):
+                                 ("messaging.py", 60), ("meta_agent.py", 90), ("compaction.py", 60),
+                                 ("folders.py", 120), ("chat_runner.py", 120)):
             path = f"tests/e2e/{fixture}"
             with self.subTest(fixture=fixture):
                 (job, index, step), = [(name, i, step) for name, job in jobs.items()
