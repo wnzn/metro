@@ -84,10 +84,9 @@ fn answer(body: &Value) -> Value {
     let last_user = messages.iter().rposition(|m| m["role"] == "user").unwrap();
     let trigger = text_of(&messages[last_user]);
     let tool_reply = messages[last_user..].iter().any(|m| m["role"] == "tool");
-    let can_delegate = body["tools"].as_array().is_some_and(|t| {
-        t.iter()
-            .any(|t| t["function"]["name"] == "thread_create")
-    });
+    let can_delegate = body["tools"]
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["function"]["name"] == "thread_create"));
     let (message, finish) = if trigger.contains("DELEGATE") && can_delegate && !tool_reply {
         (
             json!({"role": "assistant", "content": null, "tool_calls": [{
@@ -226,7 +225,10 @@ impl H {
 fn whole(text: &str) {
     let expected = big_markdown();
     assert!(expected.len() > 200 * 1024);
-    assert!(!text.contains("[truncated"), "a truncation marker is stored");
+    assert!(
+        !text.contains("[truncated"),
+        "a truncation marker is stored"
+    );
     assert_eq!(text.len(), expected.len(), "the stored reply is not whole");
     assert_eq!(text, expected);
     assert!(text.ends_with("THE-VERY-LAST-LINE\n"));
@@ -238,9 +240,11 @@ async fn a_room_reply_is_stored_whole() {
     let sid = h.space().await;
     h.ask_room(&sid, "@agent BIG").await;
     let reply = h
-        .wait(&format!("/v1/spaces/{sid}/rooms/lobby/events"), "agent", |t| {
-            t.len() > 1000
-        })
+        .wait(
+            &format!("/v1/spaces/{sid}/rooms/lobby/events"),
+            "agent",
+            |t| t.len() > 1000,
+        )
         .await;
     whole(reply["text"].as_str().unwrap());
 }
@@ -251,9 +255,11 @@ async fn a_thread_reply_and_its_mirror_in_the_parent_are_whole() {
     let sid = h.space().await;
     h.ask_room(&sid, "@agent DELEGATE").await;
     let mirror = h
-        .wait(&format!("/v1/spaces/{sid}/rooms/lobby/events"), "thread", |t| {
-            t.contains("completed") && t.contains("THE-VERY-LAST-LINE")
-        })
+        .wait(
+            &format!("/v1/spaces/{sid}/rooms/lobby/events"),
+            "thread",
+            |t| t.contains("completed") && t.contains("THE-VERY-LAST-LINE"),
+        )
         .await;
     let mirrored = mirror["text"].as_str().unwrap();
     assert!(!mirrored.contains("[truncated"));
@@ -283,12 +289,14 @@ async fn a_thread_reply_and_its_mirror_in_the_parent_are_whole() {
 async fn chat_and_chat_thread_replies_are_stored_whole() {
     let h = H::start().await;
     let (s, v) = h
-        .req(Method::POST, "/v1/chat/messages", Some(json!({"text": "BIG"})))
+        .req(
+            Method::POST,
+            "/v1/chat/messages",
+            Some(json!({"text": "BIG"})),
+        )
         .await;
     assert_eq!(s, StatusCode::ACCEPTED, "{v}");
-    let reply = h
-        .wait("/v1/chat/events", "agent", |t| t.len() > 1000)
-        .await;
+    let reply = h.wait("/v1/chat/events", "agent", |t| t.len() > 1000).await;
     whole(reply["text"].as_str().unwrap());
 
     let (s, thread) = h
@@ -333,10 +341,12 @@ async fn a_reply_the_provider_cut_at_its_output_limit_says_so() {
 
     // A reply that finished normally carries no notice.
     let (_, _) = h
-        .req(Method::POST, "/v1/chat/messages", Some(json!({"text": "hi"})))
+        .req(
+            Method::POST,
+            "/v1/chat/messages",
+            Some(json!({"text": "hi"})),
+        )
         .await;
-    let ok = h
-        .wait("/v1/chat/events", "agent", |t| t == "ok")
-        .await;
+    let ok = h.wait("/v1/chat/events", "agent", |t| t == "ok").await;
     assert_eq!(ok["text"], "ok");
 }

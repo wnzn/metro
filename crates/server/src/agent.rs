@@ -763,7 +763,8 @@ async fn within<F: std::future::IntoFuture>(
 
 /// Shown at the end of a reply the provider stopped early, instead of
 /// presenting the partial text as complete.
-pub(crate) const OUTPUT_LIMIT_NOTICE: &str = "_The model stopped because it reached its output limit, so this reply is incomplete._";
+pub(crate) const OUTPUT_LIMIT_NOTICE: &str =
+    "_The model stopped because it reached its output limit, so this reply is incomplete._";
 pub(crate) const CONTENT_FILTER_NOTICE: &str =
     "_The provider stopped this reply early, so it is incomplete._";
 
