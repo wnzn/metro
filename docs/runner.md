@@ -224,7 +224,8 @@ MCP server that hasn't started yet and two skills).
 
 **In the source, not released (0.7.5).** A runner serves *assignments*. An
 assignment is one Space, or one person's Chat. Its owner can choose the
-folder its jobs run in, on every kind of runner.
+folder its jobs run in, on every supporting runner. A dedicated runner
+serves its Space only, never a Chat.
 
 - **Where the choice is kept.** On the server, with the assignment. It
   belongs to that one runner. Replacing, detaching, revoking or deleting the
@@ -237,13 +238,17 @@ folder its jobs run in, on every kind of runner.
 - **A failed check fails the job, with the reason.** The job never runs in
   the default folder instead.
 - **No choice.** A Space uses its default folder (`METRO_WORKSPACE` for a
-  dedicated runner, `spaces/<sid>/` for a registered one). A Chat has no
-  default folder, so it needs a choice.
+  dedicated runner, `spaces/<sid>/` under a registered runner's base).
+  After you attach a supporting runner to Chat, it uses its own
+  `spaces/<scope id>/` under `METRO_WORKSPACE` on a standalone runner or
+  in the built-in runner's data folder. The runner creates it on first use,
+  in the same way and with the same permissions as a Space's default.
 - **Choosing or clearing** moves no files. It fails jobs in flight and ends
   the assignment's live background tasks (`runner_changed`).
 - **A stale choice.** If a stored choice ever belongs to another runner, its
   jobs fail with *The folder choice is stale; choose it again.* The owner
-  chooses again or, for a Space, clears it.
+  chooses again or clears it with **Use Default**. Only the absence of a
+  stored choice means default.
 
 A folder is allowed only if it:
 
@@ -262,13 +267,18 @@ its skills folder and its [task state
 folder](#standalone-task-state-and-crash-recovery). A registered runner also
 protects `METRO_WORKSPACE`. A dedicated runner doesn't, so a folder inside
 its workspace is allowed. The desktop's built-in runner protects Metro's
-data folder and its skills folder.
+data folder and its skills folder. A Chat's default lives under the
+protected base, separate from every Space's folder. No assignment can
+choose that default folder, a folder containing it, or a folder within it.
 
 A folder check refusal has a code and a short message. The overlap refusal
 doesn't name the other assignment or its path.
 
-With `METRO_SANDBOX=docker`, the container mounts the chosen folder instead
-of the default one, and nothing else. The [unsandboxed
+With `METRO_SANDBOX=docker`, the only workspace mount is the assignment's
+folder, default or chosen. It is read-write for shell and background
+tasks. The runner user creates the default folder; if commands need to
+write there, set `METRO_SANDBOX_USER` to the runner user's `uid:gid`.
+The [unsandboxed
 rules](#shell-commands) don't change: the folder is where a command starts,
 not a limit on what it can reach. Someone who can write to a parent of the
 folder could swap it between the check and `docker run`.
@@ -317,7 +327,8 @@ released (0.7.5).
 
 - **Without `folders_v1`**, a claim gets no job of a Chat or of a Space with
   a chosen folder, and no folder check. Those jobs wait and then fail as
-  unclaimed. Choosing a folder on a runner that claimed without it gets
+  unclaimed. Chat's tools require an update even when using the default
+  folder. Choosing a folder on a runner that claimed without it gets
   `409` `runner_update_required`: *Update this runner to choose a folder.*
 - **A claimed job** can carry `folder` (the chosen folder), `others` (the
   other chosen folders on this runner, for the overlap check) and
@@ -511,9 +522,9 @@ either.
 with the runner user's filesystem and network access, including other
 Spaces' folders if that user can reach them. With `METRO_SANDBOX=docker`,
 both mount only the claiming Space's root read-write and keep the other
-sandbox restrictions. *In the source, not released,* this mount is the
-[chosen folder](#chosen-folders) if there is one, including the required
-folder for [a Chat](spaces.md#background-tasks-in-chat).
+sandbox restrictions. *In the source, not released,* they mount only the
+assignment's own folder, default or [chosen](#chosen-folders), including
+for [a Chat](spaces.md#background-tasks-in-chat).
 **Background tasks can use the Docker daemon's
 default network; foreground `workspace.shell` still uses
 `--network=none`.** A background task can send any data it can read
@@ -738,8 +749,9 @@ docker run --rm --label dev.metro.runner=1 --pull=never --network=none
   `/bin/sh`, with the same other limits.
 - **One Space per container.** On a registered runner, the mounted workspace
   is the claiming Space's `spaces/<sid>/` root, never the base or a sibling.
-  **In the source, not released (0.7.5):** with a [chosen
-  folder](#chosen-folders), it's that folder instead, also for a Chat.
+  **In the source, not released (0.7.5):** a Chat mounts its own default
+  `spaces/<scope id>/`. If a Space or Chat has a [chosen
+  folder](#chosen-folders), only that folder is mounted instead.
 - The runner refuses to mount `/`, or a workspace that contains the Docker
   socket.
 

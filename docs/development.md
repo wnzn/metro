@@ -536,3 +536,27 @@ RSS seen with the tiny random model says nothing about the real one.
 A self-hosted Linux runner for the repository's own CI (unrelated to Metro's
 Space runners) is described in
 [ops/github-runner/README.md](../ops/github-runner/README.md).
+
+### Real Docker gate for Chat runners
+
+*In the source, not released (0.7.5).* On Linux, run as a non-root user
+with access to a local Docker daemon. Build `metro-server` and
+`metro-runner` first. The gate needs a local image with `/bin/sh`, `cat`,
+`ls`, `id`, `grep` and `sleep`: the default is `node:24-alpine`, or set
+`METRO_TEST_DOCKER_IMAGE` to another local image. The gate resolves the
+image to its ID and sets `METRO_SANDBOX_USER` to your `uid:gid`.
+
+```sh
+METRO_TEST_DOCKER_GATE=1 python3 tests/e2e/docker_gate.py --timeout 180
+```
+
+Without `METRO_TEST_DOCKER_GATE=1` the gate skips. It uses the real server
+and organization runner with a loopback scripted model. It checks Chat
+commands and background tasks in both the default and chosen folders,
+including that tasks mount only their assignment's folder read-write.
+It checks that Chat and Space commands can't read other assignments'
+files, the runner's workspace or token, or the runner user's home. It
+also checks that **Use Default** returns Chat to its own folder without
+moving files. Restarting the runner without Docker withholds commands,
+tasks and MCP and refuses a pending command even if approved; the
+operator's waiver restores commands and tasks, not MCP.

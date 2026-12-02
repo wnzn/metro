@@ -103,6 +103,11 @@ line: a reply running in one thread never holds up another thread or the
 main Chat. Metro in Chat and web tools work
 as in the main Chat. Scheduled prompts still post to the main Chat.
 
+*In the source, not released,* when you attach a supporting runner, your
+main Chat and all its threads share that runner and the Chat's own default
+folder, or the folder you choose instead. See
+[A runner for your Chat](spaces.md#a-runner-for-your-chat).
+
 Only you see your threads; there is no admin bypass. Use the thread's
 **⋯** menu to **Rename** it, or to **Delete** it after a confirmation.
 Since 0.7.1, the menu also has **Archive**. The menu works with

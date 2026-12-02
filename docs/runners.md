@@ -86,8 +86,10 @@ gets **403**. Members never see or manage any runner credential.
 **In the source, not released (0.7.5).** You can attach one runner to your
 personal Chat: your own personal runner (the built-in one included) or an
 organization runner. A dedicated token never serves a Chat. Only you attach,
-replace, detach or choose its folder; nothing does it for you. Your Chat
-counts as an attachment wherever the built-in runner needs exactly one. See
+replace, detach, choose its folder or go back to the default. Nothing
+attaches it for you. Once a supporting runner is attached, your Chat uses
+its own default folder until you choose another. Your Chat counts as an
+attachment wherever the built-in runner needs exactly one. See
 [A runner for your Chat](spaces.md#a-runner-for-your-chat).
 
 On an organization runner, the [organization-runner rule](runner.md#chat-on-an-organization-runner) limits commands,
@@ -128,8 +130,9 @@ tool root. Each Space gets its own root under it:
 ```
 
 - The runner creates `spaces/<sid>/` the first time a job arrives for that
-  Space's default folder. Jobs name a valid assignment; an unreleased
-  Chat assignment instead needs a chosen folder.
+  Space's default folder. Jobs name a valid assignment. *In the source,
+  not released,* a Chat on a supporting runner gets its own `spaces/<scope
+  id>/` the same way, separate from every Space's folder.
 - A list, read or write job for Space A can't reach
   `spaces/<sid-of-space-B>/` or anything else outside Space A's root. File
   access uses `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`, the same
@@ -138,7 +141,8 @@ tool root. Each Space gets its own root under it:
   runner's user can, including Space B's directory
   ([below](#shell-on-a-registered-runner)).
 - The runner refuses `/` as the base. It creates `spaces/` (mode 711) at
-  startup, and each Space directory with mode 755.
+  startup, and each default Space or Chat directory with mode 755 (subject
+  to the runner's umask).
 - `spaces/` and `spaces/<sid>/` must be real directories. A symlink in either
   place is refused, so you can't alias one Space's directory to another or
   point it somewhere else on the host. Inside a Space's root, symlinks that
@@ -151,11 +155,13 @@ tool root. Each Space gets its own root under it:
 ### Choosing a folder instead
 
 **In the source, not released (0.7.5).** You don't have to use the layout
-above. The Space's owner can choose an existing folder on the runner's
-machine, and that Space's jobs run there. The runner checks the folder
-before every job and never falls back to `spaces/<sid>/`. Chosen folders
-can't be inside `METRO_WORKSPACE` on a registered runner, and can't overlap
-each other. A runner in a container sees only the folders you mount into it.
+above. The Space or Chat owner can choose an existing folder on the
+runner's machine, and that assignment's jobs run there. The runner checks
+the folder before every job and never falls back to the default on failure.
+**Use Default** goes back without moving any files. Chosen folders can't
+overlap `METRO_WORKSPACE` on a registered runner, so they can't overlap a
+default folder. They can't overlap each other either. A runner in a
+container sees only the folders you mount into it.
 See [Chosen folders](runner.md#chosen-folders) and the
 [routes](spaces.md#choose-the-folder).
 
@@ -445,8 +451,8 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 - Every member of an attached Space can make the agent read anything in that
   Space's directory. Put only what all of them may see there.
 - *In the source, not released (0.7.5):* the runner's operator can see
-  everything in each chosen folder, whether it serves a Space or a Chat,
-  as well as the commands the runner executes there.
+  everything in each default or chosen folder, whether it serves a Space
+  or a Chat, as well as the commands the runner executes there.
 - The runner's operator can read every Space directory on the runner. Attach a
   personal runner only to Spaces whose files you're willing to hold, and use
   an organization runner only if you trust whoever runs it.
