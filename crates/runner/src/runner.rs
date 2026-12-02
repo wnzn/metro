@@ -209,7 +209,11 @@ impl Runner {
             eprintln!("metro-runner: warning: background tasks are off: {why}");
             table.turn_off(why);
             if let Some((_, features)) = &mut self.updates.host {
-                *features = Default::default();
+                // The Files tab's contract doesn't depend on tasks.
+                *features = metro_runner_ext::tasks::Features {
+                    tasks_v1: false,
+                    ..*features
+                };
             }
         }
         self.tasks = Some(table);

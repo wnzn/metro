@@ -3,6 +3,8 @@
 //!
 //! - [`file`]: the runner config file: named MCP servers (JSON argv, never a
 //!   shell) and a skills folder, strictly validated.
+//! - [`files`]: the Files tab's `files_v1` contract (entry mtimes and the
+//!   write conflict check).
 //! - [`skills`]: Agent Skills (`<skills>/<name>/SKILL.md` with YAML front
 //!   matter `name` and `description`).
 //! - [`report`]: what a runner tells the server about its MCP servers and
@@ -15,6 +17,7 @@
 //!   on both sides.
 
 pub mod file;
+pub mod files;
 pub mod mcp;
 pub mod report;
 pub mod skills;

@@ -711,7 +711,15 @@ impl Hosted {
         } else {
             // During a same-instance reopen, a claim must not dequeue
             // starts for an epoch the runner has not yet revalidated.
-            runner.remove("features");
+            // Without `tasks_v1`; the Files tab's `files_v1` stays.
+            runner.insert(
+                "features".into(),
+                metro_runner_ext::tasks::Features {
+                    tasks_v1: false,
+                    ..metro_runner_ext::tasks::Features::CURRENT
+                }
+                .to_value(),
+            );
         }
         self.claim_with(token, body).await
     }
@@ -860,7 +868,7 @@ pub fn presence(platform: Option<&metro_runner_ext::tasks::Platform>) -> Value {
         metro_runner_ext::tasks::add_to_presence(
             &mut runner,
             p,
-            metro_runner_ext::tasks::Features::TASKS,
+            metro_runner_ext::tasks::Features::CURRENT,
         );
     }
     json!({ "runner": runner })

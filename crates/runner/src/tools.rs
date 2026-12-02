@@ -331,6 +331,9 @@ impl Tool for ReadTool {
 struct WriteArgs {
     path: String,
     content: String,
+    /// The Files tab's conflict check (`files_v1`, [`metro_runner_ext::files`]).
+    #[serde(default)]
+    expected_sha256: Option<String>,
 }
 
 pub struct WriteTool {
@@ -346,7 +349,10 @@ impl Tool for WriteTool {
             Ok(a) => a,
             Err(e) => return e,
         };
-        match self.ws.write(&a.path, a.content.as_bytes()) {
+        match self
+            .ws
+            .write_if(&a.path, a.content.as_bytes(), a.expected_sha256.as_deref())
+        {
             Ok(n) => ToolResult::ok(format!("wrote {n} bytes to {}", a.path)),
             Err(e) => ToolResult::err(format!("workspace.write {:?}: {e}", a.path)),
         }
@@ -671,6 +677,7 @@ mod tests {
             name: format!("{i:04}{}", "\u{1}".repeat(250)),
             kind: "file",
             size: Some(1),
+            modified: Some(1_700_000_000),
         };
         let l = crate::confine::Listing {
             path: ".".into(),
@@ -846,5 +853,31 @@ mod tests {
                 .ok
         );
         assert!(!r.dispatch("workspace.write", &json!({"path": "x"})).ok);
+    }
+
+    #[test]
+    fn write_tool_checks_the_hash_it_is_given() {
+        use metro_runner_ext::files::{CONFLICT_MARKER, sha256_hex};
+        let d = tempfile::tempdir().unwrap();
+        let r = registry(d.path(), "tok");
+        std::fs::write(d.path().join("f.txt"), "old").unwrap();
+        let args = |content: &str, hash: &str| json!({"path": "f.txt", "content": content, "expected_sha256": hash});
+        let ok = r.dispatch("workspace.write", &args("new", &sha256_hex(b"old")));
+        assert!(ok.ok, "{}", ok.output);
+        let stale = r.dispatch("workspace.write", &args("newer", &sha256_hex(b"old")));
+        assert!(
+            !stale.ok && stale.output.contains(CONFLICT_MARKER),
+            "{}",
+            stale.output
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("f.txt")).unwrap(),
+            "new"
+        );
+        // Without a hash it overwrites, as ever.
+        assert!(
+            r.dispatch("workspace.write", &json!({"path": "f.txt", "content": "x"}))
+                .ok
+        );
     }
 }

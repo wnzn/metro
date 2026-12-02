@@ -28,6 +28,8 @@ pub enum ConfineError {
     NotFound,
     NotAFile,
     NotADirectory,
+    /// A write's expected hash didn't match (or the file is gone).
+    Conflict,
     Unsupported(String),
     Io(io::Error),
 }
@@ -40,6 +42,7 @@ impl fmt::Display for ConfineError {
             ConfineError::NotFound => f.write_str("no such file or directory"),
             ConfineError::NotAFile => f.write_str("not a regular file"),
             ConfineError::NotADirectory => f.write_str("not a directory"),
+            ConfineError::Conflict => f.write_str(metro_runner_ext::files::CONFLICT_TEXT),
             ConfineError::Unsupported(m) => write!(f, "unsupported: {m}"),
             ConfineError::Io(e) => write!(f, "I/O error: {e}"),
         }
@@ -72,6 +75,9 @@ pub struct DirEntry {
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Last modification, seconds since the Unix epoch (`files_v1`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -251,6 +257,30 @@ impl Workspace {
     /// the target is replaced, never written through; a FIFO or device is
     /// refused.
     pub fn write(&self, rel: &str, content: &[u8]) -> Result<u64, ConfineError> {
+        self.write_if(rel, content, None)
+    }
+
+    /// [`Workspace::write`] that, given `expected` (the lowercase hex
+    /// SHA-256 of the bytes the writer opened), replaces the file only if it
+    /// still holds exactly those bytes; a missing or changed file is
+    /// [`ConfineError::Conflict`] and nothing is written (and no parent
+    /// directory is created). The check hashes the target through the same
+    /// confined directory and, right before the rename, looks again at the
+    /// file's identity and times; a change in between is a conflict too.
+    /// What remains is the instant between that last look and the rename.
+    pub fn write_if(
+        &self,
+        rel: &str,
+        content: &[u8],
+        expected: Option<&str>,
+    ) -> Result<u64, ConfineError> {
+        if let Some(h) = expected {
+            if !metro_runner_ext::files::valid_sha256(h) {
+                return Err(ConfineError::InvalidPath(
+                    "`expected_sha256` must be a lowercase hex SHA-256".into(),
+                ));
+            }
+        }
         if content.len() > MAX_WRITE_BYTES {
             return Err(ConfineError::InvalidPath(format!(
                 "content exceeds {MAX_WRITE_BYTES} bytes"
@@ -282,6 +312,11 @@ impl Workspace {
         for comp in dirs {
             dir = match openat2(dir.as_fd(), comp, libc::O_PATH | libc::O_DIRECTORY, strict) {
                 Ok(d) => d,
+                // A checked write never creates anything: the file it opened
+                // is gone.
+                Err(ConfineError::NotFound) if expected.is_some() => {
+                    return Err(ConfineError::Conflict);
+                }
                 Err(ConfineError::NotFound) => {
                     let c = CString::new(*comp)
                         .map_err(|_| ConfineError::InvalidPath("NUL byte".into()))?;
@@ -322,6 +357,58 @@ impl Workspace {
         } else {
             0o644
         };
+        if let Some(want) = expected {
+            if !exists {
+                return Err(ConfineError::Conflict);
+            }
+            // SAFETY: dir and target are valid; the open never follows a link.
+            let raw = unsafe {
+                libc::openat(
+                    dir.as_raw_fd(),
+                    target.as_ptr(),
+                    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                    0,
+                )
+            };
+            if raw < 0 {
+                let e = io::Error::last_os_error();
+                return Err(if e.raw_os_error() == Some(libc::ENOENT) {
+                    ConfineError::Conflict
+                } else {
+                    ConfineError::Io(e)
+                });
+            }
+            // SAFETY: raw is a fresh descriptor owned here.
+            let mut opened = File::from(unsafe { OwnedFd::from_raw_fd(raw) });
+            let got =
+                metro_runner_ext::files::sha256_reader(&mut opened).map_err(ConfineError::Io)?;
+            if got != want {
+                return Err(ConfineError::Conflict);
+            }
+            // The same file, unchanged since it was hashed.
+            let mut now: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: opened is a valid descriptor; now is writable.
+            if unsafe { libc::fstat(opened.as_raw_fd(), &mut now) } != 0 {
+                return Err(ConfineError::Io(io::Error::last_os_error()));
+            }
+            let mut by_name: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: dir and target are valid; by_name is writable.
+            let still_there = unsafe {
+                libc::fstatat(
+                    dir.as_raw_fd(),
+                    target.as_ptr(),
+                    &mut by_name,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } == 0;
+            let same = |a: &libc::stat, b: &libc::stat| {
+                (a.st_dev, a.st_ino, a.st_size, a.st_mtime, a.st_mtime_nsec)
+                    == (b.st_dev, b.st_ino, b.st_size, b.st_mtime, b.st_mtime_nsec)
+            };
+            if !still_there || !same(&now, &by_name) || !same(&now, &st) {
+                return Err(ConfineError::Conflict);
+            }
+        }
         let tmp_name = format!(".metro-write-{:016x}", crate::util::random_u64());
         let tmp = CString::new(tmp_name.as_str()).expect("no NUL");
         // SAFETY: dir is a directory fd; tmp is NUL-terminated. O_EXCL|O_NOFOLLOW
@@ -427,6 +514,7 @@ impl Workspace {
                 name: String::from_utf8_lossy(name_b).into_owned(),
                 kind,
                 size,
+                modified: (r == 0).then_some(st.st_mtime as i64),
             });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -723,6 +811,64 @@ mod tests {
         let fifo = CString::new(r.path().join("fifo").to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         assert!(matches!(w.write("fifo", b"x"), Err(ConfineError::NotAFile)));
+    }
+
+    #[test]
+    fn a_checked_write_needs_the_bytes_it_opened() {
+        use metro_runner_ext::files::sha256_hex;
+        let (_o, r, w) = ws();
+        std::fs::write(r.path().join("c.txt"), "one").unwrap();
+        // The matching hash replaces the file.
+        w.write_if("c.txt", b"two", Some(&sha256_hex(b"one")))
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("c.txt")).unwrap(),
+            "two"
+        );
+        // The old hash no longer matches: a conflict, and nothing changes.
+        assert!(matches!(
+            w.write_if("c.txt", b"three", Some(&sha256_hex(b"one"))),
+            Err(ConfineError::Conflict)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(r.path().join("c.txt")).unwrap(),
+            "two"
+        );
+        // A removed file, or one in a removed folder, is a conflict and
+        // nothing is created.
+        assert!(matches!(
+            w.write_if("gone.txt", b"x", Some(&sha256_hex(b""))),
+            Err(ConfineError::Conflict)
+        ));
+        assert!(matches!(
+            w.write_if("nodir/gone.txt", b"x", Some(&sha256_hex(b""))),
+            Err(ConfineError::Conflict)
+        ));
+        assert!(!r.path().join("gone.txt").exists() && !r.path().join("nodir").exists());
+        // No hash: the plain write, which creates and overwrites.
+        w.write_if("c.txt", b"four", None).unwrap();
+        w.write_if("new/d.txt", b"x", None).unwrap();
+        // A malformed hash is refused outright.
+        assert!(matches!(
+            w.write_if("c.txt", b"x", Some("ABC")),
+            Err(ConfineError::InvalidPath(_))
+        ));
+        // The jail still holds with a hash.
+        assert!(w.write_if("../x", b"x", Some(&sha256_hex(b""))).is_err());
+        std::os::unix::fs::symlink("c.txt", r.path().join("ln")).unwrap();
+        assert!(matches!(
+            w.write_if("ln", b"x", Some(&sha256_hex(b"four"))),
+            Err(ConfineError::Escape)
+        ));
+    }
+
+    #[test]
+    fn listing_has_the_modified_time() {
+        let (_o, _r, w) = ws();
+        let l = w.list("").unwrap();
+        for e in &l.entries {
+            assert!(e.modified.is_some_and(|m| m > 1_000_000_000), "{}", e.name);
+        }
     }
 
     #[test]

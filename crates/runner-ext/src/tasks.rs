@@ -51,6 +51,9 @@ pub mod paging;
 
 /// The feature name a runner sends when it implements background tasks.
 pub const FEATURE_TASKS_V1: &str = "tasks_v1";
+/// The feature name a runner sends when it implements the Files tab's
+/// contract ([`crate::files`]): entry mtimes and the write conflict check.
+pub const FEATURE_FILES_V1: &str = "files_v1";
 /// The job that starts a task.
 pub const START_JOB: &str = "workspace.task_start";
 /// The task channel.
@@ -446,11 +449,22 @@ impl<'de> Deserialize<'de> for Platform {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Features {
     pub tasks_v1: bool,
+    pub files_v1: bool,
 }
 
 impl Features {
     /// What a runner implementing §3 sends.
-    pub const TASKS: Features = Features { tasks_v1: true };
+    pub const TASKS: Features = Features {
+        tasks_v1: true,
+        files_v1: false,
+    };
+
+    /// Everything this version of a runner implements: what `metro-runner`
+    /// and the desktop's built-in runner send.
+    pub const CURRENT: Features = Features {
+        tasks_v1: true,
+        files_v1: true,
+    };
 
     /// Server side: the `features` value of a presence body. Anything that
     /// isn't an array of strings counts as no features.
@@ -458,8 +472,10 @@ impl Features {
         let mut f = Features::default();
         if let Some(a) = v.as_array() {
             for name in a.iter().filter_map(Value::as_str) {
-                if name == FEATURE_TASKS_V1 {
-                    f.tasks_v1 = true;
+                match name {
+                    FEATURE_TASKS_V1 => f.tasks_v1 = true,
+                    FEATURE_FILES_V1 => f.files_v1 = true,
+                    _ => {}
                 }
             }
         }
@@ -470,6 +486,9 @@ impl Features {
         let mut v = Vec::new();
         if self.tasks_v1 {
             v.push(FEATURE_TASKS_V1);
+        }
+        if self.files_v1 {
+            v.push(FEATURE_FILES_V1);
         }
         v
     }
@@ -1921,6 +1940,14 @@ mod tests {
             assert_eq!(Features::sanitize(&none), Features::default(), "{none}");
         }
         assert_eq!(Features::TASKS.to_value(), json!(["tasks_v1"]));
+        assert_eq!(
+            Features::CURRENT.to_value(),
+            json!(["tasks_v1", "files_v1"])
+        );
+        assert_eq!(
+            Features::sanitize(&Features::CURRENT.to_value()),
+            Features::CURRENT
+        );
         assert_eq!(Features::default().to_value(), json!([]));
         let f: Features = serde_json::from_str(r#"["tasks_v1","later"]"#).unwrap();
         assert!(f.tasks_v1);

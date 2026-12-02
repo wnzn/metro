@@ -2553,7 +2553,7 @@ pub fn host_platform(cfg: &Config) -> Platform {
 }
 
 /// The features this runner sends.
-pub const FEATURES: Features = Features::TASKS;
+pub const FEATURES: Features = Features::CURRENT;
 
 // ---------------------------------------------------------------------------
 // Tests

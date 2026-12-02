@@ -1797,6 +1797,9 @@ struct PathArgs {
 struct WriteArgs {
     path: String,
     content: String,
+    /// The Files tab's conflict check (`files_v1`, [`metro_runner_ext::files`]).
+    #[serde(default)]
+    expected_sha256: Option<String>,
 }
 
 /// Parse a job's arguments object into `T`.
@@ -1954,7 +1957,7 @@ async fn in_folder(
 }
 
 fn write_tool(ws: &Folder, a: &WriteArgs) -> (bool, String) {
-    match ws.write(&a.path, a.content.as_bytes()) {
+    match ws.write_if(&a.path, a.content.as_bytes(), a.expected_sha256.as_deref()) {
         Ok(w) => (true, format!("wrote {} bytes to {}", w.bytes, w.path)),
         Err(e) => (false, format!("workspace.write {:?}: {e}", a.path)),
     }
@@ -2342,6 +2345,38 @@ mod tests {
         save_folders(&s.root, &s.session, &BTreeMap::new()).unwrap();
         let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
         assert!(ok && out.contains("a.md"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_write_job_with_a_hash_conflicts_when_the_file_changed() {
+        use metro_runner_ext::files::{CONFLICT_MARKER, sha256_hex};
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "old"}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        let stale = sha256_hex(b"old");
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "mine", "expected_sha256": stale}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        // Someone else wrote meanwhile: the old hash no longer fits.
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "again", "expected_sha256": stale}),
+        )
+        .await;
+        assert!(!ok && out.contains(CONFLICT_MARKER), "{out}");
+        let (_, out) = call(&s, "workspace.read", json!({"path": "f.txt"})).await;
+        assert_eq!(out, "mine");
     }
 
     #[tokio::test]
