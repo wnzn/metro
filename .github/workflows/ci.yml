@@ -116,6 +116,10 @@ jobs:
         run: python3 tests/e2e/threads.py --timeout 60
       - name: End-to-end runner write and shell test with a local model double
         run: python3 tests/e2e/shell.py --timeout 60
+      - name: End-to-end chosen runner folders test
+        run: python3 tests/e2e/folders.py --bin-dir target/debug --timeout 120
+      - name: End-to-end personal Chat runner test
+        run: python3 tests/e2e/chat_runner.py --bin-dir target/debug --timeout 120
       - name: End-to-end background tasks with an explicit legacy task-report peer
         run: python3 tests/e2e/tasks.py --timeout 120
       - name: End-to-end negotiated standalone task paging
