@@ -67,6 +67,8 @@ struct View {
     folder: crate::scope::FolderState,
     support: crate::runner_caps::TasksSupport,
     revision: i64,
+    /// The runner can refuse a save of a file that changed (`files_v1`).
+    files_check: bool,
     /// The tools and why some are off ([`crate::chat_tools::tools_view`]).
     workspace: Value,
 }
@@ -81,6 +83,7 @@ fn read_view(conn: &Connection, user: &str) -> anyhow::Result<View> {
             folder: crate::scope::FolderState::None,
             support: crate::runner_caps::TasksSupport::NoRunner,
             revision: 0,
+            files_check: false,
             workspace,
         });
     };
@@ -105,6 +108,7 @@ fn read_view(conn: &Connection, user: &str) -> anyhow::Result<View> {
         runner,
         platform,
         revision: chat.generation,
+        files_check: crate::runner_caps::files_checked_write_in(conn, &chat.scope_id)?,
         workspace,
     })
 }
@@ -129,6 +133,7 @@ fn body_of(state: &AppState, who: &Human, v: &View) -> Value {
         "folder": folder,
         "folder_support": v.support.as_str(),
         "assignment_revision": v.revision.to_string(),
+        "files_check": v.files_check,
         // What the agent can do with it, and why not, when it can't.
         "workspace": v.workspace,
     })

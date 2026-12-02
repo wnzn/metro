@@ -991,6 +991,10 @@ async fn the_chat_owner_browses_reads_and_saves_files_in_the_chosen_folder_and_n
     assert_eq!(file["editable"], true);
     let sha = file["sha256"].as_str().unwrap().to_owned();
 
+    assert_eq!(
+        s.get(ALICE, "/v1/chat/runner").await.1["files_check"],
+        false
+    );
     // A checked save needs a runner that can check; this one can't yet.
     let body = json!({"path": "src/a.rs", "content": "fn b() {}\n", "expected_sha256": sha});
     let (status, refused) = s
@@ -1009,6 +1013,7 @@ async fn the_chat_owner_browses_reads_and_saves_files_in_the_chosen_folder_and_n
         s.claim_once(&rt, features, Some("none")).await.0,
         StatusCode::NO_CONTENT
     );
+    assert_eq!(s.get(ALICE, "/v1/chat/runner").await.1["files_check"], true);
     let me = s.clone();
     let save = tokio::spawn(async move {
         me.send(
