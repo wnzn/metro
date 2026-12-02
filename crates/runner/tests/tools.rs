@@ -63,9 +63,16 @@ fn list_defaults_to_root_and_validates_args() {
     assert!(out.ok, "{}", out.output);
     let v: Value = serde_json::from_str(&out.output).unwrap();
     assert_eq!(v["path"], ".");
+    let entry = &v["entries"][0];
     assert_eq!(
-        v["entries"][0],
-        json!({"name": "a", "type": "file", "size": 1})
+        (&entry["name"], &entry["type"], &entry["size"]),
+        (&json!("a"), &json!("file"), &json!(1))
+    );
+    // `files_v1`: the time it last changed, seconds since the epoch.
+    assert!(
+        entry["modified"]
+            .as_i64()
+            .is_some_and(|m| m > 1_000_000_000)
     );
 
     assert!(!r.dispatch("workspace.list", &json!({"path": 5})).ok);
