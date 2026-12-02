@@ -551,8 +551,14 @@ fn fake_app_tabs(
                 let origin = job.request["origin"].as_str().unwrap_or("https://x.test");
                 json!({"v": 1, "url": format!("{origin}/"), "title": "Shared tab"})
             } else {
+                // A fake with open tabs answers actions on the guarded page.
+                let guarded = job.request["guard"]["origins"][0]
+                    .as_str()
+                    .filter(|_| tabs.as_array().is_some_and(|t| !t.is_empty()))
+                    .map(|o| format!("{o}/"));
                 let url = job.request["url"]
                     .as_str()
+                    .or(guarded.as_deref())
                     .unwrap_or("https://example.com/");
                 json!({"v": 1, "url": url, "title": "Page"})
             };
@@ -1531,7 +1537,7 @@ async fn state_with_alice_public_always() -> AppState {
 
 fn open_tabs() -> Value {
     json!([
-        {"id": "t1", "title": "My signed-in app", "origin": "https://app.example.com", "owner": "person"},
+        {"id": "t1", "title": "My signed-in app", "origin": "https://app.example.com", "owner": "person", "selected": true},
         {"id": "t2", "title": "Dev server", "origin": "http://localhost:3000", "owner": "person"},
         {"id": "t3", "title": "Blank", "origin": "", "owner": "person"},
         {"id": "t4", "title": "Other run", "origin": "https://other.example", "owner": "agent", "agent": "Scout"}
@@ -1603,7 +1609,18 @@ async fn using_an_open_tab_asks_once_per_tab_and_run_under_ask_every_time() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let ctx = chat_ctx(&state, "alice");
     let listed = ctx.call(TABS, json!({})).await.unwrap();
-    assert!(listed.contains("[t1] My signed-in app"), "{listed}");
+    // Under Ask every time the model gets ids, owners and sites, not titles
+    // of tabs the person opened, until the tab is approved for this run.
+    assert!(
+        listed.contains(
+            "[t1] (title not shared) — https://app.example.com (opened by the requester, selected)"
+        ),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("My signed-in app") && !listed.contains("Dev server"),
+        "{listed}"
+    );
     // Listing asks nothing; using a tab asks once, with its title and origin.
     ctx.call(USE_TAB, json!({"tab": "t1"})).await.unwrap();
     ctx.call(USE_TAB, json!({"tab": "t1"})).await.unwrap();
@@ -1635,9 +1652,11 @@ async fn using_an_open_tab_asks_once_per_tab_and_run_under_ask_every_time() {
     assert!(bind.get("public_always").is_none());
     // The tab on a local dev server asks too (Local and Private Sites on).
     assert_eq!(seen[7].1["origin"], "http://localhost:3000");
+    // A tab approval covers that tab only: the next tab's job lists its own
+    // origin, not the earlier tab's.
     assert_eq!(
         seen[8].1["guard"]["origins"],
-        json!(["https://app.example.com", "http://localhost:3000"])
+        json!(["http://localhost:3000"])
     );
     // The approval is run activity, and how it ended.
     let events = chat_events(&state, "alice");
@@ -1648,6 +1667,15 @@ async fn using_an_open_tab_asks_once_per_tab_and_run_under_ask_every_time() {
         .collect();
     assert_eq!(asked.len(), 3);
     assert_eq!(asked[0]["kind"], "tab");
+    // The stored event never carries the person's tab title or its id.
+    for a in &asked {
+        assert!(a.get("title").is_none() && a.get("tab").is_none(), "{a}");
+        assert_eq!(a["origin"].as_str().is_some(), true);
+    }
+    assert!(
+        !events.iter().any(|(_, t)| t.contains("My signed-in app")),
+        "{events:?}"
+    );
     assert!(
         events
             .iter()
@@ -1763,5 +1791,167 @@ async fn open_tabs_need_a_desktop_that_has_them() {
             .map(|(op, _)| op.as_str())
             .collect::<Vec<_>>(),
         ["approve", "open"]
+    );
+}
+
+#[tokio::test]
+async fn an_approved_tab_never_approves_its_origin_nor_the_other_way_round() {
+    let state = state().await;
+    let (app, seen) = fake_app_tabs(&state, "alice", |_| "approve", LOCAL_HOST, open_tabs());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    ctx.call(USE_TAB, json!({"tab": "t1"})).await.unwrap();
+    // The run's other tools act in that tab: its origin is in their guard.
+    ctx.call(SNAPSHOT, json!({})).await.unwrap();
+    // Opening that same origin asks separately and carries only its own approval.
+    ctx.call(OPEN, json!({"url": "https://app.example.com/other"}))
+        .await
+        .unwrap();
+    // After opening, the lent tab is handed back: no tab origin in the guard.
+    ctx.call(SNAPSHOT, json!({})).await.unwrap();
+    // The other direction: an approved origin doesn't approve a tab there.
+    let ctx2 = chat_ctx(&state, "alice");
+    ctx2.call(OPEN, json!({"url": "https://app.example.com/"}))
+        .await
+        .unwrap();
+    ctx2.call(USE_TAB, json!({"tab": "t1"})).await.unwrap();
+    app.abort();
+    let seen = seen.lock().unwrap();
+    let ops: Vec<&str> = seen.iter().map(|(op, _)| op.as_str()).collect();
+    assert_eq!(
+        ops,
+        [
+            "tabs", "approve", "use_tab", "snapshot", "approve", "open", "snapshot", "approve",
+            "open", "tabs", "approve", "use_tab"
+        ]
+    );
+    assert_eq!(seen[1].1["kind"], "tab");
+    assert_eq!(
+        seen[2].1["guard"]["origins"],
+        json!(["https://app.example.com"])
+    );
+    assert_eq!(
+        seen[3].1["guard"]["origins"],
+        json!(["https://app.example.com"])
+    );
+    assert_eq!(seen[4].1["kind"], "origin");
+    // `browser_open` got only the origin approval it asked for.
+    assert_eq!(
+        seen[5].1["guard"]["origins"],
+        json!(["https://app.example.com"])
+    );
+    // Once the run opened its own page the tab approval no longer rides along:
+    // the guard is the origin approval alone, same value, but not via the tab.
+    assert_eq!(
+        seen[6].1["guard"]["origins"],
+        json!(["https://app.example.com"])
+    );
+    assert_eq!(seen[10].1["kind"], "tab");
+}
+
+#[tokio::test]
+async fn a_tab_approval_alone_leaves_open_asking_and_off_the_guard() {
+    let state = state().await;
+    let (app, seen) = fake_app_tabs(&state, "alice", |_| "approve", LOCAL_HOST, open_tabs());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    ctx.call(USE_TAB, json!({"tab": "t2"})).await.unwrap();
+    ctx.call(OPEN, json!({"url": "http://localhost:3000/"}))
+        .await
+        .unwrap();
+    ctx.call(OPEN, json!({"url": "https://news.example.com/"}))
+        .await
+        .unwrap();
+    app.abort();
+    let seen = seen.lock().unwrap();
+    let ops: Vec<&str> = seen.iter().map(|(op, _)| op.as_str()).collect();
+    assert_eq!(
+        ops,
+        [
+            "tabs", "approve", "use_tab", "approve", "open", "approve", "open"
+        ]
+    );
+    assert_eq!(seen[1].1["kind"], "tab");
+    assert_eq!(seen[3].1["kind"], "origin");
+    // The open's guard has the origin only because the origin was approved.
+    assert_eq!(
+        seen[4].1["guard"]["origins"],
+        json!(["http://localhost:3000"])
+    );
+    assert_eq!(
+        seen[6].1["guard"]["origins"],
+        json!(["http://localhost:3000", "https://news.example.com"])
+    );
+}
+
+#[tokio::test]
+async fn listing_shares_titles_only_under_allow_always_or_after_approval_and_hides_local_addresses_when_off()
+ {
+    // Allow always: titles shown.
+    let state = state_with_alice_public_always().await;
+    let (app, _) = fake_app_tabs(&state, "alice", |_| "approve", LOCAL_HOST, open_tabs());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    let out = ctx.call(TABS, json!({})).await.unwrap();
+    assert!(
+        out.contains("[t1] My signed-in app — https://app.example.com"),
+        "{out}"
+    );
+    assert!(
+        out.contains("[t2] Dev server — http://localhost:3000"),
+        "{out}"
+    );
+    // Local and Private Sites off: local addresses of the person's tabs are withheld.
+    set_local_default(&state.db.lock(), "alice", false).unwrap();
+    let out = chat_ctx(&state, "alice")
+        .call(TABS, json!({}))
+        .await
+        .unwrap();
+    assert!(
+        out.contains("[t2] Dev server — (address not shared)"),
+        "{out}"
+    );
+    assert!(!out.contains("localhost"), "{out}");
+    assert!(out.contains("https://app.example.com"), "{out}");
+    // The recorded summary in the room is counts only, never titles or sites.
+    let events = chat_events(&state, "alice");
+    let summaries: Vec<&String> = events
+        .iter()
+        .filter(|(k, t)| k == "tool_result" && t.starts_with("browser_tabs"))
+        .map(|(_, t)| t)
+        .collect();
+    assert!(!summaries.is_empty());
+    for t in summaries {
+        assert_eq!(t, "browser_tabs: 4 open tabs");
+    }
+    app.abort();
+
+    // Ask every time: titles only for tabs approved for this run.
+    let ask = self::state().await;
+    let (app, _) = fake_app_tabs(&ask, "alice", |_| "approve", LOCAL_HOST, open_tabs());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&ask, "alice");
+    ctx.call(USE_TAB, json!({"tab": "t1"})).await.unwrap();
+    let out = ctx.call(TABS, json!({})).await.unwrap();
+    assert!(out.contains("[t1] My signed-in app"), "{out}");
+    assert!(out.contains("[t2] (title not shared)"), "{out}");
+    // Another agent's tab and this run's own tabs aren't the person's to hide.
+    assert!(
+        out.contains("[t4] Other run — https://other.example (in use by agent Scout)"),
+        "{out}"
+    );
+    // A fresh run hasn't approved t1 yet.
+    let out = chat_ctx(&ask, "alice").call(TABS, json!({})).await.unwrap();
+    assert!(!out.contains("My signed-in app"), "{out}");
+    app.abort();
+}
+
+#[test]
+fn console_on_a_lent_tab_has_a_fixed_reason() {
+    let (text, code) = host_error_text(&HostError::App("lent_tab".into()), "Alice");
+    assert_eq!(code, "lent_tab");
+    assert!(
+        text.contains("not available for a tab the requester lent you"),
+        "{text}"
     );
 }

@@ -240,26 +240,43 @@ a site prevents new approval requests for it on this desktop while the
 setting is off; it doesn't revoke approval already granted to a running
 run.
 
-**Open tabs** (in the source, not released). An agent can see which tabs you have
-open and use one of them, for example “click the Sign up button on my
-open tab”. `browser_tabs` lists each tab's number, title, site and who
-opened it (you, this run, or another agent's run), never the page text.
-`browser_use_tab` takes one for the run, and the agent's other browser
+**Open tabs** (in the source, not released). An agent can see which tabs you
+have open and use one of them, for example “click the Sign up button on my
+open tab”. `browser_tabs` lists each tab's number, who opened it (you, this
+run, or another agent's run), whether you're looking at it, its site and,
+depending on your policy, its title. It never returns page text. What it
+shares:
+
+- **Ask every time:** the number, owner, site and whether it's selected.
+  A title is shared only for a tab you approved for this run (and for tabs
+  of agent runs). The approval card shows you the title.
+- **Allow always:** titles too.
+- **Off:** the tools are refused.
+- **Local and Private Sites off** (or your settings can't be read): the
+  address of a tab you opened at a local or private site is withheld.
+
+The list goes to the model answering the run, so whoever owns a shared
+model connection can see it. The conversation's activity records only
+how many tabs were listed, and the approval record keeps the kind and the
+site, never the tab's title.
+
+`browser_use_tab` takes one tab for the run, and the agent's other browser
 actions then work in that tab. Taking a tab follows your policy: **Off**
 refuses it, **Ask every time** shows one card per tab and run with the
 tab's title and site (**Allow for this run** doesn't remember the tab for
 later runs), and **Allow always** takes it without asking, including a
-tab you are signed in to. The tab shows the agent's mark while it's
-lent. **Take over** pauses the agent and **Resume** lets it carry on;
-**Release** hands the tab back at once. It also goes back when the run
-ends or if you withdraw **Allow always**. The tab stays open in every
-case, and nothing about the lending is stored. The agent still can't
+tab you are signed in to. Approving a tab covers that tab at that site
+only: it doesn't let the agent open other pages there, and approving a
+site doesn't let the agent take your tab. The tab shows the agent's mark
+while it's lent. **Take over** pauses the agent and **Resume** lets it
+carry on; **Release** hands the tab back at once. It also goes back when
+the run ends or if you withdraw **Allow always**. The tab stays open in
+every case, and nothing about the lending is stored. The agent still can't
 type into password fields, read screenshots or run its own scripts; if
-the tab leaves the site you approved, the agent stops there. Listing tabs
-shows titles and sites without asking, so under **Ask every time** an
-agent can see that you have a tab open before you've approved using it.
-When an agent opens a page while it has a lent tab, Metro never
-navigates your tab: it returns the tab to you and opens a new one.
+the tab leaves the site you approved, the agent stops there. Metro doesn't
+hook a lent page, so `browser_console` isn't available for it. When an
+agent opens a page while it has a lent tab, Metro never navigates your tab:
+it returns the tab to you and opens a new one.
 
 **Desktop support.** **Ready** doesn't require a saved site. The app
 checks that the WebView can answer its message bridge; where it can't,

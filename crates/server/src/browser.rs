@@ -855,7 +855,7 @@ impl Hosts {
 }
 
 /// The app's failure codes; anything else reads as `failed`.
-pub const APP_ERRORS: [&str; 18] = [
+pub const APP_ERRORS: [&str; 19] = [
     "taken_over",
     "closed",
     "no_page",
@@ -870,6 +870,7 @@ pub const APP_ERRORS: [&str; 18] = [
     // 0.7.5: an open tab that isn't there, is another agent's, or has no page.
     "no_tab",
     "tab_in_use",
+    "lent_tab",
     "busy",
     // A click or type whose outcome the app couldn't confirm (not a timeout).
     "action_uncertain",
@@ -1228,6 +1229,14 @@ pub struct TabInfo {
     pub owner: TabOwner,
     /// The other agent's name, for [`TabOwner::Agent`].
     pub agent: Option<String>,
+    /// The tab the person is looking at.
+    pub selected: bool,
+    /// Withheld from the model: the title of a tab the person opened and
+    /// hasn't approved for this run (unless Allow always).
+    pub title_hidden: bool,
+    /// Withheld from the model: a local or private address while Local and
+    /// Private Sites is off (or couldn't be read).
+    pub origin_hidden: bool,
 }
 
 /// A host's answer, checked and bounded.
@@ -1334,6 +1343,9 @@ fn tab_list(v: Option<&Value>) -> Result<Answer, String> {
                 .and_then(Value::as_str)
                 .map(|a| clean_chars(a, 64))
                 .filter(|a| !a.is_empty()),
+            selected: t.get("selected") == Some(&Value::Bool(true)),
+            title_hidden: false,
+            origin_hidden: false,
         });
     }
     Ok(Answer {
@@ -1499,17 +1511,22 @@ pub fn model_output(tool: &str, a: &Answer, whose: &str, max: usize) -> String {
                 (TabOwner::Agent, Some(n)) => format!("in use by agent {n}"),
                 (TabOwner::Agent, None) => "in use by another agent".to_owned(),
             };
-            let title = if t.title.is_empty() {
+            let title = if t.title_hidden {
+                "(title not shared)"
+            } else if t.title.is_empty() {
                 "(no title)"
             } else {
                 &t.title
             };
-            let origin = if t.origin.is_empty() {
+            let origin = if t.origin_hidden {
+                "(address not shared)"
+            } else if t.origin.is_empty() {
                 "(blank)"
             } else {
                 &t.origin
             };
-            body.push_str(&format!("[{}] {title} — {origin} ({who})\n", t.id));
+            let sel = if t.selected { ", selected" } else { "" };
+            body.push_str(&format!("[{}] {title} — {origin} ({who}{sel})\n", t.id));
         }
     } else {
         body.push_str(&format!("Page: {}\n", page_line(a)));
@@ -1662,6 +1679,7 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
             "No approved page is ready. Open an approved page or wait for it to load.".to_owned()
         }
         "no_tab" => "That tab isn't open any more. Call browser_tabs for the current list.".to_owned(),
+        "lent_tab" => "browser_console is not available for a tab the requester lent you (Metro doesn't hook their page). Use browser_snapshot instead.".to_owned(),
         "tab_in_use" => "That tab is in use by another agent's run. Choose another tab.".to_owned(),
         "private_not_configured" => format!("That is a local or private address, and Local and Private Sites is off for the requester (or this desktop app is older and needs the site saved). They can turn Local and Private Sites on, or save the site, in {whose} desktop's {SETTINGS}."),
         "policy_changed" => format!("The requester no longer allows this action without asking, or the app couldn't verify their policy. Check {SETTINGS}."),
@@ -1697,6 +1715,33 @@ pub fn host_error_text(e: &HostError, whose: &str) -> (String, &'static str) {
 // ---------------------------------------------------------------------------
 // A run's browser.
 
+/// The origins the person approved for this run, for a job of kind `op`.
+/// `browser_open` gets only origin approvals. A tab approval adds its origin
+/// for `browser_use_tab` on that tab, and for the run's other tools while
+/// that tab is the run's own, never for opening pages.
+fn explicit_origins(run: &RunBrowser, op: &str, tab: Option<&(String, String)>) -> Vec<String> {
+    let mut v = run.origins.clone();
+    match op {
+        "open" => {}
+        "use_tab" => {
+            if let Some(p) = tab
+                && run.tabs.contains(p)
+                && !v.contains(&p.1)
+            {
+                v.push(p.1.clone());
+            }
+        }
+        _ => {
+            if let Some(o) = &run.bound
+                && !v.contains(o)
+            {
+                v.push(o.clone());
+            }
+        }
+    }
+    v
+}
+
 /// What an approval is for.
 enum Target {
     /// An exact origin (a page the agent opens).
@@ -1713,6 +1758,10 @@ struct RunBrowser {
     /// `(tab id, origin)` pairs the person approved for this run: one card
     /// per tab and run.
     tabs: Vec<(String, String)>,
+    /// The origin of the lent tab this run now acts on, when the person
+    /// approved that tab explicitly. It lets the run's other tools act in
+    /// that tab only; it never lets `browser_open` open the origin.
+    bound: Option<String>,
     page_origin: Option<String>,
     _lifetime: RunLifetime,
 }
@@ -1783,6 +1832,7 @@ impl BrowserContext {
                 origins: vec![],
                 public_origins: vec![],
                 tabs: vec![],
+                bound: None,
                 page_origin: None,
                 _lifetime: lifetime,
             })),
@@ -1933,7 +1983,16 @@ impl BrowserContext {
             return Err(self.fail(tool, text, "unsupported").await);
         }
         if call.op == "tabs" {
-            let answer = self.list_tabs(tool, &grant, &host, &whose).await?;
+            let listed = self.list_tabs(tool, &grant, &host, &whose).await?;
+            let local_ok = {
+                let g = grant.clone();
+                self.state
+                    .db
+                    .call(move |db| Ok(local_in(&db.lock(), &g.user, g.space.as_deref())?))
+                    .await
+                    .unwrap_or(false)
+            } && setup_local;
+            let answer = self.shared_tabs(listed, auto, local_ok);
             self.event(
                 kind::TOOL_RESULT,
                 Author::server(actor::AGENT),
@@ -1972,15 +2031,14 @@ impl BrowserContext {
             let may_auto = auto && (!address.private || (local_on && setup_local));
             let needs_approval = {
                 let mut run = self.run();
+                // An approved origin never approves a tab, and an approved
+                // tab never approves its origin for opening other pages.
                 let explicit = match &target {
                     Target::Origin => run.origins.contains(&address.origin),
-                    Target::Tab { id, .. } => {
-                        run.origins.contains(&address.origin)
-                            && run
-                                .tabs
-                                .iter()
-                                .any(|(t, o)| t == id && *o == address.origin)
-                    }
+                    Target::Tab { id, .. } => run
+                        .tabs
+                        .iter()
+                        .any(|(t, o)| t == id && *o == address.origin),
                 };
                 if explicit
                     || (matches!(target, Target::Origin)
@@ -2005,10 +2063,14 @@ impl BrowserContext {
                 return Err(self.fail(tool, text, code).await);
             }
         }
+        let tab_pair = match (&target, call.address.as_ref()) {
+            (Target::Tab { id, .. }, Some(a)) => Some((id.clone(), a.origin.clone())),
+            _ => None,
+        };
         let (explicit, automatic, page_origin) = {
             let run = self.run();
             (
-                run.origins.clone(),
+                explicit_origins(&run, call.op, tab_pair.as_ref()),
                 if auto {
                     run.public_origins.clone()
                 } else {
@@ -2061,7 +2123,7 @@ impl BrowserContext {
             if let Err((text, code)) = self.approve(&grant, &host, &whose, address, &target).await {
                 return Err(self.fail(tool, text, code).await);
             }
-            origins = self.run().origins.clone();
+            origins = explicit_origins(&self.run(), call.op, tab_pair.as_ref());
             request
                 .as_object_mut()
                 .expect("browser job object")
@@ -2101,6 +2163,20 @@ impl BrowserContext {
                         "blocked",
                     )
                     .await);
+            }
+        }
+        {
+            let mut run = self.run();
+            match call.op {
+                // Its own page now: the lent tab (if any) was handed back.
+                "open" => run.bound = None,
+                "use_tab" => {
+                    run.bound = tab_pair
+                        .as_ref()
+                        .filter(|p| !tab_auto && run.tabs.contains(p))
+                        .map(|(_, o)| o.clone());
+                }
+                _ => {}
             }
         }
         let mut note = ToolNote::named(tool);
@@ -2147,6 +2223,33 @@ impl BrowserContext {
                 Err(self.fail(tool, text, code).await)
             }
         }
+    }
+
+    /// What `browser_tabs` shares with the model, which is answered by the
+    /// requester's model connection (a shared one shows its owner the
+    /// request). Under Allow always: ids, owners, origins and titles. Under
+    /// Ask every time: no titles of tabs the person opened until that tab is
+    /// approved for this run. Local and private addresses of tabs the person
+    /// opened are withheld unless Local and Private Sites is on (and could
+    /// be read). Tabs of this run or another agent's run show as they are.
+    fn shared_tabs(&self, mut answer: Answer, auto: bool, local_on: bool) -> Answer {
+        let run = self.run();
+        for t in &mut answer.tabs {
+            if t.owner != TabOwner::Person {
+                continue;
+            }
+            let private = check_address(&t.origin).is_ok_and(|a| a.private);
+            let approved = run.tabs.iter().any(|(id, o)| *id == t.id && *o == t.origin);
+            if private && !local_on {
+                t.origin.clear();
+                t.origin_hidden = true;
+            }
+            if !auto && !approved {
+                t.title.clear();
+                t.title_hidden = true;
+            }
+        }
+        answer
     }
 
     /// The address and title of the open tab `tab`, from the desktop's own
@@ -2196,7 +2299,7 @@ impl BrowserContext {
             Target::Origin => ("origin", "origin"),
             Target::Tab { .. } => ("tab", "tab"),
         };
-        let mut info = json!({
+        let info = json!({
             "approval_id": id,
             "run_id": self.turn.id,
             "kind": kind_name,
@@ -2217,11 +2320,12 @@ impl BrowserContext {
             // So the app applies the right Local and Private Sites setting.
             "space_id": grant.space,
         });
+        // The recorded event (stored, visible to the conversation's readers)
+        // keeps the kind and origin only. The tab and its title go just to
+        // the person's own app, which shows them on the card.
         if let Target::Tab { id: tab, title } = target {
-            for v in [&mut info, &mut request] {
-                v["tab"] = json!(tab);
-                v["title"] = json!(title);
-            }
+            request["tab"] = json!(tab);
+            request["title"] = json!(title);
         }
         self.record(kind::BROWSER_APPROVAL, &info.to_string()).await;
         let mut guard = Resolved {
@@ -2255,7 +2359,9 @@ impl BrowserContext {
         match decision {
             "approve" => {
                 let mut run = self.run();
-                if !run.origins.contains(&address.origin) {
+                // An origin approval covers the origin; a tab approval covers
+                // that one tab at that origin and nothing else.
+                if matches!(target, Target::Origin) && !run.origins.contains(&address.origin) {
                     if let Some(i) = run.public_origins.iter().position(|o| o == &address.origin) {
                         run.public_origins.remove(i);
                     }

@@ -1034,7 +1034,8 @@ test("browser_tabs lists every tab with title, origin and owner, never page text
   expect(rows[3].agent).toBe("Scout");
   // Nothing else of a tab leaves: the origin, not its path, query or fragment; no page text.
   expect(rows[0].origin).toBe("https://app.example.com");
-  expect(Object.keys(rows[0]).sort()).toEqual(["id", "origin", "owner", "title"]);
+  expect(Object.keys(rows[0]).sort()).toEqual(["id", "origin", "owner", "selected", "title"]);
+  expect(rows.filter(r => r.selected).map(r => r.id)).toEqual([activeTabId()]);
   // The run that has a tab sees it as its own.
   const other = await runJob(job("tabs", { run_id: "other-run" }), () => true) as any;
   expect(other.response.tabs[3].owner).toBe("this_run");
@@ -1211,8 +1212,56 @@ test("credential fields stay refused in a lent tab", async () => {
 
 test("approval activity for a tab names the tab", async () => {
   const { activityOf } = await import("../activity/classify");
-  const asked = activityOf({ kind: "browser_approval", text: JSON.stringify({ kind: "tab", tab: "t2", title: "Inbox", origin: "https://mail.example.com", agent: "Scout", requested_by: { name: "Alice" } }) });
-  expect(asked?.details).toBe("Scout asked Alice to use their open tab “Inbox” (https://mail.example.com) in this run.");
+  const asked = activityOf({ kind: "browser_approval", text: JSON.stringify({ kind: "tab", origin: "https://mail.example.com", agent: "Scout", requested_by: { name: "Alice" } }) });
+  // The event carries the kind and origin only: never the tab's title.
+  expect(asked?.details).toBe("Scout asked Alice to use their open tab at https://mail.example.com in this run.");
   expect(activityOf({ kind: "tool_call", text: "browser_use_tab t2" })?.summary).toBe("Tool · Use an open tab · called");
   expect(activityOf({ kind: "tool_result", text: "browser_tabs: 3 open tabs" })?.summary).toBe("Tool · List browser tabs · complete");
+});
+
+test("a tab approval lets the run's tools act in that tab but never opens its origin", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`, snapshotAnswer);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf(), () => false);
+  const ask = job("approve", { run_id: "run-1", kind: "tab", tab: mine.id, title: "x", origin, url: `${origin}/`, approval_id: "ba-tab" });
+  const pending = serve(ask);
+  await sleep(5);
+  decide(ask.id, "approve");
+  await pending;
+  const guard = { origins: [origin] };
+  // Opening that origin isn't covered: the tab approval is not an origin approval.
+  expect(await serve(job("open", { run_id: "run-1", url: `${origin}/other`, guard }))).toEqual({ ok: false, error: "no_page" });
+  expect(tabs().length).toBe(1);
+  // Using the tab is.
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard }))) as any).ok).toBe(true);
+  expect(((await serve(job("snapshot", { run_id: "run-1", guard }))) as any).ok).toBe(true);
+  // And an origin approval is no tab approval's stand-in on the server's side; here it still opens.
+  const ok = job("approve", { run_id: "run-1", kind: "origin", origin, url: `${origin}/`, approval_id: "ba-origin" });
+  const p2 = serve(ok);
+  await sleep(5);
+  decide(ok.id, "approve");
+  await p2;
+  const open = serve(job("open", { run_id: "run-1", url: `${origin}/other`, guard }));
+  await sleep(10);
+  const fresh = tabs().find(t => t.id !== mine.id)!;
+  attachView(fresh.id, fakeView(fresh.id).view);
+  expect(((await open) as any).ok).toBe(true);
+  resetBrowser();
+});
+
+test("a lent tab's page is never hooked: no console script goes in, and browser_console says so", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`, snapshotAnswer);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf({ mode: "public_always" }), () => false);
+  const guard = { origins: [origin] };
+  const auto = { origins: [origin], space_id: null };
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard, public_always: auto }))) as any).ok).toBe(true);
+  expect(await serve(job("console", { run_id: "run-1", guard, public_always: auto }))).toEqual({ ok: false, error: "lent_tab" });
+  expect(mine.calls.filter(c => c.kind === "evaluate")).toEqual([]);
+  expect(mine.calls.some(c => String(c.arg ?? "").includes("__metroConsole"))).toBe(false);
+  resetBrowser();
 });

@@ -560,7 +560,7 @@ function listTabs(runId: string): JobAnswer {
     const owner = !t.agent || t.agent.done ? "person" : t.agent.runId === runId ? "this_run" : "agent";
     let origin = "";
     try { const u = new URL(t.url); if (u.protocol === "http:" || u.protocol === "https:") origin = u.origin; } catch { /* blank */ }
-    return { id: t.id, title: tabLabel(t), origin, owner, ...(owner === "agent" ? { agent: t.agent!.name.slice(0, 64) } : {}) };
+    return { id: t.id, title: tabLabel(t), origin, owner, selected: untracked(activeTabId) === t.id && !untracked(listShown), ...(owner === "agent" ? { agent: t.agent!.name.slice(0, 64) } : {}) };
   });
   return { ok: true, response: { v: 1, tabs: out } };
 }
@@ -594,10 +594,8 @@ async function useTab(job: Job, runId: string, origins: readonly string[], watch
     activeTabId.set(id);
     listShown.set(false);
   });
-  // Console messages are kept from the next one on (a tab the agent opens has
-  // the buffer from its start). Best effort: the binding doesn't depend on it.
-  const view = views.get(id);
-  if (view && t.url) void bridgeCall(view, `(function(){ ${CONSOLE_SCRIPT} return { installed: true }; })()`, t.url, () => tab(id)?.agent?.runId === runId).catch(() => {});
+  // A lent tab's page is never hooked (no console buffer is installed in it);
+  // `browser_console` there answers `lent_tab`.
   const bound = tab(id);
   return { ok: true, response: { v: 1, url: bound?.url ?? t.url, title: bound?.title ?? t.title } };
 }
@@ -749,7 +747,10 @@ async function act(id: string, job: Job, watching: () => boolean, origins: reado
       if (answer.ok) snapshots.set(id, { seed, token });
       return answer;
     }
-    case "console": return read(LOG, t.url, CONSOLE_FIELDS);
+    case "console":
+      // Metro doesn't hook the person's own page: no console buffer exists.
+      if (t.borrowed) return fail("lent_tab");
+      return read(LOG, t.url, CONSOLE_FIELDS);
     case "click":
     case "type": {
       const r = ref(req.ref);

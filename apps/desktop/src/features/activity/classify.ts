@@ -95,7 +95,7 @@ function browserApproval(k: string, text: string): Activity | null {
     const who = str((v.requested_by as Record<string, unknown> | null)?.name, 80) || "the person who asked";
     const agent = str(v.agent, 64) || "The agent";
     const details = v.kind === "tab" && str(v.origin, 2048)
-      ? `${agent} asked ${who} to use their open tab${str(v.title, 160) ? ` “${str(v.title, 160)}”` : ""} (${str(v.origin, 2048)}) in this run.`
+      ? `${agent} asked ${who} to use their open tab at ${str(v.origin, 2048)} in this run.`
       : v.kind === "origin" && str(v.origin, 2048)
       ? `${agent} asked ${who} to test ${str(v.origin, 2048)} in this run.`
       : v.kind === "private" && str(v.url, 2048)

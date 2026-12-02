@@ -251,6 +251,16 @@ export function browserJobs(
   privateConfigured: (origin: string) => boolean = isBrowserSite,
 ) {
   const approved = new Map<string, Set<string>>();
+  // Origins of tabs the person lent a run: they let that run's tools act in
+  // that tab, never `browser_open` (an origin approval is a separate thing).
+  const lent = new Map<string, Set<string>>();
+  const remember = (map: Map<string, Set<string>>, run: string, origin: string) => {
+    const origins = map.get(run) ?? new Set<string>();
+    origins.add(origin);
+    map.delete(run);
+    if (map.size >= MAX_APPROVED_RUNS) map.delete(map.keys().next().value!);
+    map.set(run, origins);
+  };
   const deny = { ok: true as const, response: { v: 1, decision: "deny" } };
   const changed = { ok: false as const, error: "policy_changed" };
   const generation = () => policyGeneration;
@@ -287,11 +297,7 @@ export function browserJobs(
       const answer = await runJob(job);
       if (answer.ok && answer.response.decision === "approve" && able() && active() && visible() && generation() === before) {
         if (privateSite && savedNeeded && !privateConfigured(target)) return { ok: false, error: "private_not_configured" };
-        const origins = approved.get(run) ?? new Set<string>();
-        origins.add(target);
-        approved.delete(run);
-        if (approved.size >= MAX_APPROVED_RUNS) approved.delete(approved.keys().next().value!);
-        approved.set(run, origins);
+        remember(job.request.kind === "tab" ? lent : approved, run, target);
         return answer;
       }
       return deny;
@@ -324,9 +330,10 @@ export function browserJobs(
       for (const o of auto) if (privateAgentHost(new URL(o).hostname) && !localSitesFor(prefs, scope)) return changed;
     }
     const allowed = approved.get(run);
+    const lentOrigins = job.op === "open" ? undefined : lent.get(run);
     const proposed = (job.request.guard as { origins?: unknown } | undefined)?.origins;
     const origins = Array.isArray(proposed) ? proposed.filter((o): o is string =>
-      typeof o === "string" && (!!allowed?.has(o) || auto.has(o))) : [];
+      typeof o === "string" && (!!allowed?.has(o) || auto.has(o) || !!lentOrigins?.has(o))) : [];
     if (!origins.length || job.op === "open" && !origins.includes(origin(job.request.url))) {
       return { ok: false, error: "no_page" };
     }
@@ -362,7 +369,7 @@ export function browserJobs(
     try { return await answer; } finally { updateTabPolicy(); }
   };
   return Object.assign(serve, {
-    runs: () => [...new Set([...approved.keys(), ...untracked(tabs).flatMap(t => {
+    runs: () => [...new Set([...approved.keys(), ...lent.keys(), ...untracked(tabs).flatMap(t => {
       const policy = automaticTabs.get(t.id);
       // A lent tab's run is reported so the server can say when it ends.
       if (t.agent && t.borrowed && !t.agent.done) return [t.agent.runId];
@@ -371,6 +378,7 @@ export function browserJobs(
     forget: (runs: string[]) => {
       for (const run of runs) {
         approved.delete(run);
+        lent.delete(run);
         forgetRunOrigins(run);
         for (const t of untracked(tabs)) {
           const policy = automaticTabs.get(t.id);
