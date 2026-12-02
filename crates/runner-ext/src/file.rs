@@ -392,16 +392,27 @@ mod tests {
         parse(s.as_bytes(), 90)
     }
 
+    fn absolute_test_path(name: &str) -> PathBuf {
+        Path::new(if cfg!(windows) { r"C:\srv" } else { "/srv" }).join(name)
+    }
+
     #[test]
     fn parses_servers_and_skills() {
-        let f = p(r#"{"mcp_servers": {"b": {"argv": ["x"]}, "a-1_z": {"argv": ["y", "--z"], "timeout_secs": 30, "env": {"LOG": "1"}}},
-                      "skills_dir": "/srv/skills"}"#)
+        let skills = absolute_test_path("skills");
+        let f = p(&serde_json::json!({
+            "mcp_servers": {
+                "b": {"argv": ["x"]},
+                "a-1_z": {"argv": ["y", "--z"], "timeout_secs": 30, "env": {"LOG": "1"}}
+            },
+            "skills_dir": skills,
+        })
+        .to_string())
         .unwrap();
         assert_eq!(f.mcp_servers.len(), 2);
         assert_eq!(f.mcp_servers[0].name, "a-1_z");
         assert_eq!(f.mcp_servers[0].timeout_secs, Some(30));
         assert_eq!(f.mcp_servers[0].env["LOG"], "1");
-        assert_eq!(f.skills_dir.as_deref(), Some(Path::new("/srv/skills")));
+        assert_eq!(f.skills_dir, Some(skills));
         assert_eq!(p("{}").unwrap(), RunnerFile::default());
         // Round trip through the editor's writer.
         assert_eq!(parse(&to_json(&f), 90).unwrap(), f);
@@ -488,11 +499,9 @@ mod tests {
     #[test]
     fn folder_roots_are_optional_absolute_and_never_empty() {
         assert_eq!(p("{}").unwrap().folder_roots, None);
-        let ok = p(r#"{"folder_roots": ["/srv/a", "/srv/b"]}"#).unwrap();
-        assert_eq!(
-            ok.folder_roots,
-            Some(vec![PathBuf::from("/srv/a"), PathBuf::from("/srv/b")])
-        );
+        let roots = vec![absolute_test_path("a"), absolute_test_path("b")];
+        let ok = p(&serde_json::json!({"folder_roots": roots}).to_string()).unwrap();
+        assert_eq!(ok.folder_roots, Some(roots));
         // It round-trips through the editor's JSON.
         assert_eq!(parse(&to_json(&ok), 90).unwrap(), ok);
         for bad in [

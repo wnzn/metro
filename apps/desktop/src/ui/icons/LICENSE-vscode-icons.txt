@@ -16,13 +16,15 @@ Files (Metro file <- icon in icons.json)
   filetype/zip.svg       <- file-type-zip
   filetype/text.svg      <- file-type-text
   filetype/file.svg      <- default-file
+  filetype/data.svg      <- file-type-json
+  filetype/folder.svg    <- default-folder
 
 Changes: each file is the icon's body from icons.json wrapped in an <svg>
 element with width, height 32 and viewBox 0 0 32 32. Paths and colours are
 unchanged; the app draws them in their own colours, never tinted.
 
-Use: the Library shows one beside each uploaded file, by its type. The files
-are bundled into the app. Nothing is fetched at runtime.
+Use: the Library and Files tab show them beside files or folders. The
+icons are bundled into the app. Nothing is fetched at runtime.
 
 -------------------------------------------------------------------------------
 The MIT License (MIT)

@@ -922,6 +922,8 @@ mod tests {
         let limits = super::super::chosen::Limits {
             home: None,
             data_root: &t.path().join("data"),
+            protected: &[],
+            roots: None,
         };
         let raw = ws.join("j").to_string_lossy().into_owned();
         assert_eq!(

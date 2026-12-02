@@ -3,6 +3,30 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 PR 41 CI follow-up
+
+- Compared the three unattributed file glyphs with the pinned
+  `lucide-static` 1.84.0 and `@iconify-json/vscode-icons` 1.2.101 archives.
+  None matched a complete upstream glyph. The replacements preserve
+  Lucide `file-code.svg`'s path geometry and the exact VSCode Icons
+  `file-type-json` and `default-folder` bodies. NSH 0.6.1 web
+  `web-notices` and desktop notice staging both passed using real
+  bundles. The ordinary packaging test reproduced all three missing
+  attributions with the original notices.
+- MinGW `cargo check --tests --target x86_64-pc-windows-gnu` passed for
+  `metro-connector`, `metro-runner-ext`, `metro-desktop`, `metro-release`
+  and `metro-server`. These checks don't cover native MSVC. The standalone
+  `metro-runner` is Linux-only and isn't built in the Windows job.
+- Wine passed all 63 `metro-runner-ext` tests after correcting two
+  Unix-only fixture paths. The launcher passed 10 tests with one ignored,
+  and the server's `desktop_local_runner`, `desktop_tools` and
+  `desktop_runner` suites passed 3, 11 and 10 tests respectively.
+  Wine couldn't create the junction for the junction regression test.
+  Sign-in/DPAPI, Windows replace-while-open and the task exit-code test
+  didn't pass under Wine. Wine's `cmd` also returned the unexpected exit
+  code when given the compound command directly. Native Windows and macOS
+  were not run; this is not a publication record.
+
 ## Source only: Metro 0.7.5 final local gate
 
 Final local verification on `fad7630`, before the release PR:

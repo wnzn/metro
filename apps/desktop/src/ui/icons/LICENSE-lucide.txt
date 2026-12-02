@@ -1,10 +1,12 @@
-Interface glyphs: src/ui/icons/*.svg and src/ui/icons/inspector/*.svg
-=====================================================================
+Interface glyphs: src/ui/icons/
+==============================
 
 Every interface glyph below is a Lucide icon. Metro keeps its own file names
 (the app's icon names) and changes only the presentation attributes: one line,
 a black stroke (tinted at runtime), stroke-width 1.75 and a 16x16 intrinsic
-size. The path geometry is unchanged; inspector/expand.svg and
+size. The untinted filetype/code.svg instead uses a blue stroke, the
+upstream stroke width and a 32x32 intrinsic size.
+The path geometry is unchanged; inspector/expand.svg and
 inspector/restore.svg reorder paths and spell out relative line commands.
 Not covered here: brand-*.svg (see
 LICENSE-brand-marks.txt) and Metro's own metro.svg and metro-horizontal.svg.
@@ -64,6 +66,7 @@ Files (Metro file <- upstream icons/<name>.svg)
   trash.svg                    <- trash-2.svg
   upload.svg                   <- upload.svg
   volume.svg                   <- volume-2.svg
+  filetype/code.svg            <- file-code.svg
   inspector/back.svg           <- arrow-left.svg
   inspector/expand.svg         <- maximize-2.svg
   inspector/forward.svg        <- arrow-right.svg
