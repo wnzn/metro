@@ -263,7 +263,7 @@ function DetachRunner(props: { runner: Extract<SpaceRunner, { kind: "registered"
   return (
     <If when={props.runner.assignmentRevision} else={<GuardedRemovalUnavailable />}>
       {(revision) => (
-        <ConfirmInline testID="space-runner-detach" triggerLabel="Detach…" confirmLabel="Detach runner"
+        <ConfirmInline testID="space-runner-detach" triggerLabel="Detach…" confirmLabel="Detach Runner"
           message={`This Space stops sending jobs to ${props.runner.name}. Its other Spaces and files stay as they are.`}
           scopeKey={`${spaceSettingsFor()}:${props.runner.id}:${revision()}`} disabled={busy()}
           onConfirm={() => void changeRunner({ kind: "detach", id: props.runner.id, revision: revision() })} />
@@ -300,7 +300,7 @@ function DedicatedAndLocalTools() {
             <SettingRow label="Rotate the Token" description="The old token stops working. The runner needs the new one." stacked>
               <If when={tokenChanges() ? runner()?.assignmentRevision : undefined} else={<GuardedRemovalUnavailable tokenChange />}>
                 {(revision) => (
-                  <ConfirmInline testID="issue-runner-token" triggerLabel="Rotate…" confirmLabel="Rotate the token"
+                  <ConfirmInline testID="issue-runner-token" triggerLabel="Rotate…" confirmLabel="Rotate the Token"
                     message="The current dedicated token stops working. The new one can be copied once."
                     scopeKey={`${spaceSettingsFor()}:dedicated:${revision()}`} disabled={busy()}
                     onConfirm={() => void changeRunner({ kind: "rotate", revision: revision() })} />
@@ -310,7 +310,7 @@ function DedicatedAndLocalTools() {
             <SettingRow label="Revoke the Token" stacked>
               <If when={runner()?.assignmentRevision} else={<GuardedRemovalUnavailable />}>
                 {(revision) => (
-                  <ConfirmInline testID="revoke-runner-token" triggerLabel="Revoke…" confirmLabel="Revoke token"
+                  <ConfirmInline testID="revoke-runner-token" triggerLabel="Revoke…" confirmLabel="Revoke Token"
                     message="The dedicated runner stops serving this Space." scopeKey={`${spaceSettingsFor()}:dedicated:${revision()}`}
                     disabled={busy()} onConfirm={() => void changeRunner({ kind: "revoke", revision: revision() })} />
                 )}

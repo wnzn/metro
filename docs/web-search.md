@@ -67,7 +67,7 @@ limits.
 Keys belong to the signed-in account on this computer. They're stored
 in a permission-restricted file on Unix and sealed for the current OS
 user on Windows. They are never shown again or sent to the Metro server.
-A key goes only to its own provider. **Remove key** returns a provider
+A key goes only to its own provider. **Remove Key** returns a provider
 that supports keyless use to that mode. An empty key field doesn't save
 a change. If a provider rejects a saved key, Metro doesn't retry it
 without the key. Replace or remove the key, or use **Try Again Now** to
@@ -77,7 +77,7 @@ Metro tries the next eligible provider on a limit, exhausted credits,
 rejected key, or outage, within the request's time limit. It records
 rate-limit and outage pauses per provider and mode rather than guessing
 quotas. Run activity shows the attempts and which provider answered.
-**Test provider** contacts only the selected provider in its current
+**Test Provider** contacts only the selected provider in its current
 mode. If it reaches the search step, it sends the fixed query
 “Metro web search test” and can consume credits.
 
@@ -187,22 +187,22 @@ their agents' tools in **Space settings → Agents**.
 for each Space:
 
 - **Off:** No browser tools in that Chat or Space.
-- **Ask every time** (default): The agent asks once per site (exact scheme,
+- **Ask Every Time** (default): The agent asks once per site (exact scheme,
   host and port) per run in Web. **Allow for this run** does not save the
   site or cover a different origin or a later run. A stored legacy
   `allow` choice still asks. **Browser settings…** opens **Settings →
   Web Search → Agent Browser** without approving the request.
-- **Allow always:** An enabled agent can open any public HTTPS site
+- **Allow Always:** An enabled agent can open any public HTTPS site
   without asking, including sites a page links to. While **Local and
   Private Sites** is on, it also covers sites on this computer and
   network (below), and the agent can act in any tab you have open,
   including ones you are signed in to (see **Open tabs**). Pages can try
   to steer the agent, and what it types or opens can send parts of your
   conversation to those sites, for example in a form or a URL. Choose
-  **Ask every time** if you want to review each site and each tab. A
+  **Ask Every Time** if you want to review each site and each tab. A
   scheduled prompt can also browse public sites without asking while
-  your desktop app is in the foreground. Switching back to **Ask every
-  time** does not turn earlier automatic grants into approvals. If Metro
+  your desktop app is in the foreground. Switching back to **Ask Every
+  Time** does not turn earlier automatic grants into approvals. If Metro
   can't read your browser policy, it pauses automatic actions and asks
   before opening instead. It doesn't close tabs on a failed read. An
   action already sent to a page can't be undone.
@@ -213,7 +213,7 @@ on, agents can open `localhost`, loopback and private-range addresses
 ending in `.local`, `.lan`, `.internal` or `.home.arpa`, and Tailscale
 (`*.ts.net`) hosts, over HTTP or HTTPS, with no saved site and no
 environment setting. They follow your policy exactly like public sites:
-**Ask every time** asks once per site and run, and **Allow always** opens
+**Ask Every Time** asks once per site and run, and **Allow Always** opens
 them without asking. Turn it on or off for yourself in **Settings → Web
 Search → Agent Browser**, with an override for each Space (only you can
 change your own). That reaches routers, admin pages and dev servers on
@@ -247,10 +247,10 @@ run, or another agent's run), whether you're looking at it, its site and,
 depending on your policy, its title. It never returns page text. What it
 shares:
 
-- **Ask every time:** the number, owner, site and whether it's selected.
+- **Ask Every Time:** the number, owner, site and whether it's selected.
   A title is shared only for a tab you approved for this run (and for tabs
   of agent runs). The approval card shows you the title.
-- **Allow always:** titles too.
+- **Allow Always:** titles too.
 - **Off:** the tools are refused.
 - **Local and Private Sites off** (or your settings can't be read): the
   address of a tab you opened at a local or private site is withheld.
@@ -262,15 +262,15 @@ site, never the tab's title.
 
 `browser_use_tab` takes one tab for the run, and the agent's other browser
 actions then work in that tab. Taking a tab follows your policy: **Off**
-refuses it, **Ask every time** shows one card per tab and run with the
+refuses it, **Ask Every Time** shows one card per tab and run with the
 tab's title and site (**Allow for this run** doesn't remember the tab for
-later runs), and **Allow always** takes it without asking, including a
+later runs), and **Allow Always** takes it without asking, including a
 tab you are signed in to. Approving a tab covers that tab at that site
 only: it doesn't let the agent open other pages there, and approving a
 site doesn't let the agent take your tab. The tab shows the agent's mark
 while it's lent. **Take over** pauses the agent and **Resume** lets it
 carry on; **Release** hands the tab back at once. It also goes back when
-the run ends or if you withdraw **Allow always**. The tab stays open in
+the run ends or if you withdraw **Allow Always**. The tab stays open in
 every case, and nothing about the lending is stored. The agent still can't
 type into password fields, read screenshots or run its own scripts; if
 the tab leaves the site you approved, the agent stops there. Metro doesn't
@@ -311,7 +311,7 @@ desktop or the web app to change the setting.
   origin, the agent must open it explicitly under your policy. Site
   approvals and automatic grants expire when the run ends.
 - **Watching and taking over.** The agent's tab is marked and says which
-  agent uses it (a tab you lent says so). Under **Allow always**, the agent's first page opens
+  agent uses it (a tab you lent says so). Under **Allow Always**, the agent's first page opens
   the inspector's Web tab. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
   to 20 seconds for **Release**, then fail. Tabs use the platform's

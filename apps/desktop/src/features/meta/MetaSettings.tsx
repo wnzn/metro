@@ -24,7 +24,7 @@ export function MetaSettings() {
           </SettingRow>
         </SettingsGroup>
         <SettingsGroup title="Spaces Metro Can Use">
-          <If when={spaces().length > 0} else={<SettingRow label="You're not in any Spaces." />}>
+          <If when={spaces().length > 0} else={<SettingRow label="No Spaces" description="You're not in any Spaces." />}>
             <Column padX={4} padY={3} gap={2}>
               <Each of={spaces()} key={s => s.id}>{s =>
                 <Checkbox label={s().name} testID={`metro-chat-space:${s().id}`}

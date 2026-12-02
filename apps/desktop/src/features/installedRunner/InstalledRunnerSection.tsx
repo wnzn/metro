@@ -94,7 +94,7 @@ export function InstalledRunnerSection(props: { management?: JSX.Element; picks:
       </If>
       <If when={installedFolderRefreshExhausted()}>
         <Banner variant="inline" tone="warning" testID="installed-runner-folders-unavailable"
-          title="Couldn’t refresh this computer’s runner folders"
+          title="Couldn’t Refresh This Computer’s Runner Folders"
           message="Automatic checks stopped. If the runner isn’t registered, use Reconnect if available, then retry."
           action={<Action testID="installed-runner-folders-retry" label="Retry" onPress={retryInstalledFolderRefresh} />} />
       </If>
@@ -137,7 +137,7 @@ function SetUp(props: { r: InstalledRunner }) {
       </If>
       <Notes />
       <Row padX={4} padY={3} justify="end">
-        <Action testID="installed-runner-setup" label="Set Up" busyLabel="Setting up…" variant="primary"
+        <Action testID="installed-runner-setup" label="Set Up" busyLabel="Setting Up…" variant="primary"
           busy={installedBusy() === "setup"} disabled={!props.r.canSetUp || !!installedBusy() || runnerAttachBusy() || !!runnerBusy()}
           onPress={() => void setupInstalledRunner()} />
       </Row>
@@ -174,8 +174,8 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       testID="installed-runner"
     >
       <SettingRow
-        label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not Registered Yet")}
-        description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.\n${runnerPlatformLabel(registered()?.platform ?? r().platform)}`}
+        label={r().runner?.name ?? (r().unconfirmedName ? "Not Confirmed" : "Not Registered Yet")}
+        description={`${r().unconfirmedName && !r().runner ? `Asked for “${r().unconfirmedName}”. ` : ""}${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.\n${runnerPlatformLabel(registered()?.platform ?? r().platform)}`}
       >
         <Badge testID="installed-runner-state" tone={badge().tone} label={badge().label} />
       </SettingRow>
@@ -384,7 +384,7 @@ function LeftoverFolders() {
     <If when={names().length > 0}>
       <Column padX={4} padY={2}>
         <Banner variant="inline" tone="warning" testID="installed-runner-leftover-folders"
-          title="Some saved folders couldn't be applied"
+          title="Some Saved Folders Couldn't Be Applied"
           message={`Folders chosen on this computer before the Metro server kept them couldn't be applied for: ${names().join(", ")}. Jobs for those Spaces run nothing until the folder is applied, which Metro keeps trying, or you choose it again in the Space's runner settings.`} />
       </Column>
     </If>

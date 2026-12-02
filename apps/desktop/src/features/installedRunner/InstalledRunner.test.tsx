@@ -695,7 +695,8 @@ test("an interrupted setup with no known id: reconnect creates a new runner and 
   const app = await openWith(f, t);
   await signInToRunners(app, "alice");
   await app.waitFor("id:installed-runner");
-  expect(text(app)).toContain("Not confirmed (asked for “Metro desktop abc”)");
+  expect(text(app)).toContain("Not Confirmed");
+  expect(text(app)).toContain("Asked for “Metro desktop abc”.");
   expect(app.shows("id:installed-runner-spaces")).toBe(false);
   await app.press("id:installed-runner-reconnect");
   await app.waitFor("id:installed-runner-reconnect:warning");

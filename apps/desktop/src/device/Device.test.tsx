@@ -99,7 +99,7 @@ test("packaged: an endpoint connection is set up in-app with consent; the UI nev
   expect(app.shows("id:runner-token-value")).toBe(false);
   expect(text(app)).not.toContain("metro-connector setup");
   expect(text(app)).not.toContain("cargo");
-  expect(text(app)).toContain("Set up “Home GPU” on this computer");
+  expect(text(app)).toContain("Set Up “Home GPU” on This Computer");
 
   // Pairing needs the endpoint and explicit agreement.
   expect(app.enabled("id:device-pair")).toBe(false);

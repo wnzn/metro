@@ -191,7 +191,7 @@ export function deviceGuide(opts: { serverUrl: string; connectionName: string; p
       { text: "Run setup. It asks for the device token with hidden input: paste it there, never into the command. It also asks which models it may serve.", command: setup },
       signIn[opts.providerId] ?? { text: "Sign in to the provider where setup asks, on this computer." },
       { text: "Keep it running while you use this connection (Ctrl-C stops it):", command: `metro-connector run --profile ${profile}` },
-      { text: "Back here, press Test connection. Models are listed once the connector is online. To check it locally:", command: `metro-connector status --profile ${profile}` },
+      { text: "Back here, press Test Connection. Models are listed once the connector is online. To check it locally:", command: `metro-connector status --profile ${profile}` },
     ],
     note: "Your vendor sign-in and keys stay with metro-connector on your computer, in files only you can read. Metro never receives them; it only relays requests to your connector. For headless computers and development builds only: this copy of Metro runs without its launcher, so it has no device helper. They assume an operator already installed metro-connector there. In the packaged Metro app, all of this happens in-app.",
   };

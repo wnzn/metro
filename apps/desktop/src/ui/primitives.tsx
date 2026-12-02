@@ -1097,11 +1097,11 @@ export function ConfirmInline(props: Testable & ConfirmTrigger & {
         <View class={cx("min-w-0 flex-col gap-(--space-2)", props.triggerLabel && "mt-(--space-2)")} testID={id("panel")}>
           <Banner tone="warning" variant="inline" title={props.title} message={props.message} testID={id("warning")} />
           <If when={props.typeToConfirm !== undefined}>
-            <FormRow label={`Type “${props.typeToConfirm}” to confirm`}>
+            <FormRow label={`Type “${props.typeToConfirm}” to Confirm`}>
               <Field
                 value={typed()}
                 onChange={typed.set}
-                accessibilityLabel={`Type “${props.typeToConfirm}” to confirm`}
+                accessibilityLabel={`Type “${props.typeToConfirm}” to Confirm`}
                 testID={id("input")}
                 disabled={unavailable()}
                 inputRef={(node) => {

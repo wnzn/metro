@@ -3,6 +3,7 @@
 
 import type { ShellApprover, ShellDowngrade, ShellMode } from "../../api/shell";
 import type { PickerItem } from "../../ui";
+import { titleCase } from "../../ui/titleCase";
 
 export const MODE_LABEL: Record<ShellMode, string> = {
   off: "Deny all",
@@ -52,16 +53,16 @@ export const CLASSIFY_UNAVAILABLE = "Organization runners can't use Decisions ch
 export function modeItems(organization: boolean, inherit?: ShellMode, dedicated = false): PickerItem[] {
   const items: PickerItem[] = (["off", "approve", "classify", "allow"] as const).map((mode) => ({
     value: mode,
-    label: MODE_LABEL[mode],
+    label: titleCase(MODE_LABEL[mode]),
     detail: mode === "classify" && organization ? CLASSIFY_UNAVAILABLE : modeHelp(mode, dedicated),
     disabled: mode === "classify" && organization,
   }));
-  return inherit ? [{ value: "inherit", label: `Inherit (${MODE_LABEL[inherit]})`, detail: "Use the runner default." }, ...items] : items;
+  return inherit ? [{ value: "inherit", label: `Inherit (${titleCase(MODE_LABEL[inherit])})`, detail: "Use the runner default." }, ...items] : items;
 }
 
 export function approverItems(labels: Record<ShellApprover, string>, inherit?: ShellApprover): PickerItem[] {
-  const items: PickerItem[] = (["owner", "members"] as const).map((a) => ({ value: a, label: labels[a] }));
-  return inherit ? [{ value: "inherit", label: `Inherit (${labels[inherit]})` }, ...items] : items;
+  const items: PickerItem[] = (["owner", "members"] as const).map((a) => ({ value: a, label: titleCase(labels[a]) }));
+  return inherit ? [{ value: "inherit", label: `Inherit (${titleCase(labels[inherit])})` }, ...items] : items;
 }
 
 /** "Ask every time · Runner owner approves". */

@@ -20,7 +20,7 @@ const installName = {
 } as const;
 const platformName: Record<string, string> = { linux: "Linux", windows: "Windows", macos: "macOS", ios: "iOS", android: "Android", web: "Web" };
 const checkDescription = "After startup and about once a day. Checks never download an update for you or send your account, device ID or usage data.";
-const autoLabel = "Check for updates automatically";
+const autoLabel = "Check for Updates Automatically";
 
 function notInApp(s: UpdateState) {
   switch (s.current.install) {
@@ -194,7 +194,7 @@ function UpdateOutcome(props: { updates: DesktopUpdates }) {
 
 function ReleaseNotes(props: { release: NonNullable<UpdateState["latest"]> }) {
   const open = signal(false);
-  return <Disclosure testID="update-notes" title={`What's new in ${props.release.version}`} open={open()} onToggle={open.set}>
+  return <Disclosure testID="update-notes" title={`What's New in ${props.release.version}`} open={open()} onToggle={open.set}>
     {/* Plain native text. Never parse markup, fetch images, or auto-link notes. */}
     <Column selectable>
       <Label testID="update-notes-text">{props.release.notes || "Release notes aren't available here."}</Label>
@@ -262,7 +262,7 @@ function RestartUpdate(props: { target: UpdateOffer; updates: DesktopUpdates }) 
   return <Column gap={2}>
     <If when={deferred()} else={<ActionBar>
       <Action label="Restart Now" variant="primary" testID="update-restart" viewRef={node => { restartButton = node; }}
-        busyLabel="Checking work…" busy={(checkingTasks() || updates.pending() === "restart") && !confirmation()}
+        busyLabel="Checking Work…" busy={(checkingTasks() || updates.pending() === "restart") && !confirmation()}
         disabled={checkingTasks() || !!updates.pending() || !!confirmation()} onPress={() => void checkTasksAndRestart()} />
       <Action label="Later" variant="ghost" testID="update-later" disabled={checkingTasks() || !!updates.pending()}
         onPress={() => { confirmation.set(null); deferred.set(true); }} />
@@ -272,9 +272,9 @@ function RestartUpdate(props: { target: UpdateOffer; updates: DesktopUpdates }) 
     <ConfirmInline open={!!confirmation()} onOpenChange={open => { if (!open) confirmation.set(null); }}
       returnFocus={() => restartButton} scopeKey={props.target.identity}
       testID={confirmation() === "msi" ? "update-msi-restart" : confirmation() === "tasks" ? "update-task-restart" : "update-interrupt"}
-      title={confirmation() === "msi" ? undefined : "Work in progress"}
+      title={confirmation() === "msi" ? undefined : "Work in Progress"}
       message={confirmationText()}
-      confirmLabel={confirmation() === "interrupt" ? "Restart anyway" : "Restart now"} variant="primary"
+      confirmLabel={confirmation() === "interrupt" ? "Restart Anyway" : "Restart Now"} variant="primary"
       busy={updates.pending() === "restart"} busyLabel="Restarting…" disabled={!!updates.pending()}
       onConfirm={() => void restart(confirmation() === "interrupt")} />
   </Column>;
@@ -394,7 +394,7 @@ function PublishedUpdates(props: { updates: DesktopUpdates }) {
     <Each of={offer() ? [offer()!] : []} key={release => release.identity}>{release => <SettingRow label={`Metro ${release().version}`} stacked>
       <ReleaseNotes release={release()} />
       <If when={s().canUpdateInApp && phase() === "idle" && !checking()}>
-        <ConfirmInline testID="update-start" triggerLabel={`Update to ${release().version}…`} confirmLabel="Download and verify"
+        <ConfirmInline testID="update-start" triggerLabel={`Update to ${release().version}…`} confirmLabel="Download and Verify"
           message={`Metro downloads ${release().version} from GitHub and verifies its signature and checksum. It won't install anything until you choose to restart.`}
           scopeKey={release().identity} variant="primary" disabled={actionBusy()}
           onConfirm={() => void updates.download(release())} />

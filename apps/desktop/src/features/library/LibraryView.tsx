@@ -445,7 +445,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
   return (
     <RevealAnchor active={revealMediaModel() && props.canReveal !== false} onShown={() => revealMediaModel.set(false)} testID="library-model-anchor">
     <SettingsGroup
-      title="Documents & media"
+      title="Documents & Media"
       description="Indexing and file search use only the media connection chosen here. A text-only embeddings connection can't stand in."
       testID="library-model"
     >
@@ -486,7 +486,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
           <If when={editable() && missing()}>
             <ProblemNote tone="warning" testID="library-model-missing"
               text="Choose another media model or clear this selection and save. Metro won't replace it automatically."
-              action={<Action label="Clear selection" testID="library-model-clear" variant="ghost" disabled={savingModel()} onPress={() => editMediaModel(null)} />} />
+              action={<Action label="Clear Selection" testID="library-model-clear" variant="ghost" disabled={savingModel()} onPress={() => editMediaModel(null)} />} />
           </If>
           <If when={editable() ? suggestion() : null}>
             {(s) => <Action testID="library-model-suggested" label={`Use ${s().name}`} variant="ghost"
@@ -497,7 +497,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
       <If when={modelsLoaded() && !modelsLoading() ? draftModel() : null}>
         {(m) => (
           <Column padX={4} padY={3} gap={1} testID="library-model-dataflow">
-            <Label variant="strong">Where your files go</Label>
+            <Label variant="strong">Where Your Files Go</Label>
             <Label variant="caption" color="muted">
               {dataFlowText(m())}
             </Label>
@@ -521,7 +521,7 @@ export function MediaModelFeedback() {
     <>
       <If when={modelError()}>
         {(e) => <Banner variant="inline" tone="danger" testID="library-model-error" message={e()}
-          action={<Action label="Try again" onPress={() => void loadModels()} />} />}
+          action={<Action label="Try Again" onPress={() => void loadModels()} />} />}
       </If>
       <If when={modelConflict()}>
         {(message) => <Banner variant="inline" tone="warning" testID="library-model-conflict" message={message()} />}
@@ -564,7 +564,7 @@ export function MediaModelSaveBar(props: { separate?: boolean }) {
           {(previous) => (
             <ConfirmInline testID="library-model-save"
               triggerLabel={modelDraft() === null ? "Clear Media Model…" : "Change Media Model…"}
-              confirmLabel={modelDraft() === null ? "Clear model and index" : "Change model and clear index"}
+              confirmLabel={modelDraft() === null ? "Clear Model and Index" : "Change Model and Clear Index"}
               message="This removes your Documents & media index, not your files or anyone else's index. Index your files again to search them with a new model."
               scopeKey={JSON.stringify([previous(), modelDraft(), mediaSelectionRevision(), mediaActionsReady()])}
               busy={savingModel()} busyLabel="Saving…" disabled={disabled()}

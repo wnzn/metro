@@ -90,8 +90,8 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   await app.waitUntil(() => claims.length > 0);
   expect(claims[0].host).toMatch(/^bh_[0-9a-f]{32}$/);
   expect(claims[0]).toEqual({ host: claims[0].host, configured: true, supported: false, public_always: true, local_sites: true });
-  expect(app.texts()).toContain("Ask every time");
-  expect(app.texts()).toContain("Allow always");
+  expect(app.texts()).toContain("Ask Every Time");
+  expect(app.texts()).toContain("Allow Always");
   expect(app.texts()).toContain("On by default. The Chat agent follows your browser policy above.");
 
   await app.type("id:browser-site-input", "localhost:5173/app");

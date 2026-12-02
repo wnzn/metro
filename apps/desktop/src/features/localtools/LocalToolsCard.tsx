@@ -169,8 +169,8 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
                   <Action label="Cancel" variant="ghost" onPress={() => confirm.set(null)} />
                   <Action
                     testID="local-tools-confirm-disable"
-                    label="Turn off: this computer stops serving this Space"
-                    busyLabel="Turning off…"
+                    label="Turn Off: This Computer Stops Serving This Space"
+                    busyLabel="Turning Off…"
                     busy={localToolsBusy() === "disable"}
                     disabled={blocked()}
                     variant="danger"
@@ -198,7 +198,7 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
               <Action
                 testID="local-tools-enable"
                 label="Turn on Local Tools"
-                busyLabel="Turning on…"
+                busyLabel="Turning On…"
                 busy={localToolsBusy() === "enable"}
                 disabled={blocked() || props.runner === undefined}
                 variant="secondary"
