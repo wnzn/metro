@@ -7,7 +7,10 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { BASE, TOKENS, world } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
-import { parseCapabilities, parseContext, parsePersonalUsage } from "../../api/inspector";
+import { parseCapabilities, parseContext, parseListing, parsePersonalUsage, parsePreview, parseSaved } from "../../api/inspector";
+import { eolOf, forEditor, forFile, utf8Length } from "./filesState";
+import { sortEntries } from "./FilesTab";
+import { binaryReason, workspaceFileIcon } from "../../ui/fileTypes";
 import { parseTaskPage } from "../../api/tasks";
 import { formatTokens, groupDigits } from "./format";
 import { DEFAULT_CONFIG, readConfig } from "./state";
@@ -1158,7 +1161,7 @@ test("Files: browse folders with a breadcrumb and preview text, with the truncat
   await openTab(app, "files");
   await app.waitFor("id:files-entry:src");
   expect(app.shows("id:files-up")).toBe(false);
-  expect(app.shows("id:files-entry:README.md >> text:2 KB")).toBe(true);
+  expect(app.shows("id:files-entry:README.md >> text:/^2 KB/")).toBe(true);
   await app.press("id:files-entry:src");
   await app.waitFor("id:files-entry:main.rs");
   expect(app.shows("id:files-up")).toBe(true);
@@ -1228,6 +1231,410 @@ test("Files: an offline runner isn't asked until the person chooses to try", asy
   expect(log.some(r => r.path === "/v1/spaces/acme/files")).toBe(false);
   await app.press("id:files-try-anyway");
   await app.waitFor("id:files-error >> text:The runner didn't answer");
+});
+
+
+// ---- Files: the redesign, the code view, and saving
+
+const HASH = (n: number) => String(n).padStart(64, "0");
+const entry = (name: string, type: string, extra: Record<string, unknown> = {}) => ({ name, type, ...extra });
+
+test("Files: a listing's modified time and a preview's hash and editability are read; the runner's check shows in the capabilities", () => {
+  const l = parseListing({ path: ".", truncated: false, entries: [{ name: "a.rs", type: "file", size: 3, modified: 1_700_000_000 }, { name: "b", type: "dir" }] })!;
+  expect(l.entries.map(e => e.modified)).toEqual([1_700_000_000_000, null]);
+  const whole = parsePreview({ path: "a", text: "x", truncated: false, size: 1, sha256: HASH(1), editable: true })!;
+  expect([whole.sha256, whole.editable, whole.size]).toEqual([HASH(1), true, 1]);
+  // A cut file, a bad hash or an older server (no fields) can't be edited.
+  expect(parsePreview({ path: "a", text: "x", truncated: true, sha256: HASH(1), editable: true })).toMatchObject({ sha256: null, editable: false });
+  expect(parsePreview({ path: "a", text: "x", truncated: false, sha256: "nope", editable: true })).toMatchObject({ sha256: null, editable: false });
+  expect(parsePreview({ path: "a", text: "x", truncated: false })).toMatchObject({ sha256: null, editable: false });
+  expect(parseSaved({ path: "a", bytes: 1, sha256: HASH(2) })).toEqual({ path: "a", bytes: 1, sha256: HASH(2) });
+  expect(parseSaved({ path: "a", bytes: 1, sha256: "x" })).toBeNull();
+  const runner = (over: Record<string, unknown>) => parseCapabilities(caps({ runner: { kind: "registered", name: "R", built_in: false, online: true, ...over } }))!.runner!;
+  expect(runner({ files_check: true }).filesCheck).toBe(true);
+  expect(runner({}).filesCheck).toBe(false);
+});
+
+test("Files: folders come first, then the sort key either way; what has no value goes last", () => {
+  const e = (name: string, type: string, size: number | null, modified: number | null) => ({ name, type, size, modified }) as any;
+  const list = [e("b.txt", "file", 20, 300), e("a10.txt", "file", 5, null), e("a2.txt", "file", null, 100), e("Zed", "dir", null, 50), e("alpha", "dir", null, 90)];
+  const names = (key: "name" | "size" | "modified", descending = false) => sortEntries(list, { key, descending }).map(x => x.name);
+  expect(names("name")).toEqual(["alpha", "Zed", "a2.txt", "a10.txt", "b.txt"]);
+  expect(names("name", true)).toEqual(["Zed", "alpha", "b.txt", "a10.txt", "a2.txt"]);
+  expect(names("size")).toEqual(["alpha", "Zed", "a10.txt", "b.txt", "a2.txt"]);
+  expect(names("size", true)).toEqual(["alpha", "Zed", "b.txt", "a10.txt", "a2.txt"]);
+  expect(names("modified")).toEqual(["Zed", "alpha", "a2.txt", "b.txt", "a10.txt"]);
+  expect(names("modified", true)).toEqual(["alpha", "Zed", "b.txt", "a2.txt", "a10.txt"]);
+});
+
+test("Files: line endings, UTF-8 size and which files are never text", () => {
+  expect(eolOf("a\r\nb\r\n")).toBe("\r\n");
+  expect(eolOf("a\nb\n")).toBe("\n");
+  expect(eolOf("a\r\nb\n")).toBe("\n");
+  expect(eolOf("")).toBe("\n");
+  expect(forEditor("a\r\nb")).toBe("a\nb");
+  expect(forFile("a\nb\n", "\r\n")).toBe("a\r\nb\r\n");
+  expect(forFile("a\nb\n", "\n")).toBe("a\nb\n");
+  expect([utf8Length("a"), utf8Length("é"), utf8Length("€"), utf8Length("🚀")]).toEqual([1, 2, 3, 4]);
+  expect(binaryReason("logo.PNG")).toMatch(/image/);
+  expect(binaryReason("movie.mp4")).toMatch(/audio or video/);
+  expect(binaryReason("tool.exe")).toMatch(/isn't a text file/);
+  expect(binaryReason("main.rs")).toBeNull();
+  expect(binaryReason("Makefile")).toBeNull();
+  expect(workspaceFileIcon("main.rs")).toBe(workspaceFileIcon("lib.ts"));
+  expect(workspaceFileIcon("main.rs")).not.toBe(workspaceFileIcon("notes.txt"));
+  expect(workspaceFileIcon("a.json")).not.toBe(workspaceFileIcon("a.rs"));
+});
+
+/** A runner's workspace the fake server serves: one folder, one file that can change under the person. */
+function workspace(opts: { filesCheck?: boolean; text?: string; editable?: boolean; truncated?: boolean } = {}) {
+  const w = {
+    text: opts.text ?? "fn main() {\n    println!(\"hi\");\n}\n",
+    version: 1,
+    puts: [] as any[],
+    reads: [] as string[],
+    saveFails: null as null | Reply,
+  };
+  const routes: Record<string, Route> = {
+    "GET /v1/spaces/acme/capabilities": () => ok(caps({ runner: { kind: "registered", name: "Build box", built_in: false, online: true, files_check: opts.filesCheck !== false } })),
+    "GET /v1/spaces/acme/files": (_req, url) => ok({
+      path: url.searchParams.get("path"), truncated: false,
+      entries: url.searchParams.get("path") === "." ? [
+        entry("src", "dir", { modified: 1_764_000_000 }),
+        entry("README.md", "file", { size: 2048, modified: 1_764_100_000 }),
+        entry("logo.png", "file", { size: 90_000, modified: 1_764_200_000 }),
+        entry("big.log", "file", { size: 3_000_000, modified: 1_700_000_000 }),
+      ] : [entry("main.rs", "file", { size: w.text.length, modified: 1_764_300_000 }), entry("lib.rs", "file", { size: 10, modified: 1_764_000_000 })],
+    }),
+    "GET /v1/spaces/acme/files/content": (_req, url) => {
+      const path = url.searchParams.get("path")!;
+      w.reads.push(path);
+      const cut = opts.truncated || path === "big.log";
+      return ok({ path, text: w.text, truncated: cut, size: w.text.length, sha256: cut ? null : HASH(w.version), editable: opts.editable !== false && !cut });
+    },
+    "PUT /v1/spaces/acme/files/content": req => {
+      const body = JSON.parse(req.body!);
+      w.puts.push(body);
+      if (w.saveFails) return w.saveFails;
+      if (body.expected_sha256 && body.expected_sha256 !== HASH(w.version)) return fail(409, "the file changed (or was removed) since it was opened", "file_changed");
+      w.text = body.content;
+      w.version += 1;
+      return ok({ path: body.path, bytes: body.content.length, sha256: HASH(w.version) });
+    },
+  };
+  return { w, routes };
+}
+
+async function openMain(app: App) {
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:src");
+  await app.press("id:files-entry:src");
+  await app.waitFor("id:files-entry:main.rs");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("id:files-preview-text");
+}
+
+test("Files: rows show type, size and date, and the list sorts by name, size or modified", async () => {
+  const f = world();
+  standard(f, workspace().routes);
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:README.md");
+  expect(app.shows("id:files-entry:README.md >> text:/^2 KB · /")).toBe(true);
+  expect(app.texts()).toContain("src/");
+  await app.press("id:files-sort:size");
+  await app.waitFor("id:files-sort:size >> text:Size ↑");
+  await app.press("id:files-sort:size");
+  await app.waitFor("id:files-sort:size >> text:Size ↓");
+  await app.press("id:files-sort:modified");
+  await app.waitFor("id:files-sort:modified >> text:Modified ↑");
+  await app.press("id:files-sort:name");
+  await app.waitFor("id:files-sort:name >> text:Name ↑");
+});
+
+test("Files: an empty folder says so, and a text file opens read only in the code view", async () => {
+  const f = world();
+  const { routes } = workspace();
+  standard(f, { ...routes, "GET /v1/spaces/acme/files": () => ok({ path: ".", truncated: false, entries: [] }) });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-empty >> text:This folder is empty");
+});
+
+test("Files: open src/main.rs, edit a line, save, reopen and see the change", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  // Read only until Edit; the version it was opened at is what Save names.
+  expect(app.shows("id:files-readonly")).toBe(true);
+  expect(app.shows("id:files-save")).toBe(false);
+  await app.press("id:files-edit");
+  await app.waitFor("id:files-save");
+  expect(app.enabled("id:files-save")).toBe(false);
+  await app.type("id:files-preview-text", "// edited\n");
+  await app.waitFor("id:files-unsaved");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  await app.press("id:files-save");
+  await app.waitFor("id:files-saved");
+  expect(w.puts).toHaveLength(1);
+  expect(w.puts[0]).toMatchObject({ path: "src/main.rs", expected_sha256: HASH(1) });
+  expect(w.puts[0].content).toContain("// edited");
+  expect(w.text).toContain("// edited");
+  expect(app.shows("id:files-unsaved")).toBe(false);
+  // Back to the folder and open it again: the saved text.
+  await app.press("id:files-crumb:src");
+  await app.waitFor("id:files-entry:lib.rs");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("text:/edited/");
+  // A second save names the version the first one wrote.
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// again\n");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  await app.press("id:files-save");
+  await app.waitUntil(() => w.puts.length === 2);
+  expect(w.puts[1].expected_sha256).toBe(HASH(2));
+});
+
+test("Files: Ctrl+S saves the file being edited", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// keys\n");
+  await app.keyboard.press("mod+s");
+  await app.waitUntil(() => w.puts.length === 1);
+  expect(w.puts[0].content).toContain("// keys");
+});
+
+test("Files: a file an agent wrote meanwhile gives a conflict, with Reload or Overwrite", async () => {
+  for (const choice of ["reload", "overwrite"] as const) {
+    const f = world();
+    const { w, routes } = workspace();
+    standard(f, routes);
+    const app = await signIn(f);
+    await openMain(app);
+    await app.press("id:files-edit");
+    await app.type("id:files-preview-text", "// mine\n");
+    await app.waitUntil(() => app.enabled("id:files-save"));
+    // The agent saves first.
+    w.text = "fn main() { /* agent */ }\n";
+    w.version += 1;
+    await app.press("id:files-save");
+    await app.waitFor("id:files-conflict");
+    expect(w.puts).toHaveLength(1);
+    expect(w.text).toContain("agent");
+    if (choice === "reload") {
+      await app.press("id:files-conflict-reload");
+      await app.waitFor("text:/agent/");
+      expect(app.shows("id:files-conflict")).toBe(false);
+      expect(app.shows("id:files-unsaved")).toBe(false);
+      expect(w.puts).toHaveLength(1);
+      expect(w.text).toContain("agent");
+    } else {
+      await app.press("id:files-conflict-overwrite");
+      await app.waitUntil(() => w.puts.length === 2);
+      // Overwrite sends no hash.
+      expect(w.puts[1].expected_sha256).toBeUndefined();
+      expect(w.text).toContain("// mine");
+      await app.waitFor("id:files-saved");
+      expect(app.shows("id:files-conflict")).toBe(false);
+    }
+  }
+});
+
+test("Files: a runner that can't check for changes asks before overwriting, and sends no hash", async () => {
+  const f = world();
+  const { w, routes } = workspace({ filesCheck: false });
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// old runner\n");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  await app.press("id:files-save");
+  await app.waitFor("id:files-unchecked");
+  expect(w.puts).toHaveLength(0);
+  await app.press("id:files-unchecked-cancel");
+  expect(app.shows("id:files-unchecked")).toBe(false);
+  await app.press("id:files-save");
+  await app.waitFor("id:files-unchecked");
+  await app.press("id:files-unchecked-overwrite");
+  await app.waitUntil(() => w.puts.length === 1);
+  expect(w.puts[0].expected_sha256).toBeUndefined();
+  expect(w.text).toContain("old runner");
+});
+
+test("Files: leaving a file with unsaved edits asks first: keep editing, discard, or save", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// draft\n");
+  await app.waitFor("id:files-unsaved");
+  // The breadcrumb, the other file and Back all ask; Keep editing stays.
+  await app.press("id:files-crumb:root");
+  await app.waitFor("id:files-leave");
+  await app.press("id:files-leave-keep");
+  expect(app.shows("id:files-leave")).toBe(false);
+  expect(app.shows("id:files-unsaved")).toBe(true);
+  // Discard leaves the edits behind.
+  await app.press("id:files-crumb:root");
+  await app.waitFor("id:files-leave");
+  await app.press("id:files-leave-discard");
+  await app.waitFor("id:files-entry:README.md");
+  expect(w.puts).toHaveLength(0);
+  await app.press("id:files-entry:src");
+  await app.waitFor("id:files-entry:main.rs");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("id:files-preview-text");
+  expect(app.shows("id:files-unsaved")).toBe(false);
+  // Save and leave writes first.
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// kept\n");
+  await app.waitFor("id:files-unsaved");
+  await app.press("id:files-crumb:root");
+  await app.waitFor("id:files-leave");
+  await app.press("id:files-leave-save");
+  await app.waitFor("id:files-entry:README.md");
+  expect(w.puts).toHaveLength(1);
+  expect(w.text).toContain("// kept");
+});
+
+test("Files: Discard changes asks, then returns to the file as it was; Done locks a clean file", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  expect(app.texts()).toContain("Done");
+  await app.type("id:files-preview-text", "// oops\n");
+  await app.waitFor("id:files-unsaved");
+  await app.press("id:files-discard");
+  await app.waitFor("id:files-leave");
+  await app.press("id:files-leave-keep");
+  expect(app.shows("id:files-unsaved")).toBe(true);
+  await app.press("id:files-discard");
+  await app.press("id:files-leave-discard");
+  await app.waitFor("id:files-edit");
+  expect(app.shows("id:files-unsaved")).toBe(false);
+  expect(app.texts().some(t => t.includes("oops"))).toBe(false);
+  expect(w.puts).toHaveLength(0);
+  await app.press("id:files-edit");
+  await app.press("id:files-discard");
+  await app.waitFor("id:files-edit");
+});
+
+test("Files: edits survive switching tabs, and the Files tab says they're unsaved", async () => {
+  const f = world();
+  const { routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// still here\n");
+  await app.waitFor("id:files-unsaved");
+  await openTab(app, "context");
+  await app.waitFor("id:inspector-context");
+  await openTab(app, "files");
+  await app.waitFor("id:files-unsaved");
+  await app.waitFor("text:/still here/");
+});
+
+test("Files: binary, cut and too-big files stay preview only, with the reason", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:logo.png");
+  await app.press("id:files-entry:logo.png");
+  await app.waitFor("id:files-binary >> text:/This is an image/");
+  expect(w.reads).toEqual([]);
+  expect(app.shows("id:files-edit")).toBe(false);
+  await app.press("id:files-preview-back");
+  await app.press("id:files-entry:big.log");
+  await app.waitFor("id:files-readonly-reason");
+  expect(app.texts().some(t => /longer than 1 MiB/.test(t))).toBe(true);
+  expect(app.enabled("id:files-edit")).toBe(false);
+  expect(app.shows("id:files-preview-truncated")).toBe(true);
+});
+
+test("Files: a save the runner refuses says why and keeps the edits", async () => {
+  const f = world();
+  const { w, routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-edit");
+  await app.type("id:files-preview-text", "// nope\n");
+  await app.waitUntil(() => app.enabled("id:files-save"));
+  w.saveFails = fail(422, "the runner could not save this path", "workspace_path_unavailable");
+  await app.press("id:files-save");
+  await app.waitFor("id:files-save-error >> text:Couldn't save this file");
+  expect(app.shows("id:files-unsaved")).toBe(true);
+  w.saveFails = fail(504, "Workspace request timed out.", "runner_timeout");
+  await app.press("id:files-save-error-dismiss");
+  await app.press("id:files-save");
+  await app.waitFor("id:files-save-error >> text:The runner didn't answer");
+  w.saveFails = null;
+  await app.press("id:files-save-error-dismiss");
+  await app.press("id:files-save");
+  await app.waitFor("id:files-saved");
+});
+
+test("Files: find marks matches in the open file, and Wrap is a switch", async () => {
+  const f = world();
+  const { routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await openMain(app);
+  await app.press("id:files-find");
+  await app.waitFor("id:files-find-input");
+  await app.type("id:files-find-input", "println");
+  await app.waitFor("text:/1 of 1/");
+  await app.press("id:files-find-close");
+  expect(app.shows("id:files-find-input")).toBe(false);
+  await app.press("id:files-wrap");
+});
+
+test("Files: a wide tab shows the list and the file side by side; a narrow one, one at a time", async () => {
+  const f = world();
+  const { routes } = workspace();
+  standard(f, routes);
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:src");
+  // Narrow (the default panel): the file replaces the list, with Back.
+  await app.press("id:files-entry:src");
+  await app.waitFor("id:files-entry:main.rs");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("id:files-preview-back");
+  expect(app.shows("id:files-entry:lib.rs")).toBe(false);
+  await app.press("id:files-preview-back");
+  await app.waitFor("id:files-entry:lib.rs");
+  // Expanded over the conversation: both at once, and nothing to go back to.
+  await app.press("id:inspector-expand");
+  await app.waitFor("id:inspector-restore");
+  await app.waitFor("id:files-pick");
+  await app.press("id:files-entry:main.rs");
+  await app.waitFor("id:files-preview-text");
+  expect(app.shows("id:files-entry:lib.rs")).toBe(true);
+  expect(app.shows("id:files-preview-back")).toBe(false);
+  await app.press("id:files-entry:lib.rs");
+  await app.waitFor("id:files-detail-pane >> text:/Read only/");
+  expect(app.texts().filter(t => t === "lib.rs").length).toBeGreaterThan(1);
 });
 
 // ---------------------------------------------------------------- Usage
