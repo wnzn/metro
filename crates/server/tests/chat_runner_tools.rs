@@ -942,3 +942,101 @@ async fn a_task_started_in_chat_comes_back_to_that_conversation_as_a_turn_of_its
     let (_, list) = s.get(ALICE, "/v1/chat/tasks?state=ended").await;
     assert_eq!(list["tasks"][0]["state"], "exited");
 }
+
+#[tokio::test]
+async fn the_chat_owner_browses_reads_and_saves_files_in_the_chosen_folder_and_nobody_else_can() {
+    let s = Server::start().await;
+    // Nobody has a runner yet: Bob has nothing to browse.
+    let (status, body) = s.get(BOB, "/v1/chat/files").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "runner_not_configured", "{body}");
+
+    let (rid, rt) = s.register(ALICE, "personal").await;
+    s.setup(ALICE, &rid, &rt, FEATURES, Some("none"), "/home/ann/proj")
+        .await;
+    // Someone else's Chat has its own (no) runner: still nothing for Bob.
+    assert_eq!(
+        s.get(BOB, "/v1/chat/files?path=.").await.0,
+        StatusCode::CONFLICT
+    );
+
+    // A listing, as a job on the Chat's runner, in the chosen folder.
+    let me = s.clone();
+    let list = tokio::spawn(async move { me.get(ALICE, "/v1/chat/files?path=src").await });
+    let job = s.claim(&rt, FEATURES, Some("none")).await;
+    assert_eq!(job["tool"], "workspace.list");
+    assert_eq!(job["scope"], "chat");
+    assert_eq!(job["folder"], "/home/ann/proj");
+    s.answer(
+        &rt,
+        &job,
+        true,
+        &json!({"path": "src", "entries": [{"name": "a.rs", "type": "file", "size": 3}], "truncated": false})
+            .to_string(),
+    )
+    .await;
+    let (status, listing) = list.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(listing["entries"][0]["name"], "a.rs");
+
+    // A file, with the hash a checked save needs.
+    let me = s.clone();
+    let read =
+        tokio::spawn(async move { me.get(ALICE, "/v1/chat/files/content?path=src/a.rs").await });
+    let job = s.claim(&rt, FEATURES, Some("none")).await;
+    assert_eq!(job["tool"], "workspace.read");
+    s.answer(&rt, &job, true, "fn a() {}\n").await;
+    let (status, file) = read.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{file}");
+    assert_eq!(file["editable"], true);
+    let sha = file["sha256"].as_str().unwrap().to_owned();
+
+    // A checked save needs a runner that can check; this one can't yet.
+    let body = json!({"path": "src/a.rs", "content": "fn b() {}\n", "expected_sha256": sha});
+    let (status, refused) = s
+        .send(
+            reqwest::Method::PUT,
+            ALICE,
+            "/v1/chat/files/content",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(refused["code"], "conflict_check_unsupported", "{refused}");
+    // Once it says it can, the same save goes through as a job.
+    let features = &["folders_v1", "tasks_v1", "files_v1"];
+    assert_eq!(
+        s.claim_once(&rt, features, Some("none")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let me = s.clone();
+    let save = tokio::spawn(async move {
+        me.send(
+            reqwest::Method::PUT,
+            ALICE,
+            "/v1/chat/files/content",
+            Some(body),
+        )
+        .await
+    });
+    let job = s.claim(&rt, features, Some("none")).await;
+    assert_eq!(job["tool"], "workspace.write");
+    assert_eq!(job["arguments"]["expected_sha256"], sha.as_str());
+    assert_eq!(job["folder"], "/home/ann/proj");
+    s.answer(&rt, &job, true, "ok").await;
+    let (status, saved) = save.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    // The runner's switches for the agent don't take the owner's own files
+    // away, and detaching does.
+    let revision = s.get(ALICE, "/v1/chat/runner").await.1["assignment_revision"].clone();
+    let (status, body) = s
+        .post(
+            ALICE,
+            "/v1/chat/runner/detach",
+            json!({"assignment_revision": revision}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(s.get(ALICE, "/v1/chat/files").await.0, StatusCode::CONFLICT);
+}

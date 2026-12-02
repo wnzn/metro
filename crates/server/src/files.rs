@@ -41,6 +41,21 @@ pub(crate) fn router() -> Router<AppState> {
                 .put(save)
                 .layer(DefaultBodyLimit::max(SAVE_BODY_LIMIT)),
         )
+        .route("/v1/chat/files", get(chat_list))
+        .route(
+            "/v1/chat/files/content",
+            get(chat_content)
+                .put(chat_save)
+                .layer(DefaultBodyLimit::max(SAVE_BODY_LIMIT)),
+        )
+}
+
+/// Whose folder a call reads: a Space's (any current member) or the
+/// caller's own Chat's (its owner alone; the Chat's runner and chosen folder).
+#[derive(Clone)]
+enum Target {
+    Space(String),
+    Chat,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +88,24 @@ async fn list(
     Path(sid): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<impl IntoResponse> {
+    list_in(state, who, Target::Space(sid), q).await
+}
+
+/// `GET /v1/chat/files?path=`: the same listing for your own Chat's folder.
+async fn chat_list(
+    State(state): State<AppState>,
+    who: Human,
+    Query(q): Query<FilesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    list_in(state, who, Target::Chat, q).await
+}
+
+async fn list_in(
+    state: AppState,
+    who: Human,
+    sid: Target,
+    q: FilesQuery,
+) -> ApiResult<impl IntoResponse> {
     let path = q
         .path
         .filter(|p| !p.is_empty())
@@ -96,6 +129,24 @@ async fn content(
     who: Human,
     Path(sid): Path<String>,
     Query(q): Query<FilesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    content_in(state, who, Target::Space(sid), q).await
+}
+
+/// `GET /v1/chat/files/content?path=`: a file of your own Chat's folder.
+async fn chat_content(
+    State(state): State<AppState>,
+    who: Human,
+    Query(q): Query<FilesQuery>,
+) -> ApiResult<impl IntoResponse> {
+    content_in(state, who, Target::Chat, q).await
+}
+
+async fn content_in(
+    state: AppState,
+    who: Human,
+    sid: Target,
+    q: FilesQuery,
 ) -> ApiResult<impl IntoResponse> {
     let path = q.path.unwrap_or_default();
     let args = RunnerTool::Read.runner_arguments(&json!({"path": path}));
@@ -143,6 +194,25 @@ async fn save(
 ) -> ApiResult<impl IntoResponse> {
     // Outsiders get 404 before anything about their request is judged.
     member_of(&state, &sid, &who).await?;
+    save_in(state, who, Target::Space(sid), body).await
+}
+
+/// `PUT /v1/chat/files/content`: one file of your own Chat's folder, written
+/// by the Chat's runner, with the same conflict check as a Space's.
+async fn chat_save(
+    State(state): State<AppState>,
+    who: Human,
+    body: JsonBody<SaveBody>,
+) -> ApiResult<impl IntoResponse> {
+    save_in(state, who, Target::Chat, body).await
+}
+
+async fn save_in(
+    state: AppState,
+    who: Human,
+    sid: Target,
+    body: JsonBody<SaveBody>,
+) -> ApiResult<impl IntoResponse> {
     let axum::Json(body) = body?;
     if body.content.len() > MAX_WRITE_BYTES {
         return Err(ApiError::new(
@@ -210,26 +280,25 @@ fn limit_preview(text: &mut String) -> bool {
 async fn fetch(
     state: &AppState,
     user: String,
-    sid: String,
+    target: Target,
     tool: RunnerTool,
     args: Result<serde_json::Value, String>,
 ) -> ApiResult<String> {
     let job = {
-        let (user, sid, jobs) = (user.clone(), sid.clone(), state.jobs.clone());
+        let (user, target, jobs) = (user.clone(), target.clone(), state.jobs.clone());
         db(state, move |db| {
             let mut conn = db.lock();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let Some(space) = Db::membership_in(&tx, &sid, &user)? else {
-                return Ok(Err(ApiError::not_found("no such Space")));
+            let (sid, paired) = match scope_of_in(&tx, &target, &user)? {
+                Ok(found) => found,
+                Err(err) => return Ok(Err(err)),
             };
             let args = match args {
                 Ok(args) => args,
                 Err(err) => return Ok(Err(ApiError::bad_request(err))),
             };
             let checked = args.get("expected_sha256").is_some();
-            let Some(version) =
-                read_runner_queue_version(&tx, &sid)?.filter(|_| space.runner_paired)
-            else {
+            let Some(version) = read_runner_queue_version(&tx, &sid)?.filter(|_| paired) else {
                 return Ok(Err(ApiError::conflict("this Space has no runner")
                     .with_code("runner_not_configured")));
             };
@@ -237,28 +306,29 @@ async fn fetch(
             // (it would refuse the unknown argument, or worse, ignore it).
             if checked && !crate::runner_caps::files_checked_write_in(&tx, &sid)? {
                 return Ok(Err(ApiError::conflict(
-                    "this Space's runner can't check whether the file changed; \
+                    "this runner can't check whether the file changed; \
                      update it, or save without the check",
                 )
                 .with_code("conflict_check_unsupported")));
             }
             Ok(jobs
                 .enqueue_leased(&sid, version, tool.runner_name(), args, None)
-                .map(|waiter| (version.generation, waiter))
+                .map(|waiter| (sid, version.generation, waiter))
                 .map_err(|err| job_error(&err)))
         })
         .await??
     };
-    let (generation, waiter) = job;
+    let (sid, generation, waiter) = job;
     let result = tokio::time::timeout(WAIT, waiter).await;
     // A user removed while waiting (or an assignment that changed after the
     // runner answered) must not get the result, even if the runner sent it.
-    let check_sid = sid.clone();
+    let (check_sid, check_target) = (sid.clone(), target.clone());
     db(state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction()?;
-        if Db::membership_in(&tx, &check_sid, &user)?.is_none() {
-            return Ok(Err(ApiError::not_found("no such Space")));
+        match scope_of_in(&tx, &check_target, &user)? {
+            Ok((now, _)) if now == check_sid => {}
+            Ok(_) | Err(_) => return Ok(Err(ApiError::not_found("no such Space"))),
         }
         if read_runner_queue_version(&tx, &check_sid)?.map(|v| v.generation) != Some(generation) {
             return Ok(Err(job_error(&JobError::CredentialChanged)));
@@ -295,6 +365,37 @@ async fn fetch(
             ),
         ).with_code("runner_timeout")),
         Ok(Err(err)) => Err(job_error(&err)),
+    }
+}
+
+/// The scope a call works on and whether a runner is paired with it: a Space
+/// the caller is a member of (404 otherwise), or the caller's own Chat, which
+/// must have a runner, a chosen folder that is still theirs, and a runner that
+/// serves folders (409 with the reason's code otherwise).
+fn scope_of_in(
+    tx: &rusqlite::Connection,
+    target: &Target,
+    user: &str,
+) -> rusqlite::Result<Result<(String, bool), ApiError>> {
+    match target {
+        Target::Space(sid) => Ok(match Db::membership_in(tx, sid, user)? {
+            Some(space) => Ok((sid.clone(), space.runner_paired)),
+            None => Err(ApiError::not_found("no such Space")),
+        }),
+        Target::Chat => Ok(match crate::chat_tools::resolve_in(tx, user) {
+            Ok(crate::chat_tools::Access::Ready(offer)) => Ok((offer.scope.clone(), true)),
+            Ok(crate::chat_tools::Access::NoRunner) => {
+                Err(ApiError::conflict("your Chat has no runner")
+                    .with_code("runner_not_configured"))
+            }
+            Ok(crate::chat_tools::Access::Unavailable(why, text)) => {
+                Err(ApiError::conflict(text).with_code(why.code()))
+            }
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "resolving the Chat's folder");
+                Err(ApiError::internal(e))
+            }
+        }),
     }
 }
 
