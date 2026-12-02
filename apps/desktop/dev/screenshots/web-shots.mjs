@@ -6,8 +6,8 @@
 //   CHROME=… node web-shots.mjs --server-bin …/metro-server --web-dir …/Metro --shots DIR [--review DIR] [--token-file F]
 //
 // Writes web-app.png (1440 wide, light, the inspector open), web-app-phone.png
-// (390 wide, dark: the room, the drawer and the inspector side by side) and
-// admin-prompts.png (/admin's Agent prompts card, dark) into --shots; with
+// (390 wide, dark: the room, the drawer and the inspector side by side) plus
+// admin-overview.png and admin-prompts.png (/admin: the top of the page and the Agent Prompts card, dark) into --shots; with
 // --review, every screen at 1440, 768 and 390 in both schemes too. The dev
 // token is random per run (or read from --token-file), kept in a mode-600
 // users file, typed only into password fields and never shown in a shot.
@@ -341,7 +341,8 @@ try {
     await evaluate("document.querySelector('#signin-submit').click()");
     await waitFor("document.querySelector('#signin').hidden && !document.querySelector('#prompts-form').hidden", "admin prompts");
     await delay(600);
-    await shot(`admin-${s}-1440-top.png`);
+    const top = await shot(`admin-${s}-1440-top.png`);
+    if (s === "dark") await docShot("admin-overview.png", top);
     // To the card through its link, like a click; the focus the jump gives the card is dropped, so no ring shows.
     await evaluate("document.querySelector('#prompt-room-show').click(); location.hash = '#agent-prompts'; document.activeElement?.blur(); true");
     await delay(600);

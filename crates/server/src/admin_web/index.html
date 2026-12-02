@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>Metro Organization admin</title>
+<title>Metro Organization Admin</title>
 <link rel="stylesheet" href="/admin/assets/admin.css">
-<script src="/admin/assets/admin.js" defer></script>
+<!-- Not deferred: it applies the saved color theme before the first paint. -->
+<script src="/admin/assets/admin.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main">Skip to Content</a>
 <header class="topbar">
   <div class="brand">
     <span class="brand-lockup">
@@ -21,25 +22,32 @@
       </svg>
       <span>metro</span>
     </span>
-    <span class="brand-descriptor muted">Organization admin</span>
+    <span class="brand-descriptor muted">Organization Admin</span>
   </div>
-  <div id="session-bar" class="session-bar" hidden>
-    <span class="who">Signed in as <strong id="who-name"></strong> <span class="muted" id="who-id"></span></span>
-    <button type="button" id="sign-out" class="btn btn-secondary">Sign out</button>
+  <div class="topbar-tools">
+    <div id="theme-group" class="segmented" role="group" aria-label="Color Theme">
+      <button type="button" class="segment" data-theme-mode="system" aria-pressed="true">System</button>
+      <button type="button" class="segment" data-theme-mode="light" aria-pressed="false">Light</button>
+      <button type="button" class="segment" data-theme-mode="dark" aria-pressed="false">Dark</button>
+    </div>
+    <div id="session-bar" class="session-bar" hidden>
+      <span class="who">Signed in as <strong id="who-name"></strong> <span class="muted" id="who-id"></span></span>
+      <button type="button" id="sign-out" class="btn btn-secondary">Sign Out</button>
+    </div>
   </div>
 </header>
 
 <main id="main" tabindex="-1">
   <noscript>
     <section class="card notice notice-warning">
-      <h1>JavaScript is required</h1>
+      <h1>JavaScript Is Required</h1>
       <p>The admin panel needs JavaScript to sign you in and talk to this Metro server.</p>
     </section>
   </noscript>
 
   <!-- Shown when this page must not take credentials. -->
   <section id="unsafe" class="card notice notice-danger" hidden aria-labelledby="unsafe-title">
-    <h1 id="unsafe-title">Sign-in is turned off on this page</h1>
+    <h1 id="unsafe-title">Sign-In Is Turned Off on This Page</h1>
     <p id="unsafe-reason"></p>
     <p><strong>Do not paste an admin token into this page.</strong> Open the panel directly from your Metro server instead:</p>
     <ul class="steps">
@@ -54,146 +62,179 @@
 
   <!-- Plain HTTP to a host that is neither loopback nor Tailscale: asked once per server, before the token field appears. -->
   <section id="plain-http" class="card notice notice-warning" hidden aria-labelledby="plain-http-title">
-    <h1 id="plain-http-title">This connection isn't encrypted</h1>
+    <h1 id="plain-http-title">This Connection Isn't Encrypted</h1>
     <div id="plain-http-status" class="alert alert-danger" role="alert" hidden></div>
     <p id="plain-http-reason"></p>
     <p>HTTPS or an SSH tunnel to the server keeps the token private on any network.</p>
-    <button type="button" id="plain-http-accept" class="btn btn-primary">Sign in anyway</button>
+    <div class="card-actions">
+      <button type="button" id="plain-http-accept" class="btn btn-primary">Sign in Anyway</button>
+    </div>
   </section>
 
   <section id="signin" class="card signin" hidden aria-labelledby="signin-title">
-    <h1 id="signin-title">Sign in</h1>
-    <p class="muted">Use an organization admin's access token. It stays in this tab's memory only and is forgotten when you sign out, reload or close the tab.</p>
+    <header class="card-head">
+      <h1 id="signin-title">Sign in</h1>
+      <p class="desc">Use an organization admin's access token. It stays in this tab's memory only and is forgotten when you sign out, reload or close the tab.</p>
+    </header>
     <div id="signin-error" class="alert alert-danger" role="alert" hidden></div>
     <!-- No name attributes: nothing is ever sent as a form submission. -->
-    <form id="signin-form" method="post" novalidate>
-      <label for="token" class="label">Admin access token</label>
-      <input id="token" class="input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="token-hint">
-      <p id="token-hint" class="hint">Sent only to this server, in an Authorization header.</p>
+    <form id="signin-form" class="form" method="post" novalidate>
+      <div class="field">
+        <label for="token" class="label">Admin Access Token</label>
+        <input id="token" class="input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="token-hint">
+        <p id="token-hint" class="hint">Sent only to this server, in an Authorization header.</p>
+      </div>
       <p id="plain-http-note" class="hint" hidden>This connection isn't encrypted.
-        <button type="button" id="plain-http-forget" class="btn-link">Forget this choice</button></p>
-      <button type="submit" id="signin-submit" class="btn btn-primary">Sign in</button>
+        <button type="button" id="plain-http-forget" class="btn-link">Forget This Choice</button></p>
+      <div class="card-actions">
+        <button type="submit" id="signin-submit" class="btn btn-primary">Sign in</button>
+      </div>
     </form>
   </section>
 
   <section id="denied" class="card notice notice-warning" hidden aria-labelledby="denied-title">
-    <h1 id="denied-title">This account isn't an organization admin</h1>
+    <h1 id="denied-title">This Account Isn't an Organization Admin</h1>
     <p>The token belongs to <strong id="denied-id"></strong>, who isn't listed in <code>METRO_ORG_ADMINS</code>. You've been signed out and the token has been discarded.</p>
-    <button type="button" id="denied-back" class="btn btn-secondary">Sign in with another token</button>
+    <div class="card-actions">
+      <button type="button" id="denied-back" class="btn btn-secondary">Sign in with Another Token</button>
+    </div>
   </section>
 
-  <div id="panel" hidden>
+  <div id="panel" data-section="users" hidden>
     <header class="panel-heading">
-      <h1>Organization admin</h1>
+      <h1>Organization Admin</h1>
       <p class="muted">Manage users, retention, Page limits and agent prompts for this organization.</p>
     </header>
-    <nav class="panel-nav" aria-label="Admin sections">
-      <a href="#users">Users</a>
-      <a href="#page-limits">Limits and retention</a>
-      <a href="#agent-prompts">Agent prompts</a>
+    <nav class="panel-nav" aria-label="Admin Sections">
+      <a href="#users" data-section="users">Users</a>
+      <a href="#page-limits" data-section="page-limits">Limits and Retention</a>
+      <a href="#agent-prompts" data-section="agent-prompts">Agent Prompts</a>
     </nav>
     <div class="panel-content">
     <section id="update-notice" class="card notice notice-warning" hidden role="status" aria-labelledby="update-title">
-      <h2 id="update-title">A newer Metro release is available</h2>
+      <h2 id="update-title">A Newer Metro Release Is Available</h2>
       <p>This server runs <strong id="update-current"></strong>. Metro <strong id="update-latest"></strong> is published and its signature was verified. Update the server yourself; Metro never updates it.</p>
       <p>Server image: <code id="update-image"></code></p>
-      <p><a id="update-link" href="https://github.com/wnzn/metro/releases" rel="noreferrer">Release notes</a></p>
+      <p><a id="update-link" href="https://github.com/wnzn/metro/releases" rel="noreferrer">Release Notes</a></p>
     </section>
     <div id="secret" class="card secret" hidden role="region" aria-labelledby="secret-title">
       <h2 id="secret-title">Token for <span id="secret-for"></span></h2>
       <p>Copy it now and hand it over privately. <strong>It's shown only once.</strong> Metro stores only a hash, so you can't see this token again.</p>
       <div class="secret-row">
-        <label for="secret-value" class="visually-hidden">One-time token</label>
+        <label for="secret-value" class="visually-hidden">One-Time Token</label>
         <input id="secret-value" class="input mono" type="password" readonly autocomplete="off" spellcheck="false">
         <button type="button" id="secret-reveal" class="btn btn-secondary" aria-pressed="false" aria-controls="secret-value">Reveal</button>
         <button type="button" id="secret-copy" class="btn btn-primary">Copy</button>
       </div>
       <p id="secret-status" class="hint" role="status" aria-live="polite"></p>
-      <button type="button" id="secret-done" class="btn btn-secondary">I've saved it, hide token</button>
+      <div class="card-actions">
+        <button type="button" id="secret-done" class="btn btn-secondary">I've Saved It, Hide Token</button>
+      </div>
     </div>
 
-    <section class="card" id="users" aria-labelledby="add-title" tabindex="-1">
-      <h2 id="add-title">Add a user</h2>
-      <form id="add-form" class="add-form" method="post" novalidate>
-        <div class="field">
-          <label for="add-name" class="label">Display name</label>
-          <input id="add-name" class="input" type="text" maxlength="64" autocomplete="off" required aria-describedby="add-hint">
-        </div>
-        <button type="submit" id="add-submit" class="btn btn-primary">Add user and issue token</button>
-      </form>
-      <p id="add-hint" class="hint">Up to 64 characters. Metro gives the user a stable id and a token, which you'll see once.</p>
-      <div id="add-error" class="alert alert-danger" role="alert" hidden></div>
-    </section>
+    <div class="section" id="users" tabindex="-1">
+      <section class="card" aria-labelledby="add-title">
+        <header class="card-head">
+          <h2 id="add-title" class="section-title">Add a User</h2>
+        </header>
+        <form id="add-form" class="form" method="post" novalidate>
+          <div class="field">
+            <label for="add-name" class="label">Display Name</label>
+            <input id="add-name" class="input" type="text" maxlength="64" autocomplete="off" required aria-describedby="add-hint" aria-errormessage="add-error">
+            <p id="add-hint" class="hint">Up to 64 characters. Metro gives the user a stable id and a token, which you'll see once.</p>
+          </div>
+          <div id="add-error" class="alert alert-danger" role="alert" hidden></div>
+          <div class="card-actions">
+            <button type="submit" id="add-submit" class="btn btn-primary">Add User and Issue Token</button>
+          </div>
+        </form>
+      </section>
 
-    <section class="card" aria-labelledby="users-title" aria-busy="false" id="users-card">
-      <div class="section-head">
-        <h2 id="users-title">Managed users</h2>
-        <div class="section-tools">
-          <span id="users-updated" class="hint"></span>
-          <button type="button" id="refresh" class="btn btn-secondary">Refresh</button>
+      <section class="card" aria-labelledby="users-title" aria-busy="false" id="users-card">
+        <header class="card-head card-head-row">
+          <h2 id="users-title">Managed Users</h2>
+          <div class="section-tools">
+            <span id="users-updated" class="hint"></span>
+            <button type="button" id="refresh" class="btn btn-secondary">Refresh</button>
+          </div>
+        </header>
+        <div id="users-error" class="alert alert-warning" role="alert" hidden></div>
+        <div id="users-search" class="field search" hidden>
+          <label for="user-search" class="label">Search Users</label>
+          <input id="user-search" class="input" type="search" autocomplete="off" autocapitalize="off" spellcheck="false"
+                 placeholder="Name or ID" aria-describedby="users-summary">
         </div>
-      </div>
-      <div id="users-error" class="alert alert-warning" role="alert" hidden></div>
-      <p id="users-empty" class="muted" hidden>No managed users yet. Add one above.</p>
-      <p id="users-loading" class="muted" hidden>Loading users…</p>
-      <div class="table-wrap">
-        <table id="users-table" class="users" hidden>
-          <caption class="visually-hidden">Managed users and their token status</caption>
-          <thead>
-            <tr><th scope="col">Name</th><th scope="col">User id</th><th scope="col">Token</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
-          </thead>
-          <tbody id="users-body"></tbody>
-        </table>
-      </div>
-    </section>
+        <p id="users-summary" class="hint" role="status" aria-live="polite"></p>
+        <p id="users-loading" class="muted" hidden>Loading users…</p>
+        <div id="users-empty" class="empty" hidden>
+          <p id="users-empty-title" class="empty-title"></p>
+          <p id="users-empty-text" class="muted"></p>
+          <button type="button" id="users-clear-search" class="btn btn-secondary" hidden>Clear Search</button>
+        </div>
+        <div class="table-wrap">
+          <table id="users-table" class="users" hidden>
+            <caption class="visually-hidden">Managed users and their token status</caption>
+            <thead>
+              <tr><th scope="col">Name</th><th scope="col">User ID</th><th scope="col">Token Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
 
-    <section class="card" id="page-limits" aria-labelledby="page-limits-title" tabindex="-1">
-      <h2 id="page-limits-title">Limits and retention</h2>
-      <p class="muted">These settings apply across this organization. Lowering task retention can delete ended tasks on the next cleanup.</p>
+    <section class="card section" id="page-limits" aria-labelledby="page-limits-title" tabindex="-1">
+      <header class="card-head">
+        <h2 id="page-limits-title" class="section-title">Limits and Retention</h2>
+        <p class="desc">These settings apply across this organization. Lowering task retention can delete ended tasks on the next cleanup.</p>
+      </header>
       <div id="page-limits-error" class="alert alert-danger" role="alert" hidden></div>
-      <p id="page-limits-status" class="hint" role="status"></p>
-      <button type="button" id="page-limits-retry" class="btn btn-secondary" hidden>Retry loading settings</button>
-      <form id="page-limits-form" method="post" novalidate hidden>
+      <button type="button" id="page-limits-retry" class="btn btn-secondary retry" hidden>Retry Loading Settings</button>
+      <form id="page-limits-form" class="form" method="post" novalidate hidden>
         <div class="page-limits-fields">
           <div class="field">
-            <label for="pages-per-space" class="label">Live pages per Space</label>
+            <label for="pages-per-space" class="label">Live Pages Per Space</label>
             <input id="pages-per-space" class="input" type="number" min="1" max="500" step="1" required
                    aria-describedby="pages-per-space-hint" aria-errormessage="page-limits-error">
             <p id="pages-per-space-hint" class="hint">1–500. The same limit applies to each person's private pages. At or above the limit, no new pages can be created or recovered from Trash.</p>
           </div>
           <div class="field">
-            <label for="versions-per-page" class="label">Recent versions per page</label>
+            <label for="versions-per-page" class="label">Recent Versions Per Page</label>
             <input id="versions-per-page" class="input" type="number" min="2" max="1000" step="1" required
                    aria-describedby="versions-per-page-hint" aria-errormessage="page-limits-error">
             <p id="versions-per-page-hint" class="hint">2–1,000. When a new version is saved, Metro keeps this many recent versions plus the first version.</p>
           </div>
           <div class="field">
-            <label for="ended-tasks-visible-hours" class="label">Show ended tasks for (hours)</label>
+            <label for="ended-tasks-visible-hours" class="label">Show Ended Tasks for (Hours)</label>
             <input id="ended-tasks-visible-hours" class="input" type="number" min="1" max="168" step="1" required
                    aria-describedby="ended-tasks-visible-hours-hint" aria-errormessage="page-limits-error">
             <p id="ended-tasks-visible-hours-hint" class="hint">1–168. How long ended tasks appear in the Tasks list, while still kept.</p>
           </div>
           <div class="field">
-            <label for="ended-tasks-kept-days" class="label">Keep ended tasks for (days)</label>
+            <label for="ended-tasks-kept-days" class="label">Keep Ended Tasks for (Days)</label>
             <input id="ended-tasks-kept-days" class="input" type="number" min="1" max="90" step="1" required
                    aria-describedby="ended-tasks-kept-days-hint" aria-errormessage="page-limits-error">
             <p id="ended-tasks-kept-days-hint" class="hint">1–90. The cleanup deletes older task records and their saved output tails.</p>
           </div>
         </div>
-        <button type="submit" id="page-limits-save" class="btn btn-secondary">Save limits and retention</button>
+        <div class="card-actions">
+          <button type="submit" id="page-limits-save" class="btn btn-secondary">Save Limits and Retention</button>
+        </div>
       </form>
+      <p id="page-limits-status" class="hint status" role="status" aria-live="polite"></p>
     </section>
 
-    <section class="card" id="agent-prompts" aria-labelledby="prompts-title" tabindex="-1">
-      <h2 id="prompts-title">Agent prompts</h2>
-      <p class="muted">The behaviour text agents get in each place. Metro's safety rules always come first and can't be changed here, and each Space agent's own instructions still follow. Leave a prompt empty to use Metro's default. Runs that start after you save use the new text.</p>
+    <section class="card section" id="agent-prompts" aria-labelledby="prompts-title" tabindex="-1">
+      <header class="card-head">
+        <h2 id="prompts-title" class="section-title">Agent Prompts</h2>
+        <p class="desc">The behaviour text agents get in each place. Metro's safety rules always come first and can't be changed here, and each Space agent's own instructions still follow. Leave a prompt empty to use Metro's default. Runs that start after you save use the new text.</p>
+      </header>
       <div id="prompts-error" class="alert alert-danger" role="alert" hidden></div>
-      <p id="prompts-status" class="hint" role="status"></p>
-      <button type="button" id="prompts-retry" class="btn btn-secondary" hidden>Retry loading prompts</button>
-      <form id="prompts-form" method="post" novalidate hidden>
+      <button type="button" id="prompts-retry" class="btn btn-secondary retry" hidden>Retry Loading Prompts</button>
+      <form id="prompts-form" class="form" method="post" novalidate hidden>
         <div class="field prompt-field">
           <div class="prompt-head">
-            <label for="prompt-room" class="label">Space rooms and threads</label>
+            <label for="prompt-room" class="label">Space Rooms and Threads</label>
             <span id="prompt-room-state" class="badge badge-none" hidden>Custom</span>
             <span id="prompt-room-count" class="hint prompt-count" aria-live="polite"></span>
           </div>
@@ -201,9 +242,9 @@
                     aria-describedby="prompt-room-hint prompt-room-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-room-hint" class="hint">How Space agents decide whether and how to answer in rooms, threads and reply threads.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-room-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-room-default">Show default</button>
-            <button type="button" id="prompt-room-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
-            <button type="button" id="prompt-room-reset" class="btn btn-ghost btn-sm">Reset to default</button>
+            <button type="button" id="prompt-room-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-room-default">Show Default</button>
+            <button type="button" id="prompt-room-copy" class="btn btn-ghost btn-sm prompt-copy">Start From the Default</button>
+            <button type="button" id="prompt-room-reset" class="btn btn-ghost btn-sm" hidden>Reset to Default</button>
           </div>
           <div id="prompt-room-default" class="prompt-default" hidden>
             <pre id="prompt-room-default-text" class="prompt-default-text"></pre>
@@ -219,9 +260,9 @@
                     aria-describedby="prompt-chat-hint prompt-chat-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-chat-hint" class="hint">How Metro answers in each person's private Chat.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-chat-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-chat-default">Show default</button>
-            <button type="button" id="prompt-chat-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
-            <button type="button" id="prompt-chat-reset" class="btn btn-ghost btn-sm">Reset to default</button>
+            <button type="button" id="prompt-chat-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-chat-default">Show Default</button>
+            <button type="button" id="prompt-chat-copy" class="btn btn-ghost btn-sm prompt-copy">Start From the Default</button>
+            <button type="button" id="prompt-chat-reset" class="btn btn-ghost btn-sm" hidden>Reset to Default</button>
           </div>
           <div id="prompt-chat-default" class="prompt-default" hidden>
             <pre id="prompt-chat-default-text" class="prompt-default-text"></pre>
@@ -229,7 +270,7 @@
         </div>
         <div class="field prompt-field">
           <div class="prompt-head">
-            <label for="prompt-page" class="label">Page conversations</label>
+            <label for="prompt-page" class="label">Page Conversations</label>
             <span id="prompt-page-state" class="badge badge-none" hidden>Custom</span>
             <span id="prompt-page-count" class="hint prompt-count" aria-live="polite"></span>
           </div>
@@ -237,16 +278,19 @@
                     aria-describedby="prompt-page-hint prompt-page-count" aria-errormessage="prompts-error"></textarea>
           <p id="prompt-page-hint" class="hint">How Metro answers inside a person's personal Pages.</p>
           <div class="prompt-actions">
-            <button type="button" id="prompt-page-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-page-default">Show default</button>
-            <button type="button" id="prompt-page-copy" class="btn btn-ghost btn-sm prompt-copy">Start from the default</button>
-            <button type="button" id="prompt-page-reset" class="btn btn-ghost btn-sm">Reset to default</button>
+            <button type="button" id="prompt-page-show" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="prompt-page-default">Show Default</button>
+            <button type="button" id="prompt-page-copy" class="btn btn-ghost btn-sm prompt-copy">Start From the Default</button>
+            <button type="button" id="prompt-page-reset" class="btn btn-ghost btn-sm" hidden>Reset to Default</button>
           </div>
           <div id="prompt-page-default" class="prompt-default" hidden>
             <pre id="prompt-page-default-text" class="prompt-default-text"></pre>
           </div>
         </div>
-        <button type="submit" id="prompts-save" class="btn btn-secondary">Save prompts</button>
+        <div class="card-actions">
+          <button type="submit" id="prompts-save" class="btn btn-secondary">Save Prompts</button>
+        </div>
       </form>
+      <p id="prompts-status" class="hint status" role="status" aria-live="polite"></p>
     </section>
     </div>
   </div>

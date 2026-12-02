@@ -758,6 +758,61 @@ async fn admin_shell_is_static_and_locked_down() {
     assert!(body.contains("/admin/assets/admin.js"));
     assert!(h.get("set-cookie").is_none());
 
+    // The strict CSP stays workable: no inline script or style, no event
+    // handler attributes and no external assets in the page or its CSS.
+    let script_tags: Vec<&str> = body.split("<script").skip(1).collect();
+    assert!(!script_tags.is_empty());
+    for tag in &script_tags {
+        let open = &tag[..tag.find('>').unwrap()];
+        assert!(
+            open.contains("src=\"/admin/assets/admin.js\""),
+            "inline script: {open}"
+        );
+    }
+    assert!(
+        !body.contains(" style=") && !body.contains("<style"),
+        "inline style"
+    );
+    for attr in [
+        " onclick=",
+        " onload=",
+        " onerror=",
+        " onchange=",
+        " onsubmit=",
+        " oninput=",
+    ] {
+        assert!(!body.contains(attr), "event handler attribute {attr}");
+    }
+    assert!(
+        !body.contains("src=\"http") && !body.contains("href=\"//"),
+        "external asset"
+    );
+    let (_, _, css) = s
+        .send(reqwest::Method::GET, None, "/admin/assets/admin.css", None)
+        .await;
+    assert!(
+        !css.contains("url(") && !css.contains("@import"),
+        "external css asset"
+    );
+    // Color scheme: follows the system, with a System / Light / Dark control
+    // that overrides it on <html>.
+    assert!(css.contains("@media (prefers-color-scheme: dark)"));
+    assert!(css.contains(":root[data-theme=\"dark\"]"));
+    assert!(css.contains(":root[data-theme=\"light\"]"));
+    assert!(body.contains("aria-label=\"Color Theme\""));
+    for mode in ["system", "light", "dark"] {
+        assert!(
+            body.contains(&format!("data-theme-mode=\"{mode}\"")),
+            "{mode}"
+        );
+    }
+    // Section navigation, user search and a labelled landmark structure.
+    assert!(body.contains("aria-label=\"Admin Sections\""));
+    for id in ["users", "page-limits", "agent-prompts"] {
+        assert!(body.contains(&format!("href=\"#{id}\"")), "{id}");
+    }
+    assert!(body.contains("for=\"user-search\""));
+
     // No CORS anywhere: a cross-origin preflight is not granted.
     let r = s
         .http

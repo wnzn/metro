@@ -15,9 +15,41 @@
 //   and chosen "Sign in anyway"; that choice (never the token) is remembered
 //   for this server in localStorage.
 // - Server-supplied text is only ever written with textContent.
+// - The only thing kept in this browser besides the plain-HTTP choice is the
+//   color theme choice (System, Light or Dark), never anything about the
+//   session.
 "use strict";
 
-(() => {
+// ---------------------------------------------------------------- color theme
+
+// This file is loaded without `defer`, so the saved theme is applied before
+// the first paint. System (no saved choice) follows prefers-color-scheme in
+// the stylesheet; Light and Dark set data-theme on <html>.
+const THEME_KEY = "metro.admin.theme";
+let themeMemory = "system"; // only used when localStorage can't be used
+function savedTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === "light" || v === "dark" ? v : "system";
+  } catch {
+    return themeMemory;
+  }
+}
+function applyTheme(mode) {
+  const root = document.documentElement;
+  if (mode === "light" || mode === "dark") root.setAttribute("data-theme", mode);
+  else root.removeAttribute("data-theme");
+}
+function saveTheme(mode) {
+  themeMemory = mode;
+  try {
+    if (mode === "system") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, mode);
+  } catch { /* kept in memory for this page */ }
+}
+applyTheme(savedTheme());
+
+function startPanel() {
   const $ = (id) => document.getElementById(id);
   const el = {
     sessionBar: $("session-bar"), whoName: $("who-name"), whoId: $("who-id"), signOut: $("sign-out"),
@@ -36,6 +68,10 @@
     usersCard: $("users-card"), usersUpdated: $("users-updated"), refresh: $("refresh"),
     usersError: $("users-error"), usersEmpty: $("users-empty"), usersLoading: $("users-loading"),
     usersTable: $("users-table"), usersBody: $("users-body"),
+    usersSearch: $("users-search"), userSearch: $("user-search"), usersSummary: $("users-summary"),
+    usersEmptyTitle: $("users-empty-title"), usersEmptyText: $("users-empty-text"),
+    usersClearSearch: $("users-clear-search"),
+    themeGroup: $("theme-group"), nav: document.querySelector(".panel-nav"),
     pageLimitsForm: $("page-limits-form"), pageLimitsSave: $("page-limits-save"),
     pageLimitsRetry: $("page-limits-retry"), pageLimitsError: $("page-limits-error"),
     pageLimitsStatus: $("page-limits-status"),
@@ -47,6 +83,8 @@
     confirm: $("confirm"), confirmTitle: $("confirm-title"), confirmBody: $("confirm-body"),
     confirmOk: $("confirm-ok"), confirmCancel: $("confirm-cancel"),
   };
+
+  const SECTION_HASHES = new Set(["#users", "#page-limits", "#agent-prompts"]);
 
   // ---------------------------------------------------------------- safety
 
@@ -215,6 +253,8 @@
   // and history so they're not kept around any longer.
   function scrubUrl() {
     if (!location.search && !location.hash) return false;
+    // A link to one of the panel's own sections is not a credential.
+    if (!location.search && SECTION_HASHES.has(location.hash)) return false;
     const looksSecret = /token|bearer|secret|key|auth|password/i.test(location.search + location.hash);
     try { history.replaceState(null, "", location.pathname); } catch { /* ignore */ }
     return looksSecret;
@@ -347,11 +387,23 @@
       el.sessionBar.hidden = false;
       el.panel.hidden = false;
       announce("Signed in. Loading managed users.");
-      el.addName.focus();
+      const startHash = SECTION_HASHES.has(location.hash) ? location.hash.slice(1) : null;
+      userMoved = false;
+      if (startHash) {
+        goToSection(startHash, false);
+        $(startHash).scrollIntoView();
+      } else {
+        setCurrent("users");
+        el.addName.focus();
+      }
       loadUpdateNotice(s);
-      loadPageLimits();
-      loadPrompts();
-      await loadUsers();
+      const loads = [loadPageLimits(), loadPrompts(), loadUsers()];
+      // The sections grow as their data arrives; keep a linked section in
+      // view until the person scrolls on their own.
+      Promise.allSettled(loads).then(() => {
+        if (startHash && session === s && !userMoved) $(startHash).scrollIntoView();
+      });
+      await loads[2];
     } catch (e) {
       if (e instanceof SessionGone) return;
       if (session === s) dropSession();
@@ -372,6 +424,9 @@
     clearSecret();
     el.usersBody.replaceChildren();
     el.usersTable.hidden = true;
+    el.userSearch.value = "";
+    el.usersSearch.hidden = true;
+    el.usersSummary.textContent = "";
     el.usersEmpty.hidden = true;
     el.usersLoading.hidden = true;
     el.usersUpdated.textContent = "";
@@ -385,6 +440,7 @@
     el.whoName.textContent = "";
     el.whoId.textContent = "";
     el.panel.hidden = true;
+    el.panel.dataset.section = "users";
     el.updateNotice.hidden = true;
     el.sessionBar.hidden = true;
     if (el.confirm.open) el.confirm.close("cancel");
@@ -527,7 +583,7 @@
     } catch (e) {
       if (e instanceof SessionGone || session !== s || handleForbidden(e)) return;
       el.pageLimitsStatus.textContent = "";
-      showAlert(el.pageLimitsError, "Couldn't save limits and retention: " + errorText(e) + " Select Save limits and retention to retry.");
+      showAlert(el.pageLimitsError, "Couldn't save limits and retention: " + errorText(e) + " Select Save Limits and Retention to retry.");
     } finally {
       if (session === s) {
         state.pageLimitsBusy = false;
@@ -562,9 +618,18 @@
     f.status.hidden = isDefault;
     f.count.classList.toggle("badge", isDefault);
     f.count.classList.toggle("badge-none", isDefault);
-    f.count.textContent = isDefault ? "Using Metro's default"
+    f.count.textContent = isDefault ? "Using Metro's Default"
       : n.toLocaleString("en-US") + " / " + max.toLocaleString("en-US") + " characters";
     if (n > max) f.text.setAttribute("aria-invalid", "true"); else f.text.removeAttribute("aria-invalid");
+  }
+
+  // Reset to Default only makes sense while the saved prompt is custom, that
+  // is, different from Metro's default (empty, or the default text itself,
+  // means the default is already in use).
+  function updateReset(f) {
+    const saved = state.prompts ? state.prompts.prompts[f.kind] : "";
+    const differs = saved !== "" && saved !== state.prompts.prompt_defaults[f.kind];
+    f.reset.hidden = !differs;
   }
 
   function validPrompts(data) {
@@ -581,6 +646,7 @@
       f.defaultText.textContent = data.prompt_defaults[f.kind];
       if (!only || only.includes(f.kind)) f.text.value = data.prompts[f.kind];
       updateCount(f);
+      updateReset(f);
     }
     el.promptsForm.hidden = false;
   }
@@ -597,11 +663,12 @@
       f.text.readOnly = false;
       f.text.removeAttribute("aria-invalid");
       f.count.textContent = "";
+      f.reset.hidden = true;
       f.status.hidden = true;
       f.defaultText.textContent = "";
       f.defaultBox.hidden = true;
       f.show.setAttribute("aria-expanded", "false");
-      f.show.textContent = "Show default";
+      f.show.textContent = "Show Default";
     }
   }
 
@@ -694,17 +761,18 @@
       return;
     }
     const label = f.text.labels[0].textContent;
-    if (!(await confirmAction("Reset " + label + " to Metro's default?",
+    if (!(await confirmAction("Reset " + label + " to Metro's Default?",
       "The saved custom prompt is removed. Runs that start afterwards use Metro's default text.",
-      "Reset to default", true))) return;
+      "Reset to Default", true))) return;
     await sendPrompts({ [f.kind]: null }, label + " now uses Metro's default.");
+    if (session && document.activeElement === document.body) f.text.focus();
   }
 
   function toggleDefault(f) {
     const open = f.defaultBox.hidden;
     f.defaultBox.hidden = !open;
     f.show.setAttribute("aria-expanded", String(open));
-    f.show.textContent = open ? "Hide default" : "Show default";
+    f.show.textContent = open ? "Hide Default" : "Show Default";
   }
 
   async function startFromDefault(f) {
@@ -713,9 +781,9 @@
     // Typed or saved custom text is replaced only after asking.
     if (f.text.value.trim() !== "" && f.text.value !== fallback) {
       const label = f.text.labels[0].textContent;
-      if (!(await confirmAction("Replace the " + label + " text with Metro's default?",
+      if (!(await confirmAction("Replace the " + label + " Text with Metro's Default?",
         "The text in the field is replaced with Metro's default to edit. Nothing is saved until you press Save.",
-        "Replace text", false))) return;
+        "Replace Text", false))) return;
       if (f.text.readOnly || !state.prompts) return;
     }
     f.text.value = state.prompts.prompt_defaults[f.kind];
@@ -768,19 +836,40 @@
 
   function displayName(u) { return u.name.trim() ? u.name : "(no name)"; }
 
+  const plural = (n) => n.toLocaleString("en-US") + (n === 1 ? " user" : " users");
+
+  // The list, filtered by the search box (name or id, any case), with a
+  // status line and an empty state that says which of the two it is.
   function render() {
-    const users = [...state.users].sort((a, b) =>
+    const sorted = [...state.users].sort((a, b) =>
       displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
-    const rows = users.map(renderRow);
-    el.usersBody.replaceChildren(...rows);
+    const query = el.userSearch.value.trim();
+    const q = query.toLowerCase();
+    const users = q ? sorted.filter((u) => u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q)) : sorted;
+    el.usersBody.replaceChildren(...users.map(renderRow));
     el.usersTable.hidden = users.length === 0;
-    el.usersEmpty.hidden = users.length !== 0 || !state.loadedAt;
+    el.usersSearch.hidden = sorted.length === 0;
+    const empty = !!state.loadedAt && users.length === 0;
+    el.usersEmpty.hidden = !empty;
+    el.usersClearSearch.hidden = !(empty && sorted.length > 0);
+    if (empty && sorted.length === 0) {
+      el.usersEmptyTitle.textContent = "No Managed Users Yet";
+      el.usersEmptyText.textContent = "Add one above.";
+    } else if (empty) {
+      el.usersEmptyTitle.textContent = "No Matching Users";
+      el.usersEmptyText.textContent = "Nothing matches \u201c" + query + "\u201d by name or ID.";
+    }
+    el.usersSummary.textContent = !state.loadedAt || sorted.length === 0 ? ""
+      : q ? users.length.toLocaleString("en-US") + " of " + plural(sorted.length) + " match \u201c" + query + "\u201d."
+      : plural(sorted.length) + ".";
     if (state.loadedAt) el.usersUpdated.textContent = "Updated " + fmtTime(state.loadedAt);
   }
 
-  function button(label, cls, ariaLabel, onClick, disabled) {
+  function button(label, cls, ariaLabel, onClick, disabled, uid, act) {
     const b = document.createElement("button");
     b.type = "button";
+    b.dataset.uid = uid;
+    b.dataset.act = act;
     b.className = "btn btn-sm " + cls;
     b.textContent = label;
     b.setAttribute("aria-label", ariaLabel);
@@ -791,6 +880,7 @@
 
   function renderRow(u) {
     const tr = document.createElement("tr");
+    tr.dataset.uid = u.id;
     const name = displayName(u);
     const busy = state.busy.has(u.id);
 
@@ -808,7 +898,7 @@
     const tdTok = document.createElement("td");
     const badge = document.createElement("span");
     badge.className = "badge " + (u.has_token ? "badge-ok" : "badge-none");
-    badge.textContent = busy ? "Working…" : u.has_token ? "Active" : "No token";
+    badge.textContent = busy ? "Working…" : u.has_token ? "Active" : "No Token";
     tdTok.append(badge);
 
     const tdAct = document.createElement("td");
@@ -816,11 +906,11 @@
     const inner = document.createElement("div");
     inner.className = "actions-inner";
     inner.append(
-      button(u.has_token ? "Rotate token" : "Issue token", "btn-secondary",
-        (u.has_token ? "Rotate token for " : "Issue token for ") + name,
-        () => issueToken(u), busy),
-      button("Revoke", "btn-ghost-danger", "Revoke token for " + name,
-        () => revokeToken(u), busy || !u.has_token),
+      button(u.has_token ? "Rotate Token" : "Issue Token", "btn-secondary",
+        (u.has_token ? "Rotate Token for " : "Issue Token for ") + name,
+        () => issueToken(u), busy, u.id, "issue"),
+      button("Revoke", "btn-ghost-danger", "Revoke Token for " + name,
+        () => revokeToken(u), busy || !u.has_token, u.id, "revoke"),
     );
     tdAct.append(inner);
 
@@ -835,7 +925,18 @@
     if (u) Object.assign(u, patch);
   }
 
-  async function withBusy(u, fn) {
+  // Rows are rebuilt on every change, so a focused row button is replaced and
+  // focus would fall to the page. Put it back on the same action, else on the
+  // row's other enabled action, else on the search box (or Refresh).
+  function restoreRowFocus(uid, act) {
+    const a = document.activeElement;
+    if (a && a !== document.body && document.body.contains(a) && !a.disabled) return;
+    const row = [...el.usersBody.querySelectorAll("tr")].find((tr) => tr.dataset.uid === uid);
+    const target = row && (row.querySelector(`button[data-act="${act}"]:not(:disabled)`) || row.querySelector("button:not(:disabled)"));
+    (target || (el.usersSearch.hidden ? el.refresh : el.userSearch)).focus();
+  }
+
+  async function withBusy(u, act, fn) {
     if (!session || state.busy.has(u.id)) return;
     const s = session;
     state.busy.add(u.id);
@@ -854,18 +955,18 @@
       }
       showAlert(el.usersError, errorText(e));
     } finally {
-      if (session === s) { state.busy.delete(u.id); render(); }
+      if (session === s) { state.busy.delete(u.id); render(); restoreRowFocus(u.id, act); }
     }
   }
 
   async function issueToken(u) {
     const name = displayName(u);
     if (u.has_token) {
-      const ok = await confirmAction("Rotate token for " + name + "?",
-        "Their current token stops working right away. You'll get a new token to hand over.", "Rotate token", false);
+      const ok = await confirmAction("Rotate Token for " + name + "?",
+        "Their current token stops working right away. You'll get a new token to hand over.", "Rotate Token", false);
       if (!ok) return;
     }
-    await withBusy(u, async () => {
+    await withBusy(u, "issue", async () => {
       const data = await api("POST", userPath(u.id));
       if (!data || typeof data.token !== "string" || !data.token) throw new ApiError(0, "The server didn't return a token.");
       setUser(u.id, { has_token: true });
@@ -875,10 +976,10 @@
 
   async function revokeToken(u) {
     const name = displayName(u);
-    const ok = await confirmAction("Revoke token for " + name + "?",
+    const ok = await confirmAction("Revoke Token for " + name + "?",
       "They're signed out of Metro until you issue a new token. Their account and history stay.", "Revoke", true);
     if (!ok) return;
-    await withBusy(u, async () => {
+    await withBusy(u, "issue", async () => {
       await api("DELETE", userPath(u.id));
       setUser(u.id, { has_token: false });
       if (secretOwner === u.id) clearSecret();
@@ -925,7 +1026,7 @@
     } finally {
       if (session === s) {
         el.addSubmit.disabled = false;
-        el.addSubmit.textContent = "Add user and issue token";
+        el.addSubmit.textContent = "Add User and Issue Token";
       }
     }
   }
@@ -1000,27 +1101,134 @@
     announceTimer = setTimeout(() => { el.announce.textContent = text; }, 50);
   }
 
+  // A close event is queued after a dialog closes and can arrive after the
+  // next confirmation has opened. So a new confirmation first settles any
+  // earlier one as "no", and only the newest one is ever answered by a close.
+  let settlePrevious = null;
+
   function confirmAction(title, body, okLabel, danger) {
     if (typeof el.confirm.showModal !== "function") {
       return Promise.resolve(window.confirm(title + "\n\n" + body));
     }
+    if (settlePrevious) settlePrevious();
     el.confirmTitle.textContent = title;
     el.confirmBody.textContent = body;
     el.confirmOk.textContent = okLabel;
     el.confirmOk.className = "btn " + (danger ? "btn-danger" : "btn-primary");
     el.confirm.returnValue = "cancel";
+    const opener = document.activeElement;
     return new Promise((resolve) => {
       const s = session;
-      const onClose = () => {
-        // A close queued by the previous confirmation can arrive after
-        // this one opened; only a close of this dialog answers it.
-        if (el.confirm.open) return;
+      const settle = (answer) => {
         el.confirm.removeEventListener("close", onClose);
-        resolve(el.confirm.returnValue === "ok" && session === s && s !== null);
+        if (settlePrevious === settle) settlePrevious = null;
+        resolve(answer);
       };
+      const onClose = () => {
+        if (el.confirm.open) return;
+        // Focus goes back to what opened the dialog while it's still there
+        // (a rebuilt row is handled by restoreRowFocus afterwards).
+        if (opener && opener !== document.body && document.body.contains(opener) && !opener.disabled) opener.focus();
+        settle(el.confirm.returnValue === "ok" && session === s && s !== null);
+      };
+      settlePrevious = () => settle(false);
       el.confirm.addEventListener("close", onClose);
       el.confirm.showModal();
       el.confirmCancel.focus();
+    });
+  }
+
+  // ---------------------------------------------------------------- sections
+
+  // The section nav marks the section being read (aria-current), follows the
+  // scroll position, and answers a click, a keyboard activation or a hash
+  // link. The current section is also #panel[data-section], which picks the
+  // one blue action in the CSS.
+  const sections = [...el.nav.querySelectorAll("a[data-section]")].map((a) => ({ id: a.dataset.section, link: a, node: $(a.dataset.section) }));
+  let sectionLock = 0; // scroll events right after a jump don't override it
+  let userMoved = false; // the person scrolled or pressed a key since sign-in
+
+  function setCurrent(id) {
+    el.panel.dataset.section = id;
+    for (const s of sections) {
+      if (s.id === id) s.link.setAttribute("aria-current", "location"); else s.link.removeAttribute("aria-current");
+    }
+  }
+
+  function readingSection() {
+    if (el.panel.hidden) return null;
+    const bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    if (bottom && window.scrollY > 0) return sections[sections.length - 1].id;
+    const line = Math.min(160, window.innerHeight / 3);
+    let current = sections[0].id;
+    for (const s of sections) if (s.node.getBoundingClientRect().top <= line) current = s.id;
+    return current;
+  }
+
+  let spyQueued = false;
+  function spy() {
+    if (spyQueued) return;
+    spyQueued = true;
+    requestAnimationFrame(() => {
+      spyQueued = false;
+      // Right after a jump the position is still settling; look again when
+      // the lock ends so the last scroll event isn't lost.
+      if (performance.now() < sectionLock) { setTimeout(spy, sectionLock - performance.now() + 20); return; }
+      const id = readingSection();
+      if (id) setCurrent(id);
+    });
+  }
+
+  // Moves to a section: mark it, scroll to it and put keyboard focus on it,
+  // so the next Tab starts inside it.
+  function goToSection(id, focus) {
+    const s = sections.find((x) => x.id === id);
+    if (!s) return;
+    sectionLock = performance.now() + 900;
+    setCurrent(id);
+    if (focus) s.node.focus({ preventScroll: true });
+  }
+
+  function wireSections() {
+    for (const s of sections) {
+      s.link.addEventListener("click", () => goToSection(s.id, true));
+    }
+    window.addEventListener("hashchange", () => {
+      const id = location.hash.slice(1);
+      if (sections.some((s) => s.id === id)) goToSection(id, true);
+    });
+    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) {
+      window.addEventListener(type, () => { userMoved = true; }, { passive: true });
+    }
+    window.addEventListener("scroll", spy, { passive: true });
+    window.addEventListener("resize", spy);
+  }
+
+  // ---------------------------------------------------------------- color theme
+
+  function showTheme(mode) {
+    for (const b of el.themeGroup.querySelectorAll("button[data-theme-mode]")) {
+      b.setAttribute("aria-pressed", String(b.dataset.themeMode === mode));
+    }
+  }
+
+  function wireTheme() {
+    showTheme(savedTheme());
+    for (const b of el.themeGroup.querySelectorAll("button[data-theme-mode]")) {
+      b.addEventListener("click", () => {
+        const mode = b.dataset.themeMode;
+        applyTheme(mode);
+        saveTheme(mode);
+        showTheme(mode);
+        announce("Color theme: " + b.textContent + ".");
+      });
+    }
+    // Another tab of this server changed the choice.
+    window.addEventListener("storage", (e) => {
+      if (e.key !== null && e.key !== THEME_KEY) return;
+      const mode = savedTheme();
+      applyTheme(mode);
+      showTheme(mode);
     });
   }
 
@@ -1028,6 +1236,20 @@
 
   function init() {
     const hadSecretInUrl = scrubUrl();
+    wireTheme();
+    wireSections();
+    el.userSearch.addEventListener("input", render);
+    el.usersClearSearch.addEventListener("click", () => { el.userSearch.value = ""; render(); el.userSearch.focus(); });
+    // Keep Tab and Shift+Tab inside the open dialog.
+    el.confirm.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const items = [...el.confirm.querySelectorAll("button:not(:disabled)")];
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (!items.includes(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
     el.signinForm.addEventListener("submit", signIn);
     el.addForm.addEventListener("submit", addUser);
     el.pageLimitsForm.addEventListener("submit", savePageLimits);
@@ -1093,6 +1315,8 @@
     if (showSignIn()) el.token.focus();
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
-})();
+  init();
+}
+
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startPanel);
+else startPanel();
