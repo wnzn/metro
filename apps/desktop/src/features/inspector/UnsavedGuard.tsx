@@ -13,10 +13,22 @@ import { unsavedPaths } from "./filesState";
 
 const asking = signal(false);
 
+/** A pending macOS quit request must be answered: cancel it (keep editing). Other platforms and hosts ignore it. */
+function cancelRequest() {
+  try { Application.cancelQuitRequest(); } catch { /* a host without the application module: nothing pending */ }
+}
+
+/** Close the dialog without quitting. */
+function keepEditing() {
+  asking.set(false);
+  cancelRequest();
+}
+
 /** Mount once in the shell. */
 export function UnsavedFilesGuard() {
   effect(() => {
-    if (unsavedPaths().length === 0) { asking.set(false); return; }
+    // Everything saved while the dialog was open: nothing left to ask about.
+    if (unsavedPaths().length === 0) { if (asking()) keepEditing(); return; }
     try {
       // On the web the browser asks the person itself; a listener is what makes it do so.
       const stop = Application.on("quitRequest", () => { if (!isWebApp()) asking.set(true); });
@@ -27,9 +39,9 @@ export function UnsavedFilesGuard() {
       return;
     }
   });
-  cleanup(() => asking.set(false));
+  cleanup(() => { if (asking()) cancelRequest(); asking.set(false); });
   return (
-    <Modal open={asking() && unsavedPaths().length > 0} size="compact" title="Unsaved changes" testID="files-quit" onClose={() => asking.set(false)}>
+    <Modal open={asking() && unsavedPaths().length > 0} size="compact" title="Unsaved changes" testID="files-quit" onClose={keepEditing}>
       <Column pad={4} gap={3}>
         <Label heading variant="title">Quit with unsaved changes?</Label>
         <Label>{unsavedPaths().length === 1 ? "A file in Files has edits that aren't saved:" : `${unsavedPaths().length} files in Files have edits that aren't saved:`}</Label>
@@ -38,7 +50,7 @@ export function UnsavedFilesGuard() {
           <If when={unsavedPaths().length > 6}><Label variant="caption" color="muted">{`and ${unsavedPaths().length - 6} more`}</Label></If>
         </Column>
         <ActionBar>
-          <Action label="Keep editing" variant="primary" testID="files-quit-keep" onPress={() => asking.set(false)} />
+          <Action label="Keep editing" variant="primary" testID="files-quit-keep" onPress={keepEditing} />
           <Action label="Quit without saving" variant="destructive" testID="files-quit-quit" onPress={() => { asking.set(false); Application.quit(); }} />
         </ActionBar>
       </Column>
