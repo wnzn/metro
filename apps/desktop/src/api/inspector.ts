@@ -1,6 +1,6 @@
 // What the inspector reads: a conversation's context breakdown, a Space's
-// runner capabilities (MCP servers and skills), its runner workspace (read
-// only) and token usage. Every read is the caller's own: the server checks
+// runner capabilities (MCP servers and skills), its runner workspace (list,
+// read and save one file) and token usage. Every read is the caller's own: the server checks
 // access on each request, and nothing here calls a model.
 
 import type { RequestFn } from "./client";
@@ -56,7 +56,11 @@ export type McpStatus = "configured" | "ok" | "error" | "disabled";
 export type McpServer = { name: string; enabled: boolean; status: McpStatus; toolCount: number; reason: string | null };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type SpaceCapabilities = {
-  runner: { kind: "registered" | "dedicated"; name: string; builtIn: boolean; online: boolean; platform: RunnerPlatform | null; tasks: TaskSupport } | null;
+  runner: {
+    kind: "registered" | "dedicated"; name: string; builtIn: boolean; online: boolean; platform: RunnerPlatform | null; tasks: TaskSupport;
+    /** The runner can refuse a save of a file that changed since it was opened (`files_v1`; older runners can't). */
+    filesCheck: boolean;
+  } | null;
   /** When the runner last reported; null when it never did (older than 0.7.0). */
   reportedAt: string | null;
   mcp: { available: boolean; reason: string | null };
@@ -76,7 +80,7 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
   return {
     runner: r && (r.kind === "registered" || r.kind === "dedicated")
       ? { kind: r.kind, name: text(r.name, 120) || "Runner", builtIn: r.built_in === true, online: r.online === true,
-        platform: readRunnerPlatform(r.platform), tasks: parseTaskSupport(r.tasks) } : null,
+        platform: readRunnerPlatform(r.platform), tasks: parseTaskSupport(r.tasks), filesCheck: r.files_check === true } : null,
     reportedAt: text(v.reported_at, 64),
     mcp: { available: v.mcp.available === true, reason: text(v.mcp.reason, 400) },
     mcpServers: v.mcp_servers.flatMap(s => isRecord(s) && typeof s.name === "string" ? [{
@@ -98,9 +102,26 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
 
 // ---------------------------------------------------------------- files
 
-export type FileEntry = { name: string; type: "file" | "dir" | "symlink" | "other" | "unknown"; size: number | null };
+export type FileEntry = {
+  name: string; type: "file" | "dir" | "symlink" | "other" | "unknown"; size: number | null;
+  /** Last change, in milliseconds since the epoch; null when the runner didn't say (older than 0.7.5). */
+  modified: number | null;
+};
 export type FileListing = { path: string; entries: FileEntry[]; truncated: boolean };
-export type FilePreview = { path: string; text: string; truncated: boolean };
+export type FilePreview = {
+  path: string; text: string; truncated: boolean;
+  /** Bytes of `text` (a whole file). */
+  size: number | null;
+  /** SHA-256 of the whole file as read: what a save sends back as the version it opened. Null for a cut file. */
+  sha256: string | null;
+  /** The file is whole, UTF-8 and fits what can be saved. */
+  editable: boolean;
+};
+export type FileSaved = { path: string; bytes: number; sha256: string };
+/** Why a save failed, where the server says so. */
+export type SaveFailure = "file_changed" | "conflict_check_unsupported" | "file_too_large" | "runner_changed" | "runner_not_configured" | "workspace_path_unavailable";
+export const SAVE_FAILURES: readonly SaveFailure[] = ["file_changed", "conflict_check_unsupported", "file_too_large", "runner_changed", "runner_not_configured", "workspace_path_unavailable"];
+const SHA256 = /^[0-9a-f]{64}$/;
 const ENTRY_TYPES: readonly FileEntry["type"][] = ["file", "dir", "symlink", "other", "unknown"];
 
 export function parseListing(v: unknown): FileListing | null {
@@ -112,13 +133,27 @@ export function parseListing(v: unknown): FileListing | null {
       name: e.name.slice(0, 255),
       type: ENTRY_TYPES.includes(e.type as FileEntry["type"]) ? e.type as FileEntry["type"] : "unknown",
       size: count(e.size),
+      modified: typeof e.modified === "number" && Number.isFinite(e.modified) && e.modified > 0 ? Math.round(e.modified * 1000) : null,
     }] : []),
   };
 }
 
 export function parsePreview(v: unknown): FilePreview | null {
   if (!isRecord(v) || typeof v.text !== "string") return null;
-  return { path: text(v.path, 4096) ?? "", text: v.text, truncated: v.truncated === true };
+  const sha256 = typeof v.sha256 === "string" && SHA256.test(v.sha256) ? v.sha256 : null;
+  const truncated = v.truncated === true;
+  return {
+    path: text(v.path, 4096) ?? "", text: v.text, truncated,
+    size: count(v.size),
+    sha256: truncated ? null : sha256,
+    // An older server sends neither: the file can only be read there.
+    editable: v.editable === true && !truncated && sha256 !== null,
+  };
+}
+
+export function parseSaved(v: unknown): FileSaved | null {
+  if (!isRecord(v) || typeof v.path !== "string" || typeof v.sha256 !== "string" || !SHA256.test(v.sha256)) return null;
+  return { path: v.path.slice(0, 4096), bytes: count(v.bytes) ?? 0, sha256: v.sha256 };
 }
 
 // ---------------------------------------------------------------- usage
@@ -229,6 +264,15 @@ export function inspectorApi(request: RequestFn) {
     },
     async spaceFileContent(spaceId: string, path: string, signal?: AbortSignal): Promise<FilePreview> {
       return parsed(parsePreview, await request("GET", `/v1/spaces/${enc(spaceId)}/files/content?path=${enc(path)}`, undefined, signal, RUNNER_DEADLINE_MS), "a file preview");
+    },
+    /**
+     * Saves one file on the Space's runner (any member). `expectedSha256` is
+     * the version that was opened: the runner refuses (409 `file_changed`)
+     * if the file changed since. Null overwrites without the check.
+     */
+    async saveSpaceFile(spaceId: string, path: string, content: string, expectedSha256: string | null, signal?: AbortSignal): Promise<FileSaved> {
+      const body = { path, content, ...(expectedSha256 ? { expected_sha256: expectedSha256 } : {}) };
+      return parsed(parseSaved, await request("PUT", `/v1/spaces/${enc(spaceId)}/files/content`, body, signal, RUNNER_DEADLINE_MS), "a saved file");
     },
     async personalUsage(timeZone: string, conversation: UsageConversation | null, signal?: AbortSignal): Promise<PersonalUsage> {
       const q = new URLSearchParamsLite();

@@ -648,20 +648,68 @@ and `404` for an outsider, unknown task or task in another Space.
 
 ## Files
 
-Members can browse the Space's runner workspace read-only. In the desktop
-app it's the inspector's **Files** tab.
+*In the source, not released (0.7.5).* Members can browse the Space's
+runner workspace and, since 0.7.5, open and save text files in it. In the
+desktop app (and the web app) it's the inspector's **Files** tab.
+
+In the tab, the path is a breadcrumb; the list shows each entry's type icon,
+name, size and when it changed, and sorts by name, size or modified time
+(folders first). With room (about 560 points, or **Expand** over the
+conversation), the list and the open file sit side by side; on a narrow
+panel the file replaces the list, with **Back to folder**. A refresh button
+reads the folder (and a file with no unsaved edits) again. A file that
+isn't text (an image, an archive, a program) is a preview-only note with
+the reason; a file longer than 1 MiB shows its first part, read only.
+
+A text file opens in a code view with line numbers, highlighting chosen
+from its file name, **Find** (Ctrl/Cmd+F) and a **Wrap** switch. It is read
+only until **Edit**. **Save** (or Ctrl/Cmd+S) writes it. Metro shows
+**Unsaved** while the text differs from what was opened, keeps the edits
+while you switch tabs (and marks the Files tab), and asks before you leave
+the file, open another or go up a folder: **Save**, **Discard changes** or
+**Keep editing**. A file keeps its line endings (CRLF stays CRLF). Edits
+are kept in memory only, and are gone when you sign out.
 
 - `GET /v1/spaces/{sid}/files?path=` lists a directory (default the root),
-  at most 2,000 entries. `GET /v1/spaces/{sid}/files/content?path=`
-  previews a text file, at most 256 KiB. Both say `truncated` when the
-  runner or Metro cut the result.
-- They use the same jailed `workspace.list` and `workspace.read` jobs as
-  agents, on the runner assigned to the Space, after checking your
-  membership and the assignment again. No model is called, nothing is
-  posted in a room or indexed, and there's no fallback to another runner
-  or to the server's own files. A Space without a runner gets `409`, and
-  a request the runner doesn't pick up within about 12 seconds (for
-  example while it's offline) gets `504`.
+  at most 2,000 entries, each with `name`, `type`, `size` and, from a 0.7.5
+  runner, `modified` (seconds since the epoch). `GET
+  /v1/spaces/{sid}/files/content?path=` reads a text file, at most 1 MiB,
+  and says `truncated` when the runner or Metro cut it. A whole file also
+  has `size`, `sha256` (of exactly the text shown) and `editable`. Metro
+  never edits a cut file.
+- `PUT /v1/spaces/{sid}/files/content` with `{"path", "content",
+  "expected_sha256"?}` saves one UTF-8 file, at most 1 MiB (`413
+  file_too_large` beyond). **Any current member of the Space may save**,
+  like the agents' `workspace.write` it ends up in the Space's own folder
+  on the runner. The answer is `{path, bytes, sha256}`, the new version.
+  - With `expected_sha256` (what the tab sends: the `sha256` of the version
+    you opened) the runner writes only if the file still has exactly those
+    bytes; if it was changed or removed meanwhile, nothing is written and
+    the answer is `409` with code `file_changed`. The tab then offers
+    **Reload** (drops your edits and shows the new text) or **Overwrite**
+    (saves again without `expected_sha256`). A save without it is the plain
+    `workspace.write` (create or replace).
+  - A runner older than 0.7.5 doesn't announce `files_v1` and can't check.
+    A save that asks for the check gets `409` with code
+    `conflict_check_unsupported`, nothing queued; the tab says the runner
+    can't check for changes and overwrites only after you confirm
+    (`GET /v1/spaces/{sid}/capabilities` shows `runner.files_check`).
+  - The runner jails the path exactly like `workspace.write`: relative to
+    the Space's folder, no absolute path, no `..`, no symlink anywhere in it,
+    no hard link (a hard-linked file is replaced, never written through),
+    atomic replacement.
+- Both reads and saves are the same jailed `workspace.list`,
+  `workspace.read` and `workspace.write` jobs agents use, on the runner
+  assigned to the Space, after checking your membership and the assignment
+  again, and again before the result is returned (a member who left, or a
+  runner that was replaced meanwhile, gets nothing). Outsiders get `404`.
+  No model is called, nothing is posted in a room or indexed, and there's
+  no fallback to another runner or to the server's own files. A Space
+  without a runner gets `409`, and a request the runner doesn't pick up
+  within about 12 seconds (for example while it's offline) gets `504`.
+  Because any member can save, the Space's [trust
+  boundary](deploy.md#trust-boundaries) is the same as for an agent with
+  `workspace.write`: every member can change files there.
 
 ## Usage
 

@@ -87,7 +87,7 @@ export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean; 
 }
 
 /** Expand over the conversation, or Restore the inspector's size. */
-function ExpandButton(props: { expand: WebExpand }) {
+export function ExpandButton(props: { expand: WebExpand }) {
   return (
     <If when={props.expand}>
       {x => (

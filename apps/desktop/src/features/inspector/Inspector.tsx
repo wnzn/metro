@@ -37,7 +37,7 @@ import type { Tone } from "../../ui";
 import { loadSpaceAccess } from "../meta/state";
 import { ensureSpaceAgents } from "../space/agents";
 import { contextPercent, ContextTab } from "./ContextTab";
-import { FilesTab } from "./FilesTab";
+import { FilesTab, unsavedFiles } from "./FilesTab";
 import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
 import { TasksTab } from "./TasksTab";
 import { taskInspector } from "./taskState";
@@ -133,8 +133,8 @@ export function Inspector(props: { place: InspectorPlace }) {
   // views, without remounting a tab or changing its document on resize.
   const inWindowSheet = () => !sidePanelFits() && inspectorCoversConversation();
   const tab = () => currentTab(props.place);
-  /** Expanded over the transcript: a wide window, open on the Web tab, and the person's saved Expand. */
-  const expanded = () => floating() && inspectorExpanded.on() && tab() === "web";
+  /** Expanded over the transcript: a wide window, open on the Web or Files tab, and the person's saved Expand. */
+  const expanded = () => floating() && inspectorExpanded.on() && (tab() === "web" || tab() === "files");
   effect(() => { const on = expanded(); untracked(() => { if (inspectorExpandedShown() !== on) inspectorExpandedShown.set(on); }); });
   cleanup(() => inspectorExpandedShown.set(false));
   const panel = () => floating() || inWindowSheet();
@@ -415,7 +415,7 @@ function InspectorContent(props: {
   let settingsButton: ViewRef | undefined;
   const tabs = () => visibleTabs(props.place).map(t => ({
     value: t.value, label: t.label, testID: `inspector-tab:${t.value}`,
-    attention: t.value === "runs" && activeRuns() > 0,
+    attention: t.value === "runs" && activeRuns() > 0 || t.value === "files" && props.target?.kind === "room" && unsavedFiles(props.target.spaceId) > 0,
   }));
   const choose = (t: InspectorTab) => chooseTab(props.place, t);
   const room = () => props.target?.kind === "room" ? props.target : null;
@@ -452,7 +452,7 @@ function InspectorContent(props: {
                 || !props.inDialog && modalOpen()} expand={props.expand} />
             </If>
             <If when={props.tab === "files" ? room() : null}>
-              {r => <FilesTab target={r()} caps={props.caps.value()} />}
+              {r => <FilesTab target={r()} caps={props.caps.value()} expand={props.expand} />}
             </If>
             <If when={props.tab === "tasks" ? room() : null}>
               {r => <TasksTab target={r()} store={props.tasks} runner={props.taskRunner} visible={props.visible && !appSettingsOpen()}

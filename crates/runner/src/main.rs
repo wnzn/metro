@@ -316,9 +316,14 @@ fn main() -> ExitCode {
             return ExitCode::from(75);
         }
     };
-    let features = table
-        .as_ref()
-        .map_or_else(Default::default, |_| tasks::FEATURES);
+    // Tasks only with a task table; the Files tab's contract needs none.
+    let features = table.as_ref().map_or(
+        metro_runner_ext::tasks::Features {
+            tasks_v1: false,
+            ..tasks::FEATURES
+        },
+        |_| tasks::FEATURES,
+    );
     let updates = self_update(install, &cfg).with_host(platform, features);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;

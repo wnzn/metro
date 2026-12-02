@@ -445,6 +445,7 @@ mod tests {
                     name: format!("{i:04}{}", "\u{1}".repeat(250)),
                     kind: "file",
                     size: Some(1),
+                    modified: Some(1_700_000_000),
                 })
                 .collect(),
             truncated: false,

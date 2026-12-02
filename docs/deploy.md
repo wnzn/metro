@@ -551,7 +551,10 @@ in the same or a later pull request, because only a version bump releases.
 - **Members:** everyone in a Space can read all of its rooms and threads, and
   address its agent. The agent can use the runner's tools and spawn threads
   that use them too, so every member can effectively read any file in the
-  runner's workspace. Add only people you'd give that access.
+  runner's workspace. Add only people you'd give that access. In 0.7.5
+  (in the source, not released) the Files tab also lets every member save
+  files there directly, with no agent involved (see
+  [spaces.md](spaces.md#files)).
 - **Server:** holds the SQLite data, runner and device token hashes, the
   encrypted personal API keys, the provider master key and the fallback model
   key. It is the most sensitive component. Its operator can read every Space,
