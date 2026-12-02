@@ -7,13 +7,13 @@
 //! itself, not around or inside a folder this runner keeps for itself, inside
 //! the operator's `folder_roots` when set, and not overlapping the folder of
 //! any other assignment of this runner. A job that fails any of it fails
-//! visibly. It never runs in the default folder instead, and a Chat has none.
+//! visibly. It never runs in the default folder instead.
 //!
 //! The protected folders are the workspace base of a reusable credential
-//! (default Space folders live under it), the runner config file, its skills
-//! folder, the task state folder, and the folder this program is installed
-//! in: an agent must never be able to write what configures or replaces the
-//! runner.
+//! (default Space and Chat folders live under it), the runner config file,
+//! its skills folder, the task state folder, and the folder this program is
+//! installed in: an agent must never be able to write what configures or
+//! replaces the runner.
 
 use std::path::{Path, PathBuf};
 

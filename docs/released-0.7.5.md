@@ -19,13 +19,16 @@ release the tab from Web; lending it never closes it. The tab strip scrolls
 and no longer caps the number of tabs.
 See [Agent Browser](web-search.md#the-agent-browser).
 
-## Give Chat a runner and pick a project folder
+## Give Chat a runner
 
-Open **Settings → Chat**, attach your personal or an organization runner,
-and choose a folder. Your main Chat and Chat threads share it. Supported
-tools default on once attached: Chat can read and write files, run
-commands, use MCP and skills, and start background tasks whose completion
-can wake the originating conversation. Only you can approve Chat commands.
+Open **Settings → Chat** and attach a supporting personal or organization
+runner. Chat can use its own default folder right away. Your main Chat and
+its threads share that folder. To work in a different project, choose
+**Change Folder…**. **Use Default** returns to the default folder without
+moving files. Supported tools default on once attached: Chat can read and
+write files, run commands, use MCP and skills, and start background tasks
+whose completion can wake the originating conversation. Only you can
+approve Chat commands.
 An organization runner requires Docker for Chat commands, background tasks
 and MCP; its operator can waive this for commands and tasks, not MCP.
 See [Chat runner and tools](settings.md#your-chats-runner-and-tools).

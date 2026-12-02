@@ -31,7 +31,7 @@ MCP, or for one that runs while the app is closed.
 | --- | --- | --- |
 | Credential | The Space's runner token, issued by the Space owner | A runner credential issued when the runner is registered. It starts with `metro_rt_v2_`. |
 | Serves | Exactly one Space | Only the Spaces and, in the unreleased source, Chats explicitly attached to it |
-| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; no default in Chat |
+| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; in the unreleased source, `METRO_WORKSPACE/spaces/<scope id>/` per Chat |
 | Tools | list, read, and the operator's check and MCP | list and read. Check and MCP only in a per-Space Docker sandbox ([below](#check-and-mcp-on-a-registered-runner)). |
 | Write and shell (since 0.6.3) | Yes; shell policy set by the Space owner | Yes; shell policy set by the runner's manager, with per-Space overrides |
 | Managed by | The Space owner | The runner's owner (personal) or the org admins (organization) |
