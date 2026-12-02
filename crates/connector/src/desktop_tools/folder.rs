@@ -452,12 +452,12 @@ impl Folder {
         content: &[u8],
         expected: Option<&str>,
     ) -> Result<Written, FolderError> {
-        if let Some(h) = expected {
-            if !metro_runner_ext::files::valid_sha256(h) {
-                return Err(FolderError::InvalidPath(
-                    "`expected_sha256` must be a lowercase hex SHA-256".into(),
-                ));
-            }
+        if let Some(h) = expected
+            && !metro_runner_ext::files::valid_sha256(h)
+        {
+            return Err(FolderError::InvalidPath(
+                "`expected_sha256` must be a lowercase hex SHA-256".into(),
+            ));
         }
         if content.len() > MAX_WRITE_BYTES {
             return Err(FolderError::Unsupported(format!(
