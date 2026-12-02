@@ -242,10 +242,11 @@ The rules describe the current source. For the published changes, see
   replies or mirrors; tool activity keeps its own limits. The desktop and
   web app show replies and thread results without folding; Page answer
   blocks and agent entries in message feeds also show the whole reply.
-  The terminal draws an `agent` entry in full and keeps the display limit
-  on other entry kinds, including its `thread` entry. In the app, thinking
-  summaries and tool activity stay collapsed by default, and people's
-  long messages keep their existing fold. Break long Markdown into views;
+  The terminal also draws `agent` replies and completed `thread` mirrors
+  in full. Other entries, including thread status markers, keep the display
+  limit. In the app, thinking summaries and tool activity stay collapsed
+  by default, and people's long messages keep their existing fold. Break
+  long Markdown into views;
   show content the rich renderer can't handle as plain text instead of
   dropping it. No live HTML or remote images. If the provider reports
   that it stopped the final reply at its output limit or due to content

@@ -38,8 +38,8 @@ stopped by a content filter, Metro keeps what arrived and adds a visible
 incomplete notice. A reply that was already cut by an earlier version
 can't be restored. Tool results returned to the model keep their own
 limits. The [terminal client](terminal.md#what-it-does-and-doesnt) lets
-you scroll through individual agent replies in full; its other transcript
-entries retain their display limit.
+you scroll through individual agent replies and mirrored thread results
+in full; its other transcript entries retain their display limit.
 
 **Code highlighting** (in the source, not released): a fenced code block
 is colored by the language on its opening line (` ```rust `, `ts`, `json`,

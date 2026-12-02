@@ -424,8 +424,7 @@ impl Frame<'_> {
                         .enumerate()
                         .map(|(i, line)| (if i == 0 { tone } else { Tone::Strong }, line)),
                 );
-                let text = redact(&entry.text, self.secret);
-                lines.extend(body_lines(&text, &entry.kind, width));
+                lines.extend(body_lines(&entry.text, &entry.kind, width, self.secret));
                 lines.push((Tone::Plain, String::new()));
             }
             if lines.is_empty() && app.transcript_status.is_empty() {
@@ -565,15 +564,21 @@ fn single_line(text: &str, secret: &str) -> String {
         .collect()
 }
 
-/// The wrapped body of one transcript entry. An agent's reply is the
-/// message: every line of it is reachable by scrolling. Other entries keep
-/// the display bound.
-fn body_lines(text: &str, kind: &str, width: usize) -> Vec<(Tone, String)> {
-    let limit = if kind == "agent" {
+/// The wrapped body of one transcript entry. Agent replies and their
+/// parent-room mirrors are scrollable in full; other entries stay bounded.
+fn body_lines(text: &str, kind: &str, width: usize, secret: &str) -> Vec<(Tone, String)> {
+    // The server uses `thread` for both mirrors and status markers. Match
+    // the completed result's header, not the answer text or other statuses.
+    let mirror = kind == "thread"
+        && text.split_once('\n').is_some_and(|(header, _)| {
+            header.starts_with("Thread \"") && header.ends_with(") completed:")
+        });
+    let limit = if kind == "agent" || mirror {
         usize::MAX
     } else {
         16 * 1024
     };
+    let text = redact(text, secret);
     let mut lines: Vec<(Tone, String)> = wrap(
         &text[..text.floor_char_boundary(text.len().min(limit))],
         width,
@@ -629,16 +634,39 @@ mod tests {
     fn an_agent_reply_shows_in_full_and_other_entries_keep_the_bound() {
         let text = (0..6000).map(|i| format!("line {i}\n")).collect::<String>();
         assert!(text.len() > 32 * 1024);
-        let agent = super::body_lines(&text, "agent", 40);
+        let agent = super::body_lines(&text, "agent", 40, "");
         assert!(agent.iter().any(|(_, l)| l == "line 5999"));
         assert!(!agent.iter().any(|(_, l)| l.contains("truncated")));
-        let message = super::body_lines(&text, "message", 40);
+        let message = super::body_lines(&text, "message", 40, "");
         assert!(!message.iter().any(|(_, l)| l == "line 5999"));
         assert!(
             message
                 .iter()
                 .any(|(_, l)| l == "[entry display truncated]")
         );
+    }
+
+    #[test]
+    fn only_completed_thread_mirrors_show_the_whole_reply() {
+        let body = (0..6000).map(|i| format!("line {i}\n")).collect::<String>();
+        let mirror = format!("Thread \"research\" (t1) completed:\n{body}");
+        // Classify the header before redaction, but never draw the secret.
+        let lines = body_lines(&mirror, "thread", 40, "completed");
+        assert!(lines.iter().any(|(_, line)| line == "line 5999"));
+        assert!(!lines.iter().any(|(_, line)| line.contains("completed")));
+        assert!(!lines.iter().any(|(_, line)| line.contains("truncated")));
+
+        let started = format!("Started thread \"{body}\" (t1).");
+        let failed = format!("Thread \"research\" (t1) failed:\n{mirror}");
+        for (kind, text) in [
+            ("thread", started.as_str()),
+            ("thread", failed.as_str()),
+            ("message", mirror.as_str()),
+        ] {
+            let lines = body_lines(text, kind, 40, "");
+            assert!(!lines.iter().any(|(_, line)| line == "line 5999"));
+            assert_eq!(lines.last().unwrap().1, "[entry display truncated]");
+        }
     }
 
     use super::*;

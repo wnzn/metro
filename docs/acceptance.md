@@ -17,8 +17,12 @@ hasn't been demonstrated.
   line and full Copy, collapsed thinking and tools, a whole parent-room
   mirror, and a long human message that still folds.
 - The bundled-docs check on this update passed all 22 `metro_docs` tests.
-- This does not verify every provider stop-reason mapping, or imply the
-  terminal's non-agent entries lost their display limit. Read Aloud
+- The terminal follow-up passed all 9 `metro-tui` tests, formatting,
+  strict Clippy, the real Linux PTY check with a scripted model, and all
+  22 `metro_docs` tests. The regression test checks the last line of a
+  long completed `thread` mirror and confirms that thread status entries
+  and human messages still keep the display limit.
+- This does not verify every provider stop-reason mapping. Read Aloud
   still stops at 4,096 characters. This is not a publication record.
 
 ## Source only: Metro 0.7.5 admin panel refresh
