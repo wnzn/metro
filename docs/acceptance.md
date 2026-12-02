@@ -40,6 +40,15 @@ draft-preservation checks passed. The original
 full-suite summary retained only the failed case name, so it does not
 establish that this was the exact assertion that failed then.
 
+The test-only fix holds the acknowledgement until the staged-file check,
+new attachment and new draft are in place. In a scratch old/new comparison
+with four extra virtual seconds before the staged-file assertion, the
+timed acknowledgement failed exactly that assertion and the held
+acknowledgement passed with every assertion intact. As a negative
+control, releasing the new gate early failed the same assertion.
+`nsh check` passed, and ten full-file reruns with the fix passed all
+41 tests per run (410 passes, 0 failures).
+
 ## Source only: Settings Title Case follow-up
 
 On the 0.7.5 source after the admin merge (`8342b2b`), the TypeScript

@@ -32,7 +32,7 @@ function fixture() {
   type Event = NonNullable<ReturnType<typeof w.f.state.events.get>>[number];
   type Reply = { status: number; delay?: number; body: Record<string, unknown> };
   const sent = new Map<string, Event>();
-  const replies = new Map<string, (event: Event, key: string) => Reply>();
+  const replies = new Map<string, (event: Event, key: string) => Reply | Promise<Reply>>();
   const denials = new Map<string, Reply>();
   const denied = new Set<string>();
   const uploads: string[] = [];
@@ -930,7 +930,11 @@ for (const edit of [false, true]) {
 test("accepted files retire by key after a Space is revoked and rejoined, without touching newer staging or drafts", async () => {
   const w = fixture();
   const text = "accepted before losing access";
-  w.reply(text, { addressing_note: pickup }, 9_000);
+  let releaseAck!: () => void;
+  const holdAck = new Promise<void>(resolve => { releaseAck = resolve; });
+  w.replies.set(text, event => holdAck.then(() => ({
+    status: 202, body: { ...event, addressing_note: pickup },
+  })));
   const app = await launch(w);
   const pick = async (name: string) => {
     app.onPick(() => [{ name, type: "text/plain", data: new Uint8Array([65]) }]);
@@ -942,37 +946,40 @@ test("accepted files retire by key after a Space is revoked and rejoined, withou
   await pick("unrelated.txt");
   await space(app, "side");
   await pick("accepted.txt");
-  // Timing is anchored to the app's own /spaces refresh, never to how much
-  // virtual time the waits above happened to use (that grows with machine
-  // load). The next ordinary refresh is ten seconds after the anchor; the
-  // send goes out three seconds after it, and its accepted reply comes
-  // 9.5 s later, inside the ten-second POST timeout: so the next refresh
-  // (at most 11.5 s after the anchor) always falls between the send and
-  // the reply.
+  // Confirm the normal Space refresh is running before submitting the send.
   const lists = () => app.requests().filter(r => r.method === "GET" && new URL(r.url).pathname === "/v1/spaces").length;
   const seen = lists();
   for (let i = 0; i < 400 && lists() === seen; i++) await app.clock!.runFor(100);
   expect(lists()).toBeGreaterThan(seen);
-  await app.clock!.runFor(5_000);
-  await send(app, text);
-  await app.waitUntil(() => w.sent.has(text));
-  const id = w.sent.get(text)!.id;
-  const members = w.f.state.spaces.get("side")!.members;
-  members.delete("alice");
-  // Step the clock by hand until the revoking refresh lands. A waitFor would
-  // keep moving the clock while the app settles, and under load the follow-up
-  // refresh (1.5 s later) could run before Alice is added back, leaving the
-  // next one ten seconds away. Hundred-millisecond steps keep the re-add well
-  // inside that gap whatever the machine's speed.
-  for (let i = 0; i < 150 && app.shows("id:space:side"); i++) await app.clock!.runFor(100);
-  expect(app.shows("id:space:side")).toBe(false);
-  members.add("alice");
-  await app.waitFor("id:space:side", { timeout: 6_000 });
-  await space(app, "side");
-  await app.waitFor(`id:event:${id}`);
-  await app.waitFor("id:staged:accepted.txt");
-  await pick("later.txt");
-  await app.type("id:composer", "a newer Side draft");
+  await app.type("id:composer", text);
+  // The press waits for requests to settle. Drive the UI while its response
+  // is held, then join the press after releasing that response.
+  const pressed = app.press("id:send");
+  let id: number;
+  try {
+    await app.waitUntil(() => w.sent.has(text));
+    id = w.sent.get(text)!.id;
+    const wallTime = Date.now();
+    const clock = app.clock!;
+    const members = w.f.state.spaces.get("side")!.members;
+    members.delete("alice");
+    // Make the next poll's membership refresh due without consuming the
+    // pending POST's timeout. Repeat for the rejoin once the loss is visible.
+    clock.setSystemTime(wallTime + 60_000);
+    for (let i = 0; i < 150 && app.shows("id:space:side"); i++) await clock.runFor(100);
+    expect(app.shows("id:space:side")).toBe(false);
+    members.add("alice");
+    clock.setSystemTime(wallTime + 120_000);
+    await app.waitFor("id:space:side", { timeout: 6_000 });
+    await space(app, "side");
+    await app.waitFor(`id:event:${id}`);
+    await app.waitFor("id:staged:accepted.txt");
+    await pick("later.txt");
+    await app.type("id:composer", "a newer Side draft");
+  } finally {
+    releaseAck();
+  }
+  await pressed;
   await app.waitFor("id:staged:accepted.txt", { state: "gone", timeout: 6_000 });
   expect(app.shows("id:staged:later.txt")).toBe(true);
   expect(app.value("id:composer")).toBe("a newer Side draft");
