@@ -177,7 +177,9 @@ The rules describe the current source. For the published changes, see
   Each rule is stated once. Org admins may replace the base prompt per run
   kind (room, chat, page; at most 16,384 characters, empty means Metro's
   default) through `/v1/admin/settings` and `/admin`; runs read it at
-  start. The core is never editable.
+  start. The core is never editable. **Reset to Default** is offered only
+  when the saved prompt differs from Metro's default, not because of an
+  unsaved edit.
 - **Space agents** get bounded Space, room, member and agent context;
   user-written names and descriptions are data. A run may reply, react, or
   complete with no agent message (including an empty final answer). The
@@ -1127,6 +1129,21 @@ The rules describe the current source. For the published changes, see
   in `licenses/` (`NOTICES.txt` combines them), staged by `package.py` from
   the same list as the desktop packages; the server image also keeps them in
   `/usr/share/metro/licenses`.
+- **Admin panel (`/admin`).** Its CSS tokens match the desktop theme in
+  `apps/desktop/theme/theme.json`; the browser test guards both schemes.
+  It follows the system scheme unless the admin selects Light or Dark.
+  The choice (`metro.admin.theme`) and explicit plain-HTTP consent are
+  browser-local; returning to System removes the theme choice. The
+  panel never persists the token or session in browser storage or
+  cookies. Titles, labels, buttons, tabs and badges use Title Case;
+  descriptions stay sentences. The sticky section navigation marks the
+  visible section and supports keyboard and hash links; preserve the
+  panel's own section hashes but never read credentials from a URL.
+  Managed-user search filters by name or stable ID, case-insensitively.
+  Confirmations trap and restore focus, and a new confirmation settles
+  any still-pending earlier decision as cancelled. The panel announces
+  results, respects reduced motion and uses at least 44 px controls on
+  narrow screens.
 - **Settings layout and labels.** Settings pages and Space settings tabs
   share `SettingsPageLayout` with no page-level padding or gap overrides.
   Use Title Case for page and group titles, row labels, buttons and tabs;
