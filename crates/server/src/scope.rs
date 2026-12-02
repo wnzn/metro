@@ -246,6 +246,49 @@ pub(crate) fn chat_owner_in(conn: &Connection, scope_id: &str) -> rusqlite::Resu
     .optional()
 }
 
+/// The owner of the Chat conversation `conversation` of scope `scope_id`
+/// (`main`, or one of their Chat threads), when it exists.
+pub(crate) fn chat_conversation_in(
+    conn: &Connection,
+    scope_id: &str,
+    conversation: &str,
+) -> rusqlite::Result<Option<String>> {
+    let Some(owner) = chat_owner_in(conn, scope_id)? else {
+        return Ok(None);
+    };
+    if conversation == crate::tasks::CHAT_MAIN {
+        return Ok(Some(owner));
+    }
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM chat_threads WHERE id = ?1 AND user_id = ?2)",
+        params![conversation, owner],
+        |r| r.get::<_, bool>(0),
+    )
+    .map(|exists| exists.then_some(owner))
+}
+
+/// A Chat conversation's name and whether it is a thread, for task views.
+pub(crate) fn chat_conversation_name_in(
+    conn: &Connection,
+    scope_id: &str,
+    conversation: &str,
+) -> rusqlite::Result<(Option<String>, bool)> {
+    if conversation == crate::tasks::CHAT_MAIN {
+        return Ok((Some("Chat".to_owned()), false));
+    }
+    let Some(owner) = chat_owner_in(conn, scope_id)? else {
+        return Ok((None, true));
+    };
+    let title: Option<String> = conn
+        .query_row(
+            "SELECT title FROM chat_threads WHERE id = ?1 AND user_id = ?2",
+            params![conversation, owner],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok((title, true))
+}
+
 /// How many Chats the runner serves.
 pub(crate) fn chats_attached_in(conn: &Connection, runner_id: &str) -> rusqlite::Result<i64> {
     conn.query_row(

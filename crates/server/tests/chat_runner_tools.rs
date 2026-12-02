@@ -169,6 +169,9 @@ impl Server {
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        metro_server::task_wakes::resume(state.clone())
+            .await
+            .unwrap();
         tokio::spawn(async move { axum::serve(listener, router(state)).await.unwrap() });
         Arc::new(Self {
             base,
@@ -766,4 +769,176 @@ async fn two_peoples_chats_on_one_organization_runner_stay_apart() {
         StatusCode::OK
     );
     assert!(shell.await.unwrap().contains("denied"), "denied");
+}
+
+const INSTANCE: &str = "ri-00000000000000aa";
+
+impl Server {
+    async fn report(&self, token: &str, body: Value) -> Value {
+        let r = self
+            .http
+            .post(format!("{}/v1/runner/tasks", self.base))
+            .bearer_auth(token)
+            .header(PROTOCOL, "2")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = r.status();
+        let body: Value = r.json().await.unwrap_or(Value::Null);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+}
+
+#[tokio::test]
+async fn a_task_started_in_chat_comes_back_to_that_conversation_as_a_turn_of_its_own() {
+    let s = Server::start().await;
+    let (rid, rt) = s.register(ALICE, "personal").await;
+    let features = &["folders_v1", "tasks_v1"];
+    s.setup(ALICE, &rid, &rt, features, Some("none"), "/home/ann/proj")
+        .await;
+    s.report(&rt, json!({"instance": INSTANCE, "gen": 0, "tasks": []}))
+        .await;
+
+    // The task tools are offered (switch on, tasks_v1, policy not off), and
+    // starting one needs the owner's approval like a command.
+    let me = s.clone();
+    let turn = tokio::spawn(async move {
+        ask(
+            &me,
+            ALICE,
+            r#"start do:workspace_task_start:{"command":"npm run dev","label":"dev server"}"#,
+        )
+        .await
+    });
+    let events = s.wait(ALICE, |e| e["kind"] == "shell_approval").await;
+    let approval: Value = serde_json::from_str(
+        events
+            .iter()
+            .find(|e| e["kind"] == "shell_approval")
+            .unwrap()["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(approval["background"], true);
+    assert_eq!(approval["command"], "npm run dev");
+    let offered = s.offered();
+    for t in [
+        "workspace_task_start",
+        "workspace_task_list",
+        "workspace_task_output",
+        "workspace_task_stop",
+    ] {
+        assert!(offered.contains(&t.to_owned()), "{offered:?}");
+    }
+    assert!(
+        s.last_prompt().contains("task_ended"),
+        "{}",
+        s.last_prompt()
+    );
+    let path = format!(
+        "/v1/chat/shell-approvals/{}",
+        approval["approval_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        s.post(BOB, &path, json!({"decision": "approve"})).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.post(ALICE, &path, json!({"decision": "approve"})).await.0,
+        StatusCode::OK
+    );
+    let job = s.claim(&rt, features, Some("none")).await;
+    assert_eq!(job["tool"], "workspace.task_start");
+    assert_eq!(job["scope"], "chat");
+    assert_eq!(job["folder"], "/home/ann/proj");
+    let tid = job["arguments"]["task_id"].as_str().unwrap().to_owned();
+    let sid = job["space_id"].as_str().unwrap().to_owned();
+    let running = |bytes: i64| {
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [{"id": tid, "space_id": sid,
+               "state": "running", "started_at": 1_764_633_600_000i64, "output_bytes": bytes}]})
+    };
+    s.report(&rt, running(0)).await;
+    s.answer(
+        &rt,
+        &job,
+        true,
+        &json!({"task_id": tid, "instance": INSTANCE, "gen": 1, "state": "running",
+                "tail": "ready", "output_bytes": 5})
+        .to_string(),
+    )
+    .await;
+    let reply = turn.await.unwrap();
+    assert!(
+        reply.contains(&format!("Started background task {tid}")),
+        "{reply}"
+    );
+
+    // It is listed for its owner alone, and only its owner can stop it.
+    let (status, list) = s.get(ALICE, "/v1/chat/tasks").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["tasks"][0]["id"], tid.as_str());
+    assert_eq!(list["tasks"][0]["room_name"], "Chat");
+    assert_eq!(list["tasks"][0]["agent"]["name"], "Metro");
+    assert_eq!(s.get(BOB, "/v1/chat/tasks").await.1["tasks"], json!([]));
+    let (status, _) = s
+        .post(BOB, &format!("/v1/chat/tasks/{tid}/stop"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // It fails. The end is an event in the Chat and wakes the agent in a
+    // turn of its own, as the person, with the end as its trigger.
+    let before = s.model.seen.lock().unwrap().len();
+    s.report(
+        &rt,
+        json!({"instance": INSTANCE, "gen": 1, "tasks": [{"id": tid, "space_id": sid,
+               "state": "ended", "started_at": 1_764_633_600_000i64, "output_bytes": 9,
+               "tail": "boom", "ended": {"how": "exited", "code": 1},
+               "ended_at": 1_764_633_700_000i64}]}),
+    )
+    .await;
+    let events = s.wait(ALICE, |e| e["kind"] == "task_ended").await;
+    let end = events.iter().find(|e| e["kind"] == "task_ended").unwrap();
+    let payload: Value = serde_json::from_str(end["text"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["task_id"], tid.as_str());
+    assert_eq!(payload["exit_code"], 1, "{payload}");
+    assert_eq!(payload["wake"], "run");
+    // Nobody else sees it.
+    assert!(
+        !s.events(BOB)
+            .await
+            .iter()
+            .any(|e| e["kind"] == "task_ended")
+    );
+    let end_id = end["id"].as_i64().unwrap();
+    s.wait(ALICE, |e| {
+        e["kind"] == "agent" && e["id"].as_i64().is_some_and(|i| i > end_id)
+    })
+    .await;
+    let seen = s.model.seen.lock().unwrap().clone();
+    assert!(seen.len() > before, "the agent was woken");
+    let wake = seen[before..]
+        .iter()
+        .find(|r| r.to_string().contains("task_ended"))
+        .unwrap();
+    let prompt = wake["messages"][0]["content"].to_string();
+    assert!(
+        prompt.contains("started this turn because a background task ended"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Alice"),
+        "it acts for the Chat's owner: {prompt}"
+    );
+    let user = wake["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(user.contains(&tid) && user.contains("boom"), "{user}");
+    let (_, list) = s.get(ALICE, "/v1/chat/tasks?state=ended").await;
+    assert_eq!(list["tasks"][0]["state"], "exited");
 }

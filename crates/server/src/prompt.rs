@@ -352,6 +352,9 @@ pub struct ChatInput<'a> {
     pub reaction: bool,
     /// The runner attached to this Chat, and what it offers.
     pub(crate) runner: ChatRunner<'a>,
+    /// Metro started this turn because a background task ended: whose Chat
+    /// it is (a display name, data).
+    pub woken_for: Option<&'a str>,
 }
 
 /// A personal Chat's runner, as the run sees it.
@@ -749,6 +752,12 @@ pub(crate) fn room_for(input: RoomInput<'_>, woken_for: Option<&str>) -> Prompt 
     p
 }
 
+const TASKS_CHAT: &str = " and returns its id at once; it keeps running after this turn until it exits or someone stops it. Check tasks with \
+workspace_task_list and workspace_task_output and stop one with workspace_task_stop. When a task you \
+started ends or is stopped, Metro tells you in a `task_ended` turn in the same conversation (a new turn: it \
+starts once any turn still running there has ended): it is not a person's message, so tell the person only what \
+is useful to them, and don't restart a task they stopped unless asked.";
+
 const CHAT_RUNNER: &str = "The workspace_* tools work in a folder this person chose on a runner they attached \
 to this Chat, with paths relative to it. Look there instead of guessing. Commands follow the runner's approval \
 rules, and the person decides them in this Chat.";
@@ -800,6 +809,15 @@ fn chat_runner(p: &mut Prompt, runner: &ChatRunner<'_>) {
                     p.push(Label::Tools, list);
                 }
             }
+            if offer.tasks {
+                let rules = if shell {
+                    TASKS_RULES_SHELL
+                } else {
+                    TASKS_RULES
+                };
+                p.push(Label::Tools, format!("{TASKS_START}{rules}{TASKS_CHAT}"));
+                p.offer(&crate::tools::tasks::definitions());
+            }
             // What the runner's own rules took away, without naming tools
             // that aren't offered.
             for w in &offer.withheld {
@@ -818,7 +836,20 @@ fn chat_runner(p: &mut Prompt, runner: &ChatRunner<'_>) {
 /// The prompt of a personal Chat turn, before [`Prompt::finish`].
 pub fn chat(input: ChatInput<'_>) -> Prompt {
     let mut p = Prompt::default();
-    p.push(Label::Core, core(RunKind::Chat));
+    let mut locked = core(RunKind::Chat);
+    let offers_tasks = matches!(&input.runner, ChatRunner::Offered(o) if o.tasks);
+    if offers_tasks || input.woken_for.is_some() {
+        locked.push_str("\n\n");
+        locked.push_str(TASK_NOTICE_DATA);
+    }
+    if let Some(name) = input.woken_for {
+        let name = serde_json::Value::String(name.to_owned());
+        locked.push_str(&format!(
+            "\n\nMetro started this turn because a background task ended; you act for {name} \
+             (display name), whose Chat this is."
+        ));
+    }
+    p.push(Label::Core, locked);
     p.push(Label::Base, base(RunKind::Chat, input.base));
     chat_runner(&mut p, &input.runner);
     if input.spaces {

@@ -267,6 +267,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 browser,
                 reaction: true,
                 runner: runner.as_prompt(),
+                woken_for: None,
             })
         }
     };

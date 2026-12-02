@@ -347,20 +347,15 @@ pub(crate) async fn call_allowed(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolRef {
     Runner(RunnerTool),
-    /// The background task tools.
-    #[allow(dead_code)]
-    Tasks,
 }
 
 impl Offer {
     pub fn allows(&self, tool: ToolRef) -> Result<(), String> {
-        let (ok, id) = match tool {
-            ToolRef::Runner(t) => (
-                self.tools.contains(&t),
-                switch_of(t).unwrap_or("workspace.check"),
-            ),
-            ToolRef::Tasks => (self.tasks, TASKS),
-        };
+        let ToolRef::Runner(t) = tool;
+        let (ok, id) = (
+            self.tools.contains(&t),
+            switch_of(t).unwrap_or("workspace.check"),
+        );
         if ok {
             return Ok(());
         }

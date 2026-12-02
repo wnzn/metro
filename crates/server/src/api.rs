@@ -1285,12 +1285,19 @@ pub(crate) async fn chat_turn(
                     return forget(&state, Scope::Personal, event.id).await;
                 }
             }
+            // A background task's end is routed on what it says, as a
+            // room's is.
+            let text = if event.kind == crate::db::kind::TASK_ENDED {
+                crate::agent::wake_routing_text(&event)
+            } else {
+                event.text.clone()
+            };
             routing::route_turn(
                 &state,
                 &user,
                 None,
                 &settings,
-                &event.text,
+                &text,
                 AddressedBy::Explicit,
                 None,
             )
@@ -1356,7 +1363,43 @@ async fn stopped(
             .unwrap_or(false)
 }
 
-/// Chat message `id` of `user` as stored now; `None` once deleted.
+/// Start the Chat turn a background task's end is waiting for, in the
+/// conversation (`thread`, or the main Chat) it was started from: queued in
+/// the person's line like their own messages, routed like theirs, and
+/// triggered by the `task_ended` event. Nothing is stored for it: the end's
+/// event is already in the conversation.
+pub(crate) async fn wake_chat_turn(
+    state: &AppState,
+    user: String,
+    thread: Option<String>,
+    event: Event,
+) {
+    let settings = match routing::preferences(state, &user).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!(error = %format!("{e:#}"), "reading routing settings for a Chat wake");
+            return;
+        }
+    };
+    let turn_id = crate::db::Activity::chat().id;
+    let line = crate::decisions::chat_line(&user, thread.as_deref());
+    let ((), ticket) = state.decisions.in_chat_order(&line, || ());
+    let watch = crate::decisions::Watch::chat(state, &user, event.id, Some(&turn_id));
+    tokio::spawn(chat_turn(
+        state.clone(),
+        user,
+        thread,
+        event,
+        ChatRoute::Routing(settings),
+        ticket,
+        turn_id,
+        watch,
+        Delivery::Queue,
+    ));
+}
+
+/// Chat message (or background task end) `id` of `user` as stored now;
+/// `None` once deleted.
 async fn live_chat_message(state: &AppState, user: &str, id: i64) -> Option<Event> {
     let user = user.to_owned();
     state
@@ -1365,7 +1408,8 @@ async fn live_chat_message(state: &AppState, user: &str, id: i64) -> Option<Even
             let conn = db.lock();
             let mut stmt = conn.prepare(
                 "SELECT id, kind, actor, actor_id, text, mentions, audience, activity, created_at
-                 FROM personal_events WHERE id = ?1 AND user_id = ?2 AND kind = 'message'",
+                 FROM personal_events WHERE id = ?1 AND user_id = ?2
+                   AND kind IN ('message', 'task_ended')",
             )?;
             Ok(stmt
                 .query_row(rusqlite::params![id, user], crate::db::row_event)

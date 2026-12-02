@@ -737,6 +737,7 @@ impl Db {
         crate::tasks::init(&conn)?;
         let epoch = format!("epoch_{}", uuid::Uuid::new_v4().simple());
         crate::task_wakes::init(&conn, &epoch)?;
+        crate::chat_task_wakes::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -1736,6 +1737,21 @@ impl Db {
             activity,
             at,
         ))
+    }
+
+    /// Event `id` of `user`'s Chat as stored now (any conversation of it).
+    pub(crate) fn personal_event_in(
+        conn: &Connection,
+        user_id: &str,
+        id: i64,
+    ) -> rusqlite::Result<Option<Event>> {
+        conn.query_row(
+            "SELECT id, kind, actor, actor_id, text, mentions, audience, activity, created_at
+             FROM personal_events WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
+            row_event,
+        )
+        .optional()
     }
 
     /// [`Db::append_personal_with`], only while event `trigger` of the

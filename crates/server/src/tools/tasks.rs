@@ -380,6 +380,29 @@ struct Facts {
 }
 
 fn facts_in(conn: &Connection, t: &TaskRow) -> anyhow::Result<Facts> {
+    if crate::scope::Scope::is_chat_id(&t.space_id) {
+        // A Chat's task: the conversation it started in, started by the
+        // Chat's owner, who is always there.
+        let (room, thread) =
+            crate::scope::chat_conversation_name_in(conn, &t.space_id, &t.room_id)?;
+        let stopped_by = match t.stop_reason.as_deref() {
+            Some(reason::PERSON) => t
+                .stop_by_user
+                .as_deref()
+                .map(|u| crate::tasks::display_name_in(conn, u))
+                .transpose()?,
+            Some(reason::AGENT) => Some("Metro".to_owned()),
+            _ => None,
+        };
+        return Ok(Facts {
+            room,
+            thread,
+            agent: None,
+            started_by: crate::tasks::display_name_in(conn, &t.started_by)?,
+            starter_member: true,
+            stopped_by,
+        });
+    }
     let room = crate::db::Db::room_in(conn, &t.space_id, &t.room_id)?;
     let handle = |agent: &str| -> anyhow::Result<Option<String>> {
         Ok(
@@ -720,6 +743,25 @@ impl TaskBinding {
     ) -> anyhow::Result<Assignment> {
         let sid = &self.space_id;
         let user = self.initiator.id.as_deref().ok_or(AccessChanged)?;
+        if crate::scope::Scope::is_chat_id(sid) {
+            // Your Chat: you own this conversation, and the runner,
+            // folder, switch, shell policy and the organization-runner rule
+            // all still allow background tasks.
+            if crate::scope::chat_conversation_in(conn, sid, &self.room_id)?.as_deref()
+                != Some(user)
+            {
+                return Err(AccessChanged.into());
+            }
+            match crate::chat_tools::resolve_in(conn, user)? {
+                crate::chat_tools::Access::Ready(o) if o.scope == *sid && o.tasks => {}
+                _ => return Err(AccessChanged.into()),
+            }
+            let assignment = crate::tasks::assignment_in(conn, sid)?.ok_or(AccessChanged)?;
+            if expected.is_some_and(|bound| bound != &assignment) {
+                return Err(AccessChanged.into());
+            }
+            return Ok(assignment);
+        }
         if !Db::room_member_in(conn, sid, &self.room_id, user)?
             || !crate::space_agents::get_in(conn, sid, &self.agent_id)?
                 .is_some_and(|a| a.allows(crate::space_agents::TASKS_TOOL))

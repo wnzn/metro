@@ -16,6 +16,7 @@ pub mod auth;
 pub mod browser;
 pub mod chat_clear;
 pub mod chat_runner;
+pub mod chat_task_wakes;
 pub mod chat_threads;
 pub mod chat_tools;
 pub mod compaction;

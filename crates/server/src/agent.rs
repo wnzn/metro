@@ -2083,6 +2083,9 @@ async fn execute_room_run(
     }
 }
 
+/// The agent id on a Chat's background tasks: Chat has the one agent.
+const CHAT_AGENT: &str = "chat";
+
 /// What a run's runner tools are bound to.
 #[derive(Clone)]
 struct RunnerBinding {
@@ -2965,6 +2968,18 @@ async fn execute_personal_run(
         ),
         None => None,
     };
+    // A turn a background task's end started acts for the Chat's owner by
+    // their name.
+    let owner_name = if trigger.kind == kind::TASK_ENDED {
+        let user = user_id.clone();
+        state
+            .db
+            .call(move |db| Ok(crate::tasks::display_name_in(&db.lock(), &user)?))
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     // The Chat's own runner: what its tools offer right now.
     let runner_access = if thread.is_some() {
         crate::chat_tools::resolve(&state, &user_id).await
@@ -2979,6 +2994,7 @@ async fn execute_personal_run(
             browser,
             reaction: reaction.is_some(),
             runner: runner_access.as_prompt(),
+            woken_for: (!owner_name.is_empty()).then_some(owner_name.as_str()),
         }),
         PersonalLane::Page { .. } => crate::prompt::page(&base),
     };
@@ -3090,32 +3106,60 @@ async fn execute_personal_run(
     // command isn't the run's time.
     let clock = RunClock::default();
     if let crate::chat_tools::Access::Ready(offer) = &runner_access
-        && !offer.tools.is_empty()
         && thread.is_some()
     {
-        let bound = RunnerBinding {
-            state: state.clone(),
-            space_id: offer.scope.clone(),
-            room_id: thread
-                .clone()
-                .flatten()
-                .unwrap_or_else(|| crate::tasks::CHAT_MAIN.to_owned()),
-            initiator: Author {
-                id: Some(user_id.clone()),
-                name: trigger.actor.clone(),
+        let conversation = thread
+            .clone()
+            .flatten()
+            .unwrap_or_else(|| crate::tasks::CHAT_MAIN.to_owned());
+        let initiator = Author {
+            id: Some(user_id.clone()),
+            name: if owner_name.is_empty() {
+                trigger.actor.clone()
+            } else {
+                owner_name.clone()
             },
-            turn: turn.clone(),
-            request: trigger.text.clone(),
-            clock: clock.clone(),
-            chat_user: Some(user_id.clone()),
         };
-        builder = builder.dynamic_tools(
-            offer
-                .tools
-                .iter()
-                .map(|t| runner_tool(bound.clone(), *t, offer.caps.spec(*t)))
-                .collect(),
-        );
+        let request = if trigger.kind == kind::TASK_ENDED {
+            wake_routing_text(&trigger)
+        } else {
+            trigger.text.clone()
+        };
+        if !offer.tools.is_empty() {
+            let bound = RunnerBinding {
+                state: state.clone(),
+                space_id: offer.scope.clone(),
+                room_id: conversation.clone(),
+                initiator: initiator.clone(),
+                turn: turn.clone(),
+                request: request.clone(),
+                clock: clock.clone(),
+                chat_user: Some(user_id.clone()),
+            };
+            builder = builder.dynamic_tools(
+                offer
+                    .tools
+                    .iter()
+                    .map(|t| runner_tool(bound.clone(), *t, offer.caps.spec(*t)))
+                    .collect(),
+            );
+        }
+        // Background tasks: they outlive the turn; their end comes back to
+        // this conversation as a turn of its own.
+        if offer.tasks {
+            builder = builder.dynamic_tools(crate::tools::tasks::tools(
+                crate::tools::tasks::TaskBinding {
+                    state: state.clone(),
+                    space_id: offer.scope.clone(),
+                    room_id: conversation,
+                    initiator,
+                    turn: turn.clone(),
+                    request,
+                    agent_id: CHAT_AGENT.to_owned(),
+                    clock: clock.clone(),
+                },
+            ));
+        }
     }
     // Steered messages add theirs ([`crate::steering::Steer`]).
     let mut web_provenance = None;
@@ -3174,7 +3218,13 @@ async fn execute_personal_run(
     if let Some(inbox) = &inbox {
         builder = builder.add_hook(steer_hook(&state, inbox, &turn, &key, web_provenance));
     }
-    let prompt = user_turn(&trigger, &key);
+    // A background task's end starts a turn of its own: its trigger is the
+    // end, shown as data like a room's.
+    let prompt = if trigger.kind == kind::TASK_ENDED {
+        task_turn(std::iter::once(&trigger), &key)
+    } else {
+        user_turn(&trigger, &key)
+    };
     let mut history = history(&window.events, &key);
     if let Some(anchor) = anchor.as_ref().and_then(|a| anchor_message(a, &key)) {
         history.insert(0, anchor);
