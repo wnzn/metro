@@ -78,7 +78,7 @@ Also available since 0.7.0:
 - **Runner MCP servers and skills:** several named MCP servers and an Agent Skills folder per runner, turned on or off per Space ([details](docs/runner.md#mcp-servers-and-skills)).
 - **Web app:** the server image serves the same app in a browser at `/` ([details](docs/deploy.md#the-web-app)).
 - **Editable agent prompts** for org admins in `/admin`, after Metro's locked safety rules ([details](docs/settings.md#agent-prompts-org-admins)).
-- **Usage, Files and icons:** token counts per run, a read-only browser for the Space runner's files, and icons from a pick list for Spaces, rooms, threads and Pages.
+- **Usage, Files and icons:** token counts per run, a browser for the Space runner's files, and icons from a pick list for Spaces, rooms, threads and Pages. The [unreleased source](docs/next-source.md) adds editable Files and a runner for Chat.
 
 ## Screenshots
 

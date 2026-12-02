@@ -47,8 +47,8 @@ const CLOSEST: usize = 5;
 enum Status {
     /// Describes the build the reader runs (or its release).
     Current,
-    /// The current release's notes.
-    ReleaseNotes,
+    /// The newest release notes, which may still be a draft.
+    ReleaseNotes { draft: bool },
     /// Changes after the release: in the source, not released.
     Unreleased,
 }
@@ -182,10 +182,9 @@ pub fn slug(heading: &str) -> String {
 }
 
 fn label(doc: &Doc) -> String {
-    match doc.status {
-        Status::Current => doc.file.to_owned(),
-        Status::ReleaseNotes => format!("{} (current release notes)", doc.file),
-        Status::Unreleased => format!("{} (in the source, not released)", doc.file),
+    match status_label(doc.status) {
+        Some(label) => format!("{} ({label})", doc.file),
+        None => doc.file.to_owned(),
     }
 }
 
@@ -625,11 +624,13 @@ fn snippet(text: &str, query: &str) -> String {
     out
 }
 
-fn status(s: Status) -> Option<&'static str> {
+fn status_label(s: Status) -> Option<&'static str> {
     match s {
         Status::Current => None,
-        Status::ReleaseNotes => Some("current release notes"),
-        Status::Unreleased => Some("in the source, not released"),
+        Status::ReleaseNotes { draft: false } => Some("current release notes"),
+        Status::Unreleased | Status::ReleaseNotes { draft: true } => {
+            Some("in the source, not released")
+        }
     }
 }
 
@@ -650,7 +651,7 @@ pub fn find(query: &str, limit: Option<usize>) -> Result<(Value, usize), String>
         .map(|(i, _)| {
             let s = &ix.sections[i];
             let mut v = json!({"id": s.id, "path": s.path, "snippet": snippet(&s.text, query)});
-            if let Some(st) = status(s.status) {
+            if let Some(st) = status_label(s.status) {
                 v["status"] = json!(st);
             }
             v
@@ -748,7 +749,7 @@ pub fn read(id: &str, offset: Option<usize>) -> Result<Value, ReadError> {
     if end < total {
         v["next_offset"] = json!(end);
     }
-    if let Some(st) = status(s.status) {
+    if let Some(st) = status_label(s.status) {
         v["status"] = json!(st);
     }
     Ok(v)

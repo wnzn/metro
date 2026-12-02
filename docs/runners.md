@@ -30,8 +30,8 @@ MCP, or for one that runs while the app is closed.
 | | Dedicated runner | Registered runner |
 | --- | --- | --- |
 | Credential | The Space's runner token, issued by the Space owner | A runner credential issued when the runner is registered. It starts with `metro_rt_v2_`. |
-| Serves | Exactly one Space | Each Space it's attached to, and no other |
-| Workspace | `METRO_WORKSPACE` itself | One directory per Space: `METRO_WORKSPACE/spaces/<sid>/` |
+| Serves | Exactly one Space | Only the Spaces and, in the unreleased source, Chats explicitly attached to it |
+| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; no default in Chat |
 | Tools | list, read, and the operator's check and MCP | list and read. Check and MCP only in a per-Space Docker sandbox ([below](#check-and-mcp-on-a-registered-runner)). |
 | Write and shell (since 0.6.3) | Yes; shell policy set by the Space owner | Yes; shell policy set by the runner's manager, with per-Space overrides |
 | Managed by | The Space owner | The runner's owner (personal) or the org admins (organization) |
@@ -128,7 +128,8 @@ tool root. Each Space gets its own root under it:
 ```
 
 - The runner creates `spaces/<sid>/` the first time a job arrives for that
-  Space. A claim without a valid Space id is refused.
+  Space's default folder. Jobs name a valid assignment; an unreleased
+  Chat assignment instead needs a chosen folder.
 - A list, read or write job for Space A can't reach
   `spaces/<sid-of-space-B>/` or anything else outside Space A's root. File
   access uses `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`, the same
@@ -431,8 +432,9 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
   **Delete Runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every
-  Space. Detaching it from one Space affects only that Space. Either way,
-  that Space's queued and claimed jobs fail. A command the runner has already
+  Space and (in the unreleased source) Chat. Detaching it from one
+  assignment affects only that assignment. Its queued and claimed jobs
+  fail. A command the runner has already
   started still runs until it ends or times out
   ([time limits](runner.md#time-limits)).
 - `docker volume rm metro-workspaces` deletes every Space's checkout on this

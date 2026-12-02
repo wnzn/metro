@@ -121,7 +121,7 @@ These were checked in a packaged Linux UI-validation build, with no CLI,
 separate runner or real vendor
 ([acceptance](../../docs/acceptance.md)):
 
-- **Device connection in the app:** **Settings → Model connections →
+- **Device connection in the app:** **Settings → Model Connections →
   Connect this device** asked for consent before pairing, and no device
   token was ever shown or entered. A test endpoint offered two models, and
   only the approved one was listed by **Test connection** and used. The
@@ -207,19 +207,20 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
 - Since 0.6.3, it also runs `workspace.write` and
   `workspace.shell`:
   - **Folder per Space.** **Change** under this computer's runner picks an
-    existing folder for an attached Space; **Use default** returns to the
+    existing folder for an attached Space; **Use Default** returns to the
     Space's own folder. Links and junctions, roots, the home folder
     itself, anything inside or containing Metro's data folder, and folders
     overlapping another Space's chosen folder are refused. Nothing is
     moved. A chosen folder that stops working shows why on its row and
     fails that Space's jobs visibly; there's no fallback to the default.
-  - **Shell mode.** **Settings → Runners → Shell commands** sets **Off**,
+  - **Shell mode.** **Settings → Runners → Shell Commands** sets **Off**,
     **Ask every time** (default), **Ask when Decisions flags it** or
     **Always allow**, and who approves, **Runner owner** (default) or
     **Any Space member**, with a per-Space override or **Inherit**.
     **Always allow** applies only while the runner is attached to exactly
-    one Space. Members see the effective policy, read-only, under **Space
-    settings → Runner → Shell commands**.
+    one attachment (a Space, or a Chat in the unreleased source). Members
+    see the effective policy, read-only, under **Space Settings → Runner →
+    Shell Commands**.
   - **Approval cards.** A command that needs approval shows a card with
     the command in the room's run activity, with **Approve** and **Deny**
     for eligible approvers. It expires after 10 minutes.
@@ -500,7 +501,7 @@ by automated tests. Windows and macOS weren't checked.
     No command or template contains the token. Rotate and delete are offered
     only to whoever manages the runner (its owner, or org admins). Both are
     confirmed first, with the Spaces you can see that use the runner.
-  - **Model connections:** the providers come from the server's
+  - **Model Connections:** the providers come from the server's
     `/v1/provider-catalog`, grouped by vendor in a searchable dropdown.
     **On this device** connections run inside the packaged app: **Connect
     this device** pairs it without showing a token, and **Manage
@@ -581,14 +582,15 @@ that conversation has loaded.
     [MCP servers and skills](../../docs/runner.md#mcp-servers-and-skills).
   - **Web:** searches and pages agents read and https links in the
     conversation's messages. Nothing loads until you press one. Pages open
-    in a private web view that stays on https: any other navigation is
+    in a private web view that stays on HTTPS or HTTP for recognized private
+    addresses: other navigation is
     stopped as soon as it's reported and goes back (its first request may
     already have gone out). A page's downloads are staged in Metro's data
     folder and deleted when they finish, never saved to Downloads. In the
     web app, and where no web view is available, links open in a browser
     tab. Don't open private or credential-bearing links there. Agents
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
-    **Settings → Web search → Agent browser** shows this desktop's readiness
+    **Settings → Web Search → Agent Browser** shows this desktop's readiness
     and saved sites. Public HTTPS browsing without a saved site and
     **Allow always** for public HTTPS are available since 0.7.3. In the
     source after 0.7.4 (not released): **Local and Private Sites** (on by
@@ -601,8 +603,12 @@ that conversation has loaded.
     fails the handshake shows *This
     computer’s browser can’t run agent actions yet.* there. Your own
     tabs work either way.
-  - **Files** (Spaces only): the Space runner's workspace, read only. See
-    [Files](../../docs/spaces.md#files).
+  - **Files:** browse the Space runner's workspace. In the unreleased
+    source, open editable text files and save changes; the same tab is
+    available in a Chat with an eligible runner and folder.
+    See [Files](../../docs/spaces.md#files).
+  - **Tasks:** see background task status and output and stop tasks. The
+    unreleased source also supports tasks in Chat with an eligible runner.
   - **Usage:** your tokens for this conversation, today and this month,
     and for the Space owner the Space's totals by member. See
     [Usage](../../docs/spaces.md#usage).
@@ -614,7 +620,7 @@ that conversation has loaded.
   still leaves the conversation enough reading width, the conversation
   stays clear of the inspector; once it can't, the inspector floats over
   the conversation instead of squeezing it. On a wide window the **Web**
-  tab's **Expand** fills the transcript area with the inspector and
+  tab (and **Files** in the unreleased source) has **Expand** to fill the transcript area and
   **Restore** brings the conversation back; this device remembers which. Open tabs and their pages are kept, and the message
   box stays available. While covered, the transcript is treated like the
   covered transcript on a narrow Linux window: it doesn't mark messages

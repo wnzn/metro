@@ -155,7 +155,8 @@ The rules describe the current source. For the published changes, see
   conversations get none. They read only the docs compiled into the server
   (`crate::metro_docs`; `crates/server/build.rs` bundles every `docs/*.md`
   except its `EXCLUDED` list and older release notes, picking the newest
-  `released-*.md` itself), never user data, the network or a model. A
+  `released-*.md` and marking a title ending in `(draft)` as unreleased),
+  never user data, the network or a model. A
   docs-only change (except the excluded files) therefore runs the Rust and
   container CI segments. Doc text never goes into the prompt, only one
   tools note; activity reports the query or id and what the model got (a
@@ -400,8 +401,27 @@ The rules describe the current source. For the published changes, see
   a turn in one never holds up another, and Stop ends only the running
   one. `delivery: "steer"` steers instead (see Steering); if the running
   turn ends first, the message is queued like any other.
-- Personal Chat has no direct runner, workspace or agent-thread tools;
-  reactions and web tools keep their separate rules.
+- Personal Chat can attach **one** of the owner's personal runners (including
+  the built-in runner) or an organization runner. Only the Chat owner
+  attaches, replaces, detaches or chooses its required folder; changes are
+  guarded by assignment revision. Nothing attaches a runner implicitly. The
+  main Chat and its threads share the assignment, which has no default folder.
+  Settings → Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
+  MCP, `skill.read` and `workspace.tasks` (on by default), and individual MCP
+  servers and skills. Switches never grant unsupported tools and persist
+  across detaching. Chat has no `workspace.check` or agent-thread management
+  tools. Reactions, web tools and Metro in Chat delegation keep their separate
+  rules.
+- **`/clear`** is for the main Chat or a Chat thread, never a Space or DM.
+  After confirmation it permanently deletes only that conversation's history.
+  `POST /v1/chat/clear[?thread=]` is owner-only, with no admin bypass (unknown
+  or someone else's thread: 404; a running, queued or pending turn there: 409).
+  One transaction removes events, reactions, attachment links (not library
+  files), search vectors, summaries, usage, pending decisions, task records
+  and wakes. Main-Chat reply anchors remain as `deleted` tombstones while
+  their threads exist; any summaries that covered those anchors are also
+  removed. `chat_cleared` tells readers; it is never a message, model history,
+  indexed or unread. Read positions and mutes stay.
 - **Chat threads** belong to the Chat's owner alone (no admin bypass;
   unknown is 404): a new thread, or a reply thread anchored to a main-Chat
   message or reply, one level deep. Each is its own Chat-agent conversation
@@ -409,10 +429,10 @@ The rules describe the current source. For the published changes, see
   a reply thread's history starts with its anchor unless deleted. Only the
   owner renames one. Deleting a thread is permanent and in one transaction
   removes its events, reactions, attachment links, search vectors,
-  summaries, usage and pending decisions, and stops its turns (their later
-  events are dropped, not logged as errors); a deleted anchor stays as a
-  tombstone while its thread exists. Scheduled prompts target the main
-  Chat only.
+  summaries, usage, pending decisions, task records and wakes, and stops
+  its turns (their later events are dropped, not logged as errors); a deleted
+  anchor stays as a tombstone while its thread exists. Scheduled prompts
+  target the main Chat only.
 - **Metro in Chat** can read and act as the user in their eligible Spaces.
   The per-account switch is on by default but gated on showing the notice,
   with per-Space exclusions and live access checks. Space content read goes
@@ -671,15 +691,20 @@ The rules describe the current source. For the published changes, see
 
 - `browser` in an agent's allowlist (or the person's Chat browser switch,
   both on by default since 0.7.3) can offer `browser_open`, `_snapshot`, `_click`, `_type`,
-  `_console`, `_back` and `_forward`. They run only in the **initiator's
-  own desktop app**: it claims jobs with the person's session (`POST
+  `_console`, `_back`, `_forward`, `_tabs` and `_use_tab`. They run only in
+  the **initiator's own desktop app**: it claims jobs with the person's session (`POST
   /v1/browser/claim`, host id random per start); never the server, a
   runner, another person's app or the web app. For public HTTPS browsing
-  since 0.7.3, the desktop needs a working WebView, not a saved site.
+  the desktop needs a working WebView, not a saved site.
+  **Local and Private Sites** is on by default, including a one-time account
+  migration (`browser_local_sites_v075`), with personal per-Space overrides.
+  Recognized loopback, private and link-local addresses and local/Tailscale
+  names need no saved site and follow the browser policy. With this setting
+  off a private address is refused unless explicitly saved or configured,
+  in which case it still asks.
   Saved sites are device-only and byte-bounded, with no count ceiling;
   legacy `METRO_BROWSER_DEV_ORIGINS` is read-only (at most 32, all or
-  nothing). A private development origin needs explicit local
-  configuration before asking for approval. New hosts send `configured:
+  nothing). New hosts send `configured:
   true` for old servers, `supported` after a harmless message-bridge
   handshake, and `public_always` to advertise the new job support. The
   bridge never uses `evaluate`, even where advertised. Unsupported hosts
@@ -708,10 +733,12 @@ The rules describe the current source. For the published changes, see
   (`browser_chat_default_v073`): old saved Off values cannot be
   distinguished from the old default. Later changes persist; the
   migration changes no browser policy or Space override.
-  **Ask every time** asks per exact site, once per run and host.
-  **Allow always** lets an enabled agent open any public HTTPS site without
-  asking, including sites a page links to. What it types or opens can send
-  conversation content to those sites. Private origins always ask.
+  **Ask every time** asks per exact site, once per run and host, and
+  separately per tab and run. **Allow always** lets an enabled agent open
+  public HTTPS and enabled local/private sites without asking, and use the
+  person's open tabs, including signed-in tabs. What it types or opens can
+  send conversation content to those sites. Private sites can include
+  routers, admin consoles and development servers.
   **Allow for this run** does not save a site. Automatic grants are
   separate from approvals; recheck policy at delivery, before automatic
   action and at its result. If the desktop can't read the policy, it asks
@@ -725,8 +752,8 @@ The rules describe the current source. For the published changes, see
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart. **Browser settings…** on the
-  card opens Settings → Web search → Agent browser without answering it.
-- Addresses: public HTTPS, or HTTP(S) on a configured private address
+  card opens Settings → Web Search → Agent Browser without answering it.
+- Addresses: public HTTPS, or HTTP(S) on an allowed private address
   (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
   userinfo are refused. The address field and `browser_open` accept bare
   addresses, adding HTTPS for public hosts and HTTP for local/private hosts
@@ -734,15 +761,26 @@ The rules describe the current source. For the published changes, see
   top-level navigations outside approved origins when NSH reports them.
   This is not network isolation: it doesn't prevent the initial request or
   restrict requests made by the page.
-- The app's Web tab is the browser: up to four private tabs, one per run
-  for agents, shown live with Take over (agent calls then wait up to 20 s,
-  then fail `taken_over`). Full slots refuse new tabs; never evict.
+- The app's Web tab has a scrolling tab strip, no tab-count cap and no
+  automatic eviction. An agent can open multiple tabs in a run. Opened tabs
+  remain after the run. **Take over** pauses agent actions (calls wait up to
+  20 s, then fail `taken_over`).
   The first automatic page opens the inspector's Web tab.
   Fixed DOM actions check the live origin, document and snapshot in the
   same evaluation as input and optional submit. No trusted/native input,
   arbitrary evaluation tool, security testing or screenshots. Click/type
   results give no destination metadata. Manual views stay mounted across
   inspector and conversation changes and clear on disconnect.
+- **Open tabs.** `browser_tabs` lists tab ID, owner, selection and permitted
+  site/title metadata, never page text. Ask Every Time withholds titles of
+  the person's tabs until approved; local addresses of personal tabs are
+  withheld with Local and Private Sites off or unreadable settings. Activity
+  shows a count, not titles. `browser_use_tab` follows policy and binds a
+  tab only for the run; approving it covers that tab at that origin, never
+  the origin generally. The person can Take over, Resume or Release. The
+  tab stays open on release or run end. An agent that opens a URL after
+  borrowing the person's tab opens a new one instead of navigating it.
+  Metro doesn't hook a lent page; its console isn't offered for that tab.
 - `tool_call` shows the address, ref or the typed text's length, never the
   text; `tool_result` a summary, never page text. Page content reaches the
   model only in a `<web-data>` block, never history. Metro omits recognized
@@ -780,12 +818,13 @@ The rules describe the current source. For the published changes, see
 - One runner can be attached to several Spaces, but each Space uses at most
   one runner. Only the runner's owner attaches a personal runner, and only
   to Spaces they own. Any Space owner may attach an organization runner to
-  their own Space. A registered runner gets a job only for a Space it's
-  attached to, and keeps each Space in its own `spaces/<sid>/` root.
-- A dedicated token never serves a second Space, and no job goes to a
-  runner its Space didn't explicitly choose. Don't add a server-wide runner
-  token, a fallback Space or runner, or any implicit cross-Space
-  assignment.
+  their own Space. A registered runner serves only Spaces and Chats
+  explicitly attached to it. Each Space defaults to its own `spaces/<sid>/`
+  root when using a registered runner.
+- A dedicated token never serves a second Space or a Chat, and no job goes
+  to a runner the assignment didn't explicitly choose. Don't add a
+  server-wide runner token, a fallback Space or runner, or any implicit
+  cross-assignment access.
 - A standalone runner without `METRO_WORKSPACE` uses its current
   directory, and refuses `/`.
 - **Space settings** combines General, Members, Runner, Agents and Your
@@ -799,11 +838,29 @@ The rules describe the current source. For the published changes, see
   replacing an assignment drops old work rather than transferring it.
   **Test runner** posts its listing as Runner activity in the open Space
   room, not privately in Settings, and never calls a model.
-- **Files** lets current Space members list directories and preview text on
-  their Space's assigned runner using the same jailed list/read jobs. It
-  rechecks access and assignment before returning bounded results. It never
-  uses a model, posts in a room, indexes content or falls back to another
-  runner or the server filesystem.
+- **Chosen folders.** The Space owner or Chat owner chooses the assignment's
+  folder on any supporting runner (`folders_v1`), guarded by assignment
+  revision. A Space without a choice uses its default; Chat has none.
+  The runner checks the existing absolute directory when chosen and before
+  every job: no links or reparse points, filesystem roots, home itself,
+  overlap with a protected path or another assignment, or escape from
+  configured `folder_roots`. Unset `folder_roots` permits any otherwise-valid
+  folder. Fail visibly, never fall back. Changing or clearing a choice moves
+  no files, fails in-flight jobs and ends live tasks. Rotation preserves
+  the choice; removal or replacement drops it. Only the Space owner can
+  read their chosen path; members see that it is custom. A browse result or
+  refusal never identifies another assignment or exposes its assigned path as such.
+- **Files** lets any current Space member, or the Chat owner for their own
+  Chat, list, preview and save on the assigned runner via jailed
+  list/read/write. Access and assignment are rechecked before queueing and
+  returning results. A UTF-8 file of at most 1 MiB opens read-only until
+  Edit; binary, truncated and non-UTF-8 files aren't editable. Checked Save
+  uses the opened hash (`expected_sha256`) and refuses changes with 409;
+  the owner or member can choose Reload or confirm Overwrite. Older
+  runners without `files_v1` refuse checked saves; don't silently overwrite.
+  Preserve per-line endings, BOM and final newline; if a save goes
+  unanswered, its outcome is unknown. Unsaved edits stay in memory and
+  supported quit requests prompt. No model, room post, index or fallback.
 
 #### The desktop's built-in runner
 
@@ -817,13 +874,9 @@ The rules describe the current source. For the published changes, see
   token without changing attachments; a new registration starts
   unattached. Deleting it turns it off locally and keeps its folders. Set
   up and Reconnect mark it `built_in` on the server.
-- Its owner may choose each attached Space's folder (Change / Use default).
-  A chosen folder is an existing absolute directory, not a link or reparse
-  point, a root, the home folder itself, nor inside, equal to or containing
-  Metro's data folder, and it never equals, contains or sits inside another
-  Space's chosen folder for that runner. The checks rerun before every job;
-  a failing one fails the job visibly, never falling back to the default
-  folder. Changing or clearing moves no files.
+- The built-in runner imports legacy `folders.json` choices to the server
+  only for matching assignments without a newer server choice. A failed
+  import must not silently run work in the default folder.
 - The desktop may offer its own eligible personal runner when creating a
   Space or for owner-selected existing Spaces. Submitting the checked
   Create Space choice or pressing Attach is the explicit action. These
@@ -846,8 +899,9 @@ The rules describe the current source. For the published changes, see
   read-only. Dedicated runners keep their existing check and MCP
   behaviour. The built-in runner's MCP exception is below.
 - `workspace.write` (one UTF-8 file, at most 1 MiB, parents created, atomic
-  replace) is jailed like read: Space-root relative, no absolute path,
-  `..`, symlink anywhere in the path or hard link. It never needs approval.
+  replace) is jailed like read: paths relative to the assignment's folder,
+  no absolute path, `..` or symlink in the path. Atomic replacement doesn't
+  write through a hard link. It never needs approval.
 - **Runner MCP servers and skills.** Each runner has its own config file
   (`METRO_RUNNER_CONFIG`; the built-in runner's lives in its data folder)
   with named MCP servers (JSON argv, never a shell; timeouts within the job
@@ -869,19 +923,23 @@ The rules describe the current source. For the published changes, see
     are offered.
   - Skills are read-only (no link followed, `..` refused, size-capped),
     never executed, on every runner.
-  - The built-in runner gets MCP only while attached to exactly one Space
+  - The built-in runner gets MCP only while it has exactly one attachment
     (like shell `allow`), unsandboxed as its user, and itself confirms that
-    attachment with the server before each MCP job. Registered runners keep
-    the docker rule.
+    attachment (Space or Chat) with the server before each MCP job.
+    Standalone registered runners keep the Docker rule.
 
 #### Shell
 
 - `workspace.shell` is the foreground shell tool (`/bin/sh -c`,
-  Windows `cmd.exe`), in the Space root, with a cleared environment (never
+  Windows `cmd.exe`), in the assignment's folder, with a cleared environment (never
   a Metro token). It runs on every runner, gated by the shell policy; with
   `docker` it runs in the same container with the root mounted read-write
-  and no network, without it as the runner's user in the Space root.
-- Shell runs with the runner user's access, including other Spaces'
+  and no network, without it as the runner's user in the assignment's folder.
+- Windows built-in runner commands and tasks, built-in MCP and the private
+  Use Locally server use the shared [Windows environment allowlist](docs/runner.md#shell-commands).
+  It keeps standard Windows variables such as `SystemDrive` and `APPDATA`
+  when set, never `METRO_*` credentials. Unix behavior is unchanged.
+- Shell runs with the runner user's access, including other assignments'
   folders on that machine unless sandboxed. Docs must say so, and that the
   approver choice matters.
 - **Shell policy**: `shell_mode` `off` / `approve` (default) / `classify` /
@@ -889,20 +947,27 @@ The rules describe the current source. For the published changes, see
   has one default plus per-Space overrides (null inherits), read and
   changed only by its manager; a dedicated runner has one per Space, set by
   the Space owner. Members read the effective policy. `allow` on a built-in
-  runner takes effect only while it's attached to exactly one Space, else
-  it's `approve` with `downgraded_reason`. Organization runners can't save
+  runner takes effect only with exactly one attachment (Space or Chat);
+  otherwise it's `approve` with `downgraded_reason`. Organization runners can't save
   `classify`. `owner` means the personal runner's owner, any org admin, or
-  the dedicated Space's owner; every approver must be a current Space
-  member at decision time (no admin bypass).
+  the dedicated Space's owner; every Space approver must be a current
+  Space member at decision time. Chat uses the runner's default policy;
+  only the Chat owner approves, and `classify` uses that person's Decisions
+  connection. No admin bypass.
+- For a Chat on an organization runner, shell and task starts require
+  Docker unless the operator sets `chat_unsandboxed_shell`. MCP always
+  requires Docker. Check at offer/call and on live claim; a prior report
+  or approval cannot waive the claim check. The waiver never grants MCP.
 - `classify` is one Decisions Choice (`shell_risk`, keyed `safe` /
   `unsafe`) on the runner owner's Decisions connection (dedicated: the
-  Space owner's), sent only the command, Space name and the run's trigger
+  Space owner's; Chat: the Chat owner's), sent only the command, scope
+  label and the run's trigger
   text (4,000 characters). Only `safe` at probability ≥ 0.8 runs without
   asking; anything else, including no usable connection or a failure, asks
   for approval with the reason. Never call it containment.
 - Approvals are `shell_approval` and `shell_approval_resolved` run activity
   events: never messages, model history, indexed or searchable. The
-  decision rechecks membership, eligibility and the assignment in one
+  decision rechecks live access, eligibility and the assignment in one
   transaction; first decision wins (later 409). Pending ones expire after
   10 minutes or at restart, and are cancelled on stop, any assignment
   change or Space deletion, not on token rotation. Only an approved or
@@ -913,22 +978,24 @@ The rules describe the current source. For the published changes, see
   process started just before job-object assignment can escape (known
   limit).
 
-#### Background tasks (since 0.7.4)
+#### Background tasks (Spaces since 0.7.4; Chat in 0.7.5 source)
 
 - Report sanitized runner platform (OS, version or distro, architecture,
   shell and sandbox when known) for the current runner, never the
   viewer's platform. Host metadata doesn't grant tools. The agent needs
   `workspace.tasks` and the assigned runner must advertise `tasks_v1`.
-  Only Space runs get task tools (`workspace_task_start`, `_list`,
-  `_output`, `_stop`). Start rechecks the same policy as foreground
-  shell; list/output/stop have their own live Space and binding checks.
+  Space and eligible Chat runs get task tools (`workspace_task_start`,
+  `_list`, `_output`, `_stop`). Start rechecks the same policy as foreground
+  shell; list/output/stop have their own live scope and binding checks.
   Any current member can see task tails and stop Space tasks, without
-  approval rights or admin bypass. Leaving doesn't stop a person's
+  approval rights or admin bypass; only the Chat owner sees or stops
+  Chat tasks. Leaving doesn't stop a person's
   tasks. A task outlives its initiating run; a run stop isn't a task stop.
 - States: starting, running, stopping, exited, stopped and lost. Stop
   records intent, not proof of death. Detach/replacement/revocation
   ends old assignments' records with `runner_changed`; room/thread/Space
-  deletion purges task records and pending wakes for the deletion. No
+  deletion and Chat clearing purge task records and pending wakes for that
+  conversation or scope. No
   supervision lease: transport failure leaves tasks running. Roughly two
   minutes without reports marks a task Lost on the server, not killed.
   Stop or revocation can reach it only when the runner reconnects. A
@@ -954,7 +1021,7 @@ The rules describe the current source. For the published changes, see
   only on byte-identical replay of the most recently committed page
   in the still-current authenticated paging session. There is no receipt
   history; durability is server-side.
-  Docker tasks retain the sandbox limits and mount only the Space root
+  Docker tasks retain the sandbox limits and mount only the assignment's folder
   read-write; they have the daemon's default network and can send
   workspace data to reachable destinations (including host or LAN),
   unlike foreground `workspace.shell` which keeps `--network=none`.
@@ -965,7 +1032,8 @@ The rules describe the current source. For the published changes, see
 - `task_ended` belongs to the origin conversation. Ordinary completion
   wakes deliver to the still-live starting run in that conversation at
   its next model call. Otherwise durable pending wakes can batch and
-  start the original agent as the starter in the origin. Deleted agent,
+  start the original agent as the starter in the origin (the Chat agent
+  as the owner for Chat). Deleted agent,
   departed starter or refused wake produces a visible origin note, not
   a replacement run. No separate wake when start already returns the end
   or an agent stops the task. A late Stop notice goes only to the
@@ -998,7 +1066,8 @@ The rules describe the current source. For the published changes, see
   in-flight model reads for the same session and scope.
 - The **inspector** floats over the Chat or
   a Space conversation, docked right, minimized by default to a strip of
-  facts; its tabs (Context, Tools, Web, Files, Usage, Runs) and strip facts
+  facts; its tabs (Context, Tools, Web, Files, Usage, Runs, Tasks as available)
+  and strip facts
   are a per-device checklist. It describes the conversation the composer
   writes to, and reads nothing for it until the store has loaded (verified)
   that conversation.
@@ -1009,9 +1078,9 @@ The rules describe the current source. For the published changes, see
     uncovering takes a fresh baseline without replay.
   - Its width can be dragged beyond 600 points. The conversation keeps
     its reading width clear of it while that fits; otherwise the
-    inspector floats over the conversation. On a wide window the Web
-    tab's Expand (saved per device, shown only with that tab) covers
-    the transcript with the browser and Restore uncovers it, keeping tabs
+    inspector floats over the conversation. On a wide window the Web or
+    Files tab's Expand covers the transcript and Restore uncovers it,
+    keeping tabs
     and documents mounted and the composer available. An expanded
     inspector covers the transcript exactly as the narrow case above
     (reads, notifications, speech, fresh baseline). Hidden pages (other
@@ -1058,6 +1127,20 @@ The rules describe the current source. For the published changes, see
   in `licenses/` (`NOTICES.txt` combines them), staged by `package.py` from
   the same list as the desktop packages; the server image also keeps them in
   `/usr/share/metro/licenses`.
+- **Settings layout and labels.** Settings pages and Space settings tabs
+  share `SettingsPageLayout` with no page-level padding or gap overrides.
+  Use Title Case for page and group titles, row labels, buttons and tabs;
+  descriptions, help and status use sentence case. CI runs
+  `apps/desktop/dev/check-settings-labels.mjs`; maintain its coverage
+  when adding pages or label forms.
+- **Themes and code.** Settings → Appearance → Theme starts with Metro’s
+  built-in theme. JSON themes are versioned, allow only keys from
+  `theme/theme.json` in their groups, and layer over Metro's defaults.
+  They stay in local app/browser Storage, with no theme count cap. Invalid
+  changes leave the current theme intact; failed startup application
+  falls back with a visible note. Dark, Light and System still apply.
+  Fenced message and Page code passes the sanitized fence language to
+  NSH highlighting and has Copy; the highlight palette is not a theme key.
 - **Transport.** Prefer HTTPS or SSH forwarding. The desktop and `/admin`
   require informed consent before sending a token over ordinary plain HTTP;
   runner and CLI clients warn rather than prompt. Direct loopback and

@@ -212,7 +212,7 @@ to your deployment; Metro's only built-in address is loopback.
   runner: a dedicated one with that Space's token, or a registered personal
   or organization runner that they attach. See [runners.md](runners.md) and
   [runner.md](runner.md).
-- People choose their own models in **Settings → Model providers**. To let
+- People choose their own models in **Settings → Model Connections**. To let
   them save API keys on the server, or to set a fallback model, see
   [settings.md](settings.md#operator-settings).
 - Since 0.3.2, org admins listed in
