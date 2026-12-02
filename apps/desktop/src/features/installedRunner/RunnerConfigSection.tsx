@@ -68,7 +68,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
           {message => <ProblemNote flush testID="runner-config-invalid" text={message()} />}
         </If>
         <Row align="center" gap={2} wrap>
-          <Column grow><Label heading variant="heading">MCP servers</Label></Column>
+          <Column grow><Label heading variant="heading">MCP Servers</Label></Column>
           <Action label="Refresh" testID="runner-config-refresh" variant="ghost" disabled={locked() || !!editing() || skills() || !!removing()} onPress={() => void request("GET")} />
           <Action label="Add MCP Server" testID="runner-mcp-add" variant="secondary" disabled={locked() || !!c().error || !!editing() || skills() || !!removing()}
             onPress={() => { error.set(""); editing.set({ server: null }); }} />
@@ -86,7 +86,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
               <If when={s().envKeys.length > 0}>
                 <Label variant="caption" color="muted">{`Environment keys: ${s().envKeys.join(", ")}`}</Label>
               </If>
-              <ConfirmInline testID={`runner-mcp-remove:${s().name}`} triggerLabel="Remove…" confirmLabel="Remove server"
+              <ConfirmInline testID={`runner-mcp-remove:${s().name}`} triggerLabel="Remove…" confirmLabel="Remove Server"
                 message={`Remove ${s().name} from this computer’s runner? Its tools will no longer be available through this runner.`}
                 disabled={locked() || !!editing() || skills() || (removing() !== null && removing() !== s().name)}
                 open={removing() === s().name} onOpenChange={open => removing.set(open ? s().name : null)}
@@ -104,7 +104,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
                 <Action label={c().skillsDir ? "Change Folder…" : "Choose Folder…"} testID="runner-skills-choose"
                   disabled={locked() || !!c().error || !!editing() || !!removing()} onPress={() => { error.set(""); path.set(c().skillsDir ?? ""); skills.set(true); }} />
                 <If when={c().skillsDir}>
-                  <ConfirmInline testID="runner-skills-clear" triggerLabel="Clear Folder…" confirmLabel="Clear folder"
+                  <ConfirmInline testID="runner-skills-clear" triggerLabel="Clear Folder…" confirmLabel="Clear Folder"
                     message="Stop offering skills from this folder? No files will be deleted." disabled={locked() || !!editing() || !!removing()}
                     onConfirm={() => void request("DELETE", `${configPath}/skills`)} />
                 </If>
@@ -170,7 +170,7 @@ function McpEditor(props: {
     });
   };
   return <Column gap={2} testID="runner-mcp-editor">
-    <Label heading variant="heading">{current ? `Edit ${current.name}` : "Add an MCP server"}</Label>
+    <Label heading variant="heading">{current ? `Edit ${current.name}` : "Add an MCP Server"}</Label>
     <If when={!current}>
       <Field testID="runner-mcp-name" accessibilityLabel="MCP server name" placeholder="MCP server name" value={name()}
         onChange={name.set} maxLength={40} autoFocus disabled={props.disabled} />
@@ -188,7 +188,7 @@ function McpEditor(props: {
     </Row>}</Each>
     <Action label="Add Argument" testID="runner-mcp-arg-add" variant="ghost" disabled={props.disabled || argv().length >= 256}
       onPress={() => argv.set([...argv(), { id: next++, value: "" }])} />
-    <Label variant="strong">Timeout (seconds)</Label>
+    <Label variant="strong">Timeout (Seconds)</Label>
     <Field testID="runner-mcp-timeout" accessibilityLabel="Timeout in seconds" placeholder={`Default: ${props.config.defaultTimeout}`}
       value={timeout()} disabled={props.disabled} onChange={timeout.set} />
     <Label variant="strong">Environment</Label>

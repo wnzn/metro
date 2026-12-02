@@ -8,12 +8,12 @@ current published release. See the [local verification record](acceptance.md#sou
 In the desktop app, ask an agent to open `localhost:3000` without first
 saving the site. **Local and Private Sites** starts on, including on upgrade.
 Turn it off in **Settings → Web Search → Agent Browser** or override it
-for a Space. **Ask every time** still asks before using each site.
-**Allow always** also covers enabled local and private sites, including
+for a Space. **Ask Every Time** still asks before using each site.
+**Allow Always** also covers enabled local and private sites, including
 routers, admin pages and development servers on this computer's network.
 
-You can ask an agent to use a tab you already opened. **Ask every time**
-asks separately for each tab and run. **Allow always** lets the agent use
+You can ask an agent to use a tab you already opened. **Ask Every Time**
+asks separately for each tab and run. **Allow Always** lets the agent use
 open tabs without asking, including signed-in ones. Take over, resume or
 release the tab from Web; lending it never closes it. The tab strip scrolls
 and no longer caps the number of tabs.

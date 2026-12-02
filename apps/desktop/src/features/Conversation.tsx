@@ -189,7 +189,7 @@ export function fillDraft(text: string) {
 
 // ------------------------------------------------------------------ connection
 
-export function ConnectionBanner() {
+export function ConnectionBanner({ retryLabel = "Retry now" }: { retryLabel?: string } = {}) {
   const retrying = () => {
     const s = status();
     return s.phase === "retrying" ? s : null;
@@ -206,7 +206,7 @@ export function ConnectionBanner() {
               {s().message}
             </Label>
           </Column>
-          <Action testID="retry-now" label="Retry now" onPress={retryNow} />
+          <Action testID="retry-now" label={retryLabel} onPress={retryNow} />
         </Banner>
       )}
     </If>

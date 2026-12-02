@@ -335,7 +335,7 @@ test("the owner shares a connection with chosen Spaces, others can use it withou
   await app.press(`id:sharing-save:${chat.id}`);
   await app.waitFor("text:Pick at least one Space, or choose Only me.");
   await app.press(`id:sharing-space:${chat.id}:acme`);
-  expect(text(app)).toContain("You see their requests and may pay for them");
+  expect(text(app)).toContain("You See Their Requests and May Pay for Them");
   expect(text(app)).toContain("As the owner of the endpoint, you can see what they send, and you may pay for their use. They never see its base URL, key, sign-in or device token, and can't manage it.");
   await app.press(`id:sharing-save:${chat.id}`);
   await app.waitFor(`id:sharing-notice:${chat.id}`);

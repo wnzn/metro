@@ -134,10 +134,10 @@ export function ReorderButtons(props: {
 }) {
   return (
     <View class="shrink-0 flex-row items-center gap-(--space-1)" testID={props.testID}>
-      <IconButton icon="chevron-up" accessibilityLabel={`Move ${props.label} up`} tooltip="Move up"
+      <IconButton icon="chevron-up" accessibilityLabel={`Move ${props.label} Up`} tooltip="Move Up"
         testID={props.upTestID ?? (props.testID ? `${props.testID}:up` : undefined)}
         disabled={props.disabled || !props.canMoveUp} onPress={() => props.onMove(-1)} />
-      <IconButton icon="chevron-down" accessibilityLabel={`Move ${props.label} down`} tooltip="Move down"
+      <IconButton icon="chevron-down" accessibilityLabel={`Move ${props.label} Down`} tooltip="Move Down"
         testID={props.downTestID ?? (props.testID ? `${props.testID}:down` : undefined)}
         disabled={props.disabled || !props.canMoveDown} onPress={() => props.onMove(1)} />
     </View>

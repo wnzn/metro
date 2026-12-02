@@ -198,7 +198,7 @@ export function ProvidersSettings() {
                 </PageHeader>
                 <AddConnection />
                 <If when={adding().step === "closed"}>
-                  <ModelOnboarding />
+                  <ModelOnboarding title="Add a Model to Start Chatting" methodTitle={(name) => titleCase(name).replace("Metro-Connector", "metro-connector")} />
                 </If>
                 <ConnectionList />
               </SettingsStack>
@@ -364,18 +364,18 @@ export function connectionProblem(c: ProviderConnection): Problem | null {
       // The web app can't pair a device: that's done in the desktop app.
       if (!desktopOnly.bridge()) return { text: `No device is paired yet. Pairing: ${DESKTOP_ONLY.toLowerCase()}.`, tone: "warning" };
       return packaged()
-        ? { text: "This device isn't set up here yet.", tone: "warning", fix: { label: "Set up here", run: () => void rotateDeviceToken(c.id) } }
-        : { text: "No device is paired yet.", tone: "warning", fix: { label: "New device token", run: () => void rotateDeviceToken(c.id) } };
+        ? { text: "This device isn't set up here yet.", tone: "warning", fix: { label: "Set Up Here", run: () => void rotateDeviceToken(c.id) } }
+        : { text: "No device is paired yet.", tone: "warning", fix: { label: "New Device Token", run: () => void rotateDeviceToken(c.id) } };
     }
     if (v === "offline") {
       const tail = c.isDefault && connectionCapability(c) === "chat" ? " Runs you start fail until it's back; Metro never switches to another connection." : "";
-      if (packaged() && localConnections()[c.id]) return { text: `This computer isn't serving it right now.${tail}`, tone: "warning", fix: { label: "Open setup", run: () => void rotateDeviceToken(c.id) } };
+      if (packaged() && localConnections()[c.id]) return { text: `This computer isn't serving it right now.${tail}`, tone: "warning", fix: { label: "Open Setup", run: () => void rotateDeviceToken(c.id) } };
       return { text: packaged() || isWebApp() ? `The computer it's paired with is offline.${tail}` : `metro-connector isn't running. Start it with metro-connector run.${tail}`, tone: "warning" };
     }
   }
-  if (listing?.state === "error") return { text: listing.message, tone: listing.offline ? "warning" : "danger", fix: { label: "Try again", run: () => void fetchModels(c.id) } };
+  if (listing?.state === "error") return { text: listing.message, tone: listing.offline ? "warning" : "danger", fix: { label: "Try Again", run: () => void fetchModels(c.id) } };
   const p = providerById(c.providerId);
-  if (!device && p?.requiresKey && !c.hasKey) return { text: "It needs an API key.", tone: "warning", fix: { label: "Add key", run: () => openDetails(c.id) } };
+  if (!device && p?.requiresKey && !c.hasKey) return { text: "It needs an API key.", tone: "warning", fix: { label: "Add Key", run: () => openDetails(c.id) } };
   return null;
 }
 
@@ -391,7 +391,7 @@ function menuItems(c: ProviderConnection, inDetails: boolean): MoreMenuItem[] {
   if (!c.isDefault) {
     items.push({
       id: `connection-make-default:${c.id}`,
-      label: `Make default for ${capabilityWord(cap)}`,
+      label: `Make Default for ${titleCase(CAPABILITY_LABEL[cap])}`,
       disabled: busy,
       onPress: () =>
         void updateConnection(
@@ -402,7 +402,7 @@ function menuItems(c: ProviderConnection, inDetails: boolean): MoreMenuItem[] {
     });
   }
   if (device || provider?.listsModels !== false) {
-    items.push({ id: `connection-models:${c.id}`, label: device && !isVoiceCapability(cap) ? "Test connection" : "Refresh models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
+    items.push({ id: `connection-models:${c.id}`, label: device && !isVoiceCapability(cap) ? "Test Connection" : "Refresh Models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
   }
   items.push({
     id: `connection-sharing:${c.id}`,
@@ -467,7 +467,7 @@ function ConnectionList() {
             </If>
             <Each of={capabilityGroups(list())} key={(g) => g.capability}>
               {(g) => (
-                <SettingsGroup title={CAPABILITY_LABEL[g().capability]} description={GROUP_PURPOSE[g().capability]} testID={`connection-group:${g().capability}`}>
+                <SettingsGroup title={titleCase(CAPABILITY_LABEL[g().capability])} description={GROUP_PURPOSE[g().capability]} testID={`connection-group:${g().capability}`}>
                   <Each of={g().items} key={(c) => c.id}>
                     {(c) => <ConnectionRow connection={c()} />}
                   </Each>
@@ -539,7 +539,7 @@ function ConnectionDetails(props: {
   return (
     <Column testID={`connection-details:${c().id}`}>
       <Column gap={3}>
-        <BackLink testID="connection-back" label="Model connections" onPress={back} />
+        <BackLink testID="connection-back" label="Model Connections" onPress={back} />
         <ConnectionHeading testID={`connection-heading:${c().id}`} mark={markOf(c())} name={c().name} isDefault={c().isDefault} status={connectionStatus(c())}>
           <MoreMenu testID={`connection-menu:${c().id}`} accessibilityLabel={`More for ${c().name}`} items={menuItems(c(), true)} />
         </ConnectionHeading>
@@ -701,7 +701,7 @@ function EndpointSection(props: { connection: ProviderConnection; feedback: (val
             <ActionBar>
               <Action label="Cancel" variant="ghost" disabled={busy() || check()} onPress={() => { dismissEndpointCheck(id); editing.set(false); props.feedback(null); }} />
               <Action label="Test and Save" variant="primary" testID={`endpoint-save:${id}`} busy={busy()}
-                busyLabel={providerBusy() === `endpoint-refresh:${id}` ? "Refreshing models…" : "Testing and saving…"}
+                busyLabel={providerBusy() === `endpoint-refresh:${id}` ? "Refreshing Models…" : "Testing and Saving…"}
                 disabled={!revision() || !value() || value() === current() || !!check() || catalogError() !== null || (!!providerBusy() && !busy())} onPress={() => void submit()} />
             </ActionBar>
           </Column>
@@ -734,7 +734,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
       testID={`models-section:${c().id}`}
     >
       <If when={models().length === 0 && listing()?.state !== "loading"}>
-        <SettingRow label={lists() ? "No Models Yet" : "No models yet: add the one you want"} description={device() ? "They're listed once its device is online." : undefined} />
+        <SettingRow label="No Models Yet" description={device() ? "They're listed once its device is online." : !lists() ? "Add the one you want." : undefined} />
       </If>
       <Each of={models()} key={(m) => m.modelId}>
         {(m) => <ModelRow connection={c()} model={m()} />}
@@ -830,7 +830,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
         control={
           <Toggle
             testID={`model-enabled:${key()}`}
-            label={m().isDefault ? `${m().displayName} is the default model and stays on` : `Offer ${m().displayName}`}
+            label={m().isDefault ? `Default Model: ${m().displayName}` : `Offer ${m().displayName}`}
             checked={m().enabled}
             disabled={busy() || m().isDefault}
             onChange={(on) => void patchConnectionModel(c().id, { model_id: m().modelId, enabled: on })}
@@ -1227,7 +1227,7 @@ function SharingSection(props: { connection: ProviderConnection }) {
       <If
         when={sharingOpen() === c().id}
         else={
-          <SettingRow label={shareStateOf(c()) ? SHARE_TEXT[shareStateOf(c())!] : "Private"} description={summary()}>
+          <SettingRow label={shareStateOf(c()) ? titleCase(SHARE_TEXT[shareStateOf(c())!]) : "Private"} description={summary()}>
             <Action testID={`connection-sharing-open:${c().id}`} label="Manage Sharing…" compact disabled={!!providerBusy()} onPress={() => void openSharing(c().id)} />
           </SettingRow>
         }
@@ -1357,7 +1357,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
   };
   return (
     <Column gap={3} testID={`sharing:${c().id}`}>
-      <Label variant="strong">{preset() ? "Share a bring-your-own preset" : "Who can use this connection"}</Label>
+      <Label variant="strong">{preset() ? "Share a Bring-Your-Own Preset" : "Who Can Use This Connection"}</Label>
       <If when={preset()}>
         <Banner
           variant="inline"
@@ -1430,7 +1430,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
                 variant="inline"
                 tone="warning"
                 testID={`sharing-warning:${c().id}`}
-                title={preset() ? undefined : "You see their requests and may pay for them"}
+                title={preset() ? undefined : "You See Their Requests and May Pay for Them"}
                 message={
                   preset()
                     ? "People you share the preset with get a setup to copy, with nothing of yours in it. Their requests go to their own sign-in, never through yours."
@@ -1660,7 +1660,7 @@ function NoApprovedVoiceEndpoint(props: { provider: CatalogProvider }) {
       variant="inline"
       tone="warning"
       testID="provider-no-approved-endpoint"
-      title="No approved endpoint yet"
+      title="No Approved Endpoint Yet"
       message={message()}
       action={device() && desktopOnly.bridge()
         ? <Action testID="provider-use-device" label="Use This Computer Instead" onPress={() => adding.set({ step: "form", providerId: device()!.id })} />

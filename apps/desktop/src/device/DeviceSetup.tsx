@@ -85,7 +85,7 @@ export function HelperStatus() {
           tone={h().phase === "checking" ? "neutral" : "warning"}
           testID="device-helper-status"
           message={t()}
-          action={h().phase !== "checking" ? <Action testID="device-helper-retry" label="Check again" variant="ghost" onPress={() => void refreshHelper()} /> : undefined}
+          action={h().phase !== "checking" ? <Action testID="device-helper-retry" label="Check Again" variant="ghost" onPress={() => void refreshHelper()} /> : undefined}
         />
       )}
     </If>
@@ -173,20 +173,20 @@ function Consent(props: { connectionId: string; connectionName: string; kind: st
   };
   return (
     <SettingsGroup
-      title="Pair this computer"
-      description="Read what pairing means, then agree. Nothing is issued until you press Pair this computer."
+      title="Pair This Computer"
+      description="Read what pairing means, then agree. Nothing is issued until you press Pair This Computer."
       testID="device-consent"
     >
       <SettingRow
-        label="A device token, kept here"
+        label="A Device Token, Kept Here"
         description={`Metro's device helper on this computer gets a device token for “${props.connectionName}” from ${server()} and keeps it on this computer. You never see or copy it.`}
       />
       <SettingRow
-        label="Requests pass through this computer"
+        label="Requests Pass Through This Computer"
         description="While Metro is open and signed in, requests sent through this connection (yours, and those of anyone you share it with) and their answers pass through this computer, using your sign-in or key and your credits."
       />
-      <SettingRow label="Your sign-in or key stays here" description={credentialWords(props.kind)} />
-      <SettingRow label="You stay in control" description="Only the models you approve here can be used. You can sign out, re-pair or forget this computer at any time." />
+      <SettingRow label="Your Sign-In or Key Stays Here" description={credentialWords(props.kind)} />
+      <SettingRow label="You Stay in Control" description="Only the models you approve here can be used. You can sign out, re-pair or forget this computer at any time." />
       <If when={endpoint}>
         <SettingRow label="Endpoint URL" description={endpointWords(props.kind)} stacked>
           <Field
@@ -199,13 +199,13 @@ function Consent(props: { connectionId: string; connectionName: string; kind: st
           />
         </SettingRow>
       </If>
-      <SettingRow label={`I agree to pair this computer for “${props.connectionName}”`}>
-        <Toggle testID="device-consent-agree" label={`I agree to pair this computer for “${props.connectionName}”`} checked={agreed()} onChange={agreed.set} />
+      <SettingRow label={`I Agree to Pair This Computer for “${props.connectionName}”`}>
+        <Toggle testID="device-consent-agree" label={`I Agree to Pair This Computer for “${props.connectionName}”`} checked={agreed()} onChange={agreed.set} />
       </SettingRow>
       <Row padX={4} padY={3} justify="end">
         <Action
           testID="device-pair"
-          label="Pair this computer"
+          label="Pair This Computer"
           busyLabel="Pairing…"
           busy={pairBusy() === `pair:${props.connectionId}`}
           disabled={!agreed() || !!pairBusy() || (endpoint && !baseUrl().trim())}
@@ -252,7 +252,7 @@ function Credentials(props: { connectionId: string; kind: string; local: LocalCo
         when={props.kind === "device-openai-oauth"}
         else={
           <SettingsGroup
-            title={props.kind === "device-claude-code" ? "Anthropic API key" : "Endpoint key"}
+            title={props.kind === "device-claude-code" ? "Anthropic API Key" : "Endpoint Key"}
             description={
               props.kind === "device-claude-code"
                 ? "Saved on this computer only, for the Claude Code CLI installed here. Metro's server never receives it."
@@ -260,7 +260,7 @@ function Credentials(props: { connectionId: string; kind: string; local: LocalCo
             }
             testID="device-credentials"
           >
-            <SettingRow label="API key" stacked>
+            <SettingRow label="API Key" stacked>
               <Field
                 testID="device-api-key"
                 accessibilityLabel="API key, saved on this computer only"
@@ -273,14 +273,14 @@ function Credentials(props: { connectionId: string; kind: string; local: LocalCo
               />
             </SettingRow>
             <If when={isEndpointKind(props.kind)}>
-              <SettingRow label="This endpoint needs no key" description="For a local server that takes no key.">
-                <Toggle testID="device-no-key" label="This endpoint needs no key" checked={keyless()} onChange={keyless.set} />
+              <SettingRow label="This Endpoint Needs No Key" description="For a local server that takes no key.">
+                <Toggle testID="device-no-key" label="This Endpoint Needs No Key" checked={keyless()} onChange={keyless.set} />
               </SettingRow>
             </If>
             <Row padX={4} padY={3} justify="end">
               <Action
                 testID="device-save-key"
-                label={keyless() ? "Continue without a key" : "Save key on this computer"}
+                label={keyless() ? "Continue Without a Key" : "Save Key on This Computer"}
                 busyLabel="Saving…"
                 busy={pairBusy() === `signin:${props.connectionId}`}
                 disabled={!!pairBusy() || (!keyless() && !key().trim())}
@@ -299,8 +299,8 @@ function Credentials(props: { connectionId: string; kind: string; local: LocalCo
           <Row padX={4} padY={3} justify="end">
             <Action
               testID="device-sign-in"
-              label={failed() ? "Retry ChatGPT sign-in" : "Sign in with ChatGPT"}
-              busyLabel="Preparing sign-in…"
+              label={failed() ? "Retry ChatGPT Sign-In" : "Sign in with ChatGPT"}
+              busyLabel="Preparing Sign-In…"
               busy={pairBusy() === `signin:${props.connectionId}`}
               disabled={!!pairBusy()}
               variant="primary"
@@ -324,13 +324,13 @@ function SigningIn(props: { connectionId: string; local: LocalConnection | undef
     return "Open your browser to continue signing in.";
   };
   return (
-    <SettingsGroup title="Finish signing in" description={description()} testID="device-signing-in">
+    <SettingsGroup title="Finish Signing in" description={description()} testID="device-signing-in">
       <Row padX={4} padY={3} gap={2} wrap>
         <If when={login()?.browserReady && login()?.browser && login()?.browser !== "opening"}>
-          <Action testID="device-open-signin" label="Open browser" variant="ghost" disabled={!!pairBusy()} onPress={() => void manageLoginHere(props.connectionId, "open")} />
+          <Action testID="device-open-signin" label="Open Browser" variant="ghost" disabled={!!pairBusy()} onPress={() => void manageLoginHere(props.connectionId, "open")} />
         </If>
-        <Action testID="device-cancel-signin" label="Cancel sign-in" variant="ghost" disabled={!!pairBusy()} onPress={() => void manageLoginHere(props.connectionId, "cancel")} />
-        <Action testID="device-signin-check" label="Check now" variant="ghost" onPress={() => void refreshHelper()} />
+        <Action testID="device-cancel-signin" label="Cancel Sign-In" variant="ghost" disabled={!!pairBusy()} onPress={() => void manageLoginHere(props.connectionId, "cancel")} />
+        <Action testID="device-signin-check" label="Check Now" variant="ghost" onPress={() => void refreshHelper()} />
       </Row>
     </SettingsGroup>
   );
@@ -357,14 +357,14 @@ function Models(props: { connectionId: string; kind: string; current: string[]; 
   };
   return (
     <SettingsGroup
-      title="Approve models"
+      title="Approve Models"
       description={isVoiceKind(props.kind)
         ? "Metro can use only the models you approve here, from this computer. Many voice servers don't list their models: enter the one yours uses."
         : "Metro can use only the models you approve here, from this computer. You can change them later."}
       testID="device-models"
     >
       <If when={list()?.state === "loading"}>
-        <SettingRow label="Asking the provider for its models, from this computer…" />
+        <SettingRow label="Loading Models" description="Asking the provider for its models, from this computer…" />
       </If>
       <If when={list()?.state === "error" ? (list() as { message: string }).message : null}>
         {(m) => (
@@ -380,17 +380,17 @@ function Models(props: { connectionId: string; kind: string; current: string[]; 
           </SettingRow>
         )}
       </Each>
-      <SettingRow label="Another model ID" stacked>
+      <SettingRow label="Another Model ID" stacked>
         <Row gap={2} align="center">
           <Field testID="device-model-manual" accessibilityLabel="Model ID to approve" value={manual()} onChange={manual.set} placeholder={voiceModelHint(props.kind)} grow maxLength={200} onSubmit={addManual} />
           <Action testID="device-model-add" label="Add" variant="ghost" disabled={!manual().trim()} onPress={addManual} />
         </Row>
       </SettingRow>
       <Row padX={4} padY={3} gap={2} justify="end">
-        <Action testID="device-models-refresh" label="List again" variant="ghost" disabled={list()?.state === "loading"} onPress={() => void listModelsHere(props.connectionId)} />
+        <Action testID="device-models-refresh" label="List Again" variant="ghost" disabled={list()?.state === "loading"} onPress={() => void listModelsHere(props.connectionId)} />
         <Action
           testID="device-models-save"
-          label={chosen().length === 0 ? "Approve models" : `Approve ${chosen().length} model${chosen().length === 1 ? "" : "s"}`}
+          label={chosen().length === 0 ? "Approve Models" : `Approve ${chosen().length} Model${chosen().length === 1 ? "" : "s"}`}
           busyLabel="Saving…"
           busy={pairBusy() === `models:${props.connectionId}`}
           disabled={!!pairBusy() || chosen().length === 0}
@@ -422,7 +422,7 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
   const badge = () => localBadge(props.connection);
   return (
     <Column gap={6}>
-      <SettingsGroup title="On this computer" testID="device-ready">
+      <SettingsGroup title="On This Computer" testID="device-ready">
         <SettingRow label="State" description={`${WORKER_TEXT[props.connection.worker] ?? props.connection.worker}${props.connection.detail ? ` ${props.connection.detail}` : ""}`}>
           <Badge testID={`device-local-state:${id()}`} tone={badge().tone} label={badge().label} />
         </SettingRow>
@@ -434,7 +434,7 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
           )}
         </If>
         <If when={changingUrl()}>
-          <SettingRow label="New endpoint URL" description="Changing it deletes the key saved for the old one; you enter a key again." stacked>
+          <SettingRow label="New Endpoint URL" description="Changing it deletes the key saved for the old one; you enter a key again." stacked>
             <Row gap={2} align="center">
               <Field testID="device-endpoint-new" accessibilityLabel="New endpoint URL" value={newUrl()} onChange={newUrl.set} grow maxLength={2048} />
               <Action
@@ -447,14 +447,14 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
             </Row>
           </SettingRow>
         </If>
-        <SettingRow label="Approved models" description={props.connection.models.join(", ")}>
+        <SettingRow label="Approved Models" description={props.connection.models.join(", ")}>
           <Action testID="device-models-edit" label={editing() ? "Close" : "Change…"} variant="ghost" onPress={() => editing.set(!editing())} />
         </SettingRow>
         <If
           when={isVoiceKind(props.connection.kind)}
           else={
-            <SettingRow label="Test connection" description="Asks the Metro server for this connection's models; it answers through this computer while it's serving.">
-              <Action testID="device-test" label="Test connection" busyLabel="Testing…" busy={listing()?.state === "loading"} onPress={() => void fetchModels(id())} />
+            <SettingRow label="Test Connection" description="Asks the Metro server for this connection's models; it answers through this computer while it's serving.">
+              <Action testID="device-test" label="Test Connection" busyLabel="Testing…" busy={listing()?.state === "loading"} onPress={() => void fetchModels(id())} />
             </SettingRow>
           }
         >
@@ -464,7 +464,7 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
               ? `Choose “${props.connectionName}” in Speech to text, then record a test. It goes through this computer while Metro is open.`
               : `Choose “${props.connectionName}” in Text to speech, then play a sample. It goes through this computer while Metro is open.`}
           >
-            <Action testID="device-voice-test" label={props.connection.kind === "device-transcription" ? "Open Speech to text" : "Open Text to speech"}
+            <Action testID="device-voice-test" label={props.connection.kind === "device-transcription" ? "Open Speech to Text" : "Open Text to Speech"}
               onPress={() => openSettings(voicePage(props.connection.kind))} />
           </SettingRow>
         </If>
@@ -474,11 +474,11 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
         <Models connectionId={id()} kind={props.connection.kind} current={props.connection.models} onDone={() => editing.set(false)} />
       </If>
 
-      <SettingsGroup title="This computer" description="These change this computer only, except Forget, which also revokes its device token.">
+      <SettingsGroup title="This Computer" description="These change this computer only, except Forget, which also revokes its device token.">
         <Row padX={4} padY={3} gap={2} wrap>
-          <Action testID="device-signout" label="Sign out here…" disabled={!!pairBusy()} onPress={() => confirm.set("signout")} />
-          <Action testID="device-rotate" label="Re-pair…" disabled={!!pairBusy()} onPress={() => confirm.set("rotate")} />
-          <Action testID="device-forget" label="Forget this computer…" variant="destructive" disabled={!!pairBusy()} onPress={() => confirm.set("forget")} />
+          <Action testID="device-signout" label="Sign Out Here…" disabled={!!pairBusy()} onPress={() => confirm.set("signout")} />
+          <Action testID="device-rotate" label="Re-Pair…" disabled={!!pairBusy()} onPress={() => confirm.set("rotate")} />
+          <Action testID="device-forget" label="Forget This Computer…" variant="destructive" disabled={!!pairBusy()} onPress={() => confirm.set("forget")} />
         </Row>
         <If when={confirm()}>
           {(what) => (
@@ -498,7 +498,7 @@ function Ready(props: { connection: LocalConnection; connectionName: string }) {
                 <Action label="Cancel" variant="ghost" onPress={() => confirm.set(null)} />
                 <Action
                   testID={`device-confirm-${what()}-now`}
-                  label={what() === "rotate" ? "Re-pair" : what() === "forget" ? "Forget and revoke" : "Sign out"}
+                  label={what() === "rotate" ? "Re-Pair" : what() === "forget" ? "Forget and Revoke" : "Sign Out"}
                   variant="danger"
                   busy={!!pairBusy()}
                   onPress={() => {

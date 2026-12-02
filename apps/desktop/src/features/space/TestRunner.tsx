@@ -7,7 +7,7 @@ import { signal } from "nsh";
 import { activeRoom, activeSpaceId, actionError, demoPending, mainPlace, runDemo, status } from "../../store";
 import { Action, Column, Label } from "../../ui";
 
-export const TEST_RUNNER_LABEL = "Test runner";
+export const TEST_RUNNER_LABEL = "Test Runner";
 export const TEST_RUNNER_DESCRIPTION = "Lists the workspace on this Space's runner; no model is used";
 
 /** Why the runner of Space `sid` can't be tested now, or null when it can. */

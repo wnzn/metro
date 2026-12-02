@@ -1187,12 +1187,12 @@ test("Agent browser settings: Local and Private Sites is on by default and saved
   expect(app.texts().join(" ")).toContain("reaches routers, admin pages and dev servers on this computer’s network");
   expect(app.texts().join(" ")).toContain("list your open tabs with their titles and act in any of them, including ones you’re signed in to");
   expect(app.texts()).toContain("Local and Private Sites in Acme");
-  expect(app.texts()).toContain("As above (On)");
+  expect(app.texts()).toContain("As Above (On)");
   // Off for this person.
   await app.press("id:browser-local-sites");
   await app.waitUntil(() => prefs.local_sites === false);
   expect(prefs).toMatchObject({ local_sites: false, mode: "approve", personal_chat: true });
-  await app.waitFor("text:As above (Off)");
+  await app.waitFor("text:As Above (Off)");
   // On in one Space, whatever the default says.
   await app.press("id:browser-local-space:acme");
   await app.press("text:On");

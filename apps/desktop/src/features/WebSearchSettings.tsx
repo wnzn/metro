@@ -176,7 +176,7 @@ function Computer(props: { model: WebSearchSettingsModel; state: LocalWebSearch 
         </If>
         <If when={s().keysError}>
           <ProblemNote flush text="Your saved web search keys can't be read. Searches and tests aren't sent. Reset the keys, then add them again." testID="websearch-keys-error" />
-          <ConfirmInline testID="websearch-reset-keys" triggerLabel="Reset Saved Keys…" confirmLabel="Reset saved keys"
+          <ConfirmInline testID="websearch-reset-keys" triggerLabel="Reset Saved Keys…" confirmLabel="Reset Saved Keys"
             message="Delete every saved web search key for this account on this computer? This can't be undone."
             disabled={m.busy() || s().endpointsError} onConfirm={() => { dismiss(); void m.resetKeys(); }} />
         </If>
@@ -239,9 +239,9 @@ function ProviderRow(props: {
           <MoreMenu testID={`websearch-menu:${id}`} accessibilityLabel={`${name} actions`}
             triggerRef={(node) => { menu = node; }}
             items={[
-              { id: `websearch-edit:${id}`, label: p().keySaved ? "Replace key…" : "Add key…",
+              { id: `websearch-edit:${id}`, label: p().keySaved ? "Replace Key…" : "Add Key…",
                 disabled: props.blocked || props.state.keysError, onPress: () => props.setEdit(true) },
-              { id: `websearch-test:${id}`, label: p().enabled ? "Test provider" : "Enable provider to test",
+              { id: `websearch-test:${id}`, label: p().enabled ? "Test Provider" : "Enable Provider to Test",
                 disabled: !m.canTest() || props.blocked || !props.state.enabled || !p().enabled || props.state.keysError || (!p().keyless && !p().keySaved),
                 onPress: () => void m.test(id) },
               { id: `websearch-clear:${id}`, label: "Try Again Now",
@@ -260,7 +260,7 @@ function ProviderRow(props: {
           <KeyEditor id={id} busy={m.busy()} onCancel={closeEditor} onSave={(key) => { closeEditor(); void m.saveKey(id, key); }} />
         </If>
         <ConfirmInline testID={`websearch-remove-confirm:${id}`} open={props.removing} onOpenChange={props.setRemoval}
-          returnFocus={() => menu} confirmLabel="Remove key" disabled={props.blocked || props.state.keysError}
+          returnFocus={() => menu} confirmLabel="Remove Key" disabled={props.blocked || props.state.keysError}
           message={`Remove your ${name} key? ${p().keyless ? "When used, this provider will run without a key." : `${name} can't search without it.`}`}
           onConfirm={() => { props.setRemoval(false); void m.removeKey(id); }} />
         </>

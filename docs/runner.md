@@ -422,17 +422,17 @@ locale, certificate and proxy settings.
 
 The server decides for each call, before any job reaches the runner:
 
-| Mode | Label before 0.7.4 | Label since 0.7.4 | What a call does |
+| Mode | Label before 0.7.4 | Settings label | What a call does |
 | --- | --- | --- | --- |
-| `off` | Off | Deny all | The tool fails. No job, no approval. |
-| `approve` (default) | Ask every time | Ask every time | An approval card appears; the command runs only once someone approves it. |
-| `classify` | Ask when Decisions flags it | Decisions checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
-| `allow` | Always allow | Allow all | The command runs without asking. |
+| `off` | Off | Deny All | The tool fails. No job, no approval. |
+| `approve` (default) | Ask every time | Ask Every Time | An approval card appears; the command runs only once someone approves it. |
+| `classify` | Ask when Decisions flags it | Decisions Checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
+| `allow` | Always allow | Allow All | The command runs without asking. |
 
-Who approves is either the owner (default) or **Any Space member**. The
-owner choice is labelled **Runner owner** for a personal runner (its
-owner), **Org admin** for an organization runner (any org admin) and
-**Space owner** for a dedicated runner. An approver must be a current
+Who approves is either the owner (default) or **Any Space Member**. The
+owner choice is labelled **Runner Owner** for a personal runner (its
+owner), **Org Admin** for an organization runner (any org admin) and
+**Space Owner** for a dedicated runner. An approver must be a current
 member of the Space when they decide; nobody approves from outside the
 Space.
 
@@ -445,10 +445,10 @@ Space.
   under **Space settings → Runner → Shell Commands**.
 - Every member sees the effective policy for their Space under **Space
   settings → Runner → Shell Commands**, read-only.
-- Organization runners can't use *Decisions checks*, because
+- Organization runners can't use **Decisions Checks**, because
   there's no one owner whose Decisions connection would be used.
-- On the desktop's built-in runner, *Allow all* takes effect only while
-  it's attached to exactly one Space. Otherwise it acts as *Ask every time*,
+- On the desktop's built-in runner, **Allow All** takes effect only while
+  it's attached to exactly one Space. Otherwise it acts as **Ask Every Time**,
   and Settings says why. *In the source, not released,* a Chat counts
   toward that same one-attachment rule.
 
