@@ -155,7 +155,6 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
     return [
       { label: "Workspace", onPress: parts.length || file() ? () => guarded(() => setFolder(".")) : undefined, testID: "files-crumb:root" },
       ...parts.map((p, i) => ({ label: p, onPress: i < parts.length - 1 || file() ? () => guarded(() => setFolder(at(i))) : undefined, testID: `files-crumb:${at(i)}` })),
-      ...(file() ? [{ label: baseName(file()!) }] : []),
     ];
   };
 
@@ -238,9 +237,9 @@ function Listing(props: {
   };
   return (
     <Column grow testID="files-listing">
-      <Row padX={3} padY={1}>
+      <If when={(entries().length > 0)}><Row padX={3} padY={1}>
         <SortBar testID="files-sort" options={SORTS} value={props.sort.key} descending={props.sort.descending} onChange={props.onSort} />
-      </Row>
+      </Row></If>
       <InspectorBody>
         <If when={props.value?.state === "error" ? props.value.problem : null}>
           {p => <ProblemNote testID="files-error" problem={p()} onRetry={props.onRetry} spaceId={props.spaceId} owner={props.owner} />}
@@ -305,7 +304,7 @@ function Detail(props: {
       <Column grow gap={2} pad={2} testID="files-preview">
         <Row align="center" gap={2}>
           <If when={!props.split}>
-            <Action compact variant="ghost" edgeAligned testID="files-preview-back" label="Back to folder" onPress={props.onBack} />
+            <InspectorButton glyph="back" testID="files-preview-back" accessibilityLabel="Back to folder" tooltip="Back to folder" onPress={props.onBack} />
           </If>
           <Column grow><Label variant="strong" lines={1} testID="files-file-name">{name()}</Label></Column>
           <If when={f() && isDirty(f())}><FileTag tone="warning" label="Unsaved" testID="files-unsaved" /></If>
@@ -316,8 +315,8 @@ function Detail(props: {
           <Banner variant="inline" tone="warning" testID="files-leave" title="Unsaved changes"
             message={`${name()} has changes that aren't saved.`}>
             <ActionBar>
-              <Action compact variant="primary" testID="files-leave-save" label="Save" onPress={() => props.onLeave("save")} />
-              <Action compact variant="destructive" testID="files-leave-discard" label="Discard changes" onPress={() => props.onLeave("discard")} />
+              <Action compact variant="primary" testID="files-leave-save" label="Save and continue" onPress={() => props.onLeave("save")} />
+              <Action compact variant="destructive" testID="files-leave-discard" label="Discard and continue" onPress={() => props.onLeave("discard")} />
               <Action compact variant="ghost" testID="files-leave-keep" label="Keep editing" onPress={() => props.onLeave("keep")} />
             </ActionBar>
           </Banner>
