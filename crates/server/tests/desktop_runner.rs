@@ -1086,13 +1086,22 @@ impl Server {
     }
 }
 
-async fn choose(t: &DesktopTools, h: &BoundSession, sid: &str, path: &Path) -> (u16, Value) {
-    let body = json!({"path": path}).to_string();
-    t.handle(
-        "PUT",
-        &format!("/v1/local-tools/runner/spaces/{sid}/folder"),
-        body.as_bytes(),
-        Some(h.clone()),
+/// The Space owner's choice, through the server: the built-in runner checks
+/// the folder itself (`folder.check`) before the server keeps it.
+async fn choose(s: &Server, sid: &str, path: &Path) -> (StatusCode, Value) {
+    let mut revision = Value::Null;
+    for _ in 0..200 {
+        let (_, v) = s.get(ALICE, &format!("/v1/spaces/{sid}/runner")).await;
+        if v["folder_support"] == "supported" {
+            revision = v["assignment_revision"].clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    s.post(
+        ALICE,
+        &format!("/v1/spaces/{sid}/runner/folder"),
+        json!({"folder": path, "assignment_revision": revision}),
     )
     .await
 }
@@ -1150,9 +1159,9 @@ async fn built_in_runner_writes_runs_shell_in_the_chosen_folder_and_stops_on_can
         .unwrap()
         .join("project");
     std::fs::create_dir(&chosen).unwrap();
-    let (code, v) = choose(&t, &alice, &a, &chosen).await;
-    assert_eq!(code, 200, "{v}");
-    assert_eq!(v["custom"], true);
+    let (code, v) = choose(&s, &a, &chosen).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["folder"], chosen.to_str().unwrap());
     let reply = s.reply(&a, "cmd[[pwd; ls notes 2>&1 || true]]").await;
     assert!(
         reply.contains(&format!("{}\n", chosen.display())),
@@ -1266,15 +1275,18 @@ async fn built_in_runner_writes_runs_shell_in_the_chosen_folder_and_stops_on_can
     assert_eq!(code, 200, "{v}");
     wait_state(&t, &alice, "online").await;
     assert_eq!(s.built_in(&rid).await, true);
-    let (code, _) = t
-        .handle(
-            "DELETE",
-            &format!("/v1/local-tools/runner/spaces/{a}/folder"),
-            b"",
-            Some(alice.clone()),
+    // A reconnect keeps the choice (same runner); clearing it, through the
+    // server, goes back to the default folder.
+    let (_, v) = s.get(ALICE, &format!("/v1/spaces/{a}/runner")).await;
+    assert_eq!(v["folder"]["custom"], true, "{v}");
+    let (st, v) = s
+        .post(
+            ALICE,
+            &format!("/v1/spaces/{a}/runner/folder/clear"),
+            json!({"assignment_revision": v["assignment_revision"]}),
         )
         .await;
-    assert_eq!(code, 200);
+    assert_eq!(st, StatusCode::OK, "{v}");
     let reply = s.reply(&a, "cmd[[pwd]]").await;
     assert!(reply.contains(&format!("{d}\n")), "{reply}");
     t.stop_all().await;

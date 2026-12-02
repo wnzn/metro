@@ -61,7 +61,7 @@ pub(crate) async fn claim(
         }
         let mut job = jobs.claim_filtered_at(&claimer, &spaces, paged || legacy, folders);
         if let Some(job) = &mut job {
-            attach_folder(&tx, job)?;
+            attach_folder(&tx, job, folders)?;
         }
         if let Some(job) = &job
             && job.tool == wire::START_JOB
@@ -87,7 +87,9 @@ pub(crate) async fn claim(
 /// runner for its overlap check. Read in the claim's own transaction: a
 /// folder change moves the fence, so a job the queue still holds was queued
 /// under this very folder. The folder jobs name what they check themselves.
-fn attach_folder(tx: &Connection, job: &mut ClaimedJob) -> rusqlite::Result<()> {
+/// A runner that serves folders also gets the other folders with a job in the
+/// default folder: it needs them to keep its skills folder clear of all.
+fn attach_folder(tx: &Connection, job: &mut ClaimedJob, folders: bool) -> rusqlite::Result<()> {
     let Some(sid) = job.space_id.clone() else {
         return Ok(());
     };
@@ -97,15 +99,16 @@ fn attach_folder(tx: &Connection, job: &mut ClaimedJob) -> rusqlite::Result<()> 
     if crate::scope::Scope::is_chat_id(&sid) {
         job.scope = Some("chat");
     }
-    if let Some(folder) = crate::scope::folder_in(tx, &sid)? {
-        if let Some((key, _)) = crate::scope::assignment_in(tx, &sid)? {
-            job.others = crate::scope::others_in(tx, &key, &sid)?
-                .into_iter()
-                .map(|(scope, folder)| crate::jobs::OtherFolder { scope, folder })
-                .collect();
-        }
-        job.folder = Some(folder);
+    let folder = crate::scope::folder_in(tx, &sid)?;
+    if (folder.is_some() || folders)
+        && let Some((key, _)) = crate::scope::assignment_in(tx, &sid)?
+    {
+        job.others = crate::scope::others_in(tx, &key, &sid)?
+            .into_iter()
+            .map(|(scope, folder)| crate::jobs::OtherFolder { scope, folder })
+            .collect();
     }
+    job.folder = folder;
     Ok(())
 }
 

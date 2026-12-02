@@ -343,7 +343,10 @@ fn platform_is_this_host_and_reported_only_by_the_built_in_runner() {
     assert_eq!(Platform::sanitize(&h.to_value()).as_ref(), Some(h));
 
     let with = super::super::hosted::presence(Some(h));
-    assert_eq!(with["runner"]["features"], json!(["tasks_v1"]));
+    assert_eq!(
+        with["runner"]["features"],
+        json!(["tasks_v1", "folders_v1"])
+    );
     assert_eq!(with["runner"]["platform"], h.to_value());
     assert_eq!(with["runner"]["install"], "desktop");
     // The read-only "Use locally" pairings send neither.

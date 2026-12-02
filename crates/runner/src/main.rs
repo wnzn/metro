@@ -212,6 +212,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let folders =
+        match metro_runner::folders::FolderPolicy::for_config(&cfg, |k| std::env::var(k).ok()) {
+            Ok(p) => Arc::new(p),
+            Err(e) => {
+                eprintln!("metro-runner: {e}");
+                return ExitCode::from(2);
+            }
+        };
     if check_start {
         // Config, workspace and docker preflight passed; no server contact.
         eprintln!(
@@ -316,20 +324,24 @@ fn main() -> ExitCode {
             return ExitCode::from(75);
         }
     };
+    // Chosen folders are served whether or not background tasks are.
     let features = table
         .as_ref()
-        .map_or_else(Default::default, |_| tasks::FEATURES);
+        .map_or_else(Default::default, |_| tasks::FEATURES)
+        .and_also(metro_runner_ext::tasks::Features::FOLDERS);
     let updates = self_update(install, &cfg).with_host(platform, features);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;
     let cfg_caps = cfg.caps.clone();
     let cfg = Arc::new(cfg);
+    let folder_cfg = cfg.clone();
     let mut runner = match opened {
         Opened::Dedicated(ws) => Runner::new(client, Registry::standard(cfg, Arc::new(ws)), poll),
         Opened::Reusable(roots) => Runner::per_space(client, cfg, Arc::new(roots), poll),
     };
     let caps = cfg_caps;
     runner = runner
+        .with_folders(folders, folder_cfg)
         .with_updates(updates)
         .with_capabilities(caps, mcp_disabled);
     if let Some(table) = table {

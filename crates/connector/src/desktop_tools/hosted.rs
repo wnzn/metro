@@ -79,6 +79,14 @@ pub struct Job {
     pub tool: String,
     pub arguments: Value,
     pub space_id: Option<String>,
+    /// A personal Chat's scope: it has no default folder.
+    pub chat: bool,
+    /// The folder chosen for this assignment (checked again before the job
+    /// runs); `None`: the default folder.
+    pub folder: Option<String>,
+    /// The folders of the other assignments of this runner, for the overlap
+    /// check.
+    pub others: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -710,8 +718,12 @@ impl Hosted {
             paging::advertise(runner, instance).map_err(CallError::Other)?;
         } else {
             // During a same-instance reopen, a claim must not dequeue
-            // starts for an epoch the runner has not yet revalidated.
-            runner.remove("features");
+            // starts for an epoch the runner has not yet revalidated. It
+            // still serves chosen folders.
+            runner.insert(
+                "features".into(),
+                metro_runner_ext::tasks::Features::FOLDERS.to_value(),
+            );
         }
         self.claim_with(token, body).await
     }
@@ -815,6 +827,46 @@ impl Hosted {
         }
     }
 
+    /// `POST /v1/runner/folders/import`: the folders this runner kept in
+    /// `folders.json` before the server held them. `Ok(None)`: a server
+    /// without the route. Otherwise the Spaces applied and the ones skipped
+    /// with their reasons.
+    pub async fn import_folders(
+        &self,
+        token: &Secret,
+        folders: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, CallError> {
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::POST,
+                "/v1/runner/folders/import",
+                token,
+                &[(PROTOCOL_HEADER, "2")],
+                Some(&json!({ "folders": folders })),
+                MAX_BODY,
+            )
+            .await?;
+        match s {
+            200 => {}
+            404 | 405 => return Ok(None),
+            _ => return Err(Self::classify(s, &v)),
+        }
+        let text = |x: &Value| x.as_str().map(str::to_owned);
+        let applied = v["applied"]
+            .as_array()
+            .map(|a| a.iter().filter_map(text).collect())
+            .unwrap_or_default();
+        let skipped = v["skipped"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| Some((text(&e["space_id"])?, text(&e["reason"])?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some((applied, skipped)))
+    }
+
     /// `POST /v1/runner/jobs/{id}/result`.
     pub async fn post_result(
         &self,
@@ -860,7 +912,8 @@ pub fn presence(platform: Option<&metro_runner_ext::tasks::Platform>) -> Value {
         metro_runner_ext::tasks::add_to_presence(
             &mut runner,
             p,
-            metro_runner_ext::tasks::Features::TASKS,
+            metro_runner_ext::tasks::Features::TASKS
+                .and_also(metro_runner_ext::tasks::Features::FOLDERS),
         );
     }
     json!({ "runner": runner })
@@ -951,11 +1004,47 @@ pub fn parse_claim(v: &Value) -> Claim {
             };
         }
     };
+    let invalid = |id: String, reason: &str| Claim::Invalid {
+        id,
+        reason: format!("refusing job: {reason}"),
+    };
+    let chat = match v.get("scope") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) if s == "chat" => true,
+        Some(_) => return invalid(id, "unknown 'scope'"),
+    };
+    let folder = match v.get("folder") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if !f.is_empty() && f.len() <= 4096 => Some(f.clone()),
+        Some(_) => return invalid(id, "'folder' must be a non-empty string"),
+    };
+    let mut others = Vec::new();
+    match v.get("others") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) => {
+            for o in a {
+                let (Some(scope), Some(f)) = (
+                    o.get("scope").and_then(Value::as_str),
+                    o.get("folder").and_then(Value::as_str),
+                ) else {
+                    return invalid(id, "'others' must list {scope, folder} strings");
+                };
+                if !super::store::valid_space_id(scope) || f.is_empty() || f.len() > 4096 {
+                    return invalid(id, "'others' has an invalid entry");
+                }
+                others.push((scope.to_owned(), f.to_owned()));
+            }
+        }
+        Some(_) => return invalid(id, "'others' must be an array"),
+    }
     Claim::Job(Job {
         id,
         tool: tool.to_owned(),
         arguments,
         space_id,
+        chat,
+        folder,
+        others,
     })
 }
 

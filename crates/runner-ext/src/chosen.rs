@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 pub const MAX_PATH_BYTES: usize = 4096;
 /// The job that checks a folder a person wants to choose.
 pub const CHECK_JOB: &str = "folder.check";
+/// Whether `tool` is one of the folder jobs.
+pub fn is_folder_job(tool: &str) -> bool {
+    tool == CHECK_JOB || tool == LIST_JOB
+}
 /// The job that lists the directories of the runner's host, for choosing.
 pub const LIST_JOB: &str = "folder.list";
 
@@ -277,6 +281,220 @@ pub fn recheck(
     within_limits(&canon, sid, limits, others)
 }
 
+// ---- the folder jobs ----
+
+/// Most directories one listing returns (as `workspace.list`).
+pub const MAX_LIST_ENTRIES: usize = 2000;
+
+impl Refusal {
+    /// What the runner answers a refused folder job with.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({"code": self.code, "message": self.message}).to_string()
+    }
+}
+
+fn parse_others(args: &serde_json::Value) -> Result<Vec<(String, PathBuf)>, Refusal> {
+    let bad = || {
+        refuse(
+            "folder_unsupported",
+            "The server sent a job this runner can't read.",
+        )
+    };
+    match args.get("others") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|o| {
+                let scope = o.get("scope").and_then(|v| v.as_str()).ok_or_else(bad)?;
+                let folder = o.get("folder").and_then(|v| v.as_str()).ok_or_else(bad)?;
+                if folder.is_empty() || folder.len() > MAX_PATH_BYTES {
+                    return Err(bad());
+                }
+                Ok((scope.to_owned(), PathBuf::from(folder)))
+            })
+            .collect(),
+        Some(_) => Err(bad()),
+    }
+}
+
+fn scope_of(args: &serde_json::Value) -> Result<&str, Refusal> {
+    args.get("scope")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty() && s.len() <= 64)
+        .ok_or_else(|| {
+            refuse(
+                "folder_unsupported",
+                "The server sent a job this runner can't read.",
+            )
+        })
+}
+
+/// Run `folder.check` or `folder.list` against `limits`. `None`: not a folder
+/// job. The answer is `(ok, output)`: JSON either way.
+pub fn run_job(
+    tool: &str,
+    args: &serde_json::Value,
+    limits: &Limits<'_>,
+) -> Option<(bool, String)> {
+    let outcome = match tool {
+        CHECK_JOB => check_job(args, limits),
+        LIST_JOB => list_job(args, limits),
+        _ => return None,
+    };
+    Some(match outcome {
+        Ok(out) => (true, out),
+        Err(r) => (false, r.to_json()),
+    })
+}
+
+fn check_job(args: &serde_json::Value, limits: &Limits<'_>) -> Result<String, Refusal> {
+    let sid = scope_of(args)?;
+    let raw = args
+        .get("folder")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| refuse("folder_not_absolute", "Enter a full folder path."))?;
+    let canon = check(raw, sid, limits, &parse_others(args)?)?;
+    let folder = canon.to_str().ok_or_else(|| {
+        refuse(
+            "folder_unsupported",
+            "That folder's path has characters Metro can't store.",
+        )
+    })?;
+    Ok(serde_json::json!({"folder": folder}).to_string())
+}
+
+/// Where a listing starts without a path: the home folder when it may be
+/// browsed, else the first allowed root, else the top of the file system.
+fn start_dir(limits: &Limits<'_>) -> PathBuf {
+    let inside = |p: &Path| {
+        limits.roots.is_none_or(|roots| {
+            roots.iter().any(|r| {
+                let r = canonical(r).unwrap_or_else(|_| r.clone());
+                fold(p).starts_with(fold(&r))
+            })
+        })
+    };
+    if let Some(home) = limits.home.as_deref().and_then(|h| canonical(h).ok())
+        && plain_dir(&home).is_ok()
+        && inside(&home)
+    {
+        return home;
+    }
+    if let Some(root) = limits.roots.and_then(|r| r.first()) {
+        return canonical(root).unwrap_or_else(|_| root.clone());
+    }
+    #[cfg(windows)]
+    {
+        PathBuf::from("C:\\")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/")
+    }
+}
+
+fn list_job(args: &serde_json::Value, limits: &Limits<'_>) -> Result<String, Refusal> {
+    let sid = scope_of(args)?;
+    let others = parse_others(args)?;
+    let path = match args.get("path") {
+        None | Some(serde_json::Value::Null) => start_dir(limits),
+        Some(serde_json::Value::String(p)) => {
+            if p.is_empty() || p.len() > MAX_PATH_BYTES || p.chars().any(char::is_control) {
+                return Err(refuse("folder_not_absolute", "Enter a full folder path."));
+            }
+            PathBuf::from(p)
+        }
+        Some(_) => {
+            return Err(refuse(
+                "folder_unsupported",
+                "The server sent a job this runner can't read.",
+            ));
+        }
+    };
+    if !path.is_absolute() {
+        return Err(refuse(
+            "folder_not_absolute",
+            "Enter a full folder path, not a relative one.",
+        ));
+    }
+    // Only a plain folder whose own path holds no link: what the listing
+    // returned before is what comes back.
+    plain_dir(&path)?;
+    let canon =
+        canonical(&path).map_err(|_| refuse("folder_missing", "Metro can't open that folder."))?;
+    if fold(&canon) != fold(&simplify(path.clone())) {
+        return Err(refuse(
+            "folder_is_link",
+            "Part of that folder's path is a link or junction.",
+        ));
+    }
+    let inside_roots = |p: &Path| {
+        limits.roots.is_none_or(|roots| {
+            roots.iter().any(|r| {
+                let r = canonical(r).unwrap_or_else(|_| r.clone());
+                fold(p).starts_with(fold(&r))
+            })
+        })
+    };
+    if !inside_roots(&canon) {
+        return Err(refuse(
+            "folder_outside_roots",
+            "That folder isn't inside the folders this runner's operator allows.",
+        ));
+    }
+    let read = fs::read_dir(&canon)
+        .map_err(|_| refuse("folder_missing", "Metro can't read that folder."))?;
+    let mut names: Vec<String> = Vec::new();
+    let mut truncated = false;
+    for entry in read.flatten() {
+        // `DirEntry::file_type` doesn't follow links: a link is never a
+        // directory here, so it is never listed.
+        let Ok(t) = entry.file_type() else { continue };
+        if !t.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if let Ok(meta) = entry.metadata()
+            && is_link(&meta)
+        {
+            continue;
+        }
+        if names.len() >= MAX_LIST_ENTRIES {
+            truncated = true;
+            break;
+        }
+        names.push(name);
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    let entries: Vec<_> = names
+        .iter()
+        .map(|n| {
+            let child = canon.join(n);
+            let usable = within_limits(&child, sid, limits, &others).is_ok();
+            serde_json::json!({"name": n, "usable": usable})
+        })
+        .collect();
+    let parent = canon
+        .parent()
+        .filter(|p| inside_roots(p))
+        .and_then(|p| p.to_str());
+    let path = canon.to_str().ok_or_else(|| {
+        refuse(
+            "folder_unsupported",
+            "That folder's path has characters Metro can't store.",
+        )
+    })?;
+    Ok(serde_json::json!({
+        "path": path,
+        "parent": parent,
+        "entries": entries,
+        "truncated": truncated,
+    })
+    .to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,6 +739,136 @@ mod tests {
         assert_eq!(
             code(check(&work.join("out").to_string_lossy(), "s", &l, &[])),
             "folder_is_link"
+        );
+    }
+
+    #[test]
+    fn the_check_job_answers_with_the_canonical_folder_or_a_stable_refusal() {
+        let e = env();
+        let l = limits(&e);
+        let p = e.home.join("p1");
+        let args = serde_json::json!({"scope": "s-a", "folder": format!("{}/./", p.display()), "others": []});
+        let (ok, out) = run_job(CHECK_JOB, &args, &l).unwrap();
+        assert!(ok, "{out}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["folder"],
+            p.to_str().unwrap()
+        );
+        // An overlap with another assignment's folder.
+        let args = serde_json::json!({"scope": "s-b", "folder": p.to_str().unwrap(),
+            "others": [{"scope": "s-a", "folder": p.to_str().unwrap()}]});
+        let (ok, out) = run_job(CHECK_JOB, &args, &l).unwrap();
+        assert!(!ok);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["code"], "folder_overlaps");
+        assert!(!out.contains("s-a"), "{out}");
+        // Bad input is a refusal, never a panic.
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"scope": "s-a"}),
+            serde_json::json!({"scope": "s-a", "folder": "/x", "others": 3}),
+            serde_json::json!({"scope": "s-a", "folder": "/x", "others": [{"scope": 1}]}),
+        ] {
+            assert!(!run_job(CHECK_JOB, &bad, &l).unwrap().0, "{bad}");
+        }
+        assert!(run_job("workspace.list", &args, &l).is_none());
+    }
+
+    #[test]
+    fn the_list_job_returns_directories_only_marks_unusable_ones_and_stays_in_the_roots() {
+        let e = env();
+        let work = e.base.join("work");
+        for d in ["a", "b", "z-last", ".hidden"] {
+            fs::create_dir_all(work.join(d)).unwrap();
+        }
+        fs::write(work.join("file.txt"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(work.join("a"), work.join("link")).unwrap();
+        let roots = vec![work.clone()];
+        let l = Limits {
+            roots: Some(&roots),
+            ..limits(&e)
+        };
+        let others = vec![("s-a".to_string(), work.join("b"))];
+        let args = serde_json::json!({"scope": "s-z", "path": work.to_str().unwrap(),
+            "others": [{"scope": "s-a", "folder": work.join("b").to_str().unwrap()}]});
+        let (ok, out) = run_job(LIST_JOB, &args, &l).unwrap();
+        assert!(ok, "{out}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let names: Vec<_> = v["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, [".hidden", "a", "b", "z-last"], "no files, no links");
+        let usable: Vec<_> = v["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["usable"].as_bool().unwrap())
+            .collect();
+        assert_eq!(
+            usable,
+            [true, true, false, true],
+            "b overlaps another assignment"
+        );
+        let _ = others;
+        // The parent of a root is outside the roots: not offered.
+        assert_eq!(v["parent"], serde_json::Value::Null);
+        // Below the root, the parent is the root.
+        let inner = serde_json::json!({"scope": "s-z", "path": work.join("a").to_str().unwrap()});
+        let (ok, out) = run_job(LIST_JOB, &inner, &l).unwrap();
+        assert!(ok);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["parent"],
+            work.to_str().unwrap()
+        );
+        // Outside the roots, relative, missing, a link, a file: all refused.
+        let refused = |path: serde_json::Value| {
+            let (ok, out) = run_job(
+                LIST_JOB,
+                &serde_json::json!({"scope": "s-z", "path": path}),
+                &l,
+            )
+            .unwrap();
+            assert!(!ok);
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(
+            refused(e.home.to_str().unwrap().into()),
+            "folder_outside_roots"
+        );
+        assert_eq!(refused("work".into()), "folder_not_absolute");
+        assert_eq!(
+            refused(work.join("nope").to_str().unwrap().into()),
+            "folder_missing"
+        );
+        assert_eq!(
+            refused(work.join("file.txt").to_str().unwrap().into()),
+            "folder_not_directory"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            refused(work.join("link").to_str().unwrap().into()),
+            "folder_is_link"
+        );
+        // Without a path: the home folder if it may be browsed, else the first root.
+        let (ok, out) = run_job(LIST_JOB, &serde_json::json!({"scope": "s-z"}), &l).unwrap();
+        assert!(ok);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["path"],
+            work.to_str().unwrap()
+        );
+        let open = limits(&e);
+        let (ok, out) = run_job(LIST_JOB, &serde_json::json!({"scope": "s-z"}), &open).unwrap();
+        assert!(ok);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["path"],
+            e.home.to_str().unwrap()
         );
     }
 }

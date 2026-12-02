@@ -397,6 +397,32 @@ async fn a_claim_carries_the_folder_and_the_other_folders_of_the_same_runner_onl
     )
     .await;
     assert_eq!(job_a.await.unwrap().0, StatusCode::OK);
+
+    // A job in the default folder still carries the runner's folders, so a
+    // runner can keep what configures it clear of all of them.
+    let plain = s.space(ALICE, "Plain").await;
+    s.attach(ALICE, &plain, &rid).await;
+    let (server, plain2) = (s.clone(), plain.clone());
+    let job_plain = tokio::spawn(async move {
+        server
+            .get(ALICE, &format!("/v1/spaces/{plain2}/files?path=."))
+            .await
+    });
+    let claimed = s.claim(&rt, Some(&["folders_v1"])).await;
+    assert_eq!(claimed["space_id"], plain.as_str());
+    assert!(claimed.get("folder").is_none());
+    assert_eq!(
+        claimed["others"],
+        json!([{"scope": a, "folder": "/p/a"}, {"scope": b, "folder": "/p/b"}])
+    );
+    s.answer(
+        &rt,
+        &claimed,
+        true,
+        r#"{"path":".","entries":[],"truncated":false}"#,
+    )
+    .await;
+    assert_eq!(job_plain.await.unwrap().0, StatusCode::OK);
 }
 
 #[tokio::test]

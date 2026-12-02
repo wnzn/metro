@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::client::{Claim, Job, Liveness, ServerClient, valid_space_id};
 use crate::config::Config;
+use crate::confine::Workspace;
 use crate::spaces::SpaceRoots;
 use crate::tasks::TaskTable;
 use crate::tools::{Registry, ToolResult};
@@ -100,6 +101,30 @@ pub enum Dispatch {
 }
 
 impl Dispatch {
+    /// Run `job` in `folder`: the one its assignment chose, already checked
+    /// and opened, instead of the default folder.
+    fn run_in(
+        &self,
+        job: &Job,
+        tasks: Option<&Arc<TaskTable>>,
+        cfg: &Arc<Config>,
+        folder: Workspace,
+    ) -> ToolResult {
+        let tasks = tasks.filter(|_| job.tool == metro_runner_ext::tasks::START_JOB);
+        let registry = match cfg.credential {
+            crate::config::Credential::Dedicated => {
+                Registry::standard(cfg.clone(), Arc::new(folder))
+            }
+            crate::config::Credential::Reusable => {
+                Registry::for_space(cfg.clone(), Arc::new(folder))
+            }
+        };
+        match tasks {
+            Some(t) => registry.start_task(t, job.space_id.as_deref(), &job.arguments),
+            None => registry.dispatch(&job.tool, &job.arguments),
+        }
+    }
+
     fn run(&self, job: &Job, tasks: Option<&Arc<TaskTable>>) -> ToolResult {
         let tasks = tasks.filter(|_| job.tool == metro_runner_ext::tasks::START_JOB);
         let call = |r: &Registry| match tasks {
@@ -145,6 +170,10 @@ pub struct Runner {
     pub reporter: crate::caps::Reporter,
     /// Background tasks (`tasks_v1`), when this runner offers them.
     pub tasks: Option<Arc<TaskTable>>,
+    /// Chosen folders (`folders_v1`): the policy that checks them and the
+    /// config the tools of a job in one are built from. Without it a job that
+    /// carries a folder or is a Chat's is refused.
+    pub folders: Option<(Arc<crate::folders::FolderPolicy>, Arc<Config>)>,
 }
 
 /// Outcome of a single loop iteration, for tests and logging.
@@ -191,6 +220,53 @@ impl Runner {
             caps: None,
             reporter: crate::caps::Reporter::default(),
             tasks: None,
+            folders: None,
+        }
+    }
+
+    /// Serve chosen folders (and say so in every claim).
+    pub fn with_folders(
+        mut self,
+        policy: Arc<crate::folders::FolderPolicy>,
+        cfg: Arc<Config>,
+    ) -> Self {
+        self.folders = Some((policy, cfg));
+        self
+    }
+
+    /// Run one claimed job: a folder job, a job in the folder its assignment
+    /// chose, or one in the default folder. A job that carries a folder (or
+    /// is a Chat's) that can't be served as asked fails; it never runs in the
+    /// default folder instead.
+    fn run_job(&self, job: &Job) -> ToolResult {
+        let tasks = self.tasks.as_ref();
+        let Some((policy, cfg)) = &self.folders else {
+            return if job.folder.is_some()
+                || job.chat
+                || metro_runner_ext::chosen::is_folder_job(&job.tool)
+            {
+                ToolResult::err("refusing job: this runner can't serve chosen folders")
+            } else {
+                self.dispatch.run(job, tasks)
+            };
+        };
+        if let Some((ok, output)) = policy.control(job) {
+            return if ok {
+                ToolResult::ok(output)
+            } else {
+                ToolResult::err(output)
+            };
+        }
+        if metro_runner_ext::chosen::is_folder_job(&job.tool) {
+            return ToolResult::err("refusing job: not a folder job this runner knows");
+        }
+        match policy.open(job) {
+            Some(Ok(ws)) => self.dispatch.run_in(job, tasks, cfg, ws),
+            Some(Err(why)) => ToolResult::err(why),
+            None if job.chat => ToolResult::err(
+                "refusing job: this Chat's runner needs a folder, and none was chosen",
+            ),
+            None => self.dispatch.run(job, tasks),
         }
     }
 
@@ -325,7 +401,7 @@ impl Runner {
                 let serial = crate::JOBS.begin();
                 let beat = (job.tool == "workspace.shell")
                     .then(|| Heartbeat::start(self.client.clone(), job.id.clone(), serial));
-                let r = self.dispatch.run(&job, self.tasks.as_ref());
+                let r = self.run_job(&job);
                 drop(beat);
                 crate::JOBS.end(serial);
                 eprintln!(
