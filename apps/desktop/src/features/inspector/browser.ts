@@ -596,6 +596,14 @@ async function useTab(job: Job, runId: string, origins: readonly string[], watch
   });
   // A lent tab's page is never hooked (no console buffer is installed in it);
   // `browser_console` there answers `lent_tab`.
+  // Selecting the tab can make the WebView report its page again (seen on
+  // GTK): answer once it is quiet, so the run's first read isn't cut short.
+  await sleep(SETTLE_MS);
+  await waitOn(navWaiters, id, LOAD_WAIT_MS, () => !tab(id) || !tab(id)!.loading);
+  await sleep(SETTLE_MS);
+  if (!tab(id)) return fail("closed");
+  if (tab(id)!.agent?.runId !== runId) return fail("no_page");
+  if (tab(id)!.loading || tab(id)!.error) return fail("timeout");
   const bound = tab(id);
   return { ok: true, response: { v: 1, url: bound?.url ?? t.url, title: bound?.title ?? t.title } };
 }
