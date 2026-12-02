@@ -3,8 +3,8 @@
 // tools can do now), kept for the session. It's read once when the Chat
 // opens and again after a change (Settings writes the answer it got back
 // with `setChatRunnerView`), when the app comes back into use, and when the
-// Files or Tasks tab opens. A Chat has no default folder: whatever can't be
-// used is said by `chatWorkspaceNote`, never replaced.
+// Files or Tasks tab opens. A Chat works in its own default folder until one is
+// chosen; whatever can't be used is said by `chatWorkspaceNote`, never replaced.
 //
 // Owner only (it's your Chat), so nothing here is shared or sent anywhere
 // but to the server that holds the Chat.
@@ -118,10 +118,9 @@ export function chatWorkspaceNote(): { title: string; text: string; settings: bo
   switch (w.state) {
     case "ready": return null;
     case "no_runner": return { title: "Your Chat has no runner", text: "Attach one in Settings to browse its files and run commands.", settings: true };
-    case "needs_folder": return { title: "Choose a folder for your Chat", text: "A Chat has no default folder. Choose the folder its runner may use in Settings.", settings: true };
     case "stale_folder": return {
       title: "The Chat's folder can't be used now",
-      text: view.folder.kind === "stale" ? `${view.folder.problem} Choose another folder in Settings; Metro won't fall back to a default.` : reason ?? "Choose another folder in Settings.",
+      text: view.folder.kind === "stale" ? `${view.folder.problem} Change the folder or use the default in Settings; Metro won't switch on its own.` : reason ?? "Change the folder or use the default in Settings.",
       settings: true,
     };
     case "update_required": return { title: "Update the runner", text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
@@ -133,8 +132,7 @@ export function chatWorkspaceNote(): { title: string; text: string; settings: bo
 export function chatCodeNote(code: string | null): { title: string; text: string; settings: boolean } | null {
   switch (code) {
     case "runner_not_configured": return { title: "Your Chat has no runner", text: "Attach one in Settings to browse its files.", settings: true };
-    case "needs_folder": return { title: "Choose a folder for your Chat", text: "A Chat has no default folder. Choose the folder its runner may use in Settings.", settings: true };
-    case "stale_folder": return { title: "The Chat's folder can't be used now", text: "Choose another folder in Settings; Metro won't fall back to a default.", settings: true };
+    case "stale_folder": return { title: "The Chat's folder can't be used now", text: "Change the folder or use the default in Settings; Metro won't switch on its own.", settings: true };
     case "update_required": return { title: "Update the runner", text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
     case "waiting_for_runner": return { title: "Waiting for the runner", text: "The runner hasn't reported yet. Files show up when it connects.", settings: false };
     default: return null;

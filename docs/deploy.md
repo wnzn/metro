@@ -599,9 +599,11 @@ in the same or a later pull request, because only a version bump releases.
   [one attachment](install.md#folders-and-shell-commands). A runner's
   operator can read every Space root on that machine, so a Space owner who
   attaches someone's runner is trusting that person with the Space's files.
-- **Chosen folders (in the source, not released).** The Space or Chat
-  owner chooses a folder on the attached runner. An organization runner's
-  operator can see everything in that folder and the work the runner does
+- **Runner folders (in the source, not released).** A Chat gets its own
+  default folder under a supporting runner's workspace after its owner
+  attaches it. The Space or Chat owner can choose a different folder.
+  An organization runner's operator can see everything in the default
+  or chosen folder and the work the runner does
   there, even for a personal Chat. Attach only a runner whose operator you
   trust. If you operate an organization runner, set
   [`folder_roots`](runner.md#limit-the-choice-folder_roots) to directories

@@ -1094,3 +1094,53 @@ async fn a_command_approved_under_docker_is_refused_when_the_runner_restarted_wi
         StatusCode::NO_CONTENT
     );
 }
+
+#[tokio::test]
+async fn a_chat_gets_its_tools_at_once_in_the_default_folder_without_choosing_one() {
+    let s = Server::start().await;
+    let (rid, rt) = s.register(ALICE, "personal").await;
+    let (status, body) = s
+        .post(
+            ALICE,
+            "/v1/chat/runner/attach",
+            json!({"runner_id": rid, "assignment_revision": null}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        s.claim_once(&rt, FEATURES, Some("none")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    // No folder chosen, nothing about one in the way.
+    let view = s.get(ALICE, "/v1/chat/runner").await.1;
+    assert_eq!(view["folder"], json!({"custom": false}));
+    assert_eq!(view["workspace"]["state"], "ready", "{view}");
+    let me = s.clone();
+    let turn = tokio::spawn(async move { ask(&me, ALICE, "do:workspace_list:{}").await });
+    let job = s.claim(&rt, FEATURES, Some("none")).await;
+    assert_eq!(job["tool"], "workspace.list");
+    assert_eq!(job["scope"], "chat");
+    assert!(job["folder"].is_null(), "{job}");
+    s.answer(
+        &rt,
+        &job,
+        true,
+        "{\"path\":\".\",\"entries\":[],\"truncated\":false}",
+    )
+    .await;
+    turn.await.unwrap();
+    let offered = s.offered();
+    for t in [
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_shell",
+    ] {
+        assert!(offered.contains(&t.to_owned()), "{offered:?}");
+    }
+    assert!(
+        !s.last_prompt().contains("needs a folder"),
+        "{}",
+        s.last_prompt()
+    );
+}

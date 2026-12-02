@@ -79,7 +79,7 @@ pub struct Job {
     pub tool: String,
     pub arguments: Value,
     pub space_id: Option<String>,
-    /// A personal Chat's scope: it has no default folder.
+    /// A personal Chat's scope (its default folder is `spaces/<scope id>/`).
     pub chat: bool,
     /// The folder chosen for this assignment (checked again before the job
     /// runs); `None`: the default folder.

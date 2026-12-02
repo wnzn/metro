@@ -258,13 +258,14 @@ export function parseFolderListing(v: unknown): FolderListing {
   return { path: v.path, parent: typeof v.parent === "string" ? v.parent : null, entries, truncated: v.truncated === true };
 }
 
-/** The server's refusal text out of an error (`… failed with HTTP 422: <text>`), verbatim. */
+/** Use the server's code for recovery; display its refusal text for other errors. */
 export function folderRefusal(error: unknown): FolderRefusal {
   if (!(error instanceof ApiError)) return { status: null, text: "Something went wrong. Nothing was changed.", code: null };
   if (error.kind === "forbidden") return { status: 403, text: "Only the owner can change this folder.", code: null };
+  const code = isObject(error.details) ? error.details.code : undefined;
+  if (error.status === 409 && code === "assignment_changed") return { status: 409, text: FOLDER_ASSIGNMENT_CHANGED, code };
+  if (error.status === 409 && code === "runner_update_required") return { status: 409, text: FOLDER_UPDATE_REQUIRED, code };
   const text = /failed with HTTP \d+(?::\s*([\s\S]*))?$/.exec(error.message)?.[1]?.trim() ?? "";
-  if (error.status === 409 && /assignment changed/i.test(text)) return { status: 409, text: FOLDER_ASSIGNMENT_CHANGED, code: "assignment_changed" };
-  if (error.status === 409 && text === FOLDER_UPDATE_REQUIRED) return { status: 409, text, code: "runner_update_required" };
   if (error.status === null) return { status: null, text: error.message, code: null };
   return { status: error.status, text: text || "The server didn't say why. Nothing was changed.", code: null };
 }
@@ -274,7 +275,7 @@ export type FolderRoutes = {
   view: () => Promise<FolderView>;
   browse: (path?: string) => Promise<FolderListing>;
   choose: (folder: string, revision: string) => Promise<{ folder: string; revision: string | null }>;
-  /** Not for a Chat: it has no default folder. */
+  /** Use Default: clears a chosen folder (Spaces and the Chat both have a default). */
   clear?: (revision: string) => Promise<{ revision: string | null }>;
 };
 

@@ -6,7 +6,7 @@
 import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { ApiError } from "../../api/client";
-import { FOLDER_ASSIGNMENT_CHANGED, folderRefusal, parseFolderListing, parseFolderView } from "../../api/spaces";
+import { FOLDER_ASSIGNMENT_CHANGED, FOLDER_UPDATE_REQUIRED, folderRefusal, parseFolderListing, parseFolderView } from "../../api/spaces";
 import { BASE, TOKENS } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
 import { spaceWorld } from "./test/fixtures";
@@ -202,6 +202,16 @@ test("a changed assignment says nothing was changed, and Refresh reads the new r
   expect(fake.st.folder).toEqual({ custom: true, path: "/home/me/notes" });
 });
 
+test("browse shows the update prompt when a runner loses folder support", async () => {
+  const { app, fake } = await runnerPage("alice");
+  await app.press(ids.change);
+  await app.waitFor("id:space-runner-folder-dialog-entry:projects");
+  fake.st.support = "unsupported";
+  await app.press("id:space-runner-folder-dialog-entry:projects");
+  await app.waitFor("id:space-runner-folder-dialog-browse-error");
+  expect(app.texts()).toContain(FOLDER_UPDATE_REQUIRED);
+});
+
 test("an organization runner's dialog says its operator sees the folder; a personal runner's doesn't", async () => {
   const org = await runnerPage("alice", { organization: true });
   await org.app.press(ids.change);
@@ -264,7 +274,8 @@ test("the row model: owner, member, stale, update required and a server without 
   expect(folderRowModel(view({ custom: true, path: "/a/b" }, { folder_support: "unsupported" }), true)).toMatchObject({
     summary: "Update this runner to choose a folder.", updateRequired: true, canChange: false, canUseDefault: false, offerUseDefault: true,
   });
-  // A Chat has no default folder to go back to.
+  // A Chat goes back to its default folder like a Space (the Chat's row passes the same model).
+  expect(folderRowModel(view({ custom: true, path: "/a/b" }), true)).toMatchObject({ offerUseDefault: true, canUseDefault: true });
   expect(folderRowModel(view({ custom: true, path: "/a/b" }), true, false)).toMatchObject({ offerUseDefault: false });
   expect(folderRowModel(view({ custom: false }, { runner: null }), true)).toBeNull();
 });
@@ -280,14 +291,14 @@ test("paths: crumbs and joins for POSIX and Windows paths", () => {
   expect(joinPath("C:\\", "x")).toBe("C:\\x");
 });
 
-test("refusals keep the server's text; 409s the app acts on are recognised", () => {
-  const http = (status: number, text: string, kind: "http" | "forbidden" = "http") =>
-    new ApiError(kind, `POST /v1/spaces/a/runner/folder failed with HTTP ${status}${text ? `: ${text}` : ""}`, status);
-  expect(folderRefusal(http(422, "That folder is your home folder."))).toEqual({ status: 422, text: "That folder is your home folder.", code: null });
-  expect(folderRefusal(http(409, "this runner assignment changed; nothing was changed")).code).toBe("assignment_changed");
-  expect(folderRefusal(http(409, "this runner assignment changed; nothing was changed")).text).toBe(FOLDER_ASSIGNMENT_CHANGED);
-  expect(folderRefusal(http(409, "Update this runner to choose a folder.")).code).toBe("runner_update_required");
-  expect(folderRefusal(http(409, "a Chat's runner always needs a folder; detach the runner instead")).text).toBe("a Chat's runner always needs a folder; detach the runner instead");
+test("refusals use the 409 code for recovery and otherwise keep the server's text", () => {
+  const http = (status: number, text: string, code?: string) =>
+    new ApiError("http", `POST /v1/spaces/a/runner/folder failed with HTTP ${status}${text ? `: ${text}` : ""}`, status, code ? { code } : undefined);
+  expect(folderRefusal(http(422, "That folder is your home folder.", "folder_is_home"))).toEqual({ status: 422, text: "That folder is your home folder.", code: null });
+  expect(folderRefusal(http(409, "Read the current revision.", "assignment_changed"))).toEqual({ status: 409, text: FOLDER_ASSIGNMENT_CHANGED, code: "assignment_changed" });
+  expect(folderRefusal(http(409, "A newer version is needed.", "runner_update_required"))).toEqual({ status: 409, text: FOLDER_UPDATE_REQUIRED, code: "runner_update_required" });
+  expect(folderRefusal(http(409, "The assignment changed.", "runner_changed")).code).toBeNull();
+  expect(folderRefusal(http(409, FOLDER_UPDATE_REQUIRED)).code).toBeNull();
   expect(folderRefusal(http(502, "")).text).toBe("The server didn't say why. Nothing was changed.");
   expect(folderRefusal(new ApiError("forbidden", "x", 403)).text).toBe("Only the owner can change this folder.");
   expect(folderRefusal(new ApiError("network", "Cannot reach the server.")).text).toBe("Cannot reach the server.");

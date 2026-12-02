@@ -1,7 +1,8 @@
 //! What a personal Chat's agent may do with its runner.
 //!
-//! Once a Chat has a runner **and** a folder ([`crate::chat_runner`]) its
-//! agent gets the workspace tools: list, read, write, shell, MCP, skills and
+//! Once a Chat has a runner ([`crate::chat_runner`]), working in its own
+//! default folder until its owner chooses another, its agent gets the
+//! workspace tools: list, read, write, shell, MCP, skills and
 //! (background tasks) `workspace.tasks`. Each has a switch in Settings,
 //! all on by default; the MCP servers and skills the runner reports are on
 //! by name until the owner turns one off, like a Space's.
@@ -10,7 +11,8 @@
 //! the start of the run ([`resolve_in`]) and again at every call
 //! ([`call_allowed`]):
 //!
-//! - the runner, its folder (not stale) and `folders_v1`;
+//! - the runner, its folder (a stale choice is no folder; no choice is the
+//!   default) and `folders_v1`;
 //! - the person's switch for the tool;
 //! - the runner's shell policy (`off` takes shell and tasks away);
 //! - the runner's MCP servers and skills the person left on;
@@ -201,7 +203,6 @@ pub(crate) fn claim_refusal(
 /// Why the workspace tools aren't there at all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unavailable {
-    NoFolder,
     StaleFolder,
     UpdateRequired,
     NotConnected,
@@ -210,7 +211,6 @@ pub(crate) enum Unavailable {
 impl Unavailable {
     pub fn code(&self) -> &'static str {
         match self {
-            Unavailable::NoFolder => "needs_folder",
             Unavailable::StaleFolder => "stale_folder",
             Unavailable::UpdateRequired => "update_required",
             Unavailable::NotConnected => "waiting_for_runner",
@@ -219,7 +219,6 @@ impl Unavailable {
 
     pub fn text(&self) -> &'static str {
         match self {
-            Unavailable::NoFolder => "no folder is chosen for this Chat yet",
             Unavailable::StaleFolder => "the folder choice is stale and must be chosen again",
             Unavailable::UpdateRequired => "the runner must be updated to serve a chosen folder",
             Unavailable::NotConnected => "the runner hasn't connected since it was attached",
@@ -292,7 +291,8 @@ pub(crate) fn resolve_in(conn: &Connection, user: &str) -> anyhow::Result<Access
         Ok(Access::Unavailable(u, text))
     };
     match crate::scope::folder_state_in(conn, &chat.scope_id)? {
-        crate::scope::FolderState::None => return no(Unavailable::NoFolder),
+        // No choice is the Chat's own default folder.
+        crate::scope::FolderState::None => {}
         crate::scope::FolderState::Stale => return no(Unavailable::StaleFolder),
         crate::scope::FolderState::Chosen(_) => {}
     }

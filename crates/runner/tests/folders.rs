@@ -264,31 +264,132 @@ fn a_folder_that_fails_the_check_fails_the_job_and_never_runs_in_the_default_fol
 }
 
 #[test]
-fn a_chat_without_a_folder_is_refused_and_a_runner_without_folders_refuses_folder_jobs() {
+fn a_chat_without_a_choice_works_in_its_own_private_default_folder_and_a_runner_without_folders_refuses_it()
+ {
     let w = world();
-    let mut chat = job("j1", "workspace.list", json!({}), "c-chat");
-    chat["scope"] = json!("chat");
-    let mut plain_folder = job("j2", "workspace.list", json!({}), "s-a");
-    plain_folder["folder"] = json!(w.home.join("a"));
-    let srv = scripted(vec![chat, plain_folder]);
-    let mut r = runner(&srv.url, &w, V2, &[]);
-    run_all(&mut r, 1);
-    // The second goes to a runner that was never given folder support.
-    r.folders = None;
-    run_all(&mut r, 1);
-    let res = results(&srv);
-    assert!(
-        !ok(&res[0]) && out(&res[0]).contains("needs a folder"),
-        "{}",
-        out(&res[0])
+    let mut write = job(
+        "j1",
+        "workspace.write",
+        json!({"path": "hello.txt", "content": "from the chat"}),
+        "c-chat",
     );
+    write["scope"] = json!("chat");
+    let mut list = job("j2", "workspace.list", json!({}), "c-chat");
+    list["scope"] = json!("chat");
+    // Another assignment's default never shows in it.
+    let other = job("j3", "workspace.list", json!({}), "s-a");
+    let mut chat_again = job("j4", "workspace.list", json!({}), "c-chat");
+    chat_again["scope"] = json!("chat");
+    let srv = scripted(vec![write, list, other, chat_again]);
+    let mut r = runner(&srv.url, &w, V2, &[]);
+    run_all(&mut r, 4);
+    let res = results(&srv);
+    assert!(ok(&res[0]), "{}", out(&res[0]));
     assert!(
-        !ok(&res[1]) && out(&res[1]).contains("can't serve chosen folders"),
+        ok(&res[1]) && out(&res[1]).contains("hello.txt"),
         "{}",
         out(&res[1])
     );
-    // Nothing was created for the Chat in the default layout.
-    assert!(!w.base.join("ws/spaces/c-chat").exists());
+    assert!(
+        ok(&res[2]) && !out(&res[2]).contains("hello.txt"),
+        "{}",
+        out(&res[2])
+    );
+    let root = w.base.join("ws/spaces/c-chat");
+    assert_eq!(
+        std::fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "from the chat"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        // Created by the same call as a Space's default folder (its mode).
+        assert_eq!(mode(&root), 0o755);
+    }
+    // A runner that was never given folder support refuses every Chat job
+    // (and every folder job) instead of running it in a folder it can't vouch for.
+    let mut plain_folder = job("j5", "workspace.list", json!({}), "s-a");
+    plain_folder["folder"] = json!(w.home.join("a"));
+    let mut chat = job("j6", "workspace.list", json!({}), "c-chat");
+    chat["scope"] = json!("chat");
+    let srv = scripted(vec![chat, plain_folder]);
+    let mut r = runner(&srv.url, &w, V2, &[]);
+    r.folders = None;
+    run_all(&mut r, 2);
+    let res = results(&srv);
+    for r in &res {
+        assert!(
+            !ok(r) && out(r).contains("can't serve chosen folders"),
+            "{}",
+            out(r)
+        );
+    }
+}
+
+#[test]
+fn no_choice_can_equal_contain_or_sit_inside_a_chats_default_folder() {
+    let w = world();
+    let default = w.base.join("ws/spaces/c-chat");
+    std::fs::create_dir_all(default.join("inner")).unwrap();
+    // The Chat's own default and every folder around or inside it (the
+    // runner's workspace is protected, so nobody can choose into it).
+    let targets = [
+        default.clone(),
+        default.join("inner"),
+        w.base.join("ws/spaces"),
+        w.base.join("ws"),
+        w.base.clone(),
+    ];
+    let mut claims = Vec::new();
+    for (i, t) in targets.iter().enumerate() {
+        claims.push(with_folder(
+            job(&format!("j{i}"), "workspace.list", json!({}), "s-b"),
+            t,
+            &[],
+        ));
+    }
+    // And the same through the folder checks the server asks before it
+    // stores a choice.
+    claims.push(job(
+        "jc",
+        "folder.check",
+        json!({"scope": "c-other", "folder": default, "others": []}),
+        "c-other",
+    ));
+    let n = claims.len();
+    let srv = scripted(claims);
+    let mut r = runner(&srv.url, &w, V2, &[]);
+    run_all(&mut r, n);
+    for r in results(&srv) {
+        assert!(
+            !ok(&r),
+            "a choice touching a Chat's default folder was accepted"
+        );
+    }
+}
+
+#[test]
+fn a_dedicated_runner_never_serves_a_chat_with_or_without_a_chosen_folder() {
+    let w = world();
+    let mut plain = job("j1", "workspace.list", json!({}), "c-chat");
+    plain["scope"] = json!("chat");
+    let mut chosen = with_folder(
+        job("j2", "workspace.list", json!({}), "c-chat"),
+        &w.home.join("a"),
+        &[],
+    );
+    chosen["scope"] = json!("chat");
+    let srv = scripted(vec![plain, chosen]);
+    let mut r = runner(&srv.url, &w, DEDICATED, &[]);
+    run_all(&mut r, 2);
+    for res in results(&srv) {
+        assert!(
+            !ok(&res) && out(&res).contains("never serves a Chat"),
+            "{}",
+            out(&res)
+        );
+    }
 }
 
 #[test]

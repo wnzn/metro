@@ -1878,12 +1878,11 @@ test("with a server that holds folders, Change Folder…, Use Default and the pa
   expect(t.log.some((l) => ["PUT", "DELETE"].includes(l.method) && l.path.includes("/folder"))).toBe(false);
 });
 
-test("the server's refusal in the built-in runner's dialog is shown as it said it", async () => {
+test("the built-in runner's dialog uses the code if folder support changes before Choose", async () => {
   const f = world();
   const mine = f.addRunner("This PC", "personal", "alice");
   f.addSpace("target", "Target", "alice");
   const fake = folderFake(f as any, "target", { runnerId: mine.id });
-  fake.st.refuse.set("/home/me/notes", "That folder overlaps another assignment's folder.");
   f.network = { ...fake.net, ...f.network };
   const t = bridgeWithRunner(f, mine.id, mine.name);
   const app = await openWith(f, t);
@@ -1893,9 +1892,11 @@ test("the server's refusal in the built-in runner's dialog is shown as it said i
   await app.waitFor("id:installed-runner-folder-dialog:target-entry:notes");
   await app.clear("id:installed-runner-folder-dialog:target-input");
   await app.type("id:installed-runner-folder-dialog:target-input", "/home/me/notes");
+  fake.st.support = "unsupported";
   await app.press("id:installed-runner-folder-dialog:target-choose");
   await app.waitFor("id:installed-runner-folder-dialog:target-refusal");
-  expect(app.texts()).toContain("That folder overlaps another assignment's folder.");
+  expect(app.texts()).toContain("Update this runner to choose a folder.");
+  expect(fake.st.folder).toEqual({ custom: false });
   expect(t.log.some((l) => l.method === "PUT")).toBe(false);
 });
 

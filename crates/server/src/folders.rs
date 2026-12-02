@@ -242,7 +242,7 @@ pub struct SetFolderBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClearFolderBody {
-    assignment_revision: String,
+    pub(crate) assignment_revision: String,
 }
 
 fn revision(raw: &str) -> ApiResult<i64> {
@@ -345,13 +345,6 @@ pub(crate) async fn clear_folder(
     actor: &str,
     revision: i64,
 ) -> ApiResult<i64> {
-    if crate::scope::Scope::is_chat_id(scope) {
-        // A Chat has no default folder: to have none, detach the runner.
-        return Err(ApiError::conflict(
-            "a Chat's runner always needs a folder; detach the runner instead",
-        )
-        .with_code("folder_required"));
-    }
     let (scope_id, actor_id) = (scope.to_owned(), actor.to_owned());
     let (new_generation, ended) = db(state, move |db| {
         let mut conn = db.lock();
@@ -366,7 +359,11 @@ pub(crate) async fn clear_folder(
         }
         if !crate::scope::clear_folder_in(&tx, &scope_id)? {
             return Ok(Err(ApiError::conflict(
-                "this Space already uses the runner's default folder",
+                if crate::scope::Scope::is_chat_id(&scope_id) {
+                    "this Chat already uses the runner's default folder"
+                } else {
+                    "this Space already uses the runner's default folder"
+                },
             )
             .with_code("folder_not_set")));
         }

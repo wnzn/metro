@@ -1,12 +1,13 @@
 // Settings → Chat: the workspace of your personal Chat. One runner (your own,
-// or an organization's) and one folder on it, which you choose; no default
-// folder exists, so tools stay off until you do. Then which tools the Chat's
+// or an organization's); attaching it is an explicit press, and the Chat then
+// works at once in its own default folder on it. Choosing another folder is
+// optional (Use Default goes back). Then which tools the Chat's
 // agent may use, and the runner's MCP servers and skills. Commands (and
 // background tasks) wait for your approval in Chat, where the shell mode asks.
 // Everything here is yours alone: no admin or runner owner can change it.
 // Reads happen when the page opens and after each action, never on a timer.
 
-import { signal } from "nsh";
+import { effect, signal } from "nsh";
 import type { ViewRef } from "nsh";
 import type { RegisteredRunner } from "../../api/client";
 import { DESKTOP_ONLY, isWebApp } from "../../platform";
@@ -16,7 +17,7 @@ import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { FolderDialog } from "../space/FolderDialog";
 import { createFolderController, folderRowModel } from "../space/folderState";
 import {
-  BACKGROUND_TASKS_NOTE, DOCKER_NOTE, NEEDS_FOLDER, RISK_NOTE, attachRunner, busy, caps, capsError, chatRunnerError, chatRunnerKnown,
+  BACKGROUND_TASKS_NOTE, BUILTIN_ATTACH_NOTE, DEFAULT_FOLDER_NOTE, DOCKER_NOTE, RISK_NOTE, USE_DEFAULT_EFFECT, attachRunner, busy, caps, capsError, chatRunnerError, chatRunnerKnown,
   detachRunner, folderChanged, folderViewOf, loadChatSettings, orderedTools, problem, runnerCandidates, setCapability, setTool,
   shellModeText, toolAbout, toolLabel, toolReason, workspace,
 } from "./chatSettingsState";
@@ -69,8 +70,11 @@ function Loading() {
 function WorkspaceGroup(props: { folder: ReturnType<typeof createFolderController> }) {
   const view = () => chatRunnerView()!;
   const attached = () => view().runner;
-  const others = () => runnerCandidates().filter((r) => r.id !== attached()?.id);
-  const hasBuiltIn = () => runnerCandidates().some((r) => r.builtIn);
+  const builtIn = () => runnerCandidates().find((r) => r.builtIn) ?? null;
+  // With no runner on the Chat, this computer's own runner is the first, primary choice; the others follow.
+  const prompt = () => (attached() ? null : builtIn());
+  const others = () => runnerCandidates().filter((r) => r.id !== attached()?.id && r.id !== prompt()?.id);
+  const hasBuiltIn = () => builtIn() !== null;
   const locked = () => !!busy();
   return (
     <SettingsGroup title="Workspace" testID="chat-workspace"
@@ -80,13 +84,16 @@ function WorkspaceGroup(props: { folder: ReturnType<typeof createFolderControlle
       }>
         {(r) => <AttachedRunner runner={r()} locked={locked()} />}
       </If>
+      <If when={prompt()}>
+        {(r) => <BuiltInPrompt runner={r()} locked={locked()} />}
+      </If>
       <If when={attached()}>
         <FolderRow folder={props.folder} locked={locked()} />
       </If>
       <Each of={others()} key={(r) => r.id}>
         {(r) => <Candidate runner={r()} replaces={!!attached()} locked={locked()} />}
       </Each>
-      <If when={others().length === 0 && !attached()}>
+      <If when={others().length === 0 && !attached() && !prompt()}>
         <SettingRow label="Runners You Can Attach" testID="chat-no-candidates"
           description="You have no runner yet. Add one in Settings, then attach it here." >
           <Action label="Open Runners" testID="chat-open-runners" variant="secondary" compact onPress={() => openSettings("runners")} />
@@ -102,6 +109,21 @@ function WorkspaceGroup(props: { folder: ReturnType<typeof createFolderControlle
         </SettingRow>
       </If>
     </SettingsGroup>
+  );
+}
+
+/** This computer's built-in runner, offered first while the Chat has none: one clear press attaches it. */
+function BuiltInPrompt(props: { runner: RegisteredRunner; locked: boolean }) {
+  const r = () => props.runner;
+  return (
+    <SettingRow label="This Computer's Runner" stacked testID="chat-builtin-prompt" description={BUILTIN_ATTACH_NOTE}>
+      <Row gap={2} wrap align="center">
+        <Badge label="Built-in" tone="neutral" variant="outline" />
+        <Badge label={r().presence?.online ? "Online" : "Offline"} tone={r().presence?.online ? "success" : "neutral"} />
+        <Action label="Attach This Computer's Runner" testID={`chat-attach:${r().id}`} variant="primary" disabled={props.locked}
+          busy={busy() === `attach:${r().id}`} busyLabel="Attaching…" onPress={() => void attachRunner(r().id, false)} />
+      </Row>
+    </SettingRow>
   );
 }
 
@@ -160,39 +182,63 @@ function Candidate(props: { runner: RegisteredRunner; replaces: boolean; locked:
 
 function FolderRow(props: { folder: ReturnType<typeof createFolderController>; locked: boolean }) {
   const c = props.folder;
-  const model = () => folderRowModel(folderViewOf(chatRunnerView()), true, false);
+  const model = () => folderRowModel(folderViewOf(chatRunnerView()), true, true);
   const m = () => model()!;
-  const none = () => chatRunnerView()?.folder.kind === "none";
+  const isDefault = () => chatRunnerView()?.folder.kind === "default";
+  const refused = signal<string | null>(null);
+  const confirming = signal(false);
+  let opener: ViewRef | undefined;
+  // Use Default names the revision this page last read, so it always matches what the row shows.
+  effect(() => { c.view.set(folderViewOf(chatRunnerView())); });
+  const busy_ = () => props.locked || c.dialog() || c.clearing();
   const note = () => {
     const v = chatRunnerView();
     if (!v || m().updateRequired || m().problem) return null;
-    if (none()) return `${NEEDS_FOLDER}. The tools stay off until you do.`;
     if (v.workspace.state === "waiting_for_runner") return v.workspace.reason ?? "Waiting for the runner to report.";
     return null;
   };
   return (
     <If when={model() !== null}>
-      <SettingRow label="Folder" stacked testID="chat-folder"
-        description="The folder on the runner's computer where your Chat's agent works. A Chat has no default folder.">
-        <Column gap={1}>
-          <Label variant="strong" testID="chat-folder-summary">{none() ? "Not Chosen" : m().summary}</Label>
-          <If when={m().path}>{(path) => <Label variant="mono" lines={2} testID="chat-folder-path">{path()}</Label>}</If>
-          <If when={m().problem}>
-            {(text) => <Label variant="caption" color="danger" testID="chat-folder-problem">{`Your Chat's tools are off until this is fixed: ${text()} Metro doesn't fall back to another folder.`}</Label>}
+      <>
+        <SettingRow label="Folder" stacked testID="chat-folder"
+          description="The folder on the runner's computer where your Chat's agent works.">
+          <Column gap={1}>
+            <If when={!m().updateRequired}>
+              <Label variant="strong" testID="chat-folder-summary">{isDefault() ? "Default Folder" : m().summary}</Label>
+            </If>
+            <If when={isDefault() && !m().updateRequired}>
+              <Label variant="caption" color="muted" testID="chat-folder-default-note">{DEFAULT_FOLDER_NOTE}</Label>
+            </If>
+            <If when={m().path}>{(path) => <Label variant="mono" lines={2} testID="chat-folder-path">{path()}</Label>}</If>
+            <If when={m().problem}>
+              {(text) => <Label variant="caption" color="danger" testID="chat-folder-problem">{`Your Chat's tools are off until this is fixed: ${text()} Metro doesn't fall back to another folder.`}</Label>}
+            </If>
+            <If when={m().updateRequired}>
+              <Label variant="caption" color="danger" testID="chat-folder-update">Update this runner to serve your Chat.</Label>
+            </If>
+            <If when={note()}>{(text) => <Label variant="caption" color="muted" testID="chat-folder-note">{text()}</Label>}</If>
+            <If when={refused()}>{(text) => <Label variant="caption" color="danger" testID="chat-folder-default-error">{text()}</Label>}</If>
+          </Column>
+          <Row gap={2} wrap align="center">
+            <Action label="Change Folder…" testID="chat-folder-change" variant="secondary" compact
+              disabled={!m().canChange || busy_()} accessibilityLabel="Change the folder for your Chat"
+              onPress={() => { refused.set(null); void c.open(); }} />
+            <If when={m().offerUseDefault}>
+              <Action label="Use Default" testID="chat-folder-default" variant="secondary" compact
+                disabled={!m().canUseDefault || busy_()} accessibilityLabel="Use the default folder for your Chat"
+                viewRef={(node) => { opener = node; }} onPress={() => { refused.set(null); confirming.set(true); }} />
+            </If>
+          </Row>
+          <If when={m().canUseDefault}>
+            <ConfirmInline testID="chat-folder-default" confirmLabel="Use Default" busyLabel="Resetting…"
+              open={confirming()} onOpenChange={confirming.set} returnFocus={() => opener} busy={c.clearing()} disabled={busy_()} variant="primary"
+              message={`Your Chat goes back to its default folder. ${USE_DEFAULT_EFFECT}`} scopeKey={chatRunnerView()?.assignmentRevision ?? ""}
+              onConfirm={() => { confirming.set(false); void c.useDefault().then((text) => refused.set(text)); }} />
           </If>
-          <If when={m().updateRequired}>
-            <Label variant="caption" color="danger" testID="chat-folder-update">Update this runner to choose a folder.</Label>
-          </If>
-          <If when={note()}>{(text) => <Label variant="caption" color="muted" testID="chat-folder-note">{text()}</Label>}</If>
-        </Column>
-        <Row gap={2} wrap align="center">
-          <Action label="Change Folder…" testID="chat-folder-change" variant={none() ? "primary" : "secondary"} compact
-            disabled={!m().canChange || props.locked || c.dialog()} accessibilityLabel="Change the folder for your Chat"
-            onPress={() => void c.open()} />
-        </Row>
-        <If when={c.viewError()}>{(text) => <Label variant="caption" color="danger" testID="chat-folder-error">{text()}</Label>}</If>
-      </SettingRow>
-      <FolderDialog controller={c} subject="your Chat" testID="chat-folder-dialog" />
+          <If when={c.viewError()}>{(text) => <Label variant="caption" color="danger" testID="chat-folder-error">{text()}</Label>}</If>
+        </SettingRow>
+        <FolderDialog controller={c} subject="your Chat" testID="chat-folder-dialog" />
+      </>
     </If>
   );
 }

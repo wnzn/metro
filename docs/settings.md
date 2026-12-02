@@ -754,10 +754,13 @@ runner and folder and chooses which tools the agent can use. The same
 settings are in the [API](spaces.md#a-runner-for-your-chat).
 
 **Runner and folder.** Attach your own personal runner or an organization
-runner, then choose a folder. Both are yours alone and shared by the main
-Chat and every Chat thread. A Chat has no default folder; detach the runner
-to have none. Replacing, detaching or choosing another folder ends the
-Chat's background tasks and fails jobs in flight.
+runner. To attach the built-in runner, press **Attach This Computer's
+Runner**. Nothing attaches a runner for you. Your main Chat and every Chat
+thread share this assignment. The **Folder** row shows the default folder
+or the path you chose. Use **Change Folder…** to pick an existing folder,
+or **Use Default** when a choice is set. Choosing or clearing a folder
+moves no files. Either action, or replacing or detaching the runner, ends
+the Chat's background tasks and fails jobs in flight.
 
 **Tools.** One switch each, all on at the start:
 
@@ -783,7 +786,7 @@ doesn't offer. Switches are kept when you detach the runner.
 **Why a tool can be missing.** Metro checks at the start of each run and
 again at each call. `GET /v1/chat/runner/tools` gives the reason:
 
-- no runner, no folder, a stale folder, a runner that must be updated
+- no runner, a stale folder, a runner that must be updated
   (`folders_v1`), or one that hasn't connected yet;
 - the runner's shell mode is **Off** (takes commands and background
   tasks away);

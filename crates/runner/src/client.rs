@@ -53,8 +53,9 @@ pub struct Job {
     /// credential (otherwise the claim is [`Claim::Invalid`]); for a dedicated
     /// credential it is informational only and never selects a directory.
     pub space_id: Option<String>,
-    /// A personal Chat's scope. It has no default folder: without `folder`
-    /// the job is refused.
+    /// A personal Chat's scope. Without `folder` it works in its own default
+    /// folder (`spaces/<its scope id>/`), like a Space; a dedicated runner
+    /// never serves it.
     pub chat: bool,
     /// The folder chosen for this assignment (checked again before the job
     /// runs); `None`: the default folder.

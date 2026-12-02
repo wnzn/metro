@@ -261,6 +261,20 @@ test("Chat Files: list, open and read a file through the Chat's routes, owner on
   expect(log.some(r => r.path.startsWith("/v1/spaces/"))).toBe(false);
 });
 
+test("Chat Files: a runner with no chosen folder lists the Chat's default folder, with no 'needs a folder' note", async () => {
+  const f = world();
+  const log = standard(f, {
+    "GET /v1/chat/runner": () => ok(runnerView({ folder: { custom: false } })),
+    "GET /v1/chat/files": (_, url) => ok(listing(url.searchParams.get("path")!)),
+  });
+  const app = await signIn(f);
+  await openTab(app, "files");
+  await app.waitFor("id:files-entry:README.md");
+  expect(app.shows("id:files-chat-reason")).toBe(false);
+  expect(app.shows("text:/needs a folder|Choose a folder/")).toBe(false);
+  expect(log.some(r => r.path === "/v1/chat/files")).toBe(true);
+});
+
 test("Chat Files: edit and save sends the opened version; a file changed meanwhile is a conflict to settle", async () => {
   const f = world();
   let saves = 0;
@@ -337,7 +351,6 @@ test("Chat Files: files_check false asks before overwriting without sending a ch
 });
 
 for (const [state, title] of [
-  ["needs_folder", "Choose a folder for your Chat"],
   ["stale_folder", "/folder can.t be used now/"],
   ["update_required", "Update the runner"],
   ["waiting_for_runner", "Waiting for the runner"],
@@ -358,11 +371,11 @@ for (const [state, title] of [
 
 test("Chat Files: a 409 code from the server is explained in words, not as a failure", async () => {
   const f = world();
-  standard(f, { "GET /v1/chat/files": () => fail(409, "needs a folder", "needs_folder") });
+  standard(f, { "GET /v1/chat/files": () => fail(409, "stale", "stale_folder") });
   const app = await signIn(f);
   await openTab(app, "files");
   await app.waitFor("id:files-error");
-  expect(app.shows("id:files-error >> text:Choose a folder for your Chat")).toBe(true);
+  expect(app.shows("id:files-error >> text:/folder can.t be used now/")).toBe(true);
   expect(app.shows("id:files-error-runner")).toBe(false);
 });
 
@@ -389,10 +402,9 @@ test("Chat Files: changing the Chat's folder closes open files, with their edits
 test("the Chat's workspace notes name each reason, and say nothing when ready", () => {
   const note = (over: Record<string, unknown>) => { setChatRunnerView(parseChatRunnerView(runnerView(over))!); return chatWorkspaceNote(); };
   expect(note({})).toBeNull();
-  expect(note({ folder: { custom: false }, workspace: workspace("needs_folder") })?.title).toBe("Choose a folder for your Chat");
   const stale = note({ folder: { custom: true, stale: true, problem: "Moved." }, workspace: workspace("stale_folder") });
   expect(stale?.text).toContain("Moved.");
-  expect(stale?.text).toContain("won't fall back to a default");
+  expect(stale?.text).toContain("won't switch on its own");
   expect(note({ workspace: workspace("update_required") })?.settings).toBe(false);
   expect(note({ runner: null, workspace: workspace("no_runner") })?.title).toBe("Your Chat has no runner");
 });

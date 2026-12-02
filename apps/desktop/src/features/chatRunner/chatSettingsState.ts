@@ -32,10 +32,10 @@ export const toolLabel = (tool: ChatTool): string => TOOL_LABELS[tool.id] ?? too
 
 /** What each tool lets the Chat agent do. */
 const TOOL_ABOUT: Record<string, string> = {
-  "workspace.list": "The agent can list the folders and files in your chosen folder.",
-  "workspace.read": "The agent can read files in your chosen folder.",
-  "workspace.write": "The agent can create and change files in your chosen folder, without asking.",
-  "workspace.shell": "The agent can run commands on the runner's computer, in your chosen folder.",
+  "workspace.list": "The agent can list the folders and files in your Chat's folder.",
+  "workspace.read": "The agent can read files in your Chat's folder.",
+  "workspace.write": "The agent can create and change files in your Chat's folder, without asking.",
+  "workspace.shell": "The agent can run commands on the runner's computer, in your Chat's folder.",
   "workspace.mcp": "The agent can call the MCP servers the runner offers, switched on below.",
   "skill.read": "The agent can read the skills the runner offers, switched on below.",
   "workspace.tasks": "The agent can start commands that keep running after its answer, and read their output.",
@@ -44,8 +44,10 @@ export const BACKGROUND_TASKS_NOTE = "Background Tasks also run shell commands, 
 export const DOCKER_NOTE =
   "In a Docker sandbox, commands you approve run without network access. Background tasks use Docker's default network and can send workspace data to reachable destinations, including this computer or your network.";
 export const RISK_NOTE =
-  "An agent in your Chat can read and change files in the folder you choose and run commands on that computer, with your approval where the shell mode asks. The operator of the runner can see everything it does.";
-export const NEEDS_FOLDER = "Choose a folder to use your Chat's workspace";
+  "An agent in your Chat can read and change files in its folder on that computer and run commands, with your approval where the shell mode asks. The operator of the runner can see everything it does.";
+export const DEFAULT_FOLDER_NOTE = "Your Chat works in its own folder on the runner until you choose another.";
+export const USE_DEFAULT_EFFECT = "Moves no files; live background tasks end.";
+export const BUILTIN_ATTACH_NOTE = "Your Chat's agent can then read and change files in its own folder on this computer and run commands you approve.";
 
 export const toolAbout = (tool: ChatTool): string =>
   tool.id === "workspace.tasks" ? `${TOOL_ABOUT[tool.id]} ${BACKGROUND_TASKS_NOTE}` : TOOL_ABOUT[tool.id] ?? "";
@@ -75,7 +77,7 @@ export function folderViewOf(view: ChatRunnerView | null): FolderView | null {
   if (!view) return null;
   const f = view.folder;
   return {
-    folder: f.kind === "none" ? { custom: false } : f.kind === "stale" ? { custom: true, stale: true, problem: f.problem }
+    folder: f.kind === "default" ? { custom: false } : f.kind === "stale" ? { custom: true, stale: true, problem: f.problem }
       : { custom: true, stale: false, path: f.path },
     support: view.folderSupport, revision: view.assignmentRevision,
     organization: view.runner?.visibility === "organization", attached: view.runner !== null,
@@ -106,7 +108,7 @@ export const workspace = (): ChatWorkspace | null => tools() ?? chatRunnerView()
 const changeText = (error: unknown, what: string): string => {
   if (error instanceof ApiError) {
     const code = error.details && typeof error.details === "object" ? (error.details as { code?: unknown }).code : undefined;
-    if (code === "assignment_changed" || code === "runner_present" || error.status === 409) return "Your Chat's runner changed since this page loaded. It was read again; nothing was changed. Try again.";
+    if (error.status === 409 && (code === "assignment_changed" || code === "runner_present")) return "Your Chat's runner changed since this page loaded. It was read again; nothing was changed. Try again.";
     if (error.status === 404) return "That runner isn't available to you any more.";
     if (error.status === 403) return "Only you can change your Chat's workspace.";
   }

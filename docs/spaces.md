@@ -543,8 +543,8 @@ clients hide them.
 
 ### A runner for your Chat
 
-**In the source, not released (0.7.5).** Attach one runner to your Chat and
-choose a folder, and your Chat's agent can work in that folder. Do it in
+**In the source, not released (0.7.5).** Attach one supporting runner to
+your Chat and its agent can work in its own default folder. Do it in
 [Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
 below.
 
@@ -554,16 +554,19 @@ below.
   the runner and the folder.
 - **Only you.** Nobody else can attach, replace, detach, choose the folder
   or use its routes, org admins included. Nothing attaches it for you.
-- **A folder is required.** There is no default folder. To remove a
-  folder without choosing another, detach the runner.
-- **Replacing or detaching** removes the folder, fails jobs in flight and
-  ends the Chat's background tasks. Choosing another folder does the last
-  two as well. Your tool switches stay.
+- **Change Folder…** is optional. Choose an existing folder, such as a
+  project, or keep the Chat's own `spaces/<scope id>/` in the runner's
+  workspace. **Use Default** clears a choice without moving files.
+- **Replacing or detaching** removes the choice, fails jobs in flight and
+  ends the Chat's background tasks. Choosing or clearing a folder does
+  the last two as well. Your tool switches stay.
 - **The runner checks the folder before every job.** If the check fails, the
-  job fails with the reason. See [Chosen folders](runner.md#chosen-folders).
+  job fails with the reason, never falling back to the default. A stale
+  choice also fails until you choose again or use the default explicitly.
+  See [Chosen folders](runner.md#chosen-folders).
 
-**Tools.** With a runner and a folder, the agent gets file listing, reading
-and writing, shell commands, MCP servers, skills and background tasks. Each
+**Tools.** With a supporting runner attached, the agent can get file listing,
+reading and writing, shell commands, MCP servers, skills and background tasks. Each
 has a switch, all on at the start; each MCP server and skill also has its
 own. There is no `workspace.check` in Chat. What you can turn off, and why a
 tool can be missing, is in
@@ -594,10 +597,11 @@ run there. The model that answers your Chat gets what the tools return.
 
 | Request (always your own Chat) | Result |
 | --- | --- |
-| `GET /v1/chat/runner` | The runner, the folder (`path`, or `stale` with the problem), `folder_support`, `assignment_revision`, `files_check` and `workspace` (the tools view) |
+| `GET /v1/chat/runner` | The runner, the folder (`custom: false` for the default, `path` for a choice, or `stale` with the problem), `folder_support`, `assignment_revision`, `files_check` and `workspace` (the tools view) |
 | `POST /v1/chat/runner/attach` `{"runner_id", "assignment_revision"}` | `null` attaches only while there is none (`409` `runner_present`); a revision replaces exactly that one (`409` `assignment_changed`). Someone else's personal runner: `404` |
 | `POST /v1/chat/runner/detach` `{"assignment_revision"}` | Detaches |
 | `POST /v1/chat/runner/folder` `{"folder", "assignment_revision"}` | `{"folder", "assignment_revision"}`, or the runner's refusal (`422`) |
+| `POST /v1/chat/runner/folder/clear` `{"assignment_revision"}` | Back to the default folder, with the new `assignment_revision`; `409` `folder_not_set` if already default |
 | `POST /v1/chat/runner/folders/browse` `{"path"?}` | Folders on the runner's machine, never files |
 | `GET` / `PATCH /v1/chat/runner/tools` `{"tools": {"workspace.shell": false}}` | The switches, and why a tool is off |
 | `GET` / `PATCH /v1/chat/runner/capabilities` `{"mcp_servers"?, "skills"?}` | MCP server and skill switches, by name |
@@ -609,8 +613,10 @@ run there. The model that answers your Chat gets what the tools return.
 **In the source, not released (0.7.5).** The Chat's agent can start
 [background tasks](#background-tasks) with the same tools as in a Space:
 `workspace_task_start`, `_list`, `_output` and `_stop`. The start follows the
-command rules above. The inspector's **Tasks** tab shows status and bounded
-output tails and lets you request a stop.
+command rules above. Tasks run in the Chat's default folder or the folder
+you chose. Under Docker, only that workspace folder is mounted read-write.
+The inspector's **Tasks** tab shows status and bounded output tails and
+lets you request a stop.
 
 - **The end goes where the task started:** a `task_ended` row in the main
   Chat or in that Chat thread. It isn't a message, isn't unread and isn't
@@ -631,7 +637,7 @@ output tails and lets you request a stop.
   conversation** deletes its task records and waiting wakes. A task that
   ends later leaves nothing there. The runner stops such tasks when it next
   contacts the server.
-- **Detaching or replacing the runner, or changing the folder,** records
+- **Detaching or replacing the runner, choosing a folder, or using the default again** records
   active tasks as ended (`runner_changed`). Any wake goes to the
   conversation that started the task. The runner stops the old work when
   it next reports to the server.
@@ -644,15 +650,15 @@ your Chat's tasks (`conversation` is `main` or a Chat thread), and `POST
 ### Files in Chat
 
 **In the source, not released (0.7.5).** Only you can list, read and save text
-files in your Chat's folder. Open **Files** in the Chat inspector, or use
-`GET /v1/chat/files?path=`, `GET /v1/chat/files/content?path=` and
+files in your Chat's default or chosen folder. Open **Files** in the Chat
+inspector, or use `GET /v1/chat/files?path=`, `GET /v1/chat/files/content?path=` and
 `PUT /v1/chat/files/content`. They work like a Space's [Files](#files):
 send the hash from the read as `expected_sha256` for a checked save
 (`409` `file_changed` if the file changed). A checked save needs runner
 support (`files_check`). These are your own actions,
 with no admin bypass, so the agent's tool switches don't apply.
 If the Chat's runner or folder isn't ready, the API can return
-`409` with a code: `runner_not_configured`, `needs_folder`, `stale_folder`,
+`409` with a code: `runner_not_configured`, `stale_folder`,
 `update_required` or `waiting_for_runner`.
 
 ## Metro's docs for agents

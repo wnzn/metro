@@ -13,6 +13,7 @@ import { parseChatRunnerView } from "../../api/chatRunner";
 type F = ReturnType<typeof world>;
 type Log = { method: string; path: string; body: any }[];
 const ok = (body: unknown, status = 200) => ({ status, body });
+const conflict = (code: string, error: string) => ok({ error, code }, 409);
 const text = (app: App) => app.texts().join(" | ");
 
 // ---------------------------------------------------------------- fixtures
@@ -67,7 +68,7 @@ function serve(f: F, st: State): Log {
     "POST /v1/chat/runner/attach": (b) => {
       const r = st.runners.find((x) => x.id === b.runner_id)!;
       st.view = { ...st.view, runner: r, folder: { custom: false }, folder_support: "supported", assignment_revision: String(Number(st.view.assignment_revision) + 1),
-        workspace: workspace("needs_folder") };
+        workspace: workspace() };
       st.tools = null;
       st.caps ??= caps();
       return ok(st.view);
@@ -76,6 +77,13 @@ function serve(f: F, st: State): Log {
     "POST /v1/chat/runner/folders/browse": (b) => ok(st.browse ?? (b?.path === "/home/alice/work"
       ? { path: "/home/alice/work", parent: "/home/alice", truncated: false, entries: [] }
       : { path: "/home/alice", parent: "/home", truncated: false, entries: [{ name: "work", usable: true }] })),
+    "POST /v1/chat/runner/folder/clear": (b) => {
+      if (b.assignment_revision !== st.view.assignment_revision) return conflict("assignment_changed", "The assignment changed.");
+      if (!st.view.folder.custom) return conflict("folder_not_set", "Already the default folder.");
+      st.view = { ...st.view, folder: { custom: false }, assignment_revision: String(Number(st.view.assignment_revision) + 1), workspace: workspace() };
+      st.tools = null;
+      return ok({ assignment_revision: st.view.assignment_revision });
+    },
     "POST /v1/chat/runner/folder": (b) => {
       st.view = { ...st.view, folder: { custom: true, path: b.folder }, assignment_revision: String(Number(st.view.assignment_revision) + 1), workspace: workspace() };
       st.tools = null;
@@ -160,14 +168,21 @@ test("no runner: says so, offers your runners (never a dedicated token) and atta
   expect(app.shows("id:chat-candidate:o1")).toBe(true);
   expect(app.shows("id:chat-candidate:x9")).toBe(false);
   expect(app.shows("id:chat-folder")).toBe(false);
-  expect(text(app)).toContain("An agent in your Chat can read and change files in the folder you choose");
+  expect(text(app)).toContain("An agent in your Chat can read and change files in its folder");
   await app.press("id:chat-attach:r1");
   await app.waitFor("id:chat-runner");
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/attach")!.body).toEqual({ runner_id: "r1", assignment_revision: null });
-  // Attached with no folder: nothing is chosen for it.
+  // Attached with no folder chosen: the Chat works in its own default folder, tools on at once.
   await app.waitFor("id:chat-folder-summary");
-  expect(text(app)).toContain("Not Chosen");
-  expect(text(app)).toContain("Choose a folder to use your Chat's workspace");
+  expect(text(app)).toContain("Default Folder");
+  expect(text(app)).toContain("Your Chat works in its own folder on the runner until you choose another.");
+  expect(text(app)).not.toMatch(/Choose a folder to use|tools stay off|Not chosen|no default folder/i);
+  await app.waitFor("id:chat-tool:workspace.read");
+  expect(app.shows("id:chat-tool-reason:workspace.read")).toBe(false);
+  expect(app.shows("id:chat-tool-reason:workspace.shell")).toBe(false);
+  expect(app.enabled("id:chat-tool-toggle:workspace.read")).toBe(true);
+  expect(app.shows("id:chat-folder-default")).toBe(false);
+  expect(app.enabled("id:chat-folder-change")).toBe(true);
 });
 
 test("no built-in runner on this computer: a link to Runners, never an implicit set up", async () => {
@@ -187,9 +202,35 @@ test("the web app says the built-in runner is available in the desktop app", asy
   expect(app.shows("id:chat-candidate:r1")).toBe(true);
 });
 
-test("a built-in runner that exists is a normal choice", async () => {
-  const { app } = await page({ view: emptyView(), tools: null, caps: null, runners: [registered("b1", "This computer", { built_in: true })] });
-  await app.waitFor("id:chat-candidate:b1");
+test("a built-in runner that exists is the first, primary choice with one clear press, and nothing attaches without it", async () => {
+  const st: State = { view: emptyView(), tools: null, caps: null, runners: [registered("b1", "This computer", { built_in: true }), registered("r2", "Laptop")] };
+  const { app, log } = await page(st);
+  await app.waitFor("id:chat-builtin-prompt");
+  expect(app.shows("id:chat-builtin")).toBe(false);
+  expect(app.shows("id:chat-candidate:b1")).toBe(false);
+  expect(app.shows("id:chat-candidate:r2")).toBe(true);
+  expect(text(app)).toContain("Attach This Computer's Runner");
+  expect(text(app)).toContain("Your Chat's agent can then read and change files in its own folder on this computer and run commands you approve.");
+  // Opening the page, waiting and reading again attach nothing.
+  await app.wait(1500).catch(() => undefined);
+  expect(writes(log)).toEqual([]);
+  expect(st.view.runner).toBeNull();
+  await app.press("id:chat-attach:b1");
+  await app.waitFor("id:chat-runner");
+  expect(writes(log).map((r) => r.path)).toEqual(["/v1/chat/runner/attach"]);
+  expect(writes(log)[0]!.body).toEqual({ runner_id: "b1", assignment_revision: null });
+  expect(app.shows("id:chat-builtin-prompt")).toBe(false);
+  await app.waitFor("id:chat-folder-summary");
+  expect(text(app)).toContain("Default Folder");
+  await app.waitFor("id:chat-tool:workspace.shell");
+  expect(app.shows("id:chat-tool-reason:workspace.shell")).toBe(false);
+});
+
+test("a built-in runner attached already is a Replace choice for others, and shows no prompt", async () => {
+  const b = registered("b1", "This computer", { built_in: true });
+  const { app } = await page(attached({ view: view({ runner: b }), runners: [b, registered("r2", "Laptop")] }));
+  await app.waitFor("id:chat-runner");
+  expect(app.shows("id:chat-builtin-prompt")).toBe(false);
   expect(app.shows("id:chat-builtin")).toBe(false);
 });
 
@@ -221,7 +262,7 @@ test("Replace asks first, says what ends, and names the revision it read", async
 });
 
 test("a Replace that lost a race says nothing changed and reads again", async () => {
-  const st = attached({ fail: { "POST /v1/chat/runner/attach": { status: 409, body: { error: "assignment changed", code: "assignment_changed" } } } });
+  const st = attached({ fail: { "POST /v1/chat/runner/attach": conflict("assignment_changed", "Read the current revision.") } });
   const { app, log } = await page(st);
   await app.waitFor("id:chat-candidate:r2");
   await app.press("id:chat-attach:r2");
@@ -230,6 +271,18 @@ test("a Replace that lost a race says nothing changed and reads again", async ()
   expect(text(app)).toContain("changed since this page loaded");
   expect(text(app)).toContain("nothing was changed");
   expect(log.filter((r) => r.method === "GET" && r.path === "/v1/chat/runner").length).toBeGreaterThan(1);
+});
+
+test("Attach recognises when another client already filled the Chat's runner slot", async () => {
+  const st = attached({
+    view: emptyView(),
+    fail: { "POST /v1/chat/runner/attach": conflict("runner_present", "The slot is occupied.") },
+  });
+  const { app } = await page(st);
+  await app.waitFor("id:chat-candidate:r1");
+  await app.press("id:chat-attach:r1");
+  await app.waitFor("id:chat-error");
+  expect(text(app)).toContain("changed since this page loaded");
 });
 
 test("Detach asks first, says what ends, and names the revision", async () => {
@@ -244,10 +297,30 @@ test("Detach asks first, says what ends, and names the revision", async () => {
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/detach")!.body).toEqual({ assignment_revision: "4" });
 });
 
+test("Detach distinguishes an assignment conflict from another 409", async () => {
+  const route = "POST /v1/chat/runner/detach";
+  const fail = { [route]: conflict("assignment_changed", "Read the current revision.") };
+  const { app, log } = await page(attached({ fail }));
+  await app.waitFor("id:chat-detach");
+  const reads = () => log.filter((r) => r.method === "GET" && r.path === "/v1/chat/runner").length;
+  const before = reads();
+  await app.press("id:chat-detach");
+  await app.press("id:chat-detach:confirm");
+  await app.waitFor("id:chat-error");
+  expect(text(app)).toContain("changed since this page loaded");
+  await app.waitUntil(() => reads() > before && app.enabled("id:chat-detach"));
+
+  fail[route] = conflict("other_conflict", "The assignment changed.");
+  await app.press("id:chat-detach");
+  await app.press("id:chat-detach:confirm");
+  await app.waitUntil(() => text(app).includes("Couldn't detach the runner. Nothing was changed."));
+  expect(text(app)).not.toContain("changed since this page loaded");
+});
+
 // ---------------------------------------------------------------- folder
 
-test("Change Folder… uses the Chat's routes, offers no Use Default, and saves with the revision", async () => {
-  const { app, log } = await page(attached());
+test("Change Folder… uses the Chat's routes, saves with the revision, and Use Default then goes back with the new revision", async () => {
+  const { app, log } = await page(attached({ view: view({ folder: { custom: false } }) }));
   await app.waitFor("id:chat-folder-change");
   expect(text(app)).not.toContain("Use Default");
   await app.press("id:chat-folder-change");
@@ -258,11 +331,60 @@ test("Change Folder… uses the Chat's routes, offers no Use Default, and saves 
   expect(text(app)).toContain("for your Chat");
   expect(app.shows("id:chat-folder-dialog-organization")).toBe(false);
   await app.press("id:chat-folder-dialog-entry:work");
-  await app.waitUntil(() => text(app).includes("/home/alice/work"));
+  await app.waitFor("id:chat-folder-dialog-empty");
   await app.press("id:chat-folder-dialog-choose");
   await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder"));
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder")!.body).toEqual({ folder: "/home/alice/work", assignment_revision: "4" });
   await app.waitUntil(() => !app.shows("id:chat-folder-dialog"));
+  await app.waitFor("id:chat-folder-default");
+  expect(text(app)).toContain("/home/alice/work");
+  await app.press("id:chat-folder-default");
+  await app.waitFor("id:chat-folder-default:panel");
+  expect(text(app)).toContain("Moves no files; live background tasks end.");
+  expect(writes(log).filter((r) => r.path.endsWith("/clear"))).toEqual([]);
+  await app.press("id:chat-folder-default:cancel");
+  expect(writes(log).filter((r) => r.path.endsWith("/clear"))).toEqual([]);
+  await app.press("id:chat-folder-default");
+  await app.press("id:chat-folder-default:confirm");
+  await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder/clear"));
+  expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder/clear")!.body).toEqual({ assignment_revision: "5" });
+  await app.waitUntil(() => text(app).includes("Default Folder"));
+  expect(app.shows("id:chat-folder-default")).toBe(false);
+  expect(text(app)).not.toContain("/home/alice/work");
+});
+
+test("Use Default that lost a race says nothing changed and reads again", async () => {
+  const st = attached({ fail: { "POST /v1/chat/runner/folder/clear": conflict("assignment_changed", "Read the current revision.") } });
+  const { app, log } = await page(st);
+  await app.waitFor("id:chat-folder-default");
+  const reads = () => log.filter((r) => r.method === "GET" && r.path === "/v1/chat/runner").length;
+  const before = reads();
+  await app.press("id:chat-folder-default");
+  await app.press("id:chat-folder-default:confirm");
+  await app.waitFor("id:chat-folder-default-error");
+  expect(text(app)).toContain("This runner assignment changed. Nothing was changed.");
+  await app.waitUntil(() => reads() > before);
+  expect(text(app)).toContain("/home/alice/work");
+});
+
+test("the Chat folder dialog uses refusal codes when browsing or choosing", async () => {
+  const browse = "POST /v1/chat/runner/folders/browse";
+  const fail: NonNullable<State["fail"]> = {
+    [browse]: conflict("runner_update_required", "A newer runner is needed."),
+    "POST /v1/chat/runner/folder": conflict("assignment_changed", "Read the current revision."),
+  };
+  const { app } = await page(attached({ fail }));
+  await app.waitFor("id:chat-folder-change");
+  await app.press("id:chat-folder-change");
+  await app.waitFor("id:chat-folder-dialog-browse-error");
+  expect(text(app)).toContain("Update this runner to choose a folder.");
+
+  delete fail[browse];
+  await app.press("id:chat-folder-dialog-browse-retry");
+  await app.waitFor("id:chat-folder-dialog-entry:work");
+  await app.press("id:chat-folder-dialog-choose");
+  await app.waitFor("id:chat-folder-dialog-refresh");
+  expect(text(app)).toContain("This runner assignment changed. Nothing was changed.");
 });
 
 test("an organization runner's folder dialog warns that its operator sees the folder", async () => {
@@ -278,7 +400,7 @@ test("an organization runner's folder dialog warns that its operator sees the fo
 test("a runner that can't choose a folder says to update it, with Change Folder… off", async () => {
   const { app } = await page(attached({ view: view({ folder: { custom: false }, folder_support: "unsupported", workspace: workspace("update_required") }) }));
   await app.waitFor("id:chat-folder-update");
-  expect(text(app)).toContain("Update this runner to choose a folder.");
+  expect(text(app)).toContain("Update this runner to serve your Chat.");
   expect(app.enabled("id:chat-folder-change")).toBe(false);
 });
 
@@ -289,6 +411,19 @@ test("a folder that can't be used is said, with Change Folder… to repair it an
   expect(text(app)).toContain("The folder was moved.");
   expect(text(app)).toContain("doesn't fall back to another folder");
   expect(app.enabled("id:chat-folder-change")).toBe(true);
+  expect(app.enabled("id:chat-folder-default")).toBe(true);
+});
+
+test("a stale folder is repaired with Use Default", async () => {
+  const stale = view({ folder: { custom: true, stale: true, problem: "The folder was moved." }, workspace: workspace("stale_folder") });
+  const { app, log } = await page(attached({ view: stale }));
+  await app.waitFor("id:chat-folder-problem");
+  await app.press("id:chat-folder-default");
+  await app.press("id:chat-folder-default:confirm");
+  await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder/clear"));
+  expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder/clear")!.body).toEqual({ assignment_revision: "4" });
+  await app.waitUntil(() => !app.shows("id:chat-folder-problem"));
+  expect(text(app)).toContain("Default Folder");
 });
 
 test("waiting for the runner: the page says so and still reads nothing on a timer", async () => {

@@ -966,6 +966,12 @@ someone stopped unless asked, and any member can stop a looping task.
 *In the source, not released.* See [folders-chat.md](folders-chat.md) for
 scopes.
 
+- **Workspace.** After explicit attachment, a Chat can start tasks without
+  first finding a project folder. Tasks use its own default
+  `spaces/<scope id>/` or its chosen folder. The runner's protected base
+  keeps other assignments from choosing a path that overlaps the default;
+  Docker mounts only the task's folder read-write. A stale or unusable
+  choice fails instead of falling back.
 - **Rows.** `runner_tasks.space_id` holds the Chat's scope id (`c-…`), and
   `room_id` holds the conversation: `main` or a Chat thread id. The column no
   longer references `spaces`.
@@ -988,8 +994,9 @@ scopes.
 - **Purge.** Deleting a Chat thread or clearing a conversation deletes its
   task rows in the same transaction. `chat_wakes` rows follow by foreign
   key, and a later end finds no task, so it writes no event and no wake.
-- **Detach, replace or change folder.** Each live task ends `runner_changed`
-  in its own conversation; any wake goes there as well.
+- **Detach, replace, choose a folder or use the default again.** Each live
+  task ends `runner_changed` in its own conversation; any wake goes there as
+  well.
 
 ## 5. Server: storage, API, tools, events, prompt
 

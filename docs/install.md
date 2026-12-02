@@ -284,11 +284,13 @@ Available since 0.6.3.
     works as before. But choices that already moved aren't in that file any
     more. If you go back to an older server, those Spaces use the
     **default** folder until you choose again.
-  - **Older app on a 0.7.5 server:** it gets no jobs for a Space with a
-    chosen folder, so nothing runs in the wrong folder. Update the app.
+  - **Older app on a 0.7.5 server:** it gets no jobs for a Chat or a Space
+    with a chosen folder, so nothing runs in the wrong folder. Update the app.
   - **`folder_roots`** in the built-in runner's `runner-config.json` also
     [limits the choice](runner.md#limit-the-choice-folder_roots).
-  - **Your Chat** can use this runner too
+  - **Your Chat** can use this runner too. In **Settings → Chat**, press
+    **Attach This Computer's Runner** to attach it. Your Chat uses its own
+    default folder in Metro's data folder unless you choose another
     ([how](spaces.md#a-runner-for-your-chat)). It counts as an attachment:
     with one Space and your Chat, **Always allow** asks every time and MCP
     is off.
