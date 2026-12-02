@@ -99,7 +99,7 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         prefs,
-        json!({"personal_chat": true, "mode": "approve", "spaces": [], "online": false, "app_online": false, "status": "offline", "public_always_supported": true})
+        json!({"personal_chat": true, "mode": "approve", "local_sites": true, "local_sites_spaces": [], "local_sites_supported": true, "spaces": [], "online": false, "app_online": false, "status": "offline", "public_always_supported": true})
     );
     let (_, space) = s
         .send(
@@ -216,6 +216,89 @@ async fn policy_is_each_persons_own_and_the_relay_serves_only_their_session() {
     let (_, prefs) = s.send(Method::GET, BOB, "/v1/browser/prefs", None).await;
     assert_eq!(prefs["spaces"], json!([]));
 
+    // Local and Private Sites: on by default, the person's own, with a
+    // Space override that inherits on null and goes when they leave.
+    let (status, prefs) = s
+        .send(
+            Method::PUT,
+            BOB,
+            "/v1/browser/prefs",
+            Some(json!({"local_sites": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prefs["local_sites"], json!(false));
+    // Other settings are untouched by it, and it by them.
+    assert_eq!(
+        (prefs["personal_chat"].clone(), prefs["mode"].clone()),
+        (json!(false), json!("allow"))
+    );
+    let (_, prefs) = s
+        .send(
+            Method::PUT,
+            BOB,
+            "/v1/browser/prefs",
+            Some(json!({"mode": "approve"})),
+        )
+        .await;
+    assert_eq!(prefs["local_sites"], json!(false));
+    let (_, alice) = s.send(Method::GET, ALICE, "/v1/browser/prefs", None).await;
+    assert_eq!(alice["local_sites"], json!(true));
+    let local = format!("/v1/browser/spaces/{sid}/local-sites");
+    // Bob left already; he can't set an override for a Space he isn't in.
+    let (status, _) = s
+        .send(Method::PUT, BOB, &local, Some(json!({"local_sites": true})))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    s.send(
+        Method::POST,
+        ALICE,
+        &format!("/v1/spaces/{sid}/members"),
+        Some(json!({"user_id": "bob"})),
+    )
+    .await;
+    let (status, prefs) = s
+        .send(Method::PUT, BOB, &local, Some(json!({"local_sites": true})))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        prefs["local_sites_spaces"],
+        json!([{"space_id": sid, "local_sites": true}])
+    );
+    assert_eq!(prefs["local_sites"], json!(false));
+    let (status, _) = s
+        .send(
+            Method::PUT,
+            CAROL,
+            &local,
+            Some(json!({"local_sites": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for bad in [
+        json!({}),
+        json!({"local_sites": "yes"}),
+        json!({"local_sites": true, "x": 1}),
+    ] {
+        let (status, _) = s.send(Method::PUT, BOB, &local, Some(bad.clone())).await;
+        assert!(status.is_client_error(), "{bad}: {status}");
+    }
+    let (_, prefs) = s
+        .send(Method::PUT, BOB, &local, Some(json!({"local_sites": null})))
+        .await;
+    assert_eq!(prefs["local_sites_spaces"], json!([]));
+    s.send(
+        Method::PUT,
+        BOB,
+        &local,
+        Some(json!({"local_sites": false})),
+    )
+    .await;
+    s.send(Method::POST, BOB, &format!("/v1/spaces/{sid}/leave"), None)
+        .await;
+    let (_, prefs) = s.send(Method::GET, BOB, "/v1/browser/prefs", None).await;
+    assert_eq!(prefs["local_sites_spaces"], json!([]));
+
     // The app's relay: a host id of the right shape, nothing queued, and
     // results only for jobs that exist.
     let (status, _) = s
@@ -289,6 +372,8 @@ async fn claims_say_whether_the_app_has_sites_and_can_browse_and_older_apps_stil
         json!({"host": HOST, "supported": 1}),
         json!({"host": HOST, "supported": null}),
         json!({"host": HOST, "public_always": null}),
+        json!({"host": HOST, "local_sites": null}),
+        json!({"host": HOST, "local_sites": "yes"}),
         json!({"host": HOST, "configured": true, "extra": true}),
     ] {
         let (status, _) = s

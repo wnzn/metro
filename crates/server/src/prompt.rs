@@ -567,12 +567,15 @@ fn web_tools(web: Web) -> Vec<(&'static str, String, Value)> {
     out
 }
 
-const BROWSER: &str = "On request, browse public HTTPS (no saved site needed) or do UI checks on a \
-configured private development site the requester controls. They must supervise in their foreground Metro desktop. \
-Use browser_open for a new exact origin. Each origin needs per-run approval unless the requester explicitly chose \
-Allow always for public HTTPS; private origins always ask. Refresh browser_snapshot after navigation, \
-reload or Take over; use refs only on that document. No security testing, exploitation, offensive or \
-unattended browsing. Conversation readers see URLs and element refs, not typed text. Never type credentials.";
+const BROWSER: &str = "On request, browse public HTTPS or local and private sites (localhost, LAN, \
+*.ts.net; the requester's Local and Private Sites setting), with no saved site needed. They must supervise in \
+their foreground Metro desktop. Use browser_open for a new exact origin. Each origin needs per-run approval \
+unless the requester chose Allow always, which covers public and local sites. browser_tabs lists their open \
+tabs (title and address, no page text); browser_use_tab takes one for this run (one approval per tab under Ask \
+every time) and the other browser tools then act on it. Use only a tab they asked for. Refresh browser_snapshot \
+after navigation, reload or Take over; use refs only on that document. No security testing, exploitation, \
+offensive or unattended browsing. Conversation readers see URLs and element refs, not typed text. Never type \
+credentials.";
 
 /// The browser's tools or the reason they aren't offered.
 fn browser(p: &mut Prompt, b: crate::browser::Availability) {
