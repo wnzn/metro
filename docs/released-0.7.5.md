@@ -53,6 +53,19 @@ usage data. Other conversations and library files stay. A running or
 queued turn blocks clearing that conversation. The command isn't
 available in Spaces or DMs. See [Clearing Chat history](messages.md#clear-a-chat).
 
+## Read agent replies in full
+
+Metro keeps the whole reply and mirrors a thread's whole result into its
+parent room. Replies no longer fold in Space rooms and threads, Chat, or
+Pages, and individual agent replies are fully scrollable in the terminal.
+Thinking and tool activity stay collapsed by default, and people's long
+messages still fold in the app. If the provider reports stopping early
+because of an output limit or content filter, Metro shows what arrived
+and labels the reply incomplete.
+
+**Read Aloud** still speaks at most 4,096 characters. Replies cut by older
+versions can't be recovered. See [Messages](messages.md#markdown).
+
 ## Settings, themes and code
 
 Settings uses consistent spacing and Title Case labels. In

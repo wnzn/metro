@@ -108,7 +108,10 @@ example `Enter Ask agent · F2 Ask · F3 Save note`.
 - **Drafts** are kept per conversation in this process only, never written
   to disk. If a draft contains your own sign-in token, it refuses to send it.
 - Untrusted text from messages is shown as text; terminal control sequences
-  in it aren't run.
+  in it aren't run. In the 0.7.5 source, not released, you can scroll
+  through individual agent replies in full. Other transcript entries,
+  including mirrored thread results, retain the terminal's 16 KiB
+  display limit. The stored thread result is not cut.
 - It has no attachments, Library, search, settings, runners or monitoring.
   Use the desktop app for those.
 

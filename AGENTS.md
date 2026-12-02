@@ -236,7 +236,22 @@ The rules describe the current source. For the published changes, see
   and writes a `steered` marker (never a message, history or indexed).
   Anything not delivered when the run ends starts as it would have.
   Inboxes are memory only.
-- **Messages** render bounded Markdown without live HTML or remote images.
+- **Agent replies** are stored whole in Space rooms and threads, personal
+  Chat and Chat threads, and Page conversations. A thread's result is
+  mirrored whole into its parent room. Don't apply `max_event_text` to
+  replies or mirrors; tool activity keeps its own limits. The desktop and
+  web app show replies and thread results without folding; Page answer
+  blocks and agent entries in message feeds also show the whole reply.
+  The terminal draws an `agent` entry in full and keeps the display limit
+  on other entry kinds, including its `thread` entry. In the app, thinking
+  summaries and tool activity stay collapsed by default, and people's
+  long messages keep their existing fold. Break long Markdown into views;
+  show content the rich renderer can't handle as plain text instead of
+  dropping it. No live HTML or remote images. If the provider reports
+  that it stopped the final reply at its output limit or due to content
+  filtering, keep what arrived and append a visible incomplete notice.
+  Read Aloud speaks at most 4,096 characters; replies cut by older builds
+  cannot be restored.
 - **Forward** copies text, not recipients, attachments, reactions or
   replies; verify both ends and never dispatch an agent from a forward or
   its comment.
