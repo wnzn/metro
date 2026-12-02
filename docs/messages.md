@@ -142,6 +142,34 @@ lists (**Agent runs**, `/v1/runs`, Pages and Metro in Chat) show the run
 with its status but without that text. Copies already
 forwarded, and anything already sent to a model, aren't affected.
 
+## Clear a Chat
+
+**In the source, not released.** Type `/clear` at the start of a draft in
+your personal Chat and Metro asks first: **Delete all messages in this
+Chat?** (or **…in this thread?** inside a Chat thread). Choosing **Delete
+messages** permanently deletes the whole history of that one conversation;
+**Cancel** changes nothing, and the draft stays as you typed it. `/clear`
+works in the main Chat and in Chat threads only. It isn't offered in Space
+rooms, Space threads or DMs, and it never counts as a message.
+
+- Clearing the main Chat leaves your Chat threads' own messages alone.
+  Clearing a thread leaves the main Chat and every other thread alone
+  (a reply thread's anchor is a main-Chat message, so it stays there).
+- It removes every message, reply, tool and activity line, reaction,
+  summary (also of `/compact`) and attachment link of that conversation,
+  everyone's search index entries for it, its token usage rows and any
+  waiting turn decisions, in one step. Library files stay. The next
+  answer doesn't know any of it, and search finds nothing from it.
+- A main-Chat message or reply that anchors a Chat reply thread stays as a
+  **Message deleted** line while the thread exists, as when you delete
+  that message yourself; a summary in that thread that covered the anchor
+  goes too.
+- There is no Trash and no admin bypass. It's refused (**Wait for the
+  current reply to finish.**) while a reply is running or queued in that
+  conversation; stop it first.
+- Copies already forwarded, and anything already sent to a model, aren't
+  affected.
+
 ## While an agent replies
 
 **Since 0.6.2.** You can keep writing while an
@@ -365,6 +393,31 @@ deletion also removes the
 anchored on it, each with its own `message_deleted` event. DM polls
 include deletions only with `GET /v1/dms/{id}/events?after=&deletions=1`,
 so older clients keep receiving messages only.
+
+### Clearing a Chat conversation
+
+**In the source, not released.**
+
+| Request | Does |
+| --- | --- |
+| `POST /v1/chat/clear` with `{}` (or no body) | Clears the main Chat |
+| `POST /v1/chat/clear?thread={tid}` with `{}` | Clears that Chat thread only |
+
+Only the Chat's owner can use it, with no admin bypass. An unknown thread,
+someone else's thread and a Space room id all give `404`; `409` with code
+`reply_running` means a turn is running, queued or waiting to start in that
+conversation, and nothing is removed. Success returns `200` with
+`{cleared: true, events}`: the `chat_cleared` event first, then the
+`message_deleted` events of any reply-thread summaries that covered a
+tombstoned anchor. One transaction does all of it, with the same removals
+as deleting each message and the thread's contents.
+
+A `chat_cleared` event is written into the cleared conversation and arrives
+through the normal `after` poll; its `text` is JSON `{tombstones}`. A client
+drops every earlier event of that conversation except the listed ids, which
+stay as `kind: "deleted"` events because they anchor a Chat reply thread.
+It replaces an earlier one, and it's never a message, model history,
+indexed or unread. Read positions and mutes stay.
 
 ### Queue and steer
 

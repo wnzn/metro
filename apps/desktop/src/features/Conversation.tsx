@@ -1164,7 +1164,7 @@ export function Composer(props: {
                 onPress={() => post(true)}
               />
             </If>}>
-              <Action compact variant="primary" testID="run-command" label="Run command" busyLabel="Summarizing…"
+              <Action compact variant="primary" testID="run-command" label="Run command" busyLabel="Running…"
                 busy={compacting()} disabled={!ready()} onPress={submit} />
             </If>
           }

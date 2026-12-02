@@ -1120,6 +1120,19 @@ export function createClient(options: ClientOptions) {
       return Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
     },
 
+    /**
+     * Permanently deletes the whole history of the main Chat, or of Chat thread `thread`
+     * only. Resolves to the events written: the `chat_cleared` marker first.
+     */
+    async clearChat(thread?: string): Promise<RoomEvent[]> {
+      const data = await request("POST", `/v1/chat/clear${chatThreadQuery(thread, "?")}`, {});
+      const events = isObject(data) && Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
+      if (!isObject(data) || data.cleared !== true || !events.some(e => e.kind === "chat_cleared")) {
+        throw new ApiError("protocol", "The server did not confirm that the conversation was cleared.");
+      }
+      return events;
+    },
+
     /** Every run the caller may see, or (`only`) one room's; older servers ignore the filter, so it is applied here too. */
     async listRuns(only?: { spaceId: string; roomId: string }, signal?: AbortSignal): Promise<Run[]> {
       const path = only ? `/v1/runs?space_id=${encodeURIComponent(only.spaceId)}&room_id=${encodeURIComponent(only.roomId)}` : "/v1/runs";
@@ -1868,6 +1881,21 @@ export function parseDeletion(event: RoomEvent): Deletion | null {
     if (isObject(v) && isEventId(v.target_event_id) && typeof v.tombstone === "boolean") {
       return { targetEventId: v.target_event_id, tombstone: v.tombstone };
     }
+  } catch {
+    /* malformed: ignore */
+  }
+  return null;
+}
+
+/**
+ * The ids a `chat_cleared` event leaves as tombstones: earlier events of its conversation that
+ * anchor a Chat reply thread. Every other earlier event of that conversation is gone.
+ */
+export function parseChatCleared(event: RoomEvent): readonly number[] | null {
+  if (event.kind !== "chat_cleared") return null;
+  try {
+    const v = JSON.parse(event.text);
+    if (isObject(v) && Array.isArray(v.tombstones) && v.tombstones.every(isEventId)) return v.tombstones;
   } catch {
     /* malformed: ignore */
   }

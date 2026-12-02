@@ -643,6 +643,17 @@ export function fakeServer() {
       const thread = url.searchParams.get("thread");
       if (thread && !threads.some(t => t.id === thread)) return err(404, "no such Chat thread");
       const key = thread ? `${main}:${thread}` : main;
+      if (path === "/v1/chat/clear" && req.method === "POST") {
+        // Everything of the conversation goes but the anchors of reply threads, which become
+        // tombstones (the main Chat only); a `chat_cleared` marker tells readers.
+        const anchors = new Set(thread ? [] : threads.map(t => t.anchor_event_id));
+        const kept = state.events.get(key)!.filter(e => anchors.has(e.id)).map((e): Ev =>
+          e.kind === "message" || e.kind === "agent" ? { id: e.id, kind: "deleted", actor: e.actor, text: "" } : e);
+        state.events.set(key, kept);
+        const tombstones = kept.filter(e => e.kind === "deleted").map(e => e.id);
+        const marker = post(key, { kind: "chat_cleared", actor: user, actor_id: user, text: JSON.stringify({ tombstones }) });
+        return ok({ cleared: true, events: [marker] });
+      }
       if (path === "/v1/chat/events") {
         const after = Number(url.searchParams.get("after"));
         return ok({ events: state.events.get(key)!.filter((e) => state.ignoreCursor || e.id > after) });
