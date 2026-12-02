@@ -97,9 +97,9 @@ test("Library is its own page listing only what I can access; Search's file mode
 
   // A first Index with no media model leads straight to the choice in Settings › Model choices: nothing is sent.
   await app.press(`id:library-actions:${s.mine.id}`);
-  await app.waitFor("text:Choose a media model to index");
+  await app.waitFor("text:Choose a Media Model to Index");
   await app.press(`id:library-index:${s.mine.id}`);
-  await app.waitFor("id:routing-settings >> text:Model choices");
+  await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.waitFor("id:library-model");
   await app.waitFor("id:library-model-asked");
   await app.waitFor("id:library-model-picker");
@@ -227,7 +227,7 @@ test("a failed refresh never leaves a cached media model draft saveable", async 
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
   expect(lib(w, LEGACY_SELECTION, "PUT")).toHaveLength(0);
   w.l.settingsReadStatus = 200;
-  await app.press("id:library-model-error >> label:Try again");
+  await app.press("id:library-model-error >> label:Try Again");
   await app.waitUntil(() => app.enabled("id:library-model-save"));
   expect(lib(w, LEGACY_SELECTION).slice(reads).map((r) => r.user)).toEqual(["alice", "alice"]);
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
@@ -426,7 +426,7 @@ test("an unchanged reload after a lost save acknowledgement keeps Index and Sear
   expect(w.l.modelCalls).toEqual([]);
 
   w.l.heldSelectionSave!();
-  await app.press("id:library-media-paused >> label:Reload media model");
+  await app.press("id:library-media-paused >> label:Reload Media Model");
   await app.waitFor("text:/sends your query to Beta/");
   expect(lib(w, SEARCH, "POST")).toHaveLength(0); // reload never replays consent
   await searchFiles(app, "now search");
@@ -516,7 +516,7 @@ test("the media model settings offer only media-capable connections and disclose
   expect(app.shows(`id:library-index:${s.mine.id}`)).toBe(false);
   await app.press(`id:library-actions:${s.mine.id}`);
   await app.waitFor(`id:library-index:${s.mine.id}`);
-  expect(text(app)).toContain("Choose a media model to index");
+  expect(text(app)).toContain("Choose a Media Model to Index");
   await app.press(`id:library-index:${s.mine.id}`);
   await app.waitFor("id:library-model-asked");
   expect(lib(w, INDEX, "POST").length).toBe(0);

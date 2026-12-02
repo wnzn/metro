@@ -7,6 +7,7 @@ import type { JSX, ScrollRef } from "nsh";
 import { Icon } from "./chrome";
 import { cx, focusRingClass, textClass, toneSolidClass, tooltipClass } from "./tokens";
 import type { Tone } from "./tokens";
+import { codeBlockProps } from "./codeBlock";
 import { httpsLink } from "./pageMarkdown";
 export { httpsLink } from "./pageMarkdown";
 
@@ -119,10 +120,17 @@ export function PageTable(props: { label?: string; headings: string[]; rows: Tab
 }
 
 export function PageMarkdown(props: { document: TextViewDocument; onLink?: (url: string) => void }) {
-  return <TextView document={props.document} classes={{ link: "text-accent-foreground underline" }} links="report" selectable onLinkPress={e => {
+  return <TextView document={props.document} classes={{ link: "text-accent-foreground underline" }} links="report" selectable {...codeBlockProps} onLinkPress={e => {
     const url = httpsLink(e.url);
     if (url) props.onLink?.(url);
   }} />;
+}
+
+/** An agent's answer on a page, whole: one view per chunk (see ./messageMarkdown), stacked. */
+export function PageAnswer(props: { documents: readonly TextViewDocument[]; onLink?: (url: string) => void }) {
+  return <Column>
+    <Each of={props.documents} key="index">{document => <PageMarkdown document={document()} onLink={props.onLink} />}</Each>
+  </Column>;
 }
 
 export function PageCode(props: { value: string; readOnly?: boolean; onChange?: (value: string) => void; diagnostics?: EditorDiagnostic[] }) {

@@ -27,6 +27,7 @@ import { EmptyState, SuggestionChip } from "../ui/activity";
 import { InspectorHost } from "../ui/inspector";
 import { Composer, ConnectionBanner, focusComposer, ThreadAnchor, Transcript } from "./Conversation";
 import { ChatThreadDialogs, threadMenuItems } from "./chatThreads/ChatThreads";
+import { ConfirmCommand } from "./commands/ConfirmCommand";
 import { CreateSpaceForm } from "./CreateSpaceForm";
 import { inspectorCoversConversation } from "../conversationLayout";
 import { Inspector, InspectorToggle } from "./inspector/Inspector";
@@ -125,6 +126,7 @@ export function ChatView() {
         </InspectorHost>
       </Surface>
       <ChatThreadDialogs />
+      <ConfirmCommand />
     </Surface>
   );
 }

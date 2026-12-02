@@ -39,6 +39,8 @@ pub enum FolderError {
     NotFound,
     NotAFile,
     NotADirectory,
+    /// A write's expected hash didn't match (or the file is gone).
+    Conflict,
     /// A symlink, junction or other reparse point: never followed.
     Link,
     Unsupported(String),
@@ -52,6 +54,7 @@ impl fmt::Display for FolderError {
             FolderError::NotFound => f.write_str("no such file or directory"),
             FolderError::NotAFile => f.write_str("not a regular file"),
             FolderError::NotADirectory => f.write_str("not a directory"),
+            FolderError::Conflict => f.write_str(metro_runner_ext::files::CONFLICT_TEXT),
             FolderError::Link => {
                 f.write_str("symlinks, junctions and other links are not followed")
             }
@@ -290,6 +293,17 @@ pub struct DirEntry {
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Last modification, seconds since the Unix epoch (`files_v1`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
+}
+
+/// Seconds since the Unix epoch, before it negative.
+fn epoch_secs(t: std::time::SystemTime) -> i64 {
+    match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        Err(e) => -i64::try_from(e.duration().as_secs()).unwrap_or(i64::MAX),
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -354,7 +368,17 @@ impl Folder {
                 Ok(_) => ("other", None),
                 Err(_) => ("unknown", None),
             };
-            entries.push(DirEntry { name, kind, size });
+            let modified = ent
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(|t| epoch_secs(t.into_std()));
+            entries.push(DirEntry {
+                name,
+                kind,
+                size,
+                modified,
+            });
         }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Listing {
@@ -411,6 +435,30 @@ impl Folder {
     /// regular file is replaced; a link, directory or other object at `rel`
     /// is refused. On Unix a replaced file keeps its permission bits.
     pub fn write(&self, rel: &str, content: &[u8]) -> Result<Written, FolderError> {
+        self.write_if(rel, content, None)
+    }
+
+    /// [`Folder::write`] that, given `expected` (the lowercase hex SHA-256
+    /// of the bytes the writer opened), replaces the file only if it still
+    /// holds exactly those bytes. A missing or changed file is
+    /// [`FolderError::Conflict`]; nothing is written and no folder is
+    /// created. The target is hashed through its own handle, and right
+    /// before the rename it is opened again: a different size or
+    /// modification time is a conflict too. What remains is the instant
+    /// between that last look and the rename.
+    pub fn write_if(
+        &self,
+        rel: &str,
+        content: &[u8],
+        expected: Option<&str>,
+    ) -> Result<Written, FolderError> {
+        if let Some(h) = expected
+            && !metro_runner_ext::files::valid_sha256(h)
+        {
+            return Err(FolderError::InvalidPath(
+                "`expected_sha256` must be a lowercase hex SHA-256".into(),
+            ));
+        }
         if content.len() > MAX_WRITE_BYTES {
             return Err(FolderError::Unsupported(format!(
                 "content is larger than {MAX_WRITE_BYTES} bytes"
@@ -422,10 +470,33 @@ impl Folder {
         };
         let mut dir = self.root.try_clone().map_err(FolderError::Io)?;
         for name in &names {
-            dir = open_or_create_subdir(&dir, name)?;
+            dir = match expected {
+                // A checked write never creates anything.
+                Some(_) => match open_subdir(&dir, name) {
+                    Err(FolderError::NotFound) => return Err(FolderError::Conflict),
+                    r => r?,
+                },
+                None => open_or_create_subdir(&dir, name)?,
+            };
         }
         let existing = match open_file(&dir, last) {
-            Ok(f) => Some(f.metadata().map_err(FolderError::Io)?.permissions()),
+            Ok(mut f) => {
+                let md = f.metadata().map_err(FolderError::Io)?;
+                if let Some(want) = expected {
+                    let got =
+                        metro_runner_ext::files::sha256_reader(&mut f).map_err(FolderError::Io)?;
+                    drop(f);
+                    let after = open_file(&dir, last)?.metadata().map_err(FolderError::Io)?;
+                    let stamp = |m: &std::fs::Metadata| (m.len(), m.modified().ok());
+                    if got != want || stamp(&md) != stamp(&after) {
+                        return Err(FolderError::Conflict);
+                    }
+                }
+                Some(md.permissions())
+            }
+            Err(FolderError::NotFound) if expected.is_some() => {
+                return Err(FolderError::Conflict);
+            }
             Err(FolderError::NotFound) => None,
             Err(e) => return Err(e),
         };
@@ -668,6 +739,91 @@ mod tests {
         assert!(f.write("max", &big[..MAX_WRITE_BYTES]).is_ok());
     }
 
+    #[test]
+    fn a_file_that_is_not_utf8_is_never_read_so_it_can_never_be_overwritten_lossily() {
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        for (name, bytes) in [
+            ("bad.bin", &b"f\xffo"[..]),
+            ("cont.txt", &b"a\x80b"[..]),
+            ("utf16.txt", &b"\xff\xfea\x00b\x00"[..]),
+            ("latin1.txt", &b"caf\xe9\n"[..]),
+        ] {
+            std::fs::write(ws.join(name), bytes).unwrap();
+            assert!(
+                matches!(folder(&ws).read(name), Err(FolderError::Unsupported(_))),
+                "{name}"
+            );
+        }
+        // Cut inside a multi-byte character at the limit: a valid prefix, said to be cut.
+        let mut big = "a".repeat(MAX_READ_BYTES - 1).into_bytes();
+        big.extend("é".as_bytes());
+        std::fs::write(ws.join("big.txt"), &big).unwrap();
+        let c = folder(&ws).read("big.txt").unwrap();
+        assert!(c.truncated && c.text.len() == MAX_READ_BYTES - 1);
+        let mut late = vec![b'a'; MAX_READ_BYTES];
+        late.push(0xff);
+        std::fs::write(ws.join("late.txt"), &late).unwrap();
+        assert!(folder(&ws).read("late.txt").unwrap().truncated);
+    }
+
+    #[test]
+    fn a_checked_write_needs_the_bytes_it_opened() {
+        use metro_runner_ext::files::sha256_hex;
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let f = folder(&ws);
+        f.write("c.txt", b"one").unwrap();
+        f.write_if("c.txt", b"two", Some(&sha256_hex(b"one")))
+            .unwrap();
+        assert_eq!(f.read("c.txt").unwrap().text, "two");
+        assert!(matches!(
+            f.write_if("c.txt", b"three", Some(&sha256_hex(b"one"))),
+            Err(FolderError::Conflict)
+        ));
+        assert_eq!(f.read("c.txt").unwrap().text, "two");
+        // Gone, or in a folder that is gone: a conflict, and nothing is made.
+        for path in ["gone.txt", "nodir/gone.txt"] {
+            assert!(matches!(
+                f.write_if(path, b"x", Some(&sha256_hex(b""))),
+                Err(FolderError::Conflict)
+            ));
+        }
+        assert!(!ws.join("gone.txt").exists() && !ws.join("nodir").exists());
+        // No hash: the plain write.
+        f.write_if("new/d.txt", b"x", None).unwrap();
+        assert!(matches!(
+            f.write_if("c.txt", b"x", Some("ABC")),
+            Err(FolderError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            f.write_if("../x", b"x", Some(&sha256_hex(b""))),
+            Err(FolderError::InvalidPath(_))
+        ));
+        // No temporary file is left behind by a refused write.
+        assert!(std::fs::read_dir(&ws).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".metro-write-")
+        }));
+    }
+
+    #[test]
+    fn listing_has_the_modified_time() {
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        std::fs::create_dir_all(ws.join("sub")).unwrap();
+        std::fs::write(ws.join("a.txt"), "x").unwrap();
+        let l = folder(&ws).list("").unwrap();
+        assert_eq!(l.entries.len(), 2);
+        for e in &l.entries {
+            assert!(e.modified.is_some_and(|m| m > 1_000_000_000), "{}", e.name);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn writes_never_follow_or_replace_links() {
@@ -766,6 +922,8 @@ mod tests {
         let limits = super::super::chosen::Limits {
             home: None,
             data_root: &t.path().join("data"),
+            protected: &[],
+            roots: None,
         };
         let raw = ws.join("j").to_string_lossy().into_owned();
         assert_eq!(

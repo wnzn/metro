@@ -3,6 +3,279 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 PR 41 CI follow-up
+
+- Compared the three unattributed file glyphs with the pinned
+  `lucide-static` 1.84.0 and `@iconify-json/vscode-icons` 1.2.101 archives.
+  None matched a complete upstream glyph. The replacements preserve
+  Lucide `file-code.svg`'s path geometry and the exact VSCode Icons
+  `file-type-json` and `default-folder` bodies. NSH 0.6.1 web
+  `web-notices` and desktop notice staging both passed using real
+  bundles. The ordinary packaging test reproduced all three missing
+  attributions with the original notices.
+- MinGW `cargo check --tests --target x86_64-pc-windows-gnu` passed for
+  `metro-connector`, `metro-runner-ext`, `metro-desktop`, `metro-release`
+  and `metro-server`. These checks don't cover native MSVC. The standalone
+  `metro-runner` is Linux-only and isn't built in the Windows job.
+- Wine passed all 63 `metro-runner-ext` tests after correcting two
+  Unix-only fixture paths. The launcher passed 10 tests with one ignored,
+  and the server's `desktop_local_runner`, `desktop_tools` and
+  `desktop_runner` suites passed 3, 11 and 10 tests respectively.
+  Wine couldn't create the junction for the junction regression test.
+  Sign-in/DPAPI, Windows replace-while-open and the task exit-code test
+  didn't pass under Wine. Wine's `cmd` also returned the unexpected exit
+  code when given the compound command directly. Native Windows and macOS
+  were not run; this is not a publication record.
+
+On PR #41's next native CI attempt (`51ebefc`), the launcher, update and
+rename fixtures, and sign-in and credential-storage fixtures passed. The
+built-in task test stopped the job before the platform-report test and the
+final native server integration step could run. The test used `USERNAME`
+as a scrubbing probe even though it is now deliberately inherited.
+With `USERNAME` defined, Wine's `cmd` reproduced exit 0 for the original
+command. The corrected test probes a parent variable that is actually set
+(`CARGO_MANIFEST_DIR`), groups the conditional, and checks `TERM`, exit 3
+and task stop as before. The foreground test uses the same inherited-
+variable probe. The production allowlist is unchanged.
+
+With fresh MinGW test binaries, Wine passed the foreground shell suite
+and the platform report. The background test passed its scrubbing,
+`TERM`, and exit-3 assertions, then failed before Stop because the
+`ping`-based long-task fixture exited instead of staying alive. The
+three server integration suites from the blocked native step passed
+under Wine (3 `desktop_local_runner`, 11 `desktop_tools`, 10
+`desktop_runner`). Native CI still needs to verify the full Job Object
+stop test, the platform report and those integration suites.
+
+## Source only: Metro 0.7.5 final local gate
+
+Final local verification on `fad7630`, before the release PR:
+
+- Cargo formatting passed. Strict Clippy (`-D warnings`) and Cargo tests
+  for the workspace excluding `metro-desktop` ran on `1ea31bc`: 1,933
+  tests passed, 0 failed, and 3 were ignored. Only documentation and
+  doc-comment changes merged between `1ea31bc` and `fad7630`.
+  `metro-desktop` was not built locally because `libasound2-dev` was missing.
+- `nsh check` passed, all 1,445 `nsh test` tests passed, and the Settings
+  label check passed for 885 labels across 18 pages.
+- Packaging ran 309 tests, with 23 skipped and no failures.
+- `smoke.py`, `threads.py`, `shell.py`, `folders.py`, and `tasks.py`
+  passed; the tasks run used a 120-second deadline. `chat_runner.py`
+  expired once at its then-default 30 seconds, then passed three of
+  three runs with `--timeout 120`, taking about 35 seconds per run.
+- The real-Docker gate passed on the merged code. See the
+  [Docker gate record](#source-only-metro-075-chat-runner-docker-gate)
+  for its coverage and limits.
+
+This is a local source record, not a publication or CI result.
+
+## Source only: Metro 0.7.5 Chat runner Docker gate
+
+The folders lane reported five passing runs of the opt-in
+[`docker_gate.py`](../tests/e2e/docker_gate.py): three before the Chat
+default-folder change and two after. The gate used Docker 29.10.1,
+`node:24-alpine` resolved to its local image ID, and the real server and
+organization runner with a scripted loopback model. The gate ran as a
+non-root user and set `METRO_SANDBOX_USER` to that user's `uid:gid` so
+commands could write to the runner-created default folders.
+
+- Chat commands ran in `/workspace` as the sandbox user, with MCP offered.
+  The probes could not read the sibling, another Space's folder, the
+  runner's workspace or token, or the runner user's home. No canary
+  content appeared and no runner environment variables were exposed
+  except the in-container path `METRO_SPACE_ROOT`. Writes outside the
+  mount were refused. A Space with a chosen folder was isolated too.
+- A background task mounted only its assignment's folder. Docker inspect
+  showed a single bind mount, all capabilities dropped and a read-only
+  container root filesystem. The later runs covered default as well as
+  chosen Chat folders and checked that **Use Default** returned Chat to
+  its own folder, separate from the Spaces' default and chosen folders.
+- Restarting without Docker withdrew Chat commands, tasks and MCP. A
+  command pending at restart was refused even when approved afterward.
+  The operator waiver restored commands and tasks, not MCP. The host
+  sibling canary was readable in that unsandboxed control. Cleanup left
+  no containers and removed the temporary state folder.
+- Not tested by this gate: rootless Docker, other images, background task
+  networking (covered separately by `tasks.py`), Windows or macOS. The
+  lane did not drive the desktop against a real server or test the
+  Windows and macOS built-in runners. This is not a publication record.
+
+See [Real Docker gate for Chat runners](development.md#real-docker-gate-for-chat-runners).
+
+The documentation follow-up passed 22 `metro_docs` tests and the packaging
+suite (309 collected, 23 skipped). Local Markdown link and anchor checks
+found no new broken links.
+
+## Source only: Metro 0.7.5 full agent replies
+
+- The full-replies lane's server and terminal Cargo suites passed 1,151
+  tests with 0 failures and 1 ignored. Loopback model fixtures checked
+  whole stored room, thread, Chat and Chat thread replies, the whole
+  mirror in a parent room, and the incomplete notice on a provider
+  output-limit stop. Unit tests covered whole Page answer data and
+  inclusion of the last wrapped line of a terminal agent entry.
+- After merge (`2345c5b`), the full `nsh test` suite with NSH 0.6.1 and
+  `dev/node_modules` present passed 1,438 tests, 0 failed. It includes
+  a roughly 200 KB answer with fenced code, tables and lists, the last
+  line and full Copy, collapsed thinking and tools, a whole parent-room
+  mirror, and a long human message that still folds.
+- The bundled-docs check on this update passed all 22 `metro_docs` tests.
+- The terminal follow-up passed all 9 `metro-tui` tests, formatting,
+  strict Clippy, the real Linux PTY check with a scripted model, and all
+  22 `metro_docs` tests. The regression test checks the last line of a
+  long completed `thread` mirror and confirms that thread status entries
+  and human messages still keep the display limit.
+- This does not verify every provider stop-reason mapping. Read Aloud
+  still stops at 4,096 characters. This is not a publication record.
+
+## Source only: Metro 0.7.5 admin panel refresh
+
+- Admin lane `14eb0a4`: browser test 44 passed, `admin_users` 10 passed,
+  formatting and strict server Clippy clean. The lane checked 132
+  captures (33 states at 1440 and 390 px in light and dark) without
+  horizontal overflow. Its measured minimums were 5.45:1 for text and
+  3.23:1 for non-text controls. The post-merge server library check
+  reported 662 passed and 1 ignored; `admin_users` again passed all 10.
+- On merged `6e3eccd`, the [admin browser test](development.md#admin-panel-browser-test)
+  passed all 44 checks, 0 failed, using headless Chromium 1208 in the
+  Playwright v1.58.2 Noble image with `--network none`. The test uses a
+  mocked admin API and covers the theme and
+  storage, section navigation, search, reset visibility, dialog focus,
+  narrow layouts, reduced motion, and CSP.
+- The bundled-docs suite (`cargo test --locked -p metro-server --lib
+  metro_docs`) passed 22 tests after the release notes were updated.
+- Not verified: Firefox, Safari, touch hardware, screen readers, or
+  forced-colors rendering beyond the browser test's focus/outline check.
+  This is a source verification record, not a release record.
+
+### Sender Notices follow-up
+
+On `6e3eccd`, ten consecutive runs of
+`nsh test src/features/senderNotices/SenderNotice.test.tsx` passed all
+41 tests each (410 passes, 0 failures). The earlier one-off in the full
+desktop run did not recur with the unmodified test file.
+
+In a scratch copy, the affected case passed with 0–3 additional seconds
+of virtual time after re-entering the Space. With 4–6 additional seconds
+it timed out waiting for `id:staged:accepted.txt`: the accepted send's
+response can retire that file before the test looks for it. This
+demonstrates a timing-sensitive intermediate assertion: with the extra
+four seconds and only that assertion removed, the eventual cleanup and
+draft-preservation checks passed. The original
+full-suite summary retained only the failed case name, so it does not
+establish that this was the exact assertion that failed then.
+
+The test-only fix holds the acknowledgement until the staged-file check,
+new attachment and new draft are in place. In a scratch old/new comparison
+with four extra virtual seconds before the staged-file assertion, the
+timed acknowledgement failed exactly that assertion and the held
+acknowledgement passed with every assertion intact. As a negative
+control, releasing the new gate early failed the same assertion.
+`nsh check` passed, and ten full-file reruns with the fix passed all
+41 tests per run (410 passes, 0 failures).
+
+## Source only: Settings Title Case follow-up
+
+On the 0.7.5 source after the admin merge (`8342b2b`), the TypeScript
+Settings scan checked 879 labels and 18 `SettingsPageLayout` call sites.
+It follows embedded components from both Settings modals and the app's
+registered pages. In a temporary copy, the scan rejected sentence case
+in **Conversation Summaries**, **Documents & Media**, a forwarded
+button label and a helper-built picker option, but ignored an unrelated
+Library heading. The production Settings navigation test renders both
+embedded headings in Title Case.
+
+`nsh check` passed with NSH 0.6.1. The full headless suite through
+`METRO_NSH_WORKERS=3 python3 -B ../../packaging/nsh_ci_tests.py` passed:
+1,433 tests across 105 files, with 0 failures or skips. Earlier runs
+exposed stale casing assertions, which were corrected, and one Sender
+Notices failure that did not recur in the focused or final full run.
+The 22 `metro_docs` tests passed. Packaging: 286 passed, 23 skipped,
+0 failed (41 CI-routing tests also passed on their own).
+
+## Source only: Metro 0.7.5 release preparation
+
+These are local source checks from 2026-12-02, not a publication record.
+The admin-panel lane isn't part of this record.
+
+### Integrated source
+
+On `c2bad86`, the folders and Chat runner lane ran formatting, the server,
+runner, runner-ext and connector test suites (1,768 passed, 3 ignored,
+0 failed), and NSH 0.6.1 checks (1,432 desktop tests passed). The Settings
+layout and label scan passed for 599 labels and 18 page components.
+
+### Release candidate
+
+- The 0.7.5 workspace and NSH manifest versions agree.
+  `cargo update -w --offline` changed only the ten workspace versions
+  in `Cargo.lock`; locked offline Cargo metadata and
+  `python3 -B packaging/release_policy.py version` passed
+  (`version=0.7.5`, `prerelease=false`).
+- `cargo fmt --all -- --check`, NSH 0.6.1 `nsh check` and the Settings
+  scan passed locally. The desktop CI job now runs the scan too. It
+  checks the listed files and label forms, not all generated copy:
+  the embedded **Conversation summaries** and **Documents & media**
+  sections are examples outside the scan's file list.
+- Three focused NSH files passed: browser (45), Chat runner (24), and
+  Themes (10). NSH accepts only one test path per invocation; the initial
+  multiple-path invocation was rejected before running any tests.
+- `cargo test --locked -p metro-server --lib metro_docs` passed all 22
+  tests, including selection of the newest notes and their draft label.
+  Strict server Clippy first caught an unused enum variant when only
+  draft notes were bundled; after the status fix,
+  `cargo clippy --locked -p metro-server --all-targets -- -D warnings`
+  passed, and all 22 docs tests passed again.
+- `python3 -B -m unittest discover -s packaging`: 286 passed, 23 skipped,
+  0 failed; `test_ci_changes.py` alone: 31 passed. The initial uncommitted
+  run failed the workflow fixture (updated for the new steps) and the
+  release-policy fixture (version files were ahead of `HEAD`).
+- On the integrated source built before the version bump, the `folders`,
+  `chat_runner`, `smoke`, `shell` and `threads` scripted-model end-to-end
+  gates passed. `tasks` exceeded the fixture's 30-second default deadline;
+  the same test passed with `--timeout 120` as used in CI.
+- All six passed again using locally built 0.7.5 Linux server and runner
+  binaries: `python3 tests/e2e/<suite>.py --timeout 60`, with
+  `--timeout 120` for `tasks`. `folders` exercised two separate project
+  folders and a refused overlap; `chat_runner` exercised approved shell,
+  checked saves, task stops and wakes in the original Chat or thread.
+
+### Lane scenarios and limits
+
+- Windows environment: native-independent runner/connector tests and
+  four cross-built tests under Wine passed using foreground and background
+  child shells. Nobody ran native Windows `npm init -y`.
+- `/clear`: five server integration tests and seven focused desktop tests
+  in the clear lane passed. The busy-turn guard was tested at unit level;
+  no live-turn HTTP test or native desktop clear was run in that lane.
+- Settings, Files and themes: the respective lane headless suites passed.
+  Files tests covered checked saves and edit preservation; the theme lane
+  also captured native GTK light and dark screenshots. This doesn't verify
+  the native quit prompt, title-bar close interception or theme editing in
+  a web browser, on Windows or on macOS.
+- Browser: the focused lane checks covered local policy and opening ten
+  sites in one run. A native message-bridge gate lent a person's own tab
+  in a Linux NSH 0.6.1 / WebKitGTK 2.54 container under Xvfb with the WebKit
+  sandbox disabled. This wasn't on physical Linux, Windows or macOS.
+- Runner folders and Chat used a real local Linux server and standalone
+  runner with a scripted model. That is not a desktop-to-real-server
+  Chat runner test or a test of built-in folder selection on Windows or
+  macOS. The organization-runner gate was tested with feature reports;
+  this record does not verify a real Docker mount for Chat.
+
+## Source only: runner docs search (2026-12-02, local)
+
+- Before the docs change, `everyday_questions_find_their_sections` failed:
+  `runner#shell-commands` ranked fourth for “shell commands”, outside the top
+  three. Moving the Windows allowlist into its own subsection restored second
+  place without changing the search or the test.
+- With `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`,
+  `cargo test --locked -p metro-server --lib metro_docs` passed all 22 tests.
+  The full `cargo test --locked -p metro-server --lib` run had 623 passed,
+  0 failed and 1 ignored benchmark.
+- All nine relative links to the Shell commands and Windows environment
+  headings resolved.
+
 ## Source only: Metro 0.7.4 release preparation (2026-12-01, local)
 
 - `cargo update -w --offline` changed only the ten workspace package
@@ -22,8 +295,9 @@ These are local checks, not a publication record.
 
 ## Source only: background tasks and agent commands (2026-12-01)
 
-Unreleased. The reviewed product cut `a387bea` includes standalone and
-built-in paging, durable terminal receipts and legacy output fairness.
+Unreleased at the time of these checks. The reviewed product cut
+`a387bea` includes standalone and built-in paging, durable terminal
+receipts and legacy output fairness.
 The reviewed L8 tests merged in `33ec3de`. Each result below keeps its
 original test and runtime scope; merging the tests doesn't turn those
 checks into an integrated CI run, a release result or evidence of
@@ -397,6 +671,142 @@ tests passed. A native GTK/WebKitGTK check with outbound networking
 disabled confirmed that **Browser settings…** shows the Agent browser
 heading, Status and policy controls without answering the pending
 approval. Screenshot: `~/.cache/metro-071/scratch/browser-settings-heading.3TqVmD/heading-visible.png`.
+
+## Published: Metro 0.7.4 (2026-12-01, GitHub release v0.7.4)
+
+The stable [Metro 0.7.4 release](https://github.com/wnzn/metro/releases/tag/v0.7.4)
+was published at `2026-12-01T16:58:51Z` (marked Latest, neither draft nor
+prerelease). The remote tag points to `6483974615c0749b90a490466ae2bdd3a519f4da`,
+the merge of [PR #39](https://github.com/wnzn/metro/pull/39) at
+`16:25:19Z` (PR head `4ffe5788dcc4caa3a0f9c93860e5f119aa0ea864`).
+The `ci.yml` push to `main`, [run 46690989638](https://github.com/wnzn/metro/actions/runs/46690989638),
+passed on attempt 1 (`16:25:30Z` to `16:58:56Z`).
+See the [0.7.4 guide](released-0.7.4.md) for shipped changes.
+
+**Release CI.** 29 jobs passed, five were skipped, none failed.
+`metro-ci-linux-docker-services-2` ran `rust`, `containers`,
+`release / runner-linux` and `release / desktop-linux`.
+`metro-ci-macos-arm64` ran `release / desktop-macos`; all other jobs
+that ran used GitHub-hosted runners.
+
+- Workflows, release policy, packaging, desktop, Rust and both container
+  jobs passed. The amd64 container job reported Landlock ABI 8, passed
+  all 12 headless Chrome web app tests and all 83 media protocol and
+  preprocessing tests with a test encoder and no model weights.
+  A Docker background task reached a private HTTP fixture; foreground
+  shell could not.
+- Release metadata, UI, all three desktop packages and the Linux runner
+  package passed. Unattended native Windows tests included built-in task
+  Job Objects and platform reports. The unsigned MSI preview job installed
+  to a chosen folder, checked the payload, ran the server and uninstalled;
+  it also passed upgrade, repair, downgrade-refusal and standard-user
+  fixtures. The macOS job packaged the ad hoc signed app and passed its
+  headless installed-app check in a path with spaces (`launchctl
+  managername: System`); no window launched.
+- Publishing authorized and tagged the exact commit, assembled assets,
+  built the amd64 and arm64 server and runner images, checked the
+  weight-free amd64 media image and offline reference worker, signed
+  the images and assets, and checked uploaded digests before publication.
+- `package-smoke`, `release / windows-update-builds`,
+  `release / windows-distribution / updates`, `release / assets` and
+  `publish / windows-sign` were skipped.
+
+**Final PR CI.** [Run 46684016009](https://github.com/wnzn/metro/actions/runs/46684016009)
+passed at the PR head on attempt 2 (`16:13:05Z` to `16:24:34Z`).
+18 jobs passed, including workflows, packaging, desktop, Rust, both
+container jobs and package smoke for Linux, Windows and macOS. Package
+smoke included the Linux runner package, the Windows debug tests,
+unsigned MSI preview and native Windows script and MSI update checks.
+`release-policy`, `release` and `publish` were skipped. Attempt 1 of
+this run failed the desktop NSH suite and the TUI PTY step in `rust`
+(`15:50:53Z` to `16:12:42Z`). The earlier
+[PR CI follow-up](#pr-39-ci-follow-up-2026-12-01) records initial failures
+and fixes; those runs are not release CI.
+
+**Assets (22).**
+
+| File | Verification |
+| --- | --- |
+| `Metro-0.7.4-linux-x64.tar.gz` + `.sha256` | Signed manifest and archive `.sigstore.json` bundle |
+| `Metro-0.7.4-macos-arm64.tar.gz` + `.sha256` | Signed manifest and archive `.sigstore.json` bundle; CI ad hoc signed the app, no notarization step |
+| `Metro-0.7.4-windows-x64.zip` + `.sha256` | Signed manifest; no Authenticode signing job ran |
+| `Metro-0.7.4-windows-x64.unsigned-preview.msi` + `.sha256` | Signed manifest; unsigned preview |
+| `Metro-runner-0.7.4-linux-x64.tar.gz` + `.sha256` | Signed manifest and archive `.sigstore.json` bundle |
+| `install-metro-linux.sh`, `install-metro-macos.sh`, `install-metro-runner-linux.sh`, `install-metro-windows.ps1`, `metro-runner-container.sh`, `metro-runner-container.ps1` | Signed manifest; the PowerShell scripts have no signature blocks |
+| `IMAGES.txt` | Signed manifest |
+| `SHA256SUMS` | `SHA256SUMS.sigstore.json` |
+
+**Images.** Pin by digest using
+[`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt)
+from the signed manifest:
+
+| Reference | Digest | Platforms |
+| --- | --- | --- |
+| `ghcr.io/wnzn/metro-server:v0.7.4` | `sha256:4391cea61f91219d0e1e68324fc17b2a2cc81192250c05aea294c7001cbc3d2f` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:35b090557a76df6052c0d55d438626453d4e02ca539ede848b7343ac0c421ed6` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-server` | `sha256:7e507f8184e9644890cccc5a8294ea593da59e2d54927934f71222c74d5ef6a3` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner:v0.7.4` | `sha256:098b403c6fb3ee361d701e8686a68148c99fa5efa16f3b0159a4a7d628ed6138` | `linux/amd64`, `linux/arm64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:e2f2d6544bff48cbe6f7942287e51075874386f5bdcb562a895e84550fc58b09` | `linux/amd64` |
+| `ghcr.io/wnzn/metro-runner` | `sha256:6367da96afcf55f5d20cdceb91349ff36aa0f7baf1776db99ebc9f231840d48e` | `linux/arm64` |
+| `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` | `sha256:beea353d482db8f2a18042f7226684f58286fe84a9173e3b12a35c76e0f955ae` | `linux/amd64` (no weights) |
+| `ghcr.io/wnzn/metro-embeddinggemma2` | `sha256:7e097b77c0ec192749b70c53bf2c056d897226a76ea48d013ab59bb5048ce544` | `linux/amd64` |
+
+**Independent publication checks (read-only).**
+
+1. `gh api` checked `/releases/latest`, `/releases/tags/v0.7.4`, the
+   tag commit's associated PR, and both Actions run and job records.
+   `git ls-remote origin 'refs/tags/v0.7.4*'` agreed with the tag commit.
+2. `gh release download v0.7.4 -R wnzn/metro -p '*'` downloaded all
+   22 assets. Python `hashlib.file_digest` matched every filename and
+   SHA-256 to GitHub's `.assets[].digest`. Strict `sha256sum` checks
+   passed all 17 manifest entries and all five archive/MSI sidecars.
+   The downloaded Linux installer matched the tagged file byte for
+   byte; the Mac archive contained `notify.wav` in both resource paths.
+   The Mac and Windows ZIP package manifests declared `adhoc` and
+   `unsigned-preview`, respectively.
+3. Installed checksum-pinned Cosign **v3.1.4** with
+   `sh packaging/release-signatures/install_cosign.sh <cosign>` and ran:
+
+   ```sh
+   python3 -I packaging/release-signatures/release_signatures.py verify \
+     --version 0.7.4 --revision 6483974615c0749b90a490466ae2bdd3a519f4da \
+     --cosign <cosign> --directory <downloads>
+   ```
+
+   The gate passed for `SHA256SUMS` and all three signed tarball bundles.
+   It checked the GitHub Actions OIDC issuer, the
+   `sign-release-assets.yml@refs/heads/main` identity, source repository
+   and ref, top-level `ci.yml`, push trigger, exact commit and version.
+4. `docker buildx imagetools inspect --raw` (Buildx v0.39.1) returned
+   identical bytes by version tag and digest for all three indexes.
+   Independent SHA-256 checks matched all three indexes and five
+   platform manifests, and each index mapped its platforms to the
+   digests in `IMAGES.txt`. `cosign verify` and
+   `packaging/image_release.py check-signatures` passed one signature
+   per digest, eight total. Cosign required signer
+   `https://github.com/wnzn/metro/.github/workflows/release-images.yml@refs/heads/main`,
+   issuer `https://token.actions.githubusercontent.com`, repository
+   `wnzn/metro`, `refs/heads/main`, the exact release commit, and `push`.
+   Signed annotations bound the revision, version `v0.7.4`, source URL
+   and ref to each digest.
+
+**Limits.** The independent checks did not run downloaded installers,
+binaries or containers, download image layers, or independently assess
+native code signing. No claim is made about a native Windows session
+with a person, a Mac GUI launch, native WebView download staging,
+physical microphone capture or voice playback, production auth, real
+vendor accounts, or pretrained media ranking quality. See the
+[task checks](#source-only-background-tasks-and-agent-commands-2026-12-01)
+for limits of the local task evidence.
+
+**Release record checks.** `python3 -B -m unittest discover -s packaging`
+ran 309 tests (286 passed, 23 skipped). The separate
+`python3 -B -m unittest discover -s packaging/release-signatures` run
+with `METRO_TEST_COSIGN` set to the pinned Cosign passed all 18 tests.
+`git diff --check` and checks of the added relative Markdown links and
+heading anchors also passed. Running `crates/server/build.rs` confirmed
+that the server bundles 0.7.4 as its only release notes, labels
+`next-source.md` separately, and excludes this verification record.
 
 ## Published: Metro 0.7.3 (2026-11-30, GitHub release v0.7.3)
 

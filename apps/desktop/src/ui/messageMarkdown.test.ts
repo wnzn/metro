@@ -2,14 +2,21 @@ import { TextView } from "nsh/base";
 import { expect, open, test } from "nsh/test";
 import { BASE, TOKENS, world } from "../../test/fakeServer";
 import { launched } from "../../test/launched";
-import { MAX_MESSAGE_MARKDOWN_BYTES, messageMarkdown } from "./messageMarkdown";
+import { CHUNK_BYTES, markdownChunks, messageMarkdown as chunked } from "./messageMarkdown";
+import { pageRichText } from "./pageMarkdown";
+
+/** The documents of a message as one: the tests below look at blocks, not chunks. */
+const messageMarkdown = (text: string, spans: Parameters<typeof chunked>[1] = []) => {
+  const view = chunked(text, spans);
+  return { ...view, document: view.documents.length ? { blocks: view.documents.flatMap(d => d.blocks) } : undefined };
+};
 
 const span = (source: string, literal: string, from = 0) => {
   const start = source.indexOf(literal, from);
   return { start, end: start + literal.length, literal };
 };
 
-test("message Markdown keeps formatting and caps heading and table dimensions", () => {
+test("message Markdown keeps formatting, clamps headings and keeps every table row and column", () => {
   const row = Array(14).fill("one").join(" | ");
   const divider = Array(14).fill("---").join(" | ");
   const source = ["###### Headline", "", "> **Bold** and *italic*", "", "- item with `code`", "", row, divider,
@@ -21,13 +28,13 @@ test("message Markdown keeps formatting and caps heading and table dimensions", 
   expect(JSON.stringify(blocks[1])).toContain('"type":"strong"');
   expect(JSON.stringify(blocks[1])).toContain('"type":"emphasis"');
   expect(JSON.stringify(blocks[2])).toContain('"type":"code"');
-  expect(blocks[3]?.type === "table" && blocks[3].head.length).toBe(12);
-  expect(blocks[3]?.type === "table" && blocks[3].rows?.length).toBe(30);
-  expect(view.limited).toBe(true);
+  expect(blocks[3]?.type === "table" && blocks[3].head.length).toBe(14);
+  expect(blocks[3]?.type === "table" && blocks[3].rows?.length).toBe(52);
+  expect(view.plain).toBe(0);
   const tall = messageMarkdown(["one | two", "--- | ---", ...Array(52).fill("one | two")].join("\n"));
   expect(tall.document!.blocks[0]).toMatchObject({ type: "table" });
   const tallTable = tall.document!.blocks[0];
-  expect(tallTable?.type === "table" && tallTable.rows?.length).toBe(50);
+  expect(tallTable?.type === "table" && tallTable.rows?.length).toBe(52);
 });
 
 test("only selected spans become inline chips; typed and entity sentinels cannot forge a chip", () => {
@@ -44,8 +51,9 @@ test("only selected spans become inline chips; typed and entity sentinels cannot
   expect(encoded).not.toContain('"type":"link"');
   expect(encoded).not.toContain("\uE000");
   expect(encoded).not.toContain("\uE001");
+  // A span that doesn't fit the text is ignored; the text itself still shows whole.
   const cut = "**@bo";
-  expect(JSON.stringify(messageMarkdown(cut, [span("**@bob**", "@bob")]).document)).not.toContain("@bo");
+  expect(TextView.plainText(messageMarkdown(cut, [span("**@bob**", "@bob")]).document!)).toBe("**@bo");
 });
 
 test("HTML is inert, image URLs are dropped, and only safe HTTPS links survive", () => {
@@ -65,24 +73,53 @@ test("HTML is inert, image URLs are dropped, and only safe HTTPS links survive",
   expect(encoded).toContain("Alt");
 });
 
-test("the UTF-8 and total-node budgets stop large, deep and dense documents", () => {
-  const huge = messageMarkdown("🛰".repeat(MAX_MESSAGE_MARKDOWN_BYTES / 4 + 2));
-  expect(huge.limited).toBe(true);
-  expect(TextView.plainText(huge.document!)).toBe("🛰".repeat(MAX_MESSAGE_MARKDOWN_BYTES / 4));
+test("long, dense and deep messages are shown whole: chunked at block boundaries, plain past rich rendering", () => {
+  const sat = "🛰".repeat(20_000);
+  const huge = messageMarkdown(sat);
+  expect(huge.documents.length).toBeGreaterThan(0);
+  expect(huge.documents.map(d => TextView.plainText(d)).join("")).toBe(sat);
 
-  const dense = messageMarkdown("**x**\n\n".repeat(900));
-  expect(dense.limited).toBe(true);
-  expect(dense.document!.blocks.length).toBe(267);
+  const dense = messageMarkdown("**x**\n\n".repeat(3000));
+  expect(dense.plain).toBe(0);
+  expect(dense.documents.length).toBeGreaterThan(1);
+  expect(dense.document!.blocks.length).toBe(3000);
+
+  // Deeper than rich rendering nests: that chunk shows as plain text, with all of its text.
   const deep = messageMarkdown(`${"> ".repeat(30)}secret`);
-  expect(deep.limited).toBe(true);
-  expect(JSON.stringify(deep.document)).not.toContain("secret");
+  expect(deep.plain).toBe(1);
+  expect(TextView.plainText(deep.documents[0]!)).toContain("secret");
 
+  // A mention is still a chip in every chunk, and a plain chunk shows its literal.
   const line = "hey @a there";
-  const almostFull = line + "\n\n" + "**x**\n\n".repeat(266);
-  const split = messageMarkdown(almostFull, [span(line, "@a")]);
-  expect(split.limited).toBe(true);
-  expect(JSON.stringify(split.document)).not.toContain('"name":"mention"');
-  expect(TextView.plainText(split.document!).startsWith(line)).toBe(true);
+  const filler = "**x**\n\n".repeat(1200);
+  const source = line + "\n\n" + filler + "and @b";
+  const view = messageMarkdown(source, [span(source, "@a"), span(source, "@b", filler.length)]);
+  const encoded = JSON.stringify(view.documents);
+  expect(encoded.match(/"name":"mention"/g)?.length).toBe(2);
+  expect(view.documents.length).toBeGreaterThan(1);
+});
+
+test("chunks cut only at block boundaries and lose no text", () => {
+  const fence = "```rust\n" + Array.from({ length: 3000 }, (_, i) => `let line_${i} = ${i};`).join("\n") + "\n```\n";
+  const table = "| a | b |\n| --- | --- |\n" + Array.from({ length: 3000 }, (_, i) => `| r${i} | v${i} |`).join("\n") + "\n";
+  const list = Array.from({ length: 3000 }, (_, i) => `- item ${i}`).join("\n") + "\n";
+  const source = ["# Title", "para ".repeat(2000), fence, table, list, "THE-END"].join("\n\n");
+  expect(source.length).toBeGreaterThan(CHUNK_BYTES * 4);
+  const chunks = markdownChunks(source);
+  expect(chunks.length).toBeGreaterThan(5);
+  const view = messageMarkdown(source);
+  expect(view.plain).toBe(0);
+  const blocks = view.document!.blocks;
+  // Every code line, table row and list item is in some block.
+  const code = blocks.filter(b => b.type === "codeBlock").map(b => b.type === "codeBlock" ? b.code : "").join("\n");
+  expect(code.split("\n")).toEqual(Array.from({ length: 3000 }, (_, i) => `let line_${i} = ${i};`));
+  expect(blocks.filter(b => b.type === "codeBlock").every(b => b.type === "codeBlock" && b.language === "rust")).toBe(true);
+  const rows = blocks.flatMap(b => b.type === "table" ? (b.rows ?? []).map(r => TextView.plainText({ blocks: [{ type: "paragraph", content: r[0]!.content }] })) : []);
+  expect(rows).toEqual(Array.from({ length: 3000 }, (_, i) => `r${i}`));
+  expect(blocks.filter(b => b.type === "table").every(b => b.type === "table" && b.head.length === 2)).toBe(true);
+  const items = blocks.flatMap(b => b.type === "list" ? b.items.length : 0).reduce((a, b) => a + b, 0);
+  expect(items).toBe(3000);
+  expect(TextView.plainText(view.document!)).toContain("THE-END");
 });
 
 test("narrow transcript renders people and agents, confirms links and copies folded source", async () => {
@@ -120,4 +157,34 @@ test("narrow transcript renders people and agents, confirms links and copies fol
   await app.type("id:composer", "**Still plain input**");
   expect(app.shows("text:Markdown supported")).toBe(false);
   expect(app.value("id:composer")).toBe("**Still plain input**");
+});
+
+test("a fence's language reaches the code block: rust, ts, json, bash, python and an unknown name", () => {
+  const fence = (info: string, code: string) => "```" + info + "\n" + code + "\n```\n\n";
+  const source = fence("rust", 'fn main() { println!("hi"); }') + fence("ts", "const x: number = 1;")
+    + fence("json", '{"a": [1, 2]}') + fence("bash", "echo hi # note") + fence("python", "def f(): return 1")
+    + fence("nonsense-lang", "plain 12") + fence("", "no language");
+  const blocks = messageMarkdown(source).document!.blocks;
+  expect(blocks.map(b => b.type)).toEqual(Array(7).fill("codeBlock"));
+  const languages = blocks.map(b => b.type === "codeBlock" ? b.language : "?");
+  expect(languages).toEqual(["rust", "ts", "json", "bash", "python", "nonsense-lang", undefined]);
+  expect(blocks.map(b => b.type === "codeBlock" ? b.wrap : null)).toEqual(Array(7).fill(true));
+});
+
+test("only the info string's first word is kept, lower-cased; odd names show as plain text", () => {
+  const language = (info: string) => {
+    const block = messageMarkdown("```" + info + "\nx\n```").document!.blocks[0];
+    return block?.type === "codeBlock" ? { language: block.language, meta: block.meta } : null;
+  };
+  expect(language("Rust title=\"main.rs\"")).toEqual({ language: "rust", meta: undefined });
+  expect(language("c++")).toEqual({ language: "c++", meta: undefined });
+  expect(language("x".repeat(33))).toEqual({ language: undefined, meta: undefined });
+  expect(language("{.rust}")).toEqual({ language: undefined, meta: undefined });
+  expect(language("../../etc")).toEqual({ language: undefined, meta: undefined });
+});
+
+test("page Markdown keeps the language too, and code in text stays inline", () => {
+  const document = pageRichText().document(["```python\nprint(1)\n```\n\nand `inline` code"]);
+  expect(document!.blocks[0]).toEqual({ type: "codeBlock", code: "print(1)", language: "python" });
+  expect(JSON.stringify(document!.blocks[1])).toContain('"type":"code","code":"inline"');
 });

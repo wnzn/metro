@@ -99,7 +99,7 @@ test("packaged: an endpoint connection is set up in-app with consent; the UI nev
   expect(app.shows("id:runner-token-value")).toBe(false);
   expect(text(app)).not.toContain("metro-connector setup");
   expect(text(app)).not.toContain("cargo");
-  expect(text(app)).toContain("Set up “Home GPU” on this computer");
+  expect(text(app)).toContain("Set Up “Home GPU” on This Computer");
 
   // Pairing needs the endpoint and explicit agreement.
   expect(app.enabled("id:device-pair")).toBe(false);
@@ -282,7 +282,7 @@ test("unpackaged or malformed variables: no bridge requests, the manual path for
     expect(text(app)).toContain("metro-connector setup --profile manual");
     expect(text(app)).not.toContain("cargo install");
     // Explicitly the operator/headless path, never a default install.
-    expect(text(app)).toContain("On a headless computer (operators and development builds)");
+    expect(text(app)).toContain("On a Headless Computer (Operators and Development Builds)");
     expect(text(app)).toContain("assume an operator already installed metro-connector");
     expect(b.state.log).toHaveLength(0);
     for (const r of app.requests()) expect(r.url.startsWith(BASE)).toBe(true);

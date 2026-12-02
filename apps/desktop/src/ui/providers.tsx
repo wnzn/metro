@@ -208,11 +208,11 @@ export function StatusLine(props: { tone: Tone; text: string; testID?: string })
  * A problem with a connection, as one plain sentence and at most one fix
  * (`action`), under its row or at the top of its details. Never technical text.
  */
-export function ProblemNote(props: { text: string; tone?: Tone; action?: JSX.Element; testID?: string }) {
+export function ProblemNote(props: { text: string; tone?: Tone; action?: JSX.Element; testID?: string; /** Aligned with a Settings row's own padding, not a connection row's avatar. */ flush?: boolean }) {
   const tone = () => props.tone ?? "warning";
   return (
-    <View class="flex-row flex-wrap items-center gap-(--space-2) pl-[56px] pr-(--space-4) pb-(--space-2)" testID={props.testID} role="alert">
-      <Text class={cx(textClass.xs, toneTextClass[tone()])}>{props.text}</Text>
+    <View class={cx("flex-row flex-wrap items-center gap-(--space-2) pr-(--space-4) pb-(--space-2)", props.flush ? "pl-(--space-4)" : "pl-[56px]")} testID={props.testID} role="alert">
+      <Text class={cx(textClass.xs, "min-w-0 shrink", toneTextClass[tone()])}>{props.text}</Text>
       {props.action}
     </View>
   );

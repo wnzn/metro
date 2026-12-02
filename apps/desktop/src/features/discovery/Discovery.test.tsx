@@ -202,7 +202,7 @@ test("search without an embedding model points to Model choices; nothing is cach
   await app.waitFor("id:search-error");
   expect(text(app)).toContain("Choose one in Settings › Model choices.");
   await app.press("id:search-open-providers");
-  await app.waitFor("id:routing-settings >> text:Model choices");
+  await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.press("id:settings-close");
 
   // Bob signs in on the same app: none of Alice's query or results remain.

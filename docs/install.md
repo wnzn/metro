@@ -3,12 +3,12 @@
 This guide uses published installers. See [Updates](updates.md) for the
 update controls and read-only journal diagnostics.
 
-> **Latest release: [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**
-> (2026-11-30, from `8b2ce30`). Releases are published automatically when a
+> **Latest release: [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**
+> (2026-12-01, from `6483974`). Releases are published automatically when a
 > version bump is merged into the protected `main` branch
 > ([how](#official-releases)). Its `SHA256SUMS` is signed with Sigstore; its
 > Windows files are **not** code-signed. What was checked is in
-> [acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073).
+> [acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074).
 >
 > This page describes the per-user installer scripts at `fb7cb06`, the
 > Windows MSI from `ff28b09` onwards, and the desktop's runner screen at
@@ -93,7 +93,7 @@ run's `windows-distribution / preview` job on a GitHub `windows-2025`
 runner installed the unsigned MSI into a chosen folder, checked its
 payload, ran the server and uninstalled it, and passed the MSI lane's
 native tests (upgrade, repair, refused downgrade, uninstall), all unattended
-in the [0.7.3 release](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
+in the [0.7.4 release](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
 and earlier releases
 ([0.7.1 release record](acceptance.md#published-metro-071-2026-11-30-github-release-v071), [0.7.0](acceptance.md#published-metro-070-2026-11-29-github-release-v070), [0.6.5](acceptance.md#published-metro-065-2026-11-28-github-release-v065), [0.6.4](acceptance.md#published-metro-064-2026-11-28-github-release-v064), [0.6.3](acceptance.md#published-metro-063-2026-11-27-github-release-v063), [0.6.2](acceptance.md#published-metro-062-2026-11-27-github-release-v062), [0.6.1](acceptance.md#published-metro-061-2026-11-27-github-release-v061), [0.6.0](acceptance.md#published-metro-060-2026-11-26-github-release-v060), [0.5.1](acceptance.md#published-metro-051-2026-11-26-github-release-v051), [0.5.0](acceptance.md#published-metro-050-2026-11-25-github-release-v050), [0.4.0](acceptance.md#published-metro-040-2026-11-25-github-release-v040), [0.3.2](acceptance.md#published-metro-032-2026-11-24-github-release-v032)).
 Earlier local desktop GUI smoke tests ran under Wine on Linux, not on
@@ -123,8 +123,8 @@ wizard on native Windows.** See the [MSI notes](../packaging/windows-msi/README.
   an unknown publisher, and to check the file against its SHA-256 checksum
   (`SHA256SUMS`) before installing. Windows SmartScreen may warn about it. Only a signed release
   has `Metro-<version>-windows-x64.msi`, signed with Authenticode ([check
-  it](#check-a-download)). The 0.7.3 release has the unsigned
-  `Metro-0.7.3-windows-x64.unsigned-preview.msi` only.
+  it](#check-a-download)). The 0.7.4 release has the unsigned
+  `Metro-0.7.4-windows-x64.unsigned-preview.msi` only.
 
 ### The portable ZIP and `install-metro-windows.ps1`
 
@@ -155,8 +155,8 @@ The ZIP runs from any folder you extract it to
 
 ## Desktop on macOS
 
-**Metro 0.6.5 was the first release with a Mac download.** In 0.7.3,
-`Metro-0.7.3-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
+**Metro 0.6.5 was the first release with a Mac download.** In 0.7.4,
+`Metro-0.7.4-macos-arm64.tar.gz` ships with its `.sha256`, Sigstore bundle
 and `install-metro-macos.sh`.
 
 - **Apple silicon only.** It needs macOS 14 or newer. There's no Intel Mac
@@ -180,7 +180,7 @@ and `install-metro-macos.sh`.
   the app but keeps your data.
 - **Updates are manual.** Metro on macOS doesn't update itself. Install
   each new version with `install-metro-macos.sh update`.
-- **Checked in CI.** The [0.7.3 release build](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
+- **Checked in CI.** The [0.7.4 release build](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
   installed it on Metro's Mac runner and passed headless checks of the
   signatures, bundle files and bundled server. It did not open an app
   window. No person has installed it on a Mac.
@@ -192,8 +192,8 @@ your Spaces tools on this computer. Since Metro 0.6.2, you can set it up on
 any server you're signed in to. In Metro 0.6.1 and earlier it worked only in
 the app's own local workspace and only when the installer asked for it.
 
-- **Set it up in the app.** Open **Settings → Runners → This computer's
-  runner** and press **Set up**. Metro creates **one personal registered
+- **Set it up in the app.** Open **Settings → Runners → This Computer's
+  Runner** and press **Set Up**. Metro creates **one personal registered
   runner** for the server and account you're signed in to, local or remote,
   and keeps its credential in one private file on this computer. Nothing is
   created until you press it.
@@ -206,13 +206,14 @@ the app's own local workspace and only when the installer asked for it.
   under the shell policy below. It
   never runs checks or Docker, and opens no port. In 0.6.5 and earlier it
   ran no MCP either.
-- *Since 0.7.0:* **MCP servers and skills** under this
+- *Since 0.7.0:* **MCP Servers and Skills** under this
   computer's runner add named MCP servers (a program and its arguments,
   never a shell command line, with optional non-secret environment
   values) and a skills folder. Skills are read only, never run, and work
   in every attached Space. MCP servers run as you, without a sandbox, and
   only while the runner is attached to exactly one Space; before each MCP
-  job the app confirms that with the server. Each Space's owner turns each
+  job the app confirms that with the server. *In the source, not released,*
+  a Chat also counts as an attachment. Each Space's owner turns each
   server and skill on or off for that Space, in the inspector's **Tools**
   tab. See [MCP servers and skills](runner.md#mcp-servers-and-skills).
 - **Installer choice.** The desktop installers still turn on **local runner
@@ -220,18 +221,18 @@ the app's own local workspace and only when the installer asked for it.
   file next to the launcher (on macOS, beside `Metro.app` in its private
   install folder; the signed bundle is never changed). With it, Metro sets
   the runner up without a press after you sign in to the app's own local
-  workspace (**Use locally** / **On this computer**). `--no-local-runner`
+  workspace (**Use locally** / **On This Computer**). `--no-local-runner`
   (Windows `-NoLocalRunner`, MSI `LOCALRUNNER=0`) leaves that off;
   `--local-runner` turns it on. An update keeps your previous choice unless
   you pass one of them. Only launchers whose `RELEASE.json` says
   `"local_runner": "installer-marker"` act on the file.
 - **Turn it off** by deleting it: the **Delete…** control under this
   computer's runner removes the registration from the server and turns it
-  off here. The Space folders on this computer stay. **Set up** creates a
-  new one. (Since 0.7.0, **Delete runner…** is in the ⋯ menu on its row
+  off here. The Space folders on this computer stay. **Set Up** creates a
+  new one. (Since 0.7.0, **Delete Runner…** is in the ⋯ menu on its row
   under **Your runners**.)
 
-**Settings → Runners → This computer's runner** (`57409bb`) shows its name,
+**Settings → Runners → This Computer's Runner** (`57409bb`) shows its name,
 its state and its tools. It's hidden without the launcher (for
 example in a browser) or with an older launcher.
 
@@ -240,7 +241,7 @@ example in a browser) or with an older launcher.
   creating a Space or choosing existing Spaces from **Settings → Runners**.
   You can also attach it from **Space settings → Runner**. These choices
   never replace an existing assignment. Each attached Space gets its
-  own folder, with **Show folder** and **Copy path** under this computer's
+  own folder, with **Show Folder** and **Copy Path** under this computer's
   runner.
 
 ### Folders and shell commands
@@ -258,13 +259,48 @@ Available since 0.6.3.
   folder moves no files and applies from the next job. If a chosen folder
   can't be used later (for example it was deleted), the Space's row says
   why, and that Space's jobs fail with an error until you change it or
-  choose **Use default**; Metro never falls back to the default folder.
-- **Shell mode.** **Settings → Runners → Shell commands** sets this
-  runner's mode: **Off**, **Ask every time** (the default), **Ask when
-  Decisions flags it** or **Always allow**, and who approves: **Runner
-  owner** (you, the default) or **Any Space member**. Each Space can
-  override both or **Inherit** the default. **Always
-  allow** applies only while the runner is attached to exactly one Space;
+  choose **Use Default**; Metro never falls back to the default folder.
+- **In the source, not released (0.7.5): the server keeps the choice.**
+  Every runner now has [chosen folders](runner.md#chosen-folders), kept on
+  the server with the Space's runner. The built-in runner's Space rows use
+  **Change Folder…** and **Use Default** for that choice. **Copy Path**
+  copies a chosen path; **Show Folder** opens the default folder on this
+  computer when there is no chosen path.
+  - **Your old choices move by themselves.** The app kept them in
+    `folders.json`. It sends them to the server without asking you, and
+    retries pending entries about every 30 seconds while the runner is
+    active. The server takes a
+    choice only for a Space this runner serves now that has no folder yet.
+    If the server already has a folder for that Space, the server's wins.
+  - **What can't move stays in `folders.json`:** for example, a Space this
+    runner no longer serves, an invalid path entry, or a stale choice.
+    If this runner gets a job for a Space with a pending local choice but
+    no server-held folder, the job fails rather than using the default.
+    Import doesn't verify the path on disk; the runner checks it before
+    every job.
+  - **The old file is kept** as `folders.json.migrated` the first time
+    something moves.
+  - **Older server (before 0.7.5):** the choice stays in `folders.json` and
+    works as before. But choices that already moved aren't in that file any
+    more. If you go back to an older server, those Spaces use the
+    **default** folder until you choose again.
+  - **Older app on a 0.7.5 server:** it gets no jobs for a Chat or a Space
+    with a chosen folder, so nothing runs in the wrong folder. Update the app.
+  - **`folder_roots`** in the built-in runner's `runner-config.json` also
+    [limits the choice](runner.md#limit-the-choice-folder_roots).
+  - **Your Chat** can use this runner too. In **Settings → Chat**, press
+    **Attach This Computer's Runner** to attach it. Your Chat uses its own
+    default folder in Metro's data folder unless you choose another
+    ([how](spaces.md#a-runner-for-your-chat)). It counts as an attachment:
+    with one Space and your Chat, **Always allow** asks every time and MCP
+    is off.
+- **Shell mode.** **Settings → Runners → Shell Commands** sets this
+  runner's mode: **Deny All**, **Ask Every Time** (the default),
+  **Decisions Checks** or **Allow All**, and who approves: **Runner
+  Owner** (you, the default) or **Any Space Member**. Each Space can
+  override both or **Inherit** the default. **Allow All** applies only
+  while the runner has exactly one attachment
+  (a Space, or a Chat in the unreleased source);
   with more, it asks every time. When a command needs approval, an
   approval card with **Approve** and **Deny** appears in the room. See
   [Shell commands](runner.md#shell-commands).
@@ -284,6 +320,11 @@ Available since 0.6.3.
   added to the job object may keep running after a stop. The refusal of
   junctions as chosen folders hasn't been checked on a real Windows
   machine.
+  **In the source, not released:** Shell commands, background tasks and
+  built-in MCP servers inherit only
+  [allowlisted Windows variables](runner.md#windows-environment), including
+  `SystemDrive` and `APPDATA` so tools like npm can resolve standard
+  paths. They do not inherit Metro credentials.
 - Per-Space **Local tools** in **Use locally** stay list and read only.
 - **Recovery is explicit.** If its token is no longer accepted, or setup was
   interrupted, the state says so and nothing is retried on its own.
@@ -303,7 +344,7 @@ checks and MCP, or for a runner that keeps going while Metro is closed. See the
 
 ### Built-in background tasks
 
-**In the source, not released.** The built-in runner starts tasks as
+**Since Metro 0.7.4.** The built-in runner starts tasks as
 you, not in a sandbox. On Linux and macOS it uses `/bin/sh` and stops its
 managed group with TERM then KILL after a five-second grace. A process
 that leaves the group can escape cleanup. The launcher stops tasks on
@@ -333,7 +374,7 @@ for what has and hasn't been exercised on each platform.
 ## A standalone runner (operators)
 
 For any Metro server, local or remote. First create the runner in
-**Settings → Runners → Add runner**; its credential is shown once. Since
+**Settings → Runners → Add Runner**; its credential is shown once. Since
 0.6.2, the app shows the matching steps on tabs
 next to it: **Linux**, **Docker run** and **Docker Compose** (**Cloud** is
 coming soon). Save the credential to a file only you can read, without
@@ -397,7 +438,7 @@ sh metro-runner-container.sh status
 - On a Linux host, the token file must be readable by the image's runner
   user (uid 1000); otherwise use the native runner.
 - The image named by `--version` is the GHCR runner image
-  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.3
+  `ghcr.io/wnzn/metro-runner:v<version>`, published in 0.7.4
   (`linux/amd64`, `linux/arm64`).
 
 ### Networking
@@ -448,9 +489,9 @@ that.
 
 ## Official releases
 
-> **This process published [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**
-> on 2026-11-30, from `8b2ce30`, in CI run
-> [46521888001](https://github.com/wnzn/metro/actions/runs/46521888001).
+> **This process published [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**
+> on 2026-12-01, from `6483974`, in CI run
+> [46690989638](https://github.com/wnzn/metro/actions/runs/46690989638).
 > There's no Windows code-signing setup, so releases ship Windows unsigned
 > for now ([deploy.md](deploy.md#windows-releases-signed-or-unsigned)).
 

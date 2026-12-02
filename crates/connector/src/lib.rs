@@ -43,6 +43,8 @@ pub mod provider;
 pub mod run;
 pub mod secret;
 pub mod web;
+#[cfg(any(windows, test))]
+mod windows_env;
 
 // Vendor adapters. Owned by their own authors; this crate only registers them
 // and calls the shared interface (see `provider.rs`).

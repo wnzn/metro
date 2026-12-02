@@ -1,5 +1,6 @@
 import type { ActionKind, Capability, PageValues, SourceResult } from "../../api/pages";
 import type { TextViewDocument } from "nsh/base";
+import { messageMarkdown } from "../../ui/messageMarkdown";
 import { pageRichText, utf8Prefix } from "../../ui/pageMarkdown";
 
 // Match pages/spec.rs and pages/tsx.rs, even for a malformed response.
@@ -109,6 +110,8 @@ export type PlanBlock = {
   points?: { label: string; value: number }[]; answer?: DisplayEntry & { error: string }; action?: ActionKind;
   stat?: Cell; disabledReason?: string;
   document?: TextViewDocument; messages?: (TextViewDocument | undefined)[];
+  /** An agent's answer, whole: several documents cut at block boundaries, outside the page's text budget. */
+  documents?: TextViewDocument[]; answerDocuments?: (TextViewDocument[] | undefined)[];
 };
 type DisplayEntry = { title: string; status: Cell; metadata: string; fileId?: string };
 const PROPS = ["title", "collapsed", "columns", "level", "tone", "muted", "label", "value", "format", "hint", "rows",
@@ -118,6 +121,7 @@ export function planPage(spec: unknown, data: PageValues | null, pending: boolea
   const supported = own(spec, "format") === 1;
   const rich = pageRichText();
   const document = (value: unknown) => typeof value === "string" ? rich.document([value]) : undefined;
+  const whole = (value: unknown) => typeof value === "string" && value.trim() ? messageMarkdown(value).documents : undefined;
   let textBytes = 0, textLimited = false;
   const prefix = (text: string) => {
     const { bytes, end } = utf8Prefix(text, MAX_PAGE_TEXT_BYTES - textBytes);
@@ -252,7 +256,7 @@ export function planPage(spec: unknown, data: PageValues | null, pending: boolea
             metadata: metadata([displayString(own(p.from, "agent")), displayString(own(p.from, "room")), relative(own(p.from, "at"))]),
             error: plain(displayString(own(p.from, "error"))),
           };
-          node.document = document(own(p.from, "text"));
+          node.documents = whole(own(p.from, "text"));
           break;
         case "RunList": case "MessageFeed": case "ScheduleCard": case "FileList": {
           const rows = items(own(p.from, "items")).filter(() => spend());
@@ -269,7 +273,12 @@ export function planPage(spec: unknown, data: PageValues | null, pending: boolea
               fileId: type === "FileList" ? str(field("id")) : undefined,
             };
           });
-          if (type === "MessageFeed") node.messages = rows.map(row => document(own(row, "text")));
+          if (type === "MessageFeed") {
+            // An agent's answer shows whole; a person's message keeps the page's text budget.
+            const answer = (row: unknown) => own(row, "kind") === "answer";
+            node.messages = rows.map(row => answer(row) ? undefined : document(own(row, "text")));
+            node.answerDocuments = rows.map(row => answer(row) ? whole(own(row, "text")) : undefined);
+          }
           break;
         }
         case "Stat":

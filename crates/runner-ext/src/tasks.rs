@@ -51,6 +51,18 @@ pub mod paging;
 
 /// The feature name a runner sends when it implements background tasks.
 pub const FEATURE_TASKS_V1: &str = "tasks_v1";
+/// The feature name a runner sends when it implements the Files tab's
+/// contract ([`crate::files`]): entry mtimes and the write conflict check.
+pub const FEATURE_FILES_V1: &str = "files_v1";
+/// The feature name a runner sends when it can serve a chosen folder per
+/// assignment (and Chat scopes): jobs carrying a folder, and the
+/// `folder.check` / `folder.list` jobs.
+pub const FEATURE_FOLDERS_V1: &str = "folders_v1";
+/// The runner's operator allows a personal Chat's shell commands and
+/// background tasks on this runner without a Docker sandbox (the runner
+/// config says `chat_unsandboxed_shell: true`). Meaningful for an
+/// organization runner only; MCP is never covered by it.
+pub const FEATURE_CHAT_UNSANDBOXED_SHELL: &str = "chat_unsandboxed_shell";
 /// The job that starts a task.
 pub const START_JOB: &str = "workspace.task_start";
 /// The task channel.
@@ -446,11 +458,53 @@ impl<'de> Deserialize<'de> for Platform {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Features {
     pub tasks_v1: bool,
+    pub files_v1: bool,
+    pub folders_v1: bool,
+    pub chat_unsandboxed_shell: bool,
 }
 
 impl Features {
     /// What a runner implementing §3 sends.
-    pub const TASKS: Features = Features { tasks_v1: true };
+    pub const TASKS: Features = Features {
+        tasks_v1: true,
+        files_v1: false,
+        folders_v1: false,
+        chat_unsandboxed_shell: false,
+    };
+    /// What a runner that serves chosen folders sends.
+    pub const FOLDERS: Features = Features {
+        tasks_v1: false,
+        files_v1: false,
+        folders_v1: true,
+        chat_unsandboxed_shell: false,
+    };
+    /// What a runner whose operator waived the Chat sandbox rule sends.
+    pub const CHAT_UNSANDBOXED_SHELL: Features = Features {
+        tasks_v1: false,
+        files_v1: false,
+        folders_v1: false,
+        chat_unsandboxed_shell: true,
+    };
+
+    /// Everything this version of a runner implements: what `metro-runner`
+    /// and the desktop's built-in runner send. (Not the operator's waiver of
+    /// the Chat sandbox rule: that is a setting, not a capability.)
+    pub const CURRENT: Features = Features {
+        tasks_v1: true,
+        files_v1: true,
+        folders_v1: true,
+        chat_unsandboxed_shell: false,
+    };
+
+    /// These features and `other`'s.
+    pub const fn and_also(self, other: Features) -> Features {
+        Features {
+            tasks_v1: self.tasks_v1 || other.tasks_v1,
+            files_v1: self.files_v1 || other.files_v1,
+            folders_v1: self.folders_v1 || other.folders_v1,
+            chat_unsandboxed_shell: self.chat_unsandboxed_shell || other.chat_unsandboxed_shell,
+        }
+    }
 
     /// Server side: the `features` value of a presence body. Anything that
     /// isn't an array of strings counts as no features.
@@ -458,8 +512,12 @@ impl Features {
         let mut f = Features::default();
         if let Some(a) = v.as_array() {
             for name in a.iter().filter_map(Value::as_str) {
-                if name == FEATURE_TASKS_V1 {
-                    f.tasks_v1 = true;
+                match name {
+                    FEATURE_TASKS_V1 => f.tasks_v1 = true,
+                    FEATURE_FILES_V1 => f.files_v1 = true,
+                    FEATURE_FOLDERS_V1 => f.folders_v1 = true,
+                    FEATURE_CHAT_UNSANDBOXED_SHELL => f.chat_unsandboxed_shell = true,
+                    _ => {}
                 }
             }
         }
@@ -470,6 +528,15 @@ impl Features {
         let mut v = Vec::new();
         if self.tasks_v1 {
             v.push(FEATURE_TASKS_V1);
+        }
+        if self.files_v1 {
+            v.push(FEATURE_FILES_V1);
+        }
+        if self.folders_v1 {
+            v.push(FEATURE_FOLDERS_V1);
+        }
+        if self.chat_unsandboxed_shell {
+            v.push(FEATURE_CHAT_UNSANDBOXED_SHELL);
         }
         v
     }
@@ -1921,6 +1988,33 @@ mod tests {
             assert_eq!(Features::sanitize(&none), Features::default(), "{none}");
         }
         assert_eq!(Features::TASKS.to_value(), json!(["tasks_v1"]));
+        assert_eq!(
+            Features::CURRENT.to_value(),
+            json!(["tasks_v1", "files_v1", "folders_v1"])
+        );
+        assert_eq!(
+            Features::sanitize(&Features::CURRENT.to_value()),
+            Features::CURRENT
+        );
+        let both = Features::TASKS.and_also(Features::FOLDERS);
+        assert_eq!(both.to_value(), json!(["tasks_v1", "folders_v1"]));
+        assert_eq!(
+            Features::sanitize(&json!(["folders_v1", "x"])),
+            Features::FOLDERS
+        );
+        assert_eq!(Features::sanitize(&both.to_value()), both);
+        let waived = Features::CURRENT.and_also(Features::CHAT_UNSANDBOXED_SHELL);
+        assert_eq!(
+            waived.to_value(),
+            json!([
+                "tasks_v1",
+                "files_v1",
+                "folders_v1",
+                "chat_unsandboxed_shell"
+            ])
+        );
+        assert_eq!(Features::sanitize(&waived.to_value()), waived);
+        assert!(!Features::sanitize(&json!(["folders_v1"])).chat_unsandboxed_shell);
         assert_eq!(Features::default().to_value(), json!([]));
         let f: Features = serde_json::from_str(r#"["tasks_v1","later"]"#).unwrap();
         assert!(f.tasks_v1);

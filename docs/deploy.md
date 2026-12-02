@@ -5,28 +5,28 @@ source is for contributors: [development.md](development.md).
 
 ## Release files and images
 
-> **Latest release: [Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)**,
-> published 2026-11-30 from commit `8b2ce30` of
+> **Latest release: [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**,
+> published 2026-12-01 from commit `6483974` of
 > <https://github.com/wnzn/metro>. Releases are published automatically
 > when a version bump is merged into the protected `main` branch
 > ([CI and publishing](#ci-and-publishing)). Each archive and MSI comes
 > with a `.sha256` file beside it. The full release file list
 > is in [install.md](install.md#official-releases); what was checked is in
-> [acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073).
+> [acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074).
 > The image digests are in the release's
-> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.3/IMAGES.txt).
+> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt).
 
-| Part | Where | Name in 0.7.3 |
+| Part | Where | Name in 0.7.4 |
 | --- | --- | --- |
-| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.3` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
-| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.3` (`linux/amd64`, `linux/arm64`) |
-| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.3` (`linux/amd64`, no weights) |
-| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.3) | `Metro-0.7.3-windows-x64.zip` and `Metro-0.7.3-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
-| Desktop, Linux x64 | Releases | `Metro-0.7.3-linux-x64.tar.gz` (+ `.sha256`) |
-| Desktop, Apple silicon | Releases | `Metro-0.7.3-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
-| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.3-linux-x64.tar.gz` (+ `.sha256`) |
+| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.4` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
+| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.4` (`linux/amd64`, `linux/arm64`) |
+| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` (`linux/amd64`, no weights) |
+| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.4) | `Metro-0.7.4-windows-x64.zip` and `Metro-0.7.4-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
+| Desktop, Linux x64 | Releases | `Metro-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
+| Desktop, Apple silicon | Releases | `Metro-0.7.4-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
+| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
 
-`<tag>` is the release tag, `v` plus the version (for example `v0.7.3`).
+`<tag>` is the release tag, `v` plus the version (for example `v0.7.4`).
 The Windows files ship without an Authenticode signature until a
 code-signing certificate is set up
 ([Windows releases](#windows-releases-signed-or-unsigned)); expect
@@ -115,6 +115,30 @@ Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
 
+*In the source, not released (0.7.5):* the panel looks like the desktop app,
+with the same colors, type, corners and spacing
+([screenshot](screenshots/admin-overview.png)).
+
+- **Color scheme.** It follows the system's light or dark setting. The
+  **System / Light / Dark** control in the top bar overrides it, and the
+  choice is remembered in that browser only (`metro.admin.theme` in local
+  storage; nothing about the session or the token is ever stored).
+- **Sections.** **Users**, **Limits and Retention** and **Agent Prompts** are
+  linked from a navigation that stays visible: a column beside the page on a
+  wide window, a sticky, sideways-scrolling bar on a phone. It marks the
+  section you're reading, works with the keyboard (Tab to a link, Enter) and
+  with links like `/admin#agent-prompts`.
+- **Users** can be searched by name or id; the line under the search says how
+  many users match, and each row says whether its token is **Active** or
+  **No Token**.
+- Titles, labels and buttons are in Title Case, as in the desktop app;
+  descriptions stay sentences.
+- Accessibility: every control has a label, the keyboard focus is always
+  visible, dialogs keep focus inside and give it back, results are announced,
+  text meets WCAG AA contrast in both schemes, motion stops with the
+  system's reduced-motion setting, and controls are at least 44 pixels tall
+  on a phone.
+
 ### The web app
 
 Since 0.7.0, the server image also contains the desktop app's web build and
@@ -152,13 +176,15 @@ redirecting `/` to `/admin`.
 
 ### 4. Create people's accounts
 
-In the panel, **Add a user** creates a local account. Metro gives it a
+In the panel, **Add a User** creates a local account. Metro gives it a
 stable id (`mu:` plus 32 hex digits) and a token (`metro_ut_…`), which is
 shown **once**. Hand it over privately. Metro keeps only a hash.
 
 - **Rename** changes only the display name. The id never changes.
-- **Reissue token** replaces the token; the old one stops working at once.
-- **Revoke token** turns the account's access off at once.
+- **Rotate Token** (or **Issue Token** while there is none) replaces the
+  token; the old one stops working at once. Both ask first when a token
+  already exists.
+- **Revoke** turns the account's access off at once, after a confirmation.
 - Accounts are never deleted, so an id is never reused.
 - Created accounts are ordinary people. They can't be made admins, and
   they get **no Space memberships**. Nobody is added to any Space
@@ -212,7 +238,7 @@ to your deployment; Metro's only built-in address is loopback.
   runner: a dedicated one with that Space's token, or a registered personal
   or organization runner that they attach. See [runners.md](runners.md) and
   [runner.md](runner.md).
-- People choose their own models in **Settings → Model providers**. To let
+- People choose their own models in **Settings → Model Connections**. To let
   them save API keys on the server, or to set a fallback model, see
   [settings.md](settings.md#operator-settings).
 - Since 0.3.2, org admins listed in
@@ -305,7 +331,7 @@ verified so far is in [acceptance.md](acceptance.md).
 Starting with Metro 0.6.5, trusted Linux and macOS jobs, including the
 release builds, use two self-hosted runners. Metro 0.6.4 ran everything on
 GitHub's machines except the `desktop` job. See the
-[0.7.3 release record](acceptance.md#published-metro-073-2026-11-30-github-release-v073)
+[0.7.4 release record](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
 for the jobs that ran on each runner, and
 [ops/ci-hosts](../ops/ci-hosts/README.md) for setup.
 
@@ -328,7 +354,7 @@ bots, other branches and any case CI can't decide.
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
-That table applies to Metro 0.7.3. In Metro 0.6.5, `desktop`, `packaging`,
+That table applies to Metro 0.7.4. In Metro 0.6.5, `desktop`, `packaging`,
 `meta`, `ui` and `assets` also ran on `metro-ci-linux-docker`. That
 runner takes one job at a time, so they waited behind each other. Also
 since 0.7.0: the native Windows tests
@@ -372,7 +398,8 @@ test in release mode without a cache.
   dedicated VM is recommended
   ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
   The `containers` job fails closed if Landlock is unavailable; the
-  0.6.5, 0.7.0, 0.7.1, 0.7.2 and 0.7.3 release runs reported Landlock ABI 8.
+  0.6.5, 0.7.0, 0.7.1, 0.7.2, 0.7.3 and 0.7.4 release runs reported
+  Landlock ABI 8.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
   Anyone who controls one of them could change a release build. The
@@ -383,9 +410,9 @@ test in release mode without a cache.
 
 ### Releases from `main` on a version bump
 
-This process published Metro 0.7.3 from `8b2ce30` in CI run
-[46521888001](https://github.com/wnzn/metro/actions/runs/46521888001)
-([acceptance](acceptance.md#published-metro-073-2026-11-30-github-release-v073)).
+This process published Metro 0.7.4 from `6483974` in CI run
+[46690989638](https://github.com/wnzn/metro/actions/runs/46690989638)
+([acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
 
 `packaging/release_policy.py` decides. A release runs only for a
 **protected, non-deleted, non-forced push to `refs/heads/main`** of
@@ -550,7 +577,10 @@ in the same or a later pull request, because only a version bump releases.
 - **Members:** everyone in a Space can read all of its rooms and threads, and
   address its agent. The agent can use the runner's tools and spawn threads
   that use them too, so every member can effectively read any file in the
-  runner's workspace. Add only people you'd give that access.
+  runner's workspace. Add only people you'd give that access. In 0.7.5
+  (in the source, not released) the Files tab also lets every member save
+  files there directly, with no agent involved (see
+  [spaces.md](spaces.md#files)).
 - **Server:** holds the SQLite data, runner and device token hashes, the
   encrypted personal API keys, the provider master key and the fallback model
   key. It is the most sensitive component. Its operator can read every Space,
@@ -563,16 +593,38 @@ in the same or a later pull request, because only a version bump releases.
   what that Space's members may see.
 - **Registered runner:** serves each Space it's attached to, each in its own
   `spaces/<sid>/` root. Members of one Space can't reach another Space's
-  root through its list, read and write tools, and it never runs check or
-  MCP commands on the host. Its operator can read every Space root on that
-  machine, so a Space owner who attaches someone's runner is trusting that
-  person with the Space's files.
-- **Shell commands** (since 0.6.3): `workspace.shell` runs
+  root through its list, read and write tools. Standalone registered
+  runners need Docker for check and MCP. The built-in runner doesn't run
+  check; its MCP runs on the host only with
+  [one attachment](install.md#folders-and-shell-commands). A runner's
+  operator can read every Space root on that machine, so a Space owner who
+  attaches someone's runner is trusting that person with the Space's files.
+- **Runner folders (in the source, not released).** A Chat gets its own
+  default folder under a supporting runner's workspace after its owner
+  attaches it. The Space or Chat owner can choose a different folder.
+  An organization runner's operator can see everything in the default
+  or chosen folder and the work the runner does
+  there, even for a personal Chat. Attach only a runner whose operator you
+  trust. If you operate an organization runner, set
+  [`folder_roots`](runner.md#limit-the-choice-folder_roots) to directories
+  you're willing to let people choose from. Without it, the runner can
+  accept folders elsewhere on its host, subject to the other folder checks.
+  This setting restricts folder choice, not what unsandboxed commands can
+  reach. For Chat, see the [organization-runner
+  rule](runner.md#chat-on-an-organization-runner).
+- **Shell Commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
   may approve commands, or **Always allow**, decides who effectively has
   that access. A Decisions check is a model's judgement, not containment.
   See [runner.md](runner.md#shell-commands).
+- **Background tasks** (since 0.7.4): Docker foreground shell has no
+  network, but Docker background tasks use the daemon's default network.
+  A task can send data it can read to any service it can reach, including
+  the runner's host or LAN. Review both file and network access before
+  approving a task or enabling unattended commands. *In the source, not
+  released,* this also applies to background commands in Chat. See
+  [Background task operation](runner.md#background-task-operation).
 - **Model provider:** room, thread and Chat history, with author and
   recipient labels, plus tool output (up to 64 KiB per tool call) go to the
   model connection of whoever started the run. That's their device connector,

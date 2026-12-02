@@ -6,6 +6,7 @@
 //! - [`config`]: environment parsing and validation (fail closed).
 //! - [`client`]: outbound JSON HTTP to the server (bounded, no redirects).
 //! - [`confine`]: workspace-confined file access via `openat2(RESOLVE_BENEATH)`.
+//! - [`folders`]: the folder a job runs in, chosen per assignment.
 //! - [`exec`]: subprocess execution on the host or inside an opt-in docker sandbox.
 //! - [`mcp`]: stdio MCP sessions (initialize, tools/list, tools/call).
 //! - [`caps`]: named MCP servers and skills, and their report to the server.
@@ -21,6 +22,7 @@ pub mod client;
 pub mod config;
 pub mod confine;
 pub mod exec;
+pub mod folders;
 pub mod mcp;
 pub mod runner;
 pub mod spaces;

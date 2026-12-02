@@ -203,7 +203,7 @@ test("the complete provider list reorders with accessible controls and status; a
   expect(text(app)).toContain("No key");
   await app.press("id:websearch-enabled:exa");
   await app.waitFor("text:Exa is off.");
-  await app.press("label:Move Exa down");
+  await app.press("label:Move Exa Down");
   await app.waitFor("text:Exa moved to position 2 of 5.");
   expect(w.calls.filter((c) => c.method === "PUT").at(-1)?.providers).toEqual(defaults);
   expect(w.alice.providers.find((p) => p.id === "exa")?.enabled).toBe(false);
@@ -225,7 +225,7 @@ test("Web search describes device selection and privacy with no disclosure requi
   await app.waitFor("id:websearch-worker >> text:Disconnected");
   expect(text(app)).toContain("This switch and these provider settings apply only to this computer.");
   expect(text(app)).toContain("For runs you start, Metro selects your most recently seen online web device on this server for each permitted search or page read.");
-  expect(text(app)).toContain("If none of your web devices is online");
+  expect(text(app)).toContain("If None of Your Web Devices Is Online");
   expect(text(app)).toContain("After setup, it may receive your query or page URLs and options like search keywords or page focus.");
   expect(text(app)).toContain("Web keys are stored on the device and never uploaded to the Metro server.");
   expect(text(app)).toContain("The Metro server relays requests and limited results.");
@@ -234,7 +234,7 @@ test("Web search describes device selection and privacy with no disclosure requi
   expect(text(app)).toContain("Don't give agents private links or URLs that contain credentials.");
   await app.press("id:websearch-learn:toggle");
   await app.waitFor("text:/doesn't check where DNS or provider redirects lead/");
-  await app.press("label:Open About & updates › Privacy");
+  await app.press("label:Open About & Updates › Privacy");
   expect(text(app)).toContain("Privacy opened");
 });
 
@@ -407,7 +407,7 @@ test("an off provider cannot be tested from Settings", async () => {
   await app.press("id:websearch-enabled:exa");
   await app.waitFor("text:Exa is off.");
   await app.press("id:websearch-menu:exa");
-  await app.waitFor("text:Enable provider to test");
+  await app.waitFor("text:Enable Provider to Test");
   expect(app.enabled("id:websearch-test:exa")).toBe(false);
   expect(w.calls.some((r) => r.path.endsWith("/test"))).toBe(false);
 });
@@ -423,7 +423,7 @@ test("missing and old helper, unsupported server and out-of-service worker never
   const older = await start(old);
   await older.waitFor("id:websearch-unsupported");
   await older.waitFor("id:websearch-chat-unsupported");
-  await older.press("Open About & updates");
+  await older.press("Open About & Updates");
   expect(text(older)).toContain("About opened");
   const w = fixture();
   w.alice.device.worker = "offline";

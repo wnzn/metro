@@ -13,6 +13,14 @@ export function httpsLink(url: string): string | null {
   } catch { return null; }
 }
 
+/** A fence's language as the highlighter should see it: the first word of the
+ * info string, lower-cased, a plain name (`rust`, `c++`, `objective-c`, `tsx`).
+ * Anything else (empty, too long, symbols) shows the block as plain text. */
+export function codeLanguage(value: string | undefined): string | undefined {
+  const name = value?.trim().toLowerCase();
+  return name && /^[a-z0-9][a-z0-9+#._-]{0,31}$/.test(name) ? name : undefined;
+}
+
 /** Scan only the prefix we might parse. A surrogate pair is one code point;
  * a lone surrogate takes 3 bytes (UTF-8's replacement character). */
 export function utf8Prefix(text: string, available: number) {
@@ -32,7 +40,12 @@ export function utf8Prefix(text: string, available: number) {
 /** One budget per render plan, charged in render order, including repeats.
  * The input quota is shared before any parser call. Output charges also
  * count document, list item, table row and cell wrappers, not just text. */
-export function pageRichText(maxBytes = MAX_PAGE_MARKDOWN_BYTES, maxNodes = MAX_PAGE_MARKDOWN_NODES) {
+export function pageRichText(
+  maxBytes = MAX_PAGE_MARKDOWN_BYTES,
+  maxNodes = MAX_PAGE_MARKDOWN_NODES,
+  /** Table size limits. A page cuts wide and tall tables; a message must not drop a cell. */
+  tables: { columns: number; rows: number } = { columns: 12, rows: 50 },
+) {
   let bytes = 0, nodes = 0, limited = false;
   const spend = (depth: number) => {
     if (depth > MAX_DEPTH || nodes >= maxNodes) { limited = true; return false; }
@@ -82,7 +95,7 @@ export function pageRichText(maxBytes = MAX_PAGE_MARKDOWN_BYTES, maxNodes = MAX_
           const cells = (row: typeof n.head) => {
             const cols: typeof n.head = [];
             for (const cell of row) {
-              if (cols.length === 12) { limited = true; break; }
+              if (cols.length === tables.columns) { limited = true; break; }
               if (!spend(depth + 2)) break;
               cols.push({ content: sanitizeInlines(cell.content, depth + 3) });
             }
@@ -92,17 +105,22 @@ export function pageRichText(maxBytes = MAX_PAGE_MARKDOWN_BYTES, maxNodes = MAX_
           const head = cells(n.head), rows = [];
           if (!head.length) break;
           for (const row of n.rows ?? []) {
-            if (rows.length === 50) { limited = true; break; }
+            if (rows.length === tables.rows) { limited = true; break; }
             if (!spend(depth + 1)) break;
             const projected = cells(row);
-            if (projected.length < head.length) break;
+            if (projected.length < head.length) { limited = true; break; }
             rows.push(projected);
           }
           out.push({ type: "table", head, rows });
           break;
         }
         case "rule": out.push({ type: "rule" }); break;
-        case "codeBlock": out.push({ type: "codeBlock", code: n.code }); break;
+        case "codeBlock": {
+          // The fence's language reaches the block so NSH colors it; meta (the rest of the info string) never does.
+          const language = codeLanguage(n.language);
+          out.push(language ? { type: "codeBlock", code: n.code, language } : { type: "codeBlock", code: n.code });
+          break;
+        }
       }
     }
     return out;

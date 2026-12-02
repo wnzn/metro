@@ -28,6 +28,7 @@
 
 import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
+import { CHAT_SCOPE } from "../../api/chatRunner";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
 import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, switchingSpace, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorExpanded, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
@@ -35,12 +36,13 @@ import { inspectorCoversConversation, inspectorExpandedShown, inspectorSheetOpen
 import { INSPECTOR_REMAINDER, inspectorHostWidth, InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
 import type { Tone } from "../../ui";
 import { loadSpaceAccess } from "../meta/state";
+import { chatHasRunner, chatRunnerView, chatTasksSeen, loadChatRunner } from "../chatRunner/state";
 import { ensureSpaceAgents } from "../space/agents";
 import { contextPercent, ContextTab } from "./ContextTab";
-import { FilesTab } from "./FilesTab";
+import { FilesTab, unsavedFiles } from "./FilesTab";
 import { activeRuns, roomRunCount, RunsTab } from "./RunsTab";
 import { TasksTab } from "./TasksTab";
-import { taskInspector } from "./taskState";
+import { taskInspector, taskRoomId, taskScopeId } from "./taskState";
 import { taskInspectorNavigation } from "./taskNavigation";
 import type { TaskInspectorRegistration } from "./taskNavigation";
 import {
@@ -58,6 +60,7 @@ import {
   targetKey,
   visibleTabs,
   runnerPresence,
+  tabOffered,
 } from "./state";
 import type { InspectorPlace, InspectorTab, InspectorTarget } from "./state";
 import { ChatToolsTab, SpaceToolsTab } from "./ToolsTab";
@@ -133,8 +136,8 @@ export function Inspector(props: { place: InspectorPlace }) {
   // views, without remounting a tab or changing its document on resize.
   const inWindowSheet = () => !sidePanelFits() && inspectorCoversConversation();
   const tab = () => currentTab(props.place);
-  /** Expanded over the transcript: a wide window, open on the Web tab, and the person's saved Expand. */
-  const expanded = () => floating() && inspectorExpanded.on() && tab() === "web";
+  /** Expanded over the transcript: a wide window, open on the Web or Files tab, and the person's saved Expand. */
+  const expanded = () => floating() && inspectorExpanded.on() && (tab() === "web" || tab() === "files");
   effect(() => { const on = expanded(); untracked(() => { if (inspectorExpandedShown() !== on) inspectorExpandedShown.set(on); }); });
   cleanup(() => inspectorExpandedShown.set(false));
   const panel = () => floating() || inWindowSheet();
@@ -181,6 +184,7 @@ export function Inspector(props: { place: InspectorPlace }) {
     });
     return n;
   };
+  const tasksOpened = opened("tasks");
   const toolsOpened = opened("tools"), filesOpened = opened("files"), contextOpened = opened("context"), usageOpened = opened("usage");
 
   const context = resource<ContextBreakdown>({
@@ -203,22 +207,42 @@ export function Inspector(props: { place: InspectorPlace }) {
     // Opening one of its tabs reads it again (the strip's answer may be old).
     triggers: [{ on: () => toolsOpened() + filesOpened() + contextOpened(), delayMs: () => 0 }],
   });
-  const taskRoom = () => switchingSpace() ? null : room();
+  // The Chat's runner (what Files and Tasks can use): read as the Chat opens,
+  // when a tab opens and as the app comes back into use.
+  effect(() => {
+    if (!chat()) return;
+    untracked(() => void loadChatRunner());
+  });
+  // Back in use: what was read while away may be old (no read while the app isn't in use).
+  effect(() => {
+    if (chat() && appInUse()) untracked(() => void loadChatRunner());
+  });
+  effect(() => {
+    if (chat() && (filesOpened() || tasksOpened())) untracked(() => void loadChatRunner(true));
+  });
+  const taskRoom = () => switchingSpace() ? null : room() ?? (chat() && chatHasRunner() ? chat() : null);
   const tasks = taskInspector({
     room: taskRoom, events: activeEvents, runsEnded,
-    mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab" : !inspectorOpen() && facts().tasks ? "strip" : null,
+    mode: () => appSettingsOpen() ? null : wants("tasks") ? "tab"
+      : facts().tasks && (chat() ? !inspectorOpen() || !tabOffered("tasks", "chat") : !inspectorOpen()) ? "strip" : null,
+  });
+  // Tasks that exist keep the Chat's tab even when the tasks tool is off now.
+  effect(() => {
+    if (!chat()) return;
+    const seen = (tasks.count()?.running ?? 0) > 0 || (tasks.page()?.tasks.length ?? 0) > 0;
+    untracked(() => { if (chatTasksSeen() !== seen) chatTasksSeen.set(seen); });
   });
   effect(() => {
     const r = taskRoom();
-    if (props.place !== "space" || !r || appSettingsOpen() || !appInUse()) return;
+    if (!r || appSettingsOpen() || !appInUse()) return;
     const registration: TaskInspectorRegistration = {
-      spaceId: r.spaceId, roomId: r.roomId,
+      spaceId: taskScopeId(r), roomId: taskRoomId(r),
       show(t) {
         untracked(() => {
-          if (taskInspectorNavigation() !== registration || t.spaceId !== r.spaceId || t.roomId !== r.roomId ||
+          if (taskInspectorNavigation() !== registration || t.spaceId !== taskScopeId(r) || t.roomId !== taskRoomId(r) ||
               !appInUse() || !tasks.requestReveal(t)) return;
-          if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, "space");
-          chooseTab("space", "tasks");
+          if (!inspectorConfig().tabs.tasks) setTabShown("tasks", true, props.place);
+          chooseTab(props.place, "tasks");
           if (sidePanelFits()) inspectorPanel.expand();
           else sheetOpen.set(true);
         });
@@ -230,8 +254,8 @@ export function Inspector(props: { place: InspectorPlace }) {
     };
   });
   const taskCaps = resource<SpaceCapabilities>({
-    key: () => { const r = taskRoom(); return r && wants("tasks") && !appSettingsOpen() ? `task-caps:${r.spaceId}` : null; },
-    load: (c, s) => c.spaceCapabilities(untracked(taskRoom)!.spaceId, s),
+    key: () => { const r = room(); return r && !switchingSpace() && wants("tasks") && !appSettingsOpen() ? `task-caps:${r.spaceId}` : null; },
+    load: (c, s) => c.spaceCapabilities(untracked(room)!.spaceId, s),
     activeOnly: true,
     refreshMs: () => 30_000,
   });
@@ -286,7 +310,7 @@ export function Inspector(props: { place: InspectorPlace }) {
   effect(() => { if (chat() && wants("tools")) untracked(() => void loadSpaceAccess()); });
   effect(() => {
     const r = room();
-    if (r && (wants("context") || taskRoom() && wants("tasks") && !appSettingsOpen() && appInUse())) untracked(() => void ensureSpaceAgents(r.spaceId).catch(() => {}));
+    if (r && (wants("context") || room() && wants("tasks") && !appSettingsOpen() && appInUse())) untracked(() => void ensureSpaceAgents(r.spaceId).catch(() => {}));
   });
   // A Space's runs list is read only while its Runs tab shows (the Chat reads it anyway).
   effect(() => {
@@ -308,7 +332,7 @@ export function Inspector(props: { place: InspectorPlace }) {
       const n = activeRuns();
       out.push({ key: "runs", text: n ? `${n} running` : narrow ? "No runs" : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
     }
-    const taskCount = room() && f.tasks ? tasks.count()?.running : undefined;
+    const taskCount = (room() || chat() && chatHasRunner()) && f.tasks ? tasks.count()?.running : undefined;
     if (taskCount !== undefined) {
       out.push({ key: "tasks", text: taskCount === 0 ? "No tasks" : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`,
         label: taskCount === 0 ? "no background tasks running" : `${taskCount} background ${taskCount === 1 ? "task" : "tasks"} running` });
@@ -335,7 +359,7 @@ export function Inspector(props: { place: InspectorPlace }) {
     <InspectorContent place={props.place} target={target()} tab={tab()} onClose={onClose}
       closeGlyph={inDialog || inWindowSheet() ? "close" : "minimize"}
       context={context} caps={caps} usage={usage} spaceUsage={spaceUsage} devices={devices} webChat={webChat}
-      tasks={tasks} taskRunner={taskCaps.value()?.data?.runner}
+      tasks={tasks} taskRunner={chat() ? chatRunnerView()?.runner : taskCaps.value()?.data?.runner}
       agentId={agentId()} onAgent={agentId.set} visible={floating() || sheet()} inDialog={inDialog}
       expand={!inDialog && floating() ? { on: expanded(), set: inspectorExpanded.set } : null} />
   );
@@ -404,7 +428,7 @@ function InspectorContent(props: {
   devices: Res<WebDevices>;
   webChat: Res<boolean | null>;
   tasks: ReturnType<typeof taskInspector>;
-  taskRunner?: SpaceCapabilities["runner"];
+  taskRunner?: { name: string; platform: import("../../api/runnerPlatform").RunnerPlatform | null } | null;
   agentId: string | null;
   onAgent: (id: string | null) => void;
   /** Expand and Restore (a floating inspector only). */
@@ -415,7 +439,7 @@ function InspectorContent(props: {
   let settingsButton: ViewRef | undefined;
   const tabs = () => visibleTabs(props.place).map(t => ({
     value: t.value, label: t.label, testID: `inspector-tab:${t.value}`,
-    attention: t.value === "runs" && activeRuns() > 0,
+    attention: t.value === "runs" && activeRuns() > 0 || t.value === "files" && !!props.target && unsavedFiles(props.target.kind === "room" ? props.target.spaceId : CHAT_SCOPE) > 0,
   }));
   const choose = (t: InspectorTab) => chooseTab(props.place, t);
   const room = () => props.target?.kind === "room" ? props.target : null;
@@ -451,10 +475,10 @@ function InspectorContent(props: {
               <WebTab events={activeEvents()} covered={appSettingsOpen() || inspectorSettingsOpen()
                 || !props.inDialog && modalOpen()} expand={props.expand} />
             </If>
-            <If when={props.tab === "files" ? room() : null}>
-              {r => <FilesTab target={r()} caps={props.caps.value()} />}
+            <If when={props.tab === "files" ? t() : null}>
+              {f => <FilesTab target={f()} caps={props.caps.value()} expand={props.expand} />}
             </If>
-            <If when={props.tab === "tasks" ? room() : null}>
+            <If when={props.tab === "tasks" ? t() : null}>
               {r => <TasksTab target={r()} store={props.tasks} runner={props.taskRunner} visible={props.visible && !appSettingsOpen()}
                 onLeave={props.closeGlyph === "close" ? props.onClose : undefined} />}
             </If>
@@ -479,10 +503,10 @@ function InspectorSettings(props: { place: InspectorPlace }) {
     <Column pad={2} gap={3}>
       <Column gap={1}>
         <Label variant="strong" heading>Tabs</Label>
-        <Each of={TABS.filter(t => t.value !== "tasks" || t.places.includes(props.place))} key={t => t.value}>
+        <Each of={TABS.filter(t => t.places.includes(props.place) && tabOffered(t.value, props.place))} key={t => t.value}>
           {t => (
             <Checkbox testID={`inspector-tab-toggle:${t().value}`} label={t().label}
-              hint={last(t().value) ? "Keep at least one tab" : t().places.includes("chat") ? undefined : "In Spaces only"}
+              hint={last(t().value) ? "Keep at least one tab" : undefined}
               checked={config().tabs[t().value]} disabled={last(t().value)}
               onChange={on => setTabShown(t().value, on, props.place)} />
           )}
@@ -490,7 +514,7 @@ function InspectorSettings(props: { place: InspectorPlace }) {
       </Column>
       <Column gap={1}>
         <Label variant="strong" heading>When minimized, show</Label>
-        <Each of={STRIP_FACTS.filter(f => f.places.includes(props.place))} key={f => f.value}>
+        <Each of={STRIP_FACTS.filter(f => f.places.includes(props.place) && (f.value !== "tasks" || tabOffered("tasks", props.place)))} key={f => f.value}>
           {f => <Checkbox testID={`inspector-fact-toggle:${f().value}`} label={f().label} checked={config().facts[f().value]}
             onChange={on => setFactShown(f().value, on)} />}
         </Each>

@@ -97,7 +97,7 @@ import {
   Field,
   Label,
   PageHeader,
-  PageLayout,
+  SettingsPageLayout, SettingsStack, titleCase,
   Row,
   SegmentedControl,
   SettingRow,
@@ -116,7 +116,7 @@ import { DESKTOP_ONLY, desktopOnly, isWebApp } from "../platform";
 import { deviceStatusText, TokenReveal } from "./TokenReveal";
 
 const SHARE_OPTIONS = [
-  { value: "personal", label: "Only me" },
+  { value: "personal", label: "Only Me" },
   { value: "spaces", label: "Selected Spaces" },
   { value: "organization", label: "Organization" },
 ] as const;
@@ -185,23 +185,23 @@ export function ProvidersSettings() {
     return id ? connections()?.find((c) => c.id === id) ?? null : null;
   };
   return (
-    <PageLayout testID="providers-settings" pad={compactWidth() ? 4 : 6} gap={6} footer={hasMessages() ? <Messages endpoint={currentFeedback()} /> : undefined}>
+    <SettingsPageLayout testID="providers-settings" footer={hasMessages() ? <Messages endpoint={currentFeedback()} /> : undefined}>
       <If
         when={device()}
         else={
           <If
             when={open()}
             else={
-              <Column gap={6}>
-                <PageHeader title="Model connections" subtitle="Add and manage the connections Metro can use for your work." scope={settingsAccountScope()}>
-                  <Action testID="provider-picker" label="Add connection" icon="plus" variant="primary" accessibilityLabel="Add a model connection" onPress={() => openPicker()} />
+              <SettingsStack>
+                <PageHeader title="Model Connections" subtitle="Add and manage the connections Metro can use for your work." scope={settingsAccountScope()}>
+                  <Action testID="provider-picker" label="Add Connection" icon="plus" variant="primary" accessibilityLabel="Add a model connection" onPress={() => openPicker()} />
                 </PageHeader>
                 <AddConnection />
                 <If when={adding().step === "closed"}>
-                  <ModelOnboarding />
+                  <ModelOnboarding title="Add a Model to Start Chatting" methodTitle={(name) => titleCase(name).replace("Metro-Connector", "metro-connector")} />
                 </If>
                 <ConnectionList />
-              </Column>
+              </SettingsStack>
             }
           >
             {(c) => (
@@ -214,7 +214,7 @@ export function ProvidersSettings() {
       >
         <TokenReveal />
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -240,7 +240,7 @@ function endpointCheckFeedback(id: string): EndpointFeedback | null {
             : check.phase === "not-settled"
               ? "The server hasn't reported the proposed endpoint. The first test may still be running. Reload again; Metro won't send another change while this one is unresolved."
               : "Metro couldn't confirm the endpoint change. Reload the connection before changing it again.",
-      action: { label: "Reload connection", run: () => void reloadEndpoint(id), busy: () => providerBusy() === `endpoint-reload:${id}` },
+      action: { label: "Reload Connection", run: () => void reloadEndpoint(id), busy: () => providerBusy() === `endpoint-reload:${id}` },
     };
     case "saved": {
       const connection = connections()?.find((c) => c.id === id);
@@ -264,15 +264,15 @@ function Messages(props: { endpoint: EndpointFeedback | null }) {
             onPress={() => result().action?.run()} /> : undefined} />}
       </If>
       <If when={catalogError()}>{(message) => <Banner variant="inline" tone="danger" testID="catalog-error" message={message()}
-        action={<Action label="Try again" onPress={() => void loadProviders()} />} />}</If>
+        action={<Action label="Try Again" onPress={() => void loadProviders()} />} />}</If>
       <If when={connectionsError()}>
         {(message) => (
           <Column gap={1}>
             <Banner variant="inline" tone="danger" testID="providers-error" message={message()}
-              action={!connections() ? <Action label="Try again" onPress={() => void loadProviders()} /> : undefined} />
+              action={!connections() ? <Action label="Try Again" onPress={() => void loadProviders()} /> : undefined} />
             <If when={connectionsErrorDetail()}>
               {(detail) => (
-                <Disclosure testID="providers-error-technical" title="Technical details" open={technical()} onToggle={technical.set}>
+                <Disclosure testID="providers-error-technical" title="Technical Details" open={technical()} onToggle={technical.set}>
                   <Column selectable>
                     <Label variant="mono" color="muted">
                       {detail()}
@@ -364,18 +364,18 @@ export function connectionProblem(c: ProviderConnection): Problem | null {
       // The web app can't pair a device: that's done in the desktop app.
       if (!desktopOnly.bridge()) return { text: `No device is paired yet. Pairing: ${DESKTOP_ONLY.toLowerCase()}.`, tone: "warning" };
       return packaged()
-        ? { text: "This device isn't set up here yet.", tone: "warning", fix: { label: "Set up here", run: () => void rotateDeviceToken(c.id) } }
-        : { text: "No device is paired yet.", tone: "warning", fix: { label: "New device token", run: () => void rotateDeviceToken(c.id) } };
+        ? { text: "This device isn't set up here yet.", tone: "warning", fix: { label: "Set Up Here", run: () => void rotateDeviceToken(c.id) } }
+        : { text: "No device is paired yet.", tone: "warning", fix: { label: "New Device Token", run: () => void rotateDeviceToken(c.id) } };
     }
     if (v === "offline") {
       const tail = c.isDefault && connectionCapability(c) === "chat" ? " Runs you start fail until it's back; Metro never switches to another connection." : "";
-      if (packaged() && localConnections()[c.id]) return { text: `This computer isn't serving it right now.${tail}`, tone: "warning", fix: { label: "Open setup", run: () => void rotateDeviceToken(c.id) } };
+      if (packaged() && localConnections()[c.id]) return { text: `This computer isn't serving it right now.${tail}`, tone: "warning", fix: { label: "Open Setup", run: () => void rotateDeviceToken(c.id) } };
       return { text: packaged() || isWebApp() ? `The computer it's paired with is offline.${tail}` : `metro-connector isn't running. Start it with metro-connector run.${tail}`, tone: "warning" };
     }
   }
-  if (listing?.state === "error") return { text: listing.message, tone: listing.offline ? "warning" : "danger", fix: { label: "Try again", run: () => void fetchModels(c.id) } };
+  if (listing?.state === "error") return { text: listing.message, tone: listing.offline ? "warning" : "danger", fix: { label: "Try Again", run: () => void fetchModels(c.id) } };
   const p = providerById(c.providerId);
-  if (!device && p?.requiresKey && !c.hasKey) return { text: "It needs an API key.", tone: "warning", fix: { label: "Add key", run: () => openDetails(c.id) } };
+  if (!device && p?.requiresKey && !c.hasKey) return { text: "It needs an API key.", tone: "warning", fix: { label: "Add Key", run: () => openDetails(c.id) } };
   return null;
 }
 
@@ -391,7 +391,7 @@ function menuItems(c: ProviderConnection, inDetails: boolean): MoreMenuItem[] {
   if (!c.isDefault) {
     items.push({
       id: `connection-make-default:${c.id}`,
-      label: `Make default for ${capabilityWord(cap)}`,
+      label: `Make Default for ${titleCase(CAPABILITY_LABEL[cap])}`,
       disabled: busy,
       onPress: () =>
         void updateConnection(
@@ -402,7 +402,7 @@ function menuItems(c: ProviderConnection, inDetails: boolean): MoreMenuItem[] {
     });
   }
   if (device || provider?.listsModels !== false) {
-    items.push({ id: `connection-models:${c.id}`, label: device && !isVoiceCapability(cap) ? "Test connection" : "Refresh models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
+    items.push({ id: `connection-models:${c.id}`, label: device && !isVoiceCapability(cap) ? "Test Connection" : "Refresh Models", disabled: modelListings()[c.id]?.state === "loading", onPress: () => void fetchModels(c.id) });
   }
   items.push({
     id: `connection-sharing:${c.id}`,
@@ -455,26 +455,26 @@ function ConnectionList() {
     <Column gap={3} testID="connection-list">
       <If when={connections()} else={
         <If when={!connectionsError()}>
-          <SettingsGroup><SettingRow label="Loading your connections…" /></SettingsGroup>
+          <SettingsGroup><SettingRow label="Loading Your Connections…" /></SettingsGroup>
         </If>
       }>
         {(list) => (
-          <Column gap={6}>
+          <SettingsStack>
             <If when={list().length === 0 && !needsChatModel()}>
               <SettingsGroup testID="connections-empty">
-                <SettingRow label="No connections yet" description="Until you add one, Ask agent uses what the server operator configured, if anything." />
+                <SettingRow label="No Connections Yet" description="Until you add one, Ask agent uses what the server operator configured, if anything." />
               </SettingsGroup>
             </If>
             <Each of={capabilityGroups(list())} key={(g) => g.capability}>
               {(g) => (
-                <SettingsGroup title={CAPABILITY_LABEL[g().capability]} description={GROUP_PURPOSE[g().capability]} testID={`connection-group:${g().capability}`}>
+                <SettingsGroup title={titleCase(CAPABILITY_LABEL[g().capability])} description={GROUP_PURPOSE[g().capability]} testID={`connection-group:${g().capability}`}>
                   <Each of={g().items} key={(c) => c.id}>
                     {(c) => <ConnectionRow connection={c()} />}
                   </Each>
                 </SettingsGroup>
               )}
             </Each>
-          </Column>
+          </SettingsStack>
         )}
       </If>
     </Column>
@@ -530,16 +530,16 @@ function ConnectionDetails(props: {
     const p = provider();
     if (!p) return c().providerId;
     const d = describePath(p, { packaged: packaged() });
-    return `${vendorOf(p).name} · ${d.method}${d.variant ? ` (${d.variant})` : ""}`;
+    return `${vendorOf(p).name} · ${titleCase(d.method)}${d.variant ? ` (${d.variant})` : ""}`;
   };
   const listingDetail = () => {
     const l = modelListings()[c().id];
     return l?.state === "error" ? l.detail ?? null : null;
   };
   return (
-    <Column gap={6} testID={`connection-details:${c().id}`}>
+    <Column testID={`connection-details:${c().id}`}>
       <Column gap={3}>
-        <BackLink testID="connection-back" label="Model connections" onPress={back} />
+        <BackLink testID="connection-back" label="Model Connections" onPress={back} />
         <ConnectionHeading testID={`connection-heading:${c().id}`} mark={markOf(c())} name={c().name} isDefault={c().isDefault} status={connectionStatus(c())}>
           <MoreMenu testID={`connection-menu:${c().id}`} accessibilityLabel={`More for ${c().name}`} items={menuItems(c(), true)} />
         </ConnectionHeading>
@@ -575,15 +575,15 @@ function ConnectionDetails(props: {
       <SharingSection connection={c()} />
       <DangerZone connection={c()} />
 
-      <Disclosure testID={`technical:${c().id}`} title="Technical details" open={technical()} onToggle={technical.set}>
+      <Disclosure testID={`technical:${c().id}`} title="Technical Details" open={technical()} onToggle={technical.set}>
         <FactList
           facts={[
             { label: "Provider", value: c().providerId },
             ...(!provider()?.allowCustomUrl && c().baseUrl ? [{ label: "Endpoint", value: c().baseUrl! }] : []),
             { label: "Connection ID", value: c().id },
-            ...(listingDetail() ? [{ label: "Last model listing", value: listingDetail()! }] : []),
-            ...(connectionsErrorDetail() ? [{ label: "Last error", value: connectionsErrorDetail()! }] : []),
-            ...(props.endpointFeedback?.detail ? [{ label: "Last endpoint change", value: props.endpointFeedback.detail }] : []),
+            ...(listingDetail() ? [{ label: "Last Model Listing", value: listingDetail()! }] : []),
+            ...(connectionsErrorDetail() ? [{ label: "Last Error", value: connectionsErrorDetail()! }] : []),
+            ...(props.endpointFeedback?.detail ? [{ label: "Last Endpoint Change", value: props.endpointFeedback.detail }] : []),
           ]}
         />
       </Disclosure>
@@ -640,7 +640,7 @@ function EndpointSection(props: { connection: ProviderConnection; feedback: (val
     } else if (outcome.kind === "refused") {
       props.feedback({
         id, tone: "danger", message: outcome.message, detail: outcome.detail,
-        action: outcome.retry ? { label: "Try again", run: () => void submit() } : undefined,
+        action: outcome.retry ? { label: "Try Again", run: () => void submit() } : undefined,
       });
     } else if (outcome.kind === "changed") {
       editing.set(false);
@@ -667,7 +667,7 @@ function EndpointSection(props: { connection: ProviderConnection; feedback: (val
   });
   return (
     <SettingsGroup title="Endpoint" description="Only endpoints the operator approved. Metro tests the new one before it switches." testID={`endpoint-section:${id}`}>
-      <SettingRow label={check() ? "Last known URL" : "Current URL"} stacked>
+      <SettingRow label={check() ? "Last Known URL" : "Current URL"} stacked>
         <Row align="center" gap={3} wrap>
           <Column selectable grow testID={`endpoint-current:${id}`}>
             <Label variant="mono">{current() ?? "No endpoint set"}</Label>
@@ -700,8 +700,8 @@ function EndpointSection(props: { connection: ProviderConnection; feedback: (val
             <Label>The test sends this connection’s API key, if configured, to the new URL before saving. The endpoint can receive the key even if the save fails. Only test an endpoint you trust with the key.</Label>
             <ActionBar>
               <Action label="Cancel" variant="ghost" disabled={busy() || check()} onPress={() => { dismissEndpointCheck(id); editing.set(false); props.feedback(null); }} />
-              <Action label="Test and save" variant="primary" testID={`endpoint-save:${id}`} busy={busy()}
-                busyLabel={providerBusy() === `endpoint-refresh:${id}` ? "Refreshing models…" : "Testing and saving…"}
+              <Action label="Test and Save" variant="primary" testID={`endpoint-save:${id}`} busy={busy()}
+                busyLabel={providerBusy() === `endpoint-refresh:${id}` ? "Refreshing Models…" : "Testing and Saving…"}
                 disabled={!revision() || !value() || value() === current() || !!check() || catalogError() !== null || (!!providerBusy() && !busy())} onPress={() => void submit()} />
             </ActionBar>
           </Column>
@@ -734,7 +734,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
       testID={`models-section:${c().id}`}
     >
       <If when={models().length === 0 && listing()?.state !== "loading"}>
-        <SettingRow label={lists() ? "No models yet" : "No models yet: add the one you want"} description={device() ? "They're listed once its device is online." : undefined} />
+        <SettingRow label="No Models Yet" description={device() ? "They're listed once its device is online." : !lists() ? "Add the one you want." : undefined} />
       </If>
       <Each of={models()} key={(m) => m.modelId}>
         {(m) => <ModelRow connection={c()} model={m()} />}
@@ -743,7 +743,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
         <If when={lists()}>
           <Action
             testID={`models-refresh:${c().id}`}
-            label="Refresh models"
+            label="Refresh Models"
             busyLabel="Listing…"
             busy={listing()?.state === "loading"}
             disabled={!!providerBusy() || endpointNeedsReload(c().id)}
@@ -751,7 +751,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
             onPress={() => void fetchModels(c().id)}
           />
         </If>
-        <Action testID={`model-add-open:${c().id}`} label="Add model" icon="plus" variant="ghost" compact expanded={addOpen()} onPress={() => addOpen.set(!addOpen())} />
+        <Action testID={`model-add-open:${c().id}`} label="Add Model" icon="plus" variant="ghost" compact expanded={addOpen()} onPress={() => addOpen.set(!addOpen())} />
         <Column grow>
           <If when={listing()?.state === "ok" ? (listing() as { models: string[]; added?: number; unavailable?: number }) : null}>
             {(l) => (
@@ -768,7 +768,7 @@ function ModelsSection(props: { connection: ProviderConnection }) {
             testID={`model-add:${c().id}`}
             thinking={c().customThinking}
             contextSize={connectionCapability(c()) === "chat"}
-            submitLabel="Add model"
+            submitLabel="Add Model"
             busy={providerBusy() === `model:${c().id}`}
             onCancel={() => addOpen.set(false)}
             onSubmit={async (draft) => {
@@ -830,7 +830,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
         control={
           <Toggle
             testID={`model-enabled:${key()}`}
-            label={m().isDefault ? `${m().displayName} is the default model and stays on` : `Offer ${m().displayName}`}
+            label={m().isDefault ? `Default Model: ${m().displayName}` : `Offer ${m().displayName}`}
             checked={m().enabled}
             disabled={busy() || m().isDefault}
             onChange={(on) => void patchConnectionModel(c().id, { model_id: m().modelId, enabled: on })}
@@ -892,7 +892,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
             <If when={!m().isDefault && m().enabled}>
               <Action
                 testID={`model-default:${key()}`}
-                label="Make default"
+                label="Make Default"
                 variant="ghost"
                 compact
                 disabled={busy()}
@@ -903,7 +903,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
               <Action testID={`model-thinking:${key()}`} label="Thinking…" variant="ghost" compact expanded={editingThinking()} onPress={() => editingThinking.set(!editingThinking())} />
             </If>
             <If when={connectionCapability(c()) === "chat"}>
-              <Action testID={`model-context:${key()}`} label="Context size…" variant="ghost" compact
+              <Action testID={`model-context:${key()}`} label="Context Size…" variant="ghost" compact
                 disabled={busy()} expanded={editingContext()} onPress={() => {
                   context.set(m().contextTokens == null ? "" : String(m().contextTokens));
                   editingContext.set(!editingContext());
@@ -929,7 +929,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
             disabled={busy()} onSubmit={() => void saveContext()} onCancel={() => editingContext.set(false)} />
           <ActionBar>
             <Action label="Cancel" variant="ghost" compact onPress={() => editingContext.set(false)} />
-            <Action testID={`model-context-save:${key()}`} label="Save context size" compact
+            <Action testID={`model-context-save:${key()}`} label="Save Context Size" compact
               disabled={busy() || !contextChanged() || !!contextTokensError(context())} onPress={() => void saveContext()} />
           </ActionBar>
         </Column>
@@ -953,7 +953,7 @@ function ModelRow(props: { connection: ProviderConnection; model: ConnectionMode
 }
 
 const WIRE_OPTIONS = [
-  { value: "none", label: "Don't send" },
+  { value: "none", label: "Don't Send" },
   { value: "reasoning_effort", label: "reasoning_effort" },
   { value: "reasoning", label: "reasoning.effort" },
 ] as const;
@@ -1047,7 +1047,7 @@ function ThinkingForm(props: { testID: string; initial: ModelThinking | null; bu
       <ThinkingFields testID={props.testID} value={value()} onChange={value.set} />
       <ActionBar>
         <Action label="Cancel" variant="ghost" compact onPress={props.onCancel} />
-        <Action testID={`${props.testID}-save`} label="Save thinking" busyLabel="Saving…" busy={props.busy} variant="primary" compact onPress={() => props.onSave(value())} />
+        <Action testID={`${props.testID}-save`} label="Save Thinking" busyLabel="Saving…" busy={props.busy} variant="primary" compact onPress={() => props.onSave(value())} />
       </ActionBar>
     </Column>
   );
@@ -1098,7 +1098,7 @@ function ModelDraftForm(props: {
           disabled={props.busy} onSubmit={() => void submit()} />
       </If>
       <If when={props.thinking}>
-        <Disclosure testID={`${props.testID}-thinking`} title="Thinking options" summary="Optional" open={showThinking()} onToggle={showThinking.set}>
+        <Disclosure testID={`${props.testID}-thinking`} title="Thinking Options" summary="Optional" open={showThinking()} onToggle={showThinking.set}>
           <ThinkingFields testID={`${props.testID}-thinking-fields`} value={thinking()} onChange={thinking.set} />
         </Disclosure>
       </If>
@@ -1123,12 +1123,12 @@ function VoiceTestSection(props: { connection: ProviderConnection }) {
   return (
     <SettingsGroup title="Test" testID={`voice-test-section:${c().id}`}>
       <SettingRow
-        label={stt() ? "Record a test" : "Play a sample"}
+        label={stt() ? "Record a Test" : "Play a Sample"}
         description={stt()
           ? `In Speech to text, choose “${c().name}” and record a few words. The transcript stays in Settings.`
           : `In Text to speech, choose “${c().name}” and play a short sentence.`}
       >
-        <Action testID={`voice-test-open:${c().id}`} label={stt() ? "Open Speech to text" : "Open Text to speech"} compact
+        <Action testID={`voice-test-open:${c().id}`} label={stt() ? "Open Speech to Text" : "Open Text to Speech"} compact
           onPress={() => openSettings(stt() ? "speech-to-text" : "text-to-speech")} />
       </SettingRow>
     </SettingsGroup>
@@ -1144,12 +1144,12 @@ function DeviceSection(props: { connection: ProviderConnection }) {
     <SettingsGroup title="Device" description="Runs on your own computer, with your own sign-in or key. The server never receives them." testID={`device-section:${c().id}`}>
       <SettingRow label="Status" description={deviceStatusText(c().id)} testID={`device-status-text:${c().id}`} />
       <If when={v() === "online" || v() === "offline"}>
-        <SettingRow label="Served from" description={servedFrom(c()) === "metro-connector" ? "Your metro-connector" : servedFrom(c()) === "this computer" ? "This computer" : "Another computer"} />
+        <SettingRow label="Served From" description={servedFrom(c()) === "metro-connector" ? "Your metro-connector" : servedFrom(c()) === "this computer" ? "This computer" : "Another computer"} />
       </If>
       <Row padX={4} padY={3} gap={2} wrap>
         <Action
           testID={`connection-test:${c().id}`}
-          label={isVoiceCapability(connectionCapability(c())) ? "Refresh models" : "Test connection"}
+          label={isVoiceCapability(connectionCapability(c())) ? "Refresh Models" : "Test Connection"}
           busyLabel="Testing…"
           busy={listing()?.state === "loading"}
           compact
@@ -1158,7 +1158,7 @@ function DeviceSection(props: { connection: ProviderConnection }) {
         <If when={desktopOnly.bridge()} else={<Label variant="caption" color="muted" testID={`connection-token-desktop-only:${c().id}`}>Pairing: {DESKTOP_ONLY.toLowerCase()}</Label>}>
           <Action
             testID={`connection-token:${c().id}`}
-            label={packaged() ? (localConnections()[c().id] ? "This computer…" : "Set up here") : "New device token"}
+            label={packaged() ? (localConnections()[c().id] ? "This Computer…" : "Set Up Here") : "New Device Token"}
             busyLabel={packaged() ? "Opening…" : "Issuing…"}
             busy={busy() === `token:${c().id}`}
             disabled={!!busy()}
@@ -1184,10 +1184,10 @@ function KeySection(props: { connection: ProviderConnection }) {
   };
   return (
     <SettingsGroup title="Key" testID={`key-section:${c().id}`}>
-      <SettingRow label={c().hasKey ? "Key saved" : "No key yet"} description="Stored encrypted on the server · never shown again">
+      <SettingRow label={c().hasKey ? "Key Saved" : "No Key Yet"} description="Stored encrypted on the server · never shown again">
         <Action
           testID={`connection-replace-key:${c().id}`}
-          label={replacing() ? "Cancel" : c().hasKey ? "Replace key…" : "Add key…"}
+          label={replacing() ? "Cancel" : c().hasKey ? "Replace Key…" : "Add Key…"}
           variant="ghost"
           compact
           onPress={() => {
@@ -1208,7 +1208,7 @@ function KeySection(props: { connection: ProviderConnection }) {
             grow
             onSubmit={() => void saveKey()}
           />
-          <Action testID={`connection-key-save:${c().id}`} label="Save key" busyLabel="Saving…" busy={busy() === `patch:${c().id}`} variant="primary" onPress={() => void saveKey()} />
+          <Action testID={`connection-key-save:${c().id}`} label="Save Key" busyLabel="Saving…" busy={busy() === `patch:${c().id}`} variant="primary" onPress={() => void saveKey()} />
         </Row>
       </If>
     </SettingsGroup>
@@ -1227,8 +1227,8 @@ function SharingSection(props: { connection: ProviderConnection }) {
       <If
         when={sharingOpen() === c().id}
         else={
-          <SettingRow label={shareStateOf(c()) ? SHARE_TEXT[shareStateOf(c())!] : "Private"} description={summary()}>
-            <Action testID={`connection-sharing-open:${c().id}`} label="Manage sharing…" compact disabled={!!providerBusy()} onPress={() => void openSharing(c().id)} />
+          <SettingRow label={shareStateOf(c()) ? titleCase(SHARE_TEXT[shareStateOf(c())!]) : "Private"} description={summary()}>
+            <Action testID={`connection-sharing-open:${c().id}`} label="Manage Sharing…" compact disabled={!!providerBusy()} onPress={() => void openSharing(c().id)} />
           </SettingRow>
         }
       >
@@ -1249,7 +1249,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
     return !!st && !("error" in st) && st.paired;
   };
   return (
-    <SettingsGroup title="Danger zone" testID={`danger-section:${c().id}`}>
+    <SettingsGroup title="Danger Zone" testID={`danger-section:${c().id}`}>
       <If when={device() && paired()}>
         <SettingRow label="Unpair" description={packaged() || isWebApp() ? "The computer it's paired with stops serving it. The connection and its models stay." : "Its device token stops working. The connection and its models stay."}>
           <Action testID={`connection-unpair-open:${c().id}`} label="Unpair…" variant="destructive" compact disabled={!!busy()} onPress={() => deviceConfirmUnpair.set(c().id)} />
@@ -1270,7 +1270,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
             <Action label="Cancel" variant="ghost" onPress={() => deviceConfirmUnpair.set(null)} />
             <Action
               testID={`connection-confirm-unpair-now:${c().id}`}
-              label="Unpair device"
+              label="Unpair Device"
               busyLabel="Unpairing…"
               busy={busy() === `unpair:${c().id}`}
               variant="danger"
@@ -1289,7 +1289,7 @@ function DangerZone(props: { connection: ProviderConnection }) {
             <Action label="Cancel" variant="ghost" onPress={() => providerConfirmDelete.set(null)} />
             <Action
               testID={`connection-confirm-delete-now:${c().id}`}
-              label="Delete connection"
+              label="Delete Connection"
               busyLabel="Deleting…"
               busy={busy() === `delete:${c().id}`}
               variant="danger"
@@ -1357,7 +1357,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
   };
   return (
     <Column gap={3} testID={`sharing:${c().id}`}>
-      <Label variant="strong">{preset() ? "Share a bring-your-own preset" : "Who can use this connection"}</Label>
+      <Label variant="strong">{preset() ? "Share a Bring-Your-Own Preset" : "Who Can Use This Connection"}</Label>
       <If when={preset()}>
         <Banner
           variant="inline"
@@ -1430,7 +1430,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
                 variant="inline"
                 tone="warning"
                 testID={`sharing-warning:${c().id}`}
-                title={preset() ? undefined : "You see their requests and may pay for them"}
+                title={preset() ? undefined : "You See Their Requests and May Pay for Them"}
                 message={
                   preset()
                     ? "People you share the preset with get a setup to copy, with nothing of yours in it. Their requests go to their own sign-in, never through yours."
@@ -1447,7 +1447,7 @@ function SharingPanel(props: { connection: ProviderConnection }) {
         <Action testID={`sharing-close:${c().id}`} label="Close" variant="ghost" onPress={closeSharing} />
         <Action
           testID={`sharing-save:${c().id}`}
-          label={saveLabel()}
+          label={titleCase(saveLabel())}
           busyLabel="Saving…"
           busy={shareBusy() === c().id}
           disabled={!d() || (unchanged() && gone() === 0) || (d()!.visibility !== "personal" && !c().model)}
@@ -1493,7 +1493,7 @@ function Picker() {
     const offered = new Set((catalog()?.providers ?? []).map((p) => p.capability));
     return [
       { value: "all" as const, label: "All" },
-      ...CAPABILITIES.map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
+      ...CAPABILITIES.map((c) => ({ value: c, label: titleCase(CAPABILITY_LABEL[c]), disabled: !offered.has(c) })),
     ];
   };
   const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, wayOpts());
@@ -1509,7 +1509,7 @@ function Picker() {
           <Column gap={3}>
             <If when={pickVendor()}>
               <Row>
-                <Action testID="provider-picker-all" label="All providers" variant="ghost" compact onPress={() => pickVendor.set(null)} />
+                <Action testID="provider-picker-all" label="All Providers" variant="ghost" compact onPress={() => pickVendor.set(null)} />
               </Row>
             </If>
             <If when={!desktopOnly.bridge() && cat().providers.some((p) => p.execution === "device")}>
@@ -1552,7 +1552,7 @@ function PickerGroup(props: { group: VendorGroup }) {
       <Column testID={`provider-ways:${g().key}`}>
         <Each of={g().paths} key={(p) => p.id}>
           {(p) => {
-            const label = () => wayLabel(p(), wayOpts());
+            const label = () => titleCase(wayLabel(p(), wayOpts()));
             return (
               <Column testID={`provider-way:${p().id}`}>
                 <MethodRow
@@ -1629,7 +1629,7 @@ function DeviceForm(props: { provider: CatalogProvider; onDone: () => void }) {
           </Label>
         </Column>
         <Action label="Cancel" variant="ghost" onPress={props.onDone} />
-        <Action testID="provider-create-device" label={packaged() ? "Connect this device" : "Create and get device token"} busyLabel="Creating…" busy={providerBusy() === "create"} variant="primary" onPress={() => void submit()} />
+        <Action testID="provider-create-device" label={packaged() ? "Connect This Device" : "Create and Get Device Token"} busyLabel="Creating…" busy={providerBusy() === "create"} variant="primary" onPress={() => void submit()} />
       </Row>
     </SettingsGroup>
   );
@@ -1660,10 +1660,10 @@ function NoApprovedVoiceEndpoint(props: { provider: CatalogProvider }) {
       variant="inline"
       tone="warning"
       testID="provider-no-approved-endpoint"
-      title="No approved endpoint yet"
+      title="No Approved Endpoint Yet"
       message={message()}
       action={device() && desktopOnly.bridge()
-        ? <Action testID="provider-use-device" label="Use this computer instead" onPress={() => adding.set({ step: "form", providerId: device()!.id })} />
+        ? <Action testID="provider-use-device" label="Use This Computer Instead" onPress={() => adding.set({ step: "form", providerId: device()!.id })} />
         : undefined}
     />
   );
@@ -1762,7 +1762,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
           </Column>
         </SettingRow>
       </If>
-      <SettingRow label={p.requiresKey ? "API key" : "API key (optional)"} description="Stored encrypted on the server · never shown again" stacked>
+      <SettingRow label={p.requiresKey ? "API Key" : "API Key (Optional)"} description="Stored encrypted on the server · never shown again" stacked>
         <Field testID="provider-key" accessibilityLabel="API key" value={apiKey()} onChange={apiKey.set} placeholder="API key" masked />
       </SettingRow>
       <If
@@ -1772,7 +1772,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
         }
       >
         <SettingRow
-          label={p.listsModels ? "Models (optional)" : "Models"}
+          label={p.listsModels ? "Models (Optional)" : "Models"}
           description={p.listsModels ? "Whatever the endpoint lists is added too. Add any it doesn't list." : "Add each model ID the provider documents."}
           stacked
         >
@@ -1796,7 +1796,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
                 </Row>
               )}
             </Each>
-            <ModelDraftForm testID="provider-model" thinking={thinking} submitLabel={models().length ? "Add another" : "Add model"} onSubmit={addDraft} />
+            <ModelDraftForm testID="provider-model" thinking={thinking} submitLabel={models().length ? "Add Another" : "Add Model"} onSubmit={addDraft} />
           </Column>
         </SettingRow>
       </If>
@@ -1818,7 +1818,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
         />
         <Action
           testID="provider-save"
-          label={p.listsModels ? "Save and list models" : "Save"}
+          label={p.listsModels ? "Save and List Models" : "Save"}
           busyLabel="Saving…"
           busy={providerBusy() === "create"}
           disabled={!canSave()}

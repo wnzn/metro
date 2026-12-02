@@ -2,8 +2,8 @@ import { announce, computed, effect, signal, untracked } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import type { BackgroundTask } from "../../api/tasks";
 import { taskIsLive } from "../../api/tasks";
-import type { SpaceCapabilities } from "../../api/inspector";
-import { apiClient, openExactRoom, openRun, readHostedAccess } from "../../store";
+import type { RunnerPlatform } from "../../api/runnerPlatform";
+import { apiClient, openChatThread, openExactRoom, openRun, readHostedAccess } from "../../store";
 import { Action, Column, Disclosure, Label, Row, StatusSummary } from "../../ui";
 import type { Tone } from "../../ui";
 import { BackgroundTaskCard, InspectorBody, InspectorNote, InspectorSection, PresenceDot } from "../../ui/inspector";
@@ -13,8 +13,8 @@ import { agentById } from "../space/agents";
 import { SpaceAgentAvatar } from "../space/SpaceAgentAvatar";
 import { formatBytes } from "./format";
 import { appInUse, targetKey } from "./state";
-import type { InspectorTarget } from "./state";
-import { taskGroups } from "./taskState";
+import { taskGroups, taskRoomId } from "./taskState";
+import type { TaskTarget } from "./taskState";
 import type { taskInspector } from "./taskState";
 import type { TaskInspectorTarget } from "./taskNavigation";
 
@@ -52,12 +52,14 @@ function runtime(task: BackgroundTask, now: number) {
 }
 
 const titleOf = (task: BackgroundTask) => task.label || task.command.split(/\r?\n/, 1)[0] || "Background command";
-const roomLabel = (task: BackgroundTask) => task.roomName ? (task.thread ? `Thread: ${task.roomName}` : `# ${task.roomName}`) : "Room or thread unavailable";
+const roomLabel = (task: BackgroundTask, chat = false) => chat ? task.roomName || "Chat"
+  : task.roomName ? (task.thread ? `Thread: ${task.roomName}` : `# ${task.roomName}`) : "Room or thread unavailable";
 
 export function TasksTab(props: {
-  target: Extract<InspectorTarget, { kind: "room" }>;
+  target: TaskTarget;
   store: ReturnType<typeof taskInspector>;
-  runner?: SpaceCapabilities["runner"];
+  /** The runner's name and host, for the header (a Space's capabilities or the Chat's runner). */
+  runner?: { name: string; platform: RunnerPlatform | null } | null;
   visible: boolean;
   onLeave?: () => void;
 }) {
@@ -65,6 +67,9 @@ export function TasksTab(props: {
   const endedOpen = signal(false);
   const navigationError = signal<string | null>(null);
   const key = computed(() => targetKey(props.target));
+  const chat = () => props.target.kind === "chat";
+  /** Where tasks of this conversation are, in words: "Space" or "Chat". */
+  const where = () => chat() ? "Chat" : "Space";
   effect(() => { key(); endedOpen.set(false); navigationError.set(null); });
   const now = signal(Date.now());
   effect(() => {
@@ -74,7 +79,7 @@ export function TasksTab(props: {
     return () => clearInterval(timer);
   });
   const page = store.page;
-  const groups = computed(() => taskGroups(page()?.tasks ?? [], props.target.roomId));
+  const groups = computed(() => taskGroups(page()?.tasks ?? [], taskRoomId(props.target)));
   const status = (task: BackgroundTask) => taskStatus(task, store.stops().get(task.id)?.accepted);
   const runner = () => page()?.runner;
   const revealed = () => {
@@ -110,8 +115,17 @@ export function TasksTab(props: {
   });
 
   const navigate = async (task: BackgroundTask, runLink: boolean) => {
-    const c = apiClient(), current = store.actionGuard(), sid = props.target.spaceId;
+    const target = props.target;
+    const c = apiClient(), current = store.actionGuard();
     if (!c || !current()) return;
+    if (target.kind === "chat") {
+      // Another conversation of your own Chat: the main Chat or one of its threads.
+      if (!current()) return;
+      openChatThread(task.roomId === "main" ? null : task.roomId);
+      props.onLeave?.();
+      return;
+    }
+    const sid = target.spaceId;
     navigationError.set(null);
     try {
       if (runLink && task.runId) {
@@ -137,11 +151,12 @@ export function TasksTab(props: {
     const title = () => titleOf(task());
     const stop = () => store.stops().get(id());
     const stopping = () => task().state === "stopping" || !!stop()?.pending || !!stop()?.accepted;
-    const starter = () => task().startedBy
+    const starter = () => chat() ? "" : task().startedBy
       ? `started by ${task().startedBy!.name}${task().startedBy!.member ? "" : " (left the Space)"}` : "starter unknown";
     const avatar = () => {
-      const a = task().agent;
-      return agentById(props.target.spaceId, a?.id) ?? (a?.name ? { id: a.id, name: a.name, color: "slate" } : null);
+      const a = task().agent, target = props.target;
+      if (target.kind === "chat") return null;
+      return agentById(target.spaceId, a?.id) ?? (a?.name ? { id: a.id, name: a.name, color: "slate" } : null);
     };
     const time = () => runtime(task(), now());
     const cardLabel = () => ["Background task " + title(), status(task()).label, time(), starter()].filter(Boolean).join(", ");
@@ -165,10 +180,10 @@ export function TasksTab(props: {
         disabled: !appInUse() || !!stop()?.reconciling, onPress: () => void store.stop(id()),
       });
       if (elsewhere) out.push({
-        id: "open", kind: "open", label: "Open", accessibilityLabel: `Open ${roomLabel(task())}`,
+        id: "open", kind: "open", label: "Open", accessibilityLabel: `Open ${roomLabel(task(), chat())}`,
         onPress: () => void navigate(task(), false),
       });
-      if (task().runId) out.push({
+      if (task().runId && !chat()) out.push({
         id: "run", kind: "run", label: "Show run", onPress: () => void navigate(task(), true),
       });
       return out;
@@ -179,8 +194,8 @@ export function TasksTab(props: {
           <BackgroundTaskCard testID={`task:${id()}`} title={title()} command={task().command} status={status(task())}
             accessibilityLabel={cardLabel()}
             meta={[task().agent?.handle ? `@${task().agent!.handle}` : task().agent?.name ?? "", starter(),
-              elsewhere ? roomLabel(task()) : "", time(), formatBytes(task().outputBytes)].filter((v): v is string => !!v)}
-            metaLeading={<If when={avatar()}>{a => <SpaceAgentAvatar spaceId={props.target.spaceId} agent={a()} size="xs" />}</If>}
+              elsewhere ? roomLabel(task(), chat()) : "", time(), formatBytes(task().outputBytes)].filter((v): v is string => !!v)}
+            metaLeading={<If when={avatar()}>{a => <SpaceAgentAvatar spaceId={props.target.kind === "room" ? props.target.spaceId : ""} agent={a()} size="xs" />}</If>}
             tail={tail()} actions={actions()} />
         </TaskFocusRegion>
         <If when={stop()?.problem}>
@@ -217,7 +232,7 @@ export function TasksTab(props: {
         <If when={store.problem()}>
           {p => (
             <InspectorNote testID="tasks-error" title="Couldn’t load background tasks" tone="danger"
-              text={p().status === 403 || p().status === 404 ? "Background tasks aren’t available in this Space." : p().message}>
+              text={p().status === 403 || p().status === 404 ? `Background tasks aren’t available in this ${where()}.` : p().message}>
               <Action compact label="Try again" disabled={store.busy() || !appInUse()} onPress={store.refresh} />
             </InspectorNote>
           )}
@@ -231,11 +246,11 @@ export function TasksTab(props: {
         </If>
         <If when={!page() && !store.problem() && !store.reveal()}><InspectorNote title="Loading background tasks…" /></If>
         <If when={page()}>
-          <If when={!runner()}><InspectorNote title="This Space has no runner." /></If>
+          <If when={!runner()}><InspectorNote title={chat() ? "Your Chat has no runner." : "This Space has no runner."} /></If>
           <If when={runner()?.tasks === "unsupported"}>
-            <InspectorNote title="This Space's runner can't run background tasks." text="It needs Metro 0.7.4 or later." />
+            <InspectorNote title={chat() ? "Your Chat's runner can't run background tasks." : "This Space's runner can't run background tasks."} text="It needs Metro 0.7.4 or later." />
           </If>
-          <If when={runner()?.tasks === "unknown"}><InspectorNote title="Checking what this Space's runner supports…" /></If>
+          <If when={runner()?.tasks === "unknown"}><InspectorNote title={chat() ? "Checking what your Chat's runner supports…" : "Checking what this Space's runner supports…"} /></If>
           <If when={runner()?.tasks === "supported" && !page()?.tasks.length && !page()?.nextCursor}>
             <InspectorNote title="No background tasks." text="Agents can start commands that keep running, like dev servers, builds or test watchers." />
           </If>
@@ -246,7 +261,7 @@ export function TasksTab(props: {
                 <Label variant="caption" color="muted">{page()?.counts.runningHere ? "More tasks are on later pages." : "No running tasks here."}</Label>
               </If>
             </InspectorSection>
-            <InspectorSection title="Running elsewhere in this Space" testID="tasks-elsewhere">
+            <InspectorSection title={chat() ? "Running elsewhere in your Chat" : "Running elsewhere in this Space"} testID="tasks-elsewhere">
               <Each of={groups().elsewhere} key={t => t.id}>{t => card(t, true)}</Each>
               <If when={!groups().elsewhere.length}>
                 <Label variant="caption" color="muted">{(page()?.counts.running ?? 0) > (page()?.counts.runningHere ?? 0)

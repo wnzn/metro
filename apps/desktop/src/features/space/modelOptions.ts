@@ -9,6 +9,7 @@ import type { AvailableCatalog } from "../../api/client";
 import type { ModelSelection } from "../../api/spaces";
 import type { ModelOption } from "../../ui";
 import { vendorOf } from "../providerGroups";
+import { titleCase } from "../../ui/titleCase";
 
 /** "No preference": the next rule decides (the Space default, routing, or the default chat connection). */
 export const NO_CHOICE = "none";
@@ -38,7 +39,7 @@ function whose(owned: boolean, runsOn: string, ownerId: string | null): string {
  * chat model of every chat connection the person can use here.
  */
 export function spaceModelOptions(c: AvailableCatalog | null, noChoiceDetail: string): ModelOption[] {
-  const out: ModelOption[] = [{ value: NO_CHOICE, model: "No preference", detail: noChoiceDetail, title: `No preference — ${noChoiceDetail}` }];
+  const out: ModelOption[] = [{ value: NO_CHOICE, model: "No Preference", detail: noChoiceDetail, title: `No Preference — ${noChoiceDetail}` }];
   if (!c) return out;
   if (c.chatProviders) {
     for (const p of c.chatProviders) {
@@ -113,9 +114,9 @@ export function effortsOf(c: AvailableCatalog | null, sel: ModelSelection | null
 }
 
 /** "Provider default" (no level sent), then each level the model offers; for the shared ThinkingChoice row. */
-export const PROVIDER_DEFAULT = "Provider default";
+export const PROVIDER_DEFAULT = "Provider Default";
 export function thinkingOptions(efforts: readonly string[]): { value: string; label: string }[] {
-  return [{ value: "", label: PROVIDER_DEFAULT }, ...efforts.map((e) => ({ value: e, label: e }))];
+  return [{ value: "", label: PROVIDER_DEFAULT }, ...efforts.map((e) => ({ value: e, label: titleCase(e) }))];
 }
 
 /** The selection with `effort` ("" drops it), keeping its connection and model. */

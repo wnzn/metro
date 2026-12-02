@@ -23,6 +23,7 @@ import { ProvidersSettings } from "./ProvidersSettings";
 import { ModelChoicesSettings } from "./ModelChoicesSettings";
 import { MetaSettings } from "./meta/MetaSettings";
 import { RunnersSettings } from "./RunnersSettings";
+import { ChatSettings } from "./chatRunner/ChatSettings";
 import { SpeechToTextSettings, TextToSpeechSettings } from "./voice/VoiceSettings";
 
 type Page = { section: SettingsSection; label: string; icon: IconName; hook?: string };
@@ -37,28 +38,29 @@ export function registerSettingsPage(section: SettingsExtension, page: Extension
 const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] = [
   { id: "you", label: "You", pages: [
     { section: "profile", label: "Profile", icon: "person" },
-    { section: "connections", label: "Model connections", icon: "providers", hook: "providers" },
-    { section: "models", label: "Model choices", icon: "routing", hook: "routing" },
+    { section: "connections", label: "Model Connections", icon: "providers", hook: "providers" },
+    { section: "models", label: "Model Choices", icon: "routing", hook: "routing" },
     { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
     { section: "notifications", label: "Notifications", icon: "bell" },
     { section: "runners", label: "Runners", icon: "runner" },
+    { section: "chat", label: "Chat", icon: "file" },
   ] },
   { id: "voice", label: "Voice", pages: [
-    { section: "speech-to-text", label: "Speech to text", icon: "mic" },
-    { section: "text-to-speech", label: "Text to speech", icon: "volume" },
+    { section: "speech-to-text", label: "Speech to Text", icon: "mic" },
+    { section: "text-to-speech", label: "Text to Speech", icon: "volume" },
   ] },
-  { id: "computer", label: "This computer", pages: [
-    { section: "websearch", label: "Web search", icon: "search" },
+  { id: "computer", label: "This Computer", pages: [
+    { section: "websearch", label: "Web Search", icon: "search" },
     { section: "appearance", label: "Appearance", icon: "appearance" },
   ] },
   { id: "metro", label: "Metro", pages: [
     { section: "monitoring", label: "Monitoring", icon: "clock" },
-    { section: "about", label: "About & updates", icon: "metro" },
+    { section: "about", label: "About & Updates", icon: "metro" },
   ] },
 ];
 /** The web app keeps its preferences in this browser and its About has no desktop updates. */
 const groups = () => isWebApp()
-  ? GROUPS.map((g) => g.id === "computer" ? { ...g, label: "This browser" }
+  ? GROUPS.map((g) => g.id === "computer" ? { ...g, label: "This Browser" }
     : { ...g, pages: g.pages.map((p) => p.section === "about" ? { ...p, label: "About" } : p) })
   : GROUPS;
 const isExtension = (section: SettingsSection): section is SettingsExtension => section === "websearch" || section === "about";
@@ -180,13 +182,16 @@ function SettingsPage() {
   const extension = (section: SettingsExtension) => settingsExtensionAvailable(section) ? extensions[section] : undefined;
   return (
     <Surface variant="panel" grow testID="settings-page">
-      <ConnectionBanner />
+      <ConnectionBanner retryLabel="Retry Now" />
       {/* Profile (./profile, its own lane) loads when shown and resets at sign-out. */}
       <If when={settingsSection() === "profile"}>
         <ProfileSettings />
       </If>
       <If when={settingsSection() === "runners"}>
         <RunnersSettings />
+      </If>
+      <If when={settingsSection() === "chat"}>
+        <ChatSettings />
       </If>
       <If when={settingsSection() === "connections"}>
         <ProvidersSettings />

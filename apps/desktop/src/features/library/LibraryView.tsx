@@ -266,7 +266,7 @@ function ModelStatus() {
       <If when={modelsLoaded() && !modelsLoading() && !mediaSelectionPrecondition() && mediaSavePending() === null}>
         <Banner tone="warning" testID="library-selection-unavailable"
           message={mediaSelectionRevision() === null ? "This server doesn't offer guarded indexing." : "The saved media model changed. Reload it before indexing again."}
-          action={<Action label="Review media model" onPress={openMediaChoices} />} />
+          action={<Action label="Review Media Model" onPress={openMediaChoices} />} />
       </If>
       <If when={mediaSavePending() === null && !savingModel() ? modelError() : null}>
         {(e) => (
@@ -364,7 +364,7 @@ function AssetRow(props: { asset: LibraryAsset }) {
             items={[
               mediaActionsReady() && !savedModelId()
                 ? // No media model yet: this leads straight to choosing one; nothing is sent.
-                  { id: `library-index:${a().id}`, label: "Choose a media model to index", onPress: chooseMediaModel }
+                  { id: `library-index:${a().id}`, label: "Choose a Media Model to Index", onPress: chooseMediaModel }
                 : {
                     id: `library-index:${a().id}`,
                     label: state()?.state === "indexing" ? "Indexing…" : state()?.state === "indexed" ? "Index again" : "Index",
@@ -445,7 +445,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
   return (
     <RevealAnchor active={revealMediaModel() && props.canReveal !== false} onShown={() => revealMediaModel.set(false)} testID="library-model-anchor">
     <SettingsGroup
-      title="Documents & media"
+      title="Documents & Media"
       description="Indexing and file search use only the media connection chosen here. A text-only embeddings connection can't stand in."
       testID="library-model"
     >
@@ -457,7 +457,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
         </Column>
       </If>
       <SettingRow
-        label="Index and search with"
+        label="Index and Search with"
         description={
           modelsLoading() ? "Loading media models…" : modelsUnsupported() ? "This server doesn't offer indexing and file search."
             : !modelsLoaded() ? "The server hasn't confirmed the saved model."
@@ -486,7 +486,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
           <If when={editable() && missing()}>
             <ProblemNote tone="warning" testID="library-model-missing"
               text="Choose another media model or clear this selection and save. Metro won't replace it automatically."
-              action={<Action label="Clear selection" testID="library-model-clear" variant="ghost" disabled={savingModel()} onPress={() => editMediaModel(null)} />} />
+              action={<Action label="Clear Selection" testID="library-model-clear" variant="ghost" disabled={savingModel()} onPress={() => editMediaModel(null)} />} />
           </If>
           <If when={editable() ? suggestion() : null}>
             {(s) => <Action testID="library-model-suggested" label={`Use ${s().name}`} variant="ghost"
@@ -497,7 +497,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
       <If when={modelsLoaded() && !modelsLoading() ? draftModel() : null}>
         {(m) => (
           <Column padX={4} padY={3} gap={1} testID="library-model-dataflow">
-            <Label variant="strong">Where your files go</Label>
+            <Label variant="strong">Where Your Files Go</Label>
             <Label variant="caption" color="muted">
               {dataFlowText(m())}
             </Label>
@@ -521,7 +521,7 @@ export function MediaModelFeedback() {
     <>
       <If when={modelError()}>
         {(e) => <Banner variant="inline" tone="danger" testID="library-model-error" message={e()}
-          action={<Action label="Try again" onPress={() => void loadModels()} />} />}
+          action={<Action label="Try Again" onPress={() => void loadModels()} />} />}
       </If>
       <If when={modelConflict()}>
         {(message) => <Banner variant="inline" tone="warning" testID="library-model-conflict" message={message()} />}
@@ -536,7 +536,7 @@ export function MediaModelFeedback() {
 function MediaSaveStatus() {
   return <Banner variant="inline" tone="warning" testID="library-media-paused"
     message="The media model save is not confirmed. Indexing and file search are paused."
-    action={<Action label="Reload media model" disabled={savingModel() || modelsLoading()} onPress={() => void loadModels()} />} />;
+    action={<Action label="Reload Media Model" disabled={savingModel() || modelsLoading()} onPress={() => void loadModels()} />} />;
 }
 
 export function MediaModelSaveBar(props: { separate?: boolean }) {
@@ -556,15 +556,15 @@ export function MediaModelSaveBar(props: { separate?: boolean }) {
           </Column>
           <Action testID="library-model-revert" label="Revert" disabled={!dirty() || savingModel()} variant="ghost" onPress={revertMediaModel} />
           <If when={!savedModelId()}>
-            <Action testID="library-model-save" label={props.separate ? "Save media model" : "Save"} busyLabel="Saving…"
+            <Action testID="library-model-save" label={props.separate ? "Save Media Model" : "Save"} busyLabel="Saving…"
               busy={savingModel()} disabled={disabled()} variant="primary" onPress={() => save()} />
           </If>
         </ActionBar>
         <If when={savedModelId()}>
           {(previous) => (
             <ConfirmInline testID="library-model-save"
-              triggerLabel={modelDraft() === null ? "Clear media model…" : "Change media model…"}
-              confirmLabel={modelDraft() === null ? "Clear model and index" : "Change model and clear index"}
+              triggerLabel={modelDraft() === null ? "Clear Media Model…" : "Change Media Model…"}
+              confirmLabel={modelDraft() === null ? "Clear Model and Index" : "Change Model and Clear Index"}
               message="This removes your Documents & media index, not your files or anyone else's index. Index your files again to search them with a new model."
               scopeKey={JSON.stringify([previous(), modelDraft(), mediaSelectionRevision(), mediaActionsReady()])}
               busy={savingModel()} busyLabel="Saving…" disabled={disabled()}
@@ -650,7 +650,7 @@ function LibraryFilters() {
                   Choose a media model in Settings › Model choices to search your files. Nothing is sent anywhere until you do and search.
                 </Label>
               </Column>
-              <Action testID="library-open-model-settings" label="Choose a media model" variant="ghost" onPress={openMediaChoices} />
+              <Action testID="library-open-model-settings" label="Choose a Media Model" variant="ghost" onPress={openMediaChoices} />
             </Banner>
           </If>
         }
@@ -668,7 +668,7 @@ function LibraryFilters() {
               <Label color="danger">{e().message}</Label>
             </Column>
             <If when={e().needsModel}>
-              <Action testID="library-search-open-providers" label="Open Model choices" variant="ghost" onPress={openMediaChoices} />
+              <Action testID="library-search-open-providers" label="Open Model Choices" variant="ghost" onPress={openMediaChoices} />
             </If>
           </Banner>
         )}

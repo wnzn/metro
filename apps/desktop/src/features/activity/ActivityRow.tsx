@@ -127,7 +127,7 @@ export function ActivityGroupRow(props: {
           )}
         </If>
       </Row>
-      <If when={g().wokenBy?.length && mainPlace() === "space"}>
+      <If when={g().wokenBy?.length && (mainPlace() === "space" || mainPlace() === "chat")}>
         <If when={props.showWake} else={<Label variant="caption" color="muted">Woken by a background task</Label>}>
           {(show) => <InlineLink label="Woken by a background task" testID={`activity-wake:${id()}`} onPress={() => show()()} />}
         </If>

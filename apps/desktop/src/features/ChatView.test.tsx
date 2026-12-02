@@ -852,3 +852,17 @@ test("in their own Chat a person deletes Metro's replies and their notes, after 
   // Deleting never asks the agent.
   expect(chatPosts(f).filter((p) => p.path === "/v1/chat/messages")).toEqual([]);
 });
+
+test("Metro's long reply in the Chat is shown whole, with no fold", async () => {
+  const f = world();
+  f.state.events.set("chat:alice", []);
+  const text = Array.from({ length: 400 }, (_, i) => `## Heading ${i}\n\nParagraph ${i} with **bold** and \`code\`.\n`).join("\n") + "\nTHE-LAST-LINE";
+  expect(text.length).toBeGreaterThan(16 * 1024);
+  const reply = f.post("chat:alice", { kind: "agent", actor: "agent", text });
+  const app = await inChat(f, 1200, "alice", false, false);
+  await app.waitFor(`id:message-body:${reply.id} >> text:Heading 0`);
+  expect(app.shows(`id:event:${reply.id} >> label:/^Show all/`)).toBe(false);
+  expect(app.shows("text:Showing part")).toBe(false);
+  expect(app.shows(`id:event:${reply.id} >> text:THE-LAST-LINE`)).toBe(true);
+  expect(app.shows(`id:event:${reply.id} >> text:Heading 399`)).toBe(true);
+});

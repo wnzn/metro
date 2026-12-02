@@ -1202,3 +1202,270 @@ fn an_existing_cursor_cannot_keep_expired_rows_visible_after_policy_decreases() 
     .unwrap();
     assert!(rows.is_empty());
 }
+
+// ---- Chat scopes (0.7.5) ----
+
+/// A running task row of a Chat scope, written directly (the Chat runtime
+/// that starts them is separate).
+fn chat_task(conn: &Connection, id: &str, scope: &str, conversation: &str, key: &str, fence: i64) {
+    conn.execute(
+        "INSERT INTO runner_tasks (id, space_id, room_id, started_by, agent_id, run_id,
+             command, runner_key, fence, instance, state, created_at)
+         VALUES (?1, ?2, ?3, 'alice', 'chat', 'run', 'sleep 100', ?4, ?5, ?6, 'running', 1)",
+        params![id, scope, conversation, key, fence, INSTANCE],
+    )
+    .unwrap();
+}
+
+fn chat_with_runner(db: &Db) -> (String, String, String) {
+    let runner = db
+        .create_runner("alice", "Laptop", Visibility::Personal, b"hash-chat", 10)
+        .unwrap();
+    let conn = db.lock();
+    let chat = crate::scope::ensure_chat_scope_in(&conn, "alice").unwrap();
+    conn.execute(
+        "UPDATE chat_scopes SET runner_id = ?2, runner_generation = 1, runner_drop_before = 1
+         WHERE scope_id = ?1",
+        params![chat.scope_id, runner.id],
+    )
+    .unwrap();
+    (
+        chat.scope_id,
+        runner.id.clone(),
+        format!("runner:{}", runner.id),
+    )
+}
+
+#[test]
+fn a_chats_tasks_follow_its_runner_and_fence_like_a_spaces() {
+    let db = Db::open_in_memory().unwrap();
+    let (scope, runner, key) = chat_with_runner(&db);
+    assert!(scope.starts_with("c-") && !scope.contains("alice"));
+    let conn = db.lock();
+    chat_task(&conn, "tk-0000000000000001", &scope, "main", &key, 1);
+    // The runner serves the Chat scope and its fence.
+    let served = served_in(
+        &conn,
+        &RunnerCredential::Registered {
+            runner_id: runner.clone(),
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(served.get(&scope), Some(&1));
+    assert_eq!(
+        assignment_in(&conn, &scope).unwrap(),
+        Some((key.clone(), 1))
+    );
+    assert!(fenced_off_in(&conn, Some(&scope)).unwrap().is_empty());
+    assert!(fenced_off_in(&conn, None).unwrap().is_empty());
+    // The fence moves (a detach, a replacement, a folder change): it's fenced off.
+    conn.execute(
+        "UPDATE chat_scopes SET runner_generation = 2, runner_drop_before = 2 WHERE scope_id = ?1",
+        [&scope],
+    )
+    .unwrap();
+    assert_eq!(
+        fenced_off_in(&conn, None).unwrap(),
+        vec!["tk-0000000000000001"]
+    );
+    let ended = assignment_changed_in(&conn, &scope).unwrap();
+    assert_eq!(ended.len(), 1);
+    let (state, why): (String, Option<String>) = conn
+        .query_row(
+            "SELECT state, stop_reason FROM runner_tasks WHERE id = 'tk-0000000000000001'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (state.as_str(), why.as_deref()),
+        ("stopped", Some("runner_changed"))
+    );
+    // No Space event was written for a scope that has no room.
+    let events: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM space_events WHERE space_id = ?1",
+            [&scope],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 0);
+}
+
+#[test]
+fn the_update_inventory_counts_a_chats_running_tasks_at_its_fence() {
+    let db = Db::open_in_memory().unwrap();
+    let (scope, runner, key) = chat_with_runner(&db);
+    let conn = db.lock();
+    chat_task(&conn, "tk-0000000000000001", &scope, "main", &key, 1);
+    assert_eq!(
+        crate::runners::running_tasks_in(&conn, &runner, &key).unwrap(),
+        1
+    );
+    conn.execute("UPDATE runner_tasks SET fence = 0", [])
+        .unwrap();
+    assert_eq!(
+        crate::runners::running_tasks_in(&conn, &runner, &key).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn deleting_or_clearing_a_chat_conversation_deletes_only_its_tasks() {
+    let db = Db::open_in_memory().unwrap();
+    let (scope, _, key) = chat_with_runner(&db);
+    let conn = db.lock();
+    for (id, conv) in [
+        ("tk-0000000000000001", "main"),
+        ("tk-0000000000000002", "ct-1"),
+        ("tk-0000000000000003", "ct-2"),
+    ] {
+        chat_task(&conn, id, &scope, conv, &key, 1);
+    }
+    // Someone else's Chat has none of ours.
+    chat_conversation_deleted(&conn, "bob", None).unwrap();
+    let left = |conn: &Connection| -> Vec<String> {
+        let mut s = conn
+            .prepare("SELECT id FROM runner_tasks ORDER BY id")
+            .unwrap();
+        s.query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(left(&conn).len(), 3);
+    chat_conversation_deleted(&conn, "alice", Some("ct-1")).unwrap();
+    assert_eq!(
+        left(&conn),
+        vec!["tk-0000000000000001", "tk-0000000000000003"]
+    );
+    chat_conversation_deleted(&conn, "alice", None).unwrap();
+    assert_eq!(left(&conn), vec!["tk-0000000000000003"]);
+}
+
+#[test]
+fn a_database_from_before_chat_scopes_keeps_its_tasks_and_wakes_when_the_reference_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("metro.db");
+    let sid = {
+        let db = Db::open(&path).unwrap();
+        let sid = db.create_space("alice", "Web", 10).unwrap().id;
+        let conn = db.lock();
+        // Put the old table back: `space_id` referencing `spaces`.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        let ddl: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'runner_tasks'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let old = ddl.replacen("runner_tasks", "runner_tasks_old", 1).replace(
+            "space_id       TEXT NOT NULL,",
+            "space_id       TEXT NOT NULL REFERENCES spaces (id),",
+        );
+        assert!(old.contains("REFERENCES spaces"), "{old}");
+        conn.execute_batch(&format!(
+            "{old};
+             INSERT INTO runner_tasks_old SELECT * FROM runner_tasks;
+             DROP TABLE runner_tasks;
+             ALTER TABLE runner_tasks_old RENAME TO runner_tasks;"
+        ))
+        .unwrap();
+        conn.execute(
+            "INSERT INTO runner_tasks (id, space_id, room_id, started_by, agent_id, run_id,
+                 command, runner_key, fence, state, created_at)
+             VALUES ('tk-0000000000000001', ?1, 'lobby', 'alice', 'ag', 'run', 'true',
+                     'runner:r', 0, 'exited', 5)",
+            [&sid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO pending_wakes (task_id, space_id, room_id, event_id, user_id, agent_id,
+                 origin_run_id, claimed_by, created_at)
+             VALUES ('tk-0000000000000001', ?1, 'lobby', 1, 'alice', 'ag', 'run', 'old', 5)",
+            [&sid],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        sid
+    };
+    // Opening it again rebuilds the table without the reference.
+    let db = Db::open(&path).unwrap();
+    let conn = db.lock();
+    let ddl: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'runner_tasks'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!ddl.contains("REFERENCES spaces"), "{ddl}");
+    let (id, space, created): (String, String, i64) = conn
+        .query_row(
+            "SELECT id, space_id, created_at FROM runner_tasks",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (id.as_str(), space.as_str(), created),
+        ("tk-0000000000000001", sid.as_str(), 5)
+    );
+    let wakes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pending_wakes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(wakes, 1, "the wake that follows the task is kept");
+    for name in ["runner_tasks_space", "runner_tasks_runner"] {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "{name}");
+    }
+    for name in ["runner_task_created", "runner_task_ended"] {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1, "{name}");
+    }
+    // A Chat scope's task is accepted with foreign keys on; the old Space
+    // row still deletes with its tasks as before.
+    let fk: i64 = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(fk, 1);
+    chat_task(
+        &conn,
+        "tk-0000000000000002",
+        "c-0123456789abcdef",
+        "main",
+        "runner:r",
+        0,
+    );
+    let broken: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_foreign_key_check WHERE parent = 'runner_tasks'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(broken, 0);
+    drop(conn);
+    // And a second open changes nothing.
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    let n: i64 = db
+        .lock()
+        .query_row("SELECT COUNT(*) FROM runner_tasks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 2);
+}

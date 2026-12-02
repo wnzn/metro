@@ -166,6 +166,19 @@ CHROME=/path/to/chrome node tests/e2e/webapp.browser-test.mjs \
   --server-bin target/debug/metro-server --web-dir apps/desktop/.nsh/web/Metro [--shots DIR [--tour]]
 ```
 
+### Admin panel browser test
+
+From the repository root, test `/admin` in headless Chromium against its
+mocked API. This does not start a deployment or need an admin credential.
+
+```sh
+docker run --rm --network none --init --shm-size=1g \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e CHROME=/ms-playwright/chromium-1208/chrome-linux64/chrome \
+  -v "$PWD:/repo:ro" -w /repo mcr.microsoft.com/playwright:v1.58.2-noble \
+  node crates/server/src/admin_web/admin.browser-test.mjs
+```
+
 ### Screenshots (native Linux, isolated)
 
 Run these from `apps/desktop`. Every file in `docs/screenshots/` comes from
@@ -178,7 +191,7 @@ scratch directory first and compare.
 | `capture.sh` (steps in `steps.mjs`) | the room, the inspector and its tabs, a thread, agent activity, the Chat, Space settings, the icon picker, Settings (runners, model connections, device onboarding, profile, appearance), the connect screen | the real `metro-server` and `metro-runner` |
 | `capture.sh` (0.7.1 scenarios) | the item picker and inline image, Notifications, and Voice settings | the same server and runner, with a drawn plan uploaded to a Space and loopback voice profiles |
 | `capture-fixtures.sh` (`fixture-shots.tsx.in`) | `runner-mcp-skills.png`, `local-workspace.png` | the test fake server and a fake launcher bridge: these screens need the desktop launcher |
-| `capture-web.sh` (`web-shots.mjs`) | `web-app.png`, `web-app-phone.png`, `admin-prompts.png` | the real server serving the packaged web build, in the Playwright image's Chromium |
+| `capture-web.sh` (`web-shots.mjs`) | `web-app.png`, `web-app-phone.png`, `admin-overview.png`, `admin-prompts.png` | the real server serving the packaged web build, in the Playwright image's Chromium |
 | `ARCHIVE_ONLY=1 capture-web.sh` | `archive.png` | the same web build and server, with a Chat thread, Space and Page archived |
 | `capture-routing.sh` | `model-routing.png`, `model-routing-dataflow.png`, `model-sharing.png`, `route-attribution.png` | the real server and loopback fixture vendors (below) |
 | `capture-library.sh` | the six `library-*.png` | the real server and a scripted media endpoint |
@@ -536,3 +549,27 @@ RSS seen with the tiny random model says nothing about the real one.
 A self-hosted Linux runner for the repository's own CI (unrelated to Metro's
 Space runners) is described in
 [ops/github-runner/README.md](../ops/github-runner/README.md).
+
+### Real Docker gate for Chat runners
+
+*In the source, not released (0.7.5).* On Linux, run as a non-root user
+with access to a local Docker daemon. Build `metro-server` and
+`metro-runner` first. The gate needs a local image with `/bin/sh`, `cat`,
+`ls`, `id`, `grep` and `sleep`: the default is `node:24-alpine`, or set
+`METRO_TEST_DOCKER_IMAGE` to another local image. The gate resolves the
+image to its ID and sets `METRO_SANDBOX_USER` to your `uid:gid`.
+
+```sh
+METRO_TEST_DOCKER_GATE=1 python3 tests/e2e/docker_gate.py --timeout 180
+```
+
+Without `METRO_TEST_DOCKER_GATE=1` the gate skips. It uses the real server
+and organization runner with a loopback scripted model. It checks Chat
+commands and background tasks in both the default and chosen folders,
+including that tasks mount only their assignment's folder read-write.
+It checks that Chat and Space commands can't read other assignments'
+files, the runner's workspace or token, or the runner user's home. It
+also checks that **Use Default** returns Chat to its own folder without
+moving files. Restarting the runner without Docker withholds commands,
+tasks and MCP and refuses a pending command even if approved; the
+operator's waiver restores commands and tasks, not MCP.

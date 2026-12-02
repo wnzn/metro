@@ -18,7 +18,7 @@ Space on that computer, with no check, MCP or commands. They're offered
 only when the Space has no runner, and they never replace one. See
 [apps/desktop/README.md](../apps/desktop/README.md#local-tools-on-this-computer).
 **The desktop app also has a runner built in** (released in 0.6.2):
-**Settings → Runners → This computer's runner → Set up** makes it
+**Settings → Runners → This Computer's Runner → Set Up** makes it
 your personal registered runner for the server you're signed in to, and it
 runs while Metro is open. Since 0.6.3, it also writes files and runs shell
 commands. See [install.md](install.md#the-desktops-own-runner). Everything else on this
@@ -30,8 +30,8 @@ MCP, or for one that runs while the app is closed.
 | | Dedicated runner | Registered runner |
 | --- | --- | --- |
 | Credential | The Space's runner token, issued by the Space owner | A runner credential issued when the runner is registered. It starts with `metro_rt_v2_`. |
-| Serves | Exactly one Space | Each Space it's attached to, and no other |
-| Workspace | `METRO_WORKSPACE` itself | One directory per Space: `METRO_WORKSPACE/spaces/<sid>/` |
+| Serves | Exactly one Space | Only the Spaces and, in the unreleased source, Chats explicitly attached to it |
+| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; in the unreleased source, `METRO_WORKSPACE/spaces/<scope id>/` per Chat |
 | Tools | list, read, and the operator's check and MCP | list and read. Check and MCP only in a per-Space Docker sandbox ([below](#check-and-mcp-on-a-registered-runner)). |
 | Write and shell (since 0.6.3) | Yes; shell policy set by the Space owner | Yes; shell policy set by the runner's manager, with per-Space overrides |
 | Managed by | The Space owner | The runner's owner (personal) or the org admins (organization) |
@@ -81,6 +81,20 @@ Someone else's personal runner doesn't exist as far as you can tell: it gets
 **404**. Trying to manage an organization runner without being an org admin
 gets **403**. Members never see or manage any runner credential.
 
+### A runner for your Chat
+
+**In the source, not released (0.7.5).** You can attach one runner to your
+personal Chat: your own personal runner (the built-in one included) or an
+organization runner. A dedicated token never serves a Chat. Only you attach,
+replace, detach, choose its folder or go back to the default. Nothing
+attaches it for you. Once a supporting runner is attached, your Chat uses
+its own default folder until you choose another. Your Chat counts as an
+attachment wherever the built-in runner needs exactly one. See
+[A runner for your Chat](spaces.md#a-runner-for-your-chat).
+
+On an organization runner, the [organization-runner rule](runner.md#chat-on-an-organization-runner) limits commands,
+background tasks and MCP in Chats.
+
 Limits: 20 personal runners per user, and 100 organization runners per
 server.
 
@@ -116,7 +130,9 @@ tool root. Each Space gets its own root under it:
 ```
 
 - The runner creates `spaces/<sid>/` the first time a job arrives for that
-  Space. A claim without a valid Space id is refused.
+  Space's default folder. Jobs name a valid assignment. *In the source,
+  not released,* a Chat on a supporting runner gets its own `spaces/<scope
+  id>/` the same way, separate from every Space's folder.
 - A list, read or write job for Space A can't reach
   `spaces/<sid-of-space-B>/` or anything else outside Space A's root. File
   access uses `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)`, the same
@@ -125,7 +141,8 @@ tool root. Each Space gets its own root under it:
   runner's user can, including Space B's directory
   ([below](#shell-on-a-registered-runner)).
 - The runner refuses `/` as the base. It creates `spaces/` (mode 711) at
-  startup, and each Space directory with mode 755.
+  startup, and each default Space or Chat directory with mode 755 (subject
+  to the runner's umask).
 - `spaces/` and `spaces/<sid>/` must be real directories. A symlink in either
   place is refused, so you can't alias one Space's directory to another or
   point it somewhere else on the host. Inside a Space's root, symlinks that
@@ -134,6 +151,24 @@ tool root. Each Space gets its own root under it:
   repo for Space `s-0123456789abcdef` goes into
   `/workspace/spaces/s-0123456789abcdef/`. The Space's id
   is shown in the desktop app, and `GET /v1/spaces` returns it as `id`.
+
+### Choosing a folder instead
+
+**In the source, not released (0.7.5).** You don't have to use the layout
+above. The Space or Chat owner can choose an existing folder on the
+runner's machine, and that assignment's jobs run there. The runner checks
+the folder before every job and never falls back to the default on failure.
+**Use Default** goes back without moving any files. Chosen folders can't
+overlap `METRO_WORKSPACE` on a registered runner, so they can't overlap a
+default folder. They can't overlap each other either. A runner in a
+container sees only the folders you mount into it.
+See [Chosen folders](runner.md#chosen-folders) and the
+[routes](spaces.md#choose-the-folder).
+
+> **If you run an organization runner, set
+> [`folder_roots`](runner.md#limit-the-choice-folder_roots).** Without it,
+> any Space owner, and any signed-in user for their Chat, can choose a
+> folder the runner's user can access, subject to the other folder checks.
 
 ### Check and MCP on a registered runner
 
@@ -168,13 +203,13 @@ registered runner with or without the sandbox, and the
 whether each command runs. Without `METRO_SANDBOX=docker` a command runs
 as the runner's user and can read and change every Space's directory under
 `METRO_WORKSPACE`, and anything else that user can reach. Before you choose
-**Always allow** or **Any Space member** for a runner that serves several
+**Allow All** or **Any Space Member** for a runner that serves several
 Spaces, consider that a member of one Space could then reach the others.
 With the sandbox, the command sees only its own Space's directory.
 
 ### Background tasks on a registered runner
 
-**In the source, not released.** The runner reports its platform and
+**Since Metro 0.7.4.** The runner reports its platform and
 sandbox for display in **Settings → Runners**, **Space settings →
 Runner** and the Space inspector when known. A background task belongs
 to one Space's current assignment. Its start uses the same command
@@ -224,7 +259,7 @@ and `POST /v1/runners/{id}/token` accept `"built_in": true` for a personal
 runner, and `GET /v1/runners` items include `built_in`; the desktop sets it
 for its own runner.
 
-**In the source, not released.** For the Space composer,
+**Since Metro 0.7.4.** For the Space composer,
 `GET /v1/spaces/{sid}/runner` also reports `shell.policy_revision`,
 `can_change`, `changer`, `has_override` and `runner_default_mode` as
 applicable. `PUT /v1/spaces/{sid}/shell-mode` takes `mode`, `room_id` and
@@ -267,8 +302,8 @@ checks this at startup and refuses to run on an older kernel.
 ### 1. Register the runner and save its credential
 
 In the desktop app, open **Settings → Runners**, give the runner a name,
-choose **Who can attach it** (personal, or organization if you're an org
-admin), and click **Add runner**. Or call `POST /v1/runners`. The credential
+choose **Who Can Attach It** (personal, or organization if you're an org
+admin), and click **Add Runner**. Or call `POST /v1/runners`. The credential
 is shown **once**.
 
 Save it without putting it on the screen or in your shell history. In
@@ -368,6 +403,9 @@ first, because a Space uses at most one runner.
 
 ### 6. Put each Space's checkout in its directory
 
+(In the source, not released: the Space's owner can [choose a
+folder](#choosing-a-folder-instead) instead.)
+
 Clone into `/workspace/spaces/<sid>/` as the runner's user, so that the runner
 can read the files. One way is a throwaway `git` container on the same volume:
 
@@ -395,13 +433,14 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - `docker rm -f metro-registered-runner` stops the runner. The volume and its
   checkouts stay.
-- **Rotate token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
+- **Rotate Token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
   since 0.7.0, it's in the runner's ⋯ menu, beside
-  **Delete runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
+  **Delete Runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every
-  Space. Detaching it from one Space affects only that Space. Either way,
-  that Space's queued and claimed jobs fail. A command the runner has already
+  Space and (in the unreleased source) Chat. Detaching it from one
+  assignment affects only that assignment. Its queued and claimed jobs
+  fail. A command the runner has already
   started still runs until it ends or times out
   ([time limits](runner.md#time-limits)).
 - `docker volume rm metro-workspaces` deletes every Space's checkout on this
@@ -411,6 +450,9 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - Every member of an attached Space can make the agent read anything in that
   Space's directory. Put only what all of them may see there.
+- *In the source, not released (0.7.5):* the runner's operator can see
+  everything in each default or chosen folder, whether it serves a Space
+  or a Chat, as well as the commands the runner executes there.
 - The runner's operator can read every Space directory on the runner. Attach a
   personal runner only to Spaces whose files you're willing to hold, and use
   an organization runner only if you trust whoever runs it.

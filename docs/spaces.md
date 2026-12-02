@@ -173,7 +173,7 @@ A Space has one or more **agents**, at most 16. Each has:
   turn it off again. See
   [Agents search as the person who asked](library.md#agents-search-as-the-person-who-asked).
 
-  *In the source, not released:* every Space agent can also look up
+  *Since Metro 0.7.4,* every Space agent can also look up
   Metro's own docs with `metro_docs_find` and `metro_docs_read`. They
   aren't in the allowlist and can't be turned off; see
   [Metro's docs for agents](#metros-docs-for-agents).
@@ -226,7 +226,7 @@ is in [settings.md](settings.md#which-model-a-run-uses).
 
 Open [Space settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
-**Runner**, **Agents**, and **Your preferences** in one window.
+**Runner**, **Agents**, and **Your Preferences** in one window.
 
 ## Messages and addressing
 
@@ -520,10 +520,12 @@ clients hide them.
   for `POST /v1/chat/messages` and compatibility behavior.
   Read the transcript with `GET /v1/chat/events?after=<id>`.
 - The Chat agent can acknowledge a message with `react_to_message`.
-  *In the source, not released:* it can also read
+   *Since Metro 0.7.4,* it can also read
   [Metro's docs](#metros-docs-for-agents).
-  Web tools require a separate [opt-in](web-search.md). Chat never uses a
-  runner directly and has no workspace or agent-thread management tools.
+  Web tools require a separate [opt-in](web-search.md). Chat has no
+  agent-thread management tools. Through Metro 0.7.4 it also never uses a
+  runner directly and has no workspace tools; *in the source, not released
+  (0.7.5),* you can attach [a runner to your Chat](#a-runner-for-your-chat).
   In 0.5.x it cannot read Space transcripts or post in Spaces.
   **Since 0.6.0,** [Metro in Chat](released-0.6.0.md#metro-in-chat)
   can read and post as you after its notice gate, and you can
@@ -539,9 +541,129 @@ clients hide them.
   *Since 0.7.0,* these controls are in the **Runs** tab
   of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
 
+### A runner for your Chat
+
+**In the source, not released (0.7.5).** Attach one supporting runner to
+your Chat and its agent can work in its own default folder. Do it in
+[Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
+below.
+
+- **Which runner.** Your own personal runner (the built-in one included) or
+  an organization runner. Never a dedicated Space token.
+- **One for the whole Chat.** The main Chat and all your Chat threads share
+  the runner and the folder.
+- **Only you.** Nobody else can attach, replace, detach, choose the folder
+  or use its routes, org admins included. Nothing attaches it for you.
+- **Change Folder…** is optional. Choose an existing folder, such as a
+  project, or keep the Chat's own `spaces/<scope id>/` in the runner's
+  workspace. **Use Default** clears a choice without moving files.
+- **Replacing or detaching** removes the choice, fails jobs in flight and
+  ends the Chat's background tasks. Choosing or clearing a folder does
+  the last two as well. Your tool switches stay.
+- **The runner checks the folder before every job.** If the check fails, the
+  job fails with the reason, never falling back to the default. A stale
+  choice also fails until you choose again or use the default explicitly.
+  See [Chosen folders](runner.md#chosen-folders).
+
+**Tools.** With a supporting runner attached, the agent can get file listing,
+reading and writing, shell commands, MCP servers, skills and background tasks. Each
+has a switch, all on at the start; each MCP server and skill also has its
+own. There is no `workspace.check` in Chat. What you can turn off, and why a
+tool can be missing, is in
+[settings.md](settings.md#your-chats-runner-and-tools). File tools use
+paths inside the folder. The folder is the working directory for commands,
+not a sandbox for unsandboxed programs. Metro doesn't include its full path
+in the runner guidance sent to the model.
+
+> **The Background Tasks switch also runs shell commands.** Turning off
+> **Run Commands** alone doesn't prevent new background commands. Turn off
+> both to prevent new agent commands.
+
+**Commands.** The runner's default [shell policy](runner.md#shell-policy)
+decides whether a command asks first. In your Chat **only you approve**,
+whatever the runner's approver setting says. Neither the runner's owner nor
+an org admin can approve for you. Use **Approve** or **Deny** on the
+approval card in the Chat conversation. **Ask when Decisions flags it** uses your own
+Decisions connection; organization runners can't use it. On an organization
+runner, commands, background tasks and MCP also follow the [organization-runner rule](runner.md#chat-on-an-organization-runner).
+
+**Built-in runner and MCP.** Your Chat counts as one attachment. If your
+Chat is the runner's only attachment, configured, enabled MCP servers
+can work there. With any additional attachment, built-in MCP is off and
+**Always allow** falls back to asking every time.
+
+**Who sees what.** The runner's operator can see the folder and everything
+run there. The model that answers your Chat gets what the tools return.
+
+| Request (always your own Chat) | Result |
+| --- | --- |
+| `GET /v1/chat/runner` | The runner, the folder (`custom: false` for the default, `path` for a choice, or `stale` with the problem), `folder_support`, `assignment_revision`, `files_check` and `workspace` (the tools view) |
+| `POST /v1/chat/runner/attach` `{"runner_id", "assignment_revision"}` | `null` attaches only while there is none (`409` `runner_present`); a revision replaces exactly that one (`409` `assignment_changed`). Someone else's personal runner: `404` |
+| `POST /v1/chat/runner/detach` `{"assignment_revision"}` | Detaches |
+| `POST /v1/chat/runner/folder` `{"folder", "assignment_revision"}` | `{"folder", "assignment_revision"}`, or the runner's refusal (`422`) |
+| `POST /v1/chat/runner/folder/clear` `{"assignment_revision"}` | Back to the default folder, with the new `assignment_revision`; `409` `folder_not_set` if already default |
+| `POST /v1/chat/runner/folders/browse` `{"path"?}` | Folders on the runner's machine, never files |
+| `GET` / `PATCH /v1/chat/runner/tools` `{"tools": {"workspace.shell": false}}` | The switches, and why a tool is off |
+| `GET` / `PATCH /v1/chat/runner/capabilities` `{"mcp_servers"?, "skills"?}` | MCP server and skill switches, by name |
+| `GET /v1/chat/shell-approvals` | Commands waiting for you |
+| `POST /v1/chat/shell-approvals/{id}` `{"decision": "approve" \| "deny"}` | As for a Space; anyone else gets `404` |
+
+### Background tasks in Chat
+
+**In the source, not released (0.7.5).** The Chat's agent can start
+[background tasks](#background-tasks) with the same tools as in a Space:
+`workspace_task_start`, `_list`, `_output` and `_stop`. The start follows the
+command rules above. Tasks run in the Chat's default folder or the folder
+you chose. Under Docker, only that workspace folder is mounted read-write.
+The inspector's **Tasks** tab shows status and bounded output tails and
+lets you request a stop.
+
+- **The end goes where the task started:** a `task_ended` row in the main
+  Chat or in that Chat thread. It isn't a message, isn't unread and isn't
+  searchable.
+- **Then a new Chat turn starts there,** as you, about that end. It's always
+  a turn of its own. If a turn is still running there, it waits its turn in
+  line; it never joins the running one (a Space's can). Several ends waiting
+  in one conversation make one turn.
+- **Recorded until the turn starts.** Metro removes the pending wake in
+  the same transaction that writes the new turn's `started` marker. If the
+  turn can't start and the Chat says why, or you stop it before it starts,
+  the wake is dropped. After a crash or shutdown, Metro retries pending
+  wakes at startup, except those over an hour old: it drops those with
+  a note.
+- **No new turn** if the task's start already returned its end or the
+  agent itself stopped the task.
+- **Deleting a Chat thread or [clearing](messages.md#clear-a-chat) a
+  conversation** deletes its task records and waiting wakes. A task that
+  ends later leaves nothing there. The runner stops such tasks when it next
+  contacts the server.
+- **Detaching or replacing the runner, choosing a folder, or using the default again** records
+  active tasks as ended (`runner_changed`). Any wake goes to the
+  conversation that started the task. The runner stops the old work when
+  it next reports to the server.
+
+For clients, `GET /v1/chat/tasks?conversation=&state=&cursor=&limit=` lists
+your Chat's tasks (`conversation` is `main` or a Chat thread), and `POST
+/v1/chat/tasks/{tid}/stop` with `{}` stops one: `202`, `409` if it ended,
+`404` if it isn't yours.
+
+### Files in Chat
+
+**In the source, not released (0.7.5).** Only you can list, read and save text
+files in your Chat's default or chosen folder. Open **Files** in the Chat
+inspector, or use `GET /v1/chat/files?path=`, `GET /v1/chat/files/content?path=` and
+`PUT /v1/chat/files/content`. They work like a Space's [Files](#files):
+send the hash from the read as `expected_sha256` for a checked save
+(`409` `file_changed` if the file changed). A checked save needs runner
+support (`files_check`). These are your own actions,
+with no admin bypass, so the agent's tool switches don't apply.
+If the Chat's runner or folder isn't ready, the API can return
+`409` with a code: `runner_not_configured`, `stale_folder`,
+`update_required` or `waiting_for_runner`.
+
 ## Metro's docs for agents
 
-*In the source, not released.* Space agents and the Chat agent can answer
+*Since Metro 0.7.4.* Space agents and the Chat agent can answer
 questions about Metro itself, such as how a setting works, who may change
 it or why they can't do something yet. They look the answer up in Metro's
 docs, which are built into the server, so they match the server's
@@ -600,7 +722,7 @@ owner or the server's operator. They can ask again once it's done.
 
 ## Background tasks
 
-**In the source, not released.** In a Space room or thread, ask the agent
+**Since Metro 0.7.4.** In a Space room or thread, ask the agent
 to start a command in the background, for example “Start the dev server
 in the background and tell me when it exits.” The Space needs a runner
 that reports task support and the agent needs **Background tasks** in its
@@ -637,6 +759,9 @@ use the task's own **Stop** action to stop it.
   conversation. The runner stops orphaned tasks when it next contacts
   the server.
 
+In the source, not released (0.7.5): tasks can also be started from [your
+Chat](#background-tasks-in-chat). The rules above are for Spaces.
+
 See [Task endings in the transcript](messages.md#task-endings-in-the-transcript)
 for wake and delivery rules, and [Settings](settings.md#agent-commands-and-background-tasks)
 for retention.
@@ -648,20 +773,71 @@ and `404` for an outsider, unknown task or task in another Space.
 
 ## Files
 
-Members can browse the Space's runner workspace read-only. In the desktop
-app it's the inspector's **Files** tab.
+*In the source, not released (0.7.5).* If the Space has a [chosen
+folder](#choose-the-folder), that's the folder shown here. Your Chat has its
+own [Files routes](#files-in-chat). Members can browse the Space's
+runner workspace. In the 0.7.5 source, not released, they can also open
+and save text files. In the desktop app and the web app, use the inspector's
+**Files** tab.
+
+In the tab, the path is a breadcrumb; the list shows each entry's type icon,
+name, size and when it changed, and sorts by name, size or modified time
+(folders first). With room (about 560 points, or **Expand** over the
+conversation), the list and the open file sit side by side; on a narrow
+panel the file replaces the list, with **Back to folder**. A refresh button
+reads the folder (and a file with no unsaved edits) again. A file that
+isn't text (an image, an archive, a program) is a preview-only note with
+the reason; a file longer than 1 MiB shows its first part, read only.
+
+A text file opens in a code view with line numbers, highlighting chosen
+from its file name, **Find** (Ctrl/Cmd+F) and a **Wrap** switch. It is read
+only until **Edit**. **Save** (or Ctrl/Cmd+S) writes it. Metro shows
+**Unsaved** while the text differs from what was opened, keeps the edits
+while you switch tabs (and marks the Files tab), and asks before you leave
+the file, open another or go up a folder: **Save**, **Discard changes** or
+**Keep editing**. A file keeps its line endings (CRLF stays CRLF). Edits
+are kept in memory only, and are gone when you sign out.
 
 - `GET /v1/spaces/{sid}/files?path=` lists a directory (default the root),
-  at most 2,000 entries. `GET /v1/spaces/{sid}/files/content?path=`
-  previews a text file, at most 256 KiB. Both say `truncated` when the
-  runner or Metro cut the result.
-- They use the same jailed `workspace.list` and `workspace.read` jobs as
-  agents, on the runner assigned to the Space, after checking your
-  membership and the assignment again. No model is called, nothing is
-  posted in a room or indexed, and there's no fallback to another runner
-  or to the server's own files. A Space without a runner gets `409`, and
-  a request the runner doesn't pick up within about 12 seconds (for
-  example while it's offline) gets `504`.
+  at most 2,000 entries, each with `name`, `type`, `size` and, from a 0.7.5
+  runner, `modified` (seconds since the epoch). `GET
+  /v1/spaces/{sid}/files/content?path=` reads a text file, at most 1 MiB,
+  and says `truncated` when the runner or Metro cut it. A whole file also
+  has `size`, `sha256` (of exactly the text shown) and `editable`. Metro
+  never edits a cut file.
+- `PUT /v1/spaces/{sid}/files/content` with `{"path", "content",
+  "expected_sha256"?}` saves one UTF-8 file, at most 1 MiB (`413
+  file_too_large` beyond). **Any current member of the Space may save**,
+  like the agents' `workspace.write` it ends up in the Space's own folder
+  on the runner. The answer is `{path, bytes, sha256}`, the new version.
+  - With `expected_sha256` (what the tab sends: the `sha256` of the version
+    you opened) the runner writes only if the file still has exactly those
+    bytes; if it was changed or removed meanwhile, nothing is written and
+    the answer is `409` with code `file_changed`. The tab then offers
+    **Reload** (drops your edits and shows the new text) or **Overwrite**
+    (saves again without `expected_sha256`). A save without it is the plain
+    `workspace.write` (create or replace).
+  - A runner older than 0.7.5 doesn't announce `files_v1` and can't check.
+    A save that asks for the check gets `409` with code
+    `conflict_check_unsupported`, nothing queued; the tab says the runner
+    can't check for changes and overwrites only after you confirm
+    (`GET /v1/spaces/{sid}/capabilities` shows `runner.files_check`).
+  - The runner jails the path exactly like `workspace.write`: relative to
+    the Space's folder, no absolute path, no `..`, no symlink anywhere in it,
+    no hard link (a hard-linked file is replaced, never written through),
+    atomic replacement.
+- Both reads and saves are the same jailed `workspace.list`,
+  `workspace.read` and `workspace.write` jobs agents use, on the runner
+  assigned to the Space, after checking your membership and the assignment
+  again, and again before the result is returned (a member who left, or a
+  runner that was replaced meanwhile, gets nothing). Outsiders get `404`.
+  No model is called, nothing is posted in a room or indexed, and there's
+  no fallback to another runner or to the server's own files. A Space
+  without a runner gets `409`, and a request the runner doesn't pick up
+  within about 12 seconds (for example while it's offline) gets `504`.
+  Because any member can save, the Space's [trust
+  boundary](deploy.md#trust-boundaries) is the same as for an agent with
+  `workspace.write`: every member can change files there.
 
 ## Usage
 
@@ -680,7 +856,8 @@ app it's the inspector's **Usage** tab.
 - Runs in `GET /v1/runs` and `GET /v1/runs/{id}` carry `usage` for the
   Space owner and the run's initiator while they're members. Manual
   `/compact` usage is listed as `compact:<id>`.
-- Deleting a Space, a Space thread or a Chat thread deletes its usage.
+- Deleting a Space, a Space thread or a Chat thread deletes its usage, and
+  so does [`/clear`](messages.md#clear-a-chat) for the Chat or thread it clears.
 
 ## Context
 
@@ -786,6 +963,26 @@ name, scope and kind), never a credential.
   runner's user, subject to the
   [shell policy](runner.md#shell-commands). See
   [deploy.md](deploy.md#trust-boundaries).
+
+### Choose the folder
+
+**In the source, not released (0.7.5).** The owner can choose the folder the
+Space's jobs run in, on a dedicated or a registered runner. What's allowed,
+and what happens when a check fails, is in [Chosen
+folders](runner.md#chosen-folders). In **Space settings → Runner**, use the
+**Folder** row's **Change Folder…** to enter a path or browse directories on
+the runner's machine. **Use Default** clears a chosen folder.
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `GET /v1/spaces/{sid}/runner` | members | Adds `folder`. The owner sees `{"custom", "path"}`; other members only `{"custom": true}` or `{"custom": false}`. A stale choice has `stale` and `problem`. The owner also gets `folder_support`. |
+| `POST /v1/spaces/{sid}/runner/folder` `{"folder", "assignment_revision"}` | owner | `{"folder", "assignment_revision"}`: the path as the runner resolved it, and the new revision |
+| `POST /v1/spaces/{sid}/runner/folder/clear` `{"assignment_revision"}` | owner | Back to the default folder; `409` `folder_not_set` if none was chosen |
+| `POST /v1/spaces/{sid}/runner/folders/browse` `{"path"?}` | owner | `{"path", "parent", "entries": [{"name", "usable"}], "truncated"}`: directories on the runner's machine, never files |
+
+Errors: `409` `assignment_changed` (old revision, nothing changed), `409`
+`runner_update_required`, `409` `runner_not_configured`, `422` with the
+runner's reason, `504` when the runner didn't answer in time.
 
 ## Keeping secrets out of screenshots and logs
 

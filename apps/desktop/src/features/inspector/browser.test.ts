@@ -7,13 +7,13 @@ import type { WebViewNavigation } from "nsh";
 import vectors from "../../../../../crates/url-policy/testdata/host_vectors.json";
 import { addressFromInput, checkPage, developmentOrigins, exactOrigin, MAX_ENV_BROWSER_ORIGINS, privateHost, siteFromInput } from "./addresses";
 import {
-  activeTabId, approvals, attachView, browserSlot, closeTab, decide, go, loadFailed, MAX_TABS, navigated, openTab,
-  pageMessage, release, reload, resetBrowser, runJob, setRevealer, takeOver, tabs,
+  activeTabId, agentTabOf, approvals, attachView, browserSlot, closeTab, decide, forgetRunOrigins, go, loadFailed, navigated, openTab,
+  pageMessage, release, releaseTab, reload, resetBrowser, runJob, setRevealer, takeOver, tabs,
 } from "./browser";
 import type { PageView } from "./browser";
 import { browserJobs, browserPolicyChanging, MAX_APPROVED_RUNS, serveBrowser } from "./browserHost";
 import { createBrowserSites, MAX_SAVED_SITE_BYTES, parseSavedSites, SITES_KEY } from "./browserSites";
-import type { BrowserJob, BrowserMode } from "../../api/browser";
+import type { BrowserJob, BrowserMode, BrowserPrefs } from "../../api/browser";
 import { fakeBridgePage } from "../../../test/fakePage";
 import { parseBrowserJob, parseBrowserPrefs } from "../../api/browser";
 
@@ -322,7 +322,7 @@ test("a form action reports no destination metadata after a navigation", async (
   await run(job("open", { url: "https://example.com/" }));
   const field = (await run(job("snapshot")) as any).response.fields[0].ref;
   expect(await run(job("type", { ref: field, text: "Example", submit: true }))).toEqual({ ok: true, response: { v: 1 } });
-  expect(await run(job("type", { ref: field, text: "Try again", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
+  expect(await run(job("type", { ref: field, text: "Try Again", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
   resetBrowser();
 });
 
@@ -518,7 +518,7 @@ test("automatic jobs require a live public-always choice, and cannot authorize p
   const origin = "https://www.google.com";
   const local = "https://127.0.0.1:8443";
   const serve = browserJobs(() => true, () => true, () => visible, () => true,
-    async () => ({ mode, personalChat: true, spaces: {}, online: true }), o => o === local);
+    async () => ({ mode, personalChat: true, spaces: {}, online: true, localSites: false, localSpaces: {} }), o => o === local);
   const automatic = (o: string) => job("open", { url: `${o}/`, guard: { origins: [o] },
     public_always: { origins: [o], space_id: null } });
   expect(await serve(automatic(local))).toEqual({ ok: false, error: "policy_changed" });
@@ -546,7 +546,7 @@ test("automatic jobs require a live public-always choice, and cannot authorize p
   expect(await serve(approval("https://192.168.0.1"))).toEqual({ ok: false, error: "private_not_configured" });
   const a = approval(local);
   const pending = serve(a);
-  await Promise.resolve();
+  await new Promise(r => setTimeout(r, 0));
   expect(approvals()[0]?.privateSite).toBe(true);
   decide(a.id, "approve");
   expect(await pending).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
@@ -586,7 +586,7 @@ test("a run can open more than 32 explicitly approved origins and forgets approv
 test("unrelated saves and failed reads preserve tabs; revoked automatic tabs close only in the affected scope", async () => {
   resetBrowser();
   setRevealer(() => true);
-  const prefs = { mode: "public_always" as const, personalChat: true, spaces: {} as Record<string, BrowserMode>, online: true };
+  const prefs = { mode: "public_always" as const, personalChat: true, spaces: {} as Record<string, BrowserMode>, online: true, localSites: false, localSpaces: {} as Record<string, boolean> };
   let failed = false;
   const serve = browserJobs(() => true, () => true, () => true, () => true, async () => {
     if (failed) throw new Error("read failed");
@@ -635,19 +635,30 @@ test("unrelated saves and failed reads preserve tabs; revoked automatic tabs clo
   resetBrowser();
 });
 
-test("full tabs refuse manual and approved agent opens without changing selection or existing tabs", async () => {
+test("there is no tab limit: one run opening ten sites has ten tabs, and a site it already has is the same tab", async () => {
   resetBrowser();
-  const ids = Array.from({ length: MAX_TABS }, (_, i) => openTab(`https://example.com/${i}`)!);
-  expect(tabs().length).toBe(MAX_TABS);
-  const before = tabs();
-  expect(openTab("https://example.com/5")).toBe(null);
   const { run } = autoView();
-  expect(await run(job("open", { url: "https://example.com/5" }))).toEqual({ ok: false, error: "tabs_full" });
-  expect(tabs()).toEqual(before);
-  expect(activeTabId()).toBe(ids[3]!);
-  closeTab(ids[3]!);
-  expect(activeTabId()).toBe(ids[2]!);
-  expect((await run(job("open", { url: "https://example.com/5" }))).ok).toBe(true);
+  const sites = Array.from({ length: 10 }, (_, i) => `https://site${i}.example`);
+  const guard = { origins: sites };
+  for (const site of sites) expect((await run(job("open", { url: `${site}/`, guard }))).ok).toBe(true);
+  expect(tabs().length).toBe(10);
+  expect(new Set(tabs().map(t => new URL(t.url).origin)).size).toBe(10);
+  expect(tabs().every(t => t.agent?.runId === "run-1")).toBe(true);
+  // The latest is the run's tab; opening a site it already has goes back to that tab.
+  expect(agentTabOf("run-1")?.id).toBe(tabs()[9]!.id);
+  expect((await run(job("open", { url: `${sites[3]}/other`, guard }))).ok).toBe(true);
+  expect(tabs().length).toBe(10);
+  expect(agentTabOf("run-1")?.id).toBe(tabs()[3]!.id);
+  // The person's own tabs add to them, without a limit either.
+  for (let i = 0; i < 6; i++) openTab(`https://mine${i}.example/`);
+  expect(tabs().length).toBe(16);
+  expect(openTab()).toBe(`t${Number(tabs()[15]!.id.slice(1)) + 1}`);
+  // A finished run's tabs stay open until closed, and nothing closes them.
+  forgetRunOrigins("run-1");
+  expect(tabs().length).toBe(17);
+  expect(tabs().slice(0, 10).every(t => t.agent?.done === true)).toBe(true);
+  closeTab(tabs()[0]!.id);
+  expect(tabs().length).toBe(16);
   resetBrowser();
   expect(tabs()).toEqual([]);
 });
@@ -741,7 +752,12 @@ test("the API parses only well-formed jobs and prefs", () => {
   expect(parseBrowserJob({ id: "x", op: "open" })).toBe(null);
   expect(parseBrowserJob({ id: "bj_" + "0".repeat(32), op: "eval" })).toBe(null);
   expect(parseBrowserPrefs({ personal_chat: true, mode: "allow", spaces: [{ space_id: "s1", mode: "off" }, { space_id: "s2", mode: "?" }], online: true }))
-    .toEqual({ personalChat: true, mode: "allow", spaces: { s1: "off" }, online: true });
+    .toEqual({ personalChat: true, mode: "allow", spaces: { s1: "off" }, online: true, localSites: false, localSpaces: {} });
+  // Local and Private Sites: on unless the server says it's off; overrides per Space.
+  expect(parseBrowserPrefs({ personal_chat: true, mode: "approve", local_sites_supported: true, spaces: [] })?.localSites).toBe(true);
+  expect(parseBrowserPrefs({ personal_chat: true, mode: "approve", local_sites_supported: true, local_sites: false, spaces: [],
+    local_sites_spaces: [{ space_id: "s1", local_sites: true }, { space_id: "s2", local_sites: "?" }] }))
+    .toMatchObject({ localSites: false, localSpaces: { s1: true }, localSitesSupported: true });
   expect(parseBrowserPrefs({ personal_chat: true, mode: "classify" })).toBe(null);
 });
 
@@ -817,6 +833,32 @@ test("a 0.7.2 server keeps readiness reporting but does not receive public-alway
   expect(sent).toEqual([{ configured: true, supported: false, publicAlways: true }, { configured: true, supported: false }]);
 });
 
+test("a 0.7.4 server refusing local_sites still gets the public-always claim, then older ones as before", async () => {
+  const { ApiError } = await import("../../api/client");
+  const sent: unknown[] = [];
+  const runs: unknown[] = [];
+  const ctrl = new AbortController();
+  const client = {
+    browserClaim: async (_: string, capability: unknown, _signal?: AbortSignal, approved?: string[]) => {
+      sent.push(capability);
+      runs.push(approved);
+      if (sent.length === 1) throw new ApiError("http", "unknown field `local_sites`", 422);
+      if (sent.length === 2) throw new ApiError("http", "unknown field `public_always`", 422);
+      ctrl.abort();
+      return null;
+    },
+    browserResult: async () => {},
+  };
+  const cap = { configured: true, supported: true, publicAlways: true, localSites: true };
+  expect(await serveBrowser(client, () => true, ctrl.signal, async () => ({ ok: false, error: "failed" }),
+    "bh_" + "d".repeat(32), () => cap, undefined, { runs: () => ["run-1"], forget: () => {} })).toBe("stopped");
+  // current, then public-always without the new field (and with its remembered runs), then readiness only.
+  expect(sent[0]).toEqual(cap);
+  expect(sent[1]).toEqual({ configured: true, supported: true, publicAlways: true, localSites: undefined });
+  expect(sent[2]).toEqual({ configured: true, supported: true });
+  expect(runs).toEqual([["run-1"], ["run-1"], undefined]);
+});
+
 test("a permission refusal (403) stops the host and never switches to the older claim", async () => {
   const { ApiError } = await import("../../api/client");
   const sent: unknown[] = [];
@@ -860,5 +902,366 @@ test("a page message counts only from the web view the tab has now", async () =>
   pageMessage(id, view, JSON.stringify({ metro_bridge: 1, id: bid, ok: true, value: {} }));
   expect(await call).toEqual({ ok: false, error: "abandoned", sent: true });
   expect(bridgePending()).toBe(0);
+  resetBrowser();
+});
+
+// ---------------------------------------------------------------- 0.7.5: Local and Private Sites
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+const prefsOf = (over: Partial<BrowserPrefs> = {}): BrowserPrefs =>
+  ({ mode: "approve", personalChat: true, spaces: {}, online: true, localSites: true, localSpaces: {}, localSitesSupported: true, ...over });
+
+test("with Local and Private Sites on, Allow always opens localhost and network sites without a saved site; off or a Space override refuses", async () => {
+  resetBrowser();
+  let prefs = prefsOf({ mode: "public_always" });
+  setRevealer(() => true);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefs, () => false);
+  const auto = (run_id: string, origin: string, space_id: string | null = null) =>
+    job("open", { run_id, url: `${origin}/`, guard: { origins: [origin] }, public_always: { origins: [origin], space_id } });
+  const open = async (j: BrowserJob) => {
+    const pending = serve(j);
+    await sleep(5);
+    const id = activeTabId()!;
+    attachView(id, fakeView(id).view);
+    return pending;
+  };
+  // No saved site (the configured check says no), no approval card: the setting is the rule.
+  for (const [i, origin] of ["http://localhost:3000", "http://192.168.1.20:8080", "https://box.tailnet.ts.net", "http://nas.local", "http://[::1]:5173"].entries()) {
+    expect((await open(auto(`run-${i}`, origin))).ok).toBe(true);
+    expect(tabs().some(t => t.url.startsWith(origin))).toBe(true);
+  }
+  expect(approvals()).toEqual([]);
+  expect(tabs().length).toBe(5);
+  // Off: refused as a changed policy, and nothing opens.
+  prefs = prefsOf({ mode: "public_always", localSites: false });
+  expect(await serve(auto("off", "http://localhost:3000"))).toEqual({ ok: false, error: "policy_changed" });
+  expect(await serve(auto("off", "http://10.0.0.1"))).toEqual({ ok: false, error: "policy_changed" });
+  // The Space override decides in that Space only (null: the personal Chat).
+  prefs = prefsOf({ mode: "public_always", localSites: false, localSpaces: { lab: true } });
+  expect(await serve(auto("lab", "http://localhost:3000", "other"))).toEqual({ ok: false, error: "policy_changed" });
+  expect(await serve(auto("lab", "http://localhost:3000", null))).toEqual({ ok: false, error: "policy_changed" });
+  expect((await open(auto("lab", "http://localhost:3000", "lab"))).ok).toBe(true);
+  prefs = prefsOf({ mode: "public_always", localSites: true, localSpaces: { lab: false } });
+  expect(await serve(auto("lab2", "http://localhost:3000", "lab"))).toEqual({ ok: false, error: "policy_changed" });
+  // Public http still isn't a thing, and a public site is unaffected by the setting.
+  prefs = prefsOf({ mode: "public_always", localSites: false });
+  expect(await serve(auto("p", "http://example.com"))).toEqual({ ok: false, error: "policy_changed" });
+  expect((await open(auto("p2", "https://example.com"))).ok).toBe(true);
+  // Turning it off closes the automatic local tabs; the public one stays.
+  browserPolicyChanging(false, prefs);
+  expect(tabs().map(t => t.url)).toEqual(["https://example.com/"]);
+  resetBrowser();
+});
+
+test("Ask every time shows a card for a local site without a saved site; with the setting off it refuses unless the site is saved", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  let prefs = prefsOf();
+  let saved = false;
+  let readable = true;
+  const serve = browserJobs(() => true, () => true, () => true, () => true,
+    async () => { if (!readable) throw new Error("no"); return prefs; }, () => saved);
+  const origin = "http://localhost:3000";
+  const ask = (space_id: string | null = null) =>
+    job("approve", { run_id: "run-1", kind: "origin", origin, url: `${origin}/`, approval_id: "ba-1", space_id });
+  const answer = async (j: BrowserJob, decision: "approve" | "deny") => {
+    const pending = serve(j);
+    await sleep(5);
+    expect(approvals().length).toBe(1);
+    expect(approvals()[0]).toMatchObject({ kind: "origin", origin, privateSite: true });
+    decide(j.id, decision);
+    return pending;
+  };
+  // On (the default): a card, no saved site needed.
+  expect(await answer(ask(), "approve")).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+  // Off: refused without a card, and the reason code the server words around the setting.
+  prefs = prefsOf({ localSites: false });
+  expect(await serve(ask())).toEqual({ ok: false, error: "private_not_configured" });
+  expect(approvals()).toEqual([]);
+  // Off, but the site is saved on this computer: it still asks, as in 0.7.4.
+  saved = true;
+  expect(await answer(ask(), "deny")).toEqual({ ok: true, response: { v: 1, decision: "deny" } });
+  saved = false;
+  // A Space override: this Space is off, the default on.
+  prefs = prefsOf({ localSites: true, localSpaces: { lab: false } });
+  expect(await serve(ask("lab"))).toEqual({ ok: false, error: "private_not_configured" });
+  expect(await answer(ask("elsewhere"), "approve")).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+  // Settings that can't be read count as off: only a saved site may ask.
+  readable = false;
+  expect(await serve(ask())).toEqual({ ok: false, error: "private_not_configured" });
+  expect(approvals()).toEqual([]);
+  resetBrowser();
+});
+
+test("an older server without the setting keeps the saved-site rule", () => {
+  expect(parseBrowserPrefs({ personal_chat: true, mode: "approve", spaces: [] })?.localSites).toBe(false);
+});
+
+// ---------------------------------------------------------------- 0.7.5: the agent uses an open tab
+
+/** A person's tab with a loaded page and a view answering reads and actions. */
+async function personTab(url: string, answer?: (script: string, url: string) => unknown) {
+  const id = openTab(url);
+  const f = fakeView(id, answer);
+  attachView(id, f.view);
+  await sleep(40);
+  return { id, ...f };
+}
+
+const snapshotAnswer = (script: string, url: string) => {
+  const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
+  if (seed) return { url, title: "Home", text: "Welcome", buttons: [{ ref: `e${Number(seed[1]) + 1}`, text: "Sign up" }], fields: [] };
+  return script.includes("__metroSnapshot === state") ? { ok: true } : { url, title: "Home" };
+};
+
+test("browser_tabs lists every tab with title, origin and owner, never page text", async () => {
+  resetBrowser();
+  const a = await personTab("https://app.example.com/inbox?q=secret#frag");
+  const b = await personTab("http://localhost:3000/");
+  const blank = openTab();
+  const { run } = autoView();
+  await run(job("open", { run_id: "other-run", agent: "Scout", url: "https://example.com/" }));
+  const mine = await runJob(job("tabs", { run_id: "run-1" }), () => true) as any;
+  expect(mine.ok).toBe(true);
+  const rows = mine.response.tabs as any[];
+  expect(rows.map(r => [r.id === tabs()[3]!.id ? "agent's" : r.id, r.origin, r.owner])).toEqual([
+    [a.id, "https://app.example.com", "person"],
+    [b.id, "http://localhost:3000", "person"],
+    [blank, "", "person"],
+    ["agent's", "https://example.com", "agent"],
+  ]);
+  expect(rows[0].title).toBe("Title of https://app.example.com/inbox?q=secret#frag");
+  expect(rows[3].agent).toBe("Scout");
+  // Nothing else of a tab leaves: the origin, not its path, query or fragment; no page text.
+  expect(rows[0].origin).toBe("https://app.example.com");
+  expect(Object.keys(rows[0]).sort()).toEqual(["id", "origin", "owner", "selected", "title"]);
+  expect(rows.filter(r => r.selected).map(r => r.id)).toEqual([activeTabId()]);
+  // The run that has a tab sees it as its own.
+  const other = await runJob(job("tabs", { run_id: "other-run" }), () => true) as any;
+  expect(other.response.tabs[3].owner).toBe("this_run");
+  resetBrowser();
+});
+
+test("using a person's tab: one card for the tab, then snapshot and click act in it; the page keeps its tab, the person can take over and release", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/signup`, snapshotAnswer);
+  const second = await personTab("https://news.example.com/");
+  activeTabId.set(second.id);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf(), () => false);
+  // The card names the tab (title and origin) and nothing else of the page.
+  const ask = job("approve", { run_id: "run-1", kind: "tab", tab: mine.id, title: "x", origin, url: `${origin}/signup`, approval_id: "ba-tab" });
+  const asked = serve(ask);
+  await sleep(5);
+  expect(approvals()).toEqual([{ jobId: ask.id, approvalId: "ba-tab", kind: "tab", tab: { id: mine.id, title: `Title of ${origin}/signup` },
+    url: `${origin}/signup`, origin, agent: "Scout", privateSite: false }]);
+  decide(ask.id, "approve");
+  expect(await asked).toEqual({ ok: true, response: { v: 1, decision: "approve" } });
+  const guard = { origins: [origin] };
+  const bound = await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard })) as any;
+  expect(bound.ok).toBe(true);
+  expect(bound.response).toMatchObject({ v: 1, url: `${origin}/signup` });
+  const t = tabs().find(x => x.id === mine.id)!;
+  expect(t).toMatchObject({ agent: { runId: "run-1", name: "Scout" }, borrowed: true, takenOver: false });
+  expect(activeTabId()).toBe(mine.id);
+  expect(agentTabOf("run-1")?.id).toBe(mine.id);
+  // The run's other browser calls now act in that very tab.
+  const snap = await serve(job("snapshot", { run_id: "run-1", guard })) as any;
+  expect(snap.response.buttons[0].text).toBe("Sign up");
+  const ref = snap.response.buttons[0].ref;
+  expect(await serve(job("click", { run_id: "run-1", ref, guard }))).toEqual({ ok: true, response: { v: 1 } });
+  expect(mine.calls.some(c => c.kind === "evaluate" && String(c.arg).includes(`("${ref}",`))).toBe(true);
+  expect(second.calls.filter(c => c.kind === "evaluate")).toEqual([]);
+  // Take over pauses it; Release hands it back and the agent's next call fails closed. The tab stays open.
+  takeOver(mine.id);
+  const paused = serve(job("snapshot", { run_id: "run-1", guard }));
+  await sleep(20);
+  release(mine.id);
+  expect(((await paused) as any).ok).toBe(true);
+  const before = tabs().length;
+  releaseTab(mine.id);
+  expect(tabs().find(x => x.id === mine.id)).toMatchObject({ agent: null, borrowed: false });
+  expect(tabs().length).toBe(before);
+  expect(await serve(job("snapshot", { run_id: "run-1", guard }))).toEqual({ ok: false, error: "no_page" });
+  expect(await serve(job("click", { run_id: "run-1", ref, guard }))).toEqual({ ok: false, error: "no_page" });
+  resetBrowser();
+});
+
+test("a tab is lent only as asked: a moved, loading, other-run or missing tab is refused", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const guard = { origins: [origin] };
+  const mine = await personTab(`${origin}/`);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf(), () => false);
+  // The host passes on only origins the person approved for the run.
+  for (const run of ["run-1", "run-2"]) {
+    const ok = job("approve", { run_id: run, kind: "origin", origin, url: `${origin}/`, approval_id: `ba-${run}` });
+    const pending = serve(ok);
+    await sleep(5);
+    decide(ok.id, "approve");
+    await pending;
+  }
+  const use = (tab: string, over: Record<string, unknown> = {}) =>
+    serve(job("use_tab", { run_id: "run-1", tab, origin, guard, ...over }));
+  expect(await use("t99")).toEqual({ ok: false, error: "no_tab" });
+  // The server asked consent for another origin than the tab shows now (it moved).
+  expect(await use(mine.id, { origin: "https://elsewhere.example", guard: { origins: ["https://elsewhere.example"] } })).toEqual({ ok: false, error: "no_page" });
+  expect(await use(mine.id, { guard: { origins: ["https://elsewhere.example"] } })).toEqual({ ok: false, error: "no_page" });
+  expect(await use(mine.id, { guard: { origins: [] } })).toEqual({ ok: false, error: "no_page" });
+  expect(await use(mine.id, { tab: 5 })).toEqual({ ok: false, error: "no_tab" });
+  expect(tabs().find(x => x.id === mine.id)?.agent).toBe(null);
+  // A blank tab has no page.
+  expect(await use(openTab())).toEqual({ ok: false, error: "no_page" });
+  // Another run's tab can't be taken; its own can be re-bound; a finished run's can be taken.
+  expect((await use(mine.id) as any).ok).toBe(true);
+  expect(await serve(job("use_tab", { run_id: "run-2", tab: mine.id, origin, guard }))).toEqual({ ok: false, error: "tab_in_use" });
+  forgetRunOrigins("run-1");
+  expect(tabs().find(x => x.id === mine.id)).toMatchObject({ agent: null, borrowed: false });
+  expect((await serve(job("use_tab", { run_id: "run-2", tab: mine.id, origin, guard })) as any).ok).toBe(true);
+  expect(agentTabOf("run-2")?.id).toBe(mine.id);
+  // Approval cards are only for tabs that are still there and still at that origin.
+  const ask = (tab: string, o = origin) => job("approve", { run_id: "run-3", kind: "tab", tab, origin: o, url: `${o}/`, approval_id: "ba-x" });
+  const deny = { ok: true, response: { v: 1, decision: "deny" } };
+  expect(await serve(ask("t99"))).toEqual(deny);
+  expect(await serve(ask(mine.id))).toEqual(deny); // run-2's tab
+  expect(await serve(ask(openTab("https://other.example/"), origin))).toEqual(deny);
+  expect(approvals()).toEqual([]);
+  resetBrowser();
+});
+
+test("under Allow always the agent takes an open tab without a card, and withdrawing the policy hands it back without closing it", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`);
+  const dev = await personTab("http://localhost:3000/");
+  let prefs = prefsOf({ mode: "public_always" });
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefs, () => false);
+  const auto = (tab: string, o: string, space_id: string | null = null) =>
+    job("use_tab", { run_id: "run-1", tab, origin: o, guard: { origins: [o] }, public_always: { origins: [o], space_id } });
+  expect(((await serve(auto(mine.id, origin))) as any).ok).toBe(true);
+  expect(approvals()).toEqual([]);
+  expect(tabs().find(x => x.id === mine.id)).toMatchObject({ borrowed: true, agent: { runId: "run-1" } });
+  expect(serve.runs()).toEqual(["run-1"]);
+  // A local tab follows the same rule while Local and Private Sites is on; the earlier lent tab goes back.
+  expect(((await serve(auto(dev.id, "http://localhost:3000"))) as any).ok).toBe(true);
+  expect(tabs().find(x => x.id === mine.id)).toMatchObject({ borrowed: false, agent: null });
+  expect(agentTabOf("run-1")?.id).toBe(dev.id);
+  // Local sites off: the lent local tab is released at the policy change, never closed.
+  prefs = prefsOf({ mode: "public_always", localSites: false });
+  browserPolicyChanging(false, prefs);
+  expect(tabs().map(t => t.id)).toEqual([mine.id, dev.id]);
+  expect(tabs().find(x => x.id === dev.id)).toMatchObject({ borrowed: false, agent: null });
+  expect(await serve(auto(dev.id, "http://localhost:3000"))).toEqual({ ok: false, error: "policy_changed" });
+  // Withdrawing Allow always itself: same, for a public tab.
+  prefs = prefsOf({ mode: "public_always" });
+  expect(((await serve(auto(mine.id, origin))) as any).ok).toBe(true);
+  prefs = prefsOf({ mode: "approve" });
+  browserPolicyChanging(false, prefs);
+  expect(tabs().map(t => t.id)).toEqual([mine.id, dev.id]);
+  expect(tabs().find(x => x.id === mine.id)?.agent).toBe(null);
+  // A finished run's lent tab goes back at once, the host forgets it.
+  prefs = prefsOf({ mode: "public_always" });
+  expect(((await serve(auto(mine.id, origin))) as any).ok).toBe(true);
+  serve.forget(["run-1"]);
+  expect(tabs().find(x => x.id === mine.id)).toMatchObject({ borrowed: false, agent: null });
+  expect(serve.runs()).toEqual([]);
+  resetBrowser();
+});
+
+test("opening a page never navigates a lent tab; it goes back and the run gets a tab of its own", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf({ mode: "public_always" }), () => false);
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard: { origins: [origin] },
+    public_always: { origins: [origin], space_id: null } }))) as any).ok).toBe(true);
+  const docs = "https://docs.example.com";
+  const open = serve(job("open", { run_id: "run-1", url: `${docs}/`, guard: { origins: [origin, docs] }, public_always: { origins: [origin, docs], space_id: null } }));
+  await sleep(10);
+  const fresh = tabs().find(t => t.id !== mine.id)!;
+  attachView(fresh.id, fakeView(fresh.id).view);
+  expect(((await open) as any).ok).toBe(true);
+  expect(tabs().find(t => t.id === mine.id)).toMatchObject({ agent: null, borrowed: false, url: `${origin}/` });
+  expect(mine.calls.filter(c => c.kind === "load")).toEqual([]);
+  expect(agentTabOf("run-1")?.id).toBe(fresh.id);
+  resetBrowser();
+});
+
+test("credential fields stay refused in a lent tab", async () => {
+  resetBrowser();
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/login`, (script, url) => {
+    const seed = /var refs = Object.create\(null\), n = (\d+)/.exec(script);
+    if (seed) return { url, title: "Login", text: "", buttons: [], fields: [{ ref: `e${Number(seed[1]) + 1}`, text: "password" }] };
+    if (script.includes("__metroSnapshot === state")) return { error: "credential_field" };
+    return { url, title: "Login" };
+  });
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf({ mode: "public_always" }), () => false);
+  const guard = { origins: [origin] };
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard, public_always: { origins: [origin], space_id: null } }))) as any).ok).toBe(true);
+  const snap = await serve(job("snapshot", { run_id: "run-1", guard, public_always: { origins: [origin], space_id: null } })) as any;
+  expect(snap.ok).toBe(true);
+  expect(await serve(job("type", { run_id: "run-1", ref: snap.response.fields[0].ref, text: "hunter2", guard, public_always: { origins: [origin], space_id: null } })))
+    .toEqual({ ok: false, error: "credential_field" });
+  resetBrowser();
+});
+
+test("approval activity for a tab names the tab", async () => {
+  const { activityOf } = await import("../activity/classify");
+  const asked = activityOf({ kind: "browser_approval", text: JSON.stringify({ kind: "tab", origin: "https://mail.example.com", agent: "Scout", requested_by: { name: "Alice" } }) });
+  // The event carries the kind and origin only: never the tab's title.
+  expect(asked?.details).toBe("Scout asked Alice to use their open tab at https://mail.example.com in this run.");
+  expect(activityOf({ kind: "tool_call", text: "browser_use_tab t2" })?.summary).toBe("Tool · Use an open tab · called");
+  expect(activityOf({ kind: "tool_result", text: "browser_tabs: 3 open tabs" })?.summary).toBe("Tool · List browser tabs · complete");
+});
+
+test("a tab approval lets the run's tools act in that tab but never opens its origin", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`, snapshotAnswer);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf(), () => false);
+  const ask = job("approve", { run_id: "run-1", kind: "tab", tab: mine.id, title: "x", origin, url: `${origin}/`, approval_id: "ba-tab" });
+  const pending = serve(ask);
+  await sleep(5);
+  decide(ask.id, "approve");
+  await pending;
+  const guard = { origins: [origin] };
+  // Opening that origin isn't covered: the tab approval is not an origin approval.
+  expect(await serve(job("open", { run_id: "run-1", url: `${origin}/other`, guard }))).toEqual({ ok: false, error: "no_page" });
+  expect(tabs().length).toBe(1);
+  // Using the tab is.
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard }))) as any).ok).toBe(true);
+  expect(((await serve(job("snapshot", { run_id: "run-1", guard }))) as any).ok).toBe(true);
+  // And an origin approval is no tab approval's stand-in on the server's side; here it still opens.
+  const ok = job("approve", { run_id: "run-1", kind: "origin", origin, url: `${origin}/`, approval_id: "ba-origin" });
+  const p2 = serve(ok);
+  await sleep(5);
+  decide(ok.id, "approve");
+  await p2;
+  const open = serve(job("open", { run_id: "run-1", url: `${origin}/other`, guard }));
+  await sleep(10);
+  const fresh = tabs().find(t => t.id !== mine.id)!;
+  attachView(fresh.id, fakeView(fresh.id).view);
+  expect(((await open) as any).ok).toBe(true);
+  resetBrowser();
+});
+
+test("a lent tab's page is never hooked: no console script goes in, and browser_console says so", async () => {
+  resetBrowser();
+  setRevealer(() => true);
+  const origin = "https://app.example.com";
+  const mine = await personTab(`${origin}/`, snapshotAnswer);
+  const serve = browserJobs(() => true, () => true, () => true, () => true, async () => prefsOf({ mode: "public_always" }), () => false);
+  const guard = { origins: [origin] };
+  const auto = { origins: [origin], space_id: null };
+  expect(((await serve(job("use_tab", { run_id: "run-1", tab: mine.id, origin, guard, public_always: auto }))) as any).ok).toBe(true);
+  expect(await serve(job("console", { run_id: "run-1", guard, public_always: auto }))).toEqual({ ok: false, error: "lent_tab" });
+  expect(mine.calls.filter(c => c.kind === "evaluate")).toEqual([]);
+  expect(mine.calls.some(c => String(c.arg ?? "").includes("__metroConsole"))).toBe(false);
   resetBrowser();
 });

@@ -226,6 +226,12 @@ sys.exit({status!r})
         self.assertNotIn("if", install)  # the pinned NSH is downloaded on every runner
         self.assertIn('"$NSH_ARCHIVE_SHA256" "$archive" | sha256sum --check -', install["run"])
         self.assertEqual(commands, [
+            {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+             "with": {"node-version": 22}},
+            {"name": "Check Settings labels and layout",
+             "run": "npm ci --prefix dev --ignore-scripts --no-bin-links\n"
+                    "node --experimental-strip-types dev/check-settings-labels.mjs\n",
+             "working-directory": "apps/desktop"},
             {"run": "nsh check", "working-directory": "apps/desktop"},
             {"name": "NSH headless tests (all files, isolated workers)",
              "env": {"METRO_NSH_WORKERS": "3"},

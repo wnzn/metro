@@ -12,6 +12,11 @@
 //   advertises support for public-only automatic authorization.
 //   `POST /v1/browser/jobs/{id}/result` answers it. Only the person's own
 //   session claims and answers their jobs; the web app never claims.
+// - 0.7.5: `local_sites` (default on) and `local_sites_spaces` in the prefs are
+//   the person's **Local and Private Sites** setting and its per-Space
+//   overrides (`PUT /v1/browser/spaces/{sid}/local-sites` `{local_sites}`;
+//   `null` inherits). `localSites` in the claim says this app enforces it.
+//   Two more ops: `tabs` (list open tabs) and `use_tab` (bind one to a run).
 
 import type { RequestFn } from "./client";
 
@@ -25,15 +30,26 @@ export type BrowserPrefs = {
   /** This app (or another of theirs) is ready to run the browser now. */
   online: boolean;
   publicAlwaysSupported?: boolean;
+  /** Local and Private Sites: the person's default (on unless they turned it off). */
+  localSites: boolean;
+  /** Their own per-Space overrides of it; a Space not listed inherits. */
+  localSpaces: Record<string, boolean>;
+  /** The server has the setting (older servers don't). */
+  localSitesSupported?: boolean;
 };
 /** What a claim says about this app; never its sites. */
-export type BrowserCapability = { configured: boolean; supported: boolean; publicAlways?: boolean };
+export type BrowserCapability = { configured: boolean; supported: boolean; publicAlways?: boolean; localSites?: boolean };
+
+/** Whether Local and Private Sites applies to runs in `space` (null: personal Chat). */
+export function localSitesFor(prefs: Pick<BrowserPrefs, "localSites" | "localSpaces">, space: string | null): boolean {
+  return space !== null && prefs.localSpaces[space] !== undefined ? prefs.localSpaces[space]! : prefs.localSites;
+}
 export type BrowserJob = { id: string; op: string; request: Record<string, unknown> };
 export type BrowserClaim = BrowserJob | { finishedRuns: string[] };
 
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const isMode = (v: unknown): v is BrowserMode => typeof v === "string" && (BROWSER_MODES as readonly string[]).includes(v);
-const OPS = ["open", "snapshot", "click", "type", "console", "back", "forward", "approve"];
+const OPS = ["open", "snapshot", "click", "type", "console", "back", "forward", "approve", "tabs", "use_tab"];
 
 export function parseBrowserPrefs(v: unknown): BrowserPrefs | null {
   if (!record(v) || typeof v.personal_chat !== "boolean" || !isMode(v.mode)) return null;
@@ -41,7 +57,14 @@ export function parseBrowserPrefs(v: unknown): BrowserPrefs | null {
   for (const s of Array.isArray(v.spaces) ? v.spaces : []) {
     if (record(s) && typeof s.space_id === "string" && isMode(s.mode)) spaces[s.space_id] = s.mode;
   }
+  const localSpaces: Record<string, boolean> = Object.create(null);
+  for (const s of Array.isArray(v.local_sites_spaces) ? v.local_sites_spaces : []) {
+    if (record(s) && typeof s.space_id === "string" && typeof s.local_sites === "boolean") localSpaces[s.space_id] = s.local_sites;
+  }
   return { personalChat: v.personal_chat, mode: v.mode, spaces, online: v.online === true,
+    // Servers before 0.7.5 have no setting: private sites need a saved site there.
+    localSites: v.local_sites_supported === true && v.local_sites !== false, localSpaces,
+    ...(v.local_sites_supported === true ? { localSitesSupported: true } : {}),
     ...(v.public_always_supported === true ? { publicAlwaysSupported: true } : {}) };
 }
 
@@ -58,11 +81,15 @@ export function browserApi(request: RequestFn) {
   };
   return {
     browserPrefs: () => prefs(request("GET", "/v1/browser/prefs")),
-    setBrowserPrefs: (change: { personalChat?: boolean; mode?: BrowserMode }) =>
+    setBrowserPrefs: (change: { personalChat?: boolean; mode?: BrowserMode; localSites?: boolean }) =>
       prefs(request("PUT", "/v1/browser/prefs", {
         ...(change.personalChat !== undefined ? { personal_chat: change.personalChat } : {}),
         ...(change.mode !== undefined ? { mode: change.mode } : {}),
+        ...(change.localSites !== undefined ? { local_sites: change.localSites } : {}),
       })),
+    /** The person's own Local and Private Sites override in a Space; null inherits. */
+    setBrowserSpaceLocalSites: (spaceId: string, localSites: boolean | null) =>
+      prefs(request("PUT", `/v1/browser/spaces/${encodeURIComponent(spaceId)}/local-sites`, { local_sites: localSites })),
     setBrowserSpaceMode: (spaceId: string, mode: BrowserMode | null) =>
       prefs(request("PUT", `/v1/browser/spaces/${encodeURIComponent(spaceId)}/policy`, { mode })),
     /** One long poll: a job, or null after about 20 s. */
@@ -70,7 +97,8 @@ export function browserApi(request: RequestFn) {
       approvedRuns: string[] = []): Promise<BrowserClaim | null> => {
       const value = await request("POST", "/v1/browser/claim",
         capability ? { host, configured: capability.configured, supported: capability.supported,
-          ...(capability.publicAlways ? { public_always: true, ...(approvedRuns.length ? { approved_runs: approvedRuns } : {}) } : {}) }
+          ...(capability.publicAlways ? { public_always: true, ...(approvedRuns.length ? { approved_runs: approvedRuns } : {}) } : {}),
+          ...(capability.localSites && capability.publicAlways ? { local_sites: true } : {}) }
           : { host }, signal, 35_000);
       if (record(value) && Array.isArray(value.finished_runs)) {
         const finishedRuns = approvedRuns.filter(id => (value.finished_runs as unknown[]).includes(id));

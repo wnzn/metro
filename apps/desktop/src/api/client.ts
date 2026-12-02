@@ -6,6 +6,7 @@ import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
 import { tasksApi } from "./tasks";
+import { chatRunnerApi } from "./chatRunner";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
@@ -25,7 +26,7 @@ import { readRunnerPlatform, readTaskCount } from "./runnerPlatform";
 import type { RunnerPlatform } from "./runnerPlatform";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
-import { spacesApi } from "./spaces";
+import { parseFolderView, spacesApi } from "./spaces";
 import type { RawFn } from "./profile";
 import { parseWebTool, webSearchPrefsApi } from "./webSearch";
 import { browserApi } from "./browser";
@@ -490,7 +491,10 @@ export function createClient(options: ClientOptions) {
         : path === "/v1/forward" ? "forward"
         : method === "POST" && path.endsWith("/compact") ? "compact"
         : method === "PATCH" && /^\/v1\/providers\/[^/]+$/.test(path) && isObject(body) && "base_url" in body ? "endpoint"
-        : method === "GET" && /^\/v1\/spaces\/[^/]+\/tasks\?/.test(path) ? "taskList"
+        : method === "GET" && /^\/v1\/(?:spaces\/[^/]+|chat)\/tasks\?/.test(path) ? "taskList"
+        : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "coded"
+        : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "coded"
+        : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/runner\/(?:folder(?:\/clear)?|folders\/browse)|chat\/runner\/(?:folder(?:\/clear)?|folders\/browse|attach|detach))$/.test(path) ? "coded"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();
@@ -609,6 +613,8 @@ export function createClient(options: ClientOptions) {
       guardedTokenChanges: data.guarded_token_changes === true,
       /** The effective shell policy (0.6.3); null without a runner or from an older server. */
       shell: (runner ? readSpaceShell(data.shell) : null) satisfies SpaceShell | null,
+      /** The runner's folder as the server holds it (0.7.5); `folder` is null from an older server (src/api/spaces.ts). */
+      folderView: parseFolderView(data),
     };
   }
 
@@ -639,6 +645,8 @@ export function createClient(options: ClientOptions) {
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
     ...tasksApi(request),
+    // The personal Chat's runner, folder, tasks, files and approvals (src/api/chatRunner.ts).
+    ...chatRunnerApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),
@@ -1118,6 +1126,19 @@ export function createClient(options: ClientOptions) {
       const data = await request("DELETE", `/v1/chat/threads/${encodeURIComponent(id)}`);
       if (!isObject(data) || data.deleted !== true) throw new ApiError("protocol", "The server did not confirm the deletion.");
       return Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
+    },
+
+    /**
+     * Permanently deletes the whole history of the main Chat, or of Chat thread `thread`
+     * only. Resolves to the events written: the `chat_cleared` marker first.
+     */
+    async clearChat(thread?: string): Promise<RoomEvent[]> {
+      const data = await request("POST", `/v1/chat/clear${chatThreadQuery(thread, "?")}`, {});
+      const events = isObject(data) && Array.isArray(data.events) ? data.events.filter(isEvent).map(toEvent) : [];
+      if (!isObject(data) || data.cleared !== true || !events.some(e => e.kind === "chat_cleared")) {
+        throw new ApiError("protocol", "The server did not confirm that the conversation was cleared.");
+      }
+      return events;
     },
 
     /** Every run the caller may see, or (`only`) one room's; older servers ignore the filter, so it is applied here too. */
@@ -1774,7 +1795,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
 }
 
 /** Maps a non-2xx response to its ApiError. */
-async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList"): Promise<void> {
+async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList" | "coded"): Promise<void> {
   if (response.status === 401) {
     throw new ApiError("auth", "The server rejected the access token (HTTP 401). Check the token and connect again.", 401);
   }
@@ -1790,6 +1811,14 @@ async function checkStatus(response: Response, method: string, path: string, err
     const code = isObject(body) ? body.code : undefined;
     throw new ApiError("not_found", "Forwarding is unavailable.", 404,
       code === "forward_source_not_found" || code === "forward_destination_not_found" ? { code } : undefined);
+  }
+  // Files and runner actions distinguish refusals by code, not by their display text.
+  if (errorDetails === "coded" && !response.ok && response.status !== 403) {
+    const data: unknown = await response.json().catch(() => undefined);
+    const code = isObject(data) && typeof data.code === "string" ? data.code : undefined;
+    const reason = isObject(data) && typeof data.error === "string" ? data.error.trim().slice(0, 200) : "";
+    throw new ApiError(response.status === 404 ? "not_found" : "http",
+      `${method} ${path} failed with HTTP ${response.status}${reason ? `: ${reason}` : ""}`, response.status, code ? { code } : undefined);
   }
   if (errorDetails === "endpoint" && !response.ok) {
     const data: unknown = await response.json().catch(() => undefined);
@@ -1868,6 +1897,21 @@ export function parseDeletion(event: RoomEvent): Deletion | null {
     if (isObject(v) && isEventId(v.target_event_id) && typeof v.tombstone === "boolean") {
       return { targetEventId: v.target_event_id, tombstone: v.tombstone };
     }
+  } catch {
+    /* malformed: ignore */
+  }
+  return null;
+}
+
+/**
+ * The ids a `chat_cleared` event leaves as tombstones: earlier events of its conversation that
+ * anchor a Chat reply thread. Every other earlier event of that conversation is gone.
+ */
+export function parseChatCleared(event: RoomEvent): readonly number[] | null {
+  if (event.kind !== "chat_cleared") return null;
+  try {
+    const v = JSON.parse(event.text);
+    if (isObject(v) && Array.isArray(v.tombstones) && v.tombstones.every(isEventId)) return v.tombstones;
   } catch {
     /* malformed: ignore */
   }

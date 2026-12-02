@@ -87,7 +87,7 @@ use zeroize::Zeroize;
 
 use super::chosen::{self, Limits};
 use super::folder::{self, Folder};
-use super::hosted::{CallError, Claim, CreateError, Hosted, Job, RunnerInfo};
+use super::hosted::{CallError, Claim, CreateError, FolderHome, Hosted, Job, RunnerInfo};
 use super::runner_ext::{self, Live};
 use super::shell;
 use super::store::{read_capped, subdir, valid_space_id, write_atomic};
@@ -583,6 +583,26 @@ pub fn save_folders(
     )
 }
 
+const FOLDERS_MIGRATED: &str = "folders.json.migrated";
+const FOLDERS_MIGRATED_TMP: &str = "folders.json.migrated.tmp";
+
+/// The server holds some of the folders now: keep what `folders.json` said
+/// in `folders.json.migrated` (once, never deleted or overwritten), and leave
+/// in the file only what the server didn't take.
+fn keep_only_pending_folders(
+    root: &File,
+    h: &BoundSession,
+    pending: &BTreeMap<String, PathBuf>,
+) -> io::Result<()> {
+    let dir = identity_handle(root, h, true)?;
+    if read_capped(&dir, FOLDERS_MIGRATED, MAX_FOLDERS_BYTES)?.is_none()
+        && let Some(Some(bytes)) = read_capped(&dir, FOLDERS, MAX_FOLDERS_BYTES)?
+    {
+        write_atomic(&dir, FOLDERS_MIGRATED, FOLDERS_MIGRATED_TMP, &bytes)?;
+    }
+    save_folders(root, h, pending)
+}
+
 fn as_others(folders: &BTreeMap<String, PathBuf>) -> Vec<(String, PathBuf)> {
     folders
         .iter()
@@ -590,32 +610,133 @@ fn as_others(folders: &BTreeMap<String, PathBuf>) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The folder a job for `sid` runs in, opened without following links, and
-/// its path: the chosen one (checked again now) or the default
-/// `spaces/<sid>/` (created if needed). Never the default instead of a
-/// chosen folder that can't be used.
-fn job_folder(spec: &Spec, sid: &str) -> Result<(File, PathBuf), String> {
+/// What a job says about its folder: the one its assignment chose (the
+/// server holds it), the other assignments' folders for the overlap check,
+/// and whether it is a Chat's (its default folder is `spaces/<scope id>/`, and
+/// it has no `folders.json` entry to honour).
+pub struct Choice<'a> {
+    pub chat: bool,
+    pub folder: Option<&'a str>,
+    pub others: &'a [(String, String)],
+}
+
+impl Choice<'_> {
+    /// The default folder, for a Space.
+    pub const DEFAULT: Choice<'static> = Choice {
+        chat: false,
+        folder: None,
+        others: &[],
+    };
+
+    fn others_paths(&self) -> Vec<(String, PathBuf)> {
+        self.others
+            .iter()
+            .map(|(s, f)| (s.clone(), PathBuf::from(f)))
+            .collect()
+    }
+}
+
+/// What this runner's config file says about folders: the skills folder
+/// (protected, so no chosen folder can contain it) and `folder_roots`,
+/// validated now. A config file that can't be read or a root that can't be
+/// used refuses the job: nothing quietly loses the operator's restriction.
+fn folder_config(spec: &Spec) -> Result<(Vec<PathBuf>, Option<Vec<PathBuf>>), String> {
+    let (file, home, _) = ext_inputs(spec);
+    let file = file.map_err(|_| {
+        "this computer's runner config can't be read, so chosen folders can't be checked"
+            .to_string()
+    })?;
+    let protected: Vec<PathBuf> = file.skills_dir.iter().cloned().collect();
+    let roots = match &file.folder_roots {
+        None => None,
+        Some(roots) => {
+            let limits = Limits {
+                home,
+                data_root: &spec.data_root,
+                protected: &protected,
+                roots: None,
+            };
+            Some(
+                chosen::validate_roots(roots, &limits)
+                    .map_err(|e| format!("this computer's runner config can't be used: {e}"))?,
+            )
+        }
+    };
+    Ok((protected, roots))
+}
+
+/// What this computer's `folders.json` says about a Space whose job carries
+/// no folder: nothing (the default folder), a choice that is still the one to
+/// honour (the server is older than 0.7.5 and holds none), or a refusal. The
+/// server holds the folders now, so a Space listed in the file whose job
+/// doesn't carry one means the server doesn't have it (yet): the job fails,
+/// visibly, instead of running in the default folder. An unreadable file
+/// fails every such job, as it always did.
+/// A folder with the other folders it must keep clear of.
+type Local = (PathBuf, Vec<(String, PathBuf)>);
+
+fn legacy_choice(spec: &Spec, sid: &str) -> Result<Option<Local>, String> {
     let folders = {
         let _g = spec.store_lock.lock();
         load_folders(&spec.root, &spec.session)
     }
-    .map_err(|_| "Metro couldn't read which folder was chosen for this Space on this computer")?;
-    if let Some(p) = folders.get(sid) {
+    .map_err(|_| {
+        "Metro couldn't read which folder was chosen for this Space on this computer \
+         (folders.json in this computer's Metro runner folder is unreadable)."
+            .to_string()
+    })?;
+    let Some(p) = folders.get(sid) else {
+        return Ok(None);
+    };
+    match spec.hosted.folder_home() {
+        FolderHome::Local => Ok(Some((p.clone(), as_others(&folders)))),
+        _ => Err(PENDING_FOLDER.to_string()),
+    }
+}
+
+/// A folder this computer chose for a Space that the server doesn't hold yet.
+const PENDING_FOLDER: &str = "This Space has a folder saved on this computer that the Metro \
+     server doesn't hold yet, so it ran nothing. Metro tries to send it again; or choose the \
+     folder again in this Space's runner settings.";
+
+/// The folder a job for `sid` runs in, opened without following links, and
+/// its path: the chosen one (checked again now) or the default
+/// `spaces/<sid>/` (created if needed; a Chat's too, by its scope id). Never the
+/// default instead of a chosen folder that can't be used, or that this
+/// computer chose and the server doesn't hold.
+fn job_folder(spec: &Spec, sid: &str, choice: &Choice<'_>) -> Result<(File, PathBuf), String> {
+    let what = if choice.chat { "Chat" } else { "Space" };
+    let mut others = choice.others_paths();
+    let mut folder = choice.folder.map(PathBuf::from);
+    if folder.is_none()
+        && !choice.chat
+        && let Some((p, o)) = legacy_choice(spec, sid)?
+    {
+        folder = Some(p);
+        others = o;
+    }
+    if let Some(p) = folder.as_deref() {
+        let (protected, roots) = folder_config(spec)?;
         let limits = Limits {
             home: Limits::home_from_env(),
             data_root: &spec.data_root,
+            protected: &protected,
+            roots: roots.as_deref(),
         };
-        chosen::recheck(p, sid, &limits, &as_others(&folders)).map_err(|r| {
+        chosen::recheck(p, sid, &limits, &others).map_err(|r| {
             format!(
-                "the folder chosen for this Space on this computer can't be used: {} Choose \
-                 another one, or go back to the default, in this computer's runner settings.",
+                "the folder chosen for this {what} on this computer can't be used: {} Choose \
+                 another one, or go back to the default, in its settings.",
                 r.message
             )
         })?;
         let f = folder::open_dir_path(p)
-            .map_err(|e| format!("the folder chosen for this Space on this computer: {e}"))?;
-        return Ok((f, p.clone()));
+            .map_err(|e| format!("the folder chosen for this {what} on this computer: {e}"))?;
+        return Ok((f, p.to_path_buf()));
     }
+    // A Space or a Chat that chose nothing works in its own default folder
+    // (`spaces/<its scope id>/`, created private). A Chat's has no
+    // `folders.json` entry to honour or to wait for: it never had one.
     let opened = {
         let _g = spec.store_lock.lock();
         space_folder(&spec.root, &spec.session, sid)
@@ -630,6 +751,85 @@ fn job_folder(spec: &Spec, sid: &str) -> Result<(File, PathBuf), String> {
     )
     .join(sid);
     Ok((f, path))
+}
+
+/// `folder.check` and `folder.list`, answered with this runner's own rules.
+fn folder_control(spec: &Spec, tool: &str, args: &Value) -> (bool, String) {
+    let (protected, roots) = match folder_config(spec) {
+        Ok(c) => c,
+        Err(message) => {
+            let r = serde_json::json!({"code": "folder_not_allowed", "message": message});
+            return (false, r.to_string());
+        }
+    };
+    let limits = Limits {
+        home: Limits::home_from_env(),
+        data_root: &spec.data_root,
+        protected: &protected,
+        roots: roots.as_deref(),
+    };
+    chosen::run_job(tool, args, &limits).unwrap_or_else(|| (false, "not a folder job".to_string()))
+}
+
+/// Report the folders kept in `folders.json` before the server held them, and
+/// learn where folders live. Asked even with nothing to report. What the
+/// server took (or already had) leaves the file, kept in
+/// `folders.json.migrated`; what it didn't take stays, and its Space's jobs
+/// fail visibly until it does (`legacy_choice`). Returns whether nothing more
+/// is to be done: the server answered and nothing is left.
+async fn sync_legacy_folders(spec: &Spec) -> bool {
+    let s = spec.clone();
+    let legacy = tokio::task::spawn_blocking(move || {
+        let _g = s.store_lock.lock();
+        load_folders(&s.root, &s.session)
+    })
+    .await;
+    // Unreadable: nothing to send; jobs without a folder fail until it is
+    // fixed, and this is tried again.
+    let Ok(Ok(folders)) = legacy else {
+        return false;
+    };
+    // A path that isn't text can't be sent: it stays, refused.
+    let body: BTreeMap<String, String> = folders
+        .iter()
+        .filter_map(|(sid, p)| Some((sid.clone(), p.to_str()?.to_owned())))
+        .collect();
+    match spec.hosted.import_folders(&spec.token, &body).await {
+        // Before 0.7.5: the server holds no folders; `folders.json` stays the
+        // source, checked as before.
+        Ok(None) => {
+            spec.hosted.set_folder_home(FolderHome::Local);
+            true
+        }
+        Err(_) => false,
+        Ok(Some((applied, skipped))) => {
+            spec.hosted.set_folder_home(FolderHome::Server);
+            let mut taken: Vec<String> = applied;
+            // Already there: the server's choice wins. Everything else
+            // (not served now, invalid, stale, not the built-in runner)
+            // stays for when it can be taken.
+            taken.extend(
+                skipped
+                    .iter()
+                    .filter(|(_, why)| why == "already_set")
+                    .map(|(sid, _)| sid.clone()),
+            );
+            let remaining: BTreeMap<String, PathBuf> = folders
+                .into_iter()
+                .filter(|(sid, _)| !taken.contains(sid))
+                .collect();
+            if !taken.is_empty() {
+                let s = spec.clone();
+                let keep = remaining.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _g = s.store_lock.lock();
+                    keep_only_pending_folders(&s.root, &s.session, &keep)
+                })
+                .await;
+            }
+            remaining.is_empty()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -722,6 +922,9 @@ pub struct Slot {
     tasks: Option<Arc<TaskHost>>,
     /// Tables whose tasks are being stopped in the background.
     draining: Arc<Draining>,
+    /// Where this server keeps folders (`FolderHome`), shared with every
+    /// `Hosted` made for the session; learned when a worker starts.
+    folder_home: Arc<std::sync::atomic::AtomicU8>,
 }
 
 /// Task tables being shut down off the tools manager's lock (so a stop
@@ -855,6 +1058,14 @@ impl Slot {
             w.stop().await;
         }
         self.last = None;
+        // The next worker asks again.
+        self.folder_home
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The shared record of where this server keeps folders.
+    pub fn folder_home_flag(&self) -> Arc<std::sync::atomic::AtomicU8> {
+        self.folder_home.clone()
     }
 
     fn set(&mut self, n: Note) {
@@ -963,6 +1174,8 @@ impl Ctx<'_> {
         Limits {
             home: Limits::home_from_env(),
             data_root: self.data_root,
+            protected: &[],
+            roots: None,
         }
     }
     fn load(&self) -> io::Result<Option<Record>> {
@@ -1544,6 +1757,10 @@ fn folder_view(cx: &Ctx<'_>, sid: &str, attached: Option<bool>) -> Result<Value,
     let folders = cx.load_folders()?;
     let chosen = folders.get(sid);
     let problem = chosen.and_then(|p| {
+        // Kept here but not (yet) held by the server: its jobs run nothing.
+        if cx.api.folder_home() != FolderHome::Local {
+            return Some(PENDING_FOLDER.to_owned());
+        }
         chosen::recheck(p, sid, &cx.limits(), &as_others(&folders))
             .err()
             .map(|r| r.message)
@@ -1576,10 +1793,29 @@ pub(super) async fn folder_for(cx: &Ctx<'_>, sid: &str) -> Result<Value, ToolsEr
     folder_view(cx, sid, Some(attached))
 }
 
+/// Only a server older than 0.7.5 leaves the choice to this computer. Any
+/// other holds it: a choice made here would be a pending entry no job uses.
+fn folders_are_local(cx: &Ctx<'_>) -> Result<(), ToolsError> {
+    match cx.api.folder_home() {
+        FolderHome::Local => Ok(()),
+        FolderHome::Server => Err(ToolsError::new(
+            409,
+            "folders_on_server",
+            "The Metro server holds the folder now: choose it in the Space's runner settings.",
+        )),
+        FolderHome::Unknown => Err(ToolsError::new(
+            409,
+            "folders_unknown",
+            "Metro hasn't checked yet where this server keeps folders. Try again in a moment.",
+        )),
+    }
+}
+
 /// `PUT /v1/local-tools/runner/spaces/{sid}/folder` `{"path"}`: use `path`
 /// for this Space's jobs from the next job on, only while this runner is
 /// attached there. Moves nothing.
 pub(super) async fn set_folder(cx: &Ctx<'_>, sid: &str, raw: &str) -> Result<Value, ToolsError> {
+    folders_are_local(cx)?;
     if !attached_to(cx, sid).await? {
         return Err(ToolsError::new(
             409,
@@ -1606,6 +1842,7 @@ pub(super) async fn set_folder(cx: &Ctx<'_>, sid: &str, raw: &str) -> Result<Val
 /// `DELETE /v1/local-tools/runner/spaces/{sid}/folder`: back to the default
 /// folder from the next job on. Local only; moves nothing.
 pub(super) fn clear_folder(cx: &Ctx<'_>, sid: &str) -> Result<Value, ToolsError> {
+    folders_are_local(cx)?;
     if !valid_space_id(sid) {
         return Err(ToolsError::new(404, "not_found", "no such Space"));
     }
@@ -1678,9 +1915,18 @@ async fn run(spec: Spec, mut rx: watch::Receiver<bool>, status: Arc<Mutex<Note>>
     }
     let mut backoff = Duration::from_millis(500);
     let mut reporter = Reporter::default();
+    // Where folders live, and the ones the server didn't hold yet: asked
+    // until the server has dealt with them, then no more. Until then a Space
+    // listed in `folders.json` runs nothing without its folder.
+    let mut synced = false;
+    let mut next_sync = std::time::Instant::now();
     loop {
         if *rx.borrow() {
             break;
+        }
+        if !synced && std::time::Instant::now() >= next_sync {
+            synced = sync_legacy_folders(&spec).await;
+            next_sync = std::time::Instant::now() + Duration::from_secs(30);
         }
         reporter.tick(&spec).await;
         let stamp = spec.tasks.claim_stamp(&spec.token);
@@ -1797,6 +2043,9 @@ struct PathArgs {
 struct WriteArgs {
     path: String,
     content: String,
+    /// The Files tab's conflict check (`files_v1`, [`metro_runner_ext::files`]).
+    #[serde(default)]
+    expected_sha256: Option<String>,
 }
 
 /// Parse a job's arguments object into `T`.
@@ -1826,6 +2075,13 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
         );
     };
     let tool = job.tool.as_str();
+    if metro_runner_ext::chosen::is_folder_job(tool) {
+        let s = spec.clone();
+        let (t, a) = (tool.to_owned(), job.arguments.clone());
+        return tokio::task::spawn_blocking(move || folder_control(&s, &t, &a))
+            .await
+            .unwrap_or_else(|_| (false, "internal error in this computer's runner".into()));
+    }
     let call = match tool {
         "workspace.list" | "workspace.read" => {
             args::<PathArgs>(&job.arguments).map(|a| Call::Files(tool.to_owned(), a.path))
@@ -1839,11 +2095,23 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
         "skill.read" => {
             let s = spec.clone();
             let a = job.arguments.clone();
+            // The skills folder must stay clear of every chosen folder: the
+            // job brings them all.
+            let mut job_others = Choice {
+                chat: job.chat,
+                folder: job.folder.as_deref(),
+                others: &job.others,
+            }
+            .others_paths();
+            job_others.extend(job.folder.iter().map(|f| (sid.clone(), PathBuf::from(f))));
             let r = tokio::task::spawn_blocking(move || {
-                let (file, limits_home, others) = ext_inputs(&s);
+                let (file, limits_home, _) = ext_inputs(&s);
+                let others = job_others;
                 let limits = Limits {
                     home: limits_home,
                     data_root: &s.data_root,
+                    protected: &[],
+                    roots: None,
                 };
                 runner_ext::skill_read(&file, &a, &limits, &others)
             })
@@ -1869,7 +2137,19 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
     // Opened fresh per job, without following links: this Space's folder.
     let s = spec.clone();
     let job_sid = sid.clone();
-    let opened = tokio::task::spawn_blocking(move || job_folder(&s, &sid)).await;
+    let (chat, folder, others) = (job.chat, job.folder.clone(), job.others.clone());
+    let opened = tokio::task::spawn_blocking(move || {
+        job_folder(
+            &s,
+            &sid,
+            &Choice {
+                chat,
+                folder: folder.as_deref(),
+                others: &others,
+            },
+        )
+    })
+    .await;
     let (dir, path) = match opened {
         Ok(Ok(d)) => d,
         Ok(Err(m)) => return (false, m),
@@ -1927,8 +2207,12 @@ async fn only_space(spec: &Spec, sid: &str) -> Result<(), &'static str> {
 }
 
 fn one_space(ids: &[String], sid: &str) -> Result<(), &'static str> {
+    // A Chat's scope id is its own (`c-…`); the server lists a Chat served
+    // by this runner only as a count, which `runner_space_ids` shows as
+    // `chat`.
+    let is_chat = sid.starts_with("c-");
     match ids {
-        [one] if one == sid => Ok(()),
+        [one] if one == sid || (is_chat && one == "chat") => Ok(()),
         _ => Err(MCP_ONE_SPACE),
     }
 }
@@ -1954,7 +2238,7 @@ async fn in_folder(
 }
 
 fn write_tool(ws: &Folder, a: &WriteArgs) -> (bool, String) {
-    match ws.write(&a.path, a.content.as_bytes()) {
+    match ws.write_if(&a.path, a.content.as_bytes(), a.expected_sha256.as_deref()) {
         Ok(w) => (true, format!("wrote {} bytes to {}", w.bytes, w.path)),
         Err(e) => (false, format!("workspace.write {:?}: {e}", a.path)),
     }
@@ -2000,6 +2284,8 @@ impl Reporter {
             let limits = Limits {
                 home,
                 data_root: &s.data_root,
+                protected: &[],
+                roots: None,
             };
             runner_ext::report(&file, &s.live, &limits, &others).to_json()
         })
@@ -2234,9 +2520,13 @@ mod tests {
     }
 
     fn spec(t: &Path) -> Spec {
+        spec_with(t, Hosted::new("http://127.0.0.1:9").unwrap())
+    }
+
+    fn spec_with(t: &Path, hosted: Hosted) -> Spec {
         let tools = t.join("data").join("local-tools");
         Spec {
-            hosted: Hosted::new("http://127.0.0.1:9").unwrap(),
+            hosted,
             root: Arc::new(crate::desktop_tools::store::open_root(&tools).unwrap()),
             root_path: tools,
             data_root: t.join("data"),
@@ -2259,11 +2549,25 @@ mod tests {
     }
 
     async fn call(spec: &Spec, tool: &str, args: Value) -> (bool, String) {
+        call_in(spec, tool, args, None, false).await
+    }
+
+    /// A job as the server sends it: with the folder its assignment chose.
+    async fn call_in(
+        spec: &Spec,
+        tool: &str,
+        args: Value,
+        folder: Option<&Path>,
+        chat: bool,
+    ) -> (bool, String) {
         let job = Job {
             id: "j1".into(),
             tool: tool.into(),
             arguments: args,
-            space_id: Some("s-a".into()),
+            space_id: Some(if chat { "c-chat" } else { "s-a" }.into()),
+            chat,
+            folder: folder.map(|f| f.to_string_lossy().into_owned()),
+            others: Vec::new(),
         };
         let (_tx, rx) = watch::channel(false);
         execute(spec, &job, rx).await
@@ -2292,56 +2596,435 @@ mod tests {
             assert!(out.starts_with("exit: 0\n--- stdout ---\nhello\n"), "{out}");
         }
 
-        // A chosen folder: the next job runs there; nothing was moved.
+        // A chosen folder (the server sends it with the job): the job runs
+        // there; nothing was moved.
         let chosen = chosen::canonical(t.path()).unwrap().join("project");
         std::fs::create_dir(&chosen).unwrap();
-        let folders = BTreeMap::from([("s-a".to_string(), chosen.clone())]);
-        save_folders(&s.root, &s.session, &folders).unwrap();
-        assert_eq!(load_folders(&s.root, &s.session).unwrap(), folders);
-        let (ok, out) = call(
+        let (ok, out) = call_in(
             &s,
             "workspace.write",
             json!({"path": "b.txt", "content": "b"}),
+            Some(&chosen),
+            false,
         )
         .await;
         assert!(ok, "{out}");
         assert!(chosen.join("b.txt").is_file());
         assert!(!default.join("b.txt").exists());
         assert!(default.join("notes/a.md").is_file());
-        let (ok, out) = call(&s, "workspace.list", json!({})).await;
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&chosen), false).await;
         assert!(
             ok && out.contains("b.txt") && !out.contains("notes"),
             "{out}"
         );
         #[cfg(unix)]
         {
-            let (ok, out) = call(&s, "workspace.shell", json!({"command": "pwd"})).await;
+            let (ok, out) = call_in(
+                &s,
+                "workspace.shell",
+                json!({"command": "pwd"}),
+                Some(&chosen),
+                false,
+            )
+            .await;
             assert!(ok, "{out}");
             assert!(out.contains(&format!("\n{}\n", chosen.display())), "{out}");
         }
 
         // Gone: the job fails visibly; the default folder isn't used instead.
         std::fs::remove_dir_all(&chosen).unwrap();
-        let (ok, out) = call(
+        let (ok, out) = call_in(
             &s,
             "workspace.write",
             json!({"path": "c.txt", "content": "c"}),
+            Some(&chosen),
+            false,
         )
         .await;
         assert!(!ok);
         assert!(out.contains("folder chosen for this Space"), "{out}");
         assert!(!default.join("c.txt").exists());
-        // Unreadable choices: also no fallback.
-        let dir = identity_handle(&s.root, &s.session, false).unwrap();
+        // No folder in the job: the default again.
+        let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
+        assert!(ok && out.contains("a.md"), "{out}");
+        // A Chat that chose nothing works in its own default folder, apart
+        // from every Space's.
+        let (ok, out) = call_in(
+            &s,
+            "workspace.write",
+            json!({"path": "chat.txt", "content": "chat"}),
+            None,
+            true,
+        )
+        .await;
+        assert!(ok, "{out}");
+        let chat_default = default.parent().unwrap().join("c-chat");
+        assert_eq!(
+            std::fs::read_to_string(chat_default.join("chat.txt")).unwrap(),
+            "chat"
+        );
+        assert!(!default.join("chat.txt").exists());
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), None, true).await;
+        assert!(
+            ok && out.contains("chat.txt") && !out.contains("notes"),
+            "{out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_runner_config_limits_chosen_folders_and_a_broken_one_refuses_them() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let base = chosen::canonical(t.path()).unwrap();
+        let (a, b) = (base.join("allowed/a"), base.join("elsewhere"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let write_config = |json: &str| {
+            let dir = identity_handle(&s.root, &s.session, true).unwrap();
+            write_atomic(
+                &dir,
+                super::runner_ext::CONFIG,
+                "runner.json.tmp",
+                json.as_bytes(),
+            )
+            .unwrap();
+        };
+        write_config(&json!({"folder_roots": [base.join("allowed")]}).to_string());
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&a), false).await;
+        assert!(ok, "{out}");
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&b), false).await;
+        assert!(!ok && out.contains("allows"), "{out}");
+        // The check and the browser answer with the same rule.
+        let (ok, out) = call_in(
+            &s,
+            "folder.check",
+            json!({"scope": "s-a", "folder": b, "others": []}),
+            None,
+            false,
+        )
+        .await;
+        assert!(!ok && out.contains("folder_outside_roots"), "{out}");
+        let (ok, out) = call_in(
+            &s,
+            "folder.list",
+            json!({"scope": "s-a", "path": base.join("allowed"), "others": []}),
+            None,
+            false,
+        )
+        .await;
+        assert!(ok && out.contains("\"name\":\"a\""), "{out}");
+        // A root that can't be used refuses every chosen folder, not just
+        // the ones outside it.
+        write_config(&json!({"folder_roots": [base.join("missing")]}).to_string());
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&a), false).await;
+        assert!(!ok && out.contains("can't be used"), "{out}");
+        write_config("{not json");
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&a), false).await;
+        assert!(!ok && out.contains("can't be read"), "{out}");
+        // Default-folder jobs don't depend on it.
+        let (ok, _) = call(&s, "workspace.list", json!({})).await;
+        assert!(ok);
+    }
+
+    /// A server that answers `POST /v1/runner/folders/import` with `status`
+    /// and `body`; its base URL.
+    async fn import_server(status: u16, body: Value) -> String {
+        let app = axum::Router::new().route(
+            "/v1/runner/folders/import",
+            axum::routing::post(move || {
+                let body = body.clone();
+                async move {
+                    (
+                        reqwest::StatusCode::from_u16(status).unwrap(),
+                        axum::Json(body),
+                    )
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        url
+    }
+
+    fn legacy(s: &Spec, entries: &[(&str, &Path)]) {
+        let folders: BTreeMap<String, PathBuf> = entries
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_path_buf()))
+            .collect();
+        save_folders(&s.root, &s.session, &folders).unwrap();
+    }
+
+    fn pending(s: &Spec) -> Vec<String> {
+        load_folders(&s.root, &s.session)
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// A job for Space `sid` as the server sends it once it holds folders:
+    /// no folder in it for a Space it doesn't have one for.
+    async fn call_for(spec: &Spec, sid: &str, tool: &str, args: Value) -> (bool, String) {
+        let job = Job {
+            id: "j1".into(),
+            tool: tool.into(),
+            arguments: args,
+            space_id: Some(sid.into()),
+            chat: false,
+            folder: None,
+            others: Vec::new(),
+        };
+        let (_tx, rx) = watch::channel(false);
+        execute(spec, &job, rx).await
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_folders_file_refuses_every_job_without_a_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let dir = identity_handle(&s.root, &s.session, true).unwrap();
         write_atomic(&dir, FOLDERS, FOLDERS_TMP, b"{not json").unwrap();
         assert!(load_folders(&s.root, &s.session).is_err());
         let (ok, out) = call(&s, "workspace.list", json!({})).await;
-        assert!(!ok);
-        assert!(out.contains("couldn't read which folder"), "{out}");
-        // Cleared: the default again.
-        save_folders(&s.root, &s.session, &BTreeMap::new()).unwrap();
-        let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
-        assert!(ok && out.contains("a.md"), "{out}");
+        assert!(!ok && out.contains("couldn't read which folder"), "{out}");
+        // A job that carries its folder doesn't need the file.
+        let chosen = chosen::canonical(t.path()).unwrap().join("p");
+        std::fs::create_dir(&chosen).unwrap();
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&chosen), false).await;
+        assert!(ok, "{out}");
+        // And the default folder wasn't used by the refused job.
+        assert!(
+            !spaces_path(&s.root_path, "http://127.0.0.1:9", "alice")
+                .join("s-a")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_space_listed_in_the_legacy_file_runs_nothing_without_its_folder_until_the_server_has_it()
+     {
+        let t = tempfile::tempdir().unwrap();
+        let base = chosen::canonical(t.path()).unwrap();
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        // The server holds folders, took `s-a`, and couldn't take `s-b`.
+        let url = import_server(
+            200,
+            json!({"applied": ["s-a"], "skipped": [{"space_id": "s-b", "reason": "not_served"}]}),
+        )
+        .await;
+        let s = spec_with(t.path(), Hosted::new(&url).unwrap());
+        legacy(&s, &[("s-a", &a), ("s-b", &b)]);
+        assert!(!sync_legacy_folders(&s).await, "s-b is still pending");
+        assert_eq!(s.hosted.folder_home(), FolderHome::Server);
+        // What the server took left the file (kept in .migrated); what it
+        // didn't stays.
+        assert_eq!(pending(&s), vec!["s-b".to_string()]);
+        let dir = identity_handle(&s.root, &s.session, false).unwrap();
+        let kept = read_capped(&dir, FOLDERS_MIGRATED, MAX_FOLDERS_BYTES)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let kept = String::from_utf8(kept).unwrap();
+        assert!(kept.contains("s-a") && kept.contains("s-b"), "{kept}");
+        // A job for the pending Space with no folder fails visibly, whatever
+        // the tool (a task start included); nothing is created in its default
+        // folder. Other Spaces keep working.
+        for (tool, args) in [
+            ("workspace.list", json!({})),
+            ("workspace.write", json!({"path": "x", "content": "x"})),
+            ("workspace.shell", json!({"command": "pwd"})),
+            (
+                "workspace.task_start",
+                json!({"task_id": metro_runner_ext::tasks::task_id(1), "command": "true"}),
+            ),
+            ("workspace.mcp_list", json!({})),
+        ] {
+            let (ok, out) = call_for(&s, "s-b", tool, args).await;
+            assert!(!ok && out.contains("doesn't hold yet"), "{tool}: {out}");
+        }
+        assert!(
+            !spaces_path(&s.root_path, "http://127.0.0.1:9", "alice")
+                .join("s-b")
+                .exists()
+        );
+        let (ok, out) = call_for(&s, "s-other", "workspace.list", json!({})).await;
+        assert!(ok, "{out}");
+        // With its folder in the job it runs there.
+        let (ok, out) = call_in(&s, "workspace.list", json!({}), Some(&b), false).await;
+        assert!(ok, "{out}");
+        // The bridge can't make more of these: the server holds folders.
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        let err = clear_folder(&cx, "s-b").unwrap_err();
+        assert_eq!(err.code, "folders_on_server");
+        assert_eq!(pending(&s), vec!["s-b".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn entries_the_server_cannot_take_stay_and_a_complete_import_empties_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let base = chosen::canonical(t.path()).unwrap();
+        let (a, b, c) = (base.join("a"), base.join("b"), base.join("c"));
+        for d in [&a, &b, &c] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let url = import_server(
+            200,
+            json!({"applied": [], "skipped": [
+                {"space_id": "s-a", "reason": "invalid"},
+                {"space_id": "s-b", "reason": "not_built_in"},
+                {"space_id": "s-c", "reason": "stale"}]}),
+        )
+        .await;
+        let s = spec_with(t.path(), Hosted::new(&url).unwrap());
+        legacy(&s, &[("s-a", &a), ("s-b", &b), ("s-c", &c)]);
+        assert!(!sync_legacy_folders(&s).await);
+        assert_eq!(pending(&s), vec!["s-a", "s-b", "s-c"]);
+        for sid in ["s-a", "s-b", "s-c"] {
+            let (ok, out) = call_for(&s, sid, "workspace.list", json!({})).await;
+            assert!(!ok && out.contains("doesn't hold yet"), "{sid}: {out}");
+        }
+        // The server already had one for s-a and applied the rest.
+        let url = import_server(
+            200,
+            json!({"applied": ["s-b", "s-c"],
+                   "skipped": [{"space_id": "s-a", "reason": "already_set"}]}),
+        )
+        .await;
+        let s = spec_with(t.path(), Hosted::new(&url).unwrap());
+        assert!(sync_legacy_folders(&s).await);
+        assert!(pending(&s).is_empty());
+        let (ok, out) = call_for(&s, "s-a", "workspace.list", json!({})).await;
+        assert!(ok, "{out}");
+    }
+
+    #[tokio::test]
+    async fn without_the_route_the_local_choice_is_honoured_with_the_full_check() {
+        let t = tempfile::tempdir().unwrap();
+        let base = chosen::canonical(t.path()).unwrap();
+        let a = base.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("marker-a"), "x").unwrap();
+        // A server older than 0.7.5.
+        let url = import_server(404, json!({"error": "no route"})).await;
+        let s = spec_with(t.path(), Hosted::new(&url).unwrap());
+        legacy(&s, &[("s-a", &a)]);
+        assert!(sync_legacy_folders(&s).await);
+        assert_eq!(s.hosted.folder_home(), FolderHome::Local);
+        assert_eq!(
+            pending(&s),
+            vec!["s-a".to_string()],
+            "the file stays the source"
+        );
+        let (ok, out) = call_for(&s, "s-a", "workspace.list", json!({})).await;
+        assert!(ok && out.contains("marker-a"), "{out}");
+        // Another Space: the default folder, as before.
+        let (ok, out) = call_for(&s, "s-b", "workspace.list", json!({})).await;
+        assert!(ok && !out.contains("marker-a"), "{out}");
+        // The recheck still applies, and nothing falls back.
+        std::fs::remove_dir_all(&a).unwrap();
+        let (ok, out) = call_for(&s, "s-a", "workspace.list", json!({})).await;
+        assert!(!ok && out.contains("folder chosen for this Space"), "{out}");
+        // And the bridge still sets and clears folders on such a server.
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        assert!(clear_folder(&cx, "s-a").is_ok());
+        assert!(pending(&s).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_that_cannot_be_reached_leaves_everything_pending_and_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let a = chosen::canonical(t.path()).unwrap().join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        // Nothing listens on port 9.
+        let s = spec(t.path());
+        legacy(&s, &[("s-a", &a)]);
+        assert!(!sync_legacy_folders(&s).await);
+        assert_eq!(s.hosted.folder_home(), FolderHome::Unknown);
+        assert_eq!(pending(&s), vec!["s-a".to_string()]);
+        let (ok, out) = call_for(&s, "s-a", "workspace.list", json!({})).await;
+        assert!(!ok && out.contains("doesn't hold yet"), "{out}");
+        // Not listed: the default folder, so a Space with no choice works.
+        let (ok, _) = call_for(&s, "s-b", "workspace.list", json!({})).await;
+        assert!(ok);
+        // The bridge says it can't tell yet.
+        let marker = Marker::Absent;
+        let cx = Ctx {
+            marker: &marker,
+            root: &s.root,
+            root_path: &s.root_path,
+            data_root: &s.data_root,
+            session: &s.session,
+            api: &s.hosted,
+            store_lock: &s.store_lock,
+        };
+        assert_eq!(
+            set_folder(&cx, "s-a", "/x").await.unwrap_err().code,
+            "folders_unknown"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_job_refuses_text_that_is_not_utf8_instead_of_replacing_bytes() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let default = spaces_path(&s.root_path, "http://127.0.0.1:9", "alice").join("s-a");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(default.join("latin1.txt"), b"caf\xe9").unwrap();
+        let (ok, out) = call(&s, "workspace.read", json!({"path": "latin1.txt"})).await;
+        assert!(!ok && !out.contains('\u{fffd}'), "{out}");
+    }
+
+    #[tokio::test]
+    async fn a_write_job_with_a_hash_conflicts_when_the_file_changed() {
+        use metro_runner_ext::files::{CONFLICT_MARKER, sha256_hex};
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "old"}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        let stale = sha256_hex(b"old");
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "mine", "expected_sha256": stale}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        // Someone else wrote meanwhile: the old hash no longer fits.
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "f.txt", "content": "again", "expected_sha256": stale}),
+        )
+        .await;
+        assert!(!ok && out.contains(CONFLICT_MARKER), "{out}");
+        let (_, out) = call(&s, "workspace.read", json!({"path": "f.txt"})).await;
+        assert_eq!(out, "mine");
     }
 
     #[tokio::test]
@@ -2354,6 +3037,9 @@ mod tests {
             tool: "workspace.write".into(),
             arguments: json!({"path": "x", "content": "x"}),
             space_id: None,
+            chat: false,
+            folder: None,
+            others: Vec::new(),
         };
         let (ok, out) = execute(&s, &job, rx).await;
         assert!(!ok && out.starts_with("refusing job"), "{out}");
@@ -2401,6 +3087,8 @@ mod tests {
                 env: BTreeMap::new(),
             }],
             skills_dir: None,
+            folder_roots: None,
+            chat_unsandboxed_shell: false,
         };
         runner_ext::save(&dir, &file).unwrap();
         // The server can't be asked: nothing runs.
@@ -2409,6 +3097,14 @@ mod tests {
         assert!(!marker.exists());
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(one_space(&ids(&["s-a"]), "s-a").is_ok());
+        // A Chat served alone counts as the one attachment; a Space beside it
+        // (or a Chat beside a Space) doesn't.
+        assert!(one_space(&ids(&["chat"]), "c-0123").is_ok());
+        assert_eq!(
+            one_space(&ids(&["chat", "s-a"]), "c-0123"),
+            Err(MCP_ONE_SPACE)
+        );
+        assert_eq!(one_space(&ids(&["chat"]), "s-a"), Err(MCP_ONE_SPACE));
         for bad in [ids(&[]), ids(&["s-b"]), ids(&["s-a", "s-b"])] {
             assert_eq!(one_space(&bad, "s-a"), Err(MCP_ONE_SPACE));
         }
@@ -2433,7 +3129,7 @@ mod tests {
         let a = slot
             .tasks_for(&cx, "rn-1", &Secret::new("metro_rt_v2_a"))
             .await;
-        let (dir, path) = job_folder(&s, "s-a").unwrap();
+        let (dir, path) = job_folder(&s, "s-a", &Choice::DEFAULT).unwrap();
         let args = |n| metro_runner_ext::tasks::StartArgs {
             task_id: metro_runner_ext::tasks::task_id(n),
             command: "sleep 300".into(),
@@ -2579,7 +3275,7 @@ mod tests {
         let mut slot = Slot::default();
         spawn(&mut slot, &cx, "rn-1".into(), token.clone()).await;
         let old = slot.tasks.clone().unwrap();
-        let (dir, path) = job_folder(&s, "s-a").unwrap();
+        let (dir, path) = job_folder(&s, "s-a", &Choice::DEFAULT).unwrap();
         let args = metro_runner_ext::tasks::StartArgs {
             task_id: metro_runner_ext::tasks::task_id(1),
             command: "sleep 300".into(),

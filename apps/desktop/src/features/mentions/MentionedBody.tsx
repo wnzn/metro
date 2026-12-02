@@ -39,7 +39,13 @@ export function sentMentionLabel(sid: string, mention: Mention, literal: string)
 
 export function MentionedBody(props: { event: RoomEvent; sid?: string; pieces: readonly MentionPiece[]; stateKey: string }) {
   const open = () => isOpen(props.stateKey);
-  const view = computed(() => outputView(props.event.text, open()));
+  // An agent's reply (and a thread's result, which is one) is the message: always the whole text,
+  // nothing to fold or expand.
+  // Only people's messages fold. Thinking and tool activity fold in the activity rows.
+  const agentReply = () => props.event.kind === "agent" || props.event.kind === "thread";
+  const view = computed(() => agentReply()
+    ? { shown: props.event.text, lineCount: 0, foldable: false, bounded: false, toggleLabel: null, notice: null }
+    : outputView(props.event.text, open()));
   const shown = computed(() => {
     const v = view();
     if (!v.foldable || open()) return v.shown;

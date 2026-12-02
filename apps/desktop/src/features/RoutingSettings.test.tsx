@@ -335,7 +335,7 @@ test("the owner shares a connection with chosen Spaces, others can use it withou
   await app.press(`id:sharing-save:${chat.id}`);
   await app.waitFor("text:Pick at least one Space, or choose Only me.");
   await app.press(`id:sharing-space:${chat.id}:acme`);
-  expect(text(app)).toContain("You see their requests and may pay for them");
+  expect(text(app)).toContain("You See Their Requests and May Pay for Them");
   expect(text(app)).toContain("As the owner of the endpoint, you can see what they send, and you may pay for their use. They never see its base URL, key, sign-in or device token, and can't manage it.");
   await app.press(`id:sharing-save:${chat.id}`);
   await app.waitFor(`id:sharing-notice:${chat.id}`);
@@ -385,7 +385,7 @@ test("a ChatGPT sign-in is shared only as a bring-your-own preset; a device shar
   await app.waitFor(`id:sharing-preset:${oauth.id}`);
   expect(text(app)).toContain("Your ChatGPT sign-in and plan can't be shared or lent.");
   await app.press(`id:sharing-visibility:${oauth.id}:organization`);
-  expect(app.shows(`id:sharing-save:${oauth.id} >> text:Share preset with the organization`)).toBe(true);
+  expect(app.shows(`id:sharing-save:${oauth.id} >> text:Share Preset with the Organization`)).toBe(true);
   expect(text(app)).toContain("Their requests go to their own sign-in, never through yours.");
 
   await app.press("id:connection-back");
@@ -434,7 +434,7 @@ test("in the narrowest window routing consent, Save and the runner controls stay
   await app.press("id:routing-revert");
   expect(app.shows("id:dataflow-websearch >> text:/your most recently seen online web device on this server, regardless of the model connection/")).toBe(true);
   expect(app.shows("id:dataflow-websearch >> text:/Contacted providers may receive queries, page URLs and options like keywords or page focus/")).toBe(true);
-  await app.press("id:dataflow-websearch >> label:Open Web search");
+  await app.press("id:dataflow-websearch >> label:Open Web Search");
   await app.waitFor("id:websearch-settings");
   await settings(app, "runners");
   await app.press("id:runner-add-toggle");

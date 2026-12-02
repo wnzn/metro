@@ -86,12 +86,25 @@ fn ready_delay(attempt: usize) -> Duration {
 /// Variables the local server inherits; everything else is dropped, so a
 /// developer's `METRO_*`, OIDC or model settings never reach it.
 const INHERITED_ENV: &[&str] = &[
-    "PATH",
     "HOME",
-    "LANG",
     "LC_ALL",
     "TZ",
     "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    // Outbound model calls may need the user's proxy; loopback is added to
+    // NO_PROXY below.
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+];
+
+// Preserve the existing non-Windows allowlist. Windows uses windows_env instead.
+#[cfg(not(windows))]
+const PLATFORM_ENV: &[&str] = &[
+    "PATH",
+    "LANG",
     "TEMP",
     "TMP",
     "SystemRoot",
@@ -101,14 +114,6 @@ const INHERITED_ENV: &[&str] = &[
     "LOCALAPPDATA",
     "APPDATA",
     "ProgramData",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    // Outbound model calls may need the user's proxy; loopback is added to
-    // NO_PROXY below.
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "http_proxy",
-    "https_proxy",
 ];
 
 /// The process manager behind the desktop's "Use locally".
@@ -345,6 +350,14 @@ impl LocalServer {
                     .map_err(|e| fs_error("open its log", e.into()))?,
             ))
             .stderr(Stdio::from(log));
+        #[cfg(windows)]
+        cmd.envs(crate::windows_env::inherited());
+        #[cfg(not(windows))]
+        cmd.envs(
+            PLATFORM_ENV
+                .iter()
+                .filter_map(|k| std::env::var_os(k).map(|v| (*k, v))),
+        );
         platform::configure(&mut cmd, socket);
         #[cfg(target_os = "linux")]
         {

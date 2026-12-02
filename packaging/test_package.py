@@ -153,6 +153,11 @@ class PackageTests(unittest.TestCase):
         live = package.RENDERER_SOURCE / "src/ui"
         for module in package.ICON_MODULES:
             self.assertTrue((live / module).is_file(), module)
+
+    def test_shipped_renderer_glyphs_have_notices(self):
+        source = package.RENDERER_SOURCE
+        package.glyph_notices(source, package.renderer_asset_paths(source))
+
     def test_fixed_archive_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

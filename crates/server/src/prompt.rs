@@ -350,6 +350,22 @@ pub struct ChatInput<'a> {
     pub web: Web,
     pub browser: crate::browser::Availability,
     pub reaction: bool,
+    /// The runner attached to this Chat, and what it offers.
+    pub(crate) runner: ChatRunner<'a>,
+    /// Metro started this turn because a background task ended: whose Chat
+    /// it is (a display name, data).
+    pub woken_for: Option<&'a str>,
+}
+
+/// A personal Chat's runner, as the run sees it.
+pub(crate) enum ChatRunner<'a> {
+    /// None attached: nothing is said.
+    None,
+    /// Attached, but no workspace tool in this run, and why.
+    Unavailable(&'a str),
+    /// Attached, with what the person's switches, the runner's policy and
+    /// its host leave on.
+    Offered(&'a crate::chat_tools::Offer),
 }
 
 const RUNNER: &str = "The workspace_* tools work in this Space's shared workspace on its runner's \
@@ -405,6 +421,11 @@ fn tasks(p: &mut Prompt, tasks: Tasks, shell: bool) {
 /// whether workspace_shell and the task tools are offered (only offered
 /// tools are named).
 fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
+    runner_host_of(p, shell, tasks, "This Space's runner")
+}
+
+/// [`runner_host`] for `whose` runner ("This Space's runner", "This runner").
+fn runner_host_of(p: &Platform, shell: bool, tasks: bool, whose: &str) -> String {
     if p.sandbox == Some(Sandbox::Docker) {
         let tail = match (shell, tasks) {
             (true, true) => ": workspace_shell has no network access, background tasks do.",
@@ -412,9 +433,7 @@ fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
             (false, true) => ": background tasks have network access.",
             (false, false) => ".",
         };
-        return format!(
-            "This Space's runner runs commands in a Linux container with /bin/sh{tail}"
-        );
+        return format!("{whose} runs commands in a Linux container with /bin/sh{tail}");
     }
     let mut details = Vec::new();
     if let Some(v) = &p.os_version {
@@ -429,8 +448,8 @@ fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
         format!(" ({})", details.join(", "))
     };
     let mut out = match p.os {
-        Os::Other => format!("This Space's runner's OS is unknown{details}"),
-        os => format!("This Space's runner is {}{details}", os.label()),
+        Os::Other => format!("{whose}'s OS is unknown{details}"),
+        os => format!("{whose} is {}{details}", os.label()),
     };
     let who = match (shell, tasks) {
         (true, true) => Some("workspace_shell and background tasks run"),
@@ -567,12 +586,15 @@ fn web_tools(web: Web) -> Vec<(&'static str, String, Value)> {
     out
 }
 
-const BROWSER: &str = "On request, browse public HTTPS (no saved site needed) or do UI checks on a \
-configured private development site the requester controls. They must supervise in their foreground Metro desktop. \
-Use browser_open for a new exact origin. Each origin needs per-run approval unless the requester explicitly chose \
-Allow always for public HTTPS; private origins always ask. Refresh browser_snapshot after navigation, \
-reload or Take over; use refs only on that document. No security testing, exploitation, offensive or \
-unattended browsing. Conversation readers see URLs and element refs, not typed text. Never type credentials.";
+const BROWSER: &str = "On request, browse public HTTPS or local and private sites (localhost, LAN, \
+*.ts.net; the requester's Local and Private Sites setting), with no saved site needed. They must supervise in \
+their foreground Metro desktop. Use browser_open for a new exact origin. Each origin needs per-run approval \
+unless the requester chose Allow always, which covers public and local sites. browser_tabs lists their open \
+tabs (title and address, no page text); browser_use_tab takes one for this run (one approval per tab under Ask \
+every time) and the other browser tools then act on it. Use only a tab they asked for. Refresh browser_snapshot \
+after navigation, reload or Take over; use refs only on that document. No security testing, exploitation, \
+offensive or unattended browsing. Conversation readers see URLs and element refs, not typed text. Never type \
+credentials.";
 
 /// The browser's tools or the reason they aren't offered.
 fn browser(p: &mut Prompt, b: crate::browser::Availability) {
@@ -733,11 +755,106 @@ pub(crate) fn room_for(input: RoomInput<'_>, woken_for: Option<&str>) -> Prompt 
     p
 }
 
+const TASKS_CHAT: &str = " and returns its id at once; it keeps running after this turn until it exits or someone stops it. Check tasks with \
+workspace_task_list and workspace_task_output and stop one with workspace_task_stop. When a task you \
+started ends or is stopped, Metro tells you in a `task_ended` turn in the same conversation (a new turn: it \
+starts once any turn still running there has ended): it is not a person's message, so tell the person only what \
+is useful to them, and don't restart a task they stopped unless asked.";
+
+const CHAT_RUNNER: &str = "The workspace_* tools work in this Chat's folder on a runner this person attached \
+to it (its own default folder, or one they chose), with paths relative to it. Look there instead of guessing. Commands follow the runner's approval \
+rules, and the person decides them in this Chat.";
+
+/// The note on a Chat's runner: the tools it offers, or why it has none.
+fn chat_runner(p: &mut Prompt, runner: &ChatRunner<'_>) {
+    match runner {
+        ChatRunner::None => {}
+        ChatRunner::Unavailable(why) => p.push(
+            Label::Tools,
+            format!("This Chat has a runner, but you have no workspace tools in this run: {why}."),
+        ),
+        ChatRunner::Offered(offer) => {
+            let shell = offer.tools.contains(&RunnerTool::Shell);
+            if offer.tools.is_empty() {
+                p.push(
+                    Label::Tools,
+                    "This Chat has a runner, but you have no workspace tools in this run: the person turned them off.",
+                );
+            } else {
+                p.push(Label::Tools, CHAT_RUNNER);
+                if let Some(platform) = &offer.platform {
+                    p.push(
+                        Label::Tools,
+                        runner_host_of(platform, shell, false, "This runner"),
+                    );
+                }
+                let defs: Vec<_> = offer
+                    .tools
+                    .iter()
+                    .map(|t| {
+                        let (description, parameters) = offer
+                            .caps
+                            .spec(*t)
+                            .unwrap_or_else(|| (t.description().to_owned(), t.parameters()));
+                        (t.model_name(), description, parameters)
+                    })
+                    .collect();
+                p.offer(&defs);
+                let offers = |tool| offer.tools.contains(&tool);
+                if (offers(RunnerTool::McpList) || offers(RunnerTool::Mcp))
+                    && let Some(note) = offer.caps.mcp_note()
+                {
+                    p.push(Label::Tools, note);
+                }
+                if offers(RunnerTool::SkillRead)
+                    && let Some(list) = offer.caps.preamble()
+                {
+                    p.push(Label::Tools, list);
+                }
+            }
+            if offer.tasks {
+                let rules = if shell {
+                    TASKS_RULES_SHELL
+                } else {
+                    TASKS_RULES
+                };
+                p.push(Label::Tools, format!("{TASKS_START}{rules}{TASKS_CHAT}"));
+                p.offer(&crate::tools::tasks::definitions());
+            }
+            // What the runner's own rules took away, without naming tools
+            // that aren't offered.
+            for w in &offer.withheld {
+                p.push(
+                    Label::Tools,
+                    format!(
+                        "Some of this runner's abilities are off in this Chat: {}.",
+                        w.reason
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The prompt of a personal Chat turn, before [`Prompt::finish`].
 pub fn chat(input: ChatInput<'_>) -> Prompt {
     let mut p = Prompt::default();
-    p.push(Label::Core, core(RunKind::Chat));
+    let mut locked = core(RunKind::Chat);
+    let offers_tasks = matches!(&input.runner, ChatRunner::Offered(o) if o.tasks);
+    if offers_tasks || input.woken_for.is_some() {
+        locked.push_str("\n\n");
+        locked.push_str(TASK_NOTICE_DATA);
+    }
+    if let Some(name) = input.woken_for {
+        let name = serde_json::Value::String(name.to_owned());
+        locked.push_str(&format!(
+            "\n\nMetro started this turn because a background task ended; you act for {name} \
+             (display name), whose Chat this is."
+        ));
+    }
+    p.push(Label::Core, locked);
     p.push(Label::Base, base(RunKind::Chat, input.base));
+    chat_runner(&mut p, &input.runner);
     if input.spaces {
         p.push(Label::Tools, SPACES);
         p.push(Label::Tools, SPACES_SEARCH);

@@ -14,7 +14,11 @@ pub mod archive;
 pub mod attachments;
 pub mod auth;
 pub mod browser;
+pub mod chat_clear;
+pub mod chat_runner;
+pub mod chat_task_wakes;
 pub mod chat_threads;
+pub mod chat_tools;
 pub mod compaction;
 pub mod config;
 pub mod context_breakdown;
@@ -25,6 +29,7 @@ pub mod device_relay;
 mod directory;
 mod dms;
 mod files;
+pub mod folders;
 mod forward;
 mod icons;
 pub mod jobs;
@@ -50,6 +55,7 @@ pub mod runner_caps;
 pub mod runner_pairing;
 pub mod runners;
 pub mod schedules;
+pub mod scope;
 pub mod search;
 pub mod shell;
 pub mod space_agents;
@@ -279,7 +285,8 @@ impl AppState {
         match self
             .db
             .call(move |db| {
-                db.append_event_with(
+                Db::append_scope_event_in(
+                    &db.lock(),
                     &space,
                     &room,
                     &kind,
@@ -416,6 +423,9 @@ pub fn router(state: AppState) -> Router {
         // Space edit/delete/leave, Space agents and per-Space preferences.
         .merge(crate::spaces::router())
         .merge(crate::files::router())
+        .merge(crate::folders::router())
+        .merge(crate::chat_runner::router())
+        .merge(crate::chat_tools::router())
         .merge(crate::icons::router())
         .merge(crate::usage::router())
         .merge(crate::space_agents::router())
@@ -434,6 +444,7 @@ pub fn router(state: AppState) -> Router {
         // Deleting a message: Space rooms and threads, personal Chat, DMs.
         .merge(crate::deletion::router())
         .merge(crate::chat_threads::router())
+        .merge(crate::chat_clear::router())
         .merge(crate::archive::router())
         // Shell policy and approvals for `workspace.shell`.
         .merge(crate::shell::router())

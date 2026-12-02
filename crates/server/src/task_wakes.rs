@@ -40,6 +40,11 @@ pub(crate) fn init(conn: &Connection, epoch: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// A Chat task's wake ([`crate::chat_task_wakes`]).
+pub(crate) fn insert_chat_in(conn: &Connection, end: &TaskEnded) -> anyhow::Result<()> {
+    crate::chat_task_wakes::insert_in(conn, end)
+}
+
 pub(crate) fn insert_in(conn: &Connection, end: &TaskEnded) -> anyhow::Result<()> {
     let Some(event) = end.event_id else {
         return Ok(());
@@ -229,7 +234,11 @@ pub async fn resume(state: AppState) -> anyhow::Result<()> {
     let epoch = state.decisions.epoch().to_owned();
     state
         .db
-        .call(move |db| recover_in(&mut db.lock(), &epoch, crate::db::now_ms()))
+        .call(move |db| {
+            let now = crate::db::now_ms();
+            recover_in(&mut db.lock(), &epoch, now)?;
+            crate::chat_task_wakes::recover_in(&mut db.lock(), &epoch, now)
+        })
         .await?;
     state.tasks.ended().notify_one();
     tokio::spawn(async move {
@@ -240,6 +249,9 @@ pub async fn resume(state: AppState) -> anyhow::Result<()> {
             }
             if let Err(error) = drain(&state).await {
                 tracing::error!(%error, "draining background task wakes");
+            }
+            if let Err(error) = crate::chat_task_wakes::drain(&state).await {
+                tracing::error!(%error, "draining Chat task wakes");
             }
         }
     });

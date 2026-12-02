@@ -16,6 +16,14 @@ test("the Space tool catalogue describes Browse in Web as on by default", () => 
   expect(TOOL_LABELS.browser?.description).toContain("On by default.");
 });
 
+test("status mentions local sites only while Local and Private Sites is on", () => {
+  const base = { webApp: false, supported: true, host: "serving" as const };
+  const on = agentBrowserStatus({ ...base, prefs: { mode: "approve", spaces: {}, localSites: true } });
+  expect(on.reason).toContain("sites on this computer or your network");
+  const off = agentBrowserStatus({ ...base, prefs: { mode: "approve", spaces: {}, localSites: false } });
+  expect(off.reason).not.toContain("your network");
+});
+
 test("status: Ready without saved sites, but not on the web app, an unsupported desktop, or under Off", () => {
   const base = { webApp: false, supported: true, host: "serving" as const, prefs: { mode: "approve" as const, spaces: {} } };
   expect(agentBrowserStatus(base).state).toBe("ready");
@@ -81,9 +89,9 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   expect(app.shows("id:browser-sites-empty")).toBe(true);
   await app.waitUntil(() => claims.length > 0);
   expect(claims[0].host).toMatch(/^bh_[0-9a-f]{32}$/);
-  expect(claims[0]).toEqual({ host: claims[0].host, configured: true, supported: false, public_always: true });
-  expect(app.texts()).toContain("Ask every time");
-  expect(app.texts()).toContain("Allow always");
+  expect(claims[0]).toEqual({ host: claims[0].host, configured: true, supported: false, public_always: true, local_sites: true });
+  expect(app.texts()).toContain("Ask Every Time");
+  expect(app.texts()).toContain("Allow Always");
   expect(app.texts()).toContain("On by default. The Chat agent follows your browser policy above.");
 
   await app.type("id:browser-site-input", "localhost:5173/app");
@@ -99,7 +107,7 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   expect(app.value("id:browser-site-input")).toBe("");
   expect(app.shows("id:browser-sites-count")).toBe(true);
   expect(app.texts()).toContain("1 saved on this computer");
-  for (const c of claims) expect(Object.keys(c).sort()).toEqual(["configured", "host", "public_always", "supported"]);
+  for (const c of claims) expect(Object.keys(c).sort()).toEqual(["configured", "host", "local_sites", "public_always", "supported"]);
   // Still Off: a site doesn't make an incapable web view capable.
   expect(app.shows("id:browser-status")).toBe(true);
   expect(app.texts()).toContain("Off");

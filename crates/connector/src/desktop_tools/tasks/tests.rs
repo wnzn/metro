@@ -343,7 +343,10 @@ fn platform_is_this_host_and_reported_only_by_the_built_in_runner() {
     assert_eq!(Platform::sanitize(&h.to_value()).as_ref(), Some(h));
 
     let with = super::super::hosted::presence(Some(h));
-    assert_eq!(with["runner"]["features"], json!(["tasks_v1"]));
+    assert_eq!(
+        with["runner"]["features"],
+        json!(["tasks_v1", "files_v1", "folders_v1"])
+    );
     assert_eq!(with["runner"]["platform"], h.to_value());
     assert_eq!(with["runner"]["install"], "desktop");
     // The read-only "Use locally" pairings send neither.
@@ -1643,11 +1646,15 @@ async fn windows_tasks_run_in_cmd_and_stop_ends_the_job() {
     let host = host(hosted);
     let dir = folder();
     // Quick exit with a code, scrubbed environment.
+    assert!(
+        std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|value| !value.is_empty()),
+        "the parent must have CARGO_MANIFEST_DIR for this test to check scrubbing"
+    );
     let r = start(
         &host,
         &dir,
         &tid(30),
-        "if defined USERNAME (echo leaked) else (echo clean)& echo %TERM%& exit /b 3",
+        "(if defined CARGO_MANIFEST_DIR (echo leaked) else (echo clean))& echo %TERM%& exit /b 3",
     )
     .await;
     assert_eq!(r.state, StartState::Exited);

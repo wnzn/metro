@@ -485,7 +485,7 @@ test("Settings work without any Space; a personal runner's setup tabs never incl
   await signIn(app, "carol");
   await app.waitFor("id:onboarding");
   await openSettings(app, "runners");
-  await app.waitFor("text:No other personal runners");
+  await app.waitFor("text:No Other Personal Runners");
   await app.press("id:runner-add-toggle");
   // Not an org admin: organization runners can't be chosen.
   expect(app.enabled("id:runner-visibility:organization")).toBe(false);
@@ -504,7 +504,7 @@ test("Settings work without any Space; a personal runner's setup tabs never incl
   for (const banned of ["docker build", "cargo", "git clone", "isn't published"]) expect(text(app)).not.toContain(banned);
   const tabs = "id:runner-install-method:";
   for (const method of ["linux", "docker-run", "docker-compose", "cloud"]) expect(app.shows(tabs + method)).toBe(true);
-  expect(text(app)).toContain("Cloud · Coming soon");
+  expect(text(app)).toContain("Cloud · Coming Soon");
   expect(app.enabled(tabs + "cloud")).toBe(false);
 
   // Docker uses an env file and named volume, never a token in a command.
@@ -582,7 +582,7 @@ test("org admins add organization runners; others see them but can't manage them
   await app.press(`id:rotate-runner:${org.id}`);
   await app.waitFor("text:/Spaces you belong to that use it: Side project/");
   await app.press(`id:rotate-runner:${org.id}:confirm`);
-  await app.waitFor("text:/New token for/");
+  await app.waitFor("text:/New Token for/");
   await app.waitFor("id:runner-install-method:docker-compose");
   expect(text(app)).not.toContain(org.token);
   await app.press("id:hide-runner-token");
@@ -796,7 +796,8 @@ test("a device connection: no vendor key in Metro, a masked device token with me
   expect(text(app)).not.toContain(DEVICE_SECRET);
   expect(text(app)).toContain(`metro-connector setup --profile home-gpu --server-url ${BASE} --kind device-openai-compatible`);
   expect(text(app)).toContain("metro-connector run --profile home-gpu");
-  expect(text(app)).toContain("1. Run setup.");
+  expect(text(app)).toContain("Step 1");
+  expect(text(app)).toContain("Run setup.");
   expect(text(app)).not.toContain("cargo");
 
   await app.waitFor(`id:device-status:${c.id} >> text:Paired · disconnected`);
@@ -827,7 +828,7 @@ test("a device connection: no vendor key in Metro, a masked device token with me
 
   // The one fix pairs it again; delete asks first.
   await app.press(`id:connection-fix:${c.id}`);
-  await app.waitFor("text:/New device token for/");
+  await app.waitFor("text:/New Device Token for/");
   await app.press("id:settings-close"); // closing Settings wipes it
   await openSettings(app, "providers");
   expect(text(app)).not.toContain(DEVICE_SECRET);
@@ -1089,14 +1090,14 @@ test("a late settings answer never lands after sign-out or in the next user's se
   await signIn(app, "alice");
   await openSettings(app, "runners");
   await app.waitUntil(() => held.arrived() === 1, { timeout: 500 });
-  expect(app.shows("id:runner-list >> text:Loading runners…")).toBe(true);
+  expect(app.shows("id:runner-list >> text:Loading Runners…")).toBe(true);
   await app.press("id:settings-close");
   await signOut(app); // while GET /v1/runners is still on its way
   await app.waitFor("id:connect");
   await signIn(app, "bob");
   await openSettings(app, "runners");
-  const noPersonal = "id:runner-list >> text:No other personal runners";
-  const noOrganization = "id:organization-runner-list >> text:No organization runners";
+  const noPersonal = "id:runner-list >> text:No Other Personal Runners";
+  const noOrganization = "id:organization-runner-list >> text:No Organization Runners";
   await app.waitFor(noPersonal, { timeout: 500 });
   expect(app.shows(noOrganization)).toBe(true);
   expect(rosterReads()).toEqual(["alice", "bob"]);

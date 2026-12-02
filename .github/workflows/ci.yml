@@ -116,6 +116,10 @@ jobs:
         run: python3 tests/e2e/threads.py --timeout 60
       - name: End-to-end runner write and shell test with a local model double
         run: python3 tests/e2e/shell.py --timeout 60
+      - name: End-to-end chosen runner folders test
+        run: python3 tests/e2e/folders.py --bin-dir target/debug --timeout 120
+      - name: End-to-end personal Chat runner test
+        run: python3 tests/e2e/chat_runner.py --bin-dir target/debug --timeout 120
       - name: End-to-end background tasks with an explicit legacy task-report peer
         run: python3 tests/e2e/tasks.py --timeout 120
       - name: End-to-end negotiated standalone task paging
@@ -194,6 +198,15 @@ jobs:
           printf '%s  %s\n' "$NSH_ARCHIVE_SHA256" "$archive" | sha256sum --check -
           tar -xzf "$archive" -C "$install_dir"
           printf '%s\n' "$install_dir/nsh/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Check Settings labels and layout
+        # NSH's isolated workers reject app directories with symlinks.
+        run: |
+          npm ci --prefix dev --ignore-scripts --no-bin-links
+          node --experimental-strip-types dev/check-settings-labels.mjs
+        working-directory: apps/desktop
       - run: nsh check
         working-directory: apps/desktop
       # The release build is package-smoke's `ui` job (when the `previews` segment runs).

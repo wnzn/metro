@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.7.3](../../docs/released-0.7.3.md) for the latest published
+See [New in Metro 0.7.4](../../docs/released-0.7.4.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,8 +11,8 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.7.3](https://github.com/wnzn/metro/releases/tag/v0.7.3)
-([what was checked](../../docs/acceptance.md#published-metro-073-2026-11-30-github-release-v073)).
+[Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)
+([what was checked](../../docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
 checkout or a terminal to use the app; the build commands further down are
@@ -121,10 +121,10 @@ These were checked in a packaged Linux UI-validation build, with no CLI,
 separate runner or real vendor
 ([acceptance](../../docs/acceptance.md)):
 
-- **Device connection in the app:** **Settings → Model connections →
+- **Device connection in the app:** **Settings → Model Connections →
   Connect this device** asked for consent before pairing, and no device
   token was ever shown or entered. A test endpoint offered two models, and
-  only the approved one was listed by **Test connection** and used. The
+  only the approved one was listed by **Test Connection** and used. The
   agent answered through it, and kept answering after signing out and
   after a full restart.
 - **Local tools:** turned on separately for two Spaces from **Manage**.
@@ -207,19 +207,20 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
 - Since 0.6.3, it also runs `workspace.write` and
   `workspace.shell`:
   - **Folder per Space.** **Change** under this computer's runner picks an
-    existing folder for an attached Space; **Use default** returns to the
+    existing folder for an attached Space; **Use Default** returns to the
     Space's own folder. Links and junctions, roots, the home folder
     itself, anything inside or containing Metro's data folder, and folders
     overlapping another Space's chosen folder are refused. Nothing is
     moved. A chosen folder that stops working shows why on its row and
     fails that Space's jobs visibly; there's no fallback to the default.
-  - **Shell mode.** **Settings → Runners → Shell commands** sets **Off**,
-    **Ask every time** (default), **Ask when Decisions flags it** or
-    **Always allow**, and who approves, **Runner owner** (default) or
-    **Any Space member**, with a per-Space override or **Inherit**.
-    **Always allow** applies only while the runner is attached to exactly
-    one Space. Members see the effective policy, read-only, under **Space
-    settings → Runner → Shell commands**.
+  - **Shell mode.** **Settings → Runners → Shell Commands** sets **Deny All**,
+    **Ask Every Time** (default), **Decisions Checks** or **Allow All**,
+    and who approves, **Runner Owner** (default) or **Any Space Member**,
+    with a per-Space override or **Inherit**.
+    **Allow All** applies only while the runner is attached to exactly
+    one attachment (a Space, or a Chat in the unreleased source). Members
+    see the effective policy, read-only, under **Space Settings → Runner →
+    Shell Commands**.
   - **Approval cards.** A command that needs approval shows a card with
     the command in the room's run activity, with **Approve** and **Deny**
     for eligible approvers. It expires after 10 minutes.
@@ -355,7 +356,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   acknowledgement is labelled "agent", and screen readers hear who reacted.
   Reactions are folded from `reaction` events and are never shown as
   transcript lines.
-- **Test runner** (every member, in **Space settings → Runner**):
+- **Test Runner** (every member, in **Space settings → Runner**):
   lists the workspace on this Space's runner; no model is used. It runs the
   deterministic `workspace.list` and posts the listing in the room you have
   open in that Space. It is offered only while the Space has a runner
@@ -379,11 +380,13 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   turn, or a failed tool, carries a badge that stays visible while collapsed.
   One press (or Space/Return) opens every step in order: the calls with their
   arguments, the results, and any summaries the model provider shared. Very
-  long output still folds. Metro shows no chain of thought of its own. The
+  long tool output still folds. Metro shows no chain of thought of its own. The
   group stays where its first event appeared, and later steps join it
-  without moving other messages or closing it on the next poll. People's
-  messages, the agent's replies, errors and reactions stay in the transcript
-  as before. Older events without metadata each stay a separate collapsed
+  without moving other messages or closing it on the next poll. In the
+  unreleased 0.7.5 source, agent replies stay in the transcript in full
+  without folding; people's long messages retain their fold.
+  See [Messages](../../docs/messages.md#markdown). Older events without
+  metadata each stay a separate collapsed
   group, because which run they belong to is unknown.
 - **Which model answered:** a turn's `started` marker carries the route the
   server recorded (`activity.route`). When it's worth saying (a use case, a
@@ -423,7 +426,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   holds **Index** (or **Index again**), and **Delete…** for the uploader or
   the Space owner, which asks first. On this page, the top search box searches
   documents and media. The media model is chosen in **Settings › Model
-  providers › Documents & media**. See [docs/library.md](../../docs/library.md).
+  Choices › Documents & Media**. See [docs/library.md](../../docs/library.md).
 - **Scheduled tasks** (sidebar): **New task** creates a schedule. Each card
   has **Edit**, and **History**, **Pause**/**Resume** and **Delete…** in
   its **More** menu. See [docs/schedules.md](../../docs/schedules.md).
@@ -457,7 +460,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   model routing on or off there, and your default model in the Space and per
   agent, each with its thinking level when the model offers levels.
   **Members** shows the roster, and **Runner** shows the assignment and
-  **Test runner**. Only the owner manages members and the assignment.
+  **Test Runner**. Only the owner manages members and the assignment.
   See [Space settings](../../docs/released-0.5.0.md#space-settings).
 
 Chat, Search, Library and Scheduled tasks are your own pages, outside every
@@ -500,7 +503,7 @@ by automated tests. Windows and macOS weren't checked.
     No command or template contains the token. Rotate and delete are offered
     only to whoever manages the runner (its owner, or org admins). Both are
     confirmed first, with the Spaces you can see that use the runner.
-  - **Model connections:** the providers come from the server's
+  - **Model Connections:** the providers come from the server's
     `/v1/provider-catalog`, grouped by vendor in a searchable dropdown.
     **On this device** connections run inside the packaged app: **Connect
     this device** pairs it without showing a token, and **Manage
@@ -534,11 +537,10 @@ by automated tests. Windows and macOS weren't checked.
     name) renames it in place, <kbd>Return</kbd> saves and <kbd>Esc</kbd>
     cancels. A Sign in with ChatGPT connection shares only a bring-your-own
     preset: each person signs in with their own account.
-    Released in 0.3.2, this page also holds **Documents &
-    media**: **Index and search with** picks your media model (only
-    media-capable connections), and **Where your files go** says what Index
-    and search send, and to whom.
-  - **Model choices:** use-case routing is off by default and only applies
+  - **Model Choices** holds **Documents & Media**: **Index and Search with**
+    picks your media model (only media-capable connections), and
+    **Where Your Files Go** says what Index and search send, and to whom.
+    Use-case routing is off by default and only applies
     to your own runs. Pick a **Decisions** connection, an **embeddings model** for
     search, and a **fallback answer model**. Each picker offers only models of
     its capability that you own or that are shared with you, grouped by whose
@@ -581,16 +583,20 @@ that conversation has loaded.
     [MCP servers and skills](../../docs/runner.md#mcp-servers-and-skills).
   - **Web:** searches and pages agents read and https links in the
     conversation's messages. Nothing loads until you press one. Pages open
-    in a private web view that stays on https: any other navigation is
+    in a private web view that stays on HTTPS or HTTP for recognized private
+    addresses: other navigation is
     stopped as soon as it's reported and goes back (its first request may
     already have gone out). A page's downloads are staged in Metro's data
     folder and deleted when they finish, never saved to Downloads. In the
     web app, and where no web view is available, links open in a browser
     tab. Don't open private or credential-bearing links there. Agents
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
-    **Settings → Web search → Agent browser** shows this desktop's readiness
+    **Settings → Web Search → Agent Browser** shows this desktop's readiness
     and saved sites. Public HTTPS browsing without a saved site and
-    **Allow always** for public HTTPS are available since 0.7.3. In 0.7.1,
+    **Allow Always** for public HTTPS are available since 0.7.3. In the
+    source after 0.7.4 (not released): **Local and Private Sites** (on by
+    default, per Space override), agents using one of your open tabs, and no
+    limit on tabs (the strip scrolls). In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
     0.7.2 uses a message bridge instead on every platform, verified by a
     handshake; a scripted agent drove a real page with it on Linux
@@ -598,8 +604,12 @@ that conversation has loaded.
     fails the handshake shows *This
     computer’s browser can’t run agent actions yet.* there. Your own
     tabs work either way.
-  - **Files** (Spaces only): the Space runner's workspace, read only. See
-    [Files](../../docs/spaces.md#files).
+  - **Files:** browse the Space runner's workspace. In the unreleased
+    source, open editable text files and save changes; the same tab is
+    available in a Chat with an eligible runner and folder.
+    See [Files](../../docs/spaces.md#files).
+  - **Tasks:** see background task status and output and stop tasks. The
+    unreleased source also supports tasks in Chat with an eligible runner.
   - **Usage:** your tokens for this conversation, today and this month,
     and for the Space owner the Space's totals by member. See
     [Usage](../../docs/spaces.md#usage).
@@ -611,7 +621,7 @@ that conversation has loaded.
   still leaves the conversation enough reading width, the conversation
   stays clear of the inspector; once it can't, the inspector floats over
   the conversation instead of squeezing it. On a wide window the **Web**
-  tab's **Expand** fills the transcript area with the inspector and
+  tab (and **Files** in the unreleased source) has **Expand** to fill the transcript area and
   **Restore** brings the conversation back; this device remembers which. Open tabs and their pages are kept, and the message
   box stays available. While covered, the transcript is treated like the
   covered transcript on a narrow Linux window: it doesn't mark messages
@@ -678,8 +688,8 @@ contributors only, in
   from the extracted folder. `install-metro-linux.sh check-deps` names
   what's missing, and `--install-deps` (opt-in) runs that fixed package
   command through `sudo` ([install.md](../../docs/install.md#desktop-on-linux-install-metro-linuxsh)).
-- **Test connection lists models, but the agent doesn't answer.** For a
-  connection **On this computer**, **Test connection** goes through the
+- **Test Connection lists models, but the agent doesn't answer.** For a
+  connection **On This Computer**, **Test Connection** goes through the
   Metro server to this computer, which asks the vendor for its model list
   with your sign-in or key. For Sign in with ChatGPT that's an
   authenticated `GET /v1/models`. Metro then shows only the models that are
@@ -698,7 +708,7 @@ contributors only, in
   in the composer makes no vendor call. It asks the Metro server, which
   answers from what it already knows: for a device connection, the models
   you approved on that computer, as the device reported them while online
-  (not checked against the vendor; use **Test connection** for that). So
+  (not checked against the vendor; use **Test Connection** for that). So
   approve the model under **Approved models → Change…** and keep Metro open
   so the device is online. A shared connection offers the models its
   owner left enabled and available. For your own server-stored connection, **Fetch
@@ -753,7 +763,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.7.3-windows-x64.zip`, a portable build with
+The release file is `Metro-0.7.4-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows

@@ -526,7 +526,7 @@ test("Voice Settings does not show another account's picker names or errors afte
   await app.waitUntil(() => app.texts().join(" ").includes("New account list unavailable"));
   expect(app.texts().join(" ")).not.toContain("Previous account list error");
   await app.press("id:stt-connection");
-  await app.waitFor("text:Your default");
+  await app.waitFor("text:Your Default");
   expect(app.shows("id:stt-connection:alice-voice")).toBe(false);
 });
 

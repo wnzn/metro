@@ -28,7 +28,8 @@ use crate::db::{Db, Event, kind, rfc3339_utc};
 use crate::library::{self, AssetKind};
 use crate::orchestration::{RunInfo, RunStatus};
 
-/// Longest text of one message or answer returned to a page.
+/// Longest text of one person's message (or an error) returned to a page.
+/// An agent's answer is never cut: the reply is the message.
 const MAX_ITEM_TEXT: usize = 4_000;
 /// Rows a source returns when the page sets no `limit`.
 const DEFAULT_LIMIT: usize = 20;
@@ -139,7 +140,7 @@ fn message_item(db: &Db, e: &Event) -> Json {
         },
         "author_id": e.actor_id,
         "agent": agent.map(|a| a.handle.clone()),
-        "text": text(&e.text),
+        "text": if e.kind == kind::AGENT { e.text.clone() } else { text(&e.text) },
         "at": at(e),
     })
 }
@@ -192,7 +193,7 @@ fn answer_json(db: &Db, e: &Event, room: Option<&str>) -> Json {
     match e.kind.as_str() {
         kind::AGENT => json!({
             "status": "done",
-            "text": text(&e.text),
+            "text": e.text.clone(),
             "at": at(e),
             "agent": agent.map(|a| a.name.clone()).unwrap_or_else(|| crate::db::Activity::AGENT_NAME.to_owned()),
             "agent_handle": agent.map(|a| a.handle.clone()),
@@ -803,4 +804,45 @@ async fn resolve_with_actions(
             }))
         })
         .await
+}
+
+#[cfg(test)]
+mod full_reply_tests {
+    use super::*;
+
+    fn event(kind: &str, text: String) -> Event {
+        Event {
+            id: 1,
+            kind: kind.to_owned(),
+            actor: "x".to_owned(),
+            actor_id: None,
+            text,
+            mentions: Json::Array(Vec::new()),
+            spans: None,
+            audience: "room".to_owned(),
+            activity: None,
+            created_at: None,
+            attachments: Vec::new(),
+            meta: Default::default(),
+            replies: None,
+        }
+    }
+
+    /// An agent's answer reaches a page whole; a person's message and an
+    /// error keep their per-item bound.
+    #[test]
+    fn an_agent_answer_is_not_cut_for_a_page() {
+        let db = Db::open_in_memory().unwrap();
+        let long = "line\n".repeat(MAX_ITEM_TEXT);
+        let answer = event(kind::AGENT, long.clone());
+        assert_eq!(message_item(&db, &answer)["text"], long.as_str());
+        assert_eq!(answer_json(&db, &answer, None)["text"], long.as_str());
+        let said = event(kind::MESSAGE, long.clone());
+        assert!(
+            message_item(&db, &said)["text"]
+                .as_str()
+                .unwrap()
+                .contains("[truncated")
+        );
+    }
 }

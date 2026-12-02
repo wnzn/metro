@@ -761,6 +761,23 @@ async fn within<F: std::future::IntoFuture>(
     }
 }
 
+/// Shown at the end of a reply the provider stopped early, instead of
+/// presenting the partial text as complete.
+pub(crate) const OUTPUT_LIMIT_NOTICE: &str =
+    "_The model stopped because it reached its output limit, so this reply is incomplete._";
+pub(crate) const CONTENT_FILTER_NOTICE: &str =
+    "_The provider stopped this reply early, so it is incomplete._";
+
+/// The visible notice for a final turn the provider stopped early.
+fn stopped_early(finish: &rig_core::completion::FinishReason) -> Option<&'static str> {
+    use rig_core::completion::FinishReason;
+    match finish {
+        FinishReason::Length => Some(OUTPUT_LIMIT_NOTICE),
+        FinishReason::ContentFilter => Some(CONTENT_FILTER_NOTICE),
+        _ => None,
+    }
+}
+
 /// Run `agent` on `prompt`, honouring the timeout and `cancel`, less what
 /// the run already `spent` (a compaction summary) and `clock`'s pauses.
 #[allow(clippy::too_many_arguments)]
@@ -788,7 +805,22 @@ async fn drive(
     };
     tokio::select! {
         result = within(limits.agent_timeout.saturating_sub(spent.time), clock, run) => match result {
-            Ok(Ok(response)) => Outcome::Completed(response.output()),
+            Ok(Ok(response)) => {
+                let cut = response
+                    .completion_calls
+                    .last()
+                    .and_then(|call| call.finish_reason.as_ref())
+                    .and_then(stopped_early);
+                let mut text = response.output();
+                if let Some(notice) = cut {
+                    // Keep what came and say so; never present it as complete.
+                    if !text.trim().is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(notice);
+                }
+                Outcome::Completed(text)
+            }
             Ok(Err(e)) => {
                 let model_failure = ModelFailure::of(&e);
                 let code = model_failure.map_or_else(|| failure_code(&e), |failure| failure.code);
@@ -1797,6 +1829,7 @@ async fn execute_room_run(
                     turn: turn.clone(),
                     request: request.clone(),
                     clock: clock.clone(),
+                    chat_user: None,
                 };
                 builder = builder.dynamic_tools(
                     allowed
@@ -1946,7 +1979,7 @@ async fn execute_room_run(
                         state,
                         initiator.id.as_deref(),
                         crate::refs::Scope::Space(space_id.to_owned()),
-                        truncate(&text, limits.max_event_text),
+                        text,
                     )
                     .await;
                     (RunOutcome::Reply, Some((kind::AGENT, text)))
@@ -2046,7 +2079,8 @@ async fn execute_room_run(
                 .map_or("(reacted to the task without a reply)", |(_, text)| text);
             format!("Thread \"{}\" ({}) {label}:\n{text}", room.name, room.id)
         };
-        let mirror = truncate(&mirror, limits.max_event_text);
+        // The reply is the message: the thread's whole result reaches its
+        // parent, never cut to `max_event_text`.
         // Tagged with the thread's turn, so it can be linked to it; it is
         // a result, not a lifecycle event. Only while the thread exists,
         // checked under the same lock: a deleted thread's result never
@@ -2082,6 +2116,9 @@ async fn execute_room_run(
     }
 }
 
+/// The agent id on a Chat's background tasks: Chat has the one agent.
+const CHAT_AGENT: &str = "chat";
+
 /// What a run's runner tools are bound to.
 #[derive(Clone)]
 struct RunnerBinding {
@@ -2093,6 +2130,24 @@ struct RunnerBinding {
     /// The text of the message that started the run (for shell `classify`).
     request: String,
     clock: RunClock,
+    /// A personal Chat's run: whose Chat it is. Then `space_id` is the
+    /// Chat's scope and `room_id` its conversation (`main` or the thread).
+    chat_user: Option<String>,
+}
+
+impl RunnerBinding {
+    /// This call is still allowed: for a Space, the person is still a member;
+    /// for a Chat, the runner, folder, switch, shell policy and the
+    /// organization-runner rule all still allow it (checked now, not at run
+    /// start).
+    async fn still_allowed(&self, tool: crate::chat_tools::ToolRef) -> Result<(), String> {
+        match &self.chat_user {
+            Some(user) => {
+                crate::chat_tools::call_allowed(&self.state, user, &self.space_id, tool).await
+            }
+            None => ensure_member(&self.state, &self.space_id, &self.initiator).await,
+        }
+    }
 }
 
 /// One of the runner's tools, bound to a Space, a room and the run's initiator.
@@ -2113,7 +2168,7 @@ fn runner_tool(
             let arguments = tool
                 .runner_arguments(&args)
                 .map_err(ToolExecutionError::invalid_args)?;
-            ensure_member(&b.state, &b.space_id, &b.initiator)
+            b.still_allowed(crate::chat_tools::ToolRef::Runner(tool))
                 .await
                 .map_err(ToolExecutionError::permission_denied)?;
             // Still enabled for the Space now, with its MCP server named.
@@ -2184,7 +2239,10 @@ async fn shell_call(
         background: false,
     };
     let refused = match crate::shell::authorize(&b.state, &call).await {
-        Ok(fence) => match ensure_member(&b.state, &b.space_id, &b.initiator).await {
+        Ok(fence) => match b
+            .still_allowed(crate::chat_tools::ToolRef::Runner(tool))
+            .await
+        {
             Ok(()) => {
                 return Ok(run_recorded(
                     &b.state,
@@ -2806,7 +2864,7 @@ async fn execute_personal_run(
         PersonalLane::Chat { thread } => Some(thread.clone()),
         PersonalLane::Page { .. } => None,
     };
-    if thread.is_some() && trigger.kind == kind::MESSAGE {
+    if thread.is_some() && matches!(trigger.kind.as_str(), kind::MESSAGE | kind::TASK_ENDED) {
         let (user, trigger_id, author, marker, epoch) = (
             user_id.clone(),
             trigger.id,
@@ -2943,6 +3001,24 @@ async fn execute_personal_run(
         ),
         None => None,
     };
+    // A turn a background task's end started acts for the Chat's owner by
+    // their name.
+    let owner_name = if trigger.kind == kind::TASK_ENDED {
+        let user = user_id.clone();
+        state
+            .db
+            .call(move |db| Ok(crate::tasks::display_name_in(&db.lock(), &user)?))
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    // The Chat's own runner: what its tools offer right now.
+    let runner_access = if thread.is_some() {
+        crate::chat_tools::resolve(&state, &user_id).await
+    } else {
+        crate::chat_tools::Access::NoRunner
+    };
     let mut prompt = match lane {
         PersonalLane::Chat { .. } => crate::prompt::chat(crate::prompt::ChatInput {
             base: &base,
@@ -2950,6 +3026,8 @@ async fn execute_personal_run(
             web,
             browser,
             reaction: reaction.is_some(),
+            runner: runner_access.as_prompt(),
+            woken_for: (!owner_name.is_empty()).then_some(owner_name.as_str()),
         }),
         PersonalLane::Page { .. } => crate::prompt::page(&base),
     };
@@ -3056,6 +3134,66 @@ async fn execute_personal_run(
             &turn,
         ));
     }
+    // The Chat's own runner: the tools its owner left on, bound to this
+    // Chat's scope and this conversation. Waiting for an approval or a long
+    // command isn't the run's time.
+    let clock = RunClock::default();
+    if let crate::chat_tools::Access::Ready(offer) = &runner_access
+        && thread.is_some()
+    {
+        let conversation = thread
+            .clone()
+            .flatten()
+            .unwrap_or_else(|| crate::tasks::CHAT_MAIN.to_owned());
+        let initiator = Author {
+            id: Some(user_id.clone()),
+            name: if owner_name.is_empty() {
+                trigger.actor.clone()
+            } else {
+                owner_name.clone()
+            },
+        };
+        let request = if trigger.kind == kind::TASK_ENDED {
+            wake_routing_text(&trigger)
+        } else {
+            trigger.text.clone()
+        };
+        if !offer.tools.is_empty() {
+            let bound = RunnerBinding {
+                state: state.clone(),
+                space_id: offer.scope.clone(),
+                room_id: conversation.clone(),
+                initiator: initiator.clone(),
+                turn: turn.clone(),
+                request: request.clone(),
+                clock: clock.clone(),
+                chat_user: Some(user_id.clone()),
+            };
+            builder = builder.dynamic_tools(
+                offer
+                    .tools
+                    .iter()
+                    .map(|t| runner_tool(bound.clone(), *t, offer.caps.spec(*t)))
+                    .collect(),
+            );
+        }
+        // Background tasks: they outlive the turn; their end comes back to
+        // this conversation as a turn of its own.
+        if offer.tasks {
+            builder = builder.dynamic_tools(crate::tools::tasks::tools(
+                crate::tools::tasks::TaskBinding {
+                    state: state.clone(),
+                    space_id: offer.scope.clone(),
+                    room_id: conversation,
+                    initiator,
+                    turn: turn.clone(),
+                    request,
+                    agent_id: CHAT_AGENT.to_owned(),
+                    clock: clock.clone(),
+                },
+            ));
+        }
+    }
     // Steered messages add theirs ([`crate::steering::Steer`]).
     let mut web_provenance = None;
     if let crate::prompt::Web::Offered { .. } = web {
@@ -3113,7 +3251,13 @@ async fn execute_personal_run(
     if let Some(inbox) = &inbox {
         builder = builder.add_hook(steer_hook(&state, inbox, &turn, &key, web_provenance));
     }
-    let prompt = user_turn(&trigger, &key);
+    // A background task's end starts a turn of its own: its trigger is the
+    // end, shown as data like a room's.
+    let prompt = if trigger.kind == kind::TASK_ENDED {
+        task_turn(std::iter::once(&trigger), &key)
+    } else {
+        user_turn(&trigger, &key)
+    };
     let mut history = history(&window.events, &key);
     if let Some(anchor) = anchor.as_ref().and_then(|a| anchor_message(a, &key)) {
         history.insert(0, anchor);
@@ -3127,7 +3271,7 @@ async fn execute_personal_run(
         route.note.connection_id.as_deref(),
         false,
         window.spent,
-        None,
+        Some(clock),
     )
     .await
     {
@@ -3137,7 +3281,7 @@ async fn execute_personal_run(
                     &state,
                     Some(&user_id),
                     crate::refs::Scope::Chat,
-                    truncate(&text, limits.max_event_text),
+                    text,
                 )
                 .await;
                 tagged(kind::AGENT, text).await;

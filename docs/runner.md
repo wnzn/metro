@@ -17,6 +17,11 @@ manages each kind, and for a Docker setup with the published image.
   root at `METRO_WORKSPACE/spaces/<sid>/`. It speaks runner protocol 2, and the
   server refuses a registered credential from an older runner with `426`.
 
+**In the source, not released (0.7.5):** each Space can use a
+[chosen folder](#chosen-folders) instead of the default one, on either kind
+of runner. A registered runner can also serve a person's
+[Chat](spaces.md#a-runner-for-your-chat).
+
 **Sandboxing is opt-in.** By default (`METRO_SANDBOX=none`), a dedicated
 runner runs the check and MCP commands with its own privileges on its host.
 Set `METRO_SANDBOX=docker` to run them in a locked-down container instead; see
@@ -56,6 +61,21 @@ the Space's root, and absolute paths, `..` and symlinks anywhere in the path
 are refused. It creates missing parent folders (mode 755), replaces the file
 atomically, and never writes through a hard link. It never needs approval.
 
+*In the source, not released (0.7.5).* A runner that announces `files_v1`
+in its claim's `features` (both `metro-runner` and the desktop's built-in
+runner do) also implements what the Files tab needs:
+
+- `workspace.list` entries carry `modified`, seconds since the Unix epoch.
+- `workspace.write` takes an optional `expected_sha256` (lowercase hex
+  SHA-256 of the bytes the writer opened). If the target is missing, or its
+  bytes hash differently, nothing is written and no folder is created: the
+  job fails with a message holding `[metro:file_changed]`, which the server
+  turns into a `409 file_changed`. The hash is checked through the same
+  jailed handle, and the file's identity, size and time are looked at again
+  just before the replacing rename, so a file changed in between is a
+  conflict too; what remains is the instant between that last look and the
+  rename. Agents never send it (the tool's arguments don't include it).
+
 Both tools are in the agents' default tool list: new agents, and agents
 created without an explicit list, get them. In 0.6.3, agents created
 before it keep their saved list and don't gain them; a Space owner adds
@@ -89,7 +109,7 @@ invalid or contradictory value. Empty values count as unset.
 | `METRO_CHECK_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
 | `METRO_MCP_ARGV` | unset (no MCP) | JSON argv |
 | `METRO_MCP_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
-| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0 |
+| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0. In the source, not released (0.7.5): also [`folder_roots`](#limit-the-choice-folder_roots) and [`chat_unsandboxed_shell`](#chat-on-an-organization-runner) |
 | `METRO_SANDBOX` | `none` | `none` or `docker` |
 | `METRO_SANDBOX_IMAGE` | — | Required for `docker`; must be pinned by digest |
 | `METRO_SANDBOX_MEMORY` | `1g` | Memory and swap limit |
@@ -160,11 +180,12 @@ skills folder, in a JSON file:
   app's built-in runner keeps its file, `runner-config.json`, in its own data
   folder and edits it from the app; Metro sends it MCP work only while it's
   attached to exactly one Space, and runs those servers as you, unsandboxed,
-  in the Space's folder. Before each MCP job the app also asks the server
-  which Spaces its runner is attached to, and runs nothing unless the answer
-  is exactly that one Space. Skills work on every runner.
+  in the Space's folder. Before each MCP job the app checks that the job is
+  for its sole attachment. *In the source, not released,* the sole
+  attachment can also be a [Chat](spaces.md#a-runner-for-your-chat).
+  Skills work on every runner.
   ([Screenshot](screenshots/runner-mcp-skills.png): **Settings → Runners →
-  This computer's runner → MCP servers and skills**, taken against the
+  This Computer's Runner → MCP Servers and Skills**, taken against the
   desktop's test fixtures, not a live runner.)
 
 **Skills** use the Agent Skills layout: `<skills_dir>/<name>/SKILL.md`,
@@ -199,16 +220,173 @@ The switches are in the inspector's **Tools** tab
 ([screenshot](screenshots/inspector-tools.png), a dedicated runner with one
 MCP server that hasn't started yet and two skills).
 
+## Chosen folders
+
+**In the source, not released (0.7.5).** A runner serves *assignments*. An
+assignment is one Space, or one person's Chat. Its owner can choose the
+folder its jobs run in, on every supporting runner. A dedicated runner
+serves its Space only, never a Chat.
+
+- **Where the choice is kept.** On the server, with the assignment. It
+  belongs to that one runner. Replacing, detaching, revoking or deleting the
+  runner deletes the choice. Rotating its token keeps it.
+- **Who chooses.** The Space's owner, or the Chat's owner. Every change must
+  name the current assignment revision. If the assignment changed in the
+  meantime, the answer is `409` and nothing changes.
+- **Who checks.** The runner. It checks the folder when you choose it and
+  again before every job.
+- **A failed check fails the job, with the reason.** The job never runs in
+  the default folder instead.
+- **No choice.** A Space uses its default folder (`METRO_WORKSPACE` for a
+  dedicated runner, `spaces/<sid>/` under a registered runner's base).
+  After you attach a supporting runner to Chat, it uses its own
+  `spaces/<scope id>/` under `METRO_WORKSPACE` on a standalone runner or
+  in the built-in runner's data folder. The runner creates it on first use,
+  in the same way and with the same permissions as a Space's default.
+- **Choosing or clearing** moves no files. It fails jobs in flight and ends
+  the assignment's live background tasks (`runner_changed`).
+- **A stale choice.** If a stored choice ever belongs to another runner, its
+  jobs fail with *The folder choice is stale; choose it again.* The owner
+  chooses again or clears it with **Use Default**. Only the absence of a
+  stored choice means default.
+
+A folder is allowed only if it:
+
+- is an existing folder, given as a full path;
+- isn't a link or junction. Before each job, no part of its path may have
+  become one;
+- isn't the top of a drive or file system, or the runner user's home folder
+  itself (a folder inside home is fine);
+- doesn't equal, contain or sit inside a protected folder (below);
+- doesn't equal, contain or sit inside the folder of another assignment on
+  the same runner;
+- is inside `folder_roots`, if the operator set it.
+
+A standalone runner protects the folder its program is in, its config file,
+its skills folder and its [task state
+folder](#standalone-task-state-and-crash-recovery). A registered runner also
+protects `METRO_WORKSPACE`. A dedicated runner doesn't, so a folder inside
+its workspace is allowed. The desktop's built-in runner protects Metro's
+data folder and its skills folder. A Chat's default lives under the
+protected base, separate from every Space's folder. No assignment can
+choose that default folder, a folder containing it, or a folder within it.
+
+A folder check refusal has a code and a short message. The overlap refusal
+doesn't name the other assignment or its path.
+
+With `METRO_SANDBOX=docker`, the only workspace mount is the assignment's
+folder, default or chosen. It is read-write for shell and background
+tasks. The runner user creates the default folder; if commands need to
+write there, set `METRO_SANDBOX_USER` to the runner user's `uid:gid`.
+The [unsandboxed
+rules](#shell-commands) don't change: the folder is where a command starts,
+not a limit on what it can reach. Someone who can write to a parent of the
+folder could swap it between the check and `docker run`.
+
+### Limit the choice (`folder_roots`)
+
+Operators can list the only folders people may choose from, in the [runner
+config file](#mcp-servers-and-skills):
+
+```json
+{"folder_roots": ["/srv/projects", "/home/ann/work"]}
+```
+
+- There is no environment variable for it. `METRO_RUNNER_CONFIG` only says
+  where the file is.
+- A choice must equal a root or be inside one. This is checked on every job.
+- Not set: any folder that passes the other checks.
+- Each root must be an existing full path to a plain folder, neither equal
+  to nor inside a protected folder. A root can contain a protected folder;
+  choices overlapping that folder are still refused. An empty list is an
+  error. A standalone runner doesn't start on a bad value; the built-in
+  runner reads its `runner-config.json` for folder checks and refuses those
+  jobs if the configuration can't be used.
+- The limit covers chosen folders only, not the default ones. Roots are
+  never reported to the server.
+
+> **Organization runners: set `folder_roots`.** Without it, any Space owner,
+> and any signed-in user for their Chat, can ask the runner to open any
+> folder that passes the other checks. This can expose private files that
+> the runner's user can read or change.
+
+### Runner features and job claims
+
+A runner says what it can do in each claim: `POST /v1/runner/claim` with
+`{"runner": {"features": [...]}}`. Unknown names are ignored.
+
+| Feature | Meaning |
+| --- | --- |
+| `tasks_v1` | Runs [background tasks](#background-task-operation) (since 0.7.4) |
+| `files_v1` | Reports file times and checks a save against changes ([Files](spaces.md#files)) |
+| `folders_v1` | Serves chosen folders and Chats |
+| `chat_unsandboxed_shell` | The operator set the [waiver](#chat-on-an-organization-runner) below |
+
+`files_v1`, `folders_v1` and `chat_unsandboxed_shell` are in the source, not
+released (0.7.5).
+
+- **Without `folders_v1`**, a claim gets no job of a Chat or of a Space with
+  a chosen folder, and no folder check. Those jobs wait and then fail as
+  unclaimed. Chat's tools require an update even when using the default
+  folder. Choosing a folder on a runner that claimed without it gets
+  `409` `runner_update_required`: *Update this runner to choose a folder.*
+- **A claimed job** can carry `folder` (the chosen folder), `others` (the
+  other chosen folders on this runner, for the overlap check) and
+  `"scope": "chat"`. A Chat's `space_id` is a random `c-…` id that says
+  nothing about the person.
+- **Two folder jobs** do the choosing: `folder.check` tests one folder, and
+  `folder.list` lists directories. Listing shows no files, skips links,
+  stops at 2,000 entries, stays inside `folder_roots`, and marks which
+  entries can be chosen.
+
+### Chat on an organization runner
+
+Many
+people's Chats can share an organization runner's machine, and each person
+approves their own commands. So the server limits what those Chats get:
+
+| In a Chat on an organization runner | Needs |
+| --- | --- |
+| Shell commands, background tasks | The Docker sandbox, **or** the operator's waiver |
+| MCP servers | The Docker sandbox. The waiver doesn't cover MCP |
+| List, read, write, skills | No extra requirement under this rule |
+
+The waiver is a key in that runner's config file. It's off by default:
+
+```json
+{"chat_unsandboxed_shell": true}
+```
+
+With the waiver and no Docker sandbox, a command that passes the shell
+policy in anyone's Chat runs as the runner's user, with that user's access
+to the machine. That can include the runner's own files and other people's
+folders.
+
+- When offering tools and again at the call, the server uses the latest
+  runner report. Without a platform report, it withholds these tools.
+- When the runner claims a queued job (including one already approved),
+  the server checks what **that claim** advertises, not the stored report.
+  If it no longer meets the rule, the job fails visibly with
+  `refused at claim: …` instead of being handed out.
+- A personal runner isn't affected. A standalone registered personal
+  runner still needs Docker for MCP; the built-in runner follows its
+  [one-attachment rule](spaces.md#a-runner-for-your-chat).
+
 ## Shell commands
 
 `workspace.shell` runs a foreground shell command, and the agent writes
 the command, at most 16 KiB with no NUL character. The runner runs
 `/bin/sh -c <command>` (Windows, built-in runner only: `cmd.exe /d /s /c`)
 with the Space's root as its working folder, in its own process group, with
-stdin closed. The environment is cleared except `PATH`, `HOME`, `LANG`,
-`TERM=dumb` and `METRO_SPACE_ROOT` (on Windows, `USERPROFILE` instead of
-`HOME`, plus `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `TEMP` and
-`TMP`); no Metro token is passed. The result looks like this:
+stdin closed. The environment is cleared, then `TERM=dumb` and
+`METRO_SPACE_ROOT` are set. On Unix the runner keeps `PATH`, `HOME` and
+`LANG`. In Metro 0.7.3 on Windows, `USERPROFILE` replaces `HOME` and
+the runner also keeps `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`,
+`TEMP` and `TMP`. No Metro token is passed.
+
+For the updated allowlist, see [Windows environment](#windows-environment).
+
+The foreground result looks like this:
 
 ```text
 exit: <code | signal N>
@@ -236,38 +414,54 @@ container as checks, with no network, and only the Space's root mounted, this
 time read-write. So who may approve commands matters, and `classify` is a
 model's judgement, not containment.
 
+### Windows environment
+
+**In the source, not released:** On Windows, foreground commands and
+background tasks keep only the following inherited variables when set:
+`SystemDrive`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `PATH`, `TEMP`,
+`TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`,
+`APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`,
+`ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
+`CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`,
+`PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `NUMBER_OF_PROCESSORS`
+and `LANG`. Built-in MCP servers and the private **Use locally** server
+share this Windows allowlist. MCP servers still take their configured
+non-secret variables, and the local server still keeps its existing
+locale, certificate and proxy settings.
+
 ### Shell policy
 
 The server decides for each call, before any job reaches the runner:
 
-| Mode | Released label | In the source, not released | What a call does |
+| Mode | Label before 0.7.4 | Settings label | What a call does |
 | --- | --- | --- | --- |
-| `off` | Off | Deny all | The tool fails. No job, no approval. |
-| `approve` (default) | Ask every time | Ask every time | An approval card appears; the command runs only once someone approves it. |
-| `classify` | Ask when Decisions flags it | Decisions checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
-| `allow` | Always allow | Allow all | The command runs without asking. |
+| `off` | Off | Deny All | The tool fails. No job, no approval. |
+| `approve` (default) | Ask every time | Ask Every Time | An approval card appears; the command runs only once someone approves it. |
+| `classify` | Ask when Decisions flags it | Decisions Checks | Decisions judges the command. It runs at once only when Decisions says *safe* with probability at least 0.8; otherwise an approval card appears with the reason. |
+| `allow` | Always allow | Allow All | The command runs without asking. |
 
-Who approves is either the owner (default) or **Any Space member**. The
-owner choice is labelled **Runner owner** for a personal runner (its
-owner), **Org admin** for an organization runner (any org admin) and
-**Space owner** for a dedicated runner. An approver must be a current
+Who approves is either the owner (default) or **Any Space Member**. The
+owner choice is labelled **Runner Owner** for a personal runner (its
+owner), **Org Admin** for an organization runner (any org admin) and
+**Space Owner** for a dedicated runner. An approver must be a current
 member of the Space when they decide; nobody approves from outside the
 Space.
 
 - A registered runner has one default policy and an optional override per
   attached Space (**Inherit** uses the default), under **Settings →
-  Runners → Shell commands** for that runner. Only whoever manages the
+  Runners → Shell Commands** for that runner. Only whoever manages the
   runner reads or changes them. Overrides are dropped when the runner is
   detached or the Space deleted.
 - A dedicated runner has one policy per Space, set by the Space owner
-  under **Space settings → Runner → Shell commands**.
+  under **Space settings → Runner → Shell Commands**.
 - Every member sees the effective policy for their Space under **Space
-  settings → Runner → Shell commands**, read-only.
-- Organization runners can't use *Ask when Decisions flags it*, because
+  settings → Runner → Shell Commands**, read-only.
+- Organization runners can't use **Decisions Checks**, because
   there's no one owner whose Decisions connection would be used.
-- On the desktop's built-in runner, *Always allow* takes effect only while
-  it's attached to exactly one Space. Otherwise it acts as *Ask every time*,
-  and Settings says why.
+- On the desktop's built-in runner, **Allow All** takes effect only while
+  it's attached to exactly one Space. Otherwise it acts as **Ask Every Time**,
+  and Settings says why. *In the source, not released,* a Chat counts
+  toward that same one-attachment rule.
 
 `classify` makes one Decisions call on the runner owner's Decisions
 connection (for a dedicated runner, the Space owner's). It sends only the
@@ -301,7 +495,7 @@ The API is in [runners.md](runners.md#shell-policy-api).
 
 ## Background task operation
 
-**In the source, not released.** A supporting runner reports its OS,
+**Since Metro 0.7.4.** A supporting runner reports its OS,
 version or distribution when known, architecture, shell and sandbox.
 The Space inspector and agent use what the runner reports, not the OS of
 the app displaying it. Standalone runners run on Linux; with the Docker
@@ -328,7 +522,10 @@ either.
 with the runner user's filesystem and network access, including other
 Spaces' folders if that user can reach them. With `METRO_SANDBOX=docker`,
 both mount only the claiming Space's root read-write and keep the other
-sandbox restrictions. **Background tasks can use the Docker daemon's
+sandbox restrictions. *In the source, not released,* they mount only the
+assignment's own folder, default or [chosen](#chosen-folders), including
+for [a Chat](spaces.md#background-tasks-in-chat).
+**Background tasks can use the Docker daemon's
 default network; foreground `workspace.shell` still uses
 `--network=none`.** A background task can send any data it can read
 from the mounted workspace to destinations it can reach, including
@@ -552,6 +749,9 @@ docker run --rm --label dev.metro.runner=1 --pull=never --network=none
   `/bin/sh`, with the same other limits.
 - **One Space per container.** On a registered runner, the mounted workspace
   is the claiming Space's `spaces/<sid>/` root, never the base or a sibling.
+  **In the source, not released (0.7.5):** a Chat mounts its own default
+  `spaces/<scope id>/`. If a Space or Chat has a [chosen
+  folder](#chosen-folders), only that folder is mounted instead.
 - The runner refuses to mount `/`, or a workspace that contains the Docker
   socket.
 
@@ -592,11 +792,10 @@ docker ps -a --filter label=dev.metro.runner=1
 ```
 
 Remove only IDs you've confirmed belong to abandoned foreground jobs, and
-only when no runner on that Docker host is running jobs. In the unreleased
-source, the listing also includes background task containers, identified
-by the `dev.metro.task` label. For those, see the separate
-[durable task recovery](#standalone-task-state-and-crash-recovery) rules
-in the unreleased source.
+only when no runner on that Docker host is running jobs. Since Metro 0.7.4,
+the listing also includes background task containers, identified by the
+`dev.metro.task` label. For those, see the separate
+[durable task recovery](#standalone-task-state-and-crash-recovery) rules.
 
 Docker reduces risk but doesn't fully isolate a command; see
 [Docker security](https://docs.docker.com/engine/security/). Access to the

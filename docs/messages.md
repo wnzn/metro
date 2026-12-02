@@ -13,8 +13,44 @@ and threads, and DMs as Markdown. The composer is still plain text: use
 original Markdown. The renderer doesn't execute HTML or load remote
 images; it shows image alt text instead. Only HTTPS links without
 credentials are clickable. Verified Space mentions still show as chips
-in formatted text, and as literal text inside code. Rendering is bounded
-to 32 KiB and 800 nodes per message.
+in formatted text, and as literal text inside code.
+
+**Read the whole agent reply** (in the source, not released).
+The desktop and web app show replies in full, with no fold and no **Show all**: in
+Space rooms and threads, in the personal Chat and its threads, as a thread's
+result in its parent room, and in a Page's answer blocks and message feeds.
+Thinking summaries and tool activity stay collapsed by default; open them
+to read them. Long replies are drawn as several stacked views, cut at
+block boundaries (blank lines outside a code fence, a long fence's own
+lines, a long table's rows with the header repeated, or a long list's
+items) rather than drawn in a single large view. A part that
+rich rendering can't take (nesting beyond 12 levels, or more than 12,000
+Markdown nodes in one part) is shown as plain text, not dropped. A
+person's long message still folds, with a six-line preview and an expand
+control. **Copy** on a message keeps the whole text. [Read Aloud](voice.md#read-aloud)
+speaks at most 4,096 characters; this is not a display limit.
+
+Metro stores and mirrors the reply whole: the thread result in the parent
+room carries the thread's whole reply, and `max_event_text` no longer
+applies to replies (it still bounds tool call and result events). If the
+provider reports that the final reply reached its output limit or was
+stopped by a content filter, Metro keeps what arrived and adds a visible
+incomplete notice. A reply that was already cut by an earlier version
+can't be restored. Tool results returned to the model keep their own
+limits. The [terminal client](terminal.md#what-it-does-and-doesnt) lets
+you scroll through individual agent replies and mirrored thread results
+in full; its other transcript entries retain their display limit.
+
+**Code highlighting** (in the source, not released): a fenced code block
+is colored by the language on its opening line (` ```rust `, `ts`, `json`,
+`bash`, `python`, …), in the Dark and the Light appearance, and shows a copy
+button over its top right corner; **Copy** on the block copies only that code.
+Only the language's first word is used, lower-cased (the rest of the
+line is ignored), and a block with no language, an unknown one or a
+name with odd characters shows as plain code. The colors are Native Shell's
+built-in code palette, not a [theme](themes.md) key. Pages show their
+Markdown code blocks the same way. Code in the middle of a line (`like this`)
+stays plain monospace.
 
 ## Tag items with #
 
@@ -92,6 +128,11 @@ line: a reply running in one thread never holds up another thread or the
 main Chat. Metro in Chat and web tools work
 as in the main Chat. Scheduled prompts still post to the main Chat.
 
+*In the source, not released,* when you attach a supporting runner, your
+main Chat and all its threads share that runner and the Chat's own default
+folder, or the folder you choose instead. See
+[A runner for your Chat](spaces.md#a-runner-for-your-chat).
+
 Only you see your threads; there is no admin bypass. Use the thread's
 **⋯** menu to **Rename** it, or to **Delete** it after a confirmation.
 Since 0.7.1, the menu also has **Archive**. The menu works with
@@ -99,7 +140,10 @@ a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
 summaries are removed, so no later run sends them to a model, and a
-reply Metro is still writing there stops. Deleting a main-Chat message
+reply Metro is still writing there stops. *In the source, not released,*
+deleting the thread also removes its background task records and pending
+wakes. The runner stops those tasks when it next reports to the server.
+Deleting a main-Chat message
 that has a thread leaves a **Message deleted** line while the thread
 exists.
 
@@ -141,6 +185,38 @@ copies the start of its message, so once the message is deleted the run
 lists (**Agent runs**, `/v1/runs`, Pages and Metro in Chat) show the run
 with its status but without that text. Copies already
 forwarded, and anything already sent to a model, aren't affected.
+
+## Clear a Chat
+
+**In the source, not released.** Type `/clear` at the start of a draft in
+your personal Chat and Metro asks first: **Delete all messages in this
+Chat?** (or **…in this thread?** inside a Chat thread). Choosing **Delete
+messages** permanently deletes the whole history of that one conversation;
+**Cancel** changes nothing, and the draft stays as you typed it. `/clear`
+works in the main Chat and in Chat threads only. It isn't offered in Space
+rooms, Space threads or DMs, and it never counts as a message.
+
+- Clearing the main Chat leaves your Chat threads' own messages alone.
+  Clearing a thread leaves the main Chat and every other thread alone
+  (a reply thread's anchor is a main-Chat message, so it stays there).
+- It removes every message, reply, tool and activity line, reaction,
+  summary (also of `/compact`) and attachment link of that conversation,
+  everyone's search index entries for it, its token usage rows and any
+  waiting turn decisions, in one step. Library files stay. The next
+  answer doesn't know any of it, and search finds nothing from it.
+- It also deletes that conversation's background task records and pending
+  wakes in the same step. A later task end can't add an activity row or
+  start a turn there. The runner stops the tasks when it next reports to
+  the server.
+- A main-Chat message or reply that anchors a Chat reply thread stays as a
+  **Message deleted** line while the thread exists, as when you delete
+  that message yourself; a summary in that thread that covered the anchor
+  goes too.
+- There is no Trash and no admin bypass. It's refused (**Wait for the
+  current reply to finish.**) while a reply is running or queued in that
+  conversation; stop it first.
+- Copies already forwarded, and anything already sent to a model, aren't
+  affected.
 
 ## While an agent replies
 
@@ -185,7 +261,7 @@ shell commands require approval.
 
 ## Task endings in the transcript
 
-**In the source, not released.** A [background task's](spaces.md#background-tasks)
+**In Spaces, since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
 origin room or thread shows an activity row when Metro records its end
 (`task_ended`), with the outcome, exit code or signal when known, and
 who stopped it when applicable. **Show task** opens its card in the
@@ -216,6 +292,20 @@ there is no wake-chain limit. The activity rows and receipts aren't
 messages, transcript history sent to models, unread items or search
 results. The receiving run gets the task notice separately, with bounded
 output treated as untrusted data.
+
+**In Chat (in the source, not released).** Only you see the task end,
+in the main Chat or thread where it started. When an end wakes the agent,
+it queues a **new turn** in that conversation, never a notice into a turn
+already running. Several pending ends in the same conversation can share
+one turn. There is no new turn if the start tool already returned the end
+or the agent explicitly stopped the task.
+
+Metro removes the wake when it records that the turn started, when the
+turn can't start and says why, or when you stop that turn before it starts.
+On restart it retries pending wakes, but drops those older than an hour
+with a note. [Clearing the conversation](#clear-a-chat) or deleting a Chat
+thread deletes its pending wakes and task records. See
+[Background tasks in Chat](spaces.md#background-tasks-in-chat).
 
 ## Direct messages and the directory
 
@@ -260,11 +350,11 @@ notification; muting a Space mutes all its rooms and threads.
   while Metro (or its tab) isn't in front. Each shows who wrote, where, and
   the start of the message (at most 140 characters), and opens the
   conversation when you press it. The web app asks the browser for
-  permission only when you press **Allow notifications**; the desktop app
+  permission only when you press **Allow Notifications**; the desktop app
   shows the same button while your system hasn't decided.
 - **In Spaces**: all messages, or only mentions and replies. Direct
   messages and Chat replies always count.
-- **Spaces**, **Direct messages**, **Chat replies**: turn each kind off.
+- **Spaces**, **Direct Messages**, **Chat Replies**: turn each kind off.
   Unread counts stay.
 
 See [Notifications settings](screenshots/settings-notifications.png).
@@ -365,6 +455,31 @@ deletion also removes the
 anchored on it, each with its own `message_deleted` event. DM polls
 include deletions only with `GET /v1/dms/{id}/events?after=&deletions=1`,
 so older clients keep receiving messages only.
+
+### Clearing a Chat conversation
+
+**In the source, not released.**
+
+| Request | Does |
+| --- | --- |
+| `POST /v1/chat/clear` with `{}` (or no body) | Clears the main Chat |
+| `POST /v1/chat/clear?thread={tid}` with `{}` | Clears that Chat thread only |
+
+Only the Chat's owner can use it, with no admin bypass. An unknown thread,
+someone else's thread and a Space room id all give `404`; `409` with code
+`reply_running` means a turn is running, queued or waiting to start in that
+conversation, and nothing is removed. Success returns `200` with
+`{cleared: true, events}`: the `chat_cleared` event first, then the
+`message_deleted` events of any reply-thread summaries that covered a
+tombstoned anchor. One transaction does all of it, with the same removals
+as deleting each message and the thread's contents.
+
+A `chat_cleared` event is written into the cleared conversation and arrives
+through the normal `after` poll; its `text` is JSON `{tombstones}`. A client
+drops every earlier event of that conversation except the listed ids, which
+stay as `kind: "deleted"` events because they anchor a Chat reply thread.
+It replaces an earlier one, and it's never a message, model history,
+indexed or unread. Read positions and mutes stay.
 
 ### Queue and steer
 

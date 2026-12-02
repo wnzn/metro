@@ -196,6 +196,103 @@ export function suggestHandle(name: string): string {
 
 // ---------------------------------------------------------------- transport
 
+// ---------------------------------------------------------------- runner folders
+
+/** What a runner's folder looks like to the person asking (crates/server/src/{folders,runners,scope}.rs). */
+export type FolderState =
+  | { custom: false }
+  /** `path` is only sent to the owner; a member learns only that it is custom. */
+  | { custom: true; stale: false; path: string | null }
+  /** The chosen folder can't be used any more; jobs fail until it's changed or cleared. */
+  | { custom: true; stale: true; problem: string };
+export type FolderSupport = "supported" | "unsupported" | "unknown" | "none";
+/** A runner's folder as the server holds it, with the assignment revision it was read at. */
+export type FolderView = {
+  /** Null from a server that holds no folders (before 0.7.5). */
+  folder: FolderState | null;
+  support: FolderSupport | null;
+  /** Owner only. */
+  revision: string | null;
+  /** The runner is an organization runner (its operator sees the folder). */
+  organization: boolean;
+  /** A runner is attached at all. */
+  attached: boolean;
+};
+/** One directory the runner's host listed; files never appear. */
+export type FolderEntry = { name: string; usable: boolean };
+export type FolderListing = { path: string; parent: string | null; entries: FolderEntry[]; truncated: boolean };
+/** Why the server said no, as it said it. `code` is only known for the two changes the app acts on. */
+export type FolderRefusal = { status: number | null; text: string; code: "assignment_changed" | "runner_update_required" | null };
+
+export const FOLDER_UPDATE_REQUIRED = "Update this runner to choose a folder.";
+export const FOLDER_ASSIGNMENT_CHANGED = "This runner assignment changed. Nothing was changed.";
+
+export function parseFolderView(v: unknown): FolderView {
+  const o = isObject(v) ? v : {};
+  const f = isObject(o.folder) ? o.folder : null;
+  let folder: FolderState | null = null;
+  if (f) {
+    folder = f.custom !== true ? { custom: false }
+      : f.stale === true ? { custom: true, stale: true, problem: typeof f.problem === "string" ? f.problem : "" }
+        : { custom: true, stale: false, path: typeof f.path === "string" && f.path ? f.path : null };
+  }
+  const support = o.folder_support === "supported" || o.folder_support === "unsupported" || o.folder_support === "unknown" || o.folder_support === "none"
+    ? o.folder_support : null;
+  const runner = isObject(o.runner) ? o.runner : null;
+  return {
+    folder, support,
+    revision: typeof o.assignment_revision === "string" && /^(0|[1-9][0-9]{0,18})$/.test(o.assignment_revision) ? o.assignment_revision : null,
+    organization: runner?.visibility === "organization",
+    attached: runner !== null,
+  };
+}
+
+export function parseFolderListing(v: unknown): FolderListing {
+  const bad = () => new ApiError("protocol", "The server's folder listing is in a shape this app doesn't know.");
+  if (!isObject(v) || typeof v.path !== "string" || !Array.isArray(v.entries)) throw bad();
+  const entries: FolderEntry[] = [];
+  for (const e of v.entries) {
+    if (!isObject(e) || typeof e.name !== "string" || !e.name) throw bad();
+    entries.push({ name: e.name, usable: e.usable === true });
+  }
+  return { path: v.path, parent: typeof v.parent === "string" ? v.parent : null, entries, truncated: v.truncated === true };
+}
+
+/** Use the server's code for recovery; display its refusal text for other errors. */
+export function folderRefusal(error: unknown): FolderRefusal {
+  if (!(error instanceof ApiError)) return { status: null, text: "Something went wrong. Nothing was changed.", code: null };
+  if (error.kind === "forbidden") return { status: 403, text: "Only the owner can change this folder.", code: null };
+  const code = isObject(error.details) ? error.details.code : undefined;
+  if (error.status === 409 && code === "assignment_changed") return { status: 409, text: FOLDER_ASSIGNMENT_CHANGED, code };
+  if (error.status === 409 && code === "runner_update_required") return { status: 409, text: FOLDER_UPDATE_REQUIRED, code };
+  const text = /failed with HTTP \d+(?::\s*([\s\S]*))?$/.exec(error.message)?.[1]?.trim() ?? "";
+  if (error.status === null) return { status: null, text: error.message, code: null };
+  return { status: error.status, text: text || "The server didn't say why. Nothing was changed.", code: null };
+}
+
+/** The routes a folder dialog needs for one assignment: a Space's runner, or (later) the Chat's. */
+export type FolderRoutes = {
+  view: () => Promise<FolderView>;
+  browse: (path?: string) => Promise<FolderListing>;
+  choose: (folder: string, revision: string) => Promise<{ folder: string; revision: string | null }>;
+  /** Use Default: clears a chosen folder (Spaces and the Chat both have a default). */
+  clear?: (revision: string) => Promise<{ revision: string | null }>;
+};
+
+/** Builds the routes of any assignment from its base path (`/v1/spaces/{sid}/runner`, `/v1/chat/runner`). */
+export function folderRoutes(request: RequestFn, base: string, options: { clear: boolean; viewPath?: string }): FolderRoutes {
+  const rev = (v: unknown) => (isObject(v) && typeof v.assignment_revision === "string" ? v.assignment_revision : null);
+  return {
+    view: async () => parseFolderView(await request("GET", options.viewPath ?? base)),
+    browse: async (path) => parseFolderListing(await request("POST", `${base}/folders/browse`, path ? { path } : {})),
+    choose: async (folder, revision) => {
+      const data = await request("POST", `${base}/folder`, { folder, assignment_revision: revision });
+      return { folder: isObject(data) && typeof data.folder === "string" ? data.folder : folder, revision: rev(data) };
+    },
+    ...(options.clear ? { clear: async (revision: string) => ({ revision: rev(await request("POST", `${base}/folder/clear`, { assignment_revision: revision })) }) } : {}),
+  };
+}
+
 export type SpacesApi = ReturnType<typeof spacesApi>;
 
 export function spacesApi(request: RequestFn, raw: RawFn) {
@@ -275,6 +372,9 @@ export function spacesApi(request: RequestFn, raw: RawFn) {
     async removeAgentAvatar(sid: string, aid: string): Promise<void> {
       await request("DELETE", `${ag(sid, aid)}/avatar`);
     },
+
+    /** A Space's runner folder routes (owner changes; members only read `custom`). */
+    spaceFolderRoutes(sid: string): FolderRoutes { return folderRoutes(request, `${sp(sid)}/runner`, { clear: true }); },
 
     async spacePrefs(sid: string): Promise<SpacePrefsView> {
       const p = parsePrefs(await request("GET", `${sp(sid)}/prefs`));

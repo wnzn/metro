@@ -69,11 +69,14 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # build reads them (crates/ Markdown stays a build input: include_str!).
     (r"packaging/.+\.md|\.github/.+\.md", NONE),
     (r"apps/desktop/dev/.+|ops/.+|\.gitignore|\.env\.example", NONE),
+    (r"apps/desktop/dev/(?:check-settings-labels\.mjs|package(?:-lock)?\.json)", {"desktop"}),
     # Rust workspace and everything its tests and end-to-end scripts read.
     # crates/ is also the Docker build context and a release build input.
     (r"crates/.+|Cargo\.lock|rust-toolchain(?:\.toml)?", {"rust", "containers", "previews", "windows_updates"}),
     (r"\.cargo/.+", {"rust", "previews", "windows_updates"}),
-    (r"tests/e2e/.+", {"rust", "containers"}),  # containers runs library_reference.py and webapp.browser-test.mjs
+    # Includes the chosen folders and personal Chat runner gates in rust.
+    # Containers also runs fixtures from this directory.
+    (r"tests/e2e/.+", {"rust", "containers"}),
     (r"tests/.+|examples/.+", {"rust"}),
     # The updater fixture builds server and runner with their local runtime
     # dependencies, imports smoke.py and exercises the actual Linux installer.

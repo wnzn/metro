@@ -13,8 +13,15 @@ const updateWrites = (app: App) => app.requests()
   .filter(req => req.url.startsWith(`${statusPath}/`) && req.method !== "GET")
   .map(req => req.url.slice(statusPath.length));
 
-function fixture() {
+function fixture({ compaction = false } = {}) {
   const f = world();
+  if (compaction) {
+    const route = `GET ${BASE}/v1/*`;
+    const get = f.network[route]!;
+    f.network[route] = req => new URL(req.url).pathname === "/v1/compaction"
+      ? { status: 200, body: { auto: true, at_percent: 70, min_percent: 40, max_percent: 90, default_context_tokens: 32_000 } }
+      : get(req);
+  }
   const bridge = fakeBridge(f);
   let available = false;
   const updateState = () => ({
@@ -96,6 +103,14 @@ test("the production registry reads only the open Settings page and keeps it mou
   expect(updateWrites(app)).toEqual(["/started"]);
 });
 
+test("Model Choices includes the embedded section titles in Title Case", async () => {
+  const app = await start(fixture({ compaction: true }));
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:routing");
+  await app.waitFor("id:compaction-settings >> text:Conversation Summaries");
+  await app.waitFor("id:library-model >> text:Documents & Media");
+});
+
 test("a polled offer turns on and off in the wide, collapsed and compact Settings navigation", async () => {
   const x = fixture();
   const app = await start(x);
@@ -106,16 +121,16 @@ test("a polled offer turns on and off in the wide, collapsed and compact Setting
   x.setAvailable(true);
   await app.wait(30_000);
   await app.waitFor("id:rail-settings:about:dot");
-  expect(app.shows("label:About & updates, Update available")).toBe(true);
+  expect(app.shows("label:About & Updates, Update available")).toBe(true);
   await app.press("id:toggle-settings-sections");
   await app.waitFor("id:nav-settings:about:dot");
   await app.setViewport(760, 900);
   await app.waitFor("id:nav-settings:about:dot");
-  expect(app.shows("label:About & updates, Update available")).toBe(true);
+  expect(app.shows("label:About & Updates, Update available")).toBe(true);
   x.setAvailable(false);
   await app.wait(30_000);
   await app.waitFor("id:nav-settings:about:dot", { state: "gone" });
-  expect(app.shows("label:About & updates, Update available")).toBe(false);
+  expect(app.shows("label:About & Updates, Update available")).toBe(false);
   await app.setViewport(1280, 900);
   await app.press("id:toggle-settings-sections");
   expect(app.shows("id:rail-settings:about:dot")).toBe(false);
@@ -156,7 +171,7 @@ test("Web search opens About normally for an old helper, or takes you to the rea
   await app.press("id:nav-settings");
   await app.press("id:nav-settings:websearch");
   await app.waitFor("id:websearch-unsupported");
-  await app.press("text:Open About & updates");
+  await app.press("text:Open About & Updates");
   await app.waitFor("id:about-version");
   expect(app.shows("id:websearch-settings")).toBe(false);
 

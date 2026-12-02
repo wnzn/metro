@@ -62,7 +62,7 @@ test("Model choices offers personal media models and discloses data flow; saving
   await app.waitFor("id:providers-settings");
   expect(app.shows("id:library-model")).toBe(false);
   await app.press("id:nav-settings:routing");
-  await app.waitFor("id:routing-settings >> text:Model choices");
+  await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.waitFor("id:library-model");
   await app.press("id:library-model-picker");
   await app.waitFor("text:/Bob's EG2 server/");

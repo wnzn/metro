@@ -496,8 +496,8 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > play/pause control. The first play asks to start at the match unless
 > you've moved the timeline. Playback and seeking aren't verified (see
 > below). You choose the media model in **Settings ›
-> Model connections › Documents & media** (**Index and search with**, then
-> **Save**). There you'll also find **Where your files go**. To search files, type in the search box at the
+> Model Choices › Documents & Media** (**Index and Search with**, then
+> **Save Media Model**). There you'll also find **Where Your Files Go**. To search files, type in the search box at the
 > top of the window (on the Library page it searches documents and media).
 > While you type, [quick results](system-one.md#quick-results-as-you-type)
 > match file **names** and extensions, indexed or not, through a literal
@@ -517,7 +517,7 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 
 The screenshots below were retaken on 2026-11-30 from the 0.7.0 source and show the Library page in the sidebar and file
 search in Search › Documents & media. The media model was chosen in
-**Settings → Model choices** before them.
+**Settings → Model Choices** before them.
 They're native Linux captures, taken against the real `metro-server`
 binary, with a **scripted** media endpoint, so the scores show only that
 the wiring works and say nothing about ranking quality. The files in them
@@ -785,10 +785,10 @@ without one.
 - **With an endpoint that's already running** (one you or your operator
   trusts, over HTTPS), the operator adds its exact base URL to
   `METRO_PROVIDER_ALLOWED_BASE_URLS`. You then choose **EmbeddingGemma 2 on
-  an approved endpoint** in **Settings → Model connections**, give the base
+  an approved endpoint** in **Settings → Model Connections**, give the base
   URL, the model `google/embeddinggemma-2` and its key. Then choose that
-  connection as your media model under **Documents & media** on the same
-  Settings page.
+  connection as your media model in **Settings → Model Choices →
+  Documents & Media**.
 - Whoever runs the endpoint, including a shared device's owner, sees the
   segments and bytes that are sent to it.
 

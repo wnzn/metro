@@ -50,6 +50,14 @@ fn every_doc_is_bundled_or_deliberately_left_out() {
         [&RELEASE_NOTES]
     );
     assert!(!bundled.contains(&"acceptance.md") && !bundled.contains(&"development.md"));
+    let newest = DOCS.iter().find(|doc| doc.file == RELEASE_NOTES).unwrap();
+    let expected = if newest.text.lines().next().unwrap().ends_with("(draft)") {
+        "in the source, not released"
+    } else {
+        "current release notes"
+    };
+    assert_eq!(status_label(newest.status), Some(expected));
+    assert!(label(newest).ends_with(&format!("({expected})")));
 }
 
 #[test]

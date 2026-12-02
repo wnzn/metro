@@ -5,10 +5,10 @@
 for one person, without compiling anything. Each one is a standalone file
 that's also published as a release asset next to the archives, and each is
 listed in `SHA256SUMS`. The latest published release is
-[Metro 0.7.2](https://github.com/wnzn/metro/releases/tag/v0.7.2); its
-scripts are the 0.7.2 copies, so a change here after `df93255` isn't in
+[Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4); its
+scripts are the 0.7.4 copies, so a change here after `6483974` isn't in
 it until the next release
-([acceptance](../docs/acceptance.md#published-metro-072-2026-11-30-github-release-v072)).
+([acceptance](../docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
 
 Every installer checks the archive's SHA-256 before it extracts anything.
 It takes `--sha256 HEX`, `--checksum-file` (a `.sha256` sidecar or

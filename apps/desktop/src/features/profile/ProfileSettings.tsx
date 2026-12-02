@@ -6,7 +6,7 @@
 // they're in view on a compact window too.
 
 import { Clipboard, effect, signal, untracked } from "nsh";
-import { Action, ActionBar, Banner, Column, compactWidth, Field, Label, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
+import { Action, ActionBar, Banner, Column, compactWidth, Field, Label, PageHeader, SettingsPageLayout, SettingsStack, Row, SettingRow, SettingsGroup } from "../../ui";
 import { MAX_AVATAR_BYTES, MAX_BIO, MAX_DISPLAY_NAME } from "../../api/profile";
 import { me } from "../../store";
 import { settingsAccountScope } from "../../settings";
@@ -34,10 +34,8 @@ export function ProfileSettings() {
     if (me()) untracked(() => void loadMyProfile());
   });
   return (
-    <PageLayout
+    <SettingsPageLayout
       testID="profile-settings"
-      pad={compactWidth() ? 4 : 6}
-      gap={6}
       footer={
         <Column gap={2}>
           <Status />
@@ -77,20 +75,20 @@ export function ProfileSettings() {
         when={myProfile()}
         else={
           <If when={myProfileLoading()}>
-            <SettingsGroup><SettingRow label="Loading your profile…" testID="profile-loading" /></SettingsGroup>
+            <SettingsGroup><SettingRow label="Loading Your Profile…" testID="profile-loading" /></SettingsGroup>
           </If>
         }
       >
         {(profile) => (
-          <Column gap={6}>
+          <SettingsStack>
             <SettingsGroup title="Picture" description={`Use a PNG or JPEG up to ${MAX_AVATAR_BYTES / (1024 * 1024)} MB; picture changes apply immediately.`}>
-              <SettingRow label="Your picture" description="Without a picture, Metro shows your initials." stacked>
+              <SettingRow label="Your Picture" description="Without a picture, Metro shows your initials." stacked>
                 <Row gap={4} align="center" wrap>
                   <PersonAvatar testID="profile-avatar" userId={profile().id} name={profile().displayName || profile().id} size="lg" accessibilityLabel="Your picture" />
                   <Row gap={2} wrap>
                     <Action
                       testID="profile-picture-choose"
-                      label={profile().avatarVersion ? "Change picture…" : "Choose picture…"}
+                      label={profile().avatarVersion ? "Change Picture…" : "Choose Picture…"}
                       busyLabel="Uploading…"
                       busy={pictureBusy() === "upload"}
                       disabled={pictureBusy() !== null || savingProfile() || myProfileLoading()}
@@ -99,7 +97,7 @@ export function ProfileSettings() {
                     <If when={profile().avatarVersion}>
                       <Action
                         testID="profile-picture-remove"
-                        label="Remove picture"
+                        label="Remove Picture"
                         busyLabel="Removing…"
                         variant="ghost"
                         busy={pictureBusy() === "remove"}
@@ -112,8 +110,8 @@ export function ProfileSettings() {
               </SettingRow>
             </SettingsGroup>
 
-            <SettingsGroup title="About you">
-              <SettingRow label="Display name" description={`Shown on your messages, up to ${MAX_DISPLAY_NAME} characters.`} stacked>
+            <SettingsGroup title="About You">
+              <SettingRow label="Display Name" description={`Shown on your messages, up to ${MAX_DISPLAY_NAME} characters.`} stacked>
                 <Field
                   testID="profile-name"
                   accessibilityLabel="Display name"
@@ -140,10 +138,10 @@ export function ProfileSettings() {
                 <UserId id={profile().id} />
               </SettingRow>
             </SettingsGroup>
-          </Column>
+          </SettingsStack>
         )}
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -158,7 +156,7 @@ function Status() {
             testID="profile-error"
             tone="danger"
             message={message()}
-            action={<Action testID="profile-retry" label="Try again" onPress={() => void loadMyProfile()} />}
+            action={<Action testID="profile-retry" label="Try Again" onPress={() => void loadMyProfile()} />}
           />
         )}
       </If>

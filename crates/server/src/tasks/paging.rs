@@ -623,13 +623,15 @@ impl Exchange<'_> {
                  )
                  SELECT t.id, coalesce(
                    coalesce(t.paging_epoch, t.paging_seen_epoch, ?6) = ?6
-                   AND t.fence = s.runner_drop_before
+                   AND t.fence = coalesce(s.runner_drop_before, c.runner_drop_before)
                    AND t.runner_key = CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
-                                           WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END,
+                                           WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id
+                                           WHEN c.runner_id IS NOT NULL THEN 'runner:' || c.runner_id END,
                    0
                  )
                  FROM candidates t LEFT JOIN spaces s ON s.id = t.space_id
                  LEFT JOIN space_runners a ON a.space_id = s.id
+                 LEFT JOIN chat_scopes c ON c.scope_id = t.space_id
                  ORDER BY t.id",
             )?;
             for candidate in stmt.query_map(

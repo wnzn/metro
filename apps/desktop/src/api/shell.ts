@@ -166,6 +166,11 @@ function readRunnerPolicy(v: unknown, what: string): RunnerShellPolicy {
   };
 }
 
+/** The fields of an approval request, from an event or a pending-list row. */
+export function readShellRequest(v: Record<string, unknown>): ShellApprovalRequest | null {
+  return readRequestFields(v);
+}
+
 function readRequestFields(v: Record<string, unknown>): ShellApprovalRequest | null {
   const by = person(v.requested_by);
   if (!isApprovalId(v.approval_id) || !text(v.run_id, 200) || !isShellCommand(v.command) || !by || !isApprover(v.approver)) return null;
