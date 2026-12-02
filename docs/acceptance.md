@@ -30,6 +30,12 @@ layout and label scan passed for 599 labels and 18 page components.
 - Three focused NSH files passed: browser (45), Chat runner (24), and
   Themes (10). NSH accepts only one test path per invocation; the initial
   multiple-path invocation was rejected before running any tests.
+- `cargo test --locked -p metro-server --lib metro_docs` passed all 22
+  tests, including selection of the newest notes and their draft label.
+  Strict server Clippy first caught an unused enum variant when only
+  draft notes were bundled; after the status fix,
+  `cargo clippy --locked -p metro-server --all-targets -- -D warnings`
+  passed, and all 22 docs tests passed again.
 - `python3 -B -m unittest discover -s packaging`: 286 passed, 23 skipped,
   0 failed; `test_ci_changes.py` alone: 31 passed. The initial uncommitted
   run failed the workflow fixture (updated for the new steps) and the
