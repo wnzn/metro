@@ -1157,9 +1157,11 @@ test("Files: browse folders with a breadcrumb and preview text, with the truncat
   await inAcme(app);
   await openTab(app, "files");
   await app.waitFor("id:files-entry:src");
+  expect(app.shows("id:files-up")).toBe(false);
   expect(app.shows("id:files-entry:README.md >> text:2 KB")).toBe(true);
   await app.press("id:files-entry:src");
   await app.waitFor("id:files-entry:main.rs");
+  expect(app.shows("id:files-up")).toBe(true);
   expect(app.shows("id:files-truncated")).toBe(true);
   await app.press("id:files-entry:main.rs");
   await app.waitFor("id:files-preview-text >> text:fn main() {}");
@@ -1169,6 +1171,15 @@ test("Files: browse folders with a breadcrumb and preview text, with the truncat
   ]);
   await app.press("id:files-crumb:root");
   await app.waitFor("id:files-entry:README.md");
+  expect(app.shows("id:files-up")).toBe(false);
+  await app.press("id:files-entry:src");
+  await app.waitFor("id:files-entry:main.rs");
+  await app.press("id:files-up");
+  await app.waitFor("id:files-entry:README.md");
+  expect(app.shows("id:files-up")).toBe(false);
+  expect(log.filter(r => r.path === "/v1/spaces/acme/files").map(r => r.search)).toEqual([
+    "?path=.", "?path=src", "?path=.", "?path=src", "?path=.",
+  ]);
 });
 
 for (const [status, code, title] of [

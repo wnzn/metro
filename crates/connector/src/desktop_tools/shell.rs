@@ -2,11 +2,11 @@
 //! platform shell (`/bin/sh -c` on Unix, `cmd.exe /d /s /c` on Windows) in
 //! the Space's folder.
 //!
-//! - The environment is cleared except `PATH`, `HOME` (Windows:
-//!   `USERPROFILE`), `LANG`, `TERM=dumb` and `METRO_SPACE_ROOT`. Windows also
-//!   keeps `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `TEMP` and `TMP`,
-//!   without which `cmd.exe` and most programs don't start. No Metro token
-//!   is ever passed.
+//! - The environment is cleared, then `TERM=dumb` and `METRO_SPACE_ROOT`
+//!   are set. Unix keeps `PATH`, `HOME` and `LANG`. Windows keeps the shared
+//!   OS allowlist, including `SystemDrive`, `SystemRoot`, `USERPROFILE`,
+//!   `APPDATA` and `LOCALAPPDATA`, so tools can resolve standard paths.
+//!   No Metro token is ever passed.
 //! - stdout and stderr are each kept up to [`MAX_STREAM_BYTES`], with a note
 //!   giving the full size.
 //! - The command runs in its own process group (Windows: a job object).
@@ -273,6 +273,7 @@ fn exit_text(s: &std::process::ExitStatus) -> String {
     "unknown".into()
 }
 
+#[cfg(unix)]
 pub(super) fn keep(cmd: &mut tokio::process::Command, name: &str) {
     if let Some(v) = std::env::var_os(name).filter(|v| !v.is_empty()) {
         cmd.env(name, v);
@@ -729,21 +730,9 @@ pub(super) mod platform {
         // `/d`: no AutoRun commands. `/s /c "..."`: the command line as is.
         cmd.raw_arg(format!("/d /s /c \"{command}\""))
             .env_clear()
+            .envs(crate::windows_env::inherited())
             .current_dir(dir_path)
             .creation_flags(CREATE_NO_WINDOW);
-        for name in [
-            "PATH",
-            "USERPROFILE",
-            "LANG",
-            "SystemRoot",
-            "windir",
-            "ComSpec",
-            "PATHEXT",
-            "TEMP",
-            "TMP",
-        ] {
-            super::keep(&mut cmd, name);
-        }
         cmd.env("TERM", "dumb").env("METRO_SPACE_ROOT", dir_path);
         cmd
     }
@@ -909,8 +898,36 @@ mod windows_tests {
         )
         .await;
         assert!(ok && out.contains("set"), "{out}");
-        let (_, out) = cmd("if defined USERNAME (echo leaked) else (echo clean)", 30).await;
+        let (_, out) = cmd(
+            "if defined METRO_RUNNER_TOKEN (echo leaked) else (echo clean)",
+            30,
+        )
+        .await;
         assert!(out.contains("clean"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn windows_env_reaches_the_foreground_shell_and_background_task() {
+        let t = tempfile::tempdir().unwrap();
+        let f = super::super::folder::open_dir_path(t.path()).unwrap();
+        for key in ["SystemDrive", "APPDATA", "LOCALAPPDATA"] {
+            let present = std::env::var_os(key).is_some_and(|v| !v.is_empty());
+            let line = format!("if defined {key} (echo present) else (echo absent)");
+            let expected = if present { "present" } else { "absent" };
+            let (ok, out) = cmd(&line, 30).await;
+            assert!(ok && out.lines().any(|l| l == expected), "{key}: {out}");
+            let out = platform::task_command(&line, &f, t.path())
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .any(|l| l == expected),
+                "background shell: unexpected result for {key}"
+            );
+        }
     }
 
     #[tokio::test]
