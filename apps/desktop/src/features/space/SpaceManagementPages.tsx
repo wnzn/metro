@@ -3,7 +3,7 @@ import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { activeRoom, activeSpaceId, apiClient, mainPlace, me, openSettings } from "../../store";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, SettingsPageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
 import { desktopOnly } from "../../platform";
 import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools/localTools";
@@ -30,10 +30,10 @@ export function MembersPage() {
     if (await changeMember("add", newId())) newId.set("");
   };
   return (
-    <PageLayout testID="space-members" pad={pad()} gap={6} footer={
+    <SettingsPageLayout testID="space-members" footer={
       rosterError() || memberNotice() ? <Column gap={2}>
         <If when={rosterError()}>
-          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try again" onPress={() => void loadMembers()} />} />}
+          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try Again" onPress={() => void loadMembers()} />} />}
         </If>
         <If when={memberNotice()}>
           {(n) => <Banner variant="inline" tone={n().ok ? "success" : "danger"} message={n().message} testID={n().ok ? "manage-notice" : "manage-error"} />}
@@ -41,8 +41,8 @@ export function MembersPage() {
       </Column> : undefined
     }>
       <PageHeader title="Members" scope={scope} subtitle={isSettingsOwner() ? "See who's in this Space and manage access." : ownerOnly} />
-      <SettingsGroup title="People in this Space" testID="members-card">
-        <If when={roster()} else={<If when={!rosterError()}><SettingRow label="Loading members…" /></If>}>
+      <SettingsGroup title="People in This Space" testID="members-card">
+        <If when={roster()} else={<If when={!rosterError()}><SettingRow label="Loading Members…" /></If>}>
           {(list) => (
             <Column testID="members-list" padY={2}>
               <DataTable rowHeader="Person" accessibilityLabel="People in this Space"
@@ -77,19 +77,19 @@ export function MembersPage() {
           )}
         </If>
         <If when={isSettingsOwner()}>
-          <SettingRow label="Add member by user ID" description="Ask the person to use Copy ID in their account menu." stacked>
+          <SettingRow label="Add Member by User ID" description="Ask the person to use Copy ID in their account menu." stacked>
             <Row gap={2} align="center">
               <Column grow>
                 <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
                   placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
               </Column>
-              <Action testID="add-member" label="Add member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
+              <Action testID="add-member" label="Add Member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
                 disabled={!!memberBusy()} variant="secondary" onPress={() => void submit()} />
             </Row>
           </SettingRow>
         </If>
       </SettingsGroup>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -106,13 +106,13 @@ export function RunnerPage() {
   const showLocalFeedback = () => isSettingsOwner() && runnerAdvanced();
   const reveal = dedicatedRevealIsCurrent;
   return (
-    <PageLayout testID="space-runner" pad={pad()} gap={6} footer={
+    <SettingsPageLayout testID="space-runner" footer={
       !reveal() && (runnerError() || runnerInventoryError() || runnerNotice() || (showLocalFeedback() && (localToolsError() || localToolsNotice()))) ? <Column gap={2}>
         <If when={runnerError()}>
-          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try again" onPress={() => void loadRunner()} />} />}
+          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try Again" onPress={() => void loadRunner()} />} />}
         </If>
         <If when={isSettingsOwner() ? runnerInventoryError() : null}>
-          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try again" onPress={() => void loadRunnerInventory()} />} />}
+          {(message) => <Banner variant="inline" tone="danger" message={message()} action={<Action label="Try Again" onPress={() => void loadRunnerInventory()} />} />}
         </If>
         <If when={runnerNotice()}>
           {(n) => <Banner variant="inline" tone={n().ok ? "success" : "danger"} message={n().message} testID={n().ok ? "manage-notice" : "manage-error"} />}
@@ -137,7 +137,7 @@ export function RunnerPage() {
               <Badge testID="space-runner-status" tone={badge().tone} label={badge().label} />
             </SettingRow>
             <If when={runner()}>
-              {(assigned) => <SettingRow label="Runner platform" testID="runner-platform-row"
+              {(assigned) => <SettingRow label="Runner Platform" testID="runner-platform-row"
                 description={`${assigned().name} · ${runnerPlatformLabel(assigned().platform)}`} />}
             </If>
             <If when={runner()?.kind === "registered" ? spaceSettingsFor() : null}>
@@ -162,7 +162,7 @@ export function RunnerPage() {
       }>
         <TokenReveal />
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -197,7 +197,7 @@ function ChooseRunner() {
       Number(a.visibility === "organization") - Number(b.visibility === "organization"));
   };
   return (
-    <SettingsGroup title="Choose a runner" description={isSettingsOwner() ? "One runner per Space. A registered runner works in its own folder for this Space." : ownerOnly}>
+    <SettingsGroup title="Choose a Runner" description={isSettingsOwner() ? "One runner per Space. A registered runner works in its own folder for this Space." : ownerOnly}>
       <If when={registered()}>
         {(r) => (
           <ConnectionItem testID="attached-runner" name={r().name} tags={[visibilityTag(r())]}
@@ -210,15 +210,15 @@ function ChooseRunner() {
         )}
       </If>
       <If when={runner()?.kind === "dedicated"}>
-        <SettingRow label="Dedicated runner" description={isSettingsOwner() ? "To choose a registered runner, revoke the dedicated token in Advanced first." : "The dedicated token serves this Space only."} />
+        <SettingRow label="Dedicated Runner" description={isSettingsOwner() ? "To choose a registered runner, revoke the dedicated token in Advanced first." : "The dedicated token serves this Space only."} />
       </If>
       <If when={runner() === undefined}>
-        <SettingRow label={runnerError() ? "Assignment not confirmed" : "Loading this Space's runner…"} />
+        <SettingRow label={runnerError() ? "Assignment Not Confirmed" : "Loading This Space's Runner…"} />
       </If>
       <If when={runner() === null}>
         <Column testID="attach-runner-list">
-          <If when={isSettingsOwner()} else={<SettingRow label="No runner" />}>
-            <SettingRow label="Registered runners" description="Choose one of your personal runners or an organization runner.">
+          <If when={isSettingsOwner()} else={<SettingRow label="No Runner" />}>
+            <SettingRow label="Registered Runners" description="Choose one of your personal runners or an organization runner.">
               <Action testID="open-runner-settings" label="Open Runners" variant="ghost" onPress={() => {
                 closeSpaceSettings();
                 openSettings("runners");
@@ -226,15 +226,15 @@ function ChooseRunner() {
             </SettingRow>
             <If when={runnerSnapshot()?.legacy || runnerInventory()?.attachIfEmpty === false}
               else={
-                <If when={runnerInventory()} else={<If when={!runnerInventoryError()}><SettingRow label="Loading runners…" /></If>}>
-                  <If when={list().length > 0} else={<SettingRow label="No runners you can attach yet" description="Add a runner in Settings › Runners." />}>
+                <If when={runnerInventory()} else={<If when={!runnerInventoryError()}><SettingRow label="Loading Runners…" /></If>}>
+                  <If when={list().length > 0} else={<SettingRow label="No Runners You Can Attach Yet" description="Add a runner in Settings › Runners." />}>
                     <Each of={list()} key={(r) => r.id}>
                       {(r) => <AttachRunner runner={r()} />}
                     </Each>
                   </If>
                 </If>
               }>
-              <SettingRow testID="space-runner-attach-unsupported" label="Attachment unavailable"
+              <SettingRow testID="space-runner-attach-unsupported" label="Attachment Unavailable"
                 description="This server doesn't support attaching only to Spaces without a runner." />
             </If>
           </If>
@@ -276,7 +276,7 @@ function GuardedRemovalUnavailable(props: { tokenChange?: boolean }) {
   return (
     <Column gap={1} testID={props.tokenChange ? "space-runner-token-change-unavailable" : "space-runner-removal-unavailable"}>
       <Label variant="caption" color="muted">{props.tokenChange ? "Guarded token changes are unavailable." : "Safe removal is unavailable for this assignment."}</Label>
-      <Action label="Refresh status" variant="ghost" disabled={busy()} onPress={() => void loadRunner()} />
+      <Action label="Refresh Status" variant="ghost" disabled={busy()} onPress={() => void loadRunner()} />
     </Column>
   );
 }
@@ -286,18 +286,18 @@ function DedicatedAndLocalTools() {
   const tokenChanges = () => runnerSnapshot()?.guardedTokenChanges;
   return (
     <Column gap={3}>
-      <SettingsGroup title="Dedicated token" description="Pair a runner that serves only this Space. A new token is shown once.">
+      <SettingsGroup title="Dedicated Token" description="Pair a runner that serves only this Space. A new token is shown once.">
         <If when={runner() === null}>
-          <SettingRow label="No dedicated token">
+          <SettingRow label="No Dedicated Token">
             <If when={tokenChanges()} else={<GuardedRemovalUnavailable tokenChange />}>
-              <Action testID="issue-runner-token" label="Issue dedicated token" busyLabel="Issuing…" busy={runnerBusy() === "issue"}
+              <Action testID="issue-runner-token" label="Issue Dedicated Token" busyLabel="Issuing…" busy={runnerBusy() === "issue"}
                 disabled={busy()} onPress={() => void changeRunner({ kind: "issue" })} />
             </If>
           </SettingRow>
         </If>
         <If when={runner()?.kind === "dedicated"}>
           <Column testID="dedicated-runner">
-            <SettingRow label="Rotate the token" description="The old token stops working. The runner needs the new one." stacked>
+            <SettingRow label="Rotate the Token" description="The old token stops working. The runner needs the new one." stacked>
               <If when={tokenChanges() ? runner()?.assignmentRevision : undefined} else={<GuardedRemovalUnavailable tokenChange />}>
                 {(revision) => (
                   <ConfirmInline testID="issue-runner-token" triggerLabel="Rotate…" confirmLabel="Rotate the token"
@@ -307,7 +307,7 @@ function DedicatedAndLocalTools() {
                 )}
               </If>
             </SettingRow>
-            <SettingRow label="Revoke the token" stacked>
+            <SettingRow label="Revoke the Token" stacked>
               <If when={runner()?.assignmentRevision} else={<GuardedRemovalUnavailable />}>
                 {(revision) => (
                   <ConfirmInline testID="revoke-runner-token" triggerLabel="Revoke…" confirmLabel="Revoke token"
@@ -319,10 +319,10 @@ function DedicatedAndLocalTools() {
           </Column>
         </If>
         <If when={runner()?.kind === "registered"}>
-          <SettingRow label="Not in use" description="This Space already has a registered runner. Detach it before issuing a dedicated token." />
+          <SettingRow label="Not in Use" description="This Space already has a registered runner. Detach it before issuing a dedicated token." />
         </If>
         <If when={runner() === undefined}>
-          <SettingRow label="Waiting for runner status" />
+          <SettingRow label="Waiting for Runner Status" />
         </If>
       </SettingsGroup>
       {/* Local tools run in the desktop app on this computer. */}

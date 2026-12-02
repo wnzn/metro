@@ -536,7 +536,7 @@ test("a verified check cannot re-offer a stage with a recorded verification fail
   };
   await app.press("id:update-check");
   await app.waitUntil(() => f.count("check") === 1);
-  await app.waitFor("text:Check again");
+  await app.waitFor("text:Check Again");
   expect(app.shows("id:update-restart")).toBe(false);
   expect(app.shows("id:h-update-available")).toBe(false);
   await app.press("id:update-dismiss-outcome");

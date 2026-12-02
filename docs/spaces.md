@@ -226,7 +226,7 @@ is in [settings.md](settings.md#which-model-a-run-uses).
 
 Open [Space settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
-**Runner**, **Agents**, and **Your preferences** in one window.
+**Runner**, **Agents**, and **Your Preferences** in one window.
 
 ## Messages and addressing
 

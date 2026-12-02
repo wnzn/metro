@@ -165,7 +165,7 @@ test("an approval shows the exact origin and lets you allow for this run without
 
   await app.press("id:browser-approval-settings:ba-a");
   await app.waitFor("id:websearch-settings");
-  await app.waitFor("id:browser-settings >> text:Agent browser");
+  await app.waitFor("id:browser-settings >> text:Agent Browser");
   expect(app.storage()["probe.decision.ba-a"]).toBeUndefined();
   await app.press("id:settings-close");
   await app.waitFor("id:browser-approval:ba-a");
@@ -178,4 +178,35 @@ test("an approval shows the exact origin and lets you allow for this run without
   await app.press("id:browser-approval-deny:ba-c");
   await app.waitUntil(() => app.storage()["probe.decision.ba-c"] === "deny");
   await app.waitFor("id:browser-approval:ba-c", { state: "gone" });
+});
+
+test("an agent asking to use an open tab shows the tab's title and origin; Allow lends it, Take over and Resume pause it, Release hands it back and it stays open", async () => {
+  const app = await signIn("./TabApprovalProbe.fixture.tsx");
+  await webTab(app);
+  await app.waitFor("id:browser-approval:ba-tab");
+  expect(app.texts()).toContain("Let the agent use this open tab?");
+  expect(app.shows("id:browser-approval-tab:ba-tab")).toBe(true);
+  expect(app.texts()).toContain("Inbox");
+  expect(app.shows("label:Copy https://mail.example.com")).toBe(true);
+  expect(app.shows("id:browser-approval-allow:ba-tab")).toBe(true);
+  // Nothing is lent until the person allows it.
+  expect(app.shows("id:browser-agent-bar")).toBe(false);
+  await app.press("id:browser-approval-allow:ba-tab");
+  await app.waitUntil(() => app.storage()["probe.decision.ba-tab"] === "approve");
+  await app.waitUntil(() => app.storage()["probe.bound"] === "yes");
+  await app.waitFor("id:browser-agent-bar");
+  expect(app.texts()).toContain("Your tab · lent to Scout");
+  expect(app.shows("id:browser-take-over")).toBe(true);
+  expect(app.shows("id:browser-lent-release")).toBe(true);
+  expect(app.shows("label:Agent tab: Inbox")).toBe(true);
+  await app.press("id:browser-take-over");
+  await app.waitFor("id:browser-resume");
+  expect(app.texts()).toContain("You took over. Scout waits until you resume or release this tab.");
+  await app.press("id:browser-resume");
+  await app.waitFor("id:browser-take-over");
+  await app.press("id:browser-lent-release");
+  await app.waitFor("id:browser-agent-bar", { state: "gone" });
+  // The tab is still there, the person's again (no agent mark).
+  expect(app.shows("label:Close Inbox")).toBe(true);
+  expect(app.shows("label:Agent tab: Inbox")).toBe(false);
 });

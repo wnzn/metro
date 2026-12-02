@@ -2,10 +2,10 @@
 
 > **Released in Metro 0.5.0.** Use matching desktop and server releases.
 
-**Settings → Web search** shows whether your computer is ready, lets you
+**Settings → Web Search** shows whether your computer is ready, lets you
 turn web search off, and lets you enable, reorder, test, or add keys to
 providers. The switch and provider choices are local, not shared from the
-server. The switch is on by default with a notice; **Got it** acknowledges
+server. The switch is on by default with a notice; **Got It** acknowledges
 that notice, not a requirement to authorize each search.
 
 For each permitted search or fetch, the Metro server picks the run
@@ -21,7 +21,7 @@ device is chosen.
   default for new agents, and a one-time upgrade turns them on for every
   existing agent; the owner can still turn them off. While they're off,
   the agent is told so and where the owner can turn them on.
-- **In Personal Chat:** **Allow web search in personal Chat** is a
+- **In Personal Chat:** **Allow Web Search in Personal Chat** is a
   separate account preference on that server, **off by default**. It
   permits both search and fetch. Turning it on doesn't change the switch
   on this computer or any Space permissions. Clients can read or set it
@@ -70,7 +70,7 @@ user on Windows. They are never shown again or sent to the Metro server.
 A key goes only to its own provider. **Remove key** returns a provider
 that supports keyless use to that mode. An empty key field doesn't save
 a change. If a provider rejects a saved key, Metro doesn't retry it
-without the key. Replace or remove the key, or use **Try again now** to
+without the key. Replace or remove the key, or use **Try Again Now** to
 clear the recorded pause or rejection.
 
 Metro tries the next eligible provider on a limit, exhausted credits,
@@ -158,7 +158,9 @@ reports; desktop monitoring isn't included in update checks.
 
 ## The agent browser
 
-*Introduced in Metro 0.7.1; public browsing since 0.7.3.*
+*Introduced in Metro 0.7.1; public browsing since 0.7.3. Local and private
+sites, open tabs and unlimited tabs are in the source after 0.7.4, not
+released.*
 
 When you ask an agent to open a public
 HTTPS page (for example, “Open `https://www.google.com` in Metro’s Web
@@ -170,8 +172,8 @@ exploitation or unattended browsing.
 
 **Who allows it.** **Browse in Web** is on by default
 for Space agents. The Space owner can turn it off in **Space settings →
-Agents**. **Allow the browser in personal Chat** is also on by default;
-you can turn it off in **Settings → Web search → Agent browser**. Neither
+Agents**. **Allow the Browser in Personal Chat** is also on by default;
+you can turn it off in **Settings → Web Search → Agent Browser**. Neither
 switch overrides the requester's browser policy. On upgrade, Metro adds
 **Browse in Web** once to readable saved tool lists and turns on the Chat
 switch once for existing accounts: older versions couldn't distinguish a
@@ -189,30 +191,92 @@ for each Space:
   host and port) per run in Web. **Allow for this run** does not save the
   site or cover a different origin or a later run. A stored legacy
   `allow` choice still asks. **Browser settings…** opens **Settings →
-  Web search → Agent browser** without approving the request.
+  Web Search → Agent Browser** without approving the request.
 - **Allow always:** An enabled agent can open any public HTTPS site
-  without asking, including sites a page links to. Pages can try to steer
-  the agent, and what it types or opens can send parts of your conversation
-  to those sites, for example in a form or a URL. Choose **Ask every time**
-  if you want to review each site. Configured private sites still ask.
-  A scheduled prompt can also browse public sites without asking while
+  without asking, including sites a page links to. While **Local and
+  Private Sites** is on, it also covers sites on this computer and
+  network (below), and the agent can act in any tab you have open,
+  including ones you are signed in to (see **Open tabs**). Pages can try
+  to steer the agent, and what it types or opens can send parts of your
+  conversation to those sites, for example in a form or a URL. Choose
+  **Ask every time** if you want to review each site and each tab. A
+  scheduled prompt can also browse public sites without asking while
   your desktop app is in the foreground. Switching back to **Ask every
   time** does not turn earlier automatic grants into approvals. If Metro
   can't read your browser policy, it pauses automatic actions and asks
   before opening instead. It doesn't close tabs on a failed read. An
   action already sent to a page can't be undone.
 
-**Saved sites.** The list stays on this computer. Public sites do not
-need to be on it. For a private development site you control, save its
-exact origin (such as `http://localhost:3000`) or configure it in
-`METRO_BROWSER_DEV_ORIGINS`, then approve it in Web for the run. If you
-omit the scheme, Metro chooses HTTP for a recognized private host or
-HTTPS otherwise. A path, query or fragment is refused. The optional
-device list has a storage size limit, not a fixed number of sites.
-The legacy environment list is read-only in Settings and retains its
-32-entry, all-or-nothing validation. Saving a site never approves a run.
-Removing a private site prevents new approval requests for it on this
-desktop; it doesn't revoke approval already granted to a running run.
+**Local and Private Sites** (on by default; in the source, not released). With it
+on, agents can open `localhost`, loopback and private-range addresses
+(`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`), link-local addresses, names
+ending in `.local`, `.lan`, `.internal` or `.home.arpa`, and Tailscale
+(`*.ts.net`) hosts, over HTTP or HTTPS, with no saved site and no
+environment setting. They follow your policy exactly like public sites:
+**Ask every time** asks once per site and run, and **Allow always** opens
+them without asking. Turn it on or off for yourself in **Settings → Web
+search → Agent browser**, with an override for each Space (only you can
+change your own). That reaches routers, admin pages and dev servers on
+this computer's network, so turn it off if you don't want agents there.
+With it off, an agent's request for such an address is refused and the
+reason names **Local and Private Sites**, unless you saved that exact site
+(below), which then asks every time as in 0.7.4. Metro recognizes local
+hosts from the address or name alone, not DNS (see **Where it can go**).
+The upgrade turns it on once for everyone; later choices stick. A
+desktop without this change keeps the 0.7.4 rule (a saved site, asked every
+time) whatever the setting says.
+
+**Saved sites.** The list stays on this computer. Public sites, and local
+sites while **Local and Private Sites** is on, do not need to be on it.
+With the setting off, you can still save a site's exact origin (such as
+`http://localhost:3000`) or configure it in `METRO_BROWSER_DEV_ORIGINS`,
+and the agent can then ask to open it in Web for the run. If you omit
+the scheme, Metro chooses HTTP for a recognized private host or HTTPS
+otherwise. A path, query or fragment is refused. The optional device
+list has a storage size limit, not a fixed number of sites. The legacy
+environment list is read-only in Settings and retains its 32-entry,
+all-or-nothing validation. Saving a site never approves a run. Removing
+a site prevents new approval requests for it on this desktop while the
+setting is off; it doesn't revoke approval already granted to a running
+run.
+
+**Open tabs** (in the source, not released). An agent can see which tabs you
+have open and use one of them, for example “click the Sign up button on my
+open tab”. `browser_tabs` lists each tab's number, who opened it (you, this
+run, or another agent's run), whether you're looking at it, its site and,
+depending on your policy, its title. It never returns page text. What it
+shares:
+
+- **Ask every time:** the number, owner, site and whether it's selected.
+  A title is shared only for a tab you approved for this run (and for tabs
+  of agent runs). The approval card shows you the title.
+- **Allow always:** titles too.
+- **Off:** the tools are refused.
+- **Local and Private Sites off** (or your settings can't be read): the
+  address of a tab you opened at a local or private site is withheld.
+
+The list goes to the model answering the run, so whoever owns a shared
+model connection can see it. The conversation's activity records only
+how many tabs were listed, and the approval record keeps the kind and the
+site, never the tab's title.
+
+`browser_use_tab` takes one tab for the run, and the agent's other browser
+actions then work in that tab. Taking a tab follows your policy: **Off**
+refuses it, **Ask every time** shows one card per tab and run with the
+tab's title and site (**Allow for this run** doesn't remember the tab for
+later runs), and **Allow always** takes it without asking, including a
+tab you are signed in to. Approving a tab covers that tab at that site
+only: it doesn't let the agent open other pages there, and approving a
+site doesn't let the agent take your tab. The tab shows the agent's mark
+while it's lent. **Take over** pauses the agent and **Resume** lets it
+carry on; **Release** hands the tab back at once. It also goes back when
+the run ends or if you withdraw **Allow always**. The tab stays open in
+every case, and nothing about the lending is stored. The agent still can't
+type into password fields, read screenshots or run its own scripts; if
+the tab leaves the site you approved, the agent stops there. Metro doesn't
+hook a lent page, so `browser_console` isn't available for it. When an
+agent opens a page while it has a lent tab, Metro never navigates your tab:
+it returns the tab to you and opens a new one.
 
 **Desktop support.** **Ready** doesn't require a saved site. The app
 checks that the WebView can answer its message bridge; where it can't,
@@ -232,8 +296,8 @@ With the default set to **Allow always**, a 0.7.2 desktop can't load
 browser settings and still asks before each site. Use an up-to-date
 desktop or the web app to change the setting.
 
-- **Where it can go.** Public browsing requires HTTPS; a configured
-  private development site can use HTTP or HTTPS. A bare public address
+- **Where it can go.** Public browsing requires HTTPS; local and private
+  sites (above) can use HTTP or HTTPS. A bare public address
   such as `google.com` gets HTTPS, both in the address field and when an
   agent opens it. Local addresses eligible for plain HTTP default to HTTP.
   Metro classifies
@@ -247,7 +311,7 @@ desktop or the web app to change the setting.
   origin, the agent must open it explicitly under your policy. Site
   approvals and automatic grants expire when the run ends.
 - **Watching and taking over.** The agent's tab is marked and says which
-  agent uses it. Under **Allow always**, the agent's first page opens
+  agent uses it (a tab you lent says so). Under **Allow always**, the agent's first page opens
   the inspector's Web tab. Agent actions require the tab in the foreground.
   **Take over** pauses the agent: its next actions wait up
   to 20 seconds for **Release**, then fail. Tabs use the platform's
@@ -259,9 +323,12 @@ desktop or the web app to change the setting.
   Native download staging and cleanup haven't been verified.
   Your manual tabs keep their pages across inspector and conversation
   changes. Unstyled pages use a light canvas, even when Metro is dark.
-  Metro does not change a page's own theme. If all four slots are in use,
-  close a tab before opening another. Metro never replaces a tab to make
-  room. Signing out closes all tabs.
+  Metro does not change a page's own theme. There is no limit on tabs;
+  the tab strip scrolls, and tabs stay open until you close them,
+  including a finished run's. An agent that opens several sites in one run
+  gets a tab for each site (opening a site it already has goes back to
+  that tab). Metro never replaces a tab to make room. Signing out
+  closes all tabs.
 - **Supervision limit.** In a Linux GTK/Xvfb fixture of 0.7.1, hiding and
   showing a WebView could leave the displayed page on the old frame even
   after the URL, title and document changed. In the source, hidden tabs

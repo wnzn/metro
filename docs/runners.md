@@ -18,7 +18,7 @@ Space on that computer, with no check, MCP or commands. They're offered
 only when the Space has no runner, and they never replace one. See
 [apps/desktop/README.md](../apps/desktop/README.md#local-tools-on-this-computer).
 **The desktop app also has a runner built in** (released in 0.6.2):
-**Settings → Runners → This computer's runner → Set up** makes it
+**Settings → Runners → This Computer's Runner → Set Up** makes it
 your personal registered runner for the server you're signed in to, and it
 runs while Metro is open. Since 0.6.3, it also writes files and runs shell
 commands. See [install.md](install.md#the-desktops-own-runner). Everything else on this
@@ -296,8 +296,8 @@ checks this at startup and refuses to run on an older kernel.
 ### 1. Register the runner and save its credential
 
 In the desktop app, open **Settings → Runners**, give the runner a name,
-choose **Who can attach it** (personal, or organization if you're an org
-admin), and click **Add runner**. Or call `POST /v1/runners`. The credential
+choose **Who Can Attach It** (personal, or organization if you're an org
+admin), and click **Add Runner**. Or call `POST /v1/runners`. The credential
 is shown **once**.
 
 Save it without putting it on the screen or in your shell history. In
@@ -427,9 +427,9 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - `docker rm -f metro-registered-runner` stops the runner. The volume and its
   checkouts stay.
-- **Rotate token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
+- **Rotate Token…** in **Settings → Runners** (`POST /v1/runners/{id}/token`;
   since 0.7.0, it's in the runner's ⋯ menu, beside
-  **Delete runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
+  **Delete Runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every
   Space. Detaching it from one Space affects only that Space. Either way,

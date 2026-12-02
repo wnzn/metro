@@ -1590,7 +1590,7 @@ test("managed runner updates require confirmation, report denial and accepted pr
   await app.clock!.runFor(5100);
   await app.waitFor(`id:runner-update-failed:${mine.id}`);
   expect(text(app)).toContain("Build box: The runner could not verify the release. Last reported version: v0.4.0.");
-  expect(text(app)).toContain("Try again…");
+  expect(text(app)).toContain("Try Again…");
   expect(posts()).toHaveLength(2);
 
   await app.press(id);

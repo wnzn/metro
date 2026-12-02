@@ -5,10 +5,10 @@ In 0.5.0, **Settings** opens over the app and groups its pages as follows:
 | Group | Pages |
 | --- | --- |
 | **You** | [Profile](spaces.md#profiles), Model connections, [Model choices](system-one.md#use-case-routing), [Runners](runners.md) |
-| **This computer** | [Web search](web-search.md), [Appearance](#appearance) |
+| **This Computer** | [Web search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & updates](updates.md) |
 
-Open **Settings** from the sidebar. **Model connections** also holds
+Open **Settings** from the sidebar. **Model Connections** also holds
 **Documents & media**, where you choose the media model that indexes and
 searches your files ([library.md](library.md#in-the-desktop-app)). That
 choice was checked in a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). Your account is in the sidebar's account row.
@@ -26,14 +26,14 @@ This page also covers the server settings that operators set behind them.
 
 - **Settings → Metro in Chat** controls [which Spaces Metro may use in
   Chat](released-0.6.0.md#metro-in-chat).
-- **Settings → Model choices → Conversation summaries** controls
+- **Settings → Model Choices → Conversation summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
-  you start. **Space classification** has a
+  you start. **Space Classification** has a
   [new threshold and disclosure](system-one.md#classification-since-060).
-- The model list's **Context size…** lets connection owners set the
+- The model list's **Context Size…** lets connection owners set the
   context window used to estimate when to summarize.
 
-## Adding a connection in Settings → Model connections
+## Adding a connection in Settings → Model Connections
 
 As seen in the 0.2.0 Linux candidate:
 
@@ -58,7 +58,7 @@ The ways map to the provider ids below: the `device-*` kinds run on your
 device, and the others are [server-stored API profiles](#server-stored-api-profiles).
 The [screenshot](screenshots/settings-providers.png), retaken on
 2026-11-30 from the 0.7.0 source, shows **Settings → Model
-connections** with **Add connection** and one Chat connection to a local
+connections** with **Add Connection** and one Chat connection to a local
 test endpoint, the default.
 
 ## Which model a run uses
@@ -100,7 +100,7 @@ before it can be the default.
   that capability (with a model) the default. You can change the default at
   any time.
 - **When nothing can answer** (no chat connection of your own, none shared
-  with you, and no operator model), the desktop's **Model connections** page
+  with you, and no operator model), the desktop's **Model Connections** page
   shows an *Add a model to start chatting* card with the ways this server
   offers.
 - **Per-message choice.** In the 0.2.0 release this exists only in personal
@@ -273,7 +273,7 @@ key. The server relays each request to your machine and the answer back.
 > desktop app includes a device bridge that serves device connections while
 > it's open, so there's no separate program or terminal. A packaged smoke of
 > that bridge with the bundled server passed. In the packaged app you pair
-> with **Connect this device**, and later use **Manage connection**.
+> with **Connect This Device**, and later use **Manage connection**.
 > Verified in a packaged Linux build against a local test endpoint
 > ([acceptance](acceptance.md)): you consent before pairing, you never see
 > or enter a device token, only the models you approve are offered, and
@@ -300,9 +300,9 @@ agent loop, on the Space's runner as usual, and never on your device.
 
 ### Create the connection and its device token
 
-In **Settings → Model connections**, add a connection with a way to connect
+In **Settings → Model Connections**, add a connection with a way to connect
 that runs on your device (a `device-*` provider). In the packaged app,
-click **Connect this device**; the app pairs itself and never shows you the
+click **Connect This Device**; the app pairs itself and never shows you the
 token. Development builds without the launcher instead offer **New device
 token**. The token starts with `metro_pc_`. It's shown **once**, masked
 unless you click **Show**, and the server keeps only a hash. Only the
@@ -509,7 +509,7 @@ computer** ([voice.md](voice.md#on-this-computer)).
 - **The key is optional** and kept on your computer, sent only to that
   endpoint.
 - **Models:** add the endpoint's model ids by hand; if it answers
-  `GET /models`, **Refresh models** lists them. A failed listing is shown
+  `GET /models`, **Refresh Models** lists them. A failed listing is shown
   as an error; it never stands in for the models you approved.
 - **Sizes:** the relay takes a recording up to the server's own voice
   limit (20 MiB) and an MP3 answer up to 8 MiB. Only these two operations
@@ -611,7 +611,7 @@ own list of the models that may be picked on it. The connection's `model`
 is its default model and is always one of its enabled models.
 
 - **Listed models are opt-out.** When the owner fetches a provider's list
-  (on create with `fetch_models`, or later with **Refresh models**), every
+  (on create with `fetch_models`, or later with **Refresh Models**), every
   listed model is added **enabled**, up to 1,000. The owner turns off the
   ones they don't want offered.
 - **Refresh** adds newly listed models, enabled, and marks models that are
@@ -655,12 +655,12 @@ on `PATCH` to clear it; omitting it keeps the saved value. Provider
 listings don't fill it and `POST /v1/providers` doesn't set it.
 Metro uses 32,000 tokens when the value is unknown.
 
-In the desktop app, **Model connections** groups your connections by
+In the desktop app, **Model Connections** groups your connections by
 capability (Chat, Decisions, Embeddings) in compact rows. A connection's
-details page has its **Models** (switches, names, **Make default**,
-**Refresh models**, **Add model** with thinking levels and wire for
+details page has its **Models** (switches, names, **Make Default**,
+**Refresh Models**, **Add Model** with thinking levels and wire for
 self-hosted endpoints), and its device, key, sharing and delete controls.
-The composer and **Model choices** use one searchable model picker, grouped
+The composer and **Model Choices** use one searchable model picker, grouped
 by provider, that shows each model's name with its id, whose connection it
 is, and the **Server model (operator)** when it applies.
 
@@ -839,7 +839,7 @@ unsure. A custom text still replaces it whole.
 
 ## Appearance
 
-**Settings → Appearance → Color scheme** offers **Dark** (the default),
+**Settings → Appearance → Color Scheme** offers **Dark** (the default),
 **Light** and **System**, which follows the operating system. A change applies
 at once, without a restart, and is remembered on that device
 ([screenshot](screenshots/settings-appearance.png)). The setting

@@ -1,6 +1,6 @@
 // Saved servers and switching workspaces from the account menu, headless:
 // two separate in-memory servers (A at the default loopback address, B at an
-// https address), and a fake launcher hosting "On this computer". Fake
+// https address), and a fake launcher hosting "On This Computer". Fake
 // tokens only.
 
 import { expect, open, test } from "nsh/test";

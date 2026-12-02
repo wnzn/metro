@@ -320,11 +320,11 @@ notification; muting a Space mutes all its rooms and threads.
   while Metro (or its tab) isn't in front. Each shows who wrote, where, and
   the start of the message (at most 140 characters), and opens the
   conversation when you press it. The web app asks the browser for
-  permission only when you press **Allow notifications**; the desktop app
+  permission only when you press **Allow Notifications**; the desktop app
   shows the same button while your system hasn't decided.
 - **In Spaces**: all messages, or only mentions and replies. Direct
   messages and Chat replies always count.
-- **Spaces**, **Direct messages**, **Chat replies**: turn each kind off.
+- **Spaces**, **Direct Messages**, **Chat Replies**: turn each kind off.
   Unread counts stay.
 
 See [Notifications settings](screenshots/settings-notifications.png).

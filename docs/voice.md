@@ -4,14 +4,14 @@
 > that supports it; updating the desktop app alone isn't enough.
 
 Metro can turn what you say into text in a message box (**dictation**) and
-read messages aloud (**Read aloud**). Both use model connections, like
+read messages aloud (**Read Aloud**). Both use model connections, like
 chat: your own, or one someone shared with you.
 
 ## Who hears what
 
 - **Dictation** sends your recording to the speech to text connection's
   endpoint. Only the text comes back, to you.
-- **Read aloud** sends the message's text to the text to speech
+- **Read Aloud** sends the message's text to the text to speech
   connection's endpoint. The audio comes back to you.
 - The Metro server does not store, log or index the recording, speech
   request text or generated audio. This does not change how Metro stores
@@ -22,7 +22,7 @@ chat: your own, or one someone shared with you.
   computer. The owner of a shared connection can see your requests and may
   also pay for what you use.
 - Every voice request goes through the Metro server, whichever option you
-  use, including **On this computer**: the server passes the recording or
+  use, including **On This Computer**: the server passes the recording or
   text to your computer and the answer back. It holds that job in memory
   only while it's open, and doesn't store it.
 
@@ -38,7 +38,7 @@ connection when the one you chose can't be used.
 | --- | --- | --- | --- |
 | **OpenAI** | OpenAI's API, called by the Metro server | OpenAI's own endpoint | Your OpenAI API key, stored encrypted on the server |
 | **Custom endpoint** | An OpenAI-compatible server, called by the Metro server | Exactly one of the URLs your operator approved; plain HTTP is allowed if the operator listed it | Optional, stored encrypted on the server |
-| **On this computer** (since 0.7.2) | An OpenAI-compatible server your computer can reach, called by the Metro desktop app on your computer | `https://`, or plain `http://` only to this computer (`localhost`, `127.0.0.1`, `::1`) | Optional, stored only on your computer |
+| **On This Computer** (since 0.7.2) | An OpenAI-compatible server your computer can reach, called by the Metro desktop app on your computer | `https://`, or plain `http://` only to this computer (`localhost`, `127.0.0.1`, `::1`) | Optional, stored only on your computer |
 
 ### OpenAI
 
@@ -63,7 +63,7 @@ can't use this option. Ask the operator to add the exact base URL (for
 example `http://whisper.internal:8000/v1`) to
 `METRO_PROVIDER_ALLOWED_BASE_URLS` and restart the server. If the server
 runs on your own computer and you just want to use a local speech server,
-**On this computer** needs no operator change.
+**On This Computer** needs no operator change.
 
 ### On this computer
 
@@ -88,9 +88,9 @@ local Whisper or text-to-speech server at `http://localhost:8000/v1`:
   endpoint. Choose **This endpoint needs no key** for a local server that
   takes none.
 - **Models are yours to add.** Add the model ids your server serves by
-  hand. If the endpoint answers `GET /models`, **Refresh models** can list
+  hand. If the endpoint answers `GET /models`, **Refresh Models** can list
   them instead; if it doesn't, adding them by hand is enough, and
-  **Refresh models** shows the endpoint's error rather than pretending the
+  **Refresh Models** shows the endpoint's error rather than pretending the
   list worked.
 - Speech to text sends the recording to `POST {base URL}/audio/transcriptions`;
   text to speech sends the text to `POST {base URL}/audio/speech` and
@@ -114,21 +114,21 @@ local Whisper or text-to-speech server at `http://localhost:8000/v1`:
 
 **Set it up in the desktop app:**
 
-1. In **Settings → Voice → Speech to text** (or **Text to speech**), press
-   **Set up…** next to **On this computer**, or in **Settings → Model
+1. In **Settings → Voice → Speech to Text** (or **Text to Speech**), press
+   **Set Up…** next to **On This Computer**, or in **Settings → Model
    connections** add a speech to text or text to speech connection and
-   choose **On this computer**.
-2. Press **Connect this device**, read what pairing means, enter the
+   choose **On This Computer**.
+2. Press **Connect This Device**, read what pairing means, enter the
    **Endpoint URL** (such as `http://localhost:8000/v1`) and agree. The
    app pairs itself; you never see a device token.
 3. Save the endpoint's key on this computer, or choose **This endpoint
    needs no key**.
-4. Add the model your server uses, or press **Refresh models** if it lists
+4. Add the model your server uses, or press **Refresh Models** if it lists
    them.
-5. Test it in **Settings → Voice** with **Record a test** or **Play a
+5. Test it in **Settings → Voice** with **Record a Test** or **Play a
    sample**, below.
 
-**The web app can't pair this computer.** Setting up **On this computer**
+**The web app can't pair this computer.** Setting up **On This Computer**
 needs the desktop app; the web app shows *Available in the desktop app*
 instead. Once a desktop app has paired it, the connection is relayed by the
 server like any other device connection, so it answers only while that
@@ -136,17 +136,17 @@ desktop app is open and online.
 
 ## Set it up
 
-1. In **Settings → Model connections**, add a speech to text or text to
+1. In **Settings → Model Connections**, add a speech to text or text to
    speech connection with one of the [options above](#choose-where-voice-runs).
    Your first connection of each kind becomes your default for it.
 2. In **Settings → Voice**:
-   - **Speech to text**: choose the connection (your default, or one you
-     can use) and press **Record a test** to see what comes back. Nothing
+   - **Speech to Text**: choose the connection (your default, or one you
+     can use) and press **Record a Test** to see what comes back. Nothing
      is sent to a conversation.
-   - **Text to speech**: choose the connection and a **voice** (empty uses
+   - **Text to Speech**: choose the connection and a **voice** (empty uses
      `alloy`; OpenAI offers alloy, ash, ballad, coral, echo, fable, nova,
      onyx, sage, shimmer and verse, and other endpoints list their own),
-     then **Play a sample**.
+     then **Play a Sample**.
 
 See [Text to speech settings](screenshots/settings-text-to-speech.png).
 
@@ -191,17 +191,17 @@ A development copy of the app run without its launcher shows no mic button.
 
 ## Read aloud
 
-Hover a message and press **Read aloud** (the speaker). Press it again, or
+Hover a message and press **Read Aloud** (the speaker). Press it again, or
 another message's, to stop. Long messages are read up to 4,096 characters;
 code blocks and link addresses are skipped.
 
-**Read agent replies aloud** (Settings → Voice → Text to speech, off by
+**Read Agent Replies Aloud** (Settings → Voice → Text to Speech, off by
 default) reads new agent replies in the conversation you're viewing,
 while Metro is in use. Leaving the conversation, opening Settings, losing
 access or making Metro inactive cancels automatic speech in that window.
 Turning the option off stops it in that window and prevents new automatic
 provider calls and pending playback on other signed-in clients; it doesn't
-remotely stop audio that already started playing. Manual **Read aloud**
+remotely stop audio that already started playing. Manual **Read Aloud**
 still works. Replies already there when you return are history and are not
 read. Cancelling cannot recall text already sent to the speech endpoint.
 
@@ -245,7 +245,7 @@ Without a usable connection both answer `409` with code `voice_not_set_up`.
   Linux (the Linux build reported "No microphone was found" on a headless
   machine, as it should), recording in a real browser, playback on each
   desktop platform, and real OpenAI or self-hosted Whisper endpoints.
-- **On this computer**: verified locally
+- **On This Computer**: verified locally
   with automated tests only ([acceptance.md](acceptance.md#source-only-voice-on-this-computer-2026-11-30-local-voice-lane-local)):
   the relay's per-operation bounds and its access checks when the device
   claims a job and when it answers, and a real `metro-server` with a real

@@ -56,10 +56,10 @@ export const spaceSourceKey = (spaceId: string) => `space:${spaceId}`;
 /** The sources the signed-in user may monitor here, in a fixed order. */
 export const monitoringSources = computed<MonitoringSource[]>(() => {
   const out: MonitoringSource[] = [];
-  if (desktopBridge()) out.push({ kind: "device", key: "device", label: "This computer" });
+  if (desktopBridge()) out.push({ kind: "device", key: "device", label: "This Computer" });
   if (connectedTo() && me()) out.push({ kind: "me", key: "me", label: "My Chat" });
   for (const s of spaces()) if (s.role === "owner") out.push({ kind: "space", key: spaceSourceKey(s.id), label: s.name, spaceId: s.id });
-  if (orgAdmin()) out.push({ kind: "instance", key: "instance", label: "This server (instance)" });
+  if (orgAdmin()) out.push({ kind: "instance", key: "instance", label: "This Server (Instance)" });
   return out;
 });
 

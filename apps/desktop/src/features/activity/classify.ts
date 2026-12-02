@@ -41,10 +41,12 @@ const TOOL_NAMES: Record<string, string> = {
   browser_console: "Read browser console",
   browser_back: "Go back in browser",
   browser_forward: "Go forward in browser",
+  browser_tabs: "List browser tabs",
+  browser_use_tab: "Use an open tab",
   metro_docs_find: "Search Metro docs",
   metro_docs_read: "Read Metro docs",
 };
-const BROWSER_TOOL = /^(browser_(?:open|snapshot|click|type|console|back|forward))(?=[: ]|$)/;
+const BROWSER_TOOL = /^(browser_(?:open|snapshot|click|type|console|back|forward|tabs|use_tab))(?=[: ]|$)/;
 
 /** "workspace.list" or the model's "workspace_list" → "List workspace"; unknown names are spelled out. */
 export function toolName(raw: string): string {
@@ -92,7 +94,9 @@ function browserApproval(k: string, text: string): Activity | null {
   if (k === "browser_approval") {
     const who = str((v.requested_by as Record<string, unknown> | null)?.name, 80) || "the person who asked";
     const agent = str(v.agent, 64) || "The agent";
-    const details = v.kind === "origin" && str(v.origin, 2048)
+    const details = v.kind === "tab" && str(v.origin, 2048)
+      ? `${agent} asked ${who} to use their open tab at ${str(v.origin, 2048)} in this run.`
+      : v.kind === "origin" && str(v.origin, 2048)
       ? `${agent} asked ${who} to test ${str(v.origin, 2048)} in this run.`
       : v.kind === "private" && str(v.url, 2048)
       ? `${agent} asked ${who} to open ${str(v.url, 2048)}, a private address.`

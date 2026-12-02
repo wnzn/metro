@@ -127,7 +127,7 @@ function Notes() {
 
 function SetUp(props: { r: InstalledRunner }) {
   return (
-    <SettingsGroup title="This computer's runner" description={DESCRIPTION} testID="installed-runner">
+    <SettingsGroup title="This Computer's Runner" description={DESCRIPTION} testID="installed-runner">
       <If when={props.r.detail}>
         {(d) => (
           <Column padX={4} padY={2}>
@@ -137,7 +137,7 @@ function SetUp(props: { r: InstalledRunner }) {
       </If>
       <Notes />
       <Row padX={4} padY={3} justify="end">
-        <Action testID="installed-runner-setup" label="Set up" busyLabel="Setting up…" variant="primary"
+        <Action testID="installed-runner-setup" label="Set Up" busyLabel="Setting up…" variant="primary"
           busy={installedBusy() === "setup"} disabled={!props.r.canSetUp || !!installedBusy() || runnerAttachBusy() || !!runnerBusy()}
           onPress={() => void setupInstalledRunner()} />
       </Row>
@@ -169,12 +169,12 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
   });
   return (
     <SettingsGroup
-      title="This computer's runner"
+      title="This Computer's Runner"
       description={DESCRIPTION}
       testID="installed-runner"
     >
       <SettingRow
-        label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not registered yet")}
+        label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not Registered Yet")}
         description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.\n${runnerPlatformLabel(registered()?.platform ?? r().platform)}`}
       >
         <Badge testID="installed-runner-state" tone={badge().tone} label={badge().label} />
@@ -190,7 +190,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       </If>
       <AttachPicks picks={props.picks} />
       <SettingRow
-        label="Folders on this computer"
+        label="Folders on This Computer"
         description={runnerSpaces().length ? "Each Space uses its own folder here unless you choose one. The Metro server keeps the choice. Changing it moves no files, fails jobs in flight and ends live background tasks. A personal Chat on this runner counts like a Space for its one-assignment rules."
           : installedFolderRefreshExhausted() ? "Couldn’t verify attached Spaces." : "Attached Spaces will appear here."}
         stacked
@@ -406,7 +406,7 @@ function StaleFolders() {
   };
   return (
     <If when={stale().length > 0}>
-      <SettingRow label="Folders for Spaces it no longer serves" testID="installed-runner-stale-folders" stacked
+      <SettingRow label="Folders for Spaces It No Longer Serves" testID="installed-runner-stale-folders" stacked
         description="Other Spaces can't use these folders until you clear them.">
         <Column gap={2}>
           <Each of={stale()} key={(f) => f.sid}>
@@ -414,7 +414,7 @@ function StaleFolders() {
               <Column gap={1} testID={`installed-runner-stale-folder:${f().sid}`}>
                 <Row align="center" gap={2} wrap>
                   <Column grow><Label variant="strong">{f().name}</Label></Column>
-                  <Action testID={`installed-runner-stale-default:${f().sid}`} label="Use default" busyLabel="Clearing…" variant="ghost"
+                  <Action testID={`installed-runner-stale-default:${f().sid}`} label="Use Default" busyLabel="Clearing…" variant="ghost"
                     busy={installedBusy() === `folder-clear:${f().sid}`} disabled={folderBusy()}
                     accessibilityLabel={`Clear the chosen folder for ${f().name}`}
                     onPress={() => void clearRunnerFolder(f().sid)} />
@@ -489,7 +489,7 @@ function AttachPicks(props: { picks: AttachSelection }) {
     return "Agents in the Spaces you choose work in their own folders on this computer.";
   };
   return (
-    <SettingRow label="Spaces without a runner" description={state()} stacked testID="runner-attach-list">
+    <SettingRow label="Spaces Without a Runner" description={state()} stacked testID="runner-attach-list">
       <If when={eligibleSpaces().length > 0}>
         <Column gap={2}>
           <Each of={eligibleSpaces()} key={(s) => s.id}>

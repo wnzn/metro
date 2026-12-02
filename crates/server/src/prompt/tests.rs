@@ -442,12 +442,16 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     let (offered, bytes) = text(Availability::Offered);
     assert!(offered.contains("browser_snapshot") && offered.contains("Never type credentials"));
     for rule in [
-        "public HTTPS (no saved site needed)",
-        "configured private development site the requester controls",
+        "public HTTPS or local and private sites",
+        "Local and Private Sites setting",
+        "no saved site needed",
         "foreground Metro desktop",
         "exact origin",
         "per-run approval",
-        "Allow always for public HTTPS; private origins always ask",
+        "Allow always, which covers public and local sites",
+        "browser_tabs lists their open tabs",
+        "browser_use_tab takes one for this run",
+        "Use only a tab they asked for",
         "reload or Take over; use refs only on that document",
     ] {
         assert!(offered.contains(rule), "missing browser rule: {rule}");

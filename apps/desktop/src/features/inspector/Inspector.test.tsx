@@ -1145,6 +1145,61 @@ test("Agent browser settings explicitly save Allow always and can switch back to
   await app.waitUntil(() => prefs.mode === "approve");
 });
 
+test("Web: there is no tab limit; ten tabs open and the strip stays usable", async () => {
+  const f = world();
+  standard(f);
+  const app = await signIn(f, { browser: true });
+  await openTab(app, "web");
+  await app.type("id:web-address-new", "localhost:3000");
+  await app.submit("id:web-address-new");
+  await app.waitFor("id:web-browser-url");
+  for (let i = 0; i < 9; i++) {
+    expect(app.enabled("id:browser-tab-new")).toBe(true);
+    await app.press("id:browser-tab-new");
+  }
+  expect(app.count("label:Close New tab")).toBe(9);
+  expect(app.count("label:Close 127.0.0.1:3000") + app.count("label:Close localhost:3000")).toBe(1);
+  // Still not full at ten.
+  expect(app.enabled("id:browser-tab-new")).toBe(true);
+  await app.press("id:browser-tab-new");
+  expect(app.count("label:Close New tab")).toBe(10);
+  expect(app.shows("id:browser-tabs-scroll")).toBe(true);
+});
+
+test("Agent browser settings: Local and Private Sites is on by default and saved per person and per Space", async () => {
+  const f = world();
+  let prefs: Record<string, unknown> = { personal_chat: true, mode: "approve", spaces: [], online: true, public_always_supported: true,
+    local_sites: true, local_sites_spaces: [], local_sites_supported: true };
+  const log = standard(f, {
+    "GET /v1/browser/prefs": () => ok(prefs),
+    "PUT /v1/browser/prefs": req => { prefs = { ...prefs, ...JSON.parse(req.body!) }; return ok(prefs); },
+    "PUT /v1/browser/spaces/acme/local-sites": req => {
+      const v = JSON.parse(req.body!).local_sites;
+      prefs = { ...prefs, local_sites_spaces: v === null ? [] : [{ space_id: "acme", local_sites: v }] };
+      return ok(prefs);
+    },
+  });
+  const app = await signIn(f);
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:websearch");
+  await app.waitFor("id:browser-local-sites");
+  expect(app.texts()).toContain("Local and Private Sites");
+  expect(app.texts().join(" ")).toContain("reaches routers, admin pages and dev servers on this computer’s network");
+  expect(app.texts().join(" ")).toContain("list your open tabs with their titles and act in any of them, including ones you’re signed in to");
+  expect(app.texts()).toContain("Local and Private Sites in Acme");
+  expect(app.texts()).toContain("As above (On)");
+  // Off for this person.
+  await app.press("id:browser-local-sites");
+  await app.waitUntil(() => prefs.local_sites === false);
+  expect(prefs).toMatchObject({ local_sites: false, mode: "approve", personal_chat: true });
+  await app.waitFor("text:As above (Off)");
+  // On in one Space, whatever the default says.
+  await app.press("id:browser-local-space:acme");
+  await app.press("text:On");
+  await app.waitUntil(() => JSON.stringify(prefs.local_sites_spaces) === JSON.stringify([{ space_id: "acme", local_sites: true }]));
+  expect(log.filter(r => r.method === "PUT" && r.path === "/v1/browser/spaces/acme/local-sites").map(r => r.body)).toEqual([{ local_sites: true }]);
+});
+
 // ---------------------------------------------------------------- Files
 
 test("Files: browse folders with a breadcrumb and preview text, with the truncation note", async () => {

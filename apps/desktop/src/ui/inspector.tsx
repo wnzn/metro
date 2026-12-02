@@ -5,7 +5,7 @@
 // every class and color decision is here or in theme/theme.json.
 
 import { announce, Clipboard, cleanup, effect, Image, Scroll, signal, Text, token, View, WebView, windowSize } from "nsh";
-import type { ImageAsset, JSX, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
+import type { ImageAsset, JSX, ScrollRef, ViewRef, WebViewDownload, WebViewNavigation, WebViewRef } from "nsh";
 import { Button, Menu, MenuItem } from "nsh/base";
 import backIcon from "./icons/inspector/back.svg";
 import externalIcon from "./icons/inspector/external.svg";
@@ -576,37 +576,60 @@ export function BrowserFrame(props: Testable & {
 
 export type BrowserTabItem = { id: string; title: string; agent: boolean; working: boolean };
 
-/** The browser's tabs: an agent's tab carries its mark (and a dot while it works); + opens one. */
+/** Where a tab starts in the scrolling strip (tabs are at most this wide, plus their gap). */
+const TAB_STRIDE = 162;
+
+/**
+ * The browser's tabs, as many as are open: the strip scrolls sideways and
+ * follows the selected tab. An agent's tab carries its mark (and a dot while
+ * it works); + opens one.
+ */
 export function BrowserTabStrip(props: Testable & {
   tabs: readonly BrowserTabItem[]; active: string | null; onSelect: (id: string) => void; onClose: (id: string) => void;
-  onNew: () => void; canAdd: boolean;
+  onNew: () => void;
 }) {
+  let scroll: ScrollRef | undefined;
+  let offset = 0;
+  let viewport = 0;
+  // Keep the selected tab in view: a new tab at the end, or one picked from
+  // the keyboard, scrolls in; one already visible leaves the strip alone.
+  const follow = () => {
+    const i = props.tabs.findIndex(t => t.id === props.active);
+    void props.tabs.length;
+    if (i < 0 || !scroll) return;
+    const left = i * TAB_STRIDE, right = left + TAB_STRIDE;
+    if (left < offset) scroll.scrollTo({ x: left, animated: false });
+    else if (viewport > 0 && right > offset + viewport) scroll.scrollTo({ x: right - viewport, animated: false });
+  };
+  effect(follow);
   return (
     <View class="flex-row items-center gap-(--space-1) shrink-0 px-(--space-2) py-(--space-1) border-b border-border" role="tablist"
       accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
-      <View class="flex-1 min-w-0 flex-row items-center gap-[2px] overflow-hidden">
-        <Each of={[...props.tabs]} key={t => t.id}>
-          {t => {
-            const selected = () => props.active === t().id;
-            return (
-              <View class={cx("flex-row items-center min-w-0 max-w-[160px] shrink rounded-(--radius-sm) pl-(--space-2) pr-[2px] min-h-[26px]",
-                selected() ? "bg-muted" : "hover:bg-muted", transitionClass)}>
-                <View role="tab" focusable accessibilityState={{ selected: selected() }} onPress={() => props.onSelect(t().id)}
-                  accessibilityLabel={`${t().agent ? "Agent tab: " : ""}${t().title}${t().working ? ", agent working" : ""}`}
-                  testID={`browser-tab:${t().id}`}
-                  class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
-                  <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
-                  <Text class={cx("min-w-0 shrink", textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
-                  <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
+      <Scroll horizontal class="flex-1 min-w-0" testID={props.testID ? `${props.testID}-scroll` : undefined} ref={n => { scroll = n; }}
+        onLayout={e => { viewport = e.bounds.size.width; follow(); }} onScroll={e => { offset = e.offset.x; }}>
+        <View class="flex-row items-center gap-[2px]">
+          <Each of={[...props.tabs]} key={t => t.id}>
+            {t => {
+              const selected = () => props.active === t().id;
+              return (
+                <View class={cx("flex-row items-center min-w-0 w-[160px] shrink-0 rounded-(--radius-sm) pl-(--space-2) pr-[2px] min-h-[26px]",
+                  selected() ? "bg-muted" : "hover:bg-muted", transitionClass)}>
+                  <View role="tab" focusable accessibilityState={{ selected: selected() }} onPress={() => props.onSelect(t().id)}
+                    accessibilityLabel={`${t().agent ? "Agent tab: " : ""}${t().title}${t().working ? ", agent working" : ""}`}
+                    testID={`browser-tab:${t().id}`}
+                    class={cx("flex-1 min-w-0 flex-row items-center gap-(--space-1) rounded-(--radius-sm)", focusRingClass)}>
+                    <If when={t().agent}><Glyph name="agent" size={14} muted={!selected()} /></If>
+                    <Text class={cx("min-w-0 shrink", textClass.sm, selected() ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}>{t().title}</Text>
+                    <If when={t().working}><View class="size-[6px] rounded-full bg-primary" accessibilityElementsHidden /></If>
+                  </View>
+                  <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
                 </View>
-                <InspectorButton glyph="close" testID={`browser-tab-close:${t().id}`} accessibilityLabel={`Close ${t().title}`} onPress={() => props.onClose(t().id)} />
-              </View>
-            );
-          }}
-        </Each>
-      </View>
-      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip={props.canAdd ? "New tab" : "Close a tab first (4 at most)"}
-        disabled={!props.canAdd} onPress={props.onNew} />
+              );
+            }}
+          </Each>
+        </View>
+      </Scroll>
+      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip="New tab" onPress={props.onNew} />
     </View>
   );
 }

@@ -571,7 +571,8 @@ in the same or a later pull request, because only a version bump releases.
   runners need Docker for check and MCP. The built-in runner doesn't run
   check; its MCP runs on the host only with
   [one attachment](install.md#folders-and-shell-commands). A runner's
-  operator can read every Space root on that machine.
+  operator can read every Space root on that machine, so a Space owner who
+  attaches someone's runner is trusting that person with the Space's files.
 - **Chosen folders (in the source, not released).** The Space or Chat
   owner chooses a folder on the attached runner. An organization runner's
   operator can see everything in that folder and the work the runner does
@@ -583,7 +584,7 @@ in the same or a later pull request, because only a version bump releases.
   This setting restricts folder choice, not what unsandboxed commands can
   reach. For Chat, see the [provisional organization-runner
   rule](runner.md#chat-on-an-organization-runner-provisional).
-- **Shell commands** (since 0.6.3): `workspace.shell` runs
+- **Shell Commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
   may approve commands, or **Always allow**, decides who effectively has

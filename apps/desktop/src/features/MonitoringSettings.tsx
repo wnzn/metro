@@ -16,7 +16,7 @@ import {
   selectMonitoringSource,
 } from "../monitoring";
 import type { MonitoringEvent, MonitoringSource } from "../monitoring";
-import { Action, Badge, Banner, Column, compactWidth, DataTable, Divider, Label, PageHeader, PageLayout, Picker, Row, SettingRow, SettingsGroup } from "../ui";
+import { Action, Badge, Banner, Column, compactWidth, DataTable, Divider, Label, PageHeader, SettingsPageLayout, Picker, Row, SettingRow, SettingsGroup } from "../ui";
 import type { Fact, PageScope, PickerItem } from "../ui";
 
 const GROUP: Record<MonitoringSource["kind"], string> = {
@@ -75,13 +75,13 @@ export function MonitoringSettings() {
     }
   };
   return (
-    <PageLayout testID="monitoring-settings" pad={compactWidth() ? 4 : 6} gap={6} footer={hasFeedback() ? <MonitoringFeedback /> : undefined}>
+    <SettingsPageLayout testID="monitoring-settings" footer={hasFeedback() ? <MonitoringFeedback /> : undefined}>
       <PageHeader title="Monitoring" subtitle="See recent events from one source at a time." scope={scope()} />
       <If when={monitoringSource()} else={<NoSources />}>
         {(s) => (
           <Column gap={4}>
             <SettingsGroup title="Source">
-              <SettingRow label="Event source" stacked>
+              <SettingRow label="Event Source" stacked>
                 <Row gap={2} align="center" wrap>
                   <Picker testID="monitoring-source" accessibilityLabel="Monitoring source" items={sourceItems(monitoringSources())}
                     value={s().key} onChange={(v) => v && selectMonitoringSource(v)} />
@@ -99,14 +99,14 @@ export function MonitoringSettings() {
           </Column>
         )}
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
 function NoSources() {
   return (
     <SettingsGroup title="Events" testID="monitoring-none">
-      <SettingRow label="No monitoring sources" description="Connect to a server or start the Metro desktop helper to see events." />
+      <SettingRow label="No Monitoring Sources" description="Connect to a server or start the Metro desktop helper to see events." />
     </SettingsGroup>
   );
 }
@@ -120,7 +120,7 @@ function MonitoringFeedback() {
       </If>
       <If when={result()?.phase === "error"}>
         <Banner variant="inline" tone="danger" testID="monitoring-error" message={result()?.message ?? ""}
-          action={<Action label="Try again" testID="monitoring-retry" onPress={() => void loadMonitoring()} />} />
+          action={<Action label="Try Again" testID="monitoring-retry" onPress={() => void loadMonitoring()} />} />
       </If>
     </>
   );

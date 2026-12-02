@@ -248,7 +248,7 @@ test("the web app lists the way on this computer as available in the desktop app
   expect(app.shows("id:tts-add-custom")).toBe(true);
   expect(app.shows("id:tts-add-device")).toBe(false);
   await app.waitFor("id:tts-device-desktop-only");
-  expect(text(app)).toContain("On this computer | A local text to speech server, such as http://localhost:8000/v1. Metro reaches it from this computer while Metro is open; any key stays here. | Available in the desktop app");
+  expect(text(app)).toContain("On This Computer | A local text to speech server, such as http://localhost:8000/v1. Metro reaches it from this computer while Metro is open; any key stays here. | Available in the desktop app");
 
   // In Model connections the way is listed too, and says the same.
   await app.press("id:nav-settings:providers");
@@ -256,7 +256,7 @@ test("the web app lists the way on this computer as available in the desktop app
   await app.press("id:provider-capability:speech");
   await app.waitFor("id:provider:device-speech");
   expect(app.shows("id:provider:device-openai-compatible")).toBe(false);
-  expect(text(app)).toContain("Text to speech on this computer");
+  expect(text(app)).toContain("Text to Speech on This Computer");
   await app.press("id:provider:device-speech");
   await app.waitFor("id:device-form-desktop-only");
   expect(app.shows("id:provider-create-device")).toBe(false);

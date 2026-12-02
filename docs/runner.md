@@ -185,7 +185,7 @@ skills folder, in a JSON file:
   attachment can also be a [Chat](spaces.md#a-runner-for-your-chat).
   Skills work on every runner.
   ([Screenshot](screenshots/runner-mcp-skills.png): **Settings → Runners →
-  This computer's runner → MCP servers and skills**, taken against the
+  This Computer's Runner → MCP Servers and Skills**, taken against the
   desktop's test fixtures, not a live runner.)
 
 **Skills** use the Agent Skills layout: `<skills_dir>/<name>/SKILL.md`,
@@ -438,13 +438,13 @@ Space.
 
 - A registered runner has one default policy and an optional override per
   attached Space (**Inherit** uses the default), under **Settings →
-  Runners → Shell commands** for that runner. Only whoever manages the
+  Runners → Shell Commands** for that runner. Only whoever manages the
   runner reads or changes them. Overrides are dropped when the runner is
   detached or the Space deleted.
 - A dedicated runner has one policy per Space, set by the Space owner
-  under **Space settings → Runner → Shell commands**.
+  under **Space settings → Runner → Shell Commands**.
 - Every member sees the effective policy for their Space under **Space
-  settings → Runner → Shell commands**, read-only.
+  settings → Runner → Shell Commands**, read-only.
 - Organization runners can't use *Decisions checks*, because
   there's no one owner whose Decisions connection would be used.
 - On the desktop's built-in runner, *Allow all* takes effect only while
