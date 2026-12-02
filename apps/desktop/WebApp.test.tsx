@@ -75,12 +75,12 @@ test("settings leave out what needs this computer", async () => {
   await app.press("Settings");
   await app.waitFor("id:settings-dialog");
   expect(text(app).toLowerCase()).toContain("this browser");
-  expect(text(app)).not.toContain("About & updates");
+  expect(text(app)).not.toContain("About & Updates");
   await app.press("About");
   await app.waitFor("id:update-web");
   expect(app.shows("id:update-unavailable")).toBe(false);
-  await app.press("Model connections");
-  await app.press("Add connection");
+  await app.press("Model Connections");
+  await app.press("Add Connection");
   await app.waitFor("id:add-connection");
   // Device ways are set up in the desktop app; server-side ways stay.
   expect(app.shows("id:provider:device-openai-oauth")).toBe(false);

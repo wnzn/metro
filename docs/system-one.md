@@ -199,7 +199,7 @@ the highest-scoring agent option if Decisions picked *No agent*.
 Below the threshold, nothing starts. A failed decision still starts
 nothing and returns a sender-only `addressing_note`.
 
-In **Settings → Model choices → Space classification**, the threshold
+In **Settings → Model Choices → Space Classification**, the threshold
 now defaults to 35% (range 20–100%). A one-time upgrade migration changes
 stored `0.85` values to `0.35`, including custom choices that happened
 to equal the old default; all other values stay as they were. This

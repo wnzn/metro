@@ -99,7 +99,7 @@ test("Speech to text lists all three ways; a server on this computer is set up i
   // On this computer: the form in Model connections, then setup here.
   await app.press("id:stt-add-device");
   await app.waitFor("id:device-form");
-  expect(text(app)).toContain("On this computer");
+  expect(text(app)).toContain("On This Computer");
   await app.clear("id:provider-name");
   await app.type("id:provider-name", "Desk Whisper");
   await app.press("id:provider-create-device");

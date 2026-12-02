@@ -156,7 +156,7 @@ test("Web search opens About normally for an old helper, or takes you to the rea
   await app.press("id:nav-settings");
   await app.press("id:nav-settings:websearch");
   await app.waitFor("id:websearch-unsupported");
-  await app.press("text:Open About & updates");
+  await app.press("text:Open About & Updates");
   await app.waitFor("id:about-version");
   expect(app.shows("id:websearch-settings")).toBe(false);
 

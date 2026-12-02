@@ -213,7 +213,7 @@ for (const ack of ["lost", "malformed"] as const) {
     await app.waitFor("id:endpoint-feedback >> label:Reload connection");
     expect(custom.base_url).toBe(NEW);
     expect(app.shows(`id:endpoint-current:${custom.id} >> text:${OLD}`)).toBe(true);
-    expect(app.shows("text:Last known URL")).toBe(true);
+    expect(app.shows("text:Last Known URL")).toBe(true);
     expect(app.enabled(`id:endpoint-save:${custom.id}`)).toBe(false);
     expect(app.shows("id:endpoint-feedback >> label:Try again")).toBe(false);
 

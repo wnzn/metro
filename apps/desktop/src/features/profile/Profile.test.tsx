@@ -202,7 +202,7 @@ test("Settings › Profile edits the name and bio, and sets, changes and removes
   expect(put[0]!.headers["content-type"]).toBe("image/png");
   await app.waitFor("id:profile-avatar:image");
   expect(app.shows("id:profile-picture-remove")).toBe(true);
-  expect(app.shows("text:Change picture…")).toBe(true);
+  expect(app.shows("text:Change Picture…")).toBe(true);
 
   await app.press("id:profile-picture-remove");
   await app.waitFor("text:/Picture removed/");

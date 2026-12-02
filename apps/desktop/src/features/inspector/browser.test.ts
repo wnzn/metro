@@ -322,7 +322,7 @@ test("a form action reports no destination metadata after a navigation", async (
   await run(job("open", { url: "https://example.com/" }));
   const field = (await run(job("snapshot")) as any).response.fields[0].ref;
   expect(await run(job("type", { ref: field, text: "Example", submit: true }))).toEqual({ ok: true, response: { v: 1 } });
-  expect(await run(job("type", { ref: field, text: "Try again", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
+  expect(await run(job("type", { ref: field, text: "Try Again", submit: true }))).toEqual({ ok: false, error: "unknown_ref" });
   resetBrowser();
 });
 

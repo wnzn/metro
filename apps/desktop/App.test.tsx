@@ -289,7 +289,7 @@ test("Test runner lives with the runner controls, needs this Space's runner and 
 
   // A Space without a runner, which alice doesn't own: its status, nothing to test, no management.
   await app.press("id:space:side");
-  await app.waitFor("text:No runner");
+  await app.waitFor("text:No Runner");
   await app.press("id:space-settings-open");
   await app.press("id:space-settings-tab:runner");
   await app.waitFor("id:space-runner-status");
@@ -485,7 +485,7 @@ test("Settings work without any Space; a personal runner's setup tabs never incl
   await signIn(app, "carol");
   await app.waitFor("id:onboarding");
   await openSettings(app, "runners");
-  await app.waitFor("text:No other personal runners");
+  await app.waitFor("text:No Other Personal Runners");
   await app.press("id:runner-add-toggle");
   // Not an org admin: organization runners can't be chosen.
   expect(app.enabled("id:runner-visibility:organization")).toBe(false);

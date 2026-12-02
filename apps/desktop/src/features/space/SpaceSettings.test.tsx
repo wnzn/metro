@@ -601,7 +601,7 @@ test("issue refuses both kinds of runner paired before the guarded request commi
     };
     await app.press("id:issue-runner-token");
     await app.waitFor("id:manage-error");
-    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated token";
+    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated Token";
     await app.waitFor(`id:space-runner-status >> text:${status}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(w.f.state.attached.get("empty")).toBe(kind === "registered" ? r.id : undefined);
@@ -639,7 +639,7 @@ test("rotate refuses a dedicated revision revoked or rotated after the confirmat
     w.f.state.beforeGuardedTokenChange = (sid) => { w.f.state.spaces.get(sid)!.runnerToken = changed; };
     await app.press("id:issue-runner-token:confirm");
     await app.waitFor("id:manage-error");
-    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No runner" : "Dedicated token"}`);
+    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No Runner" : "Dedicated Token"}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(app.shows("id:issue-runner-token:confirm")).toBe(false);
     expect(w.f.state.spaces.get("acme")!.runnerToken === changed).toBe(true);

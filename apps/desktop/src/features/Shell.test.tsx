@@ -86,8 +86,8 @@ test("Settings starts on Profile, groups its desktop navigation, and remembers t
   await app.waitFor("id:profile-settings");
   await app.waitFor("text:Your account on 127.0.0.1:8787");
   for (const id of ["you", "computer", "metro"]) expect(app.shows(`id:settings-group:${id}`)).toBe(true);
-  expect(app.shows("label:Model connections")).toBe(true);
-  expect(app.shows("label:Model choices")).toBe(true);
+  expect(app.shows("label:Model Connections")).toBe(true);
+  expect(app.shows("label:Model Choices")).toBe(true);
   await app.press("id:nav-settings:appearance");
   await app.waitFor("text:This computer only");
   await app.press("id:settings-close");
@@ -304,7 +304,7 @@ test("collapsed Settings sections stay as a rail of their icons", async () => {
   await app.waitFor("id:settings-rail");
   await app.press("id:rail-settings:appearance");
   await app.waitFor("id:appearance-settings");
-  expect(app.shows("label:Model connections")).toBe(true);
+  expect(app.shows("label:Model Connections")).toBe(true);
 });
 
 test("the connection is a dot on the account's server line; words only when not online", async () => {
