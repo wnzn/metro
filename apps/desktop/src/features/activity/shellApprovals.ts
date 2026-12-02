@@ -15,6 +15,7 @@
 // - Every answer is applied only if the session and Space are still current.
 
 import { batch, computed, signal } from "nsh";
+import { CHAT_SCOPE } from "../../api/chatRunner";
 import { ApiError } from "../../api/client";
 import { isApprovalId } from "../../api/shell";
 import type { PendingShellApproval, ShellApprovalRequest, ShellDecision, ShellResolution } from "../../api/shell";
@@ -58,6 +59,14 @@ export const ownShellDecision = (approvalId: string) => ownDecisions()[approvalI
 export const shellApprovalError = (approvalId: string) => errors()[approvalId] ?? null;
 export const shellApprovalClosed = (approvalId: string) => closed()[approvalId] ?? null;
 
+/**
+ * What the pending list says about one approval: null until the list has
+ * been read (or when it no longer has it), else the row. The personal Chat
+ * is its own scope (`CHAT_SCOPE`, the conversation standing for the room).
+ */
+export const pendingShellRow = (spaceId: string, approvalId: string): PendingShellApproval | null =>
+  pendingBySpace()[spaceId]?.byId.get(approvalId) ?? null;
+
 /** The card's request, from a system event in a known room. */
 export type ShownApproval = { request: ShellApprovalRequest; roomId: string };
 
@@ -98,7 +107,9 @@ export function loadShellApprovals(spaceId: string, force = false): Promise<void
   read = (async () => {
     await Promise.resolve();
     try {
-      const list = await readHostedAccess(c, () => c.listShellApprovals(spaceId));
+      const list = await readHostedAccess(c, async () => spaceId === CHAT_SCOPE
+        ? (await c.listChatShellApprovals()).map(({ conversation, background: _b, ...row }): PendingShellApproval => ({ ...row, roomId: conversation }))
+        : await c.listShellApprovals(spaceId));
       if (!valid()) return;
       const byId = new Map<string, PendingShellApproval>();
       for (const a of list) {
@@ -145,7 +156,9 @@ export async function decideShell(spaceId: string, shown: ShownApproval, decisio
     setError(approvalId, null);
   });
   try {
-    const result = await c.decideShellApproval(spaceId, approvalId, decision);
+    const result = spaceId === CHAT_SCOPE
+      ? await c.decideChatShellApproval(approvalId, decision)
+      : await c.decideShellApproval(spaceId, approvalId, decision);
     if (!valid()) return;
     batch(() => {
       ownDecisions.set({ ...ownDecisions(), [approvalId]: result });

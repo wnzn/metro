@@ -12,7 +12,9 @@ import { ApiError } from "../../api/client";
 import type { FilePreview } from "../../api/inspector";
 import { SAVE_FAILURES } from "../../api/inspector";
 import type { SaveFailure } from "../../api/inspector";
+import { CHAT_SCOPE } from "../../api/chatRunner";
 import { apiClient, onSessionEnd, onSpacePurged, sessionGuard } from "../../store";
+import { chatCodeNote } from "../chatRunner/state";
 import { problemOf } from "./state";
 import type { Problem } from "./state";
 
@@ -24,6 +26,9 @@ export type FilesProblem = { title: string; text: string; retry: boolean; runner
 
 export function filesProblem(p: Problem, subject: "folder" | "file" = "folder"): FilesProblem {
   if (p.offline) return { title: "Metro didn't answer", text: "Check your connection, then try again.", retry: true };
+  // The Chat's own reasons (no folder, a stale one, a runner to update or still to report).
+  const chat = p.status === 409 ? chatCodeNote(p.code ?? null) : null;
+  if (chat) return { title: chat.title, text: chat.text, retry: !chat.settings && chat.title !== "Update the runner" };
   switch (p.status) {
     case 409: return /no runner/i.test(p.message)
       ? { title: "No runner", text: "Files live on the Space's runner. The owner can attach one.", retry: false, runnerSettings: true }
@@ -208,6 +213,11 @@ export const setText = (spaceId: string, path: string, text: string) =>
 export const discardEdits = (spaceId: string, path: string) =>
   update(spaceId, path, f => ({ ...f, editing: false, text: f.layout.text, saved: false, problem: null }));
 
+/** Forgets every open file of one scope (the Chat's, when its folder changed). */
+export function dropScope(scope: string) {
+  files.set(Object.fromEntries(Object.entries(untracked(files)).filter(([, f]) => f.spaceId !== scope)));
+}
+
 export const clearProblem = (spaceId: string, path: string) => update(spaceId, path, f => ({ ...f, problem: null }));
 
 /** What a failed save is, as the tab explains it. */
@@ -254,7 +264,9 @@ export async function save(spaceId: string, path: string, opts: { overwrite?: bo
   const same = sessionGuard(spaceId);
   update(spaceId, path, g => ({ ...g, saving: true, problem: null }));
   try {
-    const saved = await client.saveSpaceFile(spaceId, path, content, checked ? f.base.sha256 : null);
+    const saved = spaceId === CHAT_SCOPE
+      ? await client.saveChatFile(path, content, checked ? f.base.sha256 : null)
+      : await client.saveSpaceFile(spaceId, path, content, checked ? f.base.sha256 : null);
     if (!same()) return false;
     update(spaceId, path, g => ({
       ...g, saving: false, saved: true, problem: null,

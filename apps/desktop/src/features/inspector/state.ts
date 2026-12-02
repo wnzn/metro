@@ -23,6 +23,7 @@ import {
   sessionGuard,
 } from "../../store";
 import { isWebApp } from "../../platform";
+import { chatTabAvailable } from "../chatRunner/state";
 import { inspectorPanel } from "../../ui/panels";
 import { pickDeviceZone } from "../discovery/time";
 
@@ -34,8 +35,8 @@ export const TABS: readonly { value: InspectorTab; label: string; places: readon
   { value: "context", label: "Context", places: ["chat", "space"] },
   { value: "tools", label: "Tools", places: ["chat", "space"] },
   { value: "web", label: "Web", places: ["chat", "space"] },
-  { value: "files", label: "Files", places: ["space"] },
-  { value: "tasks", label: "Tasks", places: ["space"] },
+  { value: "files", label: "Files", places: ["chat", "space"] },
+  { value: "tasks", label: "Tasks", places: ["chat", "space"] },
   { value: "usage", label: "Usage", places: ["chat", "space"] },
   { value: "runs", label: "Runs", places: ["chat", "space"] },
 ];
@@ -43,7 +44,7 @@ export const TABS: readonly { value: InspectorTab; label: string; places: readon
 export const STRIP_FACTS: readonly { value: StripFactKey; label: string; places: readonly InspectorPlace[] }[] = [
   { value: "context", label: "Context used", places: ["chat", "space"] },
   { value: "runs", label: "Active runs", places: ["chat", "space"] },
-  { value: "tasks", label: "Running tasks", places: ["space"] },
+  { value: "tasks", label: "Running tasks", places: ["chat", "space"] },
   { value: "tokens", label: "Tokens today", places: ["chat", "space"] },
   { value: "presence", label: "Runner or web device online", places: ["chat", "space"] },
 ];
@@ -128,7 +129,15 @@ function saveConfig(next: InspectorConfig) {
 
 /** The tabs a place offers, in order, as this device shows them. */
 export function visibleTabs(where: InspectorPlace, config = inspectorConfig()) {
-  return TABS.filter(t => t.places.includes(where) && config.tabs[t.value]);
+  return TABS.filter(t => t.places.includes(where) && tabOffered(t.value, where) && config.tabs[t.value]);
+}
+
+/**
+ * Files and Tasks in the Chat exist only while the Chat has a runner (and,
+ * for Tasks, the tasks tool or tasks already listed); a Space always offers them.
+ */
+export function tabOffered(tab: InspectorTab, where: InspectorPlace): boolean {
+  return where !== "chat" || (tab !== "files" && tab !== "tasks") || chatTabAvailable(tab);
 }
 
 /** Shows or hides a tab. The last tab a place shows stays (there'd be nothing to open). */
@@ -186,11 +195,14 @@ export const deviceTimeZone = () => pickDeviceZone(localeSettings().timeZone);
 // ---------------------------------------------------------------- loading
 
 /** Why a read failed, as the tabs explain it: its HTTP status, if any. */
-export type Problem = { status: number | null; message: string; offline: boolean };
+/** `code` is the server's stable error code, when it sent one (409 on the Chat's files, for one). */
+export type Problem = { status: number | null; message: string; offline: boolean; code?: string | null };
 
 export function problemOf(error: unknown): Problem {
   if (error instanceof ApiError) {
-    return { status: error.status, message: error.message, offline: error.kind === "network" || error.kind === "timeout" };
+    const d = error.details;
+    const code = d && typeof d === "object" && "code" in d && typeof (d as { code?: unknown }).code === "string" ? (d as { code: string }).code : null;
+    return { status: error.status, message: error.message, offline: error.kind === "network" || error.kind === "timeout", ...(code ? { code } : {}) };
   }
   return { status: null, message: error instanceof Error ? error.message : "Something went wrong.", offline: false };
 }

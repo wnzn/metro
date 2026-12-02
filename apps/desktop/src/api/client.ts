@@ -6,6 +6,7 @@ import { archiveApi } from "./archive";
 import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
 import { tasksApi } from "./tasks";
+import { chatRunnerApi } from "./chatRunner";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
@@ -25,7 +26,7 @@ import { readRunnerPlatform, readTaskCount } from "./runnerPlatform";
 import type { RunnerPlatform } from "./runnerPlatform";
 import { readSpaceShell, shellApi } from "./shell";
 import type { SpaceShell } from "./shell";
-import { spacesApi } from "./spaces";
+import { parseFolderView, spacesApi } from "./spaces";
 import type { RawFn } from "./profile";
 import { parseWebTool, webSearchPrefsApi } from "./webSearch";
 import { browserApi } from "./browser";
@@ -490,8 +491,10 @@ export function createClient(options: ClientOptions) {
         : path === "/v1/forward" ? "forward"
         : method === "POST" && path.endsWith("/compact") ? "compact"
         : method === "PATCH" && /^\/v1\/providers\/[^/]+$/.test(path) && isObject(body) && "base_url" in body ? "endpoint"
-        : method === "GET" && /^\/v1\/spaces\/[^/]+\/tasks\?/.test(path) ? "taskList"
+        : method === "GET" && /^\/v1\/(?:spaces\/[^/]+|chat)\/tasks\?/.test(path) ? "taskList"
         : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "files"
+        // The Chat's folder says why it can't be browsed (no folder, a stale one, a runner to update) in a fixed code.
+        : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "files"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();
@@ -610,6 +613,8 @@ export function createClient(options: ClientOptions) {
       guardedTokenChanges: data.guarded_token_changes === true,
       /** The effective shell policy (0.6.3); null without a runner or from an older server. */
       shell: (runner ? readSpaceShell(data.shell) : null) satisfies SpaceShell | null,
+      /** The runner's folder as the server holds it (0.7.5); `folder` is null from an older server (src/api/spaces.ts). */
+      folderView: parseFolderView(data),
     };
   }
 
@@ -640,6 +645,8 @@ export function createClient(options: ClientOptions) {
     // Context, capabilities, workspace files and usage for the inspector (src/api/inspector.ts).
     ...inspectorApi(request),
     ...tasksApi(request),
+    // The personal Chat's runner, folder, tasks, files and approvals (src/api/chatRunner.ts).
+    ...chatRunnerApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),

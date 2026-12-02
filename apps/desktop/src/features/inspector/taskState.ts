@@ -2,12 +2,19 @@ import { announce, batch, cleanup, computed, effect, signal, untracked } from "n
 import { ApiError } from "../../api/client";
 import { isBackgroundTaskId, taskIsLive } from "../../api/tasks";
 import type { BackgroundTask, TaskPage } from "../../api/tasks";
+import { CHAT_SCOPE } from "../../api/chatRunner";
 import { apiClient, isAborted, readHostedAccess, sessionGuard, spaceGone } from "../../store";
 import { appInUse, problemOf, targetKey } from "./state";
 import type { InspectorTarget, Problem } from "./state";
 import type { TaskInspectorTarget } from "./taskNavigation";
 
-type Room = Extract<InspectorTarget, { kind: "room" }>;
+/** A Space room or thread, or the personal Chat (the main Chat or one of its threads). */
+export type TaskTarget = Extract<InspectorTarget, { kind: "room" | "chat" }>;
+type Room = TaskTarget;
+/** The id the server lists a conversation's tasks under: the room, a Chat thread, or `main`. */
+export const taskRoomId = (t: TaskTarget) => t.kind === "room" ? t.roomId : t.thread ?? "main";
+/** The Space, or the Chat's own scope (a Space id never holds a colon). */
+export const taskScopeId = (t: TaskTarget) => t.kind === "room" ? t.spaceId : CHAT_SCOPE;
 type Mode = "tab" | "strip";
 type Scope = { key: string; room: Room; valid: () => boolean; access: number; needsRecheck: boolean };
 type Stop = { pending: boolean; accepted?: boolean; reconciling?: boolean; problem?: Problem };
@@ -78,13 +85,15 @@ export function taskInspector(opts: {
       stops.set(new Map());
       reveal.set(null);
       focused = null;
-      scope.set(k && room ? { key: k, room, valid: sessionGuard(room.spaceId), access: 0, needsRecheck: false } : null);
+      scope.set(k && room ? { key: k, room, valid: sessionGuard(room.kind === "room" ? room.spaceId : undefined), access: 0, needsRecheck: false } : null);
     });
   });
 
   const canRead = () => untracked(() => appInUse() && mode());
   const same = (s: Scope, access: number) => untracked(current) === s && s.access === access;
   function recheckAccess(s: Scope) {
+    // Your own Chat has no Space whose membership could have ended.
+    if (s.room.kind === "chat") return;
     s.needsRecheck = !untracked(appInUse);
     if (!s.needsRecheck) recheck(s.room.spaceId);
   }
@@ -136,8 +145,10 @@ export function taskInspector(opts: {
     try {
       do {
         if (cursor) cursors.add(cursor);
-        data = await readHostedAccess(c, () => c.listTasks(s.room.spaceId, s.room.roomId, mine.signal,
-          showing === "strip" ? { state: "running", limit: 1 } : { state: "all", cursor }));
+        const options = showing === "strip" ? { state: "running" as const, limit: 1 } : { state: "all" as const, cursor };
+        data = await readHostedAccess(c, () => s.room.kind === "chat"
+          ? c.listChatTasks(taskRoomId(s.room), mine.signal, options)
+          : c.listTasks(s.room.spaceId, s.room.roomId, mine.signal, options));
         if (!valid()) return;
         pages++;
         if (showing === "tab") for (const row of data.tasks) rows.set(row.id, row);
@@ -222,7 +233,7 @@ export function taskInspector(opts: {
     const access = s.access;
     setStop(id, { pending: true });
     try {
-      await readHostedAccess(c, () => c.stopTask(s.room.spaceId, id));
+      await readHostedAccess(c, () => s.room.kind === "chat" ? c.stopChatTask(id) : c.stopTask(s.room.spaceId, id));
       if (!same(s, access)) return;
       setStop(id, { pending: false, accepted: true });
     } catch (error) {
@@ -263,7 +274,7 @@ export function taskInspector(opts: {
     reveal: () => current() && mode() === "tab" ? reveal() : null,
     requestReveal: (target: TaskInspectorTarget) => {
       const s = untracked(current);
-      if (!s || target.spaceId !== s.room.spaceId || target.roomId !== s.room.roomId || !isBackgroundTaskId(target.taskId)) return false;
+      if (!s || target.spaceId !== taskScopeId(s.room) || target.roomId !== taskRoomId(s.room) || !isBackgroundTaskId(target.taskId)) return false;
       reveal.set({ target: { ...target }, state: "searching" });
       if (canRead() === "tab") {
         cancelRead();
