@@ -3,6 +3,76 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 release preparation
+
+These are local source checks from 2026-12-02, not a publication record.
+The admin-panel lane isn't part of this record.
+
+### Integrated source
+
+On `c2bad86`, the folders and Chat runner lane ran formatting, the server,
+runner, runner-ext and connector test suites (1,768 passed, 3 ignored,
+0 failed), and NSH 0.6.1 checks (1,432 desktop tests passed). The Settings
+layout and label scan passed for 599 labels and 18 page components.
+
+### Release candidate
+
+- The 0.7.5 workspace and NSH manifest versions agree.
+  `cargo update -w --offline` changed only the ten workspace versions
+  in `Cargo.lock`; locked offline Cargo metadata and
+  `python3 -B packaging/release_policy.py version` passed
+  (`version=0.7.5`, `prerelease=false`).
+- `cargo fmt --all -- --check`, NSH 0.6.1 `nsh check` and the Settings
+  scan passed locally. The desktop CI job now runs the scan too. It
+  checks the listed files and label forms, not all generated copy:
+  the embedded **Conversation summaries** and **Documents & media**
+  sections are examples outside the scan's file list.
+- Three focused NSH files passed: browser (45), Chat runner (24), and
+  Themes (10). NSH accepts only one test path per invocation; the initial
+  multiple-path invocation was rejected before running any tests.
+- `cargo test --locked -p metro-server --lib metro_docs` passed all 22
+  tests, including selection of the newest notes and their draft label.
+  Strict server Clippy first caught an unused enum variant when only
+  draft notes were bundled; after the status fix,
+  `cargo clippy --locked -p metro-server --all-targets -- -D warnings`
+  passed, and all 22 docs tests passed again.
+- `python3 -B -m unittest discover -s packaging`: 286 passed, 23 skipped,
+  0 failed; `test_ci_changes.py` alone: 31 passed. The initial uncommitted
+  run failed the workflow fixture (updated for the new steps) and the
+  release-policy fixture (version files were ahead of `HEAD`).
+- On the integrated source built before the version bump, the `folders`,
+  `chat_runner`, `smoke`, `shell` and `threads` scripted-model end-to-end
+  gates passed. `tasks` exceeded the fixture's 30-second default deadline;
+  the same test passed with `--timeout 120` as used in CI.
+- All six passed again using locally built 0.7.5 Linux server and runner
+  binaries: `python3 tests/e2e/<suite>.py --timeout 60`, with
+  `--timeout 120` for `tasks`. `folders` exercised two separate project
+  folders and a refused overlap; `chat_runner` exercised approved shell,
+  checked saves, task stops and wakes in the original Chat or thread.
+
+### Lane scenarios and limits
+
+- Windows environment: native-independent runner/connector tests and
+  four cross-built tests under Wine passed using foreground and background
+  child shells. Nobody ran native Windows `npm init -y`.
+- `/clear`: five server integration tests and seven focused desktop tests
+  in the clear lane passed. The busy-turn guard was tested at unit level;
+  no live-turn HTTP test or native desktop clear was run in that lane.
+- Settings, Files and themes: the respective lane headless suites passed.
+  Files tests covered checked saves and edit preservation; the theme lane
+  also captured native GTK light and dark screenshots. This doesn't verify
+  the native quit prompt, title-bar close interception or theme editing in
+  a web browser, on Windows or on macOS.
+- Browser: the focused lane checks covered local policy and opening ten
+  sites in one run. A native message-bridge gate lent a person's own tab
+  in a Linux NSH 0.6.1 / WebKitGTK 2.54 container under Xvfb with the WebKit
+  sandbox disabled. This wasn't on physical Linux, Windows or macOS.
+- Runner folders and Chat used a real local Linux server and standalone
+  runner with a scripted model. That is not a desktop-to-real-server
+  Chat runner test or a test of built-in folder selection on Windows or
+  macOS. The organization-runner gate was tested with feature reports;
+  this record does not verify a real Docker mount for Chat.
+
 ## Source only: runner docs search (2026-12-02, local)
 
 - Before the docs change, `everyday_questions_find_their_sections` failed:

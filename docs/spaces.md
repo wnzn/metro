@@ -770,8 +770,9 @@ and `404` for an outsider, unknown task or task in another Space.
 *In the source, not released (0.7.5).* If the Space has a [chosen
 folder](#choose-the-folder), that's the folder shown here. Your Chat has its
 own [Files routes](#files-in-chat). Members can browse the Space's
-runner workspace and, since 0.7.5, open and save text files in it. In the
-desktop app (and the web app) it's the inspector's **Files** tab.
+runner workspace. In the 0.7.5 source, not released, they can also open
+and save text files. In the desktop app and the web app, use the inspector's
+**Files** tab.
 
 In the tab, the path is a breadcrumb; the list shows each entry's type icon,
 name, size and when it changed, and sorts by name, size or modified time
