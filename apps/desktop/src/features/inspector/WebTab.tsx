@@ -240,7 +240,7 @@ function Browser(props: { covered: boolean; expand: WebExpand }) {
   return (
     <Column grow testID="web-browser">
       <BrowserTabStrip testID="browser-tabs" accessibilityLabel="Browser tabs" active={active()?.id ?? null}
-        tabs={tabs().map(t => ({ id: t.id, title: tabTitle(t), agent: !!t.agent && !t.agent.done, working: t.busy }))}
+        tabs={tabs().map(t => ({ id: t.id, title: tabTitle(t), agent: !!t.agent, working: t.busy }))}
         onSelect={activeTabId.set} onClose={closeTab} onNew={() => { openTab(); }} />
       <If when={active()}>
         {t => {

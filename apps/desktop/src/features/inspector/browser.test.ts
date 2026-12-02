@@ -833,6 +833,32 @@ test("a 0.7.2 server keeps readiness reporting but does not receive public-alway
   expect(sent).toEqual([{ configured: true, supported: false, publicAlways: true }, { configured: true, supported: false }]);
 });
 
+test("a 0.7.4 server refusing local_sites still gets the public-always claim, then older ones as before", async () => {
+  const { ApiError } = await import("../../api/client");
+  const sent: unknown[] = [];
+  const runs: unknown[] = [];
+  const ctrl = new AbortController();
+  const client = {
+    browserClaim: async (_: string, capability: unknown, _signal?: AbortSignal, approved?: string[]) => {
+      sent.push(capability);
+      runs.push(approved);
+      if (sent.length === 1) throw new ApiError("http", "unknown field `local_sites`", 422);
+      if (sent.length === 2) throw new ApiError("http", "unknown field `public_always`", 422);
+      ctrl.abort();
+      return null;
+    },
+    browserResult: async () => {},
+  };
+  const cap = { configured: true, supported: true, publicAlways: true, localSites: true };
+  expect(await serveBrowser(client, () => true, ctrl.signal, async () => ({ ok: false, error: "failed" }),
+    "bh_" + "d".repeat(32), () => cap, undefined, { runs: () => ["run-1"], forget: () => {} })).toBe("stopped");
+  // current, then public-always without the new field (and with its remembered runs), then readiness only.
+  expect(sent[0]).toEqual(cap);
+  expect(sent[1]).toEqual({ configured: true, supported: true, publicAlways: true, localSites: undefined });
+  expect(sent[2]).toEqual({ configured: true, supported: true });
+  expect(runs).toEqual([["run-1"], ["run-1"], undefined]);
+});
+
 test("a permission refusal (403) stops the host and never switches to the older claim", async () => {
   const { ApiError } = await import("../../api/client");
   const sent: unknown[] = [];

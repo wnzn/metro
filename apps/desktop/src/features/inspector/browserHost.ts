@@ -80,7 +80,11 @@ export async function serveBrowser(
 ): Promise<"stopped" | "refused"> {
   let running = 0;
   let backoff = 1_000;
-  let protocol: "current" | "readiness" | "legacy" = "current";
+  // "current" (0.7.5: also says it enforces Local and Private Sites), then
+  // "public" (0.7.3 and 0.7.4 servers: public-always only), "readiness"
+  // (0.7.2) and "legacy" (0.7.1), each tried when the one before is refused
+  // for an unknown field.
+  let protocol: "current" | "public" | "readiness" | "legacy" = "current";
   let freed: (() => void) | null = null;
   const sleep = (ms: number) => new Promise<void>(r => { const t = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
   const answer = (id: string, a: Awaited<ReturnType<typeof runJob>>) =>
@@ -110,14 +114,16 @@ export async function serveBrowser(
     const began = Date.now();
     try {
       job = await client.browserClaim(host, protocol === "legacy" ? null
-        : protocol === "readiness" ? { configured: sent.configured, supported: sent.supported } : sent, claim.signal,
-        protocol === "current" && sent.publicAlways ? consent?.runs() : undefined);
+        : protocol === "readiness" ? { configured: sent.configured, supported: sent.supported }
+        : protocol === "public" ? { ...sent, localSites: undefined } : sent, claim.signal,
+        (protocol === "current" || protocol === "public") && sent.publicAlways ? consent?.runs() : undefined);
       backoff = 1_000;
     } catch (e) {
       if (signal.aborted || !live()) return "stopped";
       if (claim.signal.aborted) continue; // it became able: claim again, saying so
       if (protocol !== "legacy" && olderClaimRefused(e)) {
-        protocol = protocol === "current" && sent.publicAlways ? "readiness" : "legacy";
+        protocol = protocol === "current" && sent.localSites ? "public"
+          : protocol !== "readiness" && sent.publicAlways ? "readiness" : "legacy";
         continue;
       }
       // 401/403/404: this server can't serve the browser for this session.
