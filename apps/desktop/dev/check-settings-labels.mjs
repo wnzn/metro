@@ -13,7 +13,7 @@ const FILES = [
   "src/ui/runnerInstall.tsx", "src/features/TokenReveal.tsx",
   "src/features/AboutSettings.tsx", "src/features/AppearanceSettings.tsx", "src/features/BrowserSettings.tsx",
   "src/features/ModelChoicesSettings.tsx", "src/features/MonitoringSettings.tsx", "src/features/NotificationSettings.tsx",
-  "src/features/ProvidersSettings.tsx", "src/features/RunnersSettings.tsx", "src/features/SettingsView.tsx",
+  "src/features/ProvidersSettings.tsx", "src/features/RunnersSettings.tsx", "src/features/SettingsView.tsx", "src/features/chatRunner/ChatSettings.tsx",
   "src/features/WebSearchSettings.tsx", "src/features/ThemeSettings.tsx", "src/features/installedRunner/InstalledRunnerSection.tsx",
   "src/features/installedRunner/RunnerConfigSection.tsx", "src/features/localtools/LocalToolsCard.tsx",
   "src/features/meta/ChatNotice.tsx", "src/features/meta/MetaSettings.tsx", "src/features/profile/ProfileSettings.tsx",
@@ -23,7 +23,7 @@ const FILES = [
 const PAGES = [
   "src/features/AboutSettings.tsx", "src/features/AppearanceSettings.tsx", "src/features/ModelChoicesSettings.tsx",
   "src/features/MonitoringSettings.tsx", "src/features/NotificationSettings.tsx", "src/features/ProvidersSettings.tsx",
-  "src/features/RunnersSettings.tsx", "src/features/WebSearchSettings.tsx", "src/features/meta/MetaSettings.tsx",
+  "src/features/RunnersSettings.tsx", "src/features/WebSearchSettings.tsx", "src/features/meta/MetaSettings.tsx", "src/features/chatRunner/ChatSettings.tsx",
   "src/features/profile/ProfileSettings.tsx", "src/features/space/SpaceManagementPages.tsx",
   "src/features/space/SpaceSettings.tsx", "src/features/voice/VoiceSettings.tsx",
 ];
@@ -103,7 +103,7 @@ for (const file of PAGES) {
   }
 }
 // Settings pages (12) plus Space General, Members, Runner, Agents and Your Preferences.
-if (layouts < 17) bad.push(`found ${layouts} SettingsPageLayout pages, expected at least 17`);
+if (layouts < 18) bad.push(`found ${layouts} SettingsPageLayout pages, expected at least 18`);
 if (checked < 300) bad.push(`checked only ${checked} labels, expected at least 300`);
 
 if (bad.length) {

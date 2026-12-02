@@ -14,6 +14,7 @@
 import { batch, cleanup, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { AvailableCatalog, Client, Member, RegisteredRunner, SpaceRunner } from "../../api/client";
+import type { FolderView } from "../../api/spaces";
 import type { ShellPolicy, SpaceShell } from "../../api/shell";
 import { AVATAR_EXTENSIONS, MAX_AVATAR_BYTES, sniffAvatar } from "../../api/profile";
 import type { AvatarMime } from "../../api/profile";
@@ -66,8 +67,12 @@ export const rosterError = signal<string | null>(null);
 export const memberBusy = signal<string | null>(null);
 export const memberNotice = signal<{ ok: boolean; message: string } | null>(null);
 
-type RunnerSnapshot = { runner: SpaceRunner | null; legacy: boolean; guardedTokenChanges: boolean; shell: SpaceShell | null };
-type RunnerSource = Omit<RunnerSnapshot, "runner"> & { sid: string; shellFor: string | null };
+type RunnerSnapshot = {
+  runner: SpaceRunner | null; legacy: boolean; guardedTokenChanges: boolean; shell: SpaceShell | null;
+  /** The runner's folder as the server holds it, read with the assignment (null from an older server). */
+  folderView: FolderView | null;
+};
+type RunnerSource = Omit<RunnerSnapshot, "runner"> & { sid: string; shellFor: string | null; folderFor: string | null };
 const runnerSource = signal<RunnerSource | null>(null);
 /** Which assignment a shell policy read describes: kind, id and revision. */
 const assignmentKey = (r: SpaceRunner | null | undefined) =>
@@ -79,7 +84,9 @@ export const runnerSnapshot = computed<RunnerSnapshot | null>(() => {
   if (runner === undefined) return null;
   // A policy read for another assignment is never shown for this one.
   const shell = source.shellFor !== null && source.shellFor === assignmentKey(runner) ? source.shell : null;
-  return { runner, legacy: source.legacy, guardedTokenChanges: source.guardedTokenChanges, shell };
+  // Likewise a folder read for another assignment.
+  const folderView = source.folderFor !== null && source.folderFor === assignmentKey(runner) ? source.folderView : null;
+  return { runner, legacy: source.legacy, guardedTokenChanges: source.guardedTokenChanges, shell, folderView };
 });
 /** While the dedicated runner's shell policy is being saved. */
 export const shellBusy = signal(false);
@@ -380,7 +387,7 @@ async function readRunner(api: Client, sid: string, exact: boolean): Promise<Run
     const space = (await api.listSpaces()).find((s) => s.id === sid);
     if (!space) throw error;
     if (spaceRunnerExactPending(sid)) throw new ApiError("protocol", "The current runner assignment could not be confirmed.");
-    return { runner: space.runnerPaired ? dedicatedRunner : null, legacy: true, guardedTokenChanges: false, shell: null };
+    return { runner: space.runnerPaired ? dedicatedRunner : null, legacy: true, guardedTokenChanges: false, shell: null, folderView: null };
   }
 }
 
@@ -398,7 +405,7 @@ async function refreshAssignment(
       if (show()) {
         runnerSource.set({
           sid, legacy: next.legacy, guardedTokenChanges: next.guardedTokenChanges,
-          shell: next.shell, shellFor: assignmentKey(next.runner),
+          shell: next.shell, shellFor: assignmentKey(next.runner), folderView: next.folderView, folderFor: assignmentKey(next.runner),
         });
         runnerError.set(null);
       }

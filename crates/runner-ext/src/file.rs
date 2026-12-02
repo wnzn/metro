@@ -6,7 +6,8 @@
 //!     "github": {"argv": ["github-mcp-server", "stdio"], "timeout_secs": 60,
 //!                "env": {"LOG_LEVEL": "info"}}
 //!   },
-//!   "skills_dir": "/srv/metro/skills"
+//!   "skills_dir": "/srv/metro/skills",
+//!   "folder_roots": ["/srv/projects"]
 //! }
 //! ```
 //!
@@ -14,7 +15,9 @@
 //! keys, bad names, empty argv); nothing is silently dropped. An argv is a
 //! fixed executable plus arguments and is never run through a shell. `env`
 //! holds literal, non-secret variables added to that server's otherwise
-//! cleared environment. Error messages name the server and the field, never
+//! cleared environment. `folder_roots` limits which folders a Space or Chat
+//! may be given (see [`crate::chosen`]); absent means any folder, and an empty
+//! list is an error rather than "nothing" or "anything". Error messages name the server and the field, never
 //! an argument or an env value.
 
 use std::collections::BTreeMap;
@@ -63,6 +66,13 @@ pub struct RunnerFile {
     /// Sorted by name.
     pub mcp_servers: Vec<McpServer>,
     pub skills_dir: Option<PathBuf>,
+    /// The operator's allowlist of folders a Space or Chat may use. `None`:
+    /// any folder. Checked on every job, not only when a folder is chosen.
+    pub folder_roots: Option<Vec<PathBuf>>,
+    /// An organization runner's operator allows a personal Chat's shell
+    /// commands and background tasks without a Docker sandbox. Off unless
+    /// `true`. Never covers MCP servers.
+    pub chat_unsandboxed_shell: bool,
 }
 
 impl RunnerFile {
@@ -108,6 +118,10 @@ struct RawFile {
     mcp_servers: Option<Unique<RawServer>>,
     #[serde(default)]
     skills_dir: Option<String>,
+    #[serde(default)]
+    folder_roots: Option<Vec<String>>,
+    #[serde(default)]
+    chat_unsandboxed_shell: bool,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +139,10 @@ struct OutFile<'a> {
     mcp_servers: BTreeMap<&'a str, OutServer<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skills_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_roots: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    chat_unsandboxed_shell: bool,
 }
 
 #[derive(Serialize)]
@@ -177,9 +195,12 @@ pub fn parse(bytes: &[u8], max_timeout_secs: u64) -> Result<RunnerFile, String> 
         return Err(format!("more than {MAX_SERVERS} MCP servers"));
     }
     let skills_dir = raw.skills_dir.map(|d| validate_dir(&d)).transpose()?;
+    let folder_roots = raw.folder_roots.map(validate_roots).transpose()?;
     Ok(RunnerFile {
         mcp_servers: servers,
         skills_dir,
+        folder_roots,
+        chat_unsandboxed_shell: raw.chat_unsandboxed_shell,
     })
 }
 
@@ -275,6 +296,33 @@ pub fn validate_dir(d: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// `folder_roots`: a non-empty list of absolute folder paths, bounded. That
+/// they exist and are plain folders is checked by the runner at startup
+/// ([`crate::chosen::validate_roots`]), where the file system is.
+fn validate_roots(roots: Vec<String>) -> Result<Vec<PathBuf>, String> {
+    if roots.is_empty() {
+        return Err(
+            "folder_roots is empty; remove it to allow any folder, or list the folders allowed"
+                .into(),
+        );
+    }
+    roots
+        .into_iter()
+        .map(|r| {
+            if r.is_empty() || r.len() > MAX_PATH_BYTES || r.contains('\0') {
+                return Err(format!(
+                    "folder_roots entries must be 1 to {MAX_PATH_BYTES} bytes without NUL"
+                ));
+            }
+            let p = PathBuf::from(r);
+            if !p.is_absolute() {
+                return Err("folder_roots entries must be absolute paths".into());
+            }
+            Ok(p)
+        })
+        .collect()
+}
+
 /// The file's JSON, for an editor that saves it (pretty, sorted).
 pub fn to_json(f: &RunnerFile) -> Vec<u8> {
     let out = OutFile {
@@ -297,6 +345,11 @@ pub fn to_json(f: &RunnerFile) -> Vec<u8> {
             .as_deref()
             .map(Path::to_string_lossy)
             .map(Into::into),
+        chat_unsandboxed_shell: f.chat_unsandboxed_shell,
+        folder_roots: f
+            .folder_roots
+            .as_ref()
+            .map(|r| r.iter().map(|p| p.to_string_lossy().into_owned()).collect()),
     };
     let mut v = serde_json::to_vec_pretty(&out).expect("json");
     v.push(b'\n');
@@ -430,5 +483,42 @@ mod tests {
             with_legacy(RunnerFile::default(), None).unwrap(),
             RunnerFile::default()
         );
+    }
+
+    #[test]
+    fn folder_roots_are_optional_absolute_and_never_empty() {
+        assert_eq!(p("{}").unwrap().folder_roots, None);
+        let ok = p(r#"{"folder_roots": ["/srv/a", "/srv/b"]}"#).unwrap();
+        assert_eq!(
+            ok.folder_roots,
+            Some(vec![PathBuf::from("/srv/a"), PathBuf::from("/srv/b")])
+        );
+        // It round-trips through the editor's JSON.
+        assert_eq!(parse(&to_json(&ok), 90).unwrap(), ok);
+        for bad in [
+            r#"{"folder_roots": []}"#,
+            r#"{"folder_roots": ["rel/x"]}"#,
+            r#"{"folder_roots": [""]}"#,
+            r#"{"folder_roots": "/srv"}"#,
+            r#"{"folder_roots": [1]}"#,
+        ] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
+        assert!(p(r#"{"folder_roots": []}"#).unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn the_chat_sandbox_waiver_is_a_plain_opt_in() {
+        assert!(!p("{}").unwrap().chat_unsandboxed_shell);
+        let on = p(r#"{"chat_unsandboxed_shell": true}"#).unwrap();
+        assert!(on.chat_unsandboxed_shell);
+        assert_eq!(parse(&to_json(&on), 90).unwrap(), on);
+        // Off isn't written; anything but a bool is an error.
+        assert!(
+            !String::from_utf8(to_json(&RunnerFile::default()))
+                .unwrap()
+                .contains("chat_")
+        );
+        assert!(p(r#"{"chat_unsandboxed_shell": "yes"}"#).is_err());
     }
 }

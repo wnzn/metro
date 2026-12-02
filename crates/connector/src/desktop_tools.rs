@@ -559,7 +559,9 @@ impl DesktopTools {
         let mut inner = self.inner.lock().await;
         Self::rebind(&mut inner, Some(&h)).await;
         let root = self.root(&mut inner)?;
-        let api = Hosted::new(&h.server_url).map_err(|_| fs_error("start"))?;
+        let api = Hosted::new(&h.server_url)
+            .map_err(|_| fs_error("start"))?
+            .sharing_folder_home(inner.runner.folder_home_flag());
         Self::check_account(&api, &h).await?;
         let cx = runner::Ctx {
             marker: &self.marker,
@@ -997,6 +999,7 @@ impl DesktopTools {
         let Ok(api) = Hosted::new(&session.server_url) else {
             return Some("Metro couldn't set up its connection to the Metro server.".into());
         };
+        let api = api.sharing_folder_home(inner.runner.folder_home_flag());
         if let Err(e) = Self::check_account(&api, session).await {
             for (_, w) in inner.workers.drain() {
                 w.stop().await;

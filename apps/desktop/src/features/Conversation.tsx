@@ -61,6 +61,7 @@ import {
   steeredIn,
   toggleReaction,
   activeRoomId,
+  activeChatThreadId,
 } from "../store";
 import { cancelQueuedTurn, queuedChatTurns } from "./meta/state";
 import type { Reactions as ReactionMap, RoomEvent } from "../store";
@@ -123,6 +124,7 @@ import { DEFAULT_AGENT_NAME, groupTranscript, isSystemEvent } from "./activity/g
 import { ShellApprovalCard } from "./activity/ShellApprovalCard";
 import { ShellModeChangedRow, TaskEndedRow } from "./activity/TaskActivityRow";
 import { taskActivityKind } from "./activity/taskActivity";
+import { CHAT_SCOPE } from "../api/chatRunner";
 import { readShellApproval, readShellResolution } from "../api/shell";
 import type { ShellResolution } from "../api/shell";
 import { PageDraftCard } from "./pages/PageDraftCard";
@@ -219,9 +221,12 @@ export type DraftIdea = { id: string; label: string; apply: () => void };
 export function Transcript(props: TranscriptActions & { emptyText: string; emptyTitle?: string; ideas?: DraftIdea[]; testID?: string }) {
   const chat = () => mainPlace() === "chat";
   const inSpace = () => !props.direct && mainPlace() === "space";
+  // The personal Chat shows a background task's end like a room does (its other task activity is a Space's).
+  const chatTaskEnd = (e: RoomEvent) => chat() && !props.direct && e.kind === "task_ended";
   const eventScope = () => props.roomId ? roomEventScope(props.roomId) : composerScope();
   const events = computed(() => (props.direct?.events() ?? (props.roomId ? eventsInRoom(props.roomId) : activeEvents()))
-    .filter(e => e.kind === "compaction" ? !props.direct && e.compaction : !taskActivityKind(e.kind) || inSpace()));
+    .filter(e => e.kind === "compaction" ? !props.direct && e.compaction
+      : !taskActivityKind(e.kind) || inSpace() || chatTaskEnd(e)));
   const rows = computed(() => transcriptRows(groupTranscript(events()), events(), clock()));
   const shellResolutions = computed(() => {
     const out = new Map<string, ShellResolution>();
@@ -275,10 +280,13 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
       }
     >
       {(row) => <TranscriptRowView row={row} actions={props} shellResolutions={shellResolutions}
-        onShowWake={eventId => { if (inSpace()) focusTarget.set({ scope: eventScope(), eventId }); }} />}
+        onShowWake={eventId => { if (inSpace() || chat() && !props.direct) focusTarget.set({ scope: eventScope(), eventId }); }} />}
     </FeedList>
   );
 }
+
+/** The Chat conversation on screen, as the server names it: `main` or the thread's id. */
+const chatConversation = () => activeChatThreadId() ?? "main";
 
 type Of<T extends TranscriptRow["type"]> = Extract<TranscriptRow, { type: T }>;
 
@@ -319,11 +327,16 @@ function TranscriptRowView(props: { row: () => TranscriptRow; actions: Transcrip
                   </If>
                 }>
                   <ShellApprovalCard event={entry().event} resolution={shellResolutionFor(entry().event)}
-                    roomId={roomId()} />
+                    roomId={mainPlace() === "chat" ? chatConversation() : roomId()} chat={mainPlace() === "chat"} />
                 </If>}>
                   <If when={entry().event.kind === "shell_mode_changed"} else={
-                    <If when={activeSpace()?.id && roomId()}>
-                      <TaskEndedRow event={entry().event} delivery={entry().taskDelivery} spaceId={activeSpace()!.id} roomId={roomId()!} />
+                    <If when={mainPlace() === "chat"} else={
+                      <If when={activeSpace()?.id && roomId()}>
+                        <TaskEndedRow event={entry().event} delivery={entry().taskDelivery} spaceId={activeSpace()!.id} roomId={roomId()!} />
+                      </If>
+                    }>
+                      {/* In Chat an end always starts a turn of its own, so there's no "told while it was working". */}
+                      <TaskEndedRow event={entry().event} spaceId={CHAT_SCOPE} roomId={chatConversation()} />
                     </If>
                   }>
                     <ShellModeChangedRow event={entry().event} />

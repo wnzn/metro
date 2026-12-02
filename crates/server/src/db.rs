@@ -730,12 +730,14 @@ impl Db {
         add_room_anchor(&conn)?;
         reactions::init(&conn)?;
         crate::runners::init(&conn)?;
+        crate::scope::init(&conn)?;
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;
         crate::tasks::init(&conn)?;
         let epoch = format!("epoch_{}", uuid::Uuid::new_v4().simple());
         crate::task_wakes::init(&conn, &epoch)?;
+        crate::chat_task_wakes::init(&conn)?;
         crate::admin_users::init(&conn)?;
         crate::admin_settings::init(&conn)?;
         crate::profiles::init(&conn)?;
@@ -1405,6 +1407,43 @@ impl Db {
         )
     }
 
+    /// [`Db::append_event_in`] for a *scope*: a Space (`room` is its room or
+    /// thread) or a person's Chat (`room` is the Chat thread, or `main`),
+    /// whose events are the owner's personal events. Everything a runner
+    /// leaves in a conversation (tool calls and results, approvals, task
+    /// ends) is written through this, so it lands where the person reads.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_scope_event_in(
+        conn: &Connection,
+        scope_id: &str,
+        conversation: &str,
+        kind: &str,
+        author: &Author,
+        text: &str,
+        addressed: &Addressed,
+        activity: Option<&Activity>,
+    ) -> anyhow::Result<Event> {
+        if crate::scope::Scope::is_chat_id(scope_id) {
+            let Some(user) = crate::scope::chat_owner_in(conn, scope_id)? else {
+                return Err(ThreadGone.into());
+            };
+            let thread = (conversation != crate::tasks::CHAT_MAIN).then_some(conversation);
+            return Self::append_personal_in(
+                conn, &user, thread, kind, author, text, addressed, activity,
+            );
+        }
+        Self::append_event_in(
+            conn,
+            scope_id,
+            conversation,
+            kind,
+            author,
+            text,
+            addressed,
+            activity,
+        )
+    }
+
     /// Append an event inside the caller's transaction.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_event_in(
@@ -1702,6 +1741,21 @@ impl Db {
         ))
     }
 
+    /// Event `id` of `user`'s Chat as stored now (any conversation of it).
+    pub(crate) fn personal_event_in(
+        conn: &Connection,
+        user_id: &str,
+        id: i64,
+    ) -> rusqlite::Result<Option<Event>> {
+        conn.query_row(
+            "SELECT id, kind, actor, actor_id, text, mentions, audience, activity, created_at
+             FROM personal_events WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
+            row_event,
+        )
+        .optional()
+    }
+
     /// [`Db::append_personal_with`], only while event `trigger` of the
     /// same Chat is still a `message`, in its thread, in one transaction
     /// that also settles its pending decision
@@ -1721,18 +1775,25 @@ impl Db {
     ) -> anyhow::Result<Option<Event>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let present: Option<Option<String>> = tx
+        // A message, or the end of a background task that woke the agent.
+        let present: Option<(Option<String>, bool)> = tx
             .query_row(
-                "SELECT thread_id FROM personal_events WHERE id = ?1 AND user_id = ?2 AND kind = 'message'",
+                "SELECT thread_id, kind = 'task_ended' FROM personal_events
+                 WHERE id = ?1 AND user_id = ?2 AND kind IN ('message', 'task_ended')",
                 params![trigger, user_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         let ours = crate::decisions::settle_chat_in(&tx, epoch, trigger)?;
-        let (Some(thread), true) = (present, ours) else {
+        let (Some((thread, wake)), true) = (present, ours) else {
             tx.commit()?;
             return Ok(None);
         };
+        if wake {
+            // The turn is registered with this marker: the ends it answers
+            // are answered, and nothing else.
+            crate::chat_task_wakes::drop_in(&tx, epoch, user_id, thread.as_deref(), trigger)?;
+        }
         let at = now_ms();
         let addressed = Addressed::room();
         insert_personal_in(
@@ -2167,17 +2228,7 @@ pub(crate) fn read_runner_queue_version(
     conn: &Connection,
     sid: &str,
 ) -> rusqlite::Result<Option<crate::jobs::RunnerVersion>> {
-    conn.query_row(
-        "SELECT runner_generation, runner_drop_before FROM spaces WHERE id = ?1",
-        [sid],
-        |r| {
-            Ok(crate::jobs::RunnerVersion {
-                generation: r.get::<_, i64>(0)? as u64,
-                drop_before: r.get::<_, i64>(1)? as u64,
-            })
-        },
-    )
-    .optional()
+    crate::scope::queue_version_in(conn, sid)
 }
 
 /// Additive: older databases gain a nullable `activity` column; their

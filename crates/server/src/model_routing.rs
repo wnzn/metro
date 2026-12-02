@@ -475,8 +475,11 @@ impl RoutingBackend for ProviderBackend {
                     let Some(row) = store::find(&conn, &id)? else {
                         return Ok(false);
                     };
+                    // A personal Chat is no Space: the person's own and
+                    // organization connections only.
+                    let space = (!crate::scope::Scope::is_chat_id(&space)).then_some(space);
                     Ok(row.capability.as_str() == Capability::SystemOne.as_str()
-                        && sharing::visible(&conn, &user, Some(&space), &row)?.is_some())
+                        && sharing::visible(&conn, &user, space.as_deref(), &row)?.is_some())
                 })
                 .await
         })

@@ -217,6 +217,20 @@ pub fn tasks_support_in(
     })
 }
 
+/// What Space `sid`'s runner says about serving a chosen folder
+/// (`folders_v1`), as [`tasks_support_in`] does for tasks. `Unknown`: it
+/// never claimed since it was attached (or a dedicated token changed).
+pub fn folders_support_in(conn: &Connection, sid: &str) -> rusqlite::Result<TasksSupport> {
+    let Some((key, generation)) = runner_of(conn, sid)? else {
+        return Ok(TasksSupport::NoRunner);
+    };
+    Ok(match host_in(conn, &key, generation)? {
+        None => TasksSupport::Unknown,
+        Some(h) if h.features.folders_v1 => TasksSupport::Supported,
+        Some(_) => TasksSupport::Unsupported,
+    })
+}
+
 /// Whether Space `sid`'s runner implements the Files tab's conflict check
 /// (`files_v1`). A runner that never reported, or none, says no.
 pub fn files_checked_write_in(conn: &Connection, sid: &str) -> rusqlite::Result<bool> {
@@ -242,6 +256,10 @@ pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option
 
 /// The runner key serving `sid` and, for a dedicated token, its generation.
 fn runner_of(conn: &Connection, sid: &str) -> rusqlite::Result<Option<(String, Option<i64>)>> {
+    if crate::scope::Scope::is_chat_id(sid) {
+        // A Chat is served by a registered runner only.
+        return Ok(crate::scope::assignment_in(conn, sid)?.map(|(key, _)| (key, None)));
+    }
     Ok(conn
         .query_row(
             "SELECT a.runner_id, s.runner_token_hash IS NOT NULL, s.runner_generation
@@ -358,7 +376,7 @@ struct SpaceRunnerInfo {
 }
 
 #[derive(Clone, Debug, Default)]
-struct SpaceCaps {
+pub(crate) struct SpaceCaps {
     runner: Option<SpaceRunnerInfo>,
     host: Option<Host>,
     report: Option<(Report, i64)>,
@@ -367,11 +385,22 @@ struct SpaceCaps {
 }
 
 fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
+    // A personal Chat is served by a registered runner only, and keeps its
+    // own toggles (by name, the Chat owner's).
+    let chat = crate::scope::Scope::is_chat_id(sid);
     let registered = conn
         .query_row(
-            "SELECT r.id, r.name, r.built_in,
-                    (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
-             FROM space_runners a JOIN runners r ON r.id = a.runner_id WHERE a.space_id = ?1",
+            if chat {
+                "SELECT r.id, r.name, r.built_in,
+                        (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
+                          + (SELECT COUNT(*) FROM chat_scopes y WHERE y.runner_id = r.id)
+                 FROM chat_scopes c JOIN runners r ON r.id = c.runner_id WHERE c.scope_id = ?1"
+            } else {
+                "SELECT r.id, r.name, r.built_in,
+                        (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
+                          + (SELECT COUNT(*) FROM chat_scopes c WHERE c.runner_id = r.id)
+                 FROM space_runners a JOIN runners r ON r.id = a.runner_id WHERE a.space_id = ?1"
+            },
             [sid],
             |r| {
                 Ok(SpaceRunnerInfo {
@@ -387,6 +416,8 @@ fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
         .optional()?;
     let runner = match registered {
         Some(r) => Some(r),
+        // A Chat has no dedicated token.
+        None if chat => None,
         None => conn
             .query_row(
                 "SELECT runner_token_hash IS NOT NULL, runner_generation FROM spaces WHERE id = ?1",
@@ -427,9 +458,12 @@ fn load(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
         report,
         ..Default::default()
     };
-    let mut stmt = conn.prepare_cached(
-        "SELECT kind, name FROM space_capability_toggles WHERE space_id = ?1 AND enabled = 0",
-    )?;
+    let mut stmt = conn.prepare_cached(if chat {
+        "SELECT kind, name FROM chat_capability_toggles
+         WHERE enabled = 0 AND user_id = (SELECT user_id FROM chat_scopes WHERE scope_id = ?1)"
+    } else {
+        "SELECT kind, name FROM space_capability_toggles WHERE space_id = ?1 AND enabled = 0"
+    })?;
     let rows = stmt.query_map([sid], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })?;
@@ -484,7 +518,7 @@ impl SpaceCaps {
         }
     }
 
-    fn view(&self, state: &AppState, can_manage: bool) -> Value {
+    pub(crate) fn view(&self, state: &AppState, can_manage: bool) -> Value {
         let runner = self.runner.as_ref().map(|r| {
             let tasks = match &self.host {
                 None => TasksSupport::Unknown,
@@ -713,6 +747,16 @@ impl RunCaps {
         }
         Some(out)
     }
+}
+
+/// What a scope's runner offers in this snapshot (a Chat's: its own toggles).
+pub(crate) fn run_caps_in(conn: &Connection, sid: &str) -> anyhow::Result<RunCaps> {
+    Ok(load(conn, sid)?.run())
+}
+
+/// The scope's capabilities as Settings shows them.
+pub(crate) fn view_in(conn: &Connection, sid: &str) -> anyhow::Result<SpaceCaps> {
+    load(conn, sid)
 }
 
 pub(crate) async fn for_run(state: &AppState, sid: &str) -> RunCaps {

@@ -11,25 +11,26 @@ import { cleanup, effect, signal, untracked } from "nsh";
 import type { RoomEvent } from "../../api/client";
 import { readShellApproval, visibleCommand } from "../../api/shell";
 import type { ShellApprovalRequest, ShellResolution } from "../../api/shell";
-import { activeSpaceId, me } from "../../store";
+import { CHAT_SCOPE } from "../../api/chatRunner";
+import { activeSpaceId, mainPlace, me } from "../../store";
 import { Action, Badge, Column, Label, Row, Surface } from "../../ui";
 import type { Tone } from "../../ui";
 import { CommandBlock } from "../../ui/activity";
 import { isSystemEvent } from "./group";
 import { isBackgroundApproval } from "./taskActivity";
 import {
-  canDecideShell, decideShell, decidingApproval, loadShellApprovals, ownShellDecision, shellApprovalClosed, shellApprovalError,
+  canDecideShell, decideShell, decidingApproval, loadShellApprovals, ownShellDecision, pendingShellRow, shellApprovalClosed, shellApprovalError,
 } from "./shellApprovals";
 
 const REFRESH_MS = 10_000;
 
-export function resolutionText(r: ShellResolution, myId: string | null): string {
+export function resolutionText(r: ShellResolution, myId: string | null, chat = false): string {
   const who = r.by ? (r.by.id === myId ? "you" : r.by.name) : null;
   switch (r.decision) {
     case "approve": return who ? `Approved by ${who}.` : "Approved.";
     case "deny": return who ? `Denied by ${who}.` : "Denied.";
     case "expired": return "Expired. Nobody decided within 10 minutes.";
-    default: return "Cancelled. The run stopped or the Space's runner changed.";
+    default: return chat ? "Cancelled. The run stopped or the Chat's runner changed." : "Cancelled. The run stopped or the Space's runner changed.";
   }
 }
 
@@ -43,10 +44,11 @@ const approverText = (a: ShellApprovalRequest["approver"]) =>
   a === "members" ? "Any member of this Space can approve." : "Waiting for an approver.";
 
 /**
- * `roomId`: the room or thread the transcript shows. Only a system event in
- * a known room can offer a decision.
+ * `roomId`: the room or thread the transcript shows (in the personal Chat,
+ * `main` or the Chat thread's id, with `chat` set). Only a system event in a
+ * known conversation can offer a decision.
  */
-export function ShellApprovalCard(props: { event: RoomEvent; resolution: ShellResolution | null; roomId: string | null }) {
+export function ShellApprovalCard(props: { event: RoomEvent; resolution: ShellResolution | null; roomId: string | null; chat?: boolean }) {
   const request = () => readShellApproval(props.event.text);
   const fromSystem = () => isSystemEvent(props.event);
   return (
@@ -56,14 +58,16 @@ export function ShellApprovalCard(props: { event: RoomEvent; resolution: ShellRe
         <Label variant="caption" color="muted">This approval request can't be shown.</Label>
       </Surface>
     }>
-      {(r) => <Card request={r()} resolution={props.resolution} roomId={fromSystem() ? props.roomId : null}
+      {(r) => <Card request={r()} resolution={props.resolution} roomId={fromSystem() ? props.roomId : null} chat={!!props.chat}
         background={fromSystem() && isBackgroundApproval(props.event.text)} />}
     </If>
   );
 }
 
-function Card(props: { request: ShellApprovalRequest; resolution: ShellResolution | null; roomId: string | null; background: boolean }) {
-  const sid = activeSpaceId();
+function Card(props: { request: ShellApprovalRequest; resolution: ShellResolution | null; roomId: string | null; background: boolean; chat: boolean }) {
+  // The personal Chat is its own scope; its owner is always the one who decides.
+  const sid = props.chat ? CHAT_SCOPE : activeSpaceId();
+  const here = () => props.chat ? mainPlace() === "chat" : activeSpaceId() === sid;
   const id = () => props.request.approvalId;
   const expiresMs = () => (props.request.expiresAt ? Date.parse(props.request.expiresAt) : NaN);
   const expired = signal(false);
@@ -71,7 +75,8 @@ function Card(props: { request: ShellApprovalRequest; resolution: ShellResolutio
   const closed = () => shellApprovalClosed(id());
   const open = () => !outcome() && !closed() && !expired();
   const shown = () => (props.roomId ? { request: props.request, roomId: props.roomId } : null);
-  const canDecide = () => !!sid && activeSpaceId() === sid && open() && !!shown() && canDecideShell(sid, shown()!);
+  const row = () => sid ? pendingShellRow(sid, id()) : null;
+  const canDecide = () => !!sid && here() && open() && !!shown() && canDecideShell(sid, shown()!);
   const display = () => visibleCommand(props.request.command);
   const decide = (decision: "approve" | "deny") => {
     const target = shown();
@@ -128,26 +133,46 @@ function Card(props: { request: ShellApprovalRequest; resolution: ShellResolutio
         </If>
       </Column>
       <If when={outcome()}>
-        {(r) => <Label variant="caption" testID={`shell-approval-result:${id()}`}>{resolutionText(r(), me())}</Label>}
+        {(r) => <Label variant="caption" testID={`shell-approval-result:${id()}`}>{resolutionText(r(), me(), props.chat)}</Label>}
       </If>
       <If when={!outcome() && expired() && !closed()}>
         <Label variant="caption" color="muted" testID={`shell-approval-result:${id()}`}>Expired. Nobody decided within 10 minutes.</Label>
       </If>
-      <If when={canDecide() || busy()} else={
-        <If when={open()}>
-          <Label variant="caption" color="muted" testID={`shell-approval-waiting:${id()}`}>{approverText(props.request.approver)}</Label>
+      <If when={props.chat && open()} else={
+        <If when={canDecide() || busy()} else={
+          <If when={open()}>
+            <Label variant="caption" color="muted" testID={`shell-approval-waiting:${id()}`}>{approverText(props.request.approver)}</Label>
+          </If>
+        }>
+          <Column gap={1}>
+            <Label variant="caption" color="muted">{props.chat ? "Approve runs it once, in your Chat's folder on the runner." : "Approve runs it once, in this Space's folder on the runner."}</Label>
+            <Row gap={2} wrap>
+              <Action compact variant="primary" testID={`shell-approve:${id()}`} label="Approve" busyLabel="Sending…"
+                busy={busy()} disabled={!!decidingApproval()} accessibilityLabel={`Approve command: ${display()}`}
+                onPress={() => decide("approve")} />
+              <Action compact variant="destructive" testID={`shell-deny:${id()}`} label="Deny"
+                disabled={!!decidingApproval()} accessibilityLabel={`Deny command: ${display()}`}
+                onPress={() => decide("deny")} />
+            </Row>
+          </Column>
         </If>
       }>
         <Column gap={1}>
-          <Label variant="caption" color="muted">Approve runs it once, in this Space's folder on the runner.</Label>
+          <Label variant="caption" color="muted" testID={`shell-approval-approver:${id()}`}>You approve commands in Chat.</Label>
+          <Label variant="caption" color="muted">Approve runs it once, in your Chat's folder on the runner.</Label>
           <Row gap={2} wrap>
             <Action compact variant="primary" testID={`shell-approve:${id()}`} label="Approve" busyLabel="Sending…"
-              busy={busy()} disabled={!!decidingApproval()} accessibilityLabel={`Approve command: ${display()}`}
+              busy={busy()} disabled={!canDecide() || !!decidingApproval()} accessibilityLabel={`Approve command: ${display()}`}
               onPress={() => decide("approve")} />
             <Action compact variant="destructive" testID={`shell-deny:${id()}`} label="Deny"
-              disabled={!!decidingApproval()} accessibilityLabel={`Deny command: ${display()}`}
+              disabled={!canDecide() || !!decidingApproval()} accessibilityLabel={`Deny command: ${display()}`}
               onPress={() => decide("deny")} />
           </Row>
+          <If when={row() && !row()!.canDecide}>
+            <Label variant="caption" color="muted" testID={`shell-approval-undecidable:${id()}`}>
+              Your Chat's runner changed since this was asked, so it can't be approved now. Ask the agent again.
+            </Label>
+          </If>
         </Column>
       </If>
       <If when={shellApprovalError(id())}>

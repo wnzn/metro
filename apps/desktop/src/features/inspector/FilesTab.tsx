@@ -11,7 +11,8 @@
 // (Reload or Overwrite), never a silent overwrite. Binary and cut files
 // stay preview only, with the reason.
 
-import { effect, keymap, localeSettings, signal } from "nsh";
+import { effect, keymap, localeSettings, signal, untracked } from "nsh";
+import { CHAT_SCOPE } from "../../api/chatRunner";
 import type { FileEntry, FileListing, FilePreview, SpaceCapabilities } from "../../api/inspector";
 import { Action, ActionBar, Banner, Column, Label, Row, Toggle } from "../../ui";
 import { CodeView, FileRow, FilesLayout, FindBar, FileTag, SortBar } from "../../ui/files";
@@ -20,9 +21,10 @@ import { binaryReason } from "../../ui/fileTypes";
 import { Breadcrumb, InspectorBody, InspectorButton, InspectorNote } from "../../ui/inspector";
 import { onSessionEnd } from "../../store";
 import { clockFor } from "../chatTime";
+import { chatFolderEpoch, chatRunnerReading, chatRunnerView, chatWorkspaceNote, loadChatRunner } from "../chatRunner/state";
 import { openSpaceSettings } from "../space/spaceSettingsState";
 import { formatBytes, formatFileTime } from "./format";
-import { adopt, discardEdits, drop, filesProblem, isDirty, openFileOf, save, setText, startEditing, unsavedCount, clearProblem } from "./filesState";
+import { adopt, discardEdits, drop, dropScope, filesProblem, isDirty, openFileOf, save, setText, startEditing, unsavedCount, clearProblem } from "./filesState";
 import type { FilesProblem } from "./filesState";
 import { resource } from "./state";
 import type { InspectorTarget, Loaded, Problem } from "./state";
@@ -86,28 +88,44 @@ export function sortEntries(entries: readonly FileEntry[], sort: Sort): FileEntr
 
 // ---------------------------------------------------------------- the tab
 
-export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room" }>; caps: Loaded<SpaceCapabilities> | null; expand?: WebExpand }) {
-  const sid = () => props.target.spaceId;
+/**
+ * `target` is a Space room or thread (its runner's workspace, any member may
+ * save) or the personal Chat (the Chat's chosen folder on its runner, only
+ * its owner). The same tab serves both: only the routes and the words differ.
+ */
+export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room" | "chat" }>; caps: Loaded<SpaceCapabilities> | null; expand?: WebExpand }) {
+  const chat = () => props.target.kind === "chat";
+  const sid = () => props.target.kind === "room" ? props.target.spaceId : CHAT_SCOPE;
+  const owner = () => props.target.kind === "room" ? props.target.owner : true;
   const folder = () => folders()[sid()] ?? ".";
   const file = () => selected()[sid()] ?? null;
   const setFile = (path: string | null) => selected.set({ ...selected(), [sid()]: path });
   const setFolder = (path: string) => { folders.set({ ...folders(), [sid()]: path }); setFile(null); };
   /** Read even while the runner shows offline: the user asked to. */
   const tryAnyway = signal(false);
-  const runner = () => props.caps?.data?.runner;
-  const offline = () => !!props.caps?.data && (!runner() || !runner()!.online) && !tryAnyway();
-  const canCheck = () => runner()?.filesCheck === true;
+  const spaceRunner = () => props.caps?.data?.runner;
+  const chatView = () => chatRunnerView();
+  /** The runner as this tab names it: a Space's capabilities, or the Chat's own runner. */
+  const runner = (): { name: string; online: boolean } | null | undefined => chat()
+    ? chatView()?.runner : spaceRunner();
+  // The Chat's folder isn't usable yet (none chosen, stale, runner to update or still to report): say so, ask for nothing.
+  const blocked = () => chat() ? (chatView() ? chatWorkspaceNote() : { title: "Reading your Chat's runner…", text: "", settings: false }) : null;
+  const known = () => chat() ? !!chatView() : !!props.caps?.data;
+  const offline = () => known() && !blocked() && (!runner() || !runner()!.online) && !tryAnyway();
+  // A Chat's runner view says whether it can check a save (`files_check`); a server that doesn't say is asked anyway, and an older
+  // runner's 409 `conflict_check_unsupported` is shown as the same unchecked-save choice.
+  const canCheck = () => chat() ? chatView()?.filesCheck !== false : spaceRunner()?.filesCheck === true;
   const clock = () => clockFor(localeSettings());
   const split = signal(false);
 
   const listing = resource<FileListing>({
-    key: () => offline() ? null : `files:${sid()}:${folder()}`,
-    load: (c, signal) => c.spaceFiles(sid(), folder(), signal),
+    key: () => offline() || blocked() ? null : `files:${sid()}:${folder()}`,
+    load: (c, signal) => chat() ? c.chatFiles(folder(), signal) : c.spaceFiles(sid(), folder(), signal),
   });
   const preview = resource<FilePreview>({
     // A file that is never text is not asked for.
-    key: () => { const f = file(); return f && !offline() && !binaryReason(baseName(f)) ? `file:${sid()}:${f}` : null; },
-    load: (c, signal) => c.spaceFileContent(sid(), file()!, signal),
+    key: () => { const f = file(); return f && !offline() && !blocked() && !binaryReason(baseName(f)) ? `file:${sid()}:${f}` : null; },
+    load: (c, signal) => chat() ? c.chatFileContent(file()!, signal) : c.spaceFileContent(sid(), file()!, signal),
   });
   // A read's answer becomes the open file (its edits and version live in filesState).
   effect(() => {
@@ -127,7 +145,23 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
     if (f && isDirty(f)) leave.set({ go: done }); else done();
   };
   const reload = () => { const f = file(); if (f) { drop(sid(), f); preview.refresh(); } };
+  // The Chat's runner or folder changed: open files belonged to the old folder.
+  const folderChanged = signal(false);
+  let epoch = untracked(chatFolderEpoch);
+  effect(() => {
+    const now = chatFolderEpoch();
+    if (!chat() || now === epoch) { epoch = now; return; }
+    epoch = now;
+    untracked(() => {
+      dropScope(CHAT_SCOPE);
+      selected.set({ ...selected(), [CHAT_SCOPE]: null });
+      folders.set({ ...folders(), [CHAT_SCOPE]: "." });
+      folderChanged.set(true);
+    });
+  });
   const refresh = () => {
+    if (chat()) void loadChatRunner(true);
+    folderChanged.set(false);
     listing.refresh();
     const f = open();
     if (f && !isDirty(f)) reload();
@@ -153,7 +187,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
     const parts = folder() === "." ? [] : folder().split("/");
     const at = (i: number) => parts.slice(0, i + 1).join("/");
     return [
-      { label: "Workspace", onPress: parts.length || file() ? () => guarded(() => setFolder(".")) : undefined, testID: "files-crumb:root" },
+      { label: chat() ? "Chat folder" : "Workspace", onPress: parts.length || file() ? () => guarded(() => setFolder(".")) : undefined, testID: "files-crumb:root" },
       ...parts.map((p, i) => ({ label: p, onPress: i < parts.length - 1 || file() ? () => guarded(() => setFolder(at(i))) : undefined, testID: `files-crumb:${at(i)}` })),
     ];
   };
@@ -165,22 +199,35 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
         <ExpandButton expand={props.expand ?? null} />
         <InspectorButton glyph="refresh" testID="files-refresh" accessibilityLabel="Refresh" onPress={refresh} />
       </Row>
-      <If when={!props.caps?.data || props.caps.data.runner ? null : true}>
+      <If when={chat() ? null : !props.caps?.data || props.caps.data.runner ? null : true}>
         <InspectorNote testID="files-no-runner" title="No runner" text="Files live on the Space's runner. The owner can attach one.">
-          <If when={props.target.owner}>
+          <If when={props.target.kind === "room" && props.target.owner}>
             <Action compact testID="files-runner-settings" label="Runner settings" onPress={() => openSpaceSettings(sid(), "runner")} />
           </If>
         </InspectorNote>
+      </If>
+      <If when={blocked()}>
+        {note => (
+          <InspectorNote testID="files-chat-reason" title={note().title} text={note().text || undefined}>
+            <If when={note().title !== "Reading your Chat's runner…"}>
+              <Action compact testID="files-chat-recheck" label="Check Again" busy={chatRunnerReading()} busyLabel="Checking…" onPress={() => void loadChatRunner(true)} />
+            </If>
+          </InspectorNote>
+        )}
+      </If>
+      <If when={folderChanged() && !blocked()}>
+        <InspectorNote testID="files-folder-changed" title="The Chat's folder changed" text="Open files were closed, with any edits that weren't saved." />
       </If>
       <If when={runner() && offline()}>
         <InspectorNote testID="files-offline" title="The runner is offline" text={`${runner()!.name} isn't connected. Files show up when it's back.`}>
           <Action compact testID="files-try-anyway" label="Try anyway" onPress={() => tryAnyway.set(true)} />
         </InspectorNote>
       </If>
+      <If when={!blocked()}>
       <FilesLayout testID="files-layout" detailOpen={!!file()} onSplit={split.set}
         list={
           <Listing value={listing.value()} sort={sorting()} onSort={key => sorting.set(sorting().key === key ? { key, descending: !sorting().descending } : { key, descending: false })}
-            selected={file() ? baseName(file()!) : null} folder={folder()} clock={clock()} spaceId={sid()} owner={props.target.owner}
+            selected={file() ? baseName(file()!) : null} folder={folder()} clock={clock()} spaceId={sid()} owner={owner()} chat={chat()} blocked={!!blocked()}
             onOpen={e => guarded(() => e.type === "dir" ? setFolder(join(folder(), e.name)) : setFile(join(folder(), e.name)))}
             onUp={folder() === "." ? undefined : () => guarded(() => setFolder(parentOf(folder())))} onRetry={listing.refresh} />
         }
@@ -198,11 +245,13 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
               void doSave().then(ok => { if (ok) pending.go(); });
             }} />
         } />
-      <Row padX={3} padY={2}>
+      </If>
+      <If when={!blocked()}><Row padX={3} padY={2}>
         <Label variant="caption" color="muted" testID="files-note">
-          Anyone in this Space can save files here. The runner reads and writes files as its own user.
+          {chat() ? "Only you can save files here, in your Chat's folder. The runner reads and writes files as its own user."
+            : "Anyone in this Space can save files here. The runner reads and writes files as its own user."}
         </Label>
-      </Row>
+      </Row></If>
     </Column>
   );
 }
@@ -210,11 +259,12 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
 // ---------------------------------------------------------------- the list
 
 function ProblemNote(props: { problem: Problem | FilesProblem; file?: boolean; onRetry: () => void; spaceId: string; owner: boolean; testID: string }) {
+  const space = () => props.spaceId !== "" && props.spaceId !== CHAT_SCOPE;
   const p = (): FilesProblem => "title" in props.problem ? props.problem : filesProblem(props.problem, props.file ? "file" : "folder");
   return (
     <InspectorNote testID={props.testID} tone={p().retry ? "danger" : "muted"} title={p().title} text={p().text}>
       <If when={p().retry}><Action compact testID={`${props.testID}-retry`} label="Try again" onPress={props.onRetry} /></If>
-      <If when={p().runnerSettings && props.owner}>
+      <If when={p().runnerSettings && props.owner && space()}>
         <Action compact testID={`${props.testID}-runner`} label="Runner settings" onPress={() => openSpaceSettings(props.spaceId, "runner")} />
       </If>
     </InspectorNote>
@@ -223,7 +273,7 @@ function ProblemNote(props: { problem: Problem | FilesProblem; file?: boolean; o
 
 function Listing(props: {
   value: Loaded<FileListing> | null; sort: Sort; onSort: (key: SortKey) => void; selected: string | null; folder: string;
-  clock: ReturnType<typeof clockFor>; spaceId: string; owner: boolean;
+  clock: ReturnType<typeof clockFor>; spaceId: string; owner: boolean; chat: boolean; blocked: boolean;
   onOpen: (e: FileEntry) => void; onUp?: () => void; onRetry: () => void;
 }) {
   const data = () => props.value?.data;
@@ -263,7 +313,8 @@ function Listing(props: {
             </Each>
           </Column>
           <If when={entries().length === 0}>
-            <InspectorNote testID="files-empty" title="This folder is empty" text="Files the agents or people on the runner create here show up in this list." />
+            <InspectorNote testID="files-empty" title="This folder is empty"
+              text={props.chat ? "Files the agent or you create on the runner show up in this list." : "Files the agents or people on the runner create here show up in this list."} />
           </If>
           <If when={data()!.truncated}>
             <Label variant="caption" color="muted" testID="files-truncated">Showing the first entries only.</Label>

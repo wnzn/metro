@@ -169,6 +169,8 @@ enum PromptInput {
         spaces: bool,
         web: bool,
         browser: bool,
+        /// What the Chat's runner offers (as a run would see it).
+        runner: crate::chat_tools::Access,
     },
 }
 
@@ -242,6 +244,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             spaces,
             web,
             browser,
+            runner,
         } => {
             let browser = if browser {
                 crate::browser::state_at_start(state, user, None).await
@@ -263,6 +266,8 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 web,
                 browser,
                 reaction: true,
+                runner: runner.as_prompt(),
+                woken_for: None,
             })
         }
     };
@@ -448,6 +453,7 @@ pub async fn chat_context(
                 spaces: crate::meta::active(&conn, &user)?,
                 web: crate::web_devices::personal_chat_enabled(&conn, &user)?,
                 browser: crate::browser::prefs_in(&conn, &user)?.0,
+                runner: crate::chat_tools::resolve_in(&conn, &user)?,
             },
             model,
             context_tokens,

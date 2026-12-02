@@ -164,7 +164,7 @@ impl GuardedAssignment {
 /// Spaces and their new runner generations after a change.
 pub type Bumped = Vec<(String, u64)>;
 
-fn row_runner(r: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredRunner> {
+pub(crate) fn row_runner(r: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredRunner> {
     Ok(RegisteredRunner {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -187,7 +187,22 @@ fn bump_attached(conn: &Connection, runner_id: &str, removing: bool) -> rusqlite
     let rows = stmt.query_map(params![runner_id, removing], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
     })?;
-    rows.collect()
+    let mut bumped: Bumped = rows.collect::<rusqlite::Result<_>>()?;
+    // The Chats it serves move with it (a Chat's folder and attachment stay
+    // unless the runner is going away).
+    let mut chats = conn.prepare_cached(
+        "UPDATE chat_scopes SET runner_generation = runner_generation + 1,
+             runner_drop_before = CASE WHEN ?2 THEN runner_generation + 1 ELSE runner_drop_before END
+         WHERE runner_id = ?1
+         RETURNING scope_id, runner_generation",
+    )?;
+    let rows = chats.query_map(params![runner_id, removing], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+    })?;
+    for row in rows {
+        bumped.push(row?);
+    }
+    Ok(bumped)
 }
 
 impl Db {
@@ -325,6 +340,11 @@ impl Db {
             return Ok(None);
         }
         let bumped = bump_attached(&tx, id, true)?;
+        // Chats served by it have no runner now (their folders go with it).
+        tx.execute(
+            "UPDATE chat_scopes SET runner_id = NULL WHERE runner_id = ?1",
+            [id],
+        )?;
         crate::shell::runner_deleted(&tx, id)?;
         crate::runner_caps::runner_deleted(&tx, id)?;
         tx.execute("DELETE FROM space_runners WHERE runner_id = ?1", [id])?;
@@ -366,15 +386,10 @@ impl Db {
             return Ok(None);
         };
         after_identity();
-        let mut stmt = tx.prepare_cached(
-            "SELECT s.id, s.runner_generation FROM space_runners a JOIN spaces s ON s.id = a.space_id
-             WHERE a.runner_id = ?1 ORDER BY s.id",
-        )?;
-        let spaces = stmt
-            .query_map([&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
-            })?
-            .collect::<Result<_, _>>()?;
+        let spaces = crate::scope::served_by_runner_in(&tx, &id)?
+            .into_iter()
+            .map(|s| (s.scope_id, s.generation))
+            .collect();
         Ok(Some((id, spaces)))
     }
 
@@ -655,7 +670,7 @@ impl Db {
         Ok(GuardedAssignment::Applied(generation as u64))
     }
 
-    fn assignment_owner(
+    pub(crate) fn assignment_owner(
         tx: &Connection,
         space_id: &str,
         actor: &str,
@@ -712,13 +727,23 @@ fn list_runners_in(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Reg
 /// count: running or stopping, but only once observed on the runner.
 /// A token rotation preserves the logical runner and the assignment fence;
 /// detaching or replacing the runner invalidates the old fence.
-fn running_tasks_in(conn: &Connection, runner_id: &str, key: &str) -> rusqlite::Result<i64> {
+pub(crate) fn running_tasks_in(
+    conn: &Connection,
+    runner_id: &str,
+    key: &str,
+) -> rusqlite::Result<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM runner_tasks t
-         JOIN space_runners a ON a.space_id = t.space_id AND a.runner_id = ?1
-         JOIN spaces s ON s.id = t.space_id AND s.runner_drop_before = t.fence
-         WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
-           AND t.instance IS NOT NULL",
+        "SELECT
+           (SELECT COUNT(*) FROM runner_tasks t
+            JOIN space_runners a ON a.space_id = t.space_id AND a.runner_id = ?1
+            JOIN spaces s ON s.id = t.space_id AND s.runner_drop_before = t.fence
+            WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
+              AND t.instance IS NOT NULL)
+         + (SELECT COUNT(*) FROM runner_tasks t
+            JOIN chat_scopes c ON c.scope_id = t.space_id AND c.runner_id = ?1
+              AND c.runner_drop_before = t.fence
+            WHERE t.runner_key = ?2 AND t.state IN ('running', 'stopping')
+              AND t.instance IS NOT NULL)",
         params![runner_id, key],
         |row| row.get(0),
     )
@@ -726,7 +751,7 @@ fn running_tasks_in(conn: &Connection, runner_id: &str, key: &str) -> rusqlite::
 
 /// `platform`: what the runner last reported about its host
 /// ([`crate::runner_caps::platform_value`]), read from the database.
-fn view(
+pub(crate) fn view(
     runner: &RegisteredRunner,
     who: &Human,
     state: &AppState,
@@ -808,6 +833,21 @@ fn space_platform_in(
 /// what the Space's runner did: never checked in since this server
 /// started, last checked in a while ago, or connected but too slow.
 pub(crate) async fn not_claimed_reason(state: &AppState, space_id: &str) -> String {
+    if crate::scope::Scope::is_chat_id(space_id) {
+        let sid = space_id.to_owned();
+        let key = state
+            .db
+            .call(move |db| Ok(crate::scope::assignment_in(&db.lock(), &sid)?))
+            .await;
+        let text = match key {
+            Ok(Some((key, _))) => not_claimed_text(Some(crate::updates::last_seen(state, &key)))
+                .replace("this Space's runner", "your Chat's runner")
+                .replace("this Space has no runner", "your Chat has no runner"),
+            Ok(None) => "your Chat has no runner, so nobody picked up the job.".to_owned(),
+            Err(_) => crate::jobs::JobError::NotClaimed.to_string(),
+        };
+        return text;
+    }
     let sid = space_id.to_owned();
     let runner = state.db.call(move |db| db.space_runner(&sid)).await;
     let key = match runner {
@@ -816,7 +856,25 @@ pub(crate) async fn not_claimed_reason(state: &AppState, space_id: &str) -> Stri
         Ok(SpaceRunner::None) => return not_claimed_text(None),
         Err(_) => return crate::jobs::JobError::NotClaimed.to_string(),
     };
-    not_claimed_text(Some(crate::updates::last_seen(state, &key)))
+    let text = not_claimed_text(Some(crate::updates::last_seen(state, &key)));
+    // A scope with a chosen folder is claimed only by a runner that said
+    // `folders_v1`: if that's what's missing, say so.
+    let sid = space_id.to_owned();
+    let needs_update = state
+        .db
+        .call(move |db| {
+            let conn = db.lock();
+            Ok(crate::scope::has_folder_in(&conn, &sid)?
+                && crate::runner_caps::folders_support_in(&conn, &sid)?
+                    == crate::runner_caps::TasksSupport::Unsupported)
+        })
+        .await
+        .unwrap_or(false);
+    if needs_update {
+        format!("{text} {}", crate::folders::UPDATE_REQUIRED)
+    } else {
+        text
+    }
 }
 
 /// `seen`: `None` without a runner, `Some(None)` when it hasn't checked in
@@ -837,7 +895,7 @@ fn not_claimed_text(seen: Option<Option<(i64, bool)>>) -> String {
     }
 }
 
-const NO_RUNNER: &str = "no such runner";
+pub(crate) const NO_RUNNER: &str = "no such runner";
 
 /// A runner `who` may see; 404 otherwise.
 async fn visible_runner(state: &AppState, id: &str, who: &Human) -> ApiResult<RegisteredRunner> {
@@ -1039,27 +1097,57 @@ pub async fn get_space_runner(
     }
     let space_id = sid.clone();
     let org_admin = state.config.is_org_admin(&who.id);
-    let (runner, owner, revision, platform, shell) = api::db(&state, move |db| {
-        let mut conn = db.lock();
-        let tx = conn.transaction()?;
-        let Some((runner, owner, revision)) = Db::space_runner_for_in(&tx, &space_id, &who.id)?
-        else {
-            return Ok(None);
-        };
-        let platform = space_platform_in(&tx, &space_id)?;
-        let shell = crate::shell::policy_in(&tx, &space_id)?
-            .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
-            .transpose()?;
-        tx.commit()?;
-        Ok(Some((runner, owner, revision, platform, shell)))
-    })
-    .await?
-    .ok_or_else(|| ApiError::not_found("no such Space"))?;
+    let (runner, owner, revision, platform, shell, folder, folder_support) =
+        api::db(&state, move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction()?;
+            let Some((runner, owner, revision)) = Db::space_runner_for_in(&tx, &space_id, &who.id)?
+            else {
+                return Ok(None);
+            };
+            let platform = space_platform_in(&tx, &space_id)?;
+            let shell = crate::shell::policy_in(&tx, &space_id)?
+                .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
+                .transpose()?;
+            let folder = crate::scope::folder_state_in(&tx, &space_id)?;
+            let folder_support = crate::runner_caps::folders_support_in(&tx, &space_id)?;
+            tx.commit()?;
+            Ok(Some((
+                runner,
+                owner,
+                revision,
+                platform,
+                shell,
+                folder,
+                folder_support,
+            )))
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such Space"))?;
     let mut body = json!({"runner": space_view(&state, &sid, &runner, platform)});
     if let Some(shell) = shell {
         body["shell"] = shell;
     }
+    if runner != SpaceRunner::None {
+        // The path is the owner's to see; members learn only that it's custom.
+        use crate::scope::FolderState;
+        body["folder"] = match (&folder, owner) {
+            (FolderState::Chosen(path), true) => json!({"custom": true, "path": path}),
+            (FolderState::Chosen(_), false) => json!({"custom": true}),
+            // Its jobs fail until the owner chooses again, or goes back to
+            // the default; there is no path to show.
+            (FolderState::Stale, _) => json!({
+                "custom": true,
+                "stale": true,
+                "problem": crate::scope::STALE_FOLDER,
+            }),
+            (FolderState::None, _) => json!({"custom": false}),
+        };
+    }
     if owner {
+        if runner != SpaceRunner::None {
+            body["folder_support"] = json!(folder_support.as_str());
+        }
         body["guarded_token_changes"] = json!(true);
         if runner != SpaceRunner::None {
             body["assignment_revision"] = json!(revision.to_string());

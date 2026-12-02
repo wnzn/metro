@@ -186,6 +186,10 @@ pub fn clear(
         )?,
     };
 
+    // Background tasks started from this conversation go with it: no event,
+    // no wake (what they would wake is gone).
+    crate::tasks::chat_conversation_deleted(&tx, &who.id, thread)?;
+
     // A summary in a reply thread whose range includes its (now empty)
     // anchor: its history begins with that anchor.
     let mut summaries: Vec<(i64, String)> = Vec::new();

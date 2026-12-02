@@ -368,6 +368,8 @@ pub fn delete(db: &Db, who: &Human, id: &str) -> anyhow::Result<Option<Deleted>>
         params![who.id, id],
     )?;
     crate::notifications::chat_thread_deleted(&tx, &who.id, id)?;
+    // Its background tasks go too, like a deleted room's.
+    crate::tasks::chat_conversation_deleted(&tx, &who.id, Some(id))?;
     // A deleted anchor stayed only for its thread: it goes with it.
     let mut events = Vec::new();
     if let Some(anchor) = anchor {

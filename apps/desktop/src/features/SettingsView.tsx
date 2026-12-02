@@ -23,6 +23,7 @@ import { ProvidersSettings } from "./ProvidersSettings";
 import { ModelChoicesSettings } from "./ModelChoicesSettings";
 import { MetaSettings } from "./meta/MetaSettings";
 import { RunnersSettings } from "./RunnersSettings";
+import { ChatSettings } from "./chatRunner/ChatSettings";
 import { SpeechToTextSettings, TextToSpeechSettings } from "./voice/VoiceSettings";
 
 type Page = { section: SettingsSection; label: string; icon: IconName; hook?: string };
@@ -42,6 +43,7 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
     { section: "notifications", label: "Notifications", icon: "bell" },
     { section: "runners", label: "Runners", icon: "runner" },
+    { section: "chat", label: "Chat", icon: "file" },
   ] },
   { id: "voice", label: "Voice", pages: [
     { section: "speech-to-text", label: "Speech to Text", icon: "mic" },
@@ -187,6 +189,9 @@ function SettingsPage() {
       </If>
       <If when={settingsSection() === "runners"}>
         <RunnersSettings />
+      </If>
+      <If when={settingsSection() === "chat"}>
+        <ChatSettings />
       </If>
       <If when={settingsSection() === "connections"}>
         <ProvidersSettings />

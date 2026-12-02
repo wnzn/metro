@@ -961,6 +961,36 @@ that §4.2 doesn't exclude wakes the agent, including tasks started by a
 wake run. The tasks note (§5.5) tells the agent not to restart a task
 someone stopped unless asked, and any member can stop a looping task.
 
+### 4.6 Tasks started in a personal Chat (0.7.5)
+
+*In the source, not released.* See [folders-chat.md](folders-chat.md) for
+scopes.
+
+- **Rows.** `runner_tasks.space_id` holds the Chat's scope id (`c-…`), and
+  `room_id` holds the conversation: `main` or a Chat thread id. The column no
+  longer references `spaces`.
+- **End.** `task_ended` is a personal event in that conversation, written in
+  the transaction that ends the task. Only the Chat's owner sees it.
+- **Wake.** Its row goes into `chat_wakes`, not `pending_wakes`, whose event
+  column references `space_events`.
+- **Always its own turn.** §4.4 (delivery into a live run) doesn't apply. The
+  wake waits in the conversation's normal turn line. Several pending ends
+  there make one turn: the latest is its trigger, the earlier ones are in
+  the conversation's task-end activity.
+- **Claim, then remove.** The drain marks rows `dispatched`, which only stops
+  one process from starting the same group twice. The row is deleted in the
+  transaction that writes the turn's `started` marker. So a crash, a
+  shutdown, or a turn that fails before that marker leaves it for the next
+  start, which clears `dispatched`. A turn that can't start and says why, or
+  one its owner stops before it starts, drops its wake.
+- **Restart.** Wakes older than one hour are deleted with a note in the
+  conversation.
+- **Purge.** Deleting a Chat thread or clearing a conversation deletes its
+  task rows in the same transaction. `chat_wakes` rows follow by foreign
+  key, and a later end finds no task, so it writes no event and no wake.
+- **Detach, replace or change folder.** Each live task ends `runner_changed`
+  in its own conversation; any wake goes there as well.
+
 ## 5. Server: storage, API, tools, events, prompt
 
 ### 5.1 Tasks table

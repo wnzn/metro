@@ -714,6 +714,8 @@ background task starts, on desktop and web:
   or unclear needs approval. Organization runners can't use this mode.
 - **Allow all:** commands run without asking. A built-in runner serving
   anything other than exactly one Space still uses **Ask every time**.
+  *In the source, not released,* an attached Chat also counts toward
+  that limit.
 
 Members can see the mode. Only the Space owner for a dedicated runner,
 the personal runner's owner for a personal runner, or an organization
@@ -742,6 +744,63 @@ before its listing window ends. These settings don't guarantee that the
 runner will still hold the full output. The sweep doesn't erase the
 conversation's task-ending activity row or the bounded output excerpt
 stored in that row.
+
+## Your Chat's runner and tools
+
+**In the source, not released (0.7.5).** **Settings → Chat** sets up the
+runner and folder and chooses which tools the agent can use. The same
+settings are in the [API](spaces.md#a-runner-for-your-chat).
+
+**Runner and folder.** Attach your own personal runner or an organization
+runner, then choose a folder. Both are yours alone and shared by the main
+Chat and every Chat thread. A Chat has no default folder; detach the runner
+to have none. Replacing, detaching or choosing another folder ends the
+Chat's background tasks and fails jobs in flight.
+
+**Tools.** One switch each, all on at the start:
+
+| Switch | Id | Agent tools |
+| --- | --- | --- |
+| **List Files** | `workspace.list` | List a folder |
+| **Read Files** | `workspace.read` | Read a text file |
+| **Write Files** | `workspace.write` | Create or replace a file, without asking |
+| **Run Commands** | `workspace.shell` | Foreground shell commands |
+| **Use MCP Servers** | `workspace.mcp` | List and call MCP servers |
+| **Read Skills** | `skill.read` | Read skill files |
+| **Background Tasks** | `workspace.tasks` | Start, list, read and stop background commands |
+
+> **Background Tasks also runs shell commands.** With **Run Commands** off
+> and **Background Tasks** on, the agent can still start commands in the
+> background if the runner's policy allows it. Turn off both to prevent
+> new agent commands. This doesn't stop a task already running.
+
+Each MCP server and skill the runner reports has its own switch too
+(`/v1/chat/runner/capabilities`). A switch never adds something the runner
+doesn't offer. Switches are kept when you detach the runner.
+
+**Why a tool can be missing.** Metro checks at the start of each run and
+again at each call. `GET /v1/chat/runner/tools` gives the reason:
+
+- no runner, no folder, a stale folder, a runner that must be updated
+  (`folders_v1`), or one that hasn't connected yet;
+- the runner's shell mode is **Off** (takes commands and background
+  tasks away);
+- the runner doesn't support background tasks;
+- an organization runner without the Docker sandbox (the [organization-runner rule](runner.md#chat-on-an-organization-runner)). Without
+  Docker, its operator can allow commands and background tasks with
+  `chat_unsandboxed_shell`, but not MCP.
+
+**Approvals.** Chat uses the runner's default mode; there's no separate mode
+for your Chat. You're the only one who can approve. An approval expires
+after 10 minutes, and stopping the turn or changing the runner or folder
+cancels it. **Always allow** on the built-in runner works only while it has
+exactly one attachment, and your Chat counts as one.
+
+**Network in the Docker sandbox.** Foreground commands have no network.
+**Background tasks do:** they use the Docker daemon's default network and
+can send anything in the folder to any place they can reach, including the
+runner's machine and its local network. Without the sandbox, both run as the
+runner's user, with that user's files and network.
 
 ## Organization admins
 

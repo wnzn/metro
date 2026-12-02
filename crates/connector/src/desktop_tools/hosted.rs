@@ -79,6 +79,14 @@ pub struct Job {
     pub tool: String,
     pub arguments: Value,
     pub space_id: Option<String>,
+    /// A personal Chat's scope: it has no default folder.
+    pub chat: bool,
+    /// The folder chosen for this assignment (checked again before the job
+    /// runs); `None`: the default folder.
+    pub folder: Option<String>,
+    /// The folders of the other assignments of this runner, for the overlap
+    /// check.
+    pub others: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -189,10 +197,24 @@ pub fn valid_job_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
+/// Where this server session keeps the folders chosen for Spaces. Learned by
+/// the built-in runner when it reports its legacy `folders.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderHome {
+    /// Not known yet (nothing was asked, or the server didn't answer).
+    Unknown,
+    /// The server holds them and sends the folder with each job.
+    Server,
+    /// A server that doesn't (older than 0.7.5): the choice stays in this
+    /// computer's `folders.json`, as before.
+    Local,
+}
+
 #[derive(Clone)]
 pub struct Hosted {
     http: reqwest::Client,
     base: String,
+    folder_home: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 fn transport(e: reqwest::Error) -> CallError {
@@ -220,9 +242,38 @@ pub(super) fn pairing_revision(etag: &str) -> Option<&str> {
 }
 
 impl Hosted {
+    /// Share `flag` (the runner slot's) as this session's record of where the
+    /// folders live, so every `Hosted` made for the session sees one answer.
+    pub fn sharing_folder_home(
+        mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    ) -> Self {
+        self.folder_home = flag;
+        self
+    }
+
+    pub fn folder_home(&self) -> FolderHome {
+        match self.folder_home.load(std::sync::atomic::Ordering::SeqCst) {
+            1 => FolderHome::Server,
+            2 => FolderHome::Local,
+            _ => FolderHome::Unknown,
+        }
+    }
+
+    pub fn set_folder_home(&self, home: FolderHome) {
+        let v = match home {
+            FolderHome::Unknown => 0,
+            FolderHome::Server => 1,
+            FolderHome::Local => 2,
+        };
+        self.folder_home
+            .store(v, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn new(base: &str) -> anyhow::Result<Self> {
         let http = crate::http::client_for_server(Duration::from_secs(30), base)?;
         Ok(Hosted {
+            folder_home: Default::default(),
             http,
             base: base.trim_end_matches('/').to_owned(),
         })
@@ -451,11 +502,16 @@ impl Hosted {
                 "the Metro server sent no attachment list".into(),
             ));
         };
-        Ok(list
+        let mut ids: Vec<String> = list
             .iter()
             .filter_map(|x| x.get("space_id").and_then(Value::as_str))
             .map(str::to_owned)
-            .collect())
+            .collect();
+        // A Chat served by this runner counts as an attachment too (its
+        // number only; whose it is isn't for anyone to know).
+        let chats = v.get("chats").and_then(Value::as_u64).unwrap_or(0);
+        ids.extend((0..chats).map(|_| "chat".to_owned()));
+        Ok(ids)
     }
 
     /// Use a separate route so an older server cannot ignore the guard.
@@ -711,7 +767,8 @@ impl Hosted {
         } else {
             // During a same-instance reopen, a claim must not dequeue
             // starts for an epoch the runner has not yet revalidated.
-            // Without `tasks_v1`; the Files tab's `files_v1` stays.
+            // Without `tasks_v1`; the Files tab's `files_v1` and chosen
+            // folders (`folders_v1`) stay.
             runner.insert(
                 "features".into(),
                 metro_runner_ext::tasks::Features {
@@ -821,6 +878,46 @@ impl Hosted {
             404 | 405 => Ok(false),
             _ => Err(Self::classify(s, &v)),
         }
+    }
+
+    /// `POST /v1/runner/folders/import`: the folders this runner kept in
+    /// `folders.json` before the server held them. `Ok(None)`: a server
+    /// without the route. Otherwise the Spaces applied and the ones skipped
+    /// with their reasons.
+    pub async fn import_folders(
+        &self,
+        token: &Secret,
+        folders: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Option<(Vec<String>, Vec<(String, String)>)>, CallError> {
+        let (s, _, v) = self
+            .send(
+                reqwest::Method::POST,
+                "/v1/runner/folders/import",
+                token,
+                &[(PROTOCOL_HEADER, "2")],
+                Some(&json!({ "folders": folders })),
+                MAX_BODY,
+            )
+            .await?;
+        match s {
+            200 => {}
+            404 | 405 => return Ok(None),
+            _ => return Err(Self::classify(s, &v)),
+        }
+        let text = |x: &Value| x.as_str().map(str::to_owned);
+        let applied = v["applied"]
+            .as_array()
+            .map(|a| a.iter().filter_map(text).collect())
+            .unwrap_or_default();
+        let skipped = v["skipped"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|e| Some((text(&e["space_id"])?, text(&e["reason"])?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some((applied, skipped)))
     }
 
     /// `POST /v1/runner/jobs/{id}/result`.
@@ -959,11 +1056,47 @@ pub fn parse_claim(v: &Value) -> Claim {
             };
         }
     };
+    let invalid = |id: String, reason: &str| Claim::Invalid {
+        id,
+        reason: format!("refusing job: {reason}"),
+    };
+    let chat = match v.get("scope") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) if s == "chat" => true,
+        Some(_) => return invalid(id, "unknown 'scope'"),
+    };
+    let folder = match v.get("folder") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if !f.is_empty() && f.len() <= 4096 => Some(f.clone()),
+        Some(_) => return invalid(id, "'folder' must be a non-empty string"),
+    };
+    let mut others = Vec::new();
+    match v.get("others") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) => {
+            for o in a {
+                let (Some(scope), Some(f)) = (
+                    o.get("scope").and_then(Value::as_str),
+                    o.get("folder").and_then(Value::as_str),
+                ) else {
+                    return invalid(id, "'others' must list {scope, folder} strings");
+                };
+                if !super::store::valid_space_id(scope) || f.is_empty() || f.len() > 4096 {
+                    return invalid(id, "'others' has an invalid entry");
+                }
+                others.push((scope.to_owned(), f.to_owned()));
+            }
+        }
+        Some(_) => return invalid(id, "'others' must be an array"),
+    }
     Claim::Job(Job {
         id,
         tool: tool.to_owned(),
         arguments,
         space_id,
+        chat,
+        folder,
+        others,
     })
 }
 

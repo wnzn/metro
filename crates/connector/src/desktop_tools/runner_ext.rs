@@ -734,6 +734,8 @@ mod tests {
         Limits {
             home: None,
             data_root: data,
+            protected: &[],
+            roots: None,
         }
     }
 

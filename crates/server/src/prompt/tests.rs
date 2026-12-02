@@ -128,6 +128,8 @@ fn each_run_kind_has_one_identity() {
         web: Web::Off,
         browser: crate::browser::Availability::Off,
         reaction: true,
+        runner: ChatRunner::None,
+        woken_for: None,
     });
     chat.finish(false, 0, "abcdefabcdef");
     let chat = chat.text();
@@ -217,6 +219,8 @@ fn unavailable_web_tools_say_why() {
         web: Web::Off,
         browser: crate::browser::Availability::Off,
         reaction: false,
+        runner: ChatRunner::None,
+        woken_for: None,
     });
     chat.finish(false, 0, "abcdefabcdef");
     let chat = chat.text();
@@ -250,6 +254,8 @@ fn search_guidance_is_one_line_per_offered_search_tool() {
         web: Web::Off,
         browser: crate::browser::Availability::Off,
         reaction: false,
+        runner: ChatRunner::None,
+        woken_for: None,
     });
     chat.finish(false, 0, "abcdefabcdef");
     assert_eq!(chat.text().matches(SPACES_SEARCH).count(), 1);
@@ -425,6 +431,8 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
             web: Web::Off,
             browser,
             reaction: false,
+            runner: ChatRunner::None,
+            woken_for: None,
         });
         p.finish(false, 0, "abcdefabcdef");
         (p.text(), p.tool_bytes())
@@ -522,6 +530,8 @@ fn metro_docs_are_offered_in_room_and_chat_but_never_inlined() {
         web: Web::Off,
         browser: crate::browser::Availability::Off,
         reaction: false,
+        runner: ChatRunner::None,
+        woken_for: None,
     });
     assert_eq!(bare_chat.tool_bytes(), schema);
     bare_chat.finish(false, 0, "abcdefabcdef");

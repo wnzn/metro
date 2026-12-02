@@ -53,6 +53,15 @@ pub struct Job {
     /// credential (otherwise the claim is [`Claim::Invalid`]); for a dedicated
     /// credential it is informational only and never selects a directory.
     pub space_id: Option<String>,
+    /// A personal Chat's scope. It has no default folder: without `folder`
+    /// the job is refused.
+    pub chat: bool,
+    /// The folder chosen for this assignment (checked again before the job
+    /// runs); `None`: the default folder.
+    pub folder: Option<String>,
+    /// The folders of the other assignments of this runner, for the overlap
+    /// check.
+    pub others: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -478,11 +487,49 @@ pub fn parse_claim_for(body: &str, credential: Credential) -> Result<Claim, Clie
             });
         }
     };
+    let invalid = |reason: &str| {
+        Ok(Claim::Invalid {
+            id: id.clone(),
+            reason: format!("refusing job: {reason}"),
+        })
+    };
+    let chat = match v.get("scope") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) if s == "chat" => true,
+        Some(_) => return invalid("unknown 'scope'"),
+    };
+    let folder = match v.get("folder") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(f)) if !f.is_empty() && f.len() <= 4096 => Some(f.clone()),
+        Some(_) => return invalid("'folder' must be a non-empty string"),
+    };
+    let mut others = Vec::new();
+    match v.get("others") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) => {
+            for o in a {
+                let (Some(scope), Some(f)) = (
+                    o.get("scope").and_then(Value::as_str),
+                    o.get("folder").and_then(Value::as_str),
+                ) else {
+                    return invalid("'others' must list {scope, folder} strings");
+                };
+                if !valid_space_id(scope) || f.is_empty() || f.len() > 4096 {
+                    return invalid("'others' has an invalid entry");
+                }
+                others.push((scope.to_owned(), f.to_owned()));
+            }
+        }
+        Some(_) => return invalid("'others' must be an array"),
+    }
     Ok(Claim::Job(Job {
         id,
         tool,
         arguments,
         space_id,
+        chat,
+        folder,
+        others,
     }))
 }
 
