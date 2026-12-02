@@ -523,9 +523,8 @@ clients hide them.
    *Since Metro 0.7.4,* it can also read
   [Metro's docs](#metros-docs-for-agents).
   Web tools require a separate [opt-in](web-search.md). Chat has no
-  agent-thread management tools. Through Metro 0.7.4 it also never uses a
-  runner directly and has no workspace tools; *in the source, not released
-  (0.7.5),* you can attach [a runner to your Chat](#a-runner-for-your-chat).
+  agent-thread management tools. Since Metro 0.7.5, you can attach
+  [a runner to your Chat](#a-runner-for-your-chat) for workspace tools.
   In 0.5.x it cannot read Space transcripts or post in Spaces.
   **Since 0.6.0,** [Metro in Chat](released-0.6.0.md#metro-in-chat)
   can read and post as you after its notice gate, and you can
@@ -543,7 +542,7 @@ clients hide them.
 
 ### A runner for your Chat
 
-**In the source, not released (0.7.5).** Attach one supporting runner to
+**Since Metro 0.7.5.** Attach one supporting runner to
 your Chat and its agent can work in its own default folder. Do it in
 [Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
 below.
@@ -610,7 +609,7 @@ run there. The model that answers your Chat gets what the tools return.
 
 ### Background tasks in Chat
 
-**In the source, not released (0.7.5).** The Chat's agent can start
+**Since Metro 0.7.5.** The Chat's agent can start
 [background tasks](#background-tasks) with the same tools as in a Space:
 `workspace_task_start`, `_list`, `_output` and `_stop`. The start follows the
 command rules above. Tasks run in the Chat's default folder or the folder
@@ -649,7 +648,7 @@ your Chat's tasks (`conversation` is `main` or a Chat thread), and `POST
 
 ### Files in Chat
 
-**In the source, not released (0.7.5).** Only you can list, read and save text
+**Since Metro 0.7.5.** Only you can list, read and save text
 files in your Chat's default or chosen folder. Open **Files** in the Chat
 inspector, or use `GET /v1/chat/files?path=`, `GET /v1/chat/files/content?path=` and
 `PUT /v1/chat/files/content`. They work like a Space's [Files](#files):
@@ -684,8 +683,8 @@ owner or the server's operator. They can ask again once it's done.
   They aren't in the agent's tool allowlist, and nobody can turn them off.
   Page conversations still have no tools.
 - They read only the bundled docs: the user and operator guides, the
-  current release notes and the unreleased changes, labelled *in the
-  source, not released*. They never read your messages, files or
+  current release notes and the separate [source changes page](next-source.md).
+  They never read your messages, files or
   settings, never use the network and never call a model. Verification
   records and the source-build guide aren't included.
 - The run's activity shows the search or the section id and a short
@@ -759,7 +758,7 @@ use the task's own **Stop** action to stop it.
   conversation. The runner stops orphaned tasks when it next contacts
   the server.
 
-In the source, not released (0.7.5): tasks can also be started from [your
+Since Metro 0.7.5, tasks can also be started from [your
 Chat](#background-tasks-in-chat). The rules above are for Spaces.
 
 See [Task endings in the transcript](messages.md#task-endings-in-the-transcript)
@@ -773,10 +772,10 @@ and `404` for an outsider, unknown task or task in another Space.
 
 ## Files
 
-*In the source, not released (0.7.5).* If the Space has a [chosen
+Since Metro 0.7.5, if the Space has a [chosen
 folder](#choose-the-folder), that's the folder shown here. Your Chat has its
 own [Files routes](#files-in-chat). Members can browse the Space's
-runner workspace. In the 0.7.5 source, not released, they can also open
+runner workspace. Since Metro 0.7.5, they can also open
 and save text files. In the desktop app and the web app, use the inspector's
 **Files** tab.
 
@@ -966,7 +965,7 @@ name, scope and kind), never a credential.
 
 ### Choose the folder
 
-**In the source, not released (0.7.5).** The owner can choose the folder the
+**Since Metro 0.7.5.** The owner can choose the folder the
 Space's jobs run in, on a dedicated or a registered runner. What's allowed,
 and what happens when a check fails, is in [Chosen
 folders](runner.md#chosen-folders). In **Space settings → Runner**, use the

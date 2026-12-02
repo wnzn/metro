@@ -552,7 +552,7 @@ Space runners) is described in
 
 ### Real Docker gate for Chat runners
 
-*In the source, not released (0.7.5).* On Linux, run as a non-root user
+*Since Metro 0.7.5.* On Linux, run as a non-root user
 with access to a local Docker daemon. Build `metro-server` and
 `metro-runner` first. The gate needs a local image with `/bin/sh`, `cat`,
 `ls`, `id`, `grep` and `sleep`: the default is `node:24-alpine`, or set

@@ -90,7 +90,7 @@ prompts there. It is not limited to outputs of one particular task.
 An answer block explicitly linked to a Page button is different: it
 shows runs started from that button, not later scheduled room replies.
 
-In the 0.7.5 source, not released, answer blocks and agent replies in
+Since Metro 0.7.5, answer blocks and agent replies in
 message feeds show the whole reply without an expand step. This doesn't
 change how many items a feed loads or who can see them. If the provider
 reports stopping a reply early, the incomplete notice shows with the

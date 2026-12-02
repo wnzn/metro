@@ -963,7 +963,7 @@ someone stopped unless asked, and any member can stop a looping task.
 
 ### 4.6 Tasks started in a personal Chat (0.7.5)
 
-*In the source, not released.* See [folders-chat.md](folders-chat.md) for
+*Released in Metro 0.7.5.* See [folders-chat.md](folders-chat.md) for
 scopes.
 
 - **Workspace.** After explicit attachment, a Chat can start tasks without

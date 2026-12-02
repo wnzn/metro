@@ -17,7 +17,7 @@ manages each kind, and for a Docker setup with the published image.
   root at `METRO_WORKSPACE/spaces/<sid>/`. It speaks runner protocol 2, and the
   server refuses a registered credential from an older runner with `426`.
 
-**In the source, not released (0.7.5):** each Space can use a
+**Since Metro 0.7.5:** each Space can use a
 [chosen folder](#chosen-folders) instead of the default one, on either kind
 of runner. A registered runner can also serve a person's
 [Chat](spaces.md#a-runner-for-your-chat).
@@ -61,7 +61,7 @@ the Space's root, and absolute paths, `..` and symlinks anywhere in the path
 are refused. It creates missing parent folders (mode 755), replaces the file
 atomically, and never writes through a hard link. It never needs approval.
 
-*In the source, not released (0.7.5).* A runner that announces `files_v1`
+*Since Metro 0.7.5.* A runner that announces `files_v1`
 in its claim's `features` (both `metro-runner` and the desktop's built-in
 runner do) also implements what the Files tab needs:
 
@@ -109,7 +109,7 @@ invalid or contradictory value. Empty values count as unset.
 | `METRO_CHECK_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
 | `METRO_MCP_ARGV` | unset (no MCP) | JSON argv |
 | `METRO_MCP_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
-| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0. In the source, not released (0.7.5): also [`folder_roots`](#limit-the-choice-folder_roots) and [`chat_unsandboxed_shell`](#chat-on-an-organization-runner) |
+| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0. Since 0.7.5, also [`folder_roots`](#limit-the-choice-folder_roots) and [`chat_unsandboxed_shell`](#chat-on-an-organization-runner) |
 | `METRO_SANDBOX` | `none` | `none` or `docker` |
 | `METRO_SANDBOX_IMAGE` | — | Required for `docker`; must be pinned by digest |
 | `METRO_SANDBOX_MEMORY` | `1g` | Memory and swap limit |
@@ -181,7 +181,7 @@ skills folder, in a JSON file:
   folder and edits it from the app; Metro sends it MCP work only while it's
   attached to exactly one Space, and runs those servers as you, unsandboxed,
   in the Space's folder. Before each MCP job the app checks that the job is
-  for its sole attachment. *In the source, not released,* the sole
+  for its sole attachment. Since Metro 0.7.5, the sole
   attachment can also be a [Chat](spaces.md#a-runner-for-your-chat).
   Skills work on every runner.
   ([Screenshot](screenshots/runner-mcp-skills.png): **Settings → Runners →
@@ -222,7 +222,7 @@ MCP server that hasn't started yet and two skills).
 
 ## Chosen folders
 
-**In the source, not released (0.7.5).** A runner serves *assignments*. An
+**Since Metro 0.7.5.** A runner serves *assignments*. An
 assignment is one Space, or one person's Chat. Its owner can choose the
 folder its jobs run in, on every supporting runner. A dedicated runner
 serves its Space only, never a Chat.
@@ -322,8 +322,8 @@ A runner says what it can do in each claim: `POST /v1/runner/claim` with
 | `folders_v1` | Serves chosen folders and Chats |
 | `chat_unsandboxed_shell` | The operator set the [waiver](#chat-on-an-organization-runner) below |
 
-`files_v1`, `folders_v1` and `chat_unsandboxed_shell` are in the source, not
-released (0.7.5).
+`files_v1`, `folders_v1` and `chat_unsandboxed_shell` are available since
+Metro 0.7.5.
 
 - **Without `folders_v1`**, a claim gets no job of a Chat or of a Space with
   a chosen folder, and no folder check. Those jobs wait and then fail as
@@ -416,7 +416,7 @@ model's judgement, not containment.
 
 ### Windows environment
 
-**In the source, not released:** On Windows, foreground commands and
+**Since Metro 0.7.5:** On Windows, foreground commands and
 background tasks keep only the following inherited variables when set:
 `SystemDrive`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `PATH`, `TEMP`,
 `TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`,
@@ -460,7 +460,7 @@ Space.
   there's no one owner whose Decisions connection would be used.
 - On the desktop's built-in runner, **Allow All** takes effect only while
   it's attached to exactly one Space. Otherwise it acts as **Ask Every Time**,
-  and Settings says why. *In the source, not released,* a Chat counts
+  and Settings says why. Since Metro 0.7.5, a Chat counts
   toward that same one-attachment rule.
 
 `classify` makes one Decisions call on the runner owner's Decisions
@@ -522,7 +522,7 @@ either.
 with the runner user's filesystem and network access, including other
 Spaces' folders if that user can reach them. With `METRO_SANDBOX=docker`,
 both mount only the claiming Space's root read-write and keep the other
-sandbox restrictions. *In the source, not released,* they mount only the
+sandbox restrictions. Since Metro 0.7.5, they mount only the
 assignment's own folder, default or [chosen](#chosen-folders), including
 for [a Chat](spaces.md#background-tasks-in-chat).
 **Background tasks can use the Docker daemon's
@@ -749,7 +749,7 @@ docker run --rm --label dev.metro.runner=1 --pull=never --network=none
   `/bin/sh`, with the same other limits.
 - **One Space per container.** On a registered runner, the mounted workspace
   is the claiming Space's `spaces/<sid>/` root, never the base or a sibling.
-  **In the source, not released (0.7.5):** a Chat mounts its own default
+  **Since Metro 0.7.5:** a Chat mounts its own default
   `spaces/<scope id>/`. If a Space or Chat has a [chosen
   folder](#chosen-folders), only that folder is mounted instead.
 - The runner refuses to mount `/`, or a workspace that contains the Docker

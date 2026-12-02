@@ -159,8 +159,7 @@ reports; desktop monitoring isn't included in update checks.
 ## The agent browser
 
 *Introduced in Metro 0.7.1; public browsing since 0.7.3. Local and private
-sites, open tabs and unlimited tabs are in the source after 0.7.4, not
-released.*
+sites, using open tabs and unlimited tabs are available since 0.7.5.*
 
 When you ask an agent to open a public
 HTTPS page (for example, “Open `https://www.google.com` in Metro’s Web
@@ -207,7 +206,7 @@ for each Space:
   before opening instead. It doesn't close tabs on a failed read. An
   action already sent to a page can't be undone.
 
-**Local and Private Sites** (on by default; in the source, not released). With it
+**Local and Private Sites** (on by default since Metro 0.7.5). With it
 on, agents can open `localhost`, loopback and private-range addresses
 (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`), link-local addresses, names
 ending in `.local`, `.lan`, `.internal` or `.home.arpa`, and Tailscale
@@ -240,7 +239,7 @@ a site prevents new approval requests for it on this desktop while the
 setting is off; it doesn't revoke approval already granted to a running
 run.
 
-**Open tabs** (in the source, not released). An agent can see which tabs you
+**Open tabs** (since Metro 0.7.5). An agent can see which tabs you
 have open and use one of them, for example “click the Sign up button on my
 open tab”. `browser_tabs` lists each tab's number, who opened it (you, this
 run, or another agent's run), whether you're looking at it, its site and,
@@ -331,7 +330,7 @@ desktop or the web app to change the setting.
   closes all tabs.
 - **Supervision limit.** In a Linux GTK/Xvfb fixture of 0.7.1, hiding and
   showing a WebView could leave the displayed page on the old frame even
-  after the URL, title and document changed. In the source, hidden tabs
+  after the URL, title and document changed. Hidden tabs now
   stay laid out at size instead, and a live agent drove the page in the
   same kind of container (above); physical Linux sessions weren't tested.
   If the displayed page stops matching navigation, stop the run.
