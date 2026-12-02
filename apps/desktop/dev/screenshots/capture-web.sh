@@ -15,7 +15,7 @@
 #   REVIEW     a directory for every screen at 1440, 768 and 390 in both schemes
 #   ARCHIVE_ONLY=1  capture only Archive (1440 and 390 in REVIEW)
 #   PLAYWRIGHT the image; default mcr.microsoft.com/playwright:v1.58.2-noble
-# Writes web-app.png, web-app-phone.png and admin-prompts.png.
+# Writes web-app.png, web-app-phone.png, admin-overview.png and admin-prompts.png.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -61,5 +61,5 @@ echo "== wrote"
 if [ "${ARCHIVE_ONLY:-0}" = 1 ]; then
   ls -l "$out"/archive.png
 else
-  ls -l "$out"/web-app.png "$out"/web-app-phone.png "$out"/admin-prompts.png
+  ls -l "$out"/web-app.png "$out"/web-app-phone.png "$out"/admin-overview.png "$out"/admin-prompts.png
 fi

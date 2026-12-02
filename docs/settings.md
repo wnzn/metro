@@ -817,9 +817,12 @@ token can sign in as that person. `GET /v1/me` returns `is_org_admin`.
 ## Agent prompts (org admins)
 
 Since 0.7.0, an org admin can replace Metro's behaviour
-text for each kind of run in the **Agent prompts** card at `/admin`: Space
-rooms and threads, personal Chat, and Page conversations. **Show default**
-shows Metro's own text; **Reset to default** removes the custom text. Each
+text for each kind of run in the **Agent Prompts** card at `/admin`: Space
+rooms and threads, personal Chat, and Page conversations. **Show Default**
+shows Metro's own text and **Start From the Default** copies it into the field
+to edit. **Reset to Default** removes the saved custom text and asks
+first. *In the source, not released:* it's shown only while the saved prompt
+differs from Metro's default. Each
 prompt is at most 16,384 characters, and runs that start after a save use
 it. Metro's safety rules (who spoke, untrusted data, credentials) always
 come first and can't be edited, and each Space agent's instructions still
