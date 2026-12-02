@@ -1,8 +1,9 @@
 // The personal Chat's runner (Metro 0.7.5): its attachment, chosen folder,
 // tool switches, background tasks, files and shell approvals. Every route is
 // the Chat owner's alone (it's their Chat); the server never lets an admin or
-// a runner's owner stand in. Nothing here is a default folder: a Chat has
-// none, so a folder that can't be used is said so, never replaced.
+// a runner's owner stand in. A Chat works in its own default folder on its
+// runner until a folder is chosen; a chosen folder that can't be used is said
+// so, never replaced by the default.
 //
 // - GET /v1/chat/runner (+ attach, detach, folder, folders/browse)
 // - GET|PATCH /v1/chat/runner/tools and /v1/chat/runner/capabilities
@@ -34,15 +35,15 @@ export const CHAT_SCOPE = "chat:";
 // ---------------------------------------------------------------- the runner view
 
 export type ChatFolder =
-  | { kind: "none" }
+  | { kind: "default" }
   | { kind: "chosen"; path: string }
   | { kind: "stale"; problem: string };
 
 export type ChatFolderSupport = "supported" | "unsupported" | "unknown" | "none";
 
 /** Why the Chat's workspace can or can't be used right now. */
-export type ChatWorkspaceState = "ready" | "no_runner" | "needs_folder" | "stale_folder" | "update_required" | "waiting_for_runner";
-const WORKSPACE_STATES: readonly ChatWorkspaceState[] = ["ready", "no_runner", "needs_folder", "stale_folder", "update_required", "waiting_for_runner"];
+export type ChatWorkspaceState = "ready" | "no_runner" | "stale_folder" | "update_required" | "waiting_for_runner";
+const WORKSPACE_STATES: readonly ChatWorkspaceState[] = ["ready", "no_runner", "stale_folder", "update_required", "waiting_for_runner"];
 
 export type ChatTool = { id: string; label: string; enabled: boolean; available: boolean; reason: string | null };
 export type ChatWorkspace = {
@@ -98,7 +99,7 @@ export function parseChatWorkspace(v: unknown): ChatWorkspace | null {
 
 function parseFolder(v: unknown): ChatFolder | null {
   if (!record(v)) return null;
-  if (v.custom !== true) return { kind: "none" };
+  if (v.custom !== true) return { kind: "default" };
   if (v.stale === true) return { kind: "stale", problem: text(v.problem, 600) ?? "The chosen folder can't be used." };
   return typeof v.path === "string" && v.path ? { kind: "chosen", path: v.path } : null;
 }
@@ -196,9 +197,9 @@ export function chatRunnerApi(request: RequestFn) {
       if (!data) throw new ApiError("protocol", "The folder list this app got can't be read.");
       return data;
     },
-    /** The Change Folder… dialog's routes for the Chat's runner: no default folder, so no clear. */
+    /** The Change Folder… dialog's routes for the Chat's runner; Use Default clears the choice. */
     chatFolderRoutes(): FolderRoutes {
-      return folderRoutes(request, "/v1/chat/runner", { clear: false });
+      return folderRoutes(request, "/v1/chat/runner", { clear: true });
     },
     async getChatRunnerTools(signal?: AbortSignal): Promise<ChatWorkspace> {
       return workspace(await request("GET", "/v1/chat/runner/tools", undefined, signal), "GET …/runner/tools");

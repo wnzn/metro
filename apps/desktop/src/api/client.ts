@@ -494,7 +494,7 @@ export function createClient(options: ClientOptions) {
         : method === "GET" && /^\/v1\/(?:spaces\/[^/]+|chat)\/tasks\?/.test(path) ? "taskList"
         : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "coded"
         : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "coded"
-        : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/runner\/(?:folder(?:\/clear)?|folders\/browse)|chat\/runner\/(?:folder|folders\/browse|attach|detach))$/.test(path) ? "coded"
+        : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/runner\/(?:folder(?:\/clear)?|folders\/browse)|chat\/runner\/(?:folder(?:\/clear)?|folders\/browse|attach|detach))$/.test(path) ? "coded"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();

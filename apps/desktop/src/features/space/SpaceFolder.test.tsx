@@ -274,7 +274,8 @@ test("the row model: owner, member, stale, update required and a server without 
   expect(folderRowModel(view({ custom: true, path: "/a/b" }, { folder_support: "unsupported" }), true)).toMatchObject({
     summary: "Update this runner to choose a folder.", updateRequired: true, canChange: false, canUseDefault: false, offerUseDefault: true,
   });
-  // A Chat has no default folder to go back to.
+  // A Chat goes back to its default folder like a Space (the Chat's row passes the same model).
+  expect(folderRowModel(view({ custom: true, path: "/a/b" }), true)).toMatchObject({ offerUseDefault: true, canUseDefault: true });
   expect(folderRowModel(view({ custom: true, path: "/a/b" }), true, false)).toMatchObject({ offerUseDefault: false });
   expect(folderRowModel(view({ custom: false }, { runner: null }), true)).toBeNull();
 });

@@ -1,6 +1,6 @@
 // What an assignment's folder row and its Change Folder… dialog know and do.
 // One controller per place a folder can be chosen: it takes the routes as
-// data (a Space's runner, the built-in runner's Space, later the Chat's), so
+// data (a Space's runner, the built-in runner's Space, the Chat's), so
 // the same row and dialog serve them all.
 //
 // - Everything happens on a press: the dialog reads the assignment and lists
@@ -31,7 +31,7 @@ export type FolderRowModel = {
   updateRequired: boolean;
   /** Change Folder… */
   canChange: boolean;
-  /** Use Default is offered (enabled or not): a custom folder is chosen, and the assignment has a default (a Chat has none). */
+  /** Use Default is offered (enabled or not): a custom folder is chosen, and the assignment has a default (a Space's and a Chat's do). */
   offerUseDefault: boolean;
   /** Use Default is enabled. */
   canUseDefault: boolean;

@@ -275,7 +275,7 @@ export type FolderRoutes = {
   view: () => Promise<FolderView>;
   browse: (path?: string) => Promise<FolderListing>;
   choose: (folder: string, revision: string) => Promise<{ folder: string; revision: string | null }>;
-  /** Not for a Chat: it has no default folder. */
+  /** Use Default: clears a chosen folder (Spaces and the Chat both have a default). */
   clear?: (revision: string) => Promise<{ revision: string | null }>;
 };
 

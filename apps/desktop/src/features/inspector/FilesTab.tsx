@@ -90,7 +90,7 @@ export function sortEntries(entries: readonly FileEntry[], sort: Sort): FileEntr
 
 /**
  * `target` is a Space room or thread (its runner's workspace, any member may
- * save) or the personal Chat (the Chat's chosen folder on its runner, only
+ * save) or the personal Chat (the Chat's folder on its runner, its own default until one is chosen, only
  * its owner). The same tab serves both: only the routes and the words differ.
  */
 export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room" | "chat" }>; caps: Loaded<SpaceCapabilities> | null; expand?: WebExpand }) {
@@ -108,7 +108,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
   /** The runner as this tab names it: a Space's capabilities, or the Chat's own runner. */
   const runner = (): { name: string; online: boolean } | null | undefined => chat()
     ? chatView()?.runner : spaceRunner();
-  // The Chat's folder isn't usable yet (none chosen, stale, runner to update or still to report): say so, ask for nothing.
+  // The Chat's folder isn't usable yet (stale, runner to update or still to report): say so, ask for nothing.
   const blocked = () => chat() ? (chatView() ? chatWorkspaceNote() : { title: "Reading your Chat's runner…", text: "", settings: false }) : null;
   const known = () => chat() ? !!chatView() : !!props.caps?.data;
   const offline = () => known() && !blocked() && (!runner() || !runner()!.online) && !tryAnyway();
