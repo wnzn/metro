@@ -90,8 +90,7 @@ replace, detach or choose its folder; nothing does it for you. Your Chat
 counts as an attachment wherever the built-in runner needs exactly one. See
 [A runner for your Chat](spaces.md#a-runner-for-your-chat).
 
-On an organization runner, a [provisional
-rule](runner.md#chat-on-an-organization-runner-provisional) limits commands,
+On an organization runner, the [organization-runner rule](runner.md#chat-on-an-organization-runner) limits commands,
 background tasks and MCP in Chats.
 
 Limits: 20 personal runners per user, and 100 organization runners per

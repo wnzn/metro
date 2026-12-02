@@ -747,9 +747,9 @@ stored in that row.
 
 ## Your Chat's runner and tools
 
-**In the source, not released (0.7.5).** The **Settings → Chat** page is
-still in progress. For now, use the [API](spaces.md#a-runner-for-your-chat)
-to set up the runner and choose which tools the agent can use.
+**In the source, not released (0.7.5).** **Settings → Chat** sets up the
+runner and folder and chooses which tools the agent can use. The same
+settings are in the [API](spaces.md#a-runner-for-your-chat).
 
 **Runner and folder.** Attach your own personal runner or an organization
 runner, then choose a folder. Both are yours alone and shared by the main
@@ -786,8 +786,7 @@ again at each call. `GET /v1/chat/runner/tools` gives the reason:
 - the runner's shell mode is **Off** (takes commands and background
   tasks away);
 - the runner doesn't support background tasks;
-- an organization runner without the Docker sandbox (a [provisional
-  rule](runner.md#chat-on-an-organization-runner-provisional)). Without
+- an organization runner without the Docker sandbox (the [organization-runner rule](runner.md#chat-on-an-organization-runner)). Without
   Docker, its operator can allow commands and background tasks with
   `chat_unsandboxed_shell`, but not MCP.
 

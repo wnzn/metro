@@ -109,7 +109,7 @@ invalid or contradictory value. Empty values count as unset.
 | `METRO_CHECK_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
 | `METRO_MCP_ARGV` | unset (no MCP) | JSON argv |
 | `METRO_MCP_TIMEOUT_SECS` | `90` | See [Time limits](#time-limits) |
-| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0. In the source, not released (0.7.5): also [`folder_roots`](#limit-the-choice-folder_roots) and [`chat_unsandboxed_shell`](#chat-on-an-organization-runner-provisional) |
+| `METRO_RUNNER_CONFIG` | see [MCP servers and skills](#mcp-servers-and-skills) | Since 0.7.0. In the source, not released (0.7.5): also [`folder_roots`](#limit-the-choice-folder_roots) and [`chat_unsandboxed_shell`](#chat-on-an-organization-runner) |
 | `METRO_SANDBOX` | `none` | `none` or `docker` |
 | `METRO_SANDBOX_IMAGE` | — | Required for `docker`; must be pinned by digest |
 | `METRO_SANDBOX_MEMORY` | `1g` | Memory and swap limit |
@@ -310,7 +310,7 @@ A runner says what it can do in each claim: `POST /v1/runner/claim` with
 | `tasks_v1` | Runs [background tasks](#background-task-operation) (since 0.7.4) |
 | `files_v1` | Reports file times and checks a save against changes ([Files](spaces.md#files)) |
 | `folders_v1` | Serves chosen folders and Chats |
-| `chat_unsandboxed_shell` | The operator set the [waiver](#chat-on-an-organization-runner-provisional) below |
+| `chat_unsandboxed_shell` | The operator set the [waiver](#chat-on-an-organization-runner) below |
 
 `files_v1`, `folders_v1` and `chat_unsandboxed_shell` are in the source, not
 released (0.7.5).
@@ -328,9 +328,9 @@ released (0.7.5).
   stops at 2,000 entries, stays inside `folder_roots`, and marks which
   entries can be chosen.
 
-### Chat on an organization runner (provisional)
+### Chat on an organization runner
 
-**This rule is provisional: the owner hasn't made the final decision.** Many
+Many
 people's Chats can share an organization runner's machine, and each person
 approves their own commands. So the server limits what those Chats get:
 

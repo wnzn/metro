@@ -544,9 +544,9 @@ clients hide them.
 ### A runner for your Chat
 
 **In the source, not released (0.7.5).** Attach one runner to your Chat and
-choose a folder, and your Chat's agent can work in that folder. Use the
-API below until the [Settings → Chat page](settings.md#your-chats-runner-and-tools)
-is available.
+choose a folder, and your Chat's agent can work in that folder. Do it in
+[Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
+below.
 
 - **Which runner.** Your own personal runner (the built-in one included) or
   an organization runner. Never a dedicated Space token.
@@ -582,8 +582,7 @@ whatever the runner's approver setting says. Neither the runner's owner nor
 an org admin can approve for you. Use **Approve** or **Deny** on the
 approval card in the Chat conversation. **Ask when Decisions flags it** uses your own
 Decisions connection; organization runners can't use it. On an organization
-runner, commands, background tasks and MCP also follow a [provisional
-rule](runner.md#chat-on-an-organization-runner-provisional).
+runner, commands, background tasks and MCP also follow the [organization-runner rule](runner.md#chat-on-an-organization-runner).
 
 **Built-in runner and MCP.** Your Chat counts as one attachment. If your
 Chat is the runner's only attachment, configured, enabled MCP servers

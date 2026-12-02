@@ -18,7 +18,7 @@
 //!
 //! `workspace.check` is never part of Chat.
 //!
-//! ## An organization runner's own rule (provisional)
+//! ## An organization runner's own rule
 //!
 //! On an organization runner every person's Chat is a user of one host, and
 //! each is the sole approver of their own commands. So on one, shell

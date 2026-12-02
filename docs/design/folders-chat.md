@@ -26,7 +26,7 @@ way. What it does is in [runner.md](../runner.md#chosen-folders) and
 - **Old runners are held back at the claim.** They don't know the `folder`
   field and would run the job in the default folder. Only claims advertising
   `folders_v1` can get jobs for a chosen folder or a Chat.
-- **The organization-runner rule (provisional) is checked at the call and
+- **The organization-runner rule is checked at the call and
   again at the claim.** A runner can restart without Docker between the
   approval and the job. The server uses the claim's own advertisement, not
   the last stored report: shell and task starts need Docker or the

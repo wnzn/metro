@@ -582,8 +582,8 @@ in the same or a later pull request, because only a version bump releases.
   you're willing to let people choose from. Without it, the runner can
   accept folders elsewhere on its host, subject to the other folder checks.
   This setting restricts folder choice, not what unsandboxed commands can
-  reach. For Chat, see the [provisional organization-runner
-  rule](runner.md#chat-on-an-organization-runner-provisional).
+  reach. For Chat, see the [organization-runner
+  rule](runner.md#chat-on-an-organization-runner).
 - **Shell Commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
