@@ -1,7 +1,6 @@
 # Themes
 
-*In the source, not released.* JSON themes are in the Metro 0.7.5 source,
-not in the published [Metro 0.7.4](released-0.7.4.md).
+JSON themes are available since [Metro 0.7.5](released-0.7.5.md).
 
 A theme is a small JSON file that changes the colors, sizes and fonts Metro
 shows. You can have as many as you like, switch between them in

@@ -1,7 +1,9 @@
-# Metro 0.7.5 release notes (draft)
+# Metro 0.7.5 release notes
 
-**In the source, not released.** [Metro 0.7.4](released-0.7.4.md) is the
-current published release. See the [local verification record](acceptance.md#source-only-metro-075-release-preparation).
+[Metro 0.7.5](https://github.com/wnzn/metro/releases/tag/v0.7.5) was
+published on 2026-12-02. See [Install](install.md) for downloads and the
+[release record](acceptance.md#published-metro-075-2026-12-02-github-release-v075)
+for verification and limits. This release builds on [Metro 0.7.4](released-0.7.4.md).
 
 ## Browse local sites and use an open tab
 

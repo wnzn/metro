@@ -28,8 +28,8 @@ server yourself, or let the desktop app run one just for you. Each person
 brings their own model, and each Space can give the agent tools over its
 own files.
 
-The guide below is for [Metro 0.7.4](docs/released-0.7.4.md), which builds
-on [Metro 0.7.3](docs/released-0.7.3.md),
+The guide below is for [Metro 0.7.5](docs/released-0.7.5.md), which builds
+on [Metro 0.7.4](docs/released-0.7.4.md), [Metro 0.7.3](docs/released-0.7.3.md),
 [Metro 0.7.2](docs/released-0.7.2.md), [Metro 0.7.1](docs/released-0.7.1.md),
 [Metro 0.7.0](docs/released-0.7.0.md), [Metro 0.6.5](docs/released-0.6.5.md),
 [Metro 0.6.4](docs/released-0.6.4.md), [Metro 0.6.3](docs/released-0.6.3.md),
@@ -52,7 +52,7 @@ For later changes, see [In the source, not released](docs/next-source.md).
 - **Native desktop app** with reactions, profiles, and dark and light themes.
 
 - **[Pages and Daily briefs](docs/pages.md):** personal and Space dashboards, with previews before applying generated edits.
-- **[Agent browser](docs/web-search.md#the-agent-browser):** open public HTTPS pages, local and private sites, and (with your approval) your open tabs in your foreground desktop app without saving the site first. Metro asks for approval by default. Local and private sites and open tabs are in the source, not released.
+- **[Agent browser](docs/web-search.md#the-agent-browser):** open public HTTPS pages, local and private sites, and (with your approval) your open tabs in your foreground desktop app without saving the site first. Metro asks for approval by default.
 - **[Background tasks](docs/spaces.md#background-tasks):** start long-running commands on a supporting Space runner, then view their status, read recent output or stop them in the inspector.
 - **[Built-in help](docs/spaces.md#metros-docs-for-agents):** ask a Space or personal Chat agent how Metro works or which setting you need.
 
@@ -78,7 +78,7 @@ Also available since 0.7.0:
 - **Runner MCP servers and skills:** several named MCP servers and an Agent Skills folder per runner, turned on or off per Space ([details](docs/runner.md#mcp-servers-and-skills)).
 - **Web app:** the server image serves the same app in a browser at `/` ([details](docs/deploy.md#the-web-app)).
 - **Editable agent prompts** for org admins in `/admin`, after Metro's locked safety rules ([details](docs/settings.md#agent-prompts-org-admins)).
-- **Usage, Files and icons:** token counts per run, a browser for the Space runner's files, and icons from a pick list for Spaces, rooms, threads and Pages. The [unreleased source](docs/next-source.md) adds editable Files and a runner for Chat.
+- **Usage, Files and icons:** token counts per run, browse and edit files on a [Space or Chat runner](docs/spaces.md#files), and pick icons for Spaces, rooms, threads and Pages.
 
 ## Screenshots
 
@@ -117,15 +117,15 @@ Prefer HTTPS or an SSH port forward for remote servers. The desktop asks
 before sending a token over ordinary plain HTTP; see
 [transport and proxy rules](docs/released-0.5.0.md#http-tailscale-and-proxies).
 
-> **Latest release: [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**
-> (2026-12-01). Downloads: `Metro-0.7.4-linux-x64.tar.gz`,
-> `Metro-0.7.4-windows-x64.zip`, `Metro-0.7.4-windows-x64.unsigned-preview.msi`,
-> `Metro-0.7.4-macos-arm64.tar.gz` and `Metro-runner-0.7.4-linux-x64.tar.gz`
+> **Latest release: [Metro 0.7.5](https://github.com/wnzn/metro/releases/tag/v0.7.5)**
+> (2026-12-02). Downloads: `Metro-0.7.5-linux-x64.tar.gz`,
+> `Metro-0.7.5-windows-x64.zip`, `Metro-0.7.5-windows-x64.unsigned-preview.msi`,
+> `Metro-0.7.5-macos-arm64.tar.gz` and `Metro-runner-0.7.5-linux-x64.tar.gz`
 > (each with a `.sha256`), the installer scripts, and `SHA256SUMS` with its
 > Sigstore bundle. Images,
-> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt):
-> `ghcr.io/wnzn/metro-server:v0.7.4` and `ghcr.io/wnzn/metro-runner:v0.7.4`
-> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4`
+> listed by digest in the release's [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.5/IMAGES.txt):
+> `ghcr.io/wnzn/metro-server:v0.7.5` and `ghcr.io/wnzn/metro-runner:v0.7.5`
+> (`linux/amd64`, `linux/arm64`), and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.5`
 > (`linux/amd64`, no weights). The server image also serves the
 > [web app](docs/deploy.md#the-web-app) at `/`. The [Apple-silicon build](docs/install.md#desktop-on-macos)
 > is ad hoc signed, not notarized. Windows
@@ -133,7 +133,7 @@ before sending a token over ordinary plain HTTP; see
 > warnings and check them against the Sigstore-signed `SHA256SUMS`
 > ([docs/install.md](docs/install.md#check-a-download)). The desktop app
 > hasn't been tried by a person on native Windows. Real vendor accounts and
-> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074).
+> sign-ins remain unverified. See the [release record](docs/acceptance.md#published-metro-075-2026-12-02-github-release-v075).
 
 ## Repository layout
 

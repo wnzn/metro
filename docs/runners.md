@@ -30,8 +30,8 @@ MCP, or for one that runs while the app is closed.
 | | Dedicated runner | Registered runner |
 | --- | --- | --- |
 | Credential | The Space's runner token, issued by the Space owner | A runner credential issued when the runner is registered. It starts with `metro_rt_v2_`. |
-| Serves | Exactly one Space | Only the Spaces and, in the unreleased source, Chats explicitly attached to it |
-| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; in the unreleased source, `METRO_WORKSPACE/spaces/<scope id>/` per Chat |
+| Serves | Exactly one Space | Only the Spaces and Chats explicitly attached to it (Chat since 0.7.5) |
+| Default workspace | `METRO_WORKSPACE` itself | `METRO_WORKSPACE/spaces/<sid>/` per Space; `METRO_WORKSPACE/spaces/<scope id>/` per Chat |
 | Tools | list, read, and the operator's check and MCP | list and read. Check and MCP only in a per-Space Docker sandbox ([below](#check-and-mcp-on-a-registered-runner)). |
 | Write and shell (since 0.6.3) | Yes; shell policy set by the Space owner | Yes; shell policy set by the runner's manager, with per-Space overrides |
 | Managed by | The Space owner | The runner's owner (personal) or the org admins (organization) |
@@ -83,7 +83,7 @@ gets **403**. Members never see or manage any runner credential.
 
 ### A runner for your Chat
 
-**In the source, not released (0.7.5).** You can attach one runner to your
+**Since Metro 0.7.5.** You can attach one runner to your
 personal Chat: your own personal runner (the built-in one included) or an
 organization runner. A dedicated token never serves a Chat. Only you attach,
 replace, detach, choose its folder or go back to the default. Nothing
@@ -130,8 +130,8 @@ tool root. Each Space gets its own root under it:
 ```
 
 - The runner creates `spaces/<sid>/` the first time a job arrives for that
-  Space's default folder. Jobs name a valid assignment. *In the source,
-  not released,* a Chat on a supporting runner gets its own `spaces/<scope
+  Space's default folder. Jobs name a valid assignment. Since Metro 0.7.5,
+  a Chat on a supporting runner gets its own `spaces/<scope
   id>/` the same way, separate from every Space's folder.
 - A list, read or write job for Space A can't reach
   `spaces/<sid-of-space-B>/` or anything else outside Space A's root. File
@@ -154,7 +154,7 @@ tool root. Each Space gets its own root under it:
 
 ### Choosing a folder instead
 
-**In the source, not released (0.7.5).** You don't have to use the layout
+**Since Metro 0.7.5.** You don't have to use the layout
 above. The Space or Chat owner can choose an existing folder on the
 runner's machine, and that assignment's jobs run there. The runner checks
 the folder before every job and never falls back to the default on failure.
@@ -403,8 +403,8 @@ first, because a Space uses at most one runner.
 
 ### 6. Put each Space's checkout in its directory
 
-(In the source, not released: the Space's owner can [choose a
-folder](#choosing-a-folder-instead) instead.)
+The Space's owner can [choose a folder](#choosing-a-folder-instead) instead
+(since Metro 0.7.5).
 
 Clone into `/workspace/spaces/<sid>/` as the runner's user, so that the runner
 can read the files. One way is a throwaway `git` container on the same volume:
@@ -438,7 +438,7 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
   **Delete Runner…**) issues a new credential and invalidates the old one. Write the new one to `runner.env` with step 1, then recreate the
   container.
 - Deleting the runner revokes its credential and detaches it from every
-  Space and (in the unreleased source) Chat. Detaching it from one
+  Space and Chat. Detaching it from one
   assignment affects only that assignment. Its queued and claimed jobs
   fail. A command the runner has already
   started still runs until it ends or times out
@@ -450,7 +450,7 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - Every member of an attached Space can make the agent read anything in that
   Space's directory. Put only what all of them may see there.
-- *In the source, not released (0.7.5):* the runner's operator can see
+- *Since Metro 0.7.5:* the runner's operator can see
   everything in each default or chosen folder, whether it serves a Space
   or a Chat, as well as the commands the runner executes there.
 - The runner's operator can read every Space directory on the runner. Attach a

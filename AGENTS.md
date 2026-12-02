@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.4](docs/released-0.7.4.md); for later changes, see
+[New in Metro 0.7.5](docs/released-0.7.5.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -1007,7 +1007,7 @@ The rules describe the current source. For the published changes, see
   process started just before job-object assignment can escape (known
   limit).
 
-#### Background tasks (Spaces since 0.7.4; Chat in 0.7.5 source)
+#### Background tasks (Spaces since 0.7.4; Chat since 0.7.5)
 
 - Report sanitized runner platform (OS, version or distro, architecture,
   shell and sandbox when known) for the current runner, never the
@@ -1227,22 +1227,22 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.4**, stable GitHub release `v0.7.4`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.4, 2026-12-01T16:58:51Z),
-  tag on `6483974` (PR #39), made by CI run 46690989638, with 22 assets,
+- **Current release: Metro 0.7.5**, stable GitHub release `v0.7.5`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.5, 2026-12-02T13:51:08Z),
+  tag on `1c5e82f` (PR #41), made by CI run 46889099042, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074)):
-  `Metro-0.7.4-linux-x64.tar.gz`, `Metro-0.7.4-windows-x64.zip`,
-  `Metro-0.7.4-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.4-macos-arm64.tar.gz`, `Metro-runner-0.7.4-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-075-2026-12-02-github-release-v075)):
+  `Metro-0.7.5-linux-x64.tar.gz`, `Metro-0.7.5-windows-x64.zip`,
+  `Metro-0.7.5-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.5-macos-arm64.tar.gz`, `Metro-runner-0.7.5-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.4`, `ghcr.io/wnzn/metro-runner:v0.7.4`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.5`, `ghcr.io/wnzn/metro-runner:v0.7.5`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.5` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
   archive is ad hoc signed.
-- Earlier releases (0.7.3 on `8b2ce30`, 0.7.2 on `df93255`,
-  0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
+- Earlier releases (0.7.4 on `6483974`, 0.7.3 on `8b2ce30`,
+  0.7.2 on `df93255`, 0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
   0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
   0.5.1 on `5120c52`, 0.5.0, 0.4.0 on `1a743e5`, 0.3.2 on `d943797`) and
@@ -1251,9 +1251,9 @@ The rules describe the current source. For the published changes, see
   gate, the 403-test gate and the 0.4.0 staged gate). Don't present a
   local gate as a release result.
 - Still unverified, so never claimed: native Windows by a person (keep
-  unattended native Windows CI checks separate from earlier Wine attempts),
-  a GUI launch on a Mac (the Mac install check was headless), real vendor
-  accounts and sign-ins, a real commercial provider, production auth,
+  unattended native Windows CI checks separate from Wine attempts),
+  a GUI launch on a Mac (the 0.7.5 release install check was headless),
+  real vendor accounts and sign-ins, a real commercial provider, production auth,
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
   video playback and seeking, the native file picker for library uploads,
   physical microphone capture and voice playback, live agent driving of

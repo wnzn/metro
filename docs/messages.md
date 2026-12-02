@@ -15,7 +15,7 @@ images; it shows image alt text instead. Only HTTPS links without
 credentials are clickable. Verified Space mentions still show as chips
 in formatted text, and as literal text inside code.
 
-**Read the whole agent reply** (in the source, not released).
+**Read the whole agent reply** (since Metro 0.7.5).
 The desktop and web app show replies in full, with no fold and no **Show all**: in
 Space rooms and threads, in the personal Chat and its threads, as a thread's
 result in its parent room, and in a Page's answer blocks and message feeds.
@@ -41,7 +41,7 @@ limits. The [terminal client](terminal.md#what-it-does-and-doesnt) lets
 you scroll through individual agent replies and mirrored thread results
 in full; its other transcript entries retain their display limit.
 
-**Code highlighting** (in the source, not released): a fenced code block
+**Code highlighting** (since Metro 0.7.5): a fenced code block
 is colored by the language on its opening line (` ```rust `, `ts`, `json`,
 `bash`, `python`, …), in the Dark and the Light appearance, and shows a copy
 button over its top right corner; **Copy** on the block copies only that code.
@@ -128,7 +128,7 @@ line: a reply running in one thread never holds up another thread or the
 main Chat. Metro in Chat and web tools work
 as in the main Chat. Scheduled prompts still post to the main Chat.
 
-*In the source, not released,* when you attach a supporting runner, your
+Since Metro 0.7.5, when you attach a supporting runner, your
 main Chat and all its threads share that runner and the Chat's own default
 folder, or the folder you choose instead. See
 [A runner for your Chat](spaces.md#a-runner-for-your-chat).
@@ -140,7 +140,7 @@ a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
 summaries are removed, so no later run sends them to a model, and a
-reply Metro is still writing there stops. *In the source, not released,*
+reply Metro is still writing there stops. Since Metro 0.7.5,
 deleting the thread also removes its background task records and pending
 wakes. The runner stops those tasks when it next reports to the server.
 Deleting a main-Chat message
@@ -188,7 +188,7 @@ forwarded, and anything already sent to a model, aren't affected.
 
 ## Clear a Chat
 
-**In the source, not released.** Type `/clear` at the start of a draft in
+**Since Metro 0.7.5.** Type `/clear` at the start of a draft in
 your personal Chat and Metro asks first: **Delete all messages in this
 Chat?** (or **…in this thread?** inside a Chat thread). Choosing **Delete
 messages** permanently deletes the whole history of that one conversation;
@@ -293,7 +293,7 @@ messages, transcript history sent to models, unread items or search
 results. The receiving run gets the task notice separately, with bounded
 output treated as untrusted data.
 
-**In Chat (in the source, not released).** Only you see the task end,
+**In Chat, since Metro 0.7.5.** Only you see the task end,
 in the main Chat or thread where it started. When an end wakes the agent,
 it queues a **new turn** in that conversation, never a notice into a turn
 already running. Several pending ends in the same conversation can share
@@ -458,7 +458,7 @@ so older clients keep receiving messages only.
 
 ### Clearing a Chat conversation
 
-**In the source, not released.**
+**Since Metro 0.7.5.**
 
 | Request | Does |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Metro desktop
 
-See [New in Metro 0.7.4](../../docs/released-0.7.4.md) for the latest published
+See [New in Metro 0.7.5](../../docs/released-0.7.5.md) for the latest published
 features or [In the source, not released](../../docs/next-source.md) for later work.
 
 The Metro desktop client, written in TSX on [Native Shell (NSH)](https://nsh.dev).
@@ -11,8 +11,8 @@ and Win32 on Windows. No npm or Node is needed to build or run it.
 
 Download the build for your system from
 [Releases](https://github.com/wnzn/metro/releases). The latest is
-[Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)
-([what was checked](../../docs/acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
+[Metro 0.7.5](https://github.com/wnzn/metro/releases/tag/v0.7.5)
+([what was checked](../../docs/acceptance.md#published-metro-075-2026-12-02-github-release-v075)).
 Local checks cited here ran on local builds, not on the release files.
 You never need NSH, a
 checkout or a terminal to use the app; the build commands further down are
@@ -218,7 +218,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
     and who approves, **Runner Owner** (default) or **Any Space Member**,
     with a per-Space override or **Inherit**.
     **Allow All** applies only while the runner is attached to exactly
-    one attachment (a Space, or a Chat in the unreleased source). Members
+    one attachment (a Space or a Chat). Members
     see the effective policy, read-only, under **Space Settings → Runner →
     Shell Commands**.
   - **Approval cards.** A command that needs approval shows a card with
@@ -383,7 +383,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   long tool output still folds. Metro shows no chain of thought of its own. The
   group stays where its first event appeared, and later steps join it
   without moving other messages or closing it on the next poll. In the
-  unreleased 0.7.5 source, agent replies stay in the transcript in full
+  0.7.5 release, agent replies stay in the transcript in full
   without folding; people's long messages retain their fold.
   See [Messages](../../docs/messages.md#markdown). Older events without
   metadata each stay a separate collapsed
@@ -593,8 +593,8 @@ that conversation has loaded.
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
     **Settings → Web Search → Agent Browser** shows this desktop's readiness
     and saved sites. Public HTTPS browsing without a saved site and
-    **Allow Always** for public HTTPS are available since 0.7.3. In the
-    source after 0.7.4 (not released): **Local and Private Sites** (on by
+    **Allow Always** for public HTTPS are available since 0.7.3. Since
+    0.7.5: **Local and Private Sites** (on by
     default, per Space override), agents using one of your open tabs, and no
     limit on tabs (the strip scrolls). In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
@@ -604,12 +604,12 @@ that conversation has loaded.
     fails the handshake shows *This
     computer’s browser can’t run agent actions yet.* there. Your own
     tabs work either way.
-  - **Files:** browse the Space runner's workspace. In the unreleased
-    source, open editable text files and save changes; the same tab is
-    available in a Chat with an eligible runner and folder.
+  - **Files:** browse the runner's workspace, open editable text files and
+    save changes. Since 0.7.5 the same tab is available in a Chat with an
+    eligible runner, in its default or chosen folder.
     See [Files](../../docs/spaces.md#files).
-  - **Tasks:** see background task status and output and stop tasks. The
-    unreleased source also supports tasks in Chat with an eligible runner.
+  - **Tasks:** see background task status and output and stop tasks.
+    Since 0.7.5 Chat also supports tasks with an eligible runner.
   - **Usage:** your tokens for this conversation, today and this month,
     and for the Space owner the Space's totals by member. See
     [Usage](../../docs/spaces.md#usage).
@@ -621,7 +621,7 @@ that conversation has loaded.
   still leaves the conversation enough reading width, the conversation
   stays clear of the inspector; once it can't, the inspector floats over
   the conversation instead of squeezing it. On a wide window the **Web**
-  tab (and **Files** in the unreleased source) has **Expand** to fill the transcript area and
+  tab (and **Files** since 0.7.5) has **Expand** to fill the transcript area and
   **Restore** brings the conversation back; this device remembers which. Open tabs and their pages are kept, and the message
   box stays available. While covered, the transcript is treated like the
   covered transcript on a narrow Linux window: it doesn't mark messages
@@ -763,7 +763,7 @@ contributors only, in
 
 ## Windows portable package
 
-The release file is `Metro-0.7.4-windows-x64.zip`, a portable build with
+The release file is `Metro-0.7.5-windows-x64.zip`, a portable build with
 no installer.
 Release ZIPs ship without an Authenticode signature for now
 ([install.md](../../docs/install.md#desktop-on-windows)). No native Windows

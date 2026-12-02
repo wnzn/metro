@@ -1,6 +1,6 @@
 # Design: runner folders and a runner for Chat (Metro 0.7.5)
 
-Status: in the source, not released. This note records why it's built this
+Status: released in Metro 0.7.5. This note records why it's built this
 way. What it does is in [runner.md](../runner.md#chosen-folders) and
 [spaces.md](../spaces.md#a-runner-for-your-chat).
 

@@ -1,7 +1,6 @@
 # Settings: model connections, appearance and org admins
 
-**Settings** opens over the app. The pages are grouped as follows in the
-source; **Chat** is not released yet.
+**Settings** opens over the app. The pages are grouped as follows.
 
 | Group | Pages |
 | --- | --- |
@@ -716,7 +715,7 @@ background task starts, on desktop and web:
   or unclear needs approval. Organization runners can't use this mode.
 - **Allow all:** commands run without asking. A built-in runner serving
   anything other than exactly one Space still uses **Ask every time**.
-  *In the source, not released,* an attached Chat also counts toward
+  Since Metro 0.7.5, an attached Chat also counts toward
   that limit.
 
 Members can see the mode. Only the Space owner for a dedicated runner,
@@ -749,7 +748,7 @@ stored in that row.
 
 ## Your Chat's runner and tools
 
-**In the source, not released (0.7.5).** **Settings → Chat** sets up the
+**Since Metro 0.7.5.** **Settings → Chat** sets up the
 runner and folder and chooses which tools the agent can use. The same
 settings are in the [API](spaces.md#a-runner-for-your-chat).
 
@@ -824,7 +823,7 @@ text for each kind of run in the **Agent Prompts** card at `/admin`: Space
 rooms and threads, personal Chat, and Page conversations. **Show Default**
 shows Metro's own text and **Start From the Default** copies it into the field
 to edit. **Reset to Default** removes the saved custom text and asks
-first. *In the source, not released:* it's shown only while the saved prompt
+first. Since Metro 0.7.5, it's shown only while the saved prompt
 differs from Metro's default. Each
 prompt is at most 16,384 characters, and runs that start after a save use
 it. Metro's safety rules (who spoke, untrusted data, credentials) always
@@ -852,7 +851,7 @@ at once, without a restart, and is remembered on that device
 ([screenshot](screenshots/settings-appearance.png)). The setting
 isn't secret and never leaves the device.
 
-**Themes** (in the source, not released; see [themes.md](themes.md)):
+**Themes** (since Metro 0.7.5; see [themes.md](themes.md)):
 **Settings → Appearance → Theme** lists Metro's built-in theme and JSON themes
 saved on this computer (or in this browser on the web app). **Import JSON…**
 takes pasted text or a file, **Save Example Theme** writes the full built-in

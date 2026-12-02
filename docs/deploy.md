@@ -5,28 +5,28 @@ source is for contributors: [development.md](development.md).
 
 ## Release files and images
 
-> **Latest release: [Metro 0.7.4](https://github.com/wnzn/metro/releases/tag/v0.7.4)**,
-> published 2026-12-01 from commit `6483974` of
+> **Latest release: [Metro 0.7.5](https://github.com/wnzn/metro/releases/tag/v0.7.5)**,
+> published 2026-12-02 from commit `1c5e82f` of
 > <https://github.com/wnzn/metro>. Releases are published automatically
 > when a version bump is merged into the protected `main` branch
 > ([CI and publishing](#ci-and-publishing)). Each archive and MSI comes
 > with a `.sha256` file beside it. The full release file list
 > is in [install.md](install.md#official-releases); what was checked is in
-> [acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074).
+> [acceptance](acceptance.md#published-metro-075-2026-12-02-github-release-v075).
 > The image digests are in the release's
-> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.4/IMAGES.txt).
+> [`IMAGES.txt`](https://github.com/wnzn/metro/releases/download/v0.7.5/IMAGES.txt).
 
-| Part | Where | Name in 0.7.4 |
+| Part | Where | Name in 0.7.5 |
 | --- | --- | --- |
-| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.4` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
-| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.4` (`linux/amd64`, `linux/arm64`) |
-| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.4` (`linux/amd64`, no weights) |
-| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.4) | `Metro-0.7.4-windows-x64.zip` and `Metro-0.7.4-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
-| Desktop, Linux x64 | Releases | `Metro-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
-| Desktop, Apple silicon | Releases | `Metro-0.7.4-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
-| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.4-linux-x64.tar.gz` (+ `.sha256`) |
+| Server image | GitHub Container Registry | `ghcr.io/wnzn/metro-server:v0.7.5` (`linux/amd64`, `linux/arm64`), with the [web app](#the-web-app) |
+| Runner image | GitHub Container Registry | `ghcr.io/wnzn/metro-runner:v0.7.5` (`linux/amd64`, `linux/arm64`) |
+| Media embedding image (optional) | GitHub Container Registry | `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.5` (`linux/amd64`, no weights) |
+| Desktop, Windows x64 | [Releases](https://github.com/wnzn/metro/releases/tag/v0.7.5) | `Metro-0.7.5-windows-x64.zip` and `Metro-0.7.5-windows-x64.unsigned-preview.msi` (+ `.sha256`), **unsigned** |
+| Desktop, Linux x64 | Releases | `Metro-0.7.5-linux-x64.tar.gz` (+ `.sha256`) |
+| Desktop, Apple silicon | Releases | `Metro-0.7.5-macos-arm64.tar.gz` (+ `.sha256`), ad hoc signed, not notarized |
+| Runner, Linux x64 binary | Releases | `Metro-runner-0.7.5-linux-x64.tar.gz` (+ `.sha256`) |
 
-`<tag>` is the release tag, `v` plus the version (for example `v0.7.4`).
+`<tag>` is the release tag, `v` plus the version (for example `v0.7.5`).
 The Windows files ship without an Authenticode signature until a
 code-signing certificate is set up
 ([Windows releases](#windows-releases-signed-or-unsigned)); expect
@@ -115,7 +115,7 @@ Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
 
-*In the source, not released (0.7.5):* the panel looks like the desktop app,
+*Since Metro 0.7.5,* the panel looks like the desktop app,
 with the same colors, type, corners and spacing
 ([screenshot](screenshots/admin-overview.png)).
 
@@ -331,7 +331,7 @@ verified so far is in [acceptance.md](acceptance.md).
 Starting with Metro 0.6.5, trusted Linux and macOS jobs, including the
 release builds, use two self-hosted runners. Metro 0.6.4 ran everything on
 GitHub's machines except the `desktop` job. See the
-[0.7.4 release record](acceptance.md#published-metro-074-2026-12-01-github-release-v074)
+[0.7.5 release record](acceptance.md#published-metro-075-2026-12-02-github-release-v075)
 for the jobs that ran on each runner, and
 [ops/ci-hosts](../ops/ci-hosts/README.md) for setup.
 
@@ -354,7 +354,7 @@ bots, other branches and any case CI can't decide.
 | Native Windows builds and tests | `windows-2025` | `windows-2025` |
 | `workflows`, `release-policy`, and everything after the release build: tag, images, Sigstore signing, publication | GitHub's machines | GitHub's machines |
 
-That table applies to Metro 0.7.4. In Metro 0.6.5, `desktop`, `packaging`,
+That table applies to Metro 0.7.5. In Metro 0.6.5, `desktop`, `packaging`,
 `meta`, `ui` and `assets` also ran on `metro-ci-linux-docker`. That
 runner takes one job at a time, so they waited behind each other. Also
 since 0.7.0: the native Windows tests
@@ -398,7 +398,7 @@ test in release mode without a cache.
   dedicated VM is recommended
   ([ops/ci-hosts](../ops/ci-hosts/README.md#isolation-on-services-2-read-this-first)).
   The `containers` job fails closed if Landlock is unavailable; the
-  0.6.5, 0.7.0, 0.7.1, 0.7.2, 0.7.3 and 0.7.4 release runs reported
+  0.6.5, 0.7.0, 0.7.1, 0.7.2, 0.7.3, 0.7.4 and 0.7.5 release runs reported
   Landlock ABI 8.
 - **Consequence:** the Linux and macOS release files are built on those two
   persistent machines, which also run code from trusted pull requests.
@@ -410,9 +410,9 @@ test in release mode without a cache.
 
 ### Releases from `main` on a version bump
 
-This process published Metro 0.7.4 from `6483974` in CI run
-[46690989638](https://github.com/wnzn/metro/actions/runs/46690989638)
-([acceptance](acceptance.md#published-metro-074-2026-12-01-github-release-v074)).
+This process published Metro 0.7.5 from `1c5e82f` in CI run
+[46889099042](https://github.com/wnzn/metro/actions/runs/46889099042)
+([acceptance](acceptance.md#published-metro-075-2026-12-02-github-release-v075)).
 
 `packaging/release_policy.py` decides. A release runs only for a
 **protected, non-deleted, non-forced push to `refs/heads/main`** of
@@ -578,7 +578,7 @@ in the same or a later pull request, because only a version bump releases.
   address its agent. The agent can use the runner's tools and spawn threads
   that use them too, so every member can effectively read any file in the
   runner's workspace. Add only people you'd give that access. In 0.7.5
-  (in the source, not released) the Files tab also lets every member save
+  the Files tab also lets every member save
   files there directly, with no agent involved (see
   [spaces.md](spaces.md#files)).
 - **Server:** holds the SQLite data, runner and device token hashes, the
@@ -599,7 +599,7 @@ in the same or a later pull request, because only a version bump releases.
   [one attachment](install.md#folders-and-shell-commands). A runner's
   operator can read every Space root on that machine, so a Space owner who
   attaches someone's runner is trusting that person with the Space's files.
-- **Runner folders (in the source, not released).** A Chat gets its own
+- **Runner folders (since Metro 0.7.5).** A Chat gets its own
   default folder under a supporting runner's workspace after its owner
   attaches it. The Space or Chat owner can choose a different folder.
   An organization runner's operator can see everything in the default
@@ -622,8 +622,8 @@ in the same or a later pull request, because only a version bump releases.
   network, but Docker background tasks use the daemon's default network.
   A task can send data it can read to any service it can reach, including
   the runner's host or LAN. Review both file and network access before
-  approving a task or enabling unattended commands. *In the source, not
-  released,* this also applies to background commands in Chat. See
+  approving a task or enabling unattended commands. Since Metro 0.7.5,
+  this also applies to background commands in Chat. See
   [Background task operation](runner.md#background-task-operation).
 - **Model provider:** room, thread and Chat history, with author and
   recipient labels, plus tool output (up to 64 KiB per tool call) go to the
