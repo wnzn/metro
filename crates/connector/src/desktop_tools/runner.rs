@@ -700,9 +700,9 @@ const PENDING_FOLDER: &str = "This Space has a folder saved on this computer tha
 
 /// The folder a job for `sid` runs in, opened without following links, and
 /// its path: the chosen one (checked again now) or the default
-/// `spaces/<sid>/` (created if needed). Never the default instead of a
-/// chosen folder that can't be used, or that this computer chose and the
-/// server doesn't hold; a Chat has no default.
+/// `spaces/<sid>/` (created if needed; a Chat's too, by its scope id). Never the
+/// default instead of a chosen folder that can't be used, or that this
+/// computer chose and the server doesn't hold.
 fn job_folder(spec: &Spec, sid: &str, choice: &Choice<'_>) -> Result<(File, PathBuf), String> {
     let what = if choice.chat { "Chat" } else { "Space" };
     let mut others = choice.others_paths();
@@ -733,9 +733,9 @@ fn job_folder(spec: &Spec, sid: &str, choice: &Choice<'_>) -> Result<(File, Path
             .map_err(|e| format!("the folder chosen for this {what} on this computer: {e}"))?;
         return Ok((f, p.to_path_buf()));
     }
-    if choice.chat {
-        return Err("refusing job: this Chat's runner needs a folder, and none was chosen".into());
-    }
+    // A Space or a Chat that chose nothing works in its own default folder
+    // (`spaces/<its scope id>/`, created private). A Chat's has no
+    // `folders.json` entry to honour or to wait for: it never had one.
     let opened = {
         let _g = spec.store_lock.lock();
         space_folder(&spec.root, &spec.session, sid)
@@ -2646,11 +2646,28 @@ mod tests {
         // No folder in the job: the default again.
         let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
         assert!(ok && out.contains("a.md"), "{out}");
-        // A Chat has no default folder: without one it is refused, and
-        // nothing is created for it.
+        // A Chat that chose nothing works in its own default folder, apart
+        // from every Space's.
+        let (ok, out) = call_in(
+            &s,
+            "workspace.write",
+            json!({"path": "chat.txt", "content": "chat"}),
+            None,
+            true,
+        )
+        .await;
+        assert!(ok, "{out}");
+        let chat_default = default.parent().unwrap().join("c-chat");
+        assert_eq!(
+            std::fs::read_to_string(chat_default.join("chat.txt")).unwrap(),
+            "chat"
+        );
+        assert!(!default.join("chat.txt").exists());
         let (ok, out) = call_in(&s, "workspace.list", json!({}), None, true).await;
-        assert!(!ok && out.contains("needs a folder"), "{out}");
-        assert!(!default.parent().unwrap().join("c-chat").exists());
+        assert!(
+            ok && out.contains("chat.txt") && !out.contains("notes"),
+            "{out}"
+        );
     }
 
     #[tokio::test]

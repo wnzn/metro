@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Personal Chat's chosen folder, Files, commands and background tasks.
+"""Personal Chat's default and chosen folder, Files, commands and background tasks.
 
 Runs the real server and personal standalone runner against a loopback
 scripted model. Release files hold tasks open until their start turn replies.
@@ -65,6 +65,7 @@ def run_chat_runner(server, runner, timeout):
         marker = project / "marker.txt"
         original = "in Alice's project\n"
         marker.write_text(original, encoding="utf-8")
+        (project / "project-only.txt").write_text("only in the chosen folder\n", encoding="utf-8")
         # If a failure interrupts the test, even orphan tasks see cleanup.
         stack.callback(fixture_cleanup, control)
         model = ChatModel()
@@ -164,8 +165,30 @@ def run_chat_runner(server, runner, timeout):
             require((now["folder"], now["assignment_revision"])
                     == (before["folder"], before["assignment_revision"]),
                     "refusal changed the Chat folder or assignment")
-        unavailable("after refused folder choices", "needs_folder")
-        require(not list(base.glob("spaces/*")), "Chat fell back to the runner's default layout")
+        # Nothing chosen: the Chat works at once in its own default folder
+        # (spaces/<its scope id>/ under the runner's base), a refused choice
+        # changed nothing about that, and the Space's chosen folder left no
+        # default of its own behind.
+        def default_dirs():
+            return sorted(p for p in (base / "spaces").glob("*")) if (base / "spaces").exists() else []
+
+        probe = "touch default-marker.txt && ls"
+        after, _ = ask("work in my default folder", "workspace_shell", {"command": probe},
+                       result=model.result(lambda output: text_reply(f"tool said: {output}"),
+                                           "exit: 0", "default-marker.txt"))
+        call(alice, "POST", approval(after, probe), body={"decision": "approve"})
+        reply(after, "default-marker.txt")
+        dirs = default_dirs()
+        require(len(dirs) == 1 and dirs[0].name.startswith("c-")
+                and (dirs[0] / "default-marker.txt").is_file(),
+                "the Chat did not work in its own default folder")
+        chat_default = dirs[0]
+        require(not (project / "default-marker.txt").exists(), "default work landed in a chosen folder")
+
+        def only_chat_default(what):
+            require(default_dirs() == [chat_default]
+                    and sorted(p.name for p in chat_default.iterdir()) == ["default-marker.txt"],
+                    f"{what}: something ran in, or was created beside, the Chat's default folder")
 
         chosen = choose(ASSIGNMENT, project)
         require(chosen["folder"] == str(project)
@@ -180,15 +203,28 @@ def run_chat_runner(server, runner, timeout):
         command = "ls"
         after, _ = ask("run `ls` in my project", "workspace_shell", {"command": command},
                        result=model.result(lambda output: text_reply(f"tool said: {output}"),
-                                           "exit: 0", "marker.txt"))
+                                           "exit: 0", "project-only.txt"))
         decide = approval(after, command)
         for who in (bob, admin):
             call(who, "POST", decide, body={"decision": "approve"}, expect=(404,))
         require(not any(e["kind"] == "tool_result" for e in events(after)),
                 "shell returned before Alice approved it")
         call(alice, "POST", decide, body={"decision": "approve"})
-        reply(after, "marker.txt")
-        require(not list(base.glob("spaces/*")), "approved Chat shell used the default layout")
+        listed = reply(after, "project-only.txt")
+        require("default-marker.txt" not in listed["text"], "the chosen folder's listing showed the default's file")
+        only_chat_default("approved Chat shell in the chosen folder")
+        # Use Default goes back (same guard, same fence): the chosen folder's
+        # files are gone from view, the default's are back, nothing moved.
+        view = call(alice, "POST", f"{ASSIGNMENT}/folder/clear",
+                    body={"assignment_revision": snapshot()["assignment_revision"]}, read_json=True)
+        require(snapshot()["folder"] == {"custom": False}
+                and view["assignment_revision"] == snapshot()["assignment_revision"],
+                "Use Default didn't return the Chat to its default folder")
+        names = {e["name"] for e in call(alice, "GET", FILES, read_json=True)["entries"]}
+        require("default-marker.txt" in names and "project-only.txt" not in names,
+                "Files didn't list the default folder after Use Default")
+        require((project / "marker.txt").is_file(), "Use Default moved or removed files")
+        choose(ASSIGNMENT, project)
 
         listing = call(alice, "GET", FILES, read_json=True)
         require("marker.txt" in {e["name"] for e in listing["entries"]}, "Files listed the wrong folder")
@@ -330,10 +366,11 @@ def run_chat_runner(server, runner, timeout):
         ended_ids = [json.loads(e["text"])["task_id"] for e in events() if e["kind"] == "task_ended"]
         require(ended_ids == [failure["id"], detached["id"]],
                 "main Chat has missing, duplicate or misrouted task ends")
-        require(not list(base.glob("spaces/*")), "Chat work fell back to the default runner layout")
+        only_chat_default("tasks and detach")
         require(not model.steps, "scripted model did not finish all expected calls")
         check_processes(children, model)
-    print("PASS: Chat used its chosen folder for approved shell, checked Files and tasks; "
+    print("PASS: Chat worked at once in its own default folder, then in its chosen folder and back "
+          "with Use Default, for approved shell, checked Files and tasks; "
           "folder refusals and owner-only access held; task wakes stayed in their Chat or thread; "
           "Stop, thread deletion and detach stopped live tasks without fallback.")
 

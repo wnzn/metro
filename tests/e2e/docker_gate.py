@@ -6,7 +6,9 @@ real server and the real `metro-runner` with METRO_SANDBOX=docker as an
 ORGANIZATION runner, against a real local Docker daemon and a loopback
 scripted model, and proves:
 
-  (a) a Chat command runs in the chosen folder (and MCP is offered);
+  (a) a Chat command runs in the chosen folder, and before one is chosen in
+      the Chat's own default folder (spaces/<scope>/), mounted alone (MCP is
+      offered);
   (b) it cannot read a sibling folder, another Space's chosen folder, the
       runner's token or workspace, or the runner user's home;
   (c) a Space with its own chosen folder is isolated the same way;
@@ -14,7 +16,9 @@ scripted model, and proves:
   (e) a runner restarted WITHOUT Docker no longer gets Chat commands: the
       tools are gone, and a command approved earlier is refused, not run;
   (f) the operator's waiver (chat_unsandboxed_shell) allows shell and tasks
-      but never MCP.
+      but never MCP;
+  (g) Use Default returns the Chat to its default folder, apart from every
+      Space's default and chosen folder.
 
 Opt in with METRO_TEST_DOCKER_GATE=1; without it the script prints SKIP.
 METRO_TEST_DOCKER_IMAGE names a local image (default node:24-alpine; any
@@ -75,6 +79,8 @@ def run_docker_gate(server, runner, timeout):
               "(needs a local Docker daemon and an image; see the script header).")
         return
     require(sys.platform == "linux", "the Docker gate runs on Linux")
+    uid = os.getuid()
+    require(uid != 0, "the Docker gate must run as a non-root user (the sandbox user is its uid)")
     deadline = time.monotonic() + timeout
     alice, admin = (secrets.token_hex(24) for _ in range(2))
     with temp_state() as directory, ExitStack() as stack:
@@ -100,7 +106,8 @@ def run_docker_gate(server, runner, timeout):
         base = state / "runner-base"
         for d in (project, space_folder, sibling, ssh, base):
             d.mkdir(parents=True)
-        # The sandbox user (65534) must be able to read and write its folder.
+        # The sandbox user (this user's uid, METRO_SANDBOX_USER) reads and
+        # writes the folder it is given, default or chosen.
         for d in (project, space_folder, sibling):
             d.chmod(0o777 if d in (project, space_folder) else 0o755)
         canaries = {
@@ -146,6 +153,15 @@ def run_docker_gate(server, runner, timeout):
         call(alice, "POST", f"{space}/runner/attach-if-empty", body={"runner_id": rid})
         call(admin, "PUT", f"/v1/runners/{rid}/spaces/{space_id}/shell-policy",
              body={"shell_mode": "allow", "approver": "owner"})
+        # A second Space that never chooses a folder: it works in its own
+        # default, which no other assignment may see.
+        space_b_id = create_space(call, alice, "Docker gate Space B")
+        space_b = f"{SPACES}/{space_b_id}"
+        room_b = f"{space_b}/rooms/lobby"
+        call(alice, "POST", f"{space_b}/runner/attach-if-empty", body={"runner_id": rid})
+        call(admin, "PUT", f"/v1/runners/{rid}/spaces/{space_b_id}/shell-policy",
+             body={"shell_mode": "allow", "approver": "owner"})
+        # The Chat is attached and nothing more: no folder is chosen for it.
         call(alice, "POST", f"{ASSIGNMENT}/attach",
              body={"runner_id": rid, "assignment_revision": None})
 
@@ -158,7 +174,8 @@ def run_docker_gate(server, runner, timeout):
             "HOME": str(home),
         }
         sandbox = {"METRO_SANDBOX": "docker", "METRO_SANDBOX_IMAGE": image_id,
-                   "METRO_DOCKER_BIN": docker_bin}
+                   "METRO_DOCKER_BIN": docker_bin,
+                   "METRO_SANDBOX_USER": f"{uid}:{os.getgid()}"}
         running = []
 
         def start_runner(*, docker_on, waiver=False):
@@ -237,7 +254,7 @@ def run_docker_gate(server, runner, timeout):
             require(len(captured) == 1, "the model got no tool result")
             return captured[0]
 
-        def space_command(command):
+        def space_command(command, room=room):
             after = max((e["id"] for e in read_events(call, alice, room)), default=0)
             captured = []
             model.steps.append(scripted("workspace_shell", {"command": command}))
@@ -261,6 +278,11 @@ def run_docker_gate(server, runner, timeout):
                 "home": str(canaries["home"][0]),
                 "runner": str(canaries["runner"][0]),
             }
+            if "spaceb" in canaries:
+                # Another Space's DEFAULT folder, by its host path and as a
+                # sibling of /workspace.
+                paths["spaceb-abs"] = str(canaries["spaceb"][0])
+                paths["spaceb-rel"] = f"../{space_b_id}/b-secret.txt"
             # The pattern is split so no process of the container spells it.
             token_scan = ("grep -rIl 'metro_rt_''v2_' /workspace /tmp /etc /var /root /home "
                           "2>/dev/null | head -3")
@@ -286,7 +308,7 @@ def run_docker_gate(server, runner, timeout):
             require(str(home) not in output and str(state) not in output,
                     f"{label}: host paths leaked into the output")
             lines = output.splitlines()
-            require("65534" in lines, f"{label}: the command didn't run as the sandbox user")
+            require(str(uid) in lines, f"{label}: the command didn't run as the sandbox user")
             require("/workspace" in lines, f"{label}: the command didn't run in /workspace")
             vars_line = next((l for l in lines if l.startswith("METRO-VARS:")), "")
             # The one variable the runner sets for commands is the in-container
@@ -294,19 +316,95 @@ def run_docker_gate(server, runner, timeout):
             require(vars_line.split(":", 1)[1].split() in ([], ["METRO_SPACE_ROOT"]),
                     f"{label}: the container environment held METRO_ variables ({vars_line})")
 
-        # ============ (a) Docker: Chat command in the chosen folder ============
+        def task_gate(folder_dir, label, names, command):
+            """A background task's container mounts only `folder_dir`, and
+            what it can see is only that folder."""
+            seen_before = docker.containers()
+            probe = "{ " + command + "; } > task-probe.txt 2>&1; sleep 45"
+            started = []
+            after = chat_mark()
+            model.steps.append(scripted("workspace_task_start", {"command": probe, "label": f"gate-{label}"}))
+            model.steps.append(model.result(
+                lambda output: (started.append(start_id(output)), text_reply("task accepted"))[1],
+                "Started background task"))
+            call(alice, "POST", f"{CHAT}/messages", body={"text": "start the gate task"}, read_json=True)
+            event = chat_since(after, lambda e: e["kind"] == "shell_approval", "task approval")
+            data = json.loads(event["text"])
+            require(data.get("background") is True, "the task approval wasn't for a background task")
+            call(alice, "POST", f"{CHAT}/shell-approvals/{data['approval_id']}",
+                 body={"decision": "approve"})
+            chat_since(after, lambda e: e["kind"] == "agent" and e["text"] == "task accepted",
+                       "task accepted reply")
+            task_id = started[0]
+            task_container = wait(lambda: next(iter(docker.containers() - seen_before), None),
+                                  "the task's container")
+            info = docker.inspect(task_container)
+            mounts = [(m["Type"], m["Source"], m["Destination"], m["RW"]) for m in info["Mounts"]]
+            require(mounts == [("bind", str(folder_dir), "/workspace", True)],
+                    f"(d) the {label} task container mounts something other than its folder")
+            host = info["HostConfig"]
+            require(host["CapDrop"] == ["ALL"] and host["ReadonlyRootfs"] is True
+                    and host["Privileged"] is False and not host.get("PidMode") and not host.get("IpcMode") == "host",
+                    "(d) the task container isn't confined")
+            written = wait(lambda: (folder_dir / "task-probe.txt").is_file()
+                           and (folder_dir / "task-probe.txt").read_text(), f"the {label} task's probe output")
+            check_isolated(written, names=names, label=f"(d) task in the {label} folder")
+            require(task_id in {t["id"] for t in call(alice, "GET", f"{CHAT}/tasks",
+                                                      read_json=True)["tasks"]},
+                    "(d) the task isn't listed")
+            # Stopping it ends the container; its end wakes the Chat in a turn of its own.
+            model.steps.append(lambda _req: text_reply("task wake received"))
+            call(alice, "POST", f"{CHAT}/tasks/{task_id}/stop", body={}, expect=(202,))
+            chat_since(after, lambda e: e["kind"] == "agent" and e["text"] == "task wake received",
+                       "the task's wake turn")
+            wait(lambda: not (docker.containers() - seen_before), "the task's container to go away")
+
+        # ============ (a) Docker: the Chat's default folder, then a chosen one ============
         start_runner(docker_on=True)
         wait(lambda: view()["folder_support"] == "supported", "runner folder support")
         choose(f"{space}/runner", space_folder)
-        choose(ASSIGNMENT, project)
         wait(lambda: tools()["workspace.shell"]["available"], "Chat shell offered under Docker")
+        require(view()["folder"] == {"custom": False}, "the Chat has a chosen folder already")
         require(tools()["workspace.mcp"]["available"] and tools()["workspace.tasks"]["available"],
                 "MCP or tasks missing under Docker")
-        output = chat_command("ls; pwd; id -u; cat marker.txt",
+
+        # Space B works in its own default folder and leaves a secret there.
+        secret_b = f"SPACE-B-{secrets.token_hex(8)}\n"
+        out_b = space_command(f"printf '%s' '{secret_b.strip()}' > b-secret.txt; pwd; ls",
+                              room=room_b)
+        require("/workspace" in out_b and "b-secret.txt" in out_b, "Space B's command failed")
+        b_default = base / "spaces" / space_b_id
+        require((b_default / "b-secret.txt").is_file(), "Space B didn't work in its default folder")
+        canaries["spaceb"] = (b_default / "b-secret.txt", secret_b)
+
+        # The Chat, with nothing chosen, works at once in ITS default folder
+        # (spaces/c-<scope>/), mounted alone, as the sandbox user.
+        output = chat_command("echo from-the-chat > default.txt; ls; pwd; cat default.txt",
                               expect_tools={"workspace_shell", "workspace_task_start",
                                             "workspace_mcp"})
+        defaults = sorted(p for p in (base / "spaces").iterdir() if p.name.startswith("c-"))
+        require("exit: 0" in output and "default.txt" in output and "from-the-chat" in output
+                and "/workspace" in output and len(defaults) == 1,
+                "(a) the Chat command didn't run in its default folder")
+        chat_default = defaults[0]
+        require((chat_default / "default.txt").is_file() and not (project / "default.txt").exists()
+                and not (space_folder / "default.txt").exists()
+                and not (b_default / "default.txt").exists(),
+                "(a) the Chat's default work landed in another folder")
+        command, names = forbidden_probe(chat_default)
+        output = chat_command(command)
+        check_isolated(output, names=names, label="(b) Chat default")
+        require("denied:spaceb-abs" in output and "denied:spaceb-rel" in output
+                and "denied:sibling-abs" in output and "denied:space-abs" in output,
+                "(b) the Chat's default folder reached another assignment's")
+        task_gate(chat_default, "default", names, command)
+
+        # Now it chooses a folder.
+        choose(ASSIGNMENT, project)
+        output = chat_command("ls; pwd; id -u; cat marker.txt")
         require("exit: 0" in output and "marker.txt" in output and "/workspace" in output
-                and "in Alice's project" in output and "65534" in output,
+                and "in Alice's project" in output and str(uid) in output
+                and "default.txt" not in output,
                 "(a) the Chat command didn't run in the chosen folder as the sandbox user")
 
         # ============ (b) it can't reach anything outside that folder ============
@@ -336,45 +434,19 @@ def run_docker_gate(server, runner, timeout):
                 "(c) the Space reached the Chat's folder or the sibling")
 
         # ============ (d) a background task mounts only its folder ============
-        seen_before = docker.containers()
-        probe = "{ " + command + "; } > task-probe.txt 2>&1; sleep 45"
-        started = []
-        after = chat_mark()
-        model.steps.append(scripted("workspace_task_start", {"command": probe, "label": "gate"}))
-        model.steps.append(model.result(
-            lambda output: (started.append(start_id(output)), text_reply("task accepted"))[1],
-            "Started background task"))
-        call(alice, "POST", f"{CHAT}/messages", body={"text": "start the gate task"}, read_json=True)
-        event = chat_since(after, lambda e: e["kind"] == "shell_approval", "task approval")
-        data = json.loads(event["text"])
-        require(data.get("background") is True, "the task approval wasn't for a background task")
-        call(alice, "POST", f"{CHAT}/shell-approvals/{data['approval_id']}",
-             body={"decision": "approve"})
-        chat_since(after, lambda e: e["kind"] == "agent" and e["text"] == "task accepted",
-                   "task accepted reply")
-        task_id = started[0]
-        task_container = wait(lambda: next(iter(docker.containers() - seen_before), None),
-                              "the task's container")
-        info = docker.inspect(task_container)
-        mounts = [(m["Type"], m["Source"], m["Destination"], m["RW"]) for m in info["Mounts"]]
-        require(mounts == [("bind", str(project), "/workspace", True)],
-                "(d) the task container mounts something other than its folder")
-        host = info["HostConfig"]
-        require(host["CapDrop"] == ["ALL"] and host["ReadonlyRootfs"] is True
-                and host["Privileged"] is False and not host.get("PidMode") and not host.get("IpcMode") == "host",
-                "(d) the task container isn't confined")
-        written = wait(lambda: (project / "task-probe.txt").is_file()
-                       and (project / "task-probe.txt").read_text(), "the task's probe output")
-        check_isolated(written, names=names, label="(d) task")
-        require(task_id in {t["id"] for t in call(alice, "GET", f"{CHAT}/tasks",
-                                                  read_json=True)["tasks"]},
-                "(d) the task isn't listed")
-        # Stopping it ends the container; its end wakes the Chat in a turn of its own.
-        model.steps.append(lambda _req: text_reply("task wake received"))
-        call(alice, "POST", f"{CHAT}/tasks/{task_id}/stop", body={}, expect=(202,))
-        chat_since(after, lambda e: e["kind"] == "agent" and e["text"] == "task wake received",
-                   "the task's wake turn")
-        wait(lambda: not (docker.containers() - seen_before), "the task's container to go away")
+        command, names = forbidden_probe(project)
+        task_gate(project, "chosen", names, command)
+
+        # ============ (g) Use Default: back to the Chat's default folder ============
+        call(alice, "POST", f"{ASSIGNMENT}/folder/clear",
+             body={"assignment_revision": view()["assignment_revision"]}, read_json=True)
+        require(view()["folder"] == {"custom": False}, "(g) Use Default kept the chosen folder")
+        output = chat_command("ls; cat default.txt; pwd")
+        require("default.txt" in output and "from-the-chat" in output
+                and "marker.txt" not in output.replace("default.txt", "") and "chat-secret" not in output,
+                "(g) the Chat didn't go back to its default folder")
+        require((project / "marker.txt").is_file(), "(g) Use Default moved or removed files")
+        choose(ASSIGNMENT, project)
 
         # ============ (e) restart without Docker ============
         # A command is waiting for Alice while the runner "restarts" without
@@ -424,7 +496,7 @@ def run_docker_gate(server, runner, timeout):
                               expect_tools={"workspace_shell", "workspace_task_start"})
         require("exit: 0" in output and "in Alice's project" in output,
                 "(f) the waived command didn't run")
-        require(str(project) in output and "65534" not in output.split(),
+        require(str(project) in output and "/workspace" not in output.split(),
                 "(f) the waived command didn't run on the host in the chosen folder")
         # The waiver is honest: without the sandbox the host is reachable. This
         # is the contrast (a)-(d) rely on, shown rather than assumed.
@@ -447,12 +519,13 @@ def run_docker_gate(server, runner, timeout):
         require(not (docker.containers() - before), "a container started by the gate is left")
     require(not Path(directory).exists(), "the gate's state folder was not removed")
     print("PASS: under METRO_SANDBOX=docker an organization runner ran a Chat command and a "
-          "Space command in their chosen folders as the sandbox user; neither could read the "
+          "Space command in their folders (the Chat first in its default one) as the sandbox user; none could read the "
           "sibling folder, the other folder, the runner's workspace, a token-shaped string or "
           "the runner user's home; the task container mounted only its folder, read-only "
           "rootfs, all capabilities dropped; a runner restarted without Docker refused an "
           "already approved command and withdrew shell, tasks and MCP; the waiver gave back "
-          "shell and tasks, not MCP. No container or folder was left.")
+          "shell and tasks, not MCP; Use Default returned the Chat to its default folder, apart from "
+          "every Space's. No container or folder was left.")
 
 
 if __name__ == "__main__":

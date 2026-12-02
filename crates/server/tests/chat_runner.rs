@@ -580,3 +580,128 @@ async fn a_chat_counts_as_an_attachment_for_the_built_in_runners_exactly_one_rul
         .await;
     assert_eq!(view["chats"], 1);
 }
+
+#[tokio::test]
+async fn a_chat_works_in_its_default_folder_until_its_owner_chooses_one_and_use_default_goes_back()
+{
+    let s = Arc::new(Server::start().await);
+    let (rid, rt) = s.register(ALICE, "Laptop", "personal", false).await;
+    let (status, _) = s.chat_attach(ALICE, &rid, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A runner that never said it serves folders gets no Chat job and Chat
+    // has no tools yet; one that does, serves the Chat at once, in no chosen folder.
+    assert_eq!(s.claim_once(&rt, Some(&[])).await.0, StatusCode::NO_CONTENT);
+    let tools = s.get(ALICE, "/v1/chat/runner/tools").await.1;
+    assert_eq!(tools["state"], "update_required", "{tools}");
+    announce(&s, &rt).await;
+    let tools = s.get(ALICE, "/v1/chat/runner/tools").await.1;
+    assert_eq!(tools["state"], "ready", "{tools}");
+    assert_eq!(s.chat(ALICE).await["folder"], json!({"custom": false}));
+
+    let me = s.clone();
+    let listing = tokio::spawn(async move { me.get(ALICE, "/v1/chat/files").await });
+    let job = s.claim(&rt, Some(&["folders_v1"])).await;
+    assert_eq!(job["tool"], "workspace.list");
+    assert_eq!(job["scope"], "chat");
+    assert!(job["folder"].is_null(), "no choice is the default: {job}");
+    s.answer(
+        &rt,
+        &job,
+        true,
+        &json!({"path": ".", "entries": [], "truncated": false}).to_string(),
+    )
+    .await;
+    assert_eq!(listing.await.unwrap().0, StatusCode::OK);
+
+    // Use Default with nothing chosen changes nothing and says so.
+    let rev = s.chat(ALICE).await["assignment_revision"].clone();
+    let clear = |rev: Value| {
+        let s = s.clone();
+        async move {
+            s.post(
+                ALICE,
+                "/v1/chat/runner/folder/clear",
+                json!({"assignment_revision": rev}),
+            )
+            .await
+        }
+    };
+    let (status, body) = clear(rev.clone()).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("folder_not_set")),
+        "{body}"
+    );
+    assert_eq!(s.chat(ALICE).await["assignment_revision"], rev);
+
+    // Choosing one moves the revision; the next job carries it.
+    let ((status, body), _) = s
+        .chat_choose(ALICE, &rt, "/p/chat", (true, json!({"folder": "/p/chat"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chosen = s.chat(ALICE).await;
+    assert_eq!(chosen["folder"], json!({"custom": true, "path": "/p/chat"}));
+    let me = s.clone();
+    let listing = tokio::spawn(async move { me.get(ALICE, "/v1/chat/files").await });
+    let job = s.claim(&rt, Some(&["folders_v1"])).await;
+    assert_eq!(job["folder"], "/p/chat");
+    s.answer(
+        &rt,
+        &job,
+        true,
+        &json!({"path": ".", "entries": [], "truncated": false}).to_string(),
+    )
+    .await;
+    assert_eq!(listing.await.unwrap().0, StatusCode::OK);
+
+    // Use Default is guarded by the revision, only the owner's, and goes back.
+    let (status, body) = clear(json!("1")).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("assignment_changed")),
+        "{body}"
+    );
+    let (status, body) = s
+        .post(
+            BOB,
+            "/v1/chat/runner/folder/clear",
+            json!({"assignment_revision": chosen["assignment_revision"]}),
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("runner_not_configured")),
+        "{body}"
+    );
+    let (status, body) = clear(chosen["assignment_revision"].clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = s.chat(ALICE).await;
+    assert_eq!(after["folder"], json!({"custom": false}));
+    assert_ne!(after["assignment_revision"], chosen["assignment_revision"]);
+    assert_eq!(body["assignment_revision"], after["assignment_revision"]);
+
+    // A choice that has gone stale is never "no choice": nothing falls back
+    // to the default until its owner repairs it.
+    let ((status, _), _) = s
+        .chat_choose(ALICE, &rt, "/p/chat", (true, json!({"folder": "/p/chat"})))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    s.conn()
+        .execute("UPDATE scope_folders SET runner_key = 'runner:other'", [])
+        .unwrap();
+    let stale = s.chat(ALICE).await;
+    assert_eq!(stale["folder"]["stale"], true, "{stale}");
+    let tools = s.get(ALICE, "/v1/chat/runner/tools").await.1;
+    assert_eq!(tools["state"], "stale_folder", "{tools}");
+    let (status, body) = s.get(ALICE, "/v1/chat/files").await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("stale_folder")),
+        "{body}"
+    );
+    let (status, body) = clear(stale["assignment_revision"].clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools = s.get(ALICE, "/v1/chat/runner/tools").await.1;
+    assert_eq!(tools["state"], "ready", "{tools}");
+}

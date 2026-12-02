@@ -263,9 +263,14 @@ impl Runner {
         match policy.open(job) {
             Some(Ok(ws)) => self.dispatch.run_in(job, tasks, cfg, ws),
             Some(Err(why)) => ToolResult::err(why),
-            None if job.chat => ToolResult::err(
-                "refusing job: this Chat's runner needs a folder, and none was chosen",
-            ),
+            // A Chat that chose nothing works in its own default folder
+            // (`spaces/<its scope id>/`, private), like a Space; a chosen one
+            // that can't be used never gets here (the server fails a stale
+            // choice, and `open` refuses an unusable one). A dedicated token
+            // never serves a Chat.
+            None if job.chat && matches!(self.dispatch, Dispatch::Dedicated(_)) => {
+                ToolResult::err("refusing job: a dedicated runner never serves a Chat")
+            }
             None => self.dispatch.run(job, tasks),
         }
     }

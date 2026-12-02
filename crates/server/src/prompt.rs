@@ -761,8 +761,8 @@ started ends or is stopped, Metro tells you in a `task_ended` turn in the same c
 starts once any turn still running there has ended): it is not a person's message, so tell the person only what \
 is useful to them, and don't restart a task they stopped unless asked.";
 
-const CHAT_RUNNER: &str = "The workspace_* tools work in a folder this person chose on a runner they attached \
-to this Chat, with paths relative to it. Look there instead of guessing. Commands follow the runner's approval \
+const CHAT_RUNNER: &str = "The workspace_* tools work in this Chat's folder on a runner this person attached \
+to it (its own default folder, or one they chose), with paths relative to it. Look there instead of guessing. Commands follow the runner's approval \
 rules, and the person decides them in this Chat.";
 
 /// The note on a Chat's runner: the tools it offers, or why it has none.

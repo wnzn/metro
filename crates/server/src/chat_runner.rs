@@ -4,7 +4,10 @@
 //! runner (the desktop's built-in one or a registered one) or an
 //! organization runner. It serves the main Chat and every Chat thread from a
 //! folder the person chose, which the runner checks before every job
-//! ([`crate::folders`]); a Chat has no default folder.
+//! ([`crate::folders`]). Until a folder is chosen it works in its own default
+//! folder, `spaces/<its scope id>/` under the runner's workspace (created
+//! private, like a Space's), and **Use Default** goes back to it. A *stale*
+//! choice is never "no choice": it fails, and nothing falls back.
 //!
 //! Everything here is the Chat owner's alone: the caller's own Chat is the
 //! only one a route can name, there is no admin bypass, and nothing attaches
@@ -22,6 +25,7 @@
 //!   exactly that assignment.
 //! - `POST /v1/chat/runner/detach` `{assignment_revision}`
 //! - `POST /v1/chat/runner/folder` `{folder, assignment_revision}`
+//! - `POST /v1/chat/runner/folder/clear` `{assignment_revision}` (the default)
 //! - `POST /v1/chat/runner/folders/browse` `{path?}`
 
 use axum::extract::State;
@@ -45,6 +49,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/v1/chat/runner/attach", post(post_attach))
         .route("/v1/chat/runner/detach", post(post_detach))
         .route("/v1/chat/runner/folder", post(post_folder))
+        .route("/v1/chat/runner/folder/clear", post(post_folder_clear))
         .route("/v1/chat/runner/folders/browse", post(post_browse))
 }
 
@@ -342,6 +347,21 @@ pub async fn post_folder(
     Ok(no_store(
         StatusCode::OK,
         json!({"folder": folder, "assignment_revision": generation.to_string()}),
+    ))
+}
+
+pub async fn post_folder_clear(
+    State(state): State<AppState>,
+    who: Human,
+    body: JsonBody<crate::folders::ClearFolderBody>,
+) -> ApiResult<Response> {
+    let Json(body) = body?;
+    let rev = revision(&body.assignment_revision)?;
+    let scope = scope_of(&state, &who).await?;
+    let generation = crate::folders::clear_folder(&state, &scope, &who.id, rev).await?;
+    Ok(no_store(
+        StatusCode::OK,
+        json!({"assignment_revision": generation.to_string()}),
     ))
 }
 
