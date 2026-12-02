@@ -26,7 +26,7 @@ This page also covers the server settings that operators set behind them.
 
 - **Settings → Metro in Chat** controls [which Spaces Metro may use in
   Chat](released-0.6.0.md#metro-in-chat).
-- **Settings → Model Choices → Conversation summaries** controls
+- **Settings → Model Choices → Conversation Summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
   you start. **Space Classification** has a
   [new threshold and disclosure](system-one.md#classification-since-060).

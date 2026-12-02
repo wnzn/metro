@@ -90,7 +90,9 @@ app labels the statuses in plain words: *Dispatched*, *Not dispatched* (for
 
 - **It counts as you explicitly asking the agent.** It goes through the same
   path as an `@agent` message from you: your model connection, and the
-  Space's runner when it's in a Space. In a Space it always asks the Space's
+  Space's runner when it's in a Space. In the unreleased source, a prompt
+  in Chat can use your [Chat runner](settings.md#your-chats-runner-and-tools)
+  if configured and allowed. In a Space it always asks the Space's
   **default agent**, on your models for that agent and Space
   ([order](settings.md#which-model-a-run-uses)). It never goes to a
   classifier.

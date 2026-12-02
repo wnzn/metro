@@ -297,7 +297,8 @@ Available since 0.6.3.
   Decisions flags it** or **Always allow**, and who approves: **Runner
   owner** (you, the default) or **Any Space member**. Each Space can
   override both or **Inherit** the default. **Always
-  allow** applies only while the runner is attached to exactly one Space;
+  allow** applies only while the runner has exactly one attachment
+  (a Space, or a Chat in the unreleased source);
   with more, it asks every time. When a command needs approval, an
   approval card with **Approve** and **Deny** appears in the room. See
   [Shell commands](runner.md#shell-commands).
