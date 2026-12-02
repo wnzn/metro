@@ -761,6 +761,22 @@ async fn within<F: std::future::IntoFuture>(
     }
 }
 
+/// Shown at the end of a reply the provider stopped early, instead of
+/// presenting the partial text as complete.
+pub(crate) const OUTPUT_LIMIT_NOTICE: &str = "_The model stopped because it reached its output limit, so this reply is incomplete._";
+pub(crate) const CONTENT_FILTER_NOTICE: &str =
+    "_The provider stopped this reply early, so it is incomplete._";
+
+/// The visible notice for a final turn the provider stopped early.
+fn stopped_early(finish: &rig_core::completion::FinishReason) -> Option<&'static str> {
+    use rig_core::completion::FinishReason;
+    match finish {
+        FinishReason::Length => Some(OUTPUT_LIMIT_NOTICE),
+        FinishReason::ContentFilter => Some(CONTENT_FILTER_NOTICE),
+        _ => None,
+    }
+}
+
 /// Run `agent` on `prompt`, honouring the timeout and `cancel`, less what
 /// the run already `spent` (a compaction summary) and `clock`'s pauses.
 #[allow(clippy::too_many_arguments)]
@@ -788,7 +804,22 @@ async fn drive(
     };
     tokio::select! {
         result = within(limits.agent_timeout.saturating_sub(spent.time), clock, run) => match result {
-            Ok(Ok(response)) => Outcome::Completed(response.output()),
+            Ok(Ok(response)) => {
+                let cut = response
+                    .completion_calls
+                    .last()
+                    .and_then(|call| call.finish_reason.as_ref())
+                    .and_then(stopped_early);
+                let mut text = response.output();
+                if let Some(notice) = cut {
+                    // Keep what came and say so; never present it as complete.
+                    if !text.trim().is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(notice);
+                }
+                Outcome::Completed(text)
+            }
             Ok(Err(e)) => {
                 let model_failure = ModelFailure::of(&e);
                 let code = model_failure.map_or_else(|| failure_code(&e), |failure| failure.code);
@@ -1947,7 +1978,7 @@ async fn execute_room_run(
                         state,
                         initiator.id.as_deref(),
                         crate::refs::Scope::Space(space_id.to_owned()),
-                        truncate(&text, limits.max_event_text),
+                        text,
                     )
                     .await;
                     (RunOutcome::Reply, Some((kind::AGENT, text)))
@@ -2047,7 +2078,8 @@ async fn execute_room_run(
                 .map_or("(reacted to the task without a reply)", |(_, text)| text);
             format!("Thread \"{}\" ({}) {label}:\n{text}", room.name, room.id)
         };
-        let mirror = truncate(&mirror, limits.max_event_text);
+        // The reply is the message: the thread's whole result reaches its
+        // parent, never cut to `max_event_text`.
         // Tagged with the thread's turn, so it can be linked to it; it is
         // a result, not a lifecycle event. Only while the thread exists,
         // checked under the same lock: a deleted thread's result never
@@ -3248,7 +3280,7 @@ async fn execute_personal_run(
                     &state,
                     Some(&user_id),
                     crate::refs::Scope::Chat,
-                    truncate(&text, limits.max_event_text),
+                    text,
                 )
                 .await;
                 tagged(kind::AGENT, text).await;
