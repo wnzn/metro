@@ -411,9 +411,14 @@ async fn a_claim_carries_the_folder_and_the_other_folders_of_the_same_runner_onl
     let claimed = s.claim(&rt, Some(&["folders_v1"])).await;
     assert_eq!(claimed["space_id"], plain.as_str());
     assert!(claimed.get("folder").is_none());
+    let mut others = claimed["others"].as_array().unwrap().clone();
+    others.sort_by_key(|o| o["folder"].as_str().unwrap().to_owned());
     assert_eq!(
-        claimed["others"],
-        json!([{"scope": a, "folder": "/p/a"}, {"scope": b, "folder": "/p/b"}])
+        others,
+        vec![
+            json!({"scope": a, "folder": "/p/a"}),
+            json!({"scope": b, "folder": "/p/b"})
+        ]
     );
     s.answer(
         &rt,
@@ -746,4 +751,199 @@ async fn choosing_a_folder_fails_jobs_in_flight_and_ends_live_tasks() {
         .unwrap();
     assert_eq!(state, "stopped");
     assert_eq!(reason.as_deref(), Some("runner_changed"));
+}
+
+/// A folder row that belongs to another runner (the triggers delete those, so
+/// this plants one directly): it is never read as "no folder".
+fn plant_stale_row(s: &Server, sid: &str) {
+    s.conn()
+        .execute(
+            "INSERT INTO scope_folders (scope_id, runner_key, folder, set_by, set_at)
+             VALUES (?1, 'runner:rn-someone-else', '/elsewhere', 'alice', 1)
+             ON CONFLICT (scope_id) DO UPDATE SET runner_key = excluded.runner_key",
+            rusqlite::params![sid],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_stale_folder_row_fails_the_job_and_can_be_repaired_by_choosing_or_clearing() {
+    let s = Arc::new(Server::start().await);
+    let a = s.space(ALICE, "A").await;
+    let b = s.space(ALICE, "B").await;
+    s.add(ALICE, &a, "bob").await;
+    let (rid, rt) = s.register(ALICE, "Laptop", "personal", false).await;
+    s.attach(ALICE, &a, &rid).await;
+    s.attach(ALICE, &b, &rid).await;
+    announce(&s, &rt).await;
+    plant_stale_row(&s, &a);
+
+    // The owner and members are told; no path is shown.
+    for who in [ALICE, BOB] {
+        let folder = s.snapshot(who, &a).await["folder"].clone();
+        assert_eq!(folder["stale"], true, "{folder}");
+        assert!(folder.get("path").is_none(), "{folder}");
+        assert!(
+            folder["problem"]
+                .as_str()
+                .unwrap()
+                .contains("choose it again")
+        );
+    }
+    // A job of that Space is not handed out: it fails, and the runner never
+    // sees it (nothing could run in the default folder).
+    let (server, a2) = (s.clone(), a.clone());
+    let request = tokio::spawn(async move {
+        server
+            .get(ALICE, &format!("/v1/spaces/{a2}/files?path=."))
+            .await
+    });
+    let mut idle = false;
+    for _ in 0..100 {
+        if s.claim_once(&rt, Some(&["folders_v1"])).await.0 == StatusCode::NO_CONTENT {
+            idle = true;
+        }
+        if request.is_finished() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(idle);
+    assert_eq!(request.await.unwrap().0, StatusCode::UNPROCESSABLE_ENTITY);
+    // The other Space is unaffected.
+    let (server, b2) = (s.clone(), b.clone());
+    let other = tokio::spawn(async move {
+        server
+            .get(ALICE, &format!("/v1/spaces/{b2}/files?path=."))
+            .await
+    });
+    let job = s.claim(&rt, Some(&["folders_v1"])).await;
+    assert_eq!(job["space_id"], b.as_str());
+    s.answer(
+        &rt,
+        &job,
+        true,
+        r#"{"path":".","entries":[],"truncated":false}"#,
+    )
+    .await;
+    assert_eq!(other.await.unwrap().0, StatusCode::OK);
+    // An import never treats it as unset.
+    let imported = s
+        .http
+        .post(format!("{}/v1/runner/folders/import", s.base))
+        .bearer_auth(&rt)
+        .header(PROTOCOL, "2")
+        .json(&json!({"folders": {a.clone(): "/legacy"}}))
+        .send()
+        .await
+        .unwrap();
+    // (Not a built-in runner: skipped for that reason, which also changes nothing.)
+    let got: Value = imported.json().await.unwrap();
+    assert_eq!(got["applied"], json!([]));
+
+    // Choosing repairs it.
+    let rev = s.snapshot(ALICE, &a).await["assignment_revision"].clone();
+    let ((status, body), _) = s
+        .choose(
+            ALICE,
+            &a,
+            &rt,
+            "/p/a",
+            &rev,
+            (true, json!({"folder": "/p/a"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(s.snapshot(ALICE, &a).await["folder"]["path"], "/p/a");
+
+    // Clearing repairs it too.
+    plant_stale_row(&s, &a);
+    let snap = s.snapshot(ALICE, &a).await;
+    assert_eq!(snap["folder"]["stale"], true);
+    let (status, body) = s
+        .post(
+            ALICE,
+            &format!("/v1/spaces/{a}/runner/folder/clear"),
+            json!({"assignment_revision": snap["assignment_revision"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        s.snapshot(ALICE, &a).await["folder"],
+        json!({"custom": false})
+    );
+}
+
+#[tokio::test]
+async fn the_built_in_runners_import_skips_a_stale_row_as_stale_not_unset() {
+    let s = Arc::new(Server::start().await);
+    let a = s.space(ALICE, "A").await;
+    let (bi, bt) = s.register(ALICE, "This computer", "personal", true).await;
+    s.attach(ALICE, &a, &bi).await;
+    plant_stale_row(&s, &a);
+    let r = s
+        .http
+        .post(format!("{}/v1/runner/folders/import", s.base))
+        .bearer_auth(&bt)
+        .header(PROTOCOL, "2")
+        .json(&json!({"folders": {a.clone(): "/legacy"}}))
+        .send()
+        .await
+        .unwrap();
+    let got: Value = r.json().await.unwrap();
+    assert_eq!(got["applied"], json!([]));
+    assert_eq!(got["skipped"][0]["reason"], "stale");
+    // The planted row is untouched.
+    let kept: String = s
+        .conn()
+        .query_row(
+            "SELECT folder FROM scope_folders WHERE scope_id = ?1",
+            [&a],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, "/elsewhere");
+}
+
+#[tokio::test]
+async fn a_job_queued_before_a_folder_change_is_never_handed_out_with_the_new_folder() {
+    let s = Arc::new(Server::start().await);
+    let a = s.space(ALICE, "A").await;
+    let (rid, rt) = s.register(ALICE, "Laptop", "personal", false).await;
+    s.attach(ALICE, &a, &rid).await;
+    announce(&s, &rt).await;
+    // Queue a job; then commit a folder change the way the owner's request
+    // does, but before the in-memory queue hears about it (as happens
+    // between that commit and its revoke).
+    let (server, a2) = (s.clone(), a.clone());
+    let request = tokio::spawn(async move {
+        server
+            .get(ALICE, &format!("/v1/spaces/{a2}/files?path=."))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    {
+        let conn = s.conn();
+        conn.execute(
+            "INSERT INTO scope_folders (scope_id, runner_key, folder, set_by, set_at)
+             VALUES (?1, ?2, '/p/new', 'alice', 1)",
+            rusqlite::params![a, format!("runner:{rid}")],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE spaces SET runner_generation = runner_generation + 1,
+                 runner_drop_before = runner_generation + 1 WHERE id = ?1",
+            [&a],
+        )
+        .unwrap();
+    }
+    // The claim reads the new fence and the new folder together: the old job
+    // is failed by that fence, so nothing is handed out.
+    assert_eq!(
+        s.claim_once(&rt, Some(&["folders_v1"])).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = request.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "runner_changed");
 }

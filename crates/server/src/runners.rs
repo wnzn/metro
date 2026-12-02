@@ -1064,7 +1064,7 @@ pub async fn get_space_runner(
             let shell = crate::shell::policy_in(&tx, &space_id)?
                 .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
                 .transpose()?;
-            let folder = crate::scope::folder_in(&tx, &space_id)?;
+            let folder = crate::scope::folder_state_in(&tx, &space_id)?;
             let folder_support = crate::runner_caps::folders_support_in(&tx, &space_id)?;
             tx.commit()?;
             Ok(Some((
@@ -1085,10 +1085,18 @@ pub async fn get_space_runner(
     }
     if runner != SpaceRunner::None {
         // The path is the owner's to see; members learn only that it's custom.
+        use crate::scope::FolderState;
         body["folder"] = match (&folder, owner) {
-            (Some(path), true) => json!({"custom": true, "path": path}),
-            (Some(_), false) => json!({"custom": true}),
-            (None, _) => json!({"custom": false}),
+            (FolderState::Chosen(path), true) => json!({"custom": true, "path": path}),
+            (FolderState::Chosen(_), false) => json!({"custom": true}),
+            // Its jobs fail until the owner chooses again, or goes back to
+            // the default; there is no path to show.
+            (FolderState::Stale, _) => json!({
+                "custom": true,
+                "stale": true,
+                "problem": crate::scope::STALE_FOLDER,
+            }),
+            (FolderState::None, _) => json!({"custom": false}),
         };
     }
     if owner {

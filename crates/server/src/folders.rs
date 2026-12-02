@@ -557,10 +557,14 @@ async fn post_import(
                 || folder.chars().any(char::is_control)
             {
                 Some("invalid")
-            } else if crate::scope::folder_in(&tx, sid)?.is_some() {
-                Some("already_set")
             } else {
-                None
+                // A row for another runner is neither "unset" nor "set":
+                // the entry stays with the runner, and the owner chooses.
+                match crate::scope::folder_state_in(&tx, sid)? {
+                    crate::scope::FolderState::Chosen(_) => Some("already_set"),
+                    crate::scope::FolderState::Stale => Some("stale"),
+                    crate::scope::FolderState::None => None,
+                }
             };
             match reason {
                 Some(r) => skipped.push((sid.clone(), r)),

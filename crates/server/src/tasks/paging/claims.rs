@@ -60,8 +60,21 @@ pub(crate) async fn claim(
             });
         }
         let mut job = jobs.claim_filtered_at(&claimer, &spaces, paged || legacy, folders);
-        if let Some(job) = &mut job {
-            attach_folder(&tx, job, folders)?;
+        if let Some(claimed) = &mut job
+            && !attach_folder(&tx, claimed, folders)?
+        {
+            // The scope's folder row belongs to another runner: the job
+            // fails, visibly, and nothing runs in the default folder.
+            let _ = jobs.complete_at(
+                &claimer,
+                &spaces,
+                &claimed.id,
+                JobOutcome {
+                    ok: false,
+                    output: crate::scope::STALE_FOLDER.to_owned(),
+                },
+            );
+            job = None;
         }
         if let Some(job) = &job
             && job.tool == wire::START_JOB
@@ -84,22 +97,33 @@ pub(crate) async fn claim(
 }
 
 /// The folder of the claimed job's scope, and the other folders of the same
-/// runner for its overlap check. Read in the claim's own transaction: a
-/// folder change moves the fence, so a job the queue still holds was queued
-/// under this very folder. The folder jobs name what they check themselves.
-/// A runner that serves folders also gets the other folders with a job in the
-/// default folder: it needs them to keep its skills folder clear of all.
-fn attach_folder(tx: &Connection, job: &mut ClaimedJob, folders: bool) -> rusqlite::Result<()> {
+/// runner for its overlap check, read in the claim's own transaction: the
+/// same one that read the scope's generation and fence for this claim, under
+/// the write lock. A folder change moves the fence in its own transaction,
+/// so a job queued before it is failed by that fence (`observe`, called by
+/// the claim with the version read here) and never handed out with the new
+/// folder; a job the queue still holds was queued under this very folder.
+/// The folder jobs name what they check themselves. A runner that serves
+/// folders also gets the other folders with a job in the default folder: it
+/// needs them to keep its skills folder clear of all.
+///
+/// `false`: the scope's folder row is stale; the job must fail.
+fn attach_folder(tx: &Connection, job: &mut ClaimedJob, folders: bool) -> rusqlite::Result<bool> {
+    use crate::scope::FolderState;
     let Some(sid) = job.space_id.clone() else {
-        return Ok(());
+        return Ok(true);
     };
     if crate::jobs::is_folder_job(&job.tool) {
-        return Ok(());
+        return Ok(true);
     }
     if crate::scope::Scope::is_chat_id(&sid) {
         job.scope = Some("chat");
     }
-    let folder = crate::scope::folder_in(tx, &sid)?;
+    let folder = match crate::scope::folder_state_in(tx, &sid)? {
+        FolderState::Stale => return Ok(false),
+        FolderState::Chosen(f) => Some(f),
+        FolderState::None => None,
+    };
     if (folder.is_some() || folders)
         && let Some((key, _)) = crate::scope::assignment_in(tx, &sid)?
     {
@@ -109,7 +133,7 @@ fn attach_folder(tx: &Connection, job: &mut ClaimedJob, folders: bool) -> rusqli
             .collect();
     }
     job.folder = folder;
-    Ok(())
+    Ok(true)
 }
 
 fn bind_claim(

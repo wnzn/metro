@@ -180,6 +180,10 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
          AFTER DELETE ON space_runners BEGIN
              DELETE FROM scope_folders WHERE scope_id = OLD.space_id;
          END;
+         CREATE TRIGGER IF NOT EXISTS scope_folders_attached
+         AFTER INSERT ON space_runners BEGIN
+             DELETE FROM scope_folders WHERE scope_id = NEW.space_id;
+         END;
          CREATE TRIGGER IF NOT EXISTS scope_folders_replaced
          AFTER UPDATE OF runner_id ON space_runners WHEN OLD.runner_id <> NEW.runner_id BEGIN
              DELETE FROM scope_folders WHERE scope_id = OLD.space_id;
@@ -196,19 +200,39 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// The folder chosen for the scope's *current* assignment, if any. A row
-/// kept for another runner (it can't be, the triggers delete it) reads as no
-/// folder: a path chosen on one host means nothing on another.
-pub(crate) fn folder_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<Option<String>> {
-    let Some((key, _)) = assignment_in(conn, scope_id)? else {
-        return Ok(None);
+/// What the scope's folder choice is right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FolderState {
+    /// No row: the default folder.
+    None,
+    /// The folder chosen for the scope's current runner.
+    Chosen(String),
+    /// A row for another runner, or with no runner at all: a path chosen on
+    /// a host that no longer serves the scope. The triggers delete such rows,
+    /// so this is only a defence, but it is never read as "no folder": a job
+    /// would then run in the default folder instead of the one that was
+    /// chosen. It fails, visibly, until the owner chooses (or clears) again.
+    Stale,
+}
+
+/// What jobs, claims and listings say about a stale row.
+pub const STALE_FOLDER: &str = "The folder choice is stale; choose it again.";
+
+pub(crate) fn folder_state_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<FolderState> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT runner_key, folder FROM scope_folders WHERE scope_id = ?1",
+            [scope_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((row_key, folder)) = row else {
+        return Ok(FolderState::None);
     };
-    conn.query_row(
-        "SELECT folder FROM scope_folders WHERE scope_id = ?1 AND runner_key = ?2",
-        params![scope_id, key],
-        |r| r.get(0),
-    )
-    .optional()
+    Ok(match assignment_in(conn, scope_id)? {
+        Some((key, _)) if key == row_key => FolderState::Chosen(folder),
+        _ => FolderState::Stale,
+    })
 }
 
 /// The folders chosen for the other scopes of runner `key`, as `(scope, folder)`.
@@ -225,9 +249,10 @@ pub(crate) fn others_in(
         .collect()
 }
 
-/// Whether the scope's current assignment has a chosen folder.
+/// Whether the scope has a folder choice, stale or not: a runner that can't
+/// serve folders must not get its jobs either way.
 pub(crate) fn has_folder_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<bool> {
-    Ok(folder_in(conn, scope_id)?.is_some())
+    Ok(folder_state_in(conn, scope_id)? != FolderState::None)
 }
 
 /// Record `folder` for the scope on runner `key`.
@@ -302,7 +327,11 @@ mod tests {
     }
 
     fn folder_of(db: &crate::db::Db, sid: &str) -> Option<String> {
-        folder_in(&db.lock(), sid).unwrap()
+        match folder_state_in(&db.lock(), sid).unwrap() {
+            FolderState::Chosen(f) => Some(f),
+            FolderState::None => None,
+            FolderState::Stale => panic!("stale"),
+        }
     }
 
     #[test]
@@ -319,12 +348,26 @@ mod tests {
         let set = |key: &str| {
             set_folder_in(&db.lock(), &sid, key, "/p/a", "alice", false).unwrap();
         };
-        // Without an assignment nothing reads as chosen.
+        // A row with no runner behind it is stale, never "no folder"; a
+        // new attachment starts clean.
         set(&format!("runner:{}", mine.id));
-        assert_eq!(folder_of(&db, &sid), None);
-        // Attached: the choice for that runner is read; the same runner
-        // reattached unchanged keeps it.
+        assert_eq!(
+            folder_state_in(&db.lock(), &sid).unwrap(),
+            FolderState::Stale
+        );
         db.attach_runner(&sid, &mine.id, "alice").unwrap();
+        assert_eq!(
+            folder_state_in(&db.lock(), &sid).unwrap(),
+            FolderState::None
+        );
+        // Attached: the choice for that runner is read; a row for another
+        // runner is stale; the same runner reattached unchanged keeps it.
+        set(&format!("runner:{}", other.id));
+        assert_eq!(
+            folder_state_in(&db.lock(), &sid).unwrap(),
+            FolderState::Stale
+        );
+        assert!(has_folder_in(&db.lock(), &sid).unwrap());
         set(&format!("runner:{}", mine.id));
         assert_eq!(folder_of(&db, &sid).as_deref(), Some("/p/a"));
         db.attach_runner(&sid, &mine.id, "alice").unwrap();

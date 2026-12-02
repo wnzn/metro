@@ -249,4 +249,45 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn a_program_installed_inside_the_workspace_only_limits_chosen_folders() {
+        // A dedicated runner's workspace is its default folder, and the
+        // binary may sit inside it.
+        let (_d, base) = tree();
+        std::fs::create_dir_all(base.join("ws/bin")).unwrap();
+        std::fs::create_dir_all(base.join("ws/proj")).unwrap();
+        let p = FolderPolicy {
+            home: Some(base.join("home")),
+            data_root: base.join("ws/bin"),
+            protected: Vec::new(),
+            roots: None,
+        };
+        // No folder in the job: nothing here is involved; the default
+        // folder is used.
+        assert!(
+            p.open(&job("workspace.list", json!({}), None, false))
+                .is_none()
+        );
+        // Chosen folders: around the binary's folder, or it, are refused;
+        // a sibling below the workspace is fine.
+        for bad in [base.join("ws"), base.join("ws/bin")] {
+            assert!(
+                p.open(&job("workspace.list", json!({}), Some(&bad), false))
+                    .unwrap()
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            p.open(&job(
+                "workspace.list",
+                json!({}),
+                Some(&base.join("ws/proj")),
+                false
+            ))
+            .unwrap()
+            .is_ok()
+        );
+    }
 }

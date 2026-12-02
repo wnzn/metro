@@ -197,10 +197,24 @@ pub fn valid_job_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
 }
 
+/// Where this server session keeps the folders chosen for Spaces. Learned by
+/// the built-in runner when it reports its legacy `folders.json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderHome {
+    /// Not known yet (nothing was asked, or the server didn't answer).
+    Unknown,
+    /// The server holds them and sends the folder with each job.
+    Server,
+    /// A server that doesn't (older than 0.7.5): the choice stays in this
+    /// computer's `folders.json`, as before.
+    Local,
+}
+
 #[derive(Clone)]
 pub struct Hosted {
     http: reqwest::Client,
     base: String,
+    folder_home: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 fn transport(e: reqwest::Error) -> CallError {
@@ -228,9 +242,38 @@ pub(super) fn pairing_revision(etag: &str) -> Option<&str> {
 }
 
 impl Hosted {
+    /// Share `flag` (the runner slot's) as this session's record of where the
+    /// folders live, so every `Hosted` made for the session sees one answer.
+    pub fn sharing_folder_home(
+        mut self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    ) -> Self {
+        self.folder_home = flag;
+        self
+    }
+
+    pub fn folder_home(&self) -> FolderHome {
+        match self.folder_home.load(std::sync::atomic::Ordering::SeqCst) {
+            1 => FolderHome::Server,
+            2 => FolderHome::Local,
+            _ => FolderHome::Unknown,
+        }
+    }
+
+    pub fn set_folder_home(&self, home: FolderHome) {
+        let v = match home {
+            FolderHome::Unknown => 0,
+            FolderHome::Server => 1,
+            FolderHome::Local => 2,
+        };
+        self.folder_home
+            .store(v, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn new(base: &str) -> anyhow::Result<Self> {
         let http = crate::http::client_for_server(Duration::from_secs(30), base)?;
         Ok(Hosted {
+            folder_home: Default::default(),
             http,
             base: base.trim_end_matches('/').to_owned(),
         })
