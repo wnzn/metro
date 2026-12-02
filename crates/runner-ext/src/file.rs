@@ -69,6 +69,10 @@ pub struct RunnerFile {
     /// The operator's allowlist of folders a Space or Chat may use. `None`:
     /// any folder. Checked on every job, not only when a folder is chosen.
     pub folder_roots: Option<Vec<PathBuf>>,
+    /// An organization runner's operator allows a personal Chat's shell
+    /// commands and background tasks without a Docker sandbox. Off unless
+    /// `true`. Never covers MCP servers.
+    pub chat_unsandboxed_shell: bool,
 }
 
 impl RunnerFile {
@@ -116,6 +120,8 @@ struct RawFile {
     skills_dir: Option<String>,
     #[serde(default)]
     folder_roots: Option<Vec<String>>,
+    #[serde(default)]
+    chat_unsandboxed_shell: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +141,8 @@ struct OutFile<'a> {
     skills_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_roots: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    chat_unsandboxed_shell: bool,
 }
 
 #[derive(Serialize)]
@@ -192,6 +200,7 @@ pub fn parse(bytes: &[u8], max_timeout_secs: u64) -> Result<RunnerFile, String> 
         mcp_servers: servers,
         skills_dir,
         folder_roots,
+        chat_unsandboxed_shell: raw.chat_unsandboxed_shell,
     })
 }
 
@@ -336,6 +345,7 @@ pub fn to_json(f: &RunnerFile) -> Vec<u8> {
             .as_deref()
             .map(Path::to_string_lossy)
             .map(Into::into),
+        chat_unsandboxed_shell: f.chat_unsandboxed_shell,
         folder_roots: f
             .folder_roots
             .as_ref()
@@ -495,5 +505,20 @@ mod tests {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p(r#"{"folder_roots": []}"#).unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn the_chat_sandbox_waiver_is_a_plain_opt_in() {
+        assert!(!p("{}").unwrap().chat_unsandboxed_shell);
+        let on = p(r#"{"chat_unsandboxed_shell": true}"#).unwrap();
+        assert!(on.chat_unsandboxed_shell);
+        assert_eq!(parse(&to_json(&on), 90).unwrap(), on);
+        // Off isn't written; anything but a bool is an error.
+        assert!(
+            !String::from_utf8(to_json(&RunnerFile::default()))
+                .unwrap()
+                .contains("chat_")
+        );
+        assert!(p(r#"{"chat_unsandboxed_shell": "yes"}"#).is_err());
     }
 }

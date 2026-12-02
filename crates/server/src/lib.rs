@@ -17,6 +17,7 @@ pub mod browser;
 pub mod chat_clear;
 pub mod chat_runner;
 pub mod chat_threads;
+pub mod chat_tools;
 pub mod compaction;
 pub mod config;
 pub mod context_breakdown;
@@ -283,7 +284,8 @@ impl AppState {
         match self
             .db
             .call(move |db| {
-                db.append_event_with(
+                Db::append_scope_event_in(
+                    &db.lock(),
                     &space,
                     &room,
                     &kind,
@@ -422,6 +424,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::files::router())
         .merge(crate::folders::router())
         .merge(crate::chat_runner::router())
+        .merge(crate::chat_tools::router())
         .merge(crate::icons::router())
         .merge(crate::usage::router())
         .merge(crate::space_agents::router())

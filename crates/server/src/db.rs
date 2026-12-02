@@ -1404,6 +1404,43 @@ impl Db {
         )
     }
 
+    /// [`Db::append_event_in`] for a *scope*: a Space (`room` is its room or
+    /// thread) or a person's Chat (`room` is the Chat thread, or `main`),
+    /// whose events are the owner's personal events. Everything a runner
+    /// leaves in a conversation (tool calls and results, approvals, task
+    /// ends) is written through this, so it lands where the person reads.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_scope_event_in(
+        conn: &Connection,
+        scope_id: &str,
+        conversation: &str,
+        kind: &str,
+        author: &Author,
+        text: &str,
+        addressed: &Addressed,
+        activity: Option<&Activity>,
+    ) -> anyhow::Result<Event> {
+        if crate::scope::Scope::is_chat_id(scope_id) {
+            let Some(user) = crate::scope::chat_owner_in(conn, scope_id)? else {
+                return Err(ThreadGone.into());
+            };
+            let thread = (conversation != crate::tasks::CHAT_MAIN).then_some(conversation);
+            return Self::append_personal_in(
+                conn, &user, thread, kind, author, text, addressed, activity,
+            );
+        }
+        Self::append_event_in(
+            conn,
+            scope_id,
+            conversation,
+            kind,
+            author,
+            text,
+            addressed,
+            activity,
+        )
+    }
+
     /// Append an event inside the caller's transaction.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_event_in(

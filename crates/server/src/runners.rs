@@ -833,6 +833,21 @@ fn space_platform_in(
 /// what the Space's runner did: never checked in since this server
 /// started, last checked in a while ago, or connected but too slow.
 pub(crate) async fn not_claimed_reason(state: &AppState, space_id: &str) -> String {
+    if crate::scope::Scope::is_chat_id(space_id) {
+        let sid = space_id.to_owned();
+        let key = state
+            .db
+            .call(move |db| Ok(crate::scope::assignment_in(&db.lock(), &sid)?))
+            .await;
+        let text = match key {
+            Ok(Some((key, _))) => not_claimed_text(Some(crate::updates::last_seen(state, &key)))
+                .replace("this Space's runner", "your Chat's runner")
+                .replace("this Space has no runner", "your Chat has no runner"),
+            Ok(None) => "your Chat has no runner, so nobody picked up the job.".to_owned(),
+            Err(_) => crate::jobs::JobError::NotClaimed.to_string(),
+        };
+        return text;
+    }
     let sid = space_id.to_owned();
     let runner = state.db.call(move |db| db.space_runner(&sid)).await;
     let key = match runner {

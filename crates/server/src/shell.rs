@@ -329,6 +329,9 @@ fn effective(
 
 /// The policy in `space_id`, or `None` when it has no runner.
 pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<SpacePolicy>> {
+    if crate::scope::Scope::is_chat_id(space_id) {
+        return chat_policy_in(conn, space_id);
+    }
     let registered = conn
         .query_row(
             "SELECT r.name, r.visibility, r.owner_id, r.built_in, r.shell_mode, r.shell_approver,
@@ -414,8 +417,52 @@ pub fn policy_in(conn: &Connection, space_id: &str) -> rusqlite::Result<Option<S
     .map(Option::flatten)
 }
 
+/// The shell policy of a personal Chat: the runner's own default, with no
+/// per-Chat override. Whoever the runner's `approver` setting names, the
+/// Chat's owner is the only one who decides (see [`eligible_in`]).
+fn chat_policy_in(conn: &Connection, scope: &str) -> rusqlite::Result<Option<SpacePolicy>> {
+    conn.query_row(
+        "SELECT r.name, r.visibility, r.owner_id, r.built_in, r.shell_mode,
+                (SELECT COUNT(*) FROM space_runners x WHERE x.runner_id = r.id)
+                  + (SELECT COUNT(*) FROM chat_scopes y WHERE y.runner_id = r.id),
+                c.runner_drop_before, r.id, r.shell_policy_revision
+         FROM chat_scopes c JOIN runners r ON r.id = c.runner_id WHERE c.scope_id = ?1",
+        [scope],
+        |r| {
+            let manager = if r.get::<_, String>(1)? == "organization" {
+                Manager::Organization
+            } else {
+                Manager::Personal(r.get(2)?)
+            };
+            let dm: String = r.get(4)?;
+            let mode = Mode::parse(&dm);
+            let (eff, downgraded) = effective(&manager, r.get(3)?, r.get(5)?, mode);
+            Ok(SpacePolicy {
+                runner_name: r.get(0)?,
+                manager,
+                mode,
+                approver: Approver::Owner,
+                source: "runner_default",
+                effective: eff,
+                downgraded,
+                fence: r.get(6)?,
+                runner_id: Some(r.get(7)?),
+                default_mode: Some(mode),
+                has_mode_override: false,
+                updated_at: None,
+                space_revision: 0,
+                runner_revision: Some(r.get(8)?),
+            })
+        },
+    )
+    .optional()
+}
+
 /// Whether `user` may decide under `policy` in `space_id`; `None` when
-/// they aren't a member. Membership comes first: no admin bypass.
+/// they aren't a member. Membership comes first: no admin bypass. In a
+/// personal Chat only the Chat's owner is anyone: the runner's `approver`
+/// setting, its owner and the organization's admins have no say in someone
+/// else's Chat, and to them it doesn't exist.
 pub fn eligible_in(
     conn: &Connection,
     policy: &SpacePolicy,
@@ -423,6 +470,12 @@ pub fn eligible_in(
     user: &str,
     is_org_admin: bool,
 ) -> rusqlite::Result<Option<bool>> {
+    if crate::scope::Scope::is_chat_id(space_id) {
+        let _ = (policy, is_org_admin);
+        return Ok(
+            (crate::scope::chat_owner_in(conn, space_id)?.as_deref() == Some(user)).then_some(true),
+        );
+    }
     let role: Option<String> = conn
         .query_row(
             "SELECT role FROM space_members WHERE space_id = ?1 AND user_id = ?2",
@@ -551,16 +604,19 @@ pub async fn authorize(state: &AppState, call: &ShellCall<'_>) -> Result<i64, St
                 return Ok(None);
             };
             let rater = rater_in(&conn, &policy, &sid)?;
-            let name: String =
+            let name: String = if crate::scope::Scope::is_chat_id(&sid) {
+                "personal Chat".to_owned()
+            } else {
                 conn.query_row("SELECT name FROM spaces WHERE id = ?1", [&sid], |r| {
                     r.get(0)
-                })?;
+                })?
+            };
             Ok(Some((policy, rater, name)))
         })
         .await;
     let (policy, rater, space_name) = match loaded {
         Ok(Some(x)) => x,
-        Ok(None) => return Err("this Space has no runner.".to_owned()),
+        Ok(None) => return Err("there is no runner here.".to_owned()),
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "reading the shell policy");
             return Err("the shell policy could not be read.".to_owned());
@@ -568,10 +624,7 @@ pub async fn authorize(state: &AppState, call: &ShellCall<'_>) -> Result<i64, St
     };
     let (code, reason): (&str, String) = match policy.effective {
         Mode::Off => {
-            return Err(format!(
-                "{} is turned off for this Space's runner.",
-                call.tool()
-            ));
+            return Err(format!("{} is turned off for this runner.", call.tool()));
         }
         Mode::Allow => return Ok(policy.fence),
         Mode::Classify => match classify(state, rater.as_deref(), call, &space_name).await {
@@ -807,6 +860,8 @@ async fn classify(
     let Some(classifier) = settings.classifier_id.clone() else {
         return Verdict::Failed("the runner owner has no Decisions connection".into());
     };
+    // A personal Chat is no Space for sharing's sake (see `system_one_usable`).
+    let in_space = (!crate::scope::Scope::is_chat_id(call.space_id)).then_some(call.space_id);
     match state
         .routing
         .backend
@@ -833,7 +888,7 @@ async fn classify(
     let answer = crate::model_routing::ask_one(
         state,
         rater,
-        Some(call.space_id),
+        in_space,
         &only,
         payload,
         Q_SHELL,
@@ -885,6 +940,36 @@ pub fn expire_orphans(db: &Db) -> anyhow::Result<usize> {
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
+    // A personal Chat's approvals left by an earlier process.
+    let chat_orphans: Vec<(String, Option<String>, String, Option<String>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT e.user_id, e.thread_id, json_extract(e.text, '$.approval_id'), e.activity
+             FROM personal_events e
+             WHERE e.kind = 'shell_approval' AND json_valid(e.text)
+               AND NOT EXISTS (
+                 SELECT 1 FROM personal_events r
+                 WHERE r.user_id = e.user_id AND r.kind = 'shell_approval_resolved'
+                   AND json_valid(r.text)
+                   AND json_extract(r.text, '$.approval_id') = json_extract(e.text, '$.approval_id'))",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for (user, thread, id, activity) in &chat_orphans {
+        let activity: Option<Activity> = activity
+            .as_deref()
+            .and_then(|a| serde_json::from_str(a).ok());
+        Db::append_personal_in(
+            &tx,
+            user,
+            thread.as_deref(),
+            kind::SHELL_APPROVAL_RESOLVED,
+            &Author::server(actor::SYSTEM),
+            &resolved_text(id, "expired", None),
+            &Addressed::room(),
+            activity.as_ref(),
+        )?;
+    }
     for (space, room, id, activity) in &orphans {
         let activity: Option<Activity> = activity
             .as_deref()
@@ -901,7 +986,7 @@ pub fn expire_orphans(db: &Db) -> anyhow::Result<usize> {
         )?;
     }
     tx.commit()?;
-    Ok(orphans.len())
+    Ok(orphans.len() + chat_orphans.len())
 }
 
 // ---- HTTP ----
@@ -914,6 +999,9 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/spaces/{sid}/shell-approvals", get(list_approvals))
         .route("/v1/spaces/{sid}/shell-approvals/{aid}", post(decide))
+        // A personal Chat's own: its owner alone sees and decides them.
+        .route("/v1/chat/shell-approvals", get(list_chat_approvals))
+        .route("/v1/chat/shell-approvals/{aid}", post(decide_chat))
         .route("/v1/spaces/{sid}/shell-policy", put(put_dedicated))
         .route("/v1/spaces/{sid}/shell-mode", put(put_shell_mode))
         .route(
@@ -967,6 +1055,35 @@ async fn list_approvals(
     Ok(Json(json!({"approvals": list})))
 }
 
+/// `GET /v1/chat/shell-approvals`: the commands waiting for you in your own
+/// Chat.
+async fn list_chat_approvals(State(state): State<AppState>, who: Human) -> ApiResult<Json<Value>> {
+    let uid = who.id.clone();
+    let approvals = state.shell.clone();
+    let list = db(&state, move |db| {
+        let conn = db.lock();
+        let Some(chat) = crate::scope::chat_scope_of_user_in(&conn, &uid)? else {
+            return Ok(Vec::new());
+        };
+        let policy = policy_in(&conn, &chat.scope_id)?;
+        let pending = approvals.lock();
+        let mut out: Vec<Value> = pending
+            .values()
+            .filter(|p| p.space_id == chat.scope_id)
+            .map(|p| {
+                let mut v = p.info.clone();
+                v["conversation"] = json!(p.room_id);
+                v["can_decide"] = json!(policy.as_ref().is_some_and(|x| x.fence == p.fence));
+                v
+            })
+            .collect();
+        out.sort_by(|a, b| a["expires_at"].as_str().cmp(&b["expires_at"].as_str()));
+        Ok(out)
+    })
+    .await?;
+    Ok(Json(json!({"approvals": list})))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DecideBody {
@@ -994,6 +1111,41 @@ async fn decide(
     body: JsonBody<DecideBody>,
 ) -> ApiResult<Json<Value>> {
     let space = member_of(&state, &sid, &who).await?;
+    decide_scope(&state, &who, &space.id, &aid, body).await
+}
+
+/// `POST /v1/chat/shell-approvals/{aid}`: the Chat's owner decides a
+/// command their own Chat's agent wants to run. Nobody else has a Chat by
+/// this id: not the runner's owner, not an organization admin.
+async fn decide_chat(
+    State(state): State<AppState>,
+    who: Human,
+    Path(aid): Path<String>,
+    body: JsonBody<DecideBody>,
+) -> ApiResult<Json<Value>> {
+    let scope = chat_scope_of(&state, &who).await?;
+    decide_scope(&state, &who, &scope, &aid, body).await
+}
+
+/// The scope of `who`'s own Chat; 404 without one.
+async fn chat_scope_of(state: &AppState, who: &Human) -> ApiResult<String> {
+    let uid = who.id.clone();
+    db(state, move |db| {
+        Ok(crate::scope::chat_scope_of_user_in(&db.lock(), &uid)?.map(|c| c.scope_id))
+    })
+    .await?
+    .ok_or_else(|| ApiError::not_found("no such approval"))
+}
+
+async fn decide_scope(
+    state: &AppState,
+    who: &Human,
+    scope: &str,
+    aid: &str,
+    body: JsonBody<DecideBody>,
+) -> ApiResult<Json<Value>> {
+    let space_id = scope.to_owned();
+    let (state, aid) = (state.clone(), aid.to_owned());
     let Json(body) = body?;
     let no = || ApiError::not_found("no such approval");
     if !valid_approval_id(&aid) {
@@ -1010,31 +1162,42 @@ async fn decide(
     } else {
         "deny"
     };
-    let text = resolved_text(&aid, decision, Some(&who));
+    let text = resolved_text(&aid, decision, Some(who));
     let outcome = db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction()?;
         let mut pending = approvals.lock();
-        let Some(p) = pending.get(&id).filter(|p| p.space_id == space.id) else {
-            let seen: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM space_events WHERE space_id = ?1
-                     AND kind = 'shell_approval' AND json_valid(text)
-                     AND json_extract(text, '$.approval_id') = ?2)",
-                params![space.id, id],
-                |r| r.get(0),
-            )?;
+        let Some(p) = pending.get(&id).filter(|p| p.space_id == space_id) else {
+            let seen: bool = if crate::scope::Scope::is_chat_id(&space_id) {
+                tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM personal_events e
+                         JOIN chat_scopes c ON c.user_id = e.user_id AND c.scope_id = ?1
+                         WHERE e.kind = 'shell_approval' AND json_valid(e.text)
+                           AND json_extract(e.text, '$.approval_id') = ?2)",
+                    params![space_id, id],
+                    |r| r.get(0),
+                )?
+            } else {
+                tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM space_events WHERE space_id = ?1
+                         AND kind = 'shell_approval' AND json_valid(text)
+                         AND json_extract(text, '$.approval_id') = ?2)",
+                    params![space_id, id],
+                    |r| r.get(0),
+                )?
+            };
             return Ok(if seen {
                 Decided::Gone
             } else {
                 Decided::Unknown
             });
         };
-        let policy = policy_in(&tx, &space.id)?;
+        let policy = policy_in(&tx, &space_id)?;
         let Some(policy) = policy.filter(|x| x.fence == p.fence) else {
             // The runner changed after the request: nobody can approve it.
             if let Some(p) = pending.remove(&id) {
                 let _ = p.tx.send(Resolution::Cancelled);
-                Db::append_event_in(
+                Db::append_scope_event_in(
                     &tx,
                     &p.space_id,
                     &p.room_id,
@@ -1048,13 +1211,13 @@ async fn decide(
             }
             return Ok(Decided::Gone);
         };
-        match eligible_in(&tx, &policy, &space.id, &uid, admin)? {
+        match eligible_in(&tx, &policy, &space_id, &uid, admin)? {
             None => return Ok(Decided::Unknown),
             Some(false) => return Ok(Decided::Forbidden),
             Some(true) => {}
         }
         let p = pending.remove(&id).expect("checked above");
-        Db::append_event_in(
+        Db::append_scope_event_in(
             &tx,
             &p.space_id,
             &p.room_id,

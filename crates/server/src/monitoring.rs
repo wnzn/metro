@@ -427,6 +427,18 @@ impl AppState {
 
     /// [`AppState::monitor`] for a Space.
     pub async fn monitor_space(&self, space_id: &str, code: Code) {
+        // A personal Chat's runner failures are its owner's own events.
+        if crate::scope::Scope::is_chat_id(space_id) {
+            let scope = space_id.to_owned();
+            let owner = self
+                .db
+                .call(move |db| Ok(crate::scope::chat_owner_in(&db.lock(), &scope)?))
+                .await;
+            if let Ok(Some(owner)) = owner {
+                self.monitor_personal(&owner, code).await;
+            }
+            return;
+        }
         self.monitor(Scope::Space(space_id.to_owned()), code).await;
     }
 

@@ -301,6 +301,23 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
              runner_drop_before INTEGER NOT NULL DEFAULT 0
          );
          CREATE INDEX IF NOT EXISTS chat_scopes_runner ON chat_scopes (runner_id);
+         -- What a Chat's agent may use of its runner, per person: a tool
+         -- switch (missing = on) and MCP servers and skills by name.
+         CREATE TABLE IF NOT EXISTS chat_runner_tools (
+             user_id    TEXT NOT NULL,
+             tool       TEXT NOT NULL,
+             enabled    INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+             updated_at INTEGER NOT NULL,
+             PRIMARY KEY (user_id, tool)
+         );
+         CREATE TABLE IF NOT EXISTS chat_capability_toggles (
+             user_id    TEXT NOT NULL,
+             kind       TEXT NOT NULL CHECK (kind IN ('mcp', 'skill')),
+             name       TEXT NOT NULL,
+             enabled    INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+             updated_at INTEGER NOT NULL,
+             PRIMARY KEY (user_id, kind, name)
+         );
          CREATE TRIGGER IF NOT EXISTS scope_folders_chat_moved
          AFTER UPDATE OF runner_id ON chat_scopes BEGIN
              DELETE FROM scope_folders WHERE scope_id = OLD.scope_id;

@@ -350,6 +350,19 @@ pub struct ChatInput<'a> {
     pub web: Web,
     pub browser: crate::browser::Availability,
     pub reaction: bool,
+    /// The runner attached to this Chat, and what it offers.
+    pub(crate) runner: ChatRunner<'a>,
+}
+
+/// A personal Chat's runner, as the run sees it.
+pub(crate) enum ChatRunner<'a> {
+    /// None attached: nothing is said.
+    None,
+    /// Attached, but no workspace tool in this run, and why.
+    Unavailable(&'a str),
+    /// Attached, with what the person's switches, the runner's policy and
+    /// its host leave on.
+    Offered(&'a crate::chat_tools::Offer),
 }
 
 const RUNNER: &str = "The workspace_* tools work in this Space's shared workspace on its runner's \
@@ -405,6 +418,11 @@ fn tasks(p: &mut Prompt, tasks: Tasks, shell: bool) {
 /// whether workspace_shell and the task tools are offered (only offered
 /// tools are named).
 fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
+    runner_host_of(p, shell, tasks, "This Space's runner")
+}
+
+/// [`runner_host`] for `whose` runner ("This Space's runner", "This runner").
+fn runner_host_of(p: &Platform, shell: bool, tasks: bool, whose: &str) -> String {
     if p.sandbox == Some(Sandbox::Docker) {
         let tail = match (shell, tasks) {
             (true, true) => ": workspace_shell has no network access, background tasks do.",
@@ -412,9 +430,7 @@ fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
             (false, true) => ": background tasks have network access.",
             (false, false) => ".",
         };
-        return format!(
-            "This Space's runner runs commands in a Linux container with /bin/sh{tail}"
-        );
+        return format!("{whose} runs commands in a Linux container with /bin/sh{tail}");
     }
     let mut details = Vec::new();
     if let Some(v) = &p.os_version {
@@ -429,8 +445,8 @@ fn runner_host(p: &Platform, shell: bool, tasks: bool) -> String {
         format!(" ({})", details.join(", "))
     };
     let mut out = match p.os {
-        Os::Other => format!("This Space's runner's OS is unknown{details}"),
-        os => format!("This Space's runner is {}{details}", os.label()),
+        Os::Other => format!("{whose}'s OS is unknown{details}"),
+        os => format!("{whose} is {}{details}", os.label()),
     };
     let who = match (shell, tasks) {
         (true, true) => Some("workspace_shell and background tasks run"),
@@ -733,11 +749,78 @@ pub(crate) fn room_for(input: RoomInput<'_>, woken_for: Option<&str>) -> Prompt 
     p
 }
 
+const CHAT_RUNNER: &str = "The workspace_* tools work in a folder this person chose on a runner they attached \
+to this Chat, with paths relative to it. Look there instead of guessing. Commands follow the runner's approval \
+rules, and the person decides them in this Chat.";
+
+/// The note on a Chat's runner: the tools it offers, or why it has none.
+fn chat_runner(p: &mut Prompt, runner: &ChatRunner<'_>) {
+    match runner {
+        ChatRunner::None => {}
+        ChatRunner::Unavailable(why) => p.push(
+            Label::Tools,
+            format!("This Chat has a runner, but you have no workspace tools in this run: {why}."),
+        ),
+        ChatRunner::Offered(offer) => {
+            let shell = offer.tools.contains(&RunnerTool::Shell);
+            if offer.tools.is_empty() {
+                p.push(
+                    Label::Tools,
+                    "This Chat has a runner, but you have no workspace tools in this run: the person turned them off.",
+                );
+            } else {
+                p.push(Label::Tools, CHAT_RUNNER);
+                if let Some(platform) = &offer.platform {
+                    p.push(
+                        Label::Tools,
+                        runner_host_of(platform, shell, false, "This runner"),
+                    );
+                }
+                let defs: Vec<_> = offer
+                    .tools
+                    .iter()
+                    .map(|t| {
+                        let (description, parameters) = offer
+                            .caps
+                            .spec(*t)
+                            .unwrap_or_else(|| (t.description().to_owned(), t.parameters()));
+                        (t.model_name(), description, parameters)
+                    })
+                    .collect();
+                p.offer(&defs);
+                let offers = |tool| offer.tools.contains(&tool);
+                if (offers(RunnerTool::McpList) || offers(RunnerTool::Mcp))
+                    && let Some(note) = offer.caps.mcp_note()
+                {
+                    p.push(Label::Tools, note);
+                }
+                if offers(RunnerTool::SkillRead)
+                    && let Some(list) = offer.caps.preamble()
+                {
+                    p.push(Label::Tools, list);
+                }
+            }
+            // What the runner's own rules took away, without naming tools
+            // that aren't offered.
+            for w in &offer.withheld {
+                p.push(
+                    Label::Tools,
+                    format!(
+                        "Some of this runner's abilities are off in this Chat: {}.",
+                        w.reason
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The prompt of a personal Chat turn, before [`Prompt::finish`].
 pub fn chat(input: ChatInput<'_>) -> Prompt {
     let mut p = Prompt::default();
     p.push(Label::Core, core(RunKind::Chat));
     p.push(Label::Base, base(RunKind::Chat, input.base));
+    chat_runner(&mut p, &input.runner);
     if input.spaces {
         p.push(Label::Tools, SPACES);
         p.push(Label::Tools, SPACES_SEARCH);

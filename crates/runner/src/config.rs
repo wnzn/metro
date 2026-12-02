@@ -153,6 +153,10 @@ pub struct Config {
     /// `None`: any folder. Validated against the real file system, with the
     /// protected folders, by [`crate::folders::FolderPolicy`] at startup.
     pub folder_roots: Option<Vec<PathBuf>>,
+    /// `chat_unsandboxed_shell` from the runner config: this runner's
+    /// operator lets a personal Chat's shell commands and tasks run without
+    /// a Docker sandbox. Sent in every claim; the server decides.
+    pub chat_unsandboxed_shell: bool,
     pub sandbox: Sandbox,
     /// `METRO_RUNNER_SELF_UPDATE`: the host's opt-in to self-update. Only
     /// effective for a managed install of a release build (see `update`).
@@ -333,6 +337,7 @@ impl Config {
             }
         }
         let folder_roots = file.folder_roots.clone();
+        let chat_unsandboxed_shell = file.chat_unsandboxed_shell;
         let skills_dir = file
             .skills_dir
             .as_deref()
@@ -358,6 +363,7 @@ impl Config {
             runner_config,
             caps,
             folder_roots,
+            chat_unsandboxed_shell,
             sandbox,
             self_update: parse_bool(get(env::SELF_UPDATE).as_deref(), env::SELF_UPDATE)?,
         })

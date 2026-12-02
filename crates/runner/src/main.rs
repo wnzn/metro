@@ -328,7 +328,12 @@ fn main() -> ExitCode {
     let features = table
         .as_ref()
         .map_or_else(Default::default, |_| tasks::FEATURES)
-        .and_also(metro_runner_ext::tasks::Features::FOLDERS);
+        .and_also(metro_runner_ext::tasks::Features::FOLDERS)
+        .and_also(if cfg.chat_unsandboxed_shell {
+            metro_runner_ext::tasks::Features::CHAT_UNSANDBOXED_SHELL
+        } else {
+            Default::default()
+        });
     let updates = self_update(install, &cfg).with_host(platform, features);
     let client = ServerClient::new(&cfg);
     let poll = cfg.poll_interval;

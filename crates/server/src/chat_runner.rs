@@ -67,9 +67,12 @@ struct View {
     folder: crate::scope::FolderState,
     support: crate::runner_caps::TasksSupport,
     revision: i64,
+    /// The tools and why some are off ([`crate::chat_tools::tools_view`]).
+    workspace: Value,
 }
 
-fn read_view(conn: &Connection, user: &str) -> rusqlite::Result<View> {
+fn read_view(conn: &Connection, user: &str) -> anyhow::Result<View> {
+    let workspace = crate::chat_tools::tools_view(conn, user)?;
     let chat = crate::scope::chat_scope_of_user_in(conn, user)?;
     let Some(chat) = chat else {
         return Ok(View {
@@ -78,6 +81,7 @@ fn read_view(conn: &Connection, user: &str) -> rusqlite::Result<View> {
             folder: crate::scope::FolderState::None,
             support: crate::runner_caps::TasksSupport::NoRunner,
             revision: 0,
+            workspace,
         });
     };
     let runner = chat
@@ -101,6 +105,7 @@ fn read_view(conn: &Connection, user: &str) -> rusqlite::Result<View> {
         runner,
         platform,
         revision: chat.generation,
+        workspace,
     })
 }
 
@@ -124,12 +129,14 @@ fn body_of(state: &AppState, who: &Human, v: &View) -> Value {
         "folder": folder,
         "folder_support": v.support.as_str(),
         "assignment_revision": v.revision.to_string(),
+        // What the agent can do with it, and why not, when it can't.
+        "workspace": v.workspace,
     })
 }
 
 async fn current(state: &AppState, who: &Human) -> ApiResult<Value> {
     let uid = who.id.clone();
-    let view = db(state, move |db| Ok(read_view(&db.lock(), &uid)?)).await?;
+    let view = db(state, move |db| read_view(&db.lock(), &uid)).await?;
     Ok(body_of(state, who, &view))
 }
 

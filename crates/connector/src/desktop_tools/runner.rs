@@ -3020,6 +3020,7 @@ mod tests {
             }],
             skills_dir: None,
             folder_roots: None,
+            chat_unsandboxed_shell: false,
         };
         runner_ext::save(&dir, &file).unwrap();
         // The server can't be asked: nothing runs.
