@@ -31,6 +31,9 @@ pub(crate) async fn claim(
     let v1 = advertisement
         .and_then(|a| a.get("features"))
         .is_some_and(|f| wire::Features::sanitize(f).tasks_v1);
+    let folders = advertisement
+        .and_then(|a| a.get("features"))
+        .is_some_and(|f| wire::Features::sanitize(f).folders_v1);
     let instance = advertisement
         .and_then(protocol::advertised_instance)
         .map(str::to_owned);
@@ -45,8 +48,21 @@ pub(crate) async fn claim(
         let active = head.as_ref().and_then(|h| h.instance.as_deref());
         let paged = active.zip(instance.as_deref()).is_some_and(|(a, b)| a == b);
         let legacy = v1 && active.is_none() && instance.is_none();
-        let spaces = versions(&tx, &auth)?;
-        let job = jobs.claim_reporting_at(&claimer, &spaces, paged || legacy);
+        let mut spaces = versions(&tx, &auth)?;
+        if !folders {
+            // A runner without `folders_v1` never sees a scope that has a
+            // chosen folder (or is a Chat), so it can't run one of its jobs
+            // in its default folder. Those jobs wait; the owner is told to
+            // update the runner.
+            spaces.retain(|(sid, _)| {
+                !crate::scope::Scope::is_chat_id(sid)
+                    && !crate::scope::has_folder_in(&tx, sid).unwrap_or(true)
+            });
+        }
+        let mut job = jobs.claim_filtered_at(&claimer, &spaces, paged || legacy, folders);
+        if let Some(job) = &mut job {
+            attach_folder(&tx, job)?;
+        }
         if let Some(job) = &job
             && job.tool == wire::START_JOB
         {
@@ -65,6 +81,32 @@ pub(crate) async fn claim(
         Ok(Ok((job, offer)))
     })
     .await?
+}
+
+/// The folder of the claimed job's scope, and the other folders of the same
+/// runner for its overlap check. Read in the claim's own transaction: a
+/// folder change moves the fence, so a job the queue still holds was queued
+/// under this very folder. The folder jobs name what they check themselves.
+fn attach_folder(tx: &Connection, job: &mut ClaimedJob) -> rusqlite::Result<()> {
+    let Some(sid) = job.space_id.clone() else {
+        return Ok(());
+    };
+    if crate::jobs::is_folder_job(&job.tool) {
+        return Ok(());
+    }
+    if crate::scope::Scope::is_chat_id(&sid) {
+        job.scope = Some("chat");
+    }
+    if let Some(folder) = crate::scope::folder_in(tx, &sid)? {
+        if let Some((key, _)) = crate::scope::assignment_in(tx, &sid)? {
+            job.others = crate::scope::others_in(tx, &key, &sid)?
+                .into_iter()
+                .map(|(scope, folder)| crate::jobs::OtherFolder { scope, folder })
+                .collect();
+        }
+        job.folder = Some(folder);
+    }
+    Ok(())
 }
 
 fn bind_claim(

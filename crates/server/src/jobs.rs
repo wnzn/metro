@@ -40,7 +40,34 @@ pub struct ClaimedJob {
     /// The Space the job belongs to (runner protocol 2 only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
+    /// `"chat"` for a personal Chat's scope; absent for a Space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<&'static str>,
+    /// The folder chosen for this scope's assignment, set when the job is
+    /// claimed by a runner that said `folders_v1`. Absent: the default
+    /// folder (a Space only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The folders of the other assignments of the same runner, for its
+    /// overlap check. Sent only with `folder`, only to that runner.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<OtherFolder>,
 }
+
+/// Another assignment's folder on the same runner.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct OtherFolder {
+    pub scope: String,
+    pub folder: String,
+}
+
+/// The runner jobs that read or check the host's folders. Only a runner that
+/// said `folders_v1` may claim them.
+pub fn is_folder_job(tool: &str) -> bool {
+    tool == FOLDER_CHECK || tool == FOLDER_LIST
+}
+
+pub use metro_runner_ext::chosen::{CHECK_JOB as FOLDER_CHECK, LIST_JOB as FOLDER_LIST};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobOutcome {
@@ -342,11 +369,24 @@ impl JobQueue {
         self.claim_reporting_at(claimer, spaces, true)
     }
 
+    #[cfg(test)]
     pub(crate) fn claim_reporting_at(
         &self,
         claimer: &str,
         spaces: &[(String, RunnerVersion)],
         allow_task_starts: bool,
+    ) -> Option<ClaimedJob> {
+        self.claim_filtered_at(claimer, spaces, allow_task_starts, true)
+    }
+
+    /// [`JobQueue::claim_reporting_at`]; without `allow_folder_jobs` the
+    /// `folder.check` and `folder.list` jobs are left for another claimer.
+    pub(crate) fn claim_filtered_at(
+        &self,
+        claimer: &str,
+        spaces: &[(String, RunnerVersion)],
+        allow_task_starts: bool,
+        allow_folder_jobs: bool,
     ) -> Option<ClaimedJob> {
         let mut inner = self.lock();
         let mut best: Option<(u64, String, u64)> = None;
@@ -369,7 +409,10 @@ impl JobQueue {
                 .queue
                 .iter()
                 .filter_map(|id| inner.jobs.get(id))
-                .find(|job| allow_task_starts || job.tool != metro_runner_ext::tasks::START_JOB)
+                .find(|job| {
+                    (allow_task_starts || job.tool != metro_runner_ext::tasks::START_JOB)
+                        && (allow_folder_jobs || !is_folder_job(&job.tool))
+                })
                 && best.as_ref().is_none_or(|(seq, _, _)| job.seq < *seq)
             {
                 best = Some((job.seq, space.clone(), version.generation));
@@ -392,6 +435,9 @@ impl JobQueue {
             tool: job.tool.clone(),
             arguments: job.arguments.clone(),
             space_id: Some(space),
+            scope: None,
+            folder: None,
+            others: Vec::new(),
         })
     }
 
@@ -622,6 +668,32 @@ mod tests {
             ok: true,
             output: output.into(),
         }
+    }
+
+    #[tokio::test]
+    async fn folder_jobs_go_only_to_a_claimer_that_allows_them() {
+        let q = queue();
+        let version = RunnerVersion {
+            generation: 1,
+            drop_before: 0,
+        };
+        let spaces = vec![("s-a".to_owned(), version)];
+        let check = q
+            .enqueue_at("s-a", version, FOLDER_CHECK, json!({"folder": "/x"}))
+            .unwrap();
+        let list = q
+            .enqueue_at("s-a", version, "workspace.list", json!({}))
+            .unwrap();
+        // Without `folders_v1` the folder job is skipped, not failed.
+        let job = q.claim_filtered_at("old", &spaces, true, false).unwrap();
+        assert_eq!(job.tool, "workspace.list");
+        assert!(q.claim_filtered_at("old", &spaces, true, false).is_none());
+        let job2 = q.claim_filtered_at("new", &spaces, true, true).unwrap();
+        assert_eq!(job2.tool, FOLDER_CHECK);
+        for (who, j) in [("old", job), ("new", job2)] {
+            q.complete_at(who, &spaces, &j.id, ok("done")).unwrap();
+        }
+        assert!(check.await.is_ok() && list.await.is_ok());
     }
 
     #[tokio::test]

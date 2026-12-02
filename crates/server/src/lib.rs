@@ -26,6 +26,7 @@ pub mod device_relay;
 mod directory;
 mod dms;
 mod files;
+pub mod folders;
 mod forward;
 mod icons;
 pub mod jobs;
@@ -418,6 +419,7 @@ pub fn router(state: AppState) -> Router {
         // Space edit/delete/leave, Space agents and per-Space preferences.
         .merge(crate::spaces::router())
         .merge(crate::files::router())
+        .merge(crate::folders::router())
         .merge(crate::icons::router())
         .merge(crate::usage::router())
         .merge(crate::space_agents::router())

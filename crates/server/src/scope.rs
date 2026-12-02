@@ -53,6 +53,11 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// Whether `id` names a Chat scope (only the prefix is read).
+    pub fn is_chat_id(id: &str) -> bool {
+        id.starts_with(CHAT_PREFIX)
+    }
+
     pub fn id(&self) -> &'a str {
         match self {
             Scope::Space(id) | Scope::Chat(id) => id,
@@ -155,6 +160,101 @@ pub(crate) fn served_by_runner_in(
     .collect()
 }
 
+// ---- folders ----
+
+pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS scope_folders (
+             scope_id   TEXT PRIMARY KEY NOT NULL,
+             runner_key TEXT NOT NULL,
+             folder     TEXT NOT NULL,
+             set_by     TEXT NOT NULL,
+             set_at     INTEGER NOT NULL,
+             imported   INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS scope_folders_runner ON scope_folders (runner_key);
+         -- A folder is a path on one runner's host: it never outlives who
+         -- serves the scope. Triggers, so no path to remove or replace an
+         -- assignment can forget it.
+         CREATE TRIGGER IF NOT EXISTS scope_folders_detached
+         AFTER DELETE ON space_runners BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.space_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS scope_folders_replaced
+         AFTER UPDATE OF runner_id ON space_runners WHEN OLD.runner_id <> NEW.runner_id BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.space_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS scope_folders_token_revoked
+         AFTER UPDATE OF runner_token_hash ON spaces
+         WHEN OLD.runner_token_hash IS NOT NULL AND NEW.runner_token_hash IS NULL BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS scope_folders_space_deleted
+         AFTER DELETE ON spaces BEGIN
+             DELETE FROM scope_folders WHERE scope_id = OLD.id;
+         END;",
+    )
+}
+
+/// The folder chosen for the scope's *current* assignment, if any. A row
+/// kept for another runner (it can't be, the triggers delete it) reads as no
+/// folder: a path chosen on one host means nothing on another.
+pub(crate) fn folder_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<Option<String>> {
+    let Some((key, _)) = assignment_in(conn, scope_id)? else {
+        return Ok(None);
+    };
+    conn.query_row(
+        "SELECT folder FROM scope_folders WHERE scope_id = ?1 AND runner_key = ?2",
+        params![scope_id, key],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// The folders chosen for the other scopes of runner `key`, as `(scope, folder)`.
+pub(crate) fn others_in(
+    conn: &Connection,
+    key: &str,
+    scope_id: &str,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT scope_id, folder FROM scope_folders
+         WHERE runner_key = ?1 AND scope_id <> ?2 ORDER BY scope_id",
+    )?;
+    stmt.query_map(params![key, scope_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+/// Whether the scope's current assignment has a chosen folder.
+pub(crate) fn has_folder_in(conn: &Connection, scope_id: &str) -> rusqlite::Result<bool> {
+    Ok(folder_in(conn, scope_id)?.is_some())
+}
+
+/// Record `folder` for the scope on runner `key`.
+pub(crate) fn set_folder_in(
+    tx: &Connection,
+    scope_id: &str,
+    key: &str,
+    folder: &str,
+    by: &str,
+    imported: bool,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO scope_folders (scope_id, runner_key, folder, set_by, set_at, imported)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (scope_id) DO UPDATE SET runner_key = excluded.runner_key,
+             folder = excluded.folder, set_by = excluded.set_by, set_at = excluded.set_at,
+             imported = excluded.imported",
+        params![scope_id, key, folder, by, crate::db::now_ms(), imported],
+    )?;
+    Ok(())
+}
+
+/// Remove the scope's folder; whether there was one.
+pub(crate) fn clear_folder_in(tx: &Connection, scope_id: &str) -> rusqlite::Result<bool> {
+    Ok(tx.execute("DELETE FROM scope_folders WHERE scope_id = ?1", [scope_id])? > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +299,94 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    fn folder_of(db: &crate::db::Db, sid: &str) -> Option<String> {
+        folder_in(&db.lock(), sid).unwrap()
+    }
+
+    #[test]
+    fn a_folder_never_outlives_who_serves_the_space() {
+        use crate::runners::Visibility;
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let sid = db.create_space("alice", "A", 10).unwrap().id;
+        let mine = db
+            .create_runner("alice", "laptop", Visibility::Personal, b"h1", 5)
+            .unwrap();
+        let other = db
+            .create_runner("alice", "other", Visibility::Personal, b"h2", 5)
+            .unwrap();
+        let set = |key: &str| {
+            set_folder_in(&db.lock(), &sid, key, "/p/a", "alice", false).unwrap();
+        };
+        // Without an assignment nothing reads as chosen.
+        set(&format!("runner:{}", mine.id));
+        assert_eq!(folder_of(&db, &sid), None);
+        // Attached: the choice for that runner is read; the same runner
+        // reattached unchanged keeps it.
+        db.attach_runner(&sid, &mine.id, "alice").unwrap();
+        set(&format!("runner:{}", mine.id));
+        assert_eq!(folder_of(&db, &sid).as_deref(), Some("/p/a"));
+        db.attach_runner(&sid, &mine.id, "alice").unwrap();
+        assert_eq!(folder_of(&db, &sid).as_deref(), Some("/p/a"));
+        // A token rotation keeps it; replacing the runner deletes it.
+        db.rotate_runner_token(&mine.id, b"h3").unwrap();
+        assert_eq!(folder_of(&db, &sid).as_deref(), Some("/p/a"));
+        db.attach_runner(&sid, &other.id, "alice").unwrap();
+        assert_eq!(folder_of(&db, &sid), None);
+        let rows = |db: &crate::db::Db| -> i64 {
+            db.lock()
+                .query_row("SELECT COUNT(*) FROM scope_folders", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(rows(&db), 0, "the row itself is gone, not just hidden");
+        // Detach, and deleting the runner, delete it.
+        set(&format!("runner:{}", other.id));
+        db.detach_runner(&sid).unwrap();
+        assert_eq!(rows(&db), 0);
+        db.attach_runner(&sid, &other.id, "alice").unwrap();
+        set(&format!("runner:{}", other.id));
+        db.delete_runner(&other.id).unwrap();
+        assert_eq!(rows(&db), 0);
+    }
+
+    #[test]
+    fn a_dedicated_tokens_folder_survives_rotation_but_not_revocation_or_deletion() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let sid = db.create_space("alice", "A", 10).unwrap().id;
+        let key = format!("space:{sid}");
+        db.set_runner_token(&sid, b"t1").unwrap();
+        set_folder_in(&db.lock(), &sid, &key, "/p/a", "alice", false).unwrap();
+        db.set_runner_token(&sid, b"t2").unwrap();
+        assert_eq!(folder_of(&db, &sid).as_deref(), Some("/p/a"));
+        db.clear_runner_token(&sid).unwrap();
+        assert_eq!(folder_of(&db, &sid), None);
+        // A new token on a new host starts on the default folder.
+        db.set_runner_token(&sid, b"t3").unwrap();
+        assert_eq!(folder_of(&db, &sid), None);
+        set_folder_in(&db.lock(), &sid, &key, "/p/b", "alice", false).unwrap();
+        assert!(matches!(
+            db.delete_space(&sid, "alice", "A").unwrap(),
+            crate::spaces::Deleted::Done { .. }
+        ));
+        let left: i64 = db
+            .lock()
+            .query_row("SELECT COUNT(*) FROM scope_folders", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn the_other_folders_are_those_of_the_same_runner_only() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let c = db.lock();
+        set_folder_in(&c, "s-a", "runner:r1", "/a", "u", false).unwrap();
+        set_folder_in(&c, "s-b", "runner:r1", "/b", "u", false).unwrap();
+        set_folder_in(&c, "s-c", "runner:r2", "/c", "u", false).unwrap();
+        assert_eq!(
+            others_in(&c, "runner:r1", "s-a").unwrap(),
+            vec![("s-b".to_owned(), "/b".to_owned())]
+        );
+        assert!(others_in(&c, "space:s-z", "s-z").unwrap().is_empty());
     }
 }

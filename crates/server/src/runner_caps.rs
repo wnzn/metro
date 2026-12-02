@@ -217,6 +217,20 @@ pub fn tasks_support_in(
     })
 }
 
+/// What Space `sid`'s runner says about serving a chosen folder
+/// (`folders_v1`), as [`tasks_support_in`] does for tasks. `Unknown`: it
+/// never claimed since it was attached (or a dedicated token changed).
+pub fn folders_support_in(conn: &Connection, sid: &str) -> rusqlite::Result<TasksSupport> {
+    let Some((key, generation)) = runner_of(conn, sid)? else {
+        return Ok(TasksSupport::NoRunner);
+    };
+    Ok(match host_in(conn, &key, generation)? {
+        None => TasksSupport::Unknown,
+        Some(h) if h.features.folders_v1 => TasksSupport::Supported,
+        Some(_) => TasksSupport::Unsupported,
+    })
+}
+
 /// [`tasks_support_in`] for a run (lane L5); a read failure reads as
 /// unsupported, so no task tools are offered.
 pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option<Platform>) {

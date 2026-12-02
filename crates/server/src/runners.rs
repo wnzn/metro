@@ -164,7 +164,7 @@ impl GuardedAssignment {
 /// Spaces and their new runner generations after a change.
 pub type Bumped = Vec<(String, u64)>;
 
-fn row_runner(r: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredRunner> {
+pub(crate) fn row_runner(r: &rusqlite::Row<'_>) -> rusqlite::Result<RegisteredRunner> {
     Ok(RegisteredRunner {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -650,7 +650,7 @@ impl Db {
         Ok(GuardedAssignment::Applied(generation as u64))
     }
 
-    fn assignment_owner(
+    pub(crate) fn assignment_owner(
         tx: &Connection,
         space_id: &str,
         actor: &str,
@@ -811,7 +811,25 @@ pub(crate) async fn not_claimed_reason(state: &AppState, space_id: &str) -> Stri
         Ok(SpaceRunner::None) => return not_claimed_text(None),
         Err(_) => return crate::jobs::JobError::NotClaimed.to_string(),
     };
-    not_claimed_text(Some(crate::updates::last_seen(state, &key)))
+    let text = not_claimed_text(Some(crate::updates::last_seen(state, &key)));
+    // A scope with a chosen folder is claimed only by a runner that said
+    // `folders_v1`: if that's what's missing, say so.
+    let sid = space_id.to_owned();
+    let needs_update = state
+        .db
+        .call(move |db| {
+            let conn = db.lock();
+            Ok(crate::scope::has_folder_in(&conn, &sid)?
+                && crate::runner_caps::folders_support_in(&conn, &sid)?
+                    == crate::runner_caps::TasksSupport::Unsupported)
+        })
+        .await
+        .unwrap_or(false);
+    if needs_update {
+        format!("{text} {}", crate::folders::UPDATE_REQUIRED)
+    } else {
+        text
+    }
 }
 
 /// `seen`: `None` without a runner, `Some(None)` when it hasn't checked in
@@ -1034,27 +1052,49 @@ pub async fn get_space_runner(
     }
     let space_id = sid.clone();
     let org_admin = state.config.is_org_admin(&who.id);
-    let (runner, owner, revision, platform, shell) = api::db(&state, move |db| {
-        let mut conn = db.lock();
-        let tx = conn.transaction()?;
-        let Some((runner, owner, revision)) = Db::space_runner_for_in(&tx, &space_id, &who.id)?
-        else {
-            return Ok(None);
-        };
-        let platform = space_platform_in(&tx, &space_id)?;
-        let shell = crate::shell::policy_in(&tx, &space_id)?
-            .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
-            .transpose()?;
-        tx.commit()?;
-        Ok(Some((runner, owner, revision, platform, shell)))
-    })
-    .await?
-    .ok_or_else(|| ApiError::not_found("no such Space"))?;
+    let (runner, owner, revision, platform, shell, folder, folder_support) =
+        api::db(&state, move |db| {
+            let mut conn = db.lock();
+            let tx = conn.transaction()?;
+            let Some((runner, owner, revision)) = Db::space_runner_for_in(&tx, &space_id, &who.id)?
+            else {
+                return Ok(None);
+            };
+            let platform = space_platform_in(&tx, &space_id)?;
+            let shell = crate::shell::policy_in(&tx, &space_id)?
+                .map(|p| p.member_view(&tx, &space_id, &who, owner, org_admin))
+                .transpose()?;
+            let folder = crate::scope::folder_in(&tx, &space_id)?;
+            let folder_support = crate::runner_caps::folders_support_in(&tx, &space_id)?;
+            tx.commit()?;
+            Ok(Some((
+                runner,
+                owner,
+                revision,
+                platform,
+                shell,
+                folder,
+                folder_support,
+            )))
+        })
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such Space"))?;
     let mut body = json!({"runner": space_view(&state, &sid, &runner, platform)});
     if let Some(shell) = shell {
         body["shell"] = shell;
     }
+    if runner != SpaceRunner::None {
+        // The path is the owner's to see; members learn only that it's custom.
+        body["folder"] = match (&folder, owner) {
+            (Some(path), true) => json!({"custom": true, "path": path}),
+            (Some(_), false) => json!({"custom": true}),
+            (None, _) => json!({"custom": false}),
+        };
+    }
     if owner {
+        if runner != SpaceRunner::None {
+            body["folder_support"] = json!(folder_support.as_str());
+        }
         body["guarded_token_changes"] = json!(true);
         if runner != SpaceRunner::None {
             body["assignment_revision"] = json!(revision.to_string());

@@ -51,6 +51,10 @@ pub mod paging;
 
 /// The feature name a runner sends when it implements background tasks.
 pub const FEATURE_TASKS_V1: &str = "tasks_v1";
+/// The feature name a runner sends when it can serve a chosen folder per
+/// assignment (and Chat scopes): jobs carrying a folder, and the
+/// `folder.check` / `folder.list` jobs.
+pub const FEATURE_FOLDERS_V1: &str = "folders_v1";
 /// The job that starts a task.
 pub const START_JOB: &str = "workspace.task_start";
 /// The task channel.
@@ -446,11 +450,28 @@ impl<'de> Deserialize<'de> for Platform {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Features {
     pub tasks_v1: bool,
+    pub folders_v1: bool,
 }
 
 impl Features {
     /// What a runner implementing §3 sends.
-    pub const TASKS: Features = Features { tasks_v1: true };
+    pub const TASKS: Features = Features {
+        tasks_v1: true,
+        folders_v1: false,
+    };
+    /// What a runner that serves chosen folders sends.
+    pub const FOLDERS: Features = Features {
+        tasks_v1: false,
+        folders_v1: true,
+    };
+
+    /// These features and `other`'s.
+    pub const fn and_also(self, other: Features) -> Features {
+        Features {
+            tasks_v1: self.tasks_v1 || other.tasks_v1,
+            folders_v1: self.folders_v1 || other.folders_v1,
+        }
+    }
 
     /// Server side: the `features` value of a presence body. Anything that
     /// isn't an array of strings counts as no features.
@@ -460,6 +481,8 @@ impl Features {
             for name in a.iter().filter_map(Value::as_str) {
                 if name == FEATURE_TASKS_V1 {
                     f.tasks_v1 = true;
+                } else if name == FEATURE_FOLDERS_V1 {
+                    f.folders_v1 = true;
                 }
             }
         }
@@ -470,6 +493,9 @@ impl Features {
         let mut v = Vec::new();
         if self.tasks_v1 {
             v.push(FEATURE_TASKS_V1);
+        }
+        if self.folders_v1 {
+            v.push(FEATURE_FOLDERS_V1);
         }
         v
     }
@@ -1921,6 +1947,13 @@ mod tests {
             assert_eq!(Features::sanitize(&none), Features::default(), "{none}");
         }
         assert_eq!(Features::TASKS.to_value(), json!(["tasks_v1"]));
+        let both = Features::TASKS.and_also(Features::FOLDERS);
+        assert_eq!(both.to_value(), json!(["tasks_v1", "folders_v1"]));
+        assert_eq!(
+            Features::sanitize(&json!(["folders_v1", "x"])),
+            Features::FOLDERS
+        );
+        assert_eq!(Features::sanitize(&both.to_value()), both);
         assert_eq!(Features::default().to_value(), json!([]));
         let f: Features = serde_json::from_str(r#"["tasks_v1","later"]"#).unwrap();
         assert!(f.tasks_v1);

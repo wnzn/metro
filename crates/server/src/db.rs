@@ -730,6 +730,7 @@ impl Db {
         add_room_anchor(&conn)?;
         reactions::init(&conn)?;
         crate::runners::init(&conn)?;
+        crate::scope::init(&conn)?;
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;

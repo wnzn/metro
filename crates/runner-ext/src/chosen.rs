@@ -20,6 +20,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MAX_PATH_BYTES: usize = 4096;
+/// The job that checks a folder a person wants to choose.
+pub const CHECK_JOB: &str = "folder.check";
+/// The job that lists the directories of the runner's host, for choosing.
+pub const LIST_JOB: &str = "folder.list";
 
 /// Why a folder can't be used; `code` is the bridge error code.
 #[derive(Debug, Clone, PartialEq, Eq)]
