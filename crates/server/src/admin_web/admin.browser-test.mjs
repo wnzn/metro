@@ -493,9 +493,16 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   await waitFor(vis("prompts-form"));
   assert(await evaluate(value("prompt-room")) === "", "room prompt not empty");
   assert(await evaluate(value("prompt-chat")) === "Be brief.", "saved Chat prompt missing");
-  assert((await text("prompt-room-count")) === "Using Metro's default", "no default count");
+  assert((await text("prompt-room-count")) === "Using Metro's Default", "no default count");
   assert((await text("prompt-chat-count")) === "9 / 40 characters", "wrong count: " + await text("prompt-chat-count"));
   assert(!(await evaluate(vis("prompt-room-state"))) && await evaluate(vis("prompt-chat-state")), "wrong prompt status badges");
+  // Reset to Default shows only while the saved prompt differs from the default.
+  assert(await evaluate(`["room", "chat", "page"].map(k => !document.getElementById("prompt-" + k + "-reset").hidden).join()`) === "false,true,false",
+    "Reset to Default shown for a prompt that is already the default");
+  // Typing doesn't change what is saved, so it doesn't change the button.
+  await type("prompt-room", "unsaved edit");
+  assert(await evaluate(`document.getElementById("prompt-room-reset").hidden`), "Reset to Default follows unsaved text");
+  await type("prompt-room", "");
   // The default is shown as text, never as markup.
   assert(!(await evaluate(vis("prompt-room-default"))), "default open before asked");
   await click("#prompt-room-show");
@@ -526,6 +533,7 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   await waitFor("document.getElementById('prompts-status').textContent === 'Agent prompts saved.'");
   assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { room: "Answer in French." } }),
     "sent more than the edited prompt: " + JSON.stringify(mock.settingsPatches.at(-1)));
+  assert(!(await evaluate(`document.getElementById("prompt-room-reset").hidden`)), "Reset to Default hidden after saving a custom prompt");
   // Reset asks first; cancelling keeps the prompt.
   await click("#prompt-chat-reset");
   await waitFor("document.getElementById('confirm').open");
@@ -533,10 +541,13 @@ await test("agent prompts load, count, show defaults, save only changes and rese
   assert(mock.settings.prompts.chat === "Be brief.", "reset without confirmation");
   // Reopened at once on purpose: the first dialog's close event may still be
   // queued, and it must not answer the second confirmation.
+  await evaluate("document.getElementById('prompt-chat-reset').focus()");
   await click("#prompt-chat-reset");
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");
   await waitFor("document.getElementById('prompts-status').textContent.includes(\"now uses Metro's default\")");
+  await waitFor("document.activeElement.id === 'prompt-chat'");
+  assert(await evaluate(`document.getElementById("prompt-chat-reset").hidden`), "Reset to Default still shown after resetting");
   assert(JSON.stringify(mock.settingsPatches.at(-1)) === JSON.stringify({ prompts: { chat: null } }), "reset sent the wrong patch");
   assert(await evaluate(value("prompt-chat")) === "", "reset field not empty");
   assert(await evaluate(value("prompt-room")) === "Answer in French.", "reset touched another prompt");
@@ -544,6 +555,8 @@ await test("agent prompts load, count, show defaults, save only changes and rese
 
 await test("brand, text, control edges and focus meet contrast targets in light and dark", async () => {
   try {
+    await evaluate("window.scrollTo(0, 0)");
+    await click('.panel-nav a[data-section="users"]');
     for (const scheme of ["light", "dark"]) {
       await page("Emulation.setEmulatedMedia", { features: [
         { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
@@ -576,8 +589,8 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".brand-lockup", ".topbar");
         ink(".brand-descriptor", ".topbar");
         ink("body");
-        ink("#add-title", "#users");
-        ink("#add-hint", "#users");
+        ink("#add-title", "#users-card");
+        ink("#add-hint", "#users-card");
         ink("#add-name");
         ink("#add-submit");
         ink("#refresh");
@@ -590,8 +603,19 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         ink(".alert-warning");
         ink(".btn-link", "#signin");
         ink(".panel-nav a[href='#agent-prompts']", "body");
-        check("primary button edge", bg("#add-submit"), bg("#users"), 3);
-        edge("#add-name", "#users");
+        ink(".panel-nav a[aria-current]");
+        ink(".segment[aria-pressed='true']");
+        ink(".segment[aria-pressed='false']", ".segmented");
+        ink(".hint", "#users-card");
+        ink(".empty-title", "#users-card");
+        ink(".users th", "#users-card");
+        ink(".users td.uid", "#users-card");
+        check("search placeholder", getComputedStyle(document.querySelector("#user-search"), "::placeholder").color, bg("#user-search"), 4.5);
+        edge(".segmented", ".topbar");
+        edge(".segment[aria-pressed='true']", ".segmented");
+        edge("#user-search", "#users-card");
+        check("primary button edge", bg("#add-submit"), bg("#users-card"), 3);
+        edge("#add-name", "#users-card");
         edge("#refresh", "#users-card");
         edge(".btn-ghost-danger:not(:disabled)", "#users-card");
         edge(".secret", "body");
@@ -600,9 +624,11 @@ await test("brand, text, control edges and focus meet contrast targets in light 
         if (input.outlineStyle !== "solid" || parseFloat(input.outlineWidth) < 2) {
           throw new Error("missing focus-visible outline on text field");
         }
-        check("focus outline", input.outlineColor, bg("#users"), 3);
+        check("focus outline", input.outlineColor, bg("#users-card"), 3);
         return results;
       })()`);
+      // CONTRAST_REPORT=1 lists every measured ratio.
+      if (process.env.CONTRAST_REPORT) for (const [name, ratio, min] of checks) process.stdout.write(`contrast ${scheme} ${ratio.toFixed(2)}:1 (min ${min}) ${name}\n`);
       for (const [name, ratio, min] of checks) {
         assert(ratio >= min, `${scheme} ${name}: ${ratio.toFixed(2)}:1, minimum ${min}:1`);
       }
@@ -691,19 +717,19 @@ await test("copy falls back to a revealed, selected token without the Clipboard 
 await test("rotate asks first, encodes the id, and shows a new token", async () => {
   mock.log.length = 0;
   // Cancel first.
-  await click('#users-body button[aria-label="Rotate token for Alice"]');
+  await click('#users-body button[aria-label="Rotate Token for Alice"]');
   await waitFor("document.getElementById('confirm').open");
   assert(await evaluate("document.activeElement.id") === "confirm-cancel", "cancel not focused");
   await click("#confirm-cancel");
   await sleep(50);
   assert(!apiCalls().some((r) => r.method === "POST"), "rotated after cancel");
   // Issue for the user with a slash in the id (no confirmation: no token yet).
-  await evaluate(`[...document.querySelectorAll('#users-body button')].find(b => b.getAttribute('aria-label').startsWith('Issue token for <img')).click()`);
+  await evaluate(`[...document.querySelectorAll('#users-body button')].find(b => b.getAttribute('aria-label').startsWith('Issue Token for <img')).click()`);
   await waitFor(vis("secret"));
   assert(apiCalls().some((r) => r.method === "POST" && r.url === "/v1/admin/users/u%2Fslash%20bob/token"), "id not encoded");
   await click("#secret-done");
   // Rotate Alice for real.
-  await click('#users-body button[aria-label="Rotate token for Alice"]');
+  await click('#users-body button[aria-label="Rotate Token for Alice"]');
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");
   await waitFor(vis("secret") + " && document.getElementById('secret-for').textContent === 'Alice'");
@@ -714,13 +740,13 @@ await test("rotate asks first, encodes the id, and shows a new token", async () 
 });
 
 await test("revoke asks first, sends DELETE, updates the row and clears its secret", async () => {
-  await click('#users-body button[aria-label="Revoke token for Alice"]');
+  await click('#users-body button[aria-label="Revoke Token for Alice"]');
   await waitFor("document.getElementById('confirm').open");
   await click("#confirm-ok");
-  await waitFor(`[...document.querySelectorAll('#users-body tr')].find(r => r.querySelector('td.name').textContent === 'Alice').querySelector('.badge').textContent === 'No token'`);
+  await waitFor(`[...document.querySelectorAll('#users-body tr')].find(r => r.querySelector('td.name').textContent === 'Alice').querySelector('.badge').textContent === 'No Token'`);
   assert(apiCalls().some((r) => r.method === "DELETE" && r.url === "/v1/admin/users/u-alice/token"), "no DELETE");
   assert(!(await evaluate(vis("secret"))), "revoked user's secret still shown");
-  assert(await evaluate(`document.querySelector('#users-body button[aria-label="Revoke token for Alice"]').disabled`), "revoke enabled without token");
+  assert(await evaluate(`document.querySelector('#users-body button[aria-label="Revoke Token for Alice"]').disabled`), "revoke enabled without token");
 });
 
 await test("a failed refresh keeps the list and marks it stale", async () => {
@@ -737,8 +763,8 @@ await test("a failed refresh keeps the list and marks it stale", async () => {
     for (const width of [1440, 390]) {
       await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
       assert(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), `admin overflows at ${width}px`);
-      const sticky = await evaluate("getComputedStyle(document.querySelector('.panel-nav')).position === 'sticky'");
-      assert(sticky === (width >= 1100), `wrong section navigation at ${width}px`);
+      const nav = await evaluate("(() => { const s = getComputedStyle(document.querySelector('.panel-nav')); return [s.position, s.flexDirection]; })()");
+      assert(nav[0] === "sticky" && (nav[1] === "column") === (width >= 1100), `wrong section navigation at ${width}px: ${nav}`);
       for (const scheme of ["dark", "light"]) {
         await page("Emulation.setEmulatedMedia", { features: [
           { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
@@ -761,6 +787,290 @@ await test("a failed refresh keeps the list and marks it stale", async () => {
   } finally {
     await evaluate("location.hash = ''; window.scrollTo(0, 0)");
     await page("Emulation.clearDeviceMetricsOverride");
+    await page("Emulation.setEmulatedMedia", { features: [] });
+  }
+});
+
+// ---- 0.7.5 admin refresh ----
+
+const press = async (key, code, vk, extra = {}) => {
+  await page("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: vk, ...extra });
+  await page("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk });
+};
+const tab = (shift = false) => press("Tab", "Tab", 9, shift ? { modifiers: 8 } : {});
+
+// Same rule as apps/desktop/src/ui/titleCase.ts (a copy: this test runs with
+// no TypeScript support; the rule text is the source of truth there).
+const SMALL_WORDS = new Set(["a", "an", "the", "and", "or", "for", "of", "on", "in", "to", "with", "at", "by"]);
+const capitalize = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+function caseWord(word, first) {
+  if (word.startsWith("(") && word.length > 1) return "(" + caseWord(word.slice(1), true);
+  if (!/^[A-Za-z]/.test(word)) return word;
+  if (/[A-Z]/.test(word.slice(1))) return word;
+  return word.split("-").map((part, i) => {
+    if (!part) return part;
+    if (!first && i === 0 && SMALL_WORDS.has(part.toLowerCase())) return part.toLowerCase();
+    return capitalize(part);
+  }).join("-");
+}
+function titleCase(t) {
+  let first = true;
+  return t.split(" ").map((w) => { if (!w) return w; const c = caseWord(w, first); first = false; return c; }).join(" ");
+}
+const sameAsTitleCase = (t) => titleCase(t) === t;
+
+await test("the title-case rule in this test matches apps/desktop/src/ui/titleCase.ts", async () => {
+  const src = readFileSync(join(here, "../../../../apps/desktop/src/ui/titleCase.ts"), "utf8");
+  const words = /TITLE_CASE_SMALL_WORDS[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(src)[1].match(/"([^"]+)"/g).map((w) => w.slice(1, -1));
+  assert(JSON.stringify(words) === JSON.stringify([...SMALL_WORDS]), "small words differ: " + words);
+  for (const [a, b] of [["sign in anyway", "Sign in Anyway"], ["use-case routing", "Use-Case Routing"], ["live pages per space", "Live Pages Per Space"],
+    ["show ended tasks for (hours)", "Show Ended Tasks for (Hours)"], ["Metro MCP ID", "Metro MCP ID"]]) {
+    assert(titleCase(a) === b, `${a} -> ${titleCase(a)}`);
+  }
+});
+
+await test("titles, labels, buttons, tabs and badges are Title Case; descriptions stay sentence case", async () => {
+  // Open the dialog and the one-time token so their texts exist too.
+  await click('#users-body button[aria-label^="Rotate Token for Carol"]');
+  await waitFor("document.getElementById('confirm').open");
+  const dialogTitle = await text("confirm-title");
+  const dialogOk = await text("confirm-ok");
+  await click("#confirm-cancel");
+  const strings = await evaluate(`(() => {
+    const out = [];
+    const add = (kind, t) => { t = (t || "").replace(/\\s+/g, " ").trim(); if (t) out.push([kind, t]); };
+    for (const e of document.querySelectorAll("h1, h2, label, th, .panel-nav a, .skip, .badge, .segment, button, .btn-link")) {
+      if (e.id === "secret-title") { add("title", "Token for"); continue; }
+      if (e.matches(".prompt-count")) continue;
+      if (e.id === "who-name") continue;
+      add(e.tagName.toLowerCase() + (e.className ? "." + e.className.split(" ")[0] : ""), e.textContent);
+    }
+    for (const e of document.querySelectorAll("button[aria-label], nav[aria-label], [role=group][aria-label]")) {
+      const label = e.getAttribute("aria-label");
+      const i = label.lastIndexOf(" for ");
+      add("aria-label", i >= 0 ? label.slice(0, i + 4) : label);
+    }
+    add("document title", document.title);
+    return out;
+  })()`);
+  const bad = strings.filter(([, t]) => !sameAsTitleCase(t.replace(/…$/, "")));
+  assert(bad.length === 0, "not Title Case: " + JSON.stringify(bad));
+  assert(strings.length > 60, "too few strings checked: " + strings.length);
+  assert(sameAsTitleCase(dialogTitle.replace(/ for .*\?$/, " for")) && sameAsTitleCase(dialogOk), "dialog: " + dialogTitle + " / " + dialogOk);
+  // Descriptions are sentences, never Title Case.
+  const descs = await evaluate(`[...document.querySelectorAll(".desc, .hint, .card p, .panel-heading p")].map(e => e.textContent.trim()).filter(t => t.length > 25)`);
+  assert(descs.length > 5 && descs.every((t) => !(sameAsTitleCase(t) && t.split(" ").length > 4)), "a description is in Title Case");
+});
+
+await test("the desktop theme tokens and the panel's variables are the same, light and dark", async () => {
+  const theme = JSON.parse(readFileSync(join(here, "../../../../apps/desktop/theme/theme.json"), "utf8")).cssVars;
+  const css = readFileSync(join(here, "admin.css"), "utf8");
+  const names = [...new Set([...css.matchAll(/^\s*--([a-z0-9-]+):/gm)].map((m) => m[1]))];
+  const compare = async (scheme) => {
+    const want = { ...theme.theme, ...theme[scheme] };
+    const shared = names.filter((n) => n in want);
+    assert(shared.length > 60, "too few shared variables: " + shared.length);
+    const got = await evaluate(`(() => { const s = getComputedStyle(document.documentElement); const o = {};
+      for (const n of ${JSON.stringify(shared)}) o[n] = s.getPropertyValue("--" + n).trim(); return o; })()`);
+    const wrong = shared.filter((n) => got[n].toLowerCase() !== String(want[n]).toLowerCase())
+      .map((n) => `${scheme} --${n}: ${got[n]} != ${want[n]}`);
+    assert(wrong.length === 0, wrong.join("; "));
+    // Colors the desktop theme defines for this scheme must all be present.
+    for (const n of ["background", "foreground", "card", "muted", "muted-foreground", "border", "input", "ring", "primary",
+      "secondary", "accent", "destructive", "tone-success", "tone-warning", "tone-danger", "link"]) {
+      assert(shared.includes(n), "missing --" + n);
+    }
+  };
+  try {
+    for (const scheme of ["light", "dark"]) {
+      // 1) the stored choice, 2) the system setting with no choice.
+      await evaluate(`document.documentElement.setAttribute("data-theme", ${JSON.stringify(scheme)})`);
+      await compare(scheme);
+      await evaluate(`document.documentElement.removeAttribute("data-theme")`);
+      await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      await compare(scheme);
+    }
+  } finally {
+    await page("Emulation.setEmulatedMedia", { features: [] });
+    await evaluate(`document.documentElement.removeAttribute("data-theme")`);
+  }
+});
+
+await test("the section navigation marks the current section, works by keyboard and by hash link", async () => {
+  await page("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  try {
+    await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+    await sleep(150);
+    const current = () => evaluate(`[...document.querySelectorAll(".panel-nav a[aria-current]")].map(a => a.dataset.section).join()`);
+    // (A jump locks the mark for a moment so a smooth scroll can't flicker it.)
+    await waitFor(`document.querySelector('.panel-nav a[aria-current]')?.dataset.section === 'users'`, 3000);
+    // Keyboard: focus a link, activate it with Enter.
+    await evaluate(`document.querySelector('.panel-nav a[data-section="page-limits"]').focus()`);
+    await press("Enter", "Enter", 13, { text: "\r" });
+    await waitFor("location.hash === '#page-limits'");
+    assert(await current() === "page-limits", "not marked after Enter: " + await current());
+    assert(await evaluate("document.activeElement.id") === "page-limits", "focus didn't move to the section");
+    await tab();
+    assert(await evaluate("!!document.activeElement.closest('#page-limits')"), "Tab left the section: " + await evaluate("document.activeElement.id || document.activeElement.tagName"));
+    // Hash link in the address bar.
+    await evaluate("location.hash = '#agent-prompts'");
+    await waitFor("document.activeElement.id === 'agent-prompts'");
+    assert(await current() === "agent-prompts", "hash link not marked: " + await current());
+    // Scrolling updates the mark.
+    await evaluate("document.getElementById('page-limits').scrollIntoView(); null");
+    await sleep(1100);
+    await evaluate("window.scrollBy(0, 1)");
+    await waitFor(`document.querySelector('.panel-nav a[aria-current]').dataset.section === 'page-limits'`);
+    await evaluate("window.scrollTo(0, 0)");
+    await waitFor(`document.querySelector('.panel-nav a[aria-current]').dataset.section === 'users'`);
+    // The nav stays visible on desktop: it sticks while the page scrolls.
+    await evaluate("document.getElementById('agent-prompts').scrollIntoView(); null");
+    await sleep(300);
+    const r = await evaluate(`(() => { const n = document.querySelector(".panel-nav").getBoundingClientRect(); return [n.top, n.bottom, innerHeight]; })()`);
+    assert(r[0] >= 0 && r[1] <= r[2], "desktop nav scrolled out of view: " + r);
+  } finally {
+    await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+    await page("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+await test("on a phone the section navigation is sticky, scrolls sideways and marks the section", async () => {
+  await page("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+  try {
+    await evaluate("window.scrollTo(0, 0)");
+    await click('.panel-nav a[data-section="agent-prompts"]');
+    await sleep(900);
+    const r = await evaluate(`(() => { const n = document.querySelector(".panel-nav"); const s = getComputedStyle(n);
+      const sec = document.getElementById("agent-prompts").getBoundingClientRect();
+      return { top: n.getBoundingClientRect().top, bottom: n.getBoundingClientRect().bottom, position: s.position, overflowX: s.overflowX,
+        sectionTop: sec.top, current: document.querySelector(".panel-nav a[aria-current]")?.dataset.section }; })()`);
+    assert(r.position === "sticky" && Math.abs(r.top) < 1, "phone nav not pinned to the top: " + JSON.stringify(r));
+    assert(r.overflowX === "auto", "phone nav can't scroll sideways: " + r.overflowX);
+    assert(r.current === "agent-prompts", "phone nav didn't mark the section: " + r.current);
+    assert(r.sectionTop >= r.bottom - 1, "the section heading is hidden under the sticky nav: " + JSON.stringify(r));
+    // Narrower than the links: it scrolls instead of overflowing the page.
+    await page("Emulation.setDeviceMetricsOverride", { width: 320, height: 800, deviceScaleFactor: 1, mobile: true });
+    assert(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "page overflows at 320px");
+  } finally {
+    await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+    await page("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+await test("opening a section link signs in straight to that section", async () => {
+  await click("#sign-out");
+  await goto(base + "/admin#agent-prompts");
+  assert((await evaluate("location.hash")) === "#agent-prompts", "section link scrubbed from the address");
+  await signIn(ADMIN);
+  await waitFor(vis("panel") + " && " + vis("prompts-form"));
+  await sleep(300);
+  assert(await evaluate(`document.querySelector(".panel-nav a[aria-current]").dataset.section`) === "agent-prompts", "section not marked");
+  assert(await evaluate("document.getElementById('agent-prompts').getBoundingClientRect().top < 300"), "section not scrolled to");
+  await evaluate("location.hash = ''; window.scrollTo(0, 0)");
+  await waitFor("document.querySelectorAll('#users-body tr').length === 3");
+});
+
+await test("user search filters by name or id, says how many match and has a clear empty state", async () => {
+  const rows = () => evaluate("[...document.querySelectorAll('#users-body td.name')].map(t => t.textContent)");
+  assert(await evaluate("document.querySelector('label[for=user-search]').textContent") === "Search Users", "no search label");
+  assert((await text("users-summary")) === "3 users.", "summary: " + await text("users-summary"));
+  assert(await evaluate("document.getElementById('users-summary').getAttribute('role')") === "status", "results not a live region");
+  await type("user-search", "ALI");
+  assert(JSON.stringify(await rows()) === JSON.stringify(["Alice"]), "name search (any case): " + await rows());
+  assert((await text("users-summary")).startsWith("1 of 3 users match"), "summary: " + await text("users-summary"));
+  await type("user-search", "slash bob");
+  assert((await rows()).length === 1 && (await rows())[0].startsWith("<img"), "id search");
+  assert(await evaluate("document.querySelectorAll('#users-body img').length") === 0, "markup injected");
+  await type("user-search", "no-such-person");
+  assert((await rows()).length === 0 && !(await evaluate("document.getElementById('users-table').hidden === false")), "table not hidden");
+  assert(await evaluate(vis("users-empty")) && (await text("users-empty-title")) === "No Matching Users", "no empty state");
+  assert((await text("users-empty-text")).includes("no-such-person"), "empty state doesn't name the search");
+  assert(await evaluate(vis("users-clear-search")), "no Clear Search button");
+  assert((await text("users-summary")).startsWith("0 of 3 users match"), "summary: " + await text("users-summary"));
+  await click("#users-clear-search");
+  assert((await rows()).length === 3 && !(await evaluate(vis("users-empty"))), "clear did not restore the list");
+  assert(await evaluate("document.activeElement.id") === "user-search", "focus lost on clear");
+  assert(await evaluate(value("user-search")) === "", "search not cleared");
+  // The token column states each status in words.
+  assert(await evaluate(`[...document.querySelectorAll("#users-body .badge")].every(b => ["Active", "No Token"].includes(b.textContent))`), "status not in words");
+  assert(await evaluate("document.querySelector('#users-table th:nth-child(3)').textContent") === "Token Status", "status column header");
+});
+
+await test("the confirm dialog traps focus, returns it to the opener and rebuilt rows keep focus", async () => {
+  const rotate = '#users-body button[aria-label^="Rotate Token for Carol"]';
+  mock.log.length = 0;
+  await evaluate(`document.querySelector(${JSON.stringify(rotate)}).focus()`);
+  await press("Enter", "Enter", 13, { text: "\r" });
+  await waitFor("document.getElementById('confirm').open");
+  assert(await evaluate("document.activeElement.id") === "confirm-cancel", "dialog didn't take focus");
+  for (let i = 0; i < 5; i++) {
+    await tab();
+    assert(await evaluate("!!document.activeElement.closest('#confirm')"), "focus left the dialog on Tab " + (i + 1));
+  }
+  for (let i = 0; i < 3; i++) {
+    await tab(true);
+    assert(await evaluate("!!document.activeElement.closest('#confirm')"), "focus left the dialog on Shift+Tab " + (i + 1));
+  }
+  await press("Escape", "Escape", 27);
+  await waitFor("!document.getElementById('confirm').open");
+  assert(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(rotate)})`), "focus not returned to the opener");
+  // Revoke: the row is rebuilt and its Revoke button disables; focus must land in the row.
+  await evaluate(`document.querySelector('#users-body button[aria-label^="Revoke Token for Carol"]').focus()`);
+  await press("Enter", "Enter", 13, { text: "\r" });
+  await waitFor("document.getElementById('confirm').open");
+  await click("#confirm-ok");
+  await waitFor(`[...document.querySelectorAll('#users-body tr')].find(r => r.querySelector('td.name').textContent.startsWith('Carol')).querySelector('.badge').textContent === 'No Token'`);
+  assert(apiCalls().every((r) => r.method !== "POST") && apiCalls().some((r) => r.method === "DELETE"), "a cancelled dialog's action ran: " + JSON.stringify(mock.log.map((r) => r.method + " " + r.url)));
+  const where = await evaluate(`(() => { const a = document.activeElement; return [a.tagName, a.dataset.act, a.closest("tr")?.querySelector("td.name").textContent.slice(0, 5)]; })()`);
+  assert(where[0] === "BUTTON" && where[1] === "issue" && where[2] === "Carol", "focus lost after revoking: " + where);
+  assert(!(await evaluate("document.getElementById('confirm').open")), "dialog still open");
+});
+
+await test("headings, landmarks and live regions are in place", async () => {
+  const r = await evaluate(`(() => ({
+    banner: document.querySelectorAll("body > header").length,
+    main: document.querySelectorAll("main").length,
+    nav: [...document.querySelectorAll("nav")].map(n => n.getAttribute("aria-label")),
+    unlabeledSections: [...document.querySelectorAll("section")].filter(s => !s.getAttribute("aria-labelledby")).length,
+    dialog: document.getElementById("confirm").getAttribute("aria-labelledby"),
+    alerts: [...document.querySelectorAll(".alert")].filter(a => a.getAttribute("role") !== "alert").length,
+    live: ["announce", "users-summary", "page-limits-status", "prompts-status", "secret-status"].filter(id => !["status", "alert"].includes(document.getElementById(id).getAttribute("role"))),
+    h1: [...document.querySelectorAll("h1")].filter(h => h.offsetParent).length,
+    skip: document.querySelector(".skip").getAttribute("href"),
+    groupLabel: document.getElementById("theme-group").getAttribute("aria-label"),
+  }))()`);
+  assert(r.banner === 1 && r.main === 1, "banner/main: " + JSON.stringify(r));
+  assert(JSON.stringify(r.nav) === '["Admin Sections"]', "nav labels: " + r.nav);
+  assert(r.unlabeledSections === 0 && r.dialog === "confirm-title" && r.alerts === 0 && r.live.length === 0, JSON.stringify(r));
+  assert(r.h1 === 1 && r.skip === "#main" && r.groupLabel === "Color Theme", JSON.stringify(r));
+});
+
+await test("controls are at least 44px on a phone and nothing overflows sideways at 1440, 390 and 320", async () => {
+  try {
+    for (const width of [1440, 390, 320]) {
+      await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+      await evaluate("window.scrollTo(0, 0)");
+      assert(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), `overflow at ${width}px`);
+      if (width < 600) {
+        const small = await evaluate(`[...document.querySelectorAll("button, input, textarea, .panel-nav a, .btn-link")]
+          .filter(e => e.getClientRects().length && !e.closest("[hidden]") && !e.classList.contains("visually-hidden") && e.id !== "secret-value")
+          .map(e => [e.id || e.textContent.trim().slice(0, 24), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 44)`);
+        assert(small.length === 0, "under 44px at " + width + ": " + JSON.stringify(small));
+      }
+    }
+  } finally {
+    await page("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+await test("reduced motion turns transitions and smooth scrolling off", async () => {
+  try {
+    await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    assert(await evaluate(`getComputedStyle(document.getElementById("refresh")).transitionDuration`) === "0s", "button transitions kept");
+    assert(await evaluate(`getComputedStyle(document.documentElement).scrollBehavior`) === "auto", "smooth scrolling kept");
+    await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    assert(await evaluate(`getComputedStyle(document.documentElement).scrollBehavior`) === "smooth", "no smooth scrolling without the preference");
+  } finally {
     await page("Emulation.setEmulatedMedia", { features: [] });
   }
 });
@@ -860,7 +1170,7 @@ await test("plain HTTP on another host warns first; the token goes out only afte
   assert(!(await evaluate(vis("unsafe"))), "plain HTTP is refused outright");
   const reason = await text("plain-http-reason");
   assert(reason.includes(`metro.lan:${port}`) && reason.includes("could read the admin token"), "warning text: " + reason);
-  assert((await text("plain-http-accept")) === "Sign in anyway", "button label");
+  assert((await text("plain-http-accept")) === "Sign in Anyway", "button label");
   assert(await evaluate("document.activeElement.id") === "plain-http-accept", "warning button not focused");
   // Even if someone un-hides the form, submission sends nothing before the warning is accepted.
   await evaluate("document.getElementById('signin').hidden = false");
@@ -904,7 +1214,7 @@ await test("Forget this choice withdraws the plain-HTTP choice; sign-out alone k
   // Signing out keeps the choice.
   assert(await evaluate(vis("signin")) && !(await evaluate(vis("plain-http"))), "sign-out dropped the choice");
   assert(await evaluate(vis("plain-http-note")), "no note after sign-out");
-  assert((await text("plain-http-forget")) === "Forget this choice", "forget label");
+  assert((await text("plain-http-forget")) === "Forget This Choice", "forget label");
   await type("token", "typed-but-not-sent");
   await click("#plain-http-forget");
   assert(await evaluate("localStorage.getItem('metro.admin.plainHttpAccepted')") === null, "choice still stored");
@@ -979,6 +1289,55 @@ await test("hostClass matches the shared host vectors (crates/url-policy/testdat
   assert(hosts.length > 40, "too few vectors");
   const wrong = hosts.filter((v) => hostClass(v.host) !== v.class).map((v) => `${JSON.stringify(v.host)}: ${hostClass(v.host)}`);
   assert(wrong.length === 0, "mismatches: " + wrong.join(", "));
+});
+
+await test("System / Light / Dark follows the system, is remembered in this browser and keeps no token", async () => {
+  try {
+    await goto(base + "/admin");
+    await evaluate("localStorage.clear()");
+    const bg = () => evaluate("getComputedStyle(document.body).backgroundColor");
+    const pressed = () => evaluate(`[...document.querySelectorAll("#theme-group button[aria-pressed=true]")].map(b => b.dataset.themeMode).join()`);
+    const dark = "rgb(15, 17, 21)", light = "rgb(251, 251, 252)";
+    await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    assert(await pressed() === "system" && await bg() === dark, "System doesn't follow a dark system: " + await bg());
+    await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    assert(await bg() === light, "System doesn't follow a light system");
+    // Dark chosen on a light system.
+    await click('#theme-group button[data-theme-mode="dark"]');
+    assert(await bg() === dark && await pressed() === "dark", "Dark didn't apply");
+    assert(await evaluate("document.documentElement.getAttribute('data-theme')") === "dark", "data-theme");
+    assert(await evaluate("localStorage.getItem('metro.admin.theme')") === "dark", "choice not remembered");
+    // Remembered after a reload, and applied before the page is shown.
+    await goto(base + "/admin");
+    assert(await bg() === dark && await pressed() === "dark", "choice lost on reload");
+    // Light chosen on a dark system.
+    await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    await click('#theme-group button[data-theme-mode="light"]');
+    assert(await bg() === light && await pressed() === "light", "Light didn't apply on a dark system");
+    // System forgets the choice.
+    await click('#theme-group button[data-theme-mode="system"]');
+    assert(await evaluate("localStorage.getItem('metro.admin.theme')") === null, "System kept a stored choice");
+    assert(await evaluate("document.documentElement.hasAttribute('data-theme')") === false, "data-theme kept");
+    assert(await bg() === dark, "System didn't go back to the system setting");
+    // The group is keyboard operable and the stored value is the only thing kept.
+    await evaluate(`document.querySelector('#theme-group button[data-theme-mode="light"]').focus()`);
+    await press(" ", "Space", 32, { text: " " });
+    assert(await pressed() === "light", "Space didn't choose Light");
+    const stored = await evaluate("JSON.stringify(Object.entries(localStorage))");
+    assert(stored === JSON.stringify([["metro.admin.theme", "light"]]), "storage: " + stored);
+    // Signed in, the choice still holds and no token is stored.
+    mock.log.length = 0;
+    await signIn(ADMIN);
+    await waitFor(vis("panel"));
+    assert(await bg() === light, "choice lost on sign-in");
+    const after = await evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie])");
+    assert(!after.includes("metro_"), "a token reached browser storage");
+    assert(after === JSON.stringify([[["metro.admin.theme", "light"]], [], ""]), "storage after sign-in: " + after);
+    await click("#sign-out");
+  } finally {
+    await page("Emulation.setEmulatedMedia", { features: [] });
+    await evaluate("localStorage.clear()");
+  }
 });
 
 await test("loopback pages never show the plain-HTTP warning", async () => {

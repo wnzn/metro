@@ -115,6 +115,30 @@ Loopback and recognized Tailscale hosts don't prompt, but the panel
 can't detect browser proxies. Verify that a tailnet route is direct
 before entering a token. Framed pages and non-HTTP(S) origins cannot sign in.
 
+*In the source, not released (0.7.5):* the panel looks like the desktop app,
+with the same colors, type, corners and spacing
+([screenshot](screenshots/admin-overview.png)).
+
+- **Color scheme.** It follows the system's light or dark setting. The
+  **System / Light / Dark** control in the top bar overrides it, and the
+  choice is remembered in that browser only (`metro.admin.theme` in local
+  storage; nothing about the session or the token is ever stored).
+- **Sections.** **Users**, **Limits and Retention** and **Agent Prompts** are
+  linked from a navigation that stays visible: a column beside the page on a
+  wide window, a sticky, sideways-scrolling bar on a phone. It marks the
+  section you're reading, works with the keyboard (Tab to a link, Enter) and
+  with links like `/admin#agent-prompts`.
+- **Users** can be searched by name or id; the line under the search says how
+  many users match, and each row says whether its token is **Active** or
+  **No Token**.
+- Titles, labels and buttons are in Title Case, as in the desktop app;
+  descriptions stay sentences.
+- Accessibility: every control has a label, the keyboard focus is always
+  visible, dialogs keep focus inside and give it back, results are announced,
+  text meets WCAG AA contrast in both schemes, motion stops with the
+  system's reduced-motion setting, and controls are at least 44 pixels tall
+  on a phone.
+
 ### The web app
 
 Since 0.7.0, the server image also contains the desktop app's web build and
@@ -152,13 +176,15 @@ redirecting `/` to `/admin`.
 
 ### 4. Create people's accounts
 
-In the panel, **Add a user** creates a local account. Metro gives it a
+In the panel, **Add a User** creates a local account. Metro gives it a
 stable id (`mu:` plus 32 hex digits) and a token (`metro_ut_…`), which is
 shown **once**. Hand it over privately. Metro keeps only a hash.
 
 - **Rename** changes only the display name. The id never changes.
-- **Reissue token** replaces the token; the old one stops working at once.
-- **Revoke token** turns the account's access off at once.
+- **Rotate Token** (or **Issue Token** while there is none) replaces the
+  token; the old one stops working at once. Both ask first when a token
+  already exists.
+- **Revoke** turns the account's access off at once, after a confirmation.
 - Accounts are never deleted, so an id is never reused.
 - Created accounts are ordinary people. They can't be made admins, and
   they get **no Space memberships**. Nobody is added to any Space
