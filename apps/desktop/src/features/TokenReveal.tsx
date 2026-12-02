@@ -30,10 +30,10 @@ type DeviceReveal = Extract<Reveal, { kind: "device" }>;
 const nativeSetup = (r: Reveal): DeviceReveal | null => (r.kind === "device" && r.token === null ? r : null);
 
 function titleOf(r: Reveal): string {
-  if (r.kind === "runner") return r.reason === "created" ? `Connect “${r.runnerName}”` : `New token for “${r.runnerName}”`;
-  if (r.kind === "dedicated") return `Dedicated runner token for ${r.spaceName}`;
-  if (nativeSetup(r)) return r.reason === "created" ? `Set up “${r.connectionName}” on this computer` : `“${r.connectionName}” on this computer`;
-  return r.reason === "created" ? `Device token for “${r.connectionName}” (headless computer)` : `New device token for “${r.connectionName}”`;
+  if (r.kind === "runner") return r.reason === "created" ? `Connect “${r.runnerName}”` : `New Token for “${r.runnerName}”`;
+  if (r.kind === "dedicated") return `Dedicated Runner Token for ${r.spaceName}`;
+  if (nativeSetup(r)) return r.reason === "created" ? `Set Up “${r.connectionName}” on This Computer` : `“${r.connectionName}” on This Computer`;
+  return r.reason === "created" ? `Device Token for “${r.connectionName}” (Headless Computer)` : `New Device Token for “${r.connectionName}”`;
 }
 
 function subtitleOf(r: Reveal): string {
@@ -73,7 +73,7 @@ export function TokenReveal() {
 
           <If when={!nativeSetup(r())}>
             <SettingsGroup title="Token" description="Shown once. Copy it now: after Done Metro can't show it again, and a new one stops this one.">
-              <SettingRow label="Keep it in a private file (chmod 600), never in a command line or a chat." stacked>
+              <SettingRow label="Store Your Token" description="Keep it in a private file (chmod 600), never in a command line or a chat." stacked>
                 <Column gap={2}>
                   <SecretValue testID="runner-token-value" value={revealShown() ? r().token ?? MASK : MASK} />
                   <Row gap={2} wrap>
@@ -124,7 +124,7 @@ function DeviceSteps(props: { connectionId: string; connectionName: string; prov
     <SettingsGroup title="On a Headless Computer (Operators and Development Builds)" description={guide().note} testID="connector-steps">
       <Each of={guide().steps.map((step, i) => ({ ...step, n: i + 1 }))} key={(s) => `${s.n}`}>
         {(s) => (
-          <SettingRow label={`${s().n}. ${s().text}`} stacked={!!s().command}>
+          <SettingRow label={`Step ${s().n}`} description={s().text} stacked={!!s().command}>
             <If when={s().command}>{(command) => <CopyBlock testID={`connector-step-${s().n}`} label="the metro-connector command" text={command()} />}</If>
           </SettingRow>
         )}

@@ -3,6 +3,93 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 full agent replies
+
+- The full-replies lane's server and terminal Cargo suites passed 1,151
+  tests with 0 failures and 1 ignored. Loopback model fixtures checked
+  whole stored room, thread, Chat and Chat thread replies, the whole
+  mirror in a parent room, and the incomplete notice on a provider
+  output-limit stop. Unit tests covered whole Page answer data and
+  inclusion of the last wrapped line of a terminal agent entry.
+- After merge (`2345c5b`), the full `nsh test` suite with NSH 0.6.1 and
+  `dev/node_modules` present passed 1,438 tests, 0 failed. It includes
+  a roughly 200 KB answer with fenced code, tables and lists, the last
+  line and full Copy, collapsed thinking and tools, a whole parent-room
+  mirror, and a long human message that still folds.
+- The bundled-docs check on this update passed all 22 `metro_docs` tests.
+- The terminal follow-up passed all 9 `metro-tui` tests, formatting,
+  strict Clippy, the real Linux PTY check with a scripted model, and all
+  22 `metro_docs` tests. The regression test checks the last line of a
+  long completed `thread` mirror and confirms that thread status entries
+  and human messages still keep the display limit.
+- This does not verify every provider stop-reason mapping. Read Aloud
+  still stops at 4,096 characters. This is not a publication record.
+
+## Source only: Metro 0.7.5 admin panel refresh
+
+- Admin lane `14eb0a4`: browser test 44 passed, `admin_users` 10 passed,
+  formatting and strict server Clippy clean. The lane checked 132
+  captures (33 states at 1440 and 390 px in light and dark) without
+  horizontal overflow. Its measured minimums were 5.45:1 for text and
+  3.23:1 for non-text controls. The post-merge server library check
+  reported 662 passed and 1 ignored; `admin_users` again passed all 10.
+- On merged `6e3eccd`, the [admin browser test](development.md#admin-panel-browser-test)
+  passed all 44 checks, 0 failed, using headless Chromium 1208 in the
+  Playwright v1.58.2 Noble image with `--network none`. The test uses a
+  mocked admin API and covers the theme and
+  storage, section navigation, search, reset visibility, dialog focus,
+  narrow layouts, reduced motion, and CSP.
+- The bundled-docs suite (`cargo test --locked -p metro-server --lib
+  metro_docs`) passed 22 tests after the release notes were updated.
+- Not verified: Firefox, Safari, touch hardware, screen readers, or
+  forced-colors rendering beyond the browser test's focus/outline check.
+  This is a source verification record, not a release record.
+
+### Sender Notices follow-up
+
+On `6e3eccd`, ten consecutive runs of
+`nsh test src/features/senderNotices/SenderNotice.test.tsx` passed all
+41 tests each (410 passes, 0 failures). The earlier one-off in the full
+desktop run did not recur with the unmodified test file.
+
+In a scratch copy, the affected case passed with 0–3 additional seconds
+of virtual time after re-entering the Space. With 4–6 additional seconds
+it timed out waiting for `id:staged:accepted.txt`: the accepted send's
+response can retire that file before the test looks for it. This
+demonstrates a timing-sensitive intermediate assertion: with the extra
+four seconds and only that assertion removed, the eventual cleanup and
+draft-preservation checks passed. The original
+full-suite summary retained only the failed case name, so it does not
+establish that this was the exact assertion that failed then.
+
+The test-only fix holds the acknowledgement until the staged-file check,
+new attachment and new draft are in place. In a scratch old/new comparison
+with four extra virtual seconds before the staged-file assertion, the
+timed acknowledgement failed exactly that assertion and the held
+acknowledgement passed with every assertion intact. As a negative
+control, releasing the new gate early failed the same assertion.
+`nsh check` passed, and ten full-file reruns with the fix passed all
+41 tests per run (410 passes, 0 failures).
+
+## Source only: Settings Title Case follow-up
+
+On the 0.7.5 source after the admin merge (`8342b2b`), the TypeScript
+Settings scan checked 879 labels and 18 `SettingsPageLayout` call sites.
+It follows embedded components from both Settings modals and the app's
+registered pages. In a temporary copy, the scan rejected sentence case
+in **Conversation Summaries**, **Documents & Media**, a forwarded
+button label and a helper-built picker option, but ignored an unrelated
+Library heading. The production Settings navigation test renders both
+embedded headings in Title Case.
+
+`nsh check` passed with NSH 0.6.1. The full headless suite through
+`METRO_NSH_WORKERS=3 python3 -B ../../packaging/nsh_ci_tests.py` passed:
+1,433 tests across 105 files, with 0 failures or skips. Earlier runs
+exposed stale casing assertions, which were corrected, and one Sender
+Notices failure that did not recur in the focused or final full run.
+The 22 `metro_docs` tests passed. Packaging: 286 passed, 23 skipped,
+0 failed (41 CI-routing tests also passed on their own).
+
 ## Source only: Metro 0.7.5 release preparation
 
 These are local source checks from 2026-12-02, not a publication record.

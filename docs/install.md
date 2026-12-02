@@ -295,11 +295,11 @@ Available since 0.6.3.
     with one Space and your Chat, **Always allow** asks every time and MCP
     is off.
 - **Shell mode.** **Settings → Runners → Shell Commands** sets this
-  runner's mode: **Off**, **Ask every time** (the default), **Ask when
-  Decisions flags it** or **Always allow**, and who approves: **Runner
-  owner** (you, the default) or **Any Space member**. Each Space can
-  override both or **Inherit** the default. **Always
-  allow** applies only while the runner has exactly one attachment
+  runner's mode: **Deny All**, **Ask Every Time** (the default),
+  **Decisions Checks** or **Allow All**, and who approves: **Runner
+  Owner** (you, the default) or **Any Space Member**. Each Space can
+  override both or **Inherit** the default. **Allow All** applies only
+  while the runner has exactly one attachment
   (a Space, or a Chat in the unreleased source);
   with more, it asks every time. When a command needs approval, an
   approval card with **Approve** and **Deny** appears in the room. See

@@ -10,8 +10,8 @@ source; **Chat** is not released yet.
 | **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
 
-Open **Settings** from the sidebar. **Model Connections** also holds
-**Documents & media**, where you choose the media model that indexes and
+Open **Settings** from the sidebar. **Model Choices** also holds
+**Documents & Media**, where you choose the media model that indexes and
 searches your files ([library.md](library.md#in-the-desktop-app)). That
 choice was checked in a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). Your account is in the sidebar's account row.
 Its menu offers **Copy server URL**, **Copy ID** and **Sign out**. The
@@ -28,7 +28,7 @@ This page also covers the server settings that operators set behind them.
 
 - **Settings → Metro in Chat** controls [which Spaces Metro may use in
   Chat](released-0.6.0.md#metro-in-chat).
-- **Settings → Model Choices → Conversation summaries** controls
+- **Settings → Model Choices → Conversation Summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
   you start. **Space Classification** has a
   [new threshold and disclosure](system-one.md#classification-since-060).

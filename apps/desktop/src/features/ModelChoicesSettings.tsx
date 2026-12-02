@@ -273,7 +273,7 @@ function ClassifierGroup(props: { draft: RoutingDraft }) {
       <SettingRow label="Decisions Connection" stacked>
         <RoutingModelPicker
           testID="routing-classifier"
-          label="Decisions classifier"
+          label="Decisions Classifier"
           capability="system_one"
           value={props.draft.classifierId}
           onChange={(id) => editRouting({ classifierId: id })}
@@ -321,7 +321,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
       <SettingRow label="Fallback Answer Model" description="Answers when there's no match or the confidence is below the minimum. If Decisions fails, no model answers." stacked>
         <RoutingModelPicker
           testID="routing-default-chat"
-          label="Fallback answer model"
+          label="Fallback Answer Model"
           capability="chat"
           value={d().defaultChatId}
           onChange={(id) => editRouting({ defaultChatId: id })}
@@ -349,7 +349,7 @@ function CaseRow(props: { item: DraftCase; index: number }) {
   const c = () => props.item;
   const n = () => props.index;
   return (
-    <SettingRow label={c().label.trim() || `Use case ${n() + 1}`} description={`Name: up to ${MAX_LABEL} characters; description: up to ${MAX_DESCRIPTION}.`} stacked testID={`case:${n()}`}>
+    <SettingRow label={c().label.trim() || `Use Case ${n() + 1}`} description={`Name: up to ${MAX_LABEL} characters; description: up to ${MAX_DESCRIPTION}.`} stacked testID={`case:${n()}`}>
       <Column gap={2}>
         <Field testID={`case-label:${n()}`} accessibilityLabel={`Name of use case ${n() + 1}`} value={c().label} onChange={(v) => editCase(c().uid, { label: v })} placeholder="Name, such as Code review" maxLength={MAX_LABEL} disabled={routingSaving()} />
         <Field
@@ -369,7 +369,7 @@ function CaseRow(props: { item: DraftCase; index: number }) {
           <Column grow>
             <RoutingModelPicker
               testID={`case-model:${n()}`}
-              label={`Model that answers use case ${n() + 1}`}
+              label={`Model That Answers Use Case ${n() + 1}`}
               capability="chat"
               value={c().connectionId}
               onChange={(v) => editCase(c().uid, { connectionId: v })}
@@ -413,7 +413,7 @@ function SearchGroup(props: { draft: RoutingDraft }) {
       <SettingRow label="Embeddings Model" stacked>
         <RoutingModelPicker
           testID="routing-embedding"
-          label="Embeddings model"
+          label="Embeddings Model"
           capability="embeddings"
           value={props.draft.embeddingId}
           onChange={(id) => editRouting({ embeddingId: id })}
@@ -484,7 +484,7 @@ function DataFlow(props: { draft: RoutingDraft }) {
       <SettingRow label="Send in Personal Chat" description="Send starts your Chat agent directly; Decisions never decides whether to start it." testID="dataflow-chat-send" />
       <SettingRow label="Save Note in Personal Chat" description="Save note keeps the message in your Chat without starting an agent or routing a request." testID="dataflow-chat-note" />
       <FlowRow
-        label="Use-case routing"
+        label="Use-Case Routing"
         on={d().enabled}
         off="Off: nothing is sent to pick a model. Your default chat connection answers."
         testID="dataflow-routing"

@@ -229,7 +229,8 @@ sys.exit({status!r})
             {"uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
              "with": {"node-version": 22}},
             {"name": "Check Settings labels and layout",
-             "run": "node --experimental-strip-types dev/check-settings-labels.mjs",
+             "run": "npm ci --prefix dev --ignore-scripts --no-bin-links\n"
+                    "node --experimental-strip-types dev/check-settings-labels.mjs\n",
              "working-directory": "apps/desktop"},
             {"run": "nsh check", "working-directory": "apps/desktop"},
             {"name": "NSH headless tests (all files, isolated workers)",

@@ -13,8 +13,33 @@ and threads, and DMs as Markdown. The composer is still plain text: use
 original Markdown. The renderer doesn't execute HTML or load remote
 images; it shows image alt text instead. Only HTTPS links without
 credentials are clickable. Verified Space mentions still show as chips
-in formatted text, and as literal text inside code. Rendering is bounded
-to 32 KiB and 800 nodes per message.
+in formatted text, and as literal text inside code.
+
+**Read the whole agent reply** (in the source, not released).
+The desktop and web app show replies in full, with no fold and no **Show all**: in
+Space rooms and threads, in the personal Chat and its threads, as a thread's
+result in its parent room, and in a Page's answer blocks and message feeds.
+Thinking summaries and tool activity stay collapsed by default; open them
+to read them. Long replies are drawn as several stacked views, cut at
+block boundaries (blank lines outside a code fence, a long fence's own
+lines, a long table's rows with the header repeated, or a long list's
+items) rather than drawn in a single large view. A part that
+rich rendering can't take (nesting beyond 12 levels, or more than 12,000
+Markdown nodes in one part) is shown as plain text, not dropped. A
+person's long message still folds, with a six-line preview and an expand
+control. **Copy** on a message keeps the whole text. [Read Aloud](voice.md#read-aloud)
+speaks at most 4,096 characters; this is not a display limit.
+
+Metro stores and mirrors the reply whole: the thread result in the parent
+room carries the thread's whole reply, and `max_event_text` no longer
+applies to replies (it still bounds tool call and result events). If the
+provider reports that the final reply reached its output limit or was
+stopped by a content filter, Metro keeps what arrived and adds a visible
+incomplete notice. A reply that was already cut by an earlier version
+can't be restored. Tool results returned to the model keep their own
+limits. The [terminal client](terminal.md#what-it-does-and-doesnt) lets
+you scroll through individual agent replies and mirrored thread results
+in full; its other transcript entries retain their display limit.
 
 **Code highlighting** (in the source, not released): a fenced code block
 is colored by the language on its opening line (` ```rust `, `ts`, `json`,

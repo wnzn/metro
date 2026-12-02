@@ -20,7 +20,8 @@ import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
-/** The bounded, selectable Markdown body of a person or agent message. */
+/** The selectable Markdown body of a person or agent message, whole: long text renders as several
+ * stacked views cut at block boundaries (see ./messageMarkdown), never cut short. */
 export function MessageBody(props: {
   text: string;
   testID?: string;
@@ -39,24 +40,27 @@ export function MessageBody(props: {
   const renderCustom = (node: TextViewCustomNode) =>
     node.name === "mention" && props.renderMention ? props.renderMention(Number(node.attributes?.ordinal)) : <Text>{node.text}</Text>;
   return <>
-    <TextView
-      class="min-w-0 max-w-full text-(length:--text-md) text-foreground"
-      classes={{
-        heading1: "text-(length:--text-lg)", heading2: "text-(length:--text-md)", heading3: "text-(length:--text-md)",
-        listItemContent: "min-w-0", table: "min-w-0 max-w-full", codeBlock: "min-w-0 max-w-full",
-      }}
-      testID={props.testID}
-      document={rich().document}
-      selectable
-      links="report"
-      {...codeBlockProps}
-      renderCustom={renderCustom}
-      onLinkPress={e => {
-        const url = httpsLink(e.url);
-        if (url) pending.set({ url, scope: props.scopeKey });
-      }}
-    />
-    <If when={rich().limited}><Label variant="caption" color="muted">Showing part of this message.</Label></If>
+    <Each of={rich().documents} key="index">
+      {(document, index) => (
+        <TextView
+          class="min-w-0 max-w-full text-(length:--text-md) text-foreground"
+          classes={{
+            heading1: "text-(length:--text-lg)", heading2: "text-(length:--text-md)", heading3: "text-(length:--text-md)",
+            listItemContent: "min-w-0", table: "min-w-0 max-w-full", codeBlock: "min-w-0 max-w-full",
+          }}
+          testID={props.testID ? index() === 0 ? props.testID : `${props.testID}:part:${index()}` : undefined}
+          document={document()}
+          selectable
+          links="report"
+          {...codeBlockProps}
+          renderCustom={renderCustom}
+          onLinkPress={e => {
+            const url = httpsLink(e.url);
+            if (url) pending.set({ url, scope: props.scopeKey });
+          }}
+        />
+      )}
+    </Each>
     <If when={external()}>{link =>
       <Modal open size="compact" title="Open external link" onClose={close}>
         <Column pad={4} gap={3}>

@@ -198,7 +198,10 @@ jobs:
         with:
           node-version: 22
       - name: Check Settings labels and layout
-        run: node --experimental-strip-types dev/check-settings-labels.mjs
+        # NSH's isolated workers reject app directories with symlinks.
+        run: |
+          npm ci --prefix dev --ignore-scripts --no-bin-links
+          node --experimental-strip-types dev/check-settings-labels.mjs
         working-directory: apps/desktop
       - run: nsh check
         working-directory: apps/desktop

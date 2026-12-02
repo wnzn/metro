@@ -789,8 +789,8 @@ test("Settings primitives: the same nonblank tags are visible and spoken, even w
 
 test("Settings primitives: reorder buttons report one step and disable impossible moves", async () => {
   const app = await openSettingsFixture();
-  expect(app.shows("label:Move Test provider up")).toBe(true);
-  expect(app.shows("label:Move Test provider down")).toBe(true);
+  expect(app.shows("label:Move Test provider Up")).toBe(true);
+  expect(app.shows("label:Move Test provider Down")).toBe(true);
   expect(app.enabled("id:fx-reorder:up")).toBe(false);
   await app.press("id:fx-reorder:down");
   await app.waitFor("text:Provider position: 2");

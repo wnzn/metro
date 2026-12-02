@@ -8,12 +8,12 @@ current published release. See the [local verification record](acceptance.md#sou
 In the desktop app, ask an agent to open `localhost:3000` without first
 saving the site. **Local and Private Sites** starts on, including on upgrade.
 Turn it off in **Settings → Web Search → Agent Browser** or override it
-for a Space. **Ask every time** still asks before using each site.
-**Allow always** also covers enabled local and private sites, including
+for a Space. **Ask Every Time** still asks before using each site.
+**Allow Always** also covers enabled local and private sites, including
 routers, admin pages and development servers on this computer's network.
 
-You can ask an agent to use a tab you already opened. **Ask every time**
-asks separately for each tab and run. **Allow always** lets the agent use
+You can ask an agent to use a tab you already opened. **Ask Every Time**
+asks separately for each tab and run. **Allow Always** lets the agent use
 open tabs without asking, including signed-in ones. Take over, resume or
 release the tab from Web; lending it never closes it. The tab strip scrolls
 and no longer caps the number of tabs.
@@ -53,6 +53,20 @@ usage data. Other conversations and library files stay. A running or
 queued turn blocks clearing that conversation. The command isn't
 available in Spaces or DMs. See [Clearing Chat history](messages.md#clear-a-chat).
 
+## Read agent replies in full
+
+Metro keeps the whole reply and mirrors a thread's whole result into its
+parent room. Replies no longer fold in Space rooms and threads, Chat, or
+Pages. Individual agent replies and mirrored thread results are fully
+scrollable in the terminal.
+Thinking and tool activity stay collapsed by default, and people's long
+messages still fold in the app. If the provider reports stopping early
+because of an output limit or content filter, Metro shows what arrived
+and labels the reply incomplete.
+
+**Read Aloud** still speaks at most 4,096 characters. Replies cut by older
+versions can't be recovered. See [Messages](messages.md#markdown).
+
 ## Settings, themes and code
 
 Settings uses consistent spacing and Title Case labels. In
@@ -65,6 +79,14 @@ and has a copy button. See [Themes](themes.md).
 The Windows built-in runner preserves standard Windows environment
 variables for tools such as npm, without inheriting Metro tokens.
 
-## Admin panel
+## Easier navigation in the admin panel
 
-TODO: Add the admin-panel changes once the admin lane is integrated.
+`/admin` now uses Metro's desktop colors and follows your system's light
+or dark setting. Its **System / Light / Dark** control remembers a choice
+in this browser, never the sign-in token.
+
+Section navigation stays in view and marks where you are. Find managed
+users by name or ID and see their token status in words. **Reset to
+Default** appears only when a saved agent prompt differs from Metro's
+default. The refresh also improves keyboard focus, announcements, and
+touch targets. See [Open the admin panel](deploy.md#3-open-the-admin-panel).

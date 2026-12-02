@@ -166,6 +166,19 @@ CHROME=/path/to/chrome node tests/e2e/webapp.browser-test.mjs \
   --server-bin target/debug/metro-server --web-dir apps/desktop/.nsh/web/Metro [--shots DIR [--tour]]
 ```
 
+### Admin panel browser test
+
+From the repository root, test `/admin` in headless Chromium against its
+mocked API. This does not start a deployment or need an admin credential.
+
+```sh
+docker run --rm --network none --init --shm-size=1g \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -e CHROME=/ms-playwright/chromium-1208/chrome-linux64/chrome \
+  -v "$PWD:/repo:ro" -w /repo mcr.microsoft.com/playwright:v1.58.2-noble \
+  node crates/server/src/admin_web/admin.browser-test.mjs
+```
+
 ### Screenshots (native Linux, isolated)
 
 Run these from `apps/desktop`. Every file in `docs/screenshots/` comes from

@@ -85,7 +85,7 @@ local Whisper or text-to-speech server at `http://localhost:8000/v1`:
   doesn't apply, because the server never calls this URL.
 - **The URL is set on your computer only.** The server never receives it.
 - **The key is optional** and stays on your computer, sent only to that
-  endpoint. Choose **This endpoint needs no key** for a local server that
+  endpoint. Choose **This Endpoint Needs No Key** for a local server that
   takes none.
 - **Models are yours to add.** Add the model ids your server serves by
   hand. If the endpoint answers `GET /models`, **Refresh Models** can list
@@ -193,7 +193,8 @@ A development copy of the app run without its launcher shows no mic button.
 
 Hover a message and press **Read Aloud** (the speaker). Press it again, or
 another message's, to stop. Long messages are read up to 4,096 characters;
-code blocks and link addresses are skipped.
+code blocks and link addresses are skipped. The speech limit also applies
+when [an agent's full reply](messages.md#markdown) is visible on screen.
 
 **Read Agent Replies Aloud** (Settings → Voice → Text to Speech, off by
 default) reads new agent replies in the conversation you're viewing,

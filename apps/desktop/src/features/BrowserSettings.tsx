@@ -23,7 +23,7 @@ import type { HostStatus } from "./inspector/browserHost";
 import { addBrowserSite, browserDeviceSiteCount, browserSites, removeBrowserSite } from "./inspector/browserSites";
 import type { BrowserSite } from "./inspector/browserSites";
 
-const LABELS: Record<BrowserMode, string> = { off: "Off", approve: "Ask every time", allow: "Ask every time", public_always: "Allow always" };
+const LABELS: Record<BrowserMode, string> = { off: "Off", approve: "Ask Every Time", allow: "Ask Every Time", public_always: "Allow Always" };
 const modes = (p: BrowserPrefs) => BROWSER_MODES.filter(m => m !== "allow" && (m !== "public_always" || p.publicAlwaysSupported));
 const askMode = (mode: BrowserMode): BrowserMode => mode === "allow" ? "approve" : mode;
 const INHERIT = "inherit";
@@ -183,7 +183,7 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
               {s => (
                 <SettingRow label={`In ${s().name}`} description="Your choice for agents in this Space; only you can change it.">
                   <Picker accessibilityLabel={`Agent browser in ${s().name}`} testID={`browser-space:${s().id}`} disabled={busy()}
-                    items={[{ value: INHERIT, label: `As above (${LABELS[p().mode]})` }, ...modes(p()).map(m => ({ value: m, label: LABELS[m] }))]}
+                    items={[{ value: INHERIT, label: `As Above (${LABELS[p().mode]})` }, ...modes(p()).map(m => ({ value: m, label: LABELS[m] }))]}
                     value={p().spaces[s().id] ? askMode(p().spaces[s().id]!) : INHERIT}
                     onChange={v => void save(c => c.setBrowserSpaceMode(s().id, !v || v === INHERIT ? null : v as BrowserMode))} />
                 </SettingRow>
@@ -194,7 +194,7 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
                 {s => (
                   <SettingRow label={`Local and Private Sites in ${s().name}`} description="Your choice for agents in this Space; only you can change it.">
                     <Picker accessibilityLabel={`Local and Private Sites in ${s().name}`} testID={`browser-local-space:${s().id}`} disabled={busy()}
-                      items={[{ value: INHERIT, label: `As above (${p().localSites ? "On" : "Off"})` }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
+                      items={[{ value: INHERIT, label: `As Above (${p().localSites ? "On" : "Off"})` }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
                       value={p().localSpaces[s().id] === undefined ? INHERIT : p().localSpaces[s().id] ? "on" : "off"}
                       onChange={v => void save(c => c.setBrowserSpaceLocalSites(s().id, v === "on" ? true : v === "off" ? false : null))} />
                   </SettingRow>

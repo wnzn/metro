@@ -182,7 +182,7 @@ function SettingsPage() {
   const extension = (section: SettingsExtension) => settingsExtensionAvailable(section) ? extensions[section] : undefined;
   return (
     <Surface variant="panel" grow testID="settings-page">
-      <ConnectionBanner />
+      <ConnectionBanner retryLabel="Retry Now" />
       {/* Profile (./profile, its own lane) loads when shown and resets at sign-out. */}
       <If when={settingsSection() === "profile"}>
         <ProfileSettings />

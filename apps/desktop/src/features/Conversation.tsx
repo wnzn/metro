@@ -189,7 +189,7 @@ export function fillDraft(text: string) {
 
 // ------------------------------------------------------------------ connection
 
-export function ConnectionBanner() {
+export function ConnectionBanner({ retryLabel = "Retry now" }: { retryLabel?: string } = {}) {
   const retrying = () => {
     const s = status();
     return s.phase === "retrying" ? s : null;
@@ -206,7 +206,7 @@ export function ConnectionBanner() {
               {s().message}
             </Label>
           </Column>
-          <Action testID="retry-now" label="Retry now" onPress={retryNow} />
+          <Action testID="retry-now" label={retryLabel} onPress={retryNow} />
         </Banner>
       )}
     </If>
@@ -742,7 +742,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
         when={failure()}
         else={
           <If when={event().text.trim().length > 0}>
-            <If when={event().kind === "message" || event().kind === "agent"}
+            <If when={event().kind === "message" || event().kind === "agent" || event().kind === "thread"}
               else={<FoldableText text={event().text} mono={tone() === "runner"} stateKey={disclosureKey(disclosureScope(), event().id, "all")} />}>
               <MentionedBody event={event()} sid={spaceId()} pieces={pieces()} stateKey={disclosureKey(bodyScope(), event().id, "all")} />
             </If>

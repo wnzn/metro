@@ -204,7 +204,7 @@ function FolderRow(props: { folder: ReturnType<typeof createFolderController>; l
           description="The folder on the runner's computer where your Chat's agent works.">
           <Column gap={1}>
             <If when={!m().updateRequired}>
-              <Label variant="strong" testID="chat-folder-summary">{isDefault() ? "Default folder" : m().summary}</Label>
+              <Label variant="strong" testID="chat-folder-summary">{isDefault() ? "Default Folder" : m().summary}</Label>
             </If>
             <If when={isDefault() && !m().updateRequired}>
               <Label variant="caption" color="muted" testID="chat-folder-default-note">{DEFAULT_FOLDER_NOTE}</Label>
@@ -312,7 +312,7 @@ function CapabilitiesGroup() {
               <Each of={k().skills} key={(s) => s.name}>
                 {(s) => (
                   <SettingRow label={s().name} testID={`chat-skill:${s().name}`} description={`Skill · ${s().description}`}>
-                    <Toggle label={`Use the ${s().name} skill`} testID={`chat-skill-toggle:${s().name}`} checked={s().enabled} disabled={!!busy()}
+                    <Toggle label={`Use the ${s().name} Skill`} testID={`chat-skill-toggle:${s().name}`} checked={s().enabled} disabled={!!busy()}
                       onChange={(on) => void setCapability("skills", s().name, on)} />
                   </SettingRow>
                 )}

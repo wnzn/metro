@@ -174,7 +174,7 @@ test("no runner: says so, offers your runners (never a dedicated token) and atta
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/attach")!.body).toEqual({ runner_id: "r1", assignment_revision: null });
   // Attached with no folder chosen: the Chat works in its own default folder, tools on at once.
   await app.waitFor("id:chat-folder-summary");
-  expect(text(app)).toContain("Default folder");
+  expect(text(app)).toContain("Default Folder");
   expect(text(app)).toContain("Your Chat works in its own folder on the runner until you choose another.");
   expect(text(app)).not.toMatch(/Choose a folder to use|tools stay off|Not chosen|no default folder/i);
   await app.waitFor("id:chat-tool:workspace.read");
@@ -221,7 +221,7 @@ test("a built-in runner that exists is the first, primary choice with one clear 
   expect(writes(log)[0]!.body).toEqual({ runner_id: "b1", assignment_revision: null });
   expect(app.shows("id:chat-builtin-prompt")).toBe(false);
   await app.waitFor("id:chat-folder-summary");
-  expect(text(app)).toContain("Default folder");
+  expect(text(app)).toContain("Default Folder");
   await app.waitFor("id:chat-tool:workspace.shell");
   expect(app.shows("id:chat-tool-reason:workspace.shell")).toBe(false);
 });
@@ -348,7 +348,7 @@ test("Change Folder… uses the Chat's routes, saves with the revision, and Use 
   await app.press("id:chat-folder-default:confirm");
   await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder/clear"));
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder/clear")!.body).toEqual({ assignment_revision: "5" });
-  await app.waitUntil(() => text(app).includes("Default folder"));
+  await app.waitUntil(() => text(app).includes("Default Folder"));
   expect(app.shows("id:chat-folder-default")).toBe(false);
   expect(text(app)).not.toContain("/home/alice/work");
 });
@@ -423,7 +423,7 @@ test("a stale folder is repaired with Use Default", async () => {
   await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder/clear"));
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder/clear")!.body).toEqual({ assignment_revision: "4" });
   await app.waitUntil(() => !app.shows("id:chat-folder-problem"));
-  expect(text(app)).toContain("Default folder");
+  expect(text(app)).toContain("Default Folder");
 });
 
 test("waiting for the runner: the page says so and still reads nothing on a timer", async () => {
