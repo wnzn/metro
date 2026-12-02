@@ -2,10 +2,10 @@
 
 > **Released in Metro 0.5.0.** Use matching desktop and server releases.
 
-**Settings → Web search** shows whether your computer is ready, lets you
+**Settings → Web Search** shows whether your computer is ready, lets you
 turn web search off, and lets you enable, reorder, test, or add keys to
 providers. The switch and provider choices are local, not shared from the
-server. The switch is on by default with a notice; **Got it** acknowledges
+server. The switch is on by default with a notice; **Got It** acknowledges
 that notice, not a requirement to authorize each search.
 
 For each permitted search or fetch, the Metro server picks the run
@@ -21,7 +21,7 @@ device is chosen.
   default for new agents, and a one-time upgrade turns them on for every
   existing agent; the owner can still turn them off. While they're off,
   the agent is told so and where the owner can turn them on.
-- **In Personal Chat:** **Allow web search in personal Chat** is a
+- **In Personal Chat:** **Allow Web Search in Personal Chat** is a
   separate account preference on that server, **off by default**. It
   permits both search and fetch. Turning it on doesn't change the switch
   on this computer or any Space permissions. Clients can read or set it
@@ -70,7 +70,7 @@ user on Windows. They are never shown again or sent to the Metro server.
 A key goes only to its own provider. **Remove key** returns a provider
 that supports keyless use to that mode. An empty key field doesn't save
 a change. If a provider rejects a saved key, Metro doesn't retry it
-without the key. Replace or remove the key, or use **Try again now** to
+without the key. Replace or remove the key, or use **Try Again Now** to
 clear the recorded pause or rejection.
 
 Metro tries the next eligible provider on a limit, exhausted credits,
@@ -170,8 +170,8 @@ exploitation or unattended browsing.
 
 **Who allows it.** **Browse in Web** is on by default
 for Space agents. The Space owner can turn it off in **Space settings →
-Agents**. **Allow the browser in personal Chat** is also on by default;
-you can turn it off in **Settings → Web search → Agent browser**. Neither
+Agents**. **Allow the Browser in Personal Chat** is also on by default;
+you can turn it off in **Settings → Web Search → Agent Browser**. Neither
 switch overrides the requester's browser policy. On upgrade, Metro adds
 **Browse in Web** once to readable saved tool lists and turns on the Chat
 switch once for existing accounts: older versions couldn't distinguish a
@@ -189,7 +189,7 @@ for each Space:
   host and port) per run in Web. **Allow for this run** does not save the
   site or cover a different origin or a later run. A stored legacy
   `allow` choice still asks. **Browser settings…** opens **Settings →
-  Web search → Agent browser** without approving the request.
+  Web Search → Agent Browser** without approving the request.
 - **Allow always:** An enabled agent can open any public HTTPS site
   without asking, including sites a page links to. Pages can try to steer
   the agent, and what it types or opens can send parts of your conversation

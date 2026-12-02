@@ -9,11 +9,11 @@ import {
   requestPermission, saveNotifyPrefs, systemNotificationsName,
 } from "../notifications";
 import type { NotifyPrefs } from "../notifications";
-import { Action, Banner, Column, compactWidth, Label, PageHeader, PageLayout, Row, SegmentedControl, SettingRow, SettingsGroup, Toggle } from "../ui";
+import { Action, Banner, Column, compactWidth, Label, PageHeader, SettingsPageLayout, Row, SegmentedControl, SettingRow, SettingsGroup, Toggle } from "../ui";
 
 const MODES = [
-  { value: "all", label: "All messages" },
-  { value: "mentions", label: "Mentions and replies" },
+  { value: "all", label: "All Messages" },
+  { value: "mentions", label: "Mentions and Replies" },
 ] as const;
 
 export function NotificationSettings() {
@@ -33,7 +33,7 @@ export function NotificationSettings() {
     }
   };
   return (
-    <PageLayout testID="notification-settings" pad={compactWidth() ? 4 : 6} gap={6}>
+    <SettingsPageLayout testID="notification-settings">
       <PageHeader title="Notifications" subtitle="Choose what Metro tells you about, and how." scope={settingsAccountScope()} />
       <If when={notifyUnsupported()}>
         <Label color="muted">This feature needs a newer Metro Server.</Label>
@@ -52,8 +52,8 @@ export function NotificationSettings() {
             {flip("system", systemNotificationsName(), "notify-system")}
           </SettingRow>
           <If when={prefs().system && notifyPermission() === "default"}>
-            <SettingRow label={web ? "This browser hasn't allowed them yet" : "This computer hasn't allowed them yet"}>
-              <Action compact label="Allow notifications" testID="notify-allow" onPress={() => void requestPermission()} />
+            <SettingRow label={web ? "This Browser Hasn't Allowed Them Yet" : "This Computer Hasn't Allowed Them Yet"}>
+              <Action compact label="Allow Notifications" testID="notify-allow" onPress={() => void requestPermission()} />
             </SettingRow>
           </If>
           <If when={prefs().system && permissionNote()}>
@@ -66,8 +66,8 @@ export function NotificationSettings() {
               value={prefs().mode} disabled={busy()} onChange={mode => void saveNotifyPrefs({ mode })} />
           </SettingRow>
           <SettingRow label="Spaces">{flip("spaces", "Spaces", "notify-spaces")}</SettingRow>
-          <SettingRow label="Direct messages">{flip("dms", "Direct messages", "notify-dms")}</SettingRow>
-          <SettingRow label="Chat replies">{flip("chat", "Chat replies", "notify-chat")}</SettingRow>
+          <SettingRow label="Direct Messages">{flip("dms", "Direct messages", "notify-dms")}</SettingRow>
+          <SettingRow label="Chat Replies">{flip("chat", "Chat replies", "notify-chat")}</SettingRow>
         </SettingsGroup>
         <If when={prefsError()}>
           <Banner variant="inline" tone="danger" testID="notify-error" message={prefsError()} />
@@ -76,6 +76,6 @@ export function NotificationSettings() {
           Unread counts stay when these are off. Muting a Space, room, thread or conversation (from its ⋯ menu) hides its count and silences it. Your own messages never notify.
         </Label>
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

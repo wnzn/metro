@@ -107,9 +107,9 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
   };
   return (
     <If when={localTools()?.available}>
-      <SettingsGroup title="Local tools on this computer" testID="local-tools-card"
+      <SettingsGroup title="Local Tools on This Computer" testID="local-tools-card"
         description="Older single-Space pairing for this computer. Prefer this computer's runner above.">
-        <SettingRow label="Local pairing" description={`${entry()?.worker === "offline" ? "Can't reach the local server. " : ""}Lets agents list and read files in one private folder while Metro is open. No file changes or commands.`}>
+        <SettingRow label="Local Pairing" description={`${entry()?.worker === "offline" ? "Can't reach the local server. " : ""}Lets agents list and read files in one private folder while Metro is open. No file changes or commands.`}>
           <Badge testID="local-tools-state" tone={badge().tone} label={badge().label} />
         </SettingRow>
         <If when={problem()}>
@@ -118,7 +118,7 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
 
         <If when={entry()}>
           {(e) => (
-            <SettingRow label="Workspace folder" testID="local-tools-on" stacked>
+            <SettingRow label="Workspace Folder" testID="local-tools-on" stacked>
               <If when={e().detail}>
                 {(d) => (
                   <Label variant="caption" color={e().state === "revoked" || e().worker === "failed" ? "danger" : "muted"} testID="local-tools-detail">
@@ -135,7 +135,7 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
                   </Column>
                   <Action
                     testID="local-tools-copy-folder"
-                    label={copied() ? "Copied" : "Copy path"}
+                    label={copied() ? "Copied" : "Copy Path"}
                     variant="ghost"
                     onPress={() => {
                       Clipboard.writeText(e().folder);
@@ -152,7 +152,7 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
                 <If when={e().state === "revoked" && props.runner === null}>
                   <Action
                     testID="local-tools-enable"
-                    label="Pair again"
+                    label="Pair Again"
                     busyLabel="Pairing…"
                     busy={localToolsBusy() === "enable"}
                     disabled={blocked()}
@@ -163,7 +163,7 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
                 <If
                   when={asking()}
                   else={<If when={target()} else={<Label variant="caption" color="muted" testID="local-tools-disable-unavailable">Update Metro to safely turn off this pairing.</Label>}>
-                    <Action variant="destructive" testID="local-tools-disable" label="Turn off…" disabled={blocked()} onPress={() => confirm.set(target())} />
+                    <Action variant="destructive" testID="local-tools-disable" label="Turn Off…" disabled={blocked()} onPress={() => confirm.set(target())} />
                   </If>}
                 >
                   <Action label="Cancel" variant="ghost" onPress={() => confirm.set(null)} />
@@ -190,14 +190,14 @@ export function LocalToolsCard(props: { spaceId: string | null; runner: SpaceRun
           <If
             when={!otherRunner()}
             else={
-              <SettingRow testID="local-tools-runner-present" label="This Space already has a runner"
+              <SettingRow testID="local-tools-runner-present" label="This Space Already Has a Runner"
                 description="Local tools never replace it. Detach the runner or revoke its token first." />
             }
           >
-            <SettingRow label="Turn on local tools">
+            <SettingRow label="Turn on Local Tools">
               <Action
                 testID="local-tools-enable"
-                label="Turn on local tools"
+                label="Turn on Local Tools"
                 busyLabel="Turning on…"
                 busy={localToolsBusy() === "enable"}
                 disabled={blocked() || props.runner === undefined}

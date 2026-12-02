@@ -571,7 +571,7 @@ in the same or a later pull request, because only a version bump releases.
   MCP commands on the host. Its operator can read every Space root on that
   machine, so a Space owner who attaches someone's runner is trusting that
   person with the Space's files.
-- **Shell commands** (since 0.6.3): `workspace.shell` runs
+- **Shell Commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
   may approve commands, or **Always allow**, decides who effectively has

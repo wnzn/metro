@@ -33,10 +33,10 @@ function Notice(props: { onRender: () => void; onDismiss: () => void }) {
   });
   return <Banner testID="chat-spaces-notice" tone="neutral" title="Metro can use your Spaces here" message={NOTICE_BODY}>
     <Row gap={1} wrap>
-      <Action compact variant="ghost" label="Got it" testID="chat-spaces-dismiss"
+      <Action compact variant="ghost" label="Got It" testID="chat-spaces-dismiss"
         disabled={spaceAccessBusy() || !spaceAccess()?.notice_shown} onPress={props.onDismiss} />
       <Action compact variant="ghost" label="Choose Spaces…" testID="chat-spaces-settings" onPress={() => openSettings("metro-chat")} />
-      <Action compact variant="ghost" label="Turn off" testID="chat-spaces-disable" disabled={spaceAccessBusy()} onPress={async () => {
+      <Action compact variant="ghost" label="Turn Off" testID="chat-spaces-disable" disabled={spaceAccessBusy()} onPress={async () => {
         if (await saveSpaceAccess({ enabled: false })) props.onDismiss();
       }} />
     </Row>

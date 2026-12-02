@@ -7,7 +7,7 @@ import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input, Progress } from "nsh/base";
 import { compactWidth, IconButton } from "./chrome";
-import { Disclosure } from "./primitives";
+import { Column, Disclosure, PageLayout } from "./primitives";
 import { controlEdgeClass, controlHeightClass, cx, textClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -142,4 +142,28 @@ export function ReorderButtons(props: {
         disabled={props.disabled || !props.canMoveDown} onPress={() => props.onMove(1)} />
     </View>
   );
+}
+
+/**
+ * The one layout every Settings page and Space settings tab uses: the outer
+ * gutter (16 compact, 24 wide, shared by the content and the footer), the gap
+ * between groups (24), and the content width. Pages pass only a `testID` and a
+ * `footer`; they never set `pad`, `inset` or `gap` themselves. Group header
+ * spacing, row padding and the stacked (compact) rows live in `SettingsGroup`
+ * and `SettingRow`; pages stack a row's control under its label with
+ * `stacked={compactWidth()}`.
+ */
+export const SETTINGS_INSET = { compact: 4, wide: 6 } as const;
+export const SETTINGS_GAP = 6;
+export function SettingsPageLayout(props: { testID?: string; footer?: JSX.Element; children?: JSX.Element }) {
+  return (
+    <PageLayout testID={props.testID} inset={compactWidth() ? SETTINGS_INSET.compact : SETTINGS_INSET.wide} gap={SETTINGS_GAP} footer={props.footer}>
+      {props.children}
+    </PageLayout>
+  );
+}
+
+/** Groups stacked inside a page's own wrapper (a conditional branch) keep the page's gap between groups. */
+export function SettingsStack(props: { children?: JSX.Element }) {
+  return <Column gap={SETTINGS_GAP}>{props.children}</Column>;
 }

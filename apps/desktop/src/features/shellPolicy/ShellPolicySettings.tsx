@@ -35,7 +35,7 @@ export function RunnerShellSection(props: { runner: RegisteredRunner; builtIn?: 
     if (next) void loadRunnerShell(id());
   };
   return (
-    <Disclosure title="Shell commands" testID={`runner-shell:${id()}`} open={open()} onToggle={toggle}
+    <Disclosure title="Shell Commands" testID={`runner-shell:${id()}`} open={open()} onToggle={toggle}
       summary={entry()?.policy ? effectiveText(entry()!.policy!.default.mode, entry()!.policy!.default.approver,
         entry()!.policy!.visibility === "organization" ? ORG_APPROVER_LABEL : APPROVER_LABEL) : undefined}>
       <If when={open()}>
@@ -43,7 +43,7 @@ export function RunnerShellSection(props: { runner: RegisteredRunner; builtIn?: 
           <If when={entry()?.error}>
             {(message) => (
               <Banner variant="inline" tone="danger" testID={`runner-shell-error:${id()}`} message={message()}
-                action={<Action label="Try again" onPress={() => void loadRunnerShell(id())} />} />
+                action={<Action label="Try Again" onPress={() => void loadRunnerShell(id())} />} />
             )}
           </If>
           <If when={entry()?.policy} else={<If when={!entry()?.error}><Label variant="caption" color="muted">Loading the shell policy…</Label></If>}>
@@ -167,8 +167,8 @@ export function SpaceShellSection() {
   };
   return (
     <If when={runner()}>
-      <SettingsGroup title="Shell commands" testID="space-shell">
-        <If when={shell()} else={<SettingRow label="Policy unknown" testID="space-shell-unknown" description="This server didn't report a shell policy." />}>
+      <SettingsGroup title="Shell Commands" testID="space-shell">
+        <If when={shell()} else={<SettingRow label="Policy Unknown" testID="space-shell-unknown" description="This server didn't report a shell policy." />}>
           {(s) => (
             <Column>
               <SettingRow label="Now" testID="space-shell-effective-row"
@@ -217,7 +217,7 @@ function DedicatedShellEditor(props: { shell: SpaceShell }) {
   const changed = () => mode() !== props.shell.mode || approver() !== props.shell.approver;
   const disabled = () => shellBusy() || !!runnerBusy();
   return (
-    <SettingRow label="Dedicated runner" testID="space-shell-editor" stacked description={modeHelp(mode(), true)}>
+    <SettingRow label="Dedicated Runner" testID="space-shell-editor" stacked description={modeHelp(mode(), true)}>
       <Row gap={2} wrap align="center">
         <Picker testID="space-shell-mode" accessibilityLabel="Shell commands" items={modeItems(false, undefined, true)} value={mode()}
           disabled={disabled()} onChange={(v) => { if (isMode(v)) mode.set(v); }} />

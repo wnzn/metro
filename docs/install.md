@@ -192,8 +192,8 @@ your Spaces tools on this computer. Since Metro 0.6.2, you can set it up on
 any server you're signed in to. In Metro 0.6.1 and earlier it worked only in
 the app's own local workspace and only when the installer asked for it.
 
-- **Set it up in the app.** Open **Settings → Runners → This computer's
-  runner** and press **Set up**. Metro creates **one personal registered
+- **Set it up in the app.** Open **Settings → Runners → This Computer's
+  Runner** and press **Set Up**. Metro creates **one personal registered
   runner** for the server and account you're signed in to, local or remote,
   and keeps its credential in one private file on this computer. Nothing is
   created until you press it.
@@ -206,7 +206,7 @@ the app's own local workspace and only when the installer asked for it.
   under the shell policy below. It
   never runs checks or Docker, and opens no port. In 0.6.5 and earlier it
   ran no MCP either.
-- *Since 0.7.0:* **MCP servers and skills** under this
+- *Since 0.7.0:* **MCP Servers and Skills** under this
   computer's runner add named MCP servers (a program and its arguments,
   never a shell command line, with optional non-secret environment
   values) and a skills folder. Skills are read only, never run, and work
@@ -220,18 +220,18 @@ the app's own local workspace and only when the installer asked for it.
   file next to the launcher (on macOS, beside `Metro.app` in its private
   install folder; the signed bundle is never changed). With it, Metro sets
   the runner up without a press after you sign in to the app's own local
-  workspace (**Use locally** / **On this computer**). `--no-local-runner`
+  workspace (**Use locally** / **On This Computer**). `--no-local-runner`
   (Windows `-NoLocalRunner`, MSI `LOCALRUNNER=0`) leaves that off;
   `--local-runner` turns it on. An update keeps your previous choice unless
   you pass one of them. Only launchers whose `RELEASE.json` says
   `"local_runner": "installer-marker"` act on the file.
 - **Turn it off** by deleting it: the **Delete…** control under this
   computer's runner removes the registration from the server and turns it
-  off here. The Space folders on this computer stay. **Set up** creates a
-  new one. (Since 0.7.0, **Delete runner…** is in the ⋯ menu on its row
+  off here. The Space folders on this computer stay. **Set Up** creates a
+  new one. (Since 0.7.0, **Delete Runner…** is in the ⋯ menu on its row
   under **Your runners**.)
 
-**Settings → Runners → This computer's runner** (`57409bb`) shows its name,
+**Settings → Runners → This Computer's Runner** (`57409bb`) shows its name,
 its state and its tools. It's hidden without the launcher (for
 example in a browser) or with an older launcher.
 
@@ -240,7 +240,7 @@ example in a browser) or with an older launcher.
   creating a Space or choosing existing Spaces from **Settings → Runners**.
   You can also attach it from **Space settings → Runner**. These choices
   never replace an existing assignment. Each attached Space gets its
-  own folder, with **Show folder** and **Copy path** under this computer's
+  own folder, with **Show Folder** and **Copy Path** under this computer's
   runner.
 
 ### Folders and shell commands
@@ -258,8 +258,8 @@ Available since 0.6.3.
   folder moves no files and applies from the next job. If a chosen folder
   can't be used later (for example it was deleted), the Space's row says
   why, and that Space's jobs fail with an error until you change it or
-  choose **Use default**; Metro never falls back to the default folder.
-- **Shell mode.** **Settings → Runners → Shell commands** sets this
+  choose **Use Default**; Metro never falls back to the default folder.
+- **Shell mode.** **Settings → Runners → Shell Commands** sets this
   runner's mode: **Off**, **Ask every time** (the default), **Ask when
   Decisions flags it** or **Always allow**, and who approves: **Runner
   owner** (you, the default) or **Any Space member**. Each Space can
@@ -338,7 +338,7 @@ for what has and hasn't been exercised on each platform.
 ## A standalone runner (operators)
 
 For any Metro server, local or remote. First create the runner in
-**Settings → Runners → Add runner**; its credential is shown once. Since
+**Settings → Runners → Add Runner**; its credential is shown once. Since
 0.6.2, the app shows the matching steps on tabs
 next to it: **Linux**, **Docker run** and **Docker Compose** (**Cloud** is
 coming soon). Save the credential to a file only you can read, without

@@ -99,7 +99,7 @@ test("Library is its own page listing only what I can access; Search's file mode
   await app.press(`id:library-actions:${s.mine.id}`);
   await app.waitFor("text:Choose a media model to index");
   await app.press(`id:library-index:${s.mine.id}`);
-  await app.waitFor("id:routing-settings >> text:Model choices");
+  await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.waitFor("id:library-model");
   await app.waitFor("id:library-model-asked");
   await app.waitFor("id:library-model-picker");

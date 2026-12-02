@@ -7,7 +7,7 @@ import type { LocalWebSearch, WebProviderRow } from "../device/webSearch";
 import { connectedTo, me } from "../store";
 import {
   Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Field,
-  Label, LearnMore, MoreMenu, PageHeader, PageLayout, ProblemNote, ReorderButtons,
+  Label, LearnMore, MoreMenu, PageHeader, SettingsPageLayout, ProblemNote, ReorderButtons,
   Row, ScopeLine, SettingRow, SettingsGroup, Toggle,
 } from "../ui";
 import { createWebSearchSettings, providerSettings } from "../webSearch";
@@ -31,18 +31,18 @@ export function WebSearchSettings(props: Props) {
     return server && account ? [{ server, account }] : [];
   });
   return (
-    <PageLayout testID="websearch-settings" pad={compactWidth() ? 4 : 6} gap={6}>
-      <PageHeader title="Web search" scope={isWebApp() ? undefined : { kind: "computer" }}
+    <SettingsPageLayout testID="websearch-settings">
+      <PageHeader title="Web Search" scope={isWebApp() ? undefined : { kind: "computer" }}
         subtitle={isWebApp()
           ? `Searches run on your computers with the Metro desktop app. ${DESKTOP_ONLY}.`
           : "This switch and these provider settings apply only to this computer."} />
-      <If when={targets().length} else={<Unavailable text="Sign in to Metro to set up web search." />}>
+      <If when={targets().length} else={<Banner variant="inline" tone="warning" testID="websearch-unavailable" message="Sign in to Metro to set up web search." />}>
         <Each of={targets()} key={(t) => JSON.stringify([t.server, t.account])}>
           {(t) => <WebSearchAccount server={t().server} account={t().account}
             onOpenAbout={props.onOpenAbout} onOpenPrivacy={props.onOpenPrivacy} focusBrowser={props.focusBrowser} />}
         </Each>
       </If>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 
@@ -60,9 +60,9 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
   })[model.phase()];
   return (
     <>
-      <SettingsGroup title="How it works">
+      <SettingsGroup title="How It Works">
         <If when={!isWebApp()}>
-          <SettingRow label="This computer's status">
+          <SettingRow label="This Computer's Status">
             <If when={local()} else={
               <Badge label={model.phase() === "loading" ? "Checking" : "Unavailable"} tone={model.phase() === "loading" ? "neutral" : "warning"} />
             }>
@@ -70,8 +70,8 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
             </If>
           </SettingRow>
         </If>
-        <SettingRow label="Which device is used" description={webDeviceSelection} />
-        <SettingRow label="If none of your web devices is online"
+        <SettingRow label="Which Device Is Used" description={webDeviceSelection} />
+        <SettingRow label="If None of Your Web Devices Is Online"
           description="The tool can't run. Open Metro with web search enabled on one of your devices. Scheduled prompts can still answer without web data if their model is available." />
         <LearnMore testID="websearch-learn">
           <Label variant="caption">Space owners allow search and page reads separately for each agent. Metro only fetches URLs from a person's message available to the run or from a search result in that run. It doesn't check where DNS or provider redirects lead.</Label>
@@ -79,13 +79,13 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
       </SettingsGroup>
       <If when={model.phase() === "loading"}><Label testID="websearch-loading" variant="caption">Loading web search…</Label></If>
       {/* The web app has no helper on this computer: the subtitle already says where to set it up. */}
-      <If when={isWebApp() ? "" : unavailable()}>{(text) => <Unavailable text={text()} />}</If>
+      <If when={isWebApp() ? "" : unavailable()}>{(text) => <Banner variant="inline" tone="warning" testID="websearch-unavailable" message={text()} />}</If>
       <If when={model.phase() === "unsupported"}>
-        <ProblemNote text="Update Metro to use web search." testID="websearch-unsupported"
-          action={props.onOpenAbout ? <Action label="Open About & updates" onPress={props.onOpenAbout} /> : undefined} />
+        <ProblemNote flush text="Update Metro to use web search." testID="websearch-unsupported"
+          action={props.onOpenAbout ? <Action label="Open About & Updates" onPress={props.onOpenAbout} /> : undefined} />
       </If>
       <If when={model.canRefresh() && ["ready", "offline", "error"].includes(model.phase())}>
-        <Row><Action label="Refresh web search" testID="websearch-refresh" disabled={model.busy()} onPress={() => void model.refresh()} /></Row>
+        <Row><Action label="Refresh Web Search" testID="websearch-refresh" disabled={model.busy()} onPress={() => void model.refresh()} /></Row>
       </If>
       <If when={local()}>{(state) => <Computer model={model} state={state()} />}</If>
       <PersonalChat model={model} server={props.server} />
@@ -93,12 +93,12 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
           they load. Reveal it after those sections have their contents. */}
       <AgentBrowserSettings focusTitle={props.focusBrowser && model.phase() !== "loading" && model.chat().phase !== "loading"} />
       <SettingsGroup title="Privacy">
-        <SettingRow label="What providers see" description={webProviderDisclosure} />
-        <SettingRow label="What Metro relays and keeps" description={webActivityDisclosure} />
-        <SettingRow label="What the model sees" description={webModelDisclosure} />
+        <SettingRow label="What Providers See" description={webProviderDisclosure} />
+        <SettingRow label="What Metro Relays and Keeps" description={webActivityDisclosure} />
+        <SettingRow label="What the Model Sees" description={webModelDisclosure} />
         <SettingRow label="Links" description="Don't give agents private links or URLs that contain credentials." />
         <If when={props.onOpenPrivacy}>
-          <Row><Action variant="ghost" label="Open About & updates › Privacy" testID="websearch-privacy" onPress={() => props.onOpenPrivacy?.()} /></Row>
+          <Row><Action variant="ghost" label="Open About & Updates › Privacy" testID="websearch-privacy" onPress={() => props.onOpenPrivacy?.()} /></Row>
         </If>
       </SettingsGroup>
       <If when={model.localMessage()}>
@@ -109,7 +109,7 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
 }
 
 function Unavailable(props: { text: string }) {
-  return <ProblemNote text={props.text} tone="warning" testID="websearch-unavailable" />;
+  return <ProblemNote flush text={props.text} tone="warning" testID="websearch-unavailable" />;
 }
 
 function WorkerBadge(props: { state: LocalWebSearch }) {
@@ -135,18 +135,18 @@ function Computer(props: { model: WebSearchSettingsModel; state: LocalWebSearch 
   const dismiss = () => { edit.set(null); removal.set(null); };
   return (
     <>
-      <SettingsGroup title="This computer">
-        <SettingRow label="Enable web search on this computer"
+      <SettingsGroup title="This Computer">
+        <SettingRow label="Enable Web Search on This Computer"
           description="Makes this computer available to your permitted agents. It doesn't turn on web search in personal Chat.">
-          <Toggle testID="websearch-master" label="Enable web search on this computer"
+          <Toggle testID="websearch-master" label="Enable Web Search on This Computer"
             checked={s().enabled} disabled={m.busy() || !!s().settingsError ||
               (!s().enabled && (s().endpointsError || s().serverUnsupported))}
             onChange={(enabled) => { dismiss(); void m.update({ enabled }, `Web search is ${enabled ? "on" : "off"} on this computer.`); }} />
         </SettingRow>
         <If when={!s().noticeAcknowledged}>
-          <ProblemNote tone="system" testID="websearch-notice"
+          <ProblemNote flush tone="system" testID="websearch-notice"
             text="Web search is on by default on this computer. If Metro selects it, third-party providers it contacts may receive your queries or page URLs. Turn it off here at any time."
-            action={<Action label="Got it" testID="websearch-ack" disabled={blocked()}
+            action={<Action label="Got It" testID="websearch-ack" disabled={blocked()}
               onPress={() => void m.update({ notice_acknowledged: true }, "Notice acknowledged.")} />} />
         </If>
         <If when={s().serverUnsupported}><Unavailable text="This Metro server doesn't offer web search yet. Update the server to enable it." /></If>
@@ -158,23 +158,23 @@ function Computer(props: { model: WebSearchSettingsModel; state: LocalWebSearch 
         <If when={s().offNotReported}><Unavailable text="Web search is off here, but the server couldn't be notified. It will see this computer as offline." /></If>
         <If when={s().endpointsError}><Unavailable text="This computer's provider endpoints couldn't be opened. Reopen Metro after correcting the setup." /></If>
         <If when={s().settingsError === "preferences"}>
-          <ProblemNote text="Your saved web search settings can't be read. Web search is off. Resetting restores the default provider order while leaving web search off."
+          <ProblemNote flush text="Your saved web search settings can't be read. Web search is off. Resetting restores the default provider order while leaving web search off."
             testID="websearch-settings-error"
-            action={<Action label="Turn off and reset settings" testID="websearch-reset-settings"
+            action={<Action label="Turn Off and Reset Settings" testID="websearch-reset-settings"
               disabled={m.busy()} onPress={() => { dismiss(); void m.update({ enabled: false }, "Settings reset. Web search is off on this computer."); }} />} />
         </If>
         <If when={s().settingsError === "pauses"}>
-          <ProblemNote text="Saved provider pauses can't be read, so web search is paused. Turn it off without repairing them, or choose “Try again now” on any provider to reset them."
+          <ProblemNote flush text="Saved provider pauses can't be read, so web search is paused. Turn it off without repairing them, or choose “Try again now” on any provider to reset them."
             testID="websearch-pauses-error"
-            action={<Action label="Turn off web search" testID="websearch-turn-off-paused" disabled={m.busy()}
+            action={<Action label="Turn Off Web Search" testID="websearch-turn-off-paused" disabled={m.busy()}
               onPress={() => { dismiss(); void m.update({ enabled: false }, "Web search is off on this computer."); }} />} />
         </If>
         <If when={s().settingsError === "unknown"}>
-          <ProblemNote text="The helper can't read the local web search settings. Refresh to check again." testID="websearch-settings-error" />
+          <ProblemNote flush text="The helper can't read the local web search settings. Refresh to check again." testID="websearch-settings-error" />
         </If>
         <If when={s().keysError}>
-          <ProblemNote text="Your saved web search keys can't be read. Searches and tests aren't sent. Reset the keys, then add them again." testID="websearch-keys-error" />
-          <ConfirmInline testID="websearch-reset-keys" triggerLabel="Reset saved keys…" confirmLabel="Reset saved keys"
+          <ProblemNote flush text="Your saved web search keys can't be read. Searches and tests aren't sent. Reset the keys, then add them again." testID="websearch-keys-error" />
+          <ConfirmInline testID="websearch-reset-keys" triggerLabel="Reset Saved Keys…" confirmLabel="Reset saved keys"
             message="Delete every saved web search key for this account on this computer? This can't be undone."
             disabled={m.busy() || s().endpointsError} onConfirm={() => { dismiss(); void m.resetKeys(); }} />
         </If>
@@ -189,10 +189,10 @@ function Computer(props: { model: WebSearchSettingsModel; state: LocalWebSearch 
           )}
         </Each>
         <If when={!s().settingsError && s().providers.every((p) => !p.enabled)}>
-          <ProblemNote tone="warning" testID="websearch-all-off" text="All providers are off on this computer. Turn one on to let this computer serve searches." />
+          <ProblemNote flush tone="warning" testID="websearch-all-off" text="All providers are off on this computer. Turn one on to let this computer serve searches." />
         </If>
         <If when={!s().settingsError && !s().keysError && s().providers.some((p) => p.enabled) && s().providers.every((p) => !p.enabled || (!p.keyless && !p.keySaved))}>
-          <ProblemNote tone="warning" testID="websearch-no-eligible" text="No enabled provider can search without a key. Add a key or turn on a keyless provider." />
+          <ProblemNote flush tone="warning" testID="websearch-no-eligible" text="No enabled provider can search without a key. Add a key or turn on a keyless provider." />
         </If>
         <If when={m.canTest()} else={<Label variant="caption">Update Metro to test providers.</Label>}>
           <Label variant="caption">If setup succeeds, testing sends “Metro web search test” to the selected provider in its current mode. This can use provider credits.</Label>
@@ -242,12 +242,12 @@ function ProviderRow(props: {
               { id: `websearch-test:${id}`, label: p().enabled ? "Test provider" : "Enable provider to test",
                 disabled: !m.canTest() || props.blocked || !props.state.enabled || !p().enabled || props.state.keysError || (!p().keyless && !p().keySaved),
                 onPress: () => void m.test(id) },
-              { id: `websearch-clear:${id}`, label: "Try again now",
+              { id: `websearch-clear:${id}`, label: "Try Again Now",
                 disabled: m.busy() || props.state.endpointsError || !p().cooldown && !p().keyRejected && props.state.settingsError !== "pauses",
                 onPress: () => void m.clear(id) },
-              { id: `websearch-terms:${id}`, label: "Vendor’s terms",
+              { id: `websearch-terms:${id}`, label: "Vendor’s Terms",
                 onPress: () => void openUrl(TERMS[id]).catch(() => announce("Couldn't open the vendor's terms.")) },
-              ...(p().keySaved ? [{ id: `websearch-remove:${id}`, label: "Remove key…", destructive: true,
+              ...(p().keySaved ? [{ id: `websearch-remove:${id}`, label: "Remove Key…", destructive: true,
                 disabled: props.blocked || props.state.keysError, onPress: () => props.setRemoval(true) }] : []),
             ]} />
         </Row>
@@ -290,7 +290,7 @@ function KeyEditor(props: { id: WebProvider; busy: boolean; onSave: (key: string
         value={key()} onChange={key.set} onSubmit={save} disabled={props.busy} />
       <Label variant="caption">Keys are saved for this account on this computer. Metro never uploads them to its server or shows them again. A key goes only to its provider, which may charge your account.</Label>
       <Row gap={2} wrap>
-        <Action variant="primary" label="Save key" testID={`websearch-save:${props.id}`} disabled={!key().trim() || props.busy} onPress={save} onEscape={cancel} />
+        <Action variant="primary" label="Save Key" testID={`websearch-save:${props.id}`} disabled={!key().trim() || props.busy} onPress={save} onEscape={cancel} />
         <Action variant="ghost" label="Cancel" testID={`websearch-cancel:${props.id}`} onPress={cancel} onEscape={cancel} />
       </Row>
     </Column>
@@ -303,19 +303,19 @@ function PersonalChat(props: { model: WebSearchSettingsModel; server: string }) 
   const host = () => props.server.replace(/^https?:\/\//, "");
   return (
     <SettingsGroup title="Personal Chat">
-      <ScopeLine scope={{ kind: "account", host: host() }} />
-      <SettingRow label="Allow web search in personal Chat"
+      <Row padX={4} padY={3}><ScopeLine scope={{ kind: "account", host: host() }} /></Row>
+      <SettingRow label="Allow Web Search in Personal Chat"
         description="Off by default. Lets your Chat agent search and read pages through your online web devices. It doesn't change the computer switch or Space permissions.">
         <If when={setting()} else={<Badge label={m.chat().phase === "loading" ? "Loading" : "Unavailable"} tone="neutral" />}>
-          {(pref) => <Toggle label="Allow web search in personal Chat" testID="websearch-chat-opt-in"
+          {(pref) => <Toggle label="Allow Web Search in Personal Chat" testID="websearch-chat-opt-in"
             checked={pref().enabled} disabled={m.chatBusy()} onChange={(on) => void m.setChat(on)} />}
         </If>
       </SettingRow>
       <If when={m.chat().phase === "unsupported"}>
-        <ProblemNote tone="warning" text="This Metro server doesn't support web search in personal Chat yet." testID="websearch-chat-unsupported" />
+        <ProblemNote flush tone="warning" text="This Metro server doesn't support web search in personal Chat yet." testID="websearch-chat-unsupported" />
       </If>
       <If when={m.chat().phase === "error"}>
-        <ProblemNote text={m.chatError() ?? "Couldn't load the personal Chat setting from this server."} testID="websearch-chat-error"
+        <ProblemNote flush text={m.chatError() ?? "Couldn't load the personal Chat setting from this server."} testID="websearch-chat-error"
           action={<Action label="Reload" testID="websearch-chat-reload" onPress={() => void m.readChat()} />} />
       </If>
     </SettingsGroup>

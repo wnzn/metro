@@ -11,7 +11,7 @@
 > Use the verified prebuilt files and installers from the corresponding
 > published release; see [Install](install.md#check-a-download).
 
-**Settings → About & updates** shows the app's version, build and install
+**Settings → About & Updates** shows the app's version, build and install
 type, the connected server, update status, last check, and release notes
 when available. **Check for updates** is manual; automatic checks are on
 by default for release builds, shortly after startup and then about daily.
@@ -27,9 +27,9 @@ release, not just a newer version string.
 
 | Install type | What Metro does |
 | --- | --- |
-| Managed Linux desktop | **Update to … → Download and verify** downloads and verifies the signed checksums and archive against the pinned Sigstore workflow identity. **Restart now** starts the trial. Metro can roll back when safe; uncertain recovery blocks startup instead of overwriting live data. The bundled runner updates with the app. |
-| Windows ZIP installed by the Windows script (since 0.6.5) | **Update to … → Download and verify → Restart now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
-| Windows MSI (since 0.6.5) | **Update to … → Download and verify → Restart now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
+| Managed Linux desktop | **Update to … → Download and verify** downloads and verifies the signed checksums and archive against the pinned Sigstore workflow identity. **Restart Now** starts the trial. Metro can roll back when safe; uncertain recovery blocks startup instead of overwriting live data. The bundled runner updates with the app. |
+| Windows ZIP installed by the Windows script (since 0.6.5) | **Update to … → Download and verify → Restart Now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
+| Windows MSI (since 0.6.5) | **Update to … → Download and verify → Restart Now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
 | macOS | Update manually with the verified archive and installer. See [macOS installation](install.md#desktop-on-macos). |
 | Portable copy (including an extracted Windows ZIP) | Shows an official download link. Metro doesn't overwrite a portable folder. |
 | Older, unmigrated Linux install | Shows an official download link. Metro doesn't silently migrate old install locks. |
@@ -65,7 +65,7 @@ doesn't restore the database or downgrade the MSI automatically. If the
 new app never reaches that point, the backup stays.
 
 If Windows Installer fails and Metro confirms the old version is intact,
-**About & updates** shows the failure. Check again to retry. If Metro
+**About & Updates** shows the failure. Check again to retry. If Metro
 asks you to restart Windows, restart Windows, then open Metro again.
 If Windows Installer is still working when you start Metro, Metro closes
 without opening the workspace. Start it again when the installer has
@@ -114,7 +114,7 @@ or credentials.
   image. The app does not control Docker.
 - A release server checks daily by default (`METRO_UPDATE_CHECK=off`
   disables it; the bundled local server has it off). It can put a verified
-  operator notice in `/admin`, **About & updates** and its logs, and
+  operator notice in `/admin`, **About & Updates** and its logs, and
   exposes it to org admins at `GET /v1/server/update`. It doesn't download
   or install a server update.
 
