@@ -370,19 +370,26 @@ fn no_choice_can_equal_contain_or_sit_inside_a_chats_default_folder() {
 }
 
 #[test]
-fn a_dedicated_runner_never_serves_a_chat() {
+fn a_dedicated_runner_never_serves_a_chat_with_or_without_a_chosen_folder() {
     let w = world();
-    let mut chat = job("j1", "workspace.list", json!({}), "c-chat");
-    chat["scope"] = json!("chat");
-    let srv = scripted(vec![chat]);
-    let mut r = runner(&srv.url, &w, DEDICATED, &[]);
-    run_all(&mut r, 1);
-    let res = results(&srv);
-    assert!(
-        !ok(&res[0]) && out(&res[0]).contains("never serves a Chat"),
-        "{}",
-        out(&res[0])
+    let mut plain = job("j1", "workspace.list", json!({}), "c-chat");
+    plain["scope"] = json!("chat");
+    let mut chosen = with_folder(
+        job("j2", "workspace.list", json!({}), "c-chat"),
+        &w.home.join("a"),
+        &[],
     );
+    chosen["scope"] = json!("chat");
+    let srv = scripted(vec![plain, chosen]);
+    let mut r = runner(&srv.url, &w, DEDICATED, &[]);
+    run_all(&mut r, 2);
+    for res in results(&srv) {
+        assert!(
+            !ok(&res) && out(&res).contains("never serves a Chat"),
+            "{}",
+            out(&res)
+        );
+    }
 }
 
 #[test]

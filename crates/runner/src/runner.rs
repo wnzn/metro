@@ -240,6 +240,10 @@ impl Runner {
     /// default folder instead.
     fn run_job(&self, job: &Job) -> ToolResult {
         let tasks = self.tasks.as_ref();
+        // A dedicated token never serves a Chat, with or without a chosen folder.
+        if job.chat && matches!(self.dispatch, Dispatch::Dedicated(_)) {
+            return ToolResult::err("refusing job: a dedicated runner never serves a Chat");
+        }
         let Some((policy, cfg)) = &self.folders else {
             return if job.folder.is_some()
                 || job.chat
@@ -266,11 +270,7 @@ impl Runner {
             // A Chat that chose nothing works in its own default folder
             // (`spaces/<its scope id>/`, private), like a Space; a chosen one
             // that can't be used never gets here (the server fails a stale
-            // choice, and `open` refuses an unusable one). A dedicated token
-            // never serves a Chat.
-            None if job.chat && matches!(self.dispatch, Dispatch::Dedicated(_)) => {
-                ToolResult::err("refusing job: a dedicated runner never serves a Chat")
-            }
+            // choice, and `open` refuses an unusable one).
             None => self.dispatch.run(job, tasks),
         }
     }

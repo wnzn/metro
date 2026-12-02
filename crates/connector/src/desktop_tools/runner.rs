@@ -612,7 +612,8 @@ fn as_others(folders: &BTreeMap<String, PathBuf>) -> Vec<(String, PathBuf)> {
 
 /// What a job says about its folder: the one its assignment chose (the
 /// server holds it), the other assignments' folders for the overlap check,
-/// and whether it is a Chat's (which has no default folder).
+/// and whether it is a Chat's (its default folder is `spaces/<scope id>/`, and
+/// it has no `folders.json` entry to honour).
 pub struct Choice<'a> {
     pub chat: bool,
     pub folder: Option<&'a str>,
