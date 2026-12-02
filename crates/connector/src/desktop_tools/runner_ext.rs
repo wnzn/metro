@@ -584,23 +584,9 @@ mod platform {
         let mut cmd = tokio::process::Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .env_clear()
+            .envs(crate::windows_env::inherited())
             .current_dir(dir_path)
             .creation_flags(CREATE_NO_WINDOW);
-        for name in [
-            "PATH",
-            "USERPROFILE",
-            "LANG",
-            "SystemRoot",
-            "windir",
-            "ComSpec",
-            "PATHEXT",
-            "TEMP",
-            "TMP",
-            "APPDATA",
-            "LOCALAPPDATA",
-        ] {
-            super::super::shell::keep(&mut cmd, name);
-        }
         cmd.envs(env);
         cmd
     }

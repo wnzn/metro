@@ -205,10 +205,26 @@ MCP server that hasn't started yet and two skills).
 the command, at most 16 KiB with no NUL character. The runner runs
 `/bin/sh -c <command>` (Windows, built-in runner only: `cmd.exe /d /s /c`)
 with the Space's root as its working folder, in its own process group, with
-stdin closed. The environment is cleared except `PATH`, `HOME`, `LANG`,
-`TERM=dumb` and `METRO_SPACE_ROOT` (on Windows, `USERPROFILE` instead of
-`HOME`, plus `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `TEMP` and
-`TMP`); no Metro token is passed. The result looks like this:
+stdin closed. The environment is cleared, then `TERM=dumb` and
+`METRO_SPACE_ROOT` are set. On Unix the runner keeps `PATH`, `HOME` and
+`LANG`. In Metro 0.7.3 on Windows, `USERPROFILE` replaces `HOME` and
+the runner also keeps `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`,
+`TEMP` and `TMP`. No Metro token is passed.
+
+**In the source, not released:** On Windows, foreground commands and
+background tasks keep only the following inherited variables when set:
+`SystemDrive`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `PATH`, `TEMP`,
+`TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`,
+`APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`,
+`ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
+`CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`,
+`PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `NUMBER_OF_PROCESSORS`
+and `LANG`. Built-in MCP servers and the private **Use locally** server
+share this Windows allowlist. MCP servers still take their configured
+non-secret variables, and the local server still keeps its existing
+locale, certificate and proxy settings.
+
+The foreground result looks like this:
 
 ```text
 exit: <code | signal N>
