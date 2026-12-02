@@ -97,7 +97,7 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.press("id:space-settings-tab:agents");
   await app.waitFor(`id:agent:${a.id}`);
   await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
-  await app.waitFor(`id:agent:${a.id} >> text:Propose Page Changes`);
+  await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
   expect(app.shows("id:agent-tools:web >> text:Read Web Pages")).toBe(true);

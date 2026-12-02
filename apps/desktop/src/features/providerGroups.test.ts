@@ -98,11 +98,11 @@ test("each way says how you sign in, where it runs, who pays, and that it starts
     scope: "Only you, until you share it",
   });
   expect(byId("device-claude-code").billing).toBe("Anthropic API billing on your key (not a Pro or Max sign-in)");
-  expect(byId("openai")).toMatchObject({ method: "API Key", variant: "OpenAI Responses", where: "Key stored encrypted on the server", billing: "Billed to the key's account" });
-  expect(byId("custom")).toMatchObject({ method: "Approved Endpoint", where: "Called by the server", billing: "Whoever runs the endpoint" });
+  expect(byId("openai")).toMatchObject({ method: "API key", variant: "OpenAI Responses", where: "Key stored encrypted on the server", billing: "Billed to the key's account" });
+  expect(byId("custom")).toMatchObject({ method: "Approved endpoint", where: "Called by the server", billing: "Whoever runs the endpoint" });
   // The packaged app sets device connections up itself: no helper names.
-  expect(describePath(CATALOG.find((p) => p.id === "device-openai-compatible")!, { packaged: true }).method).toBe("Your Endpoint, From This Computer");
-  expect(byId("device-openai-compatible")).toEqual({ method: "Your Endpoint, via metro-connector", variant: null, where: "On your device", billing: "Whoever runs the endpoint", scope: "Only you, until you share it" });
+  expect(describePath(CATALOG.find((p) => p.id === "device-openai-compatible")!, { packaged: true }).method).toBe("Your endpoint, from this computer");
+  expect(byId("device-openai-compatible")).toEqual({ method: "Your endpoint, via metro-connector", variant: null, where: "On your device", billing: "Whoever runs the endpoint", scope: "Only you, until you share it" });
 });
 
 test("two ways of one provider never read the same: a chat API key and an embeddings API key say which", () => {

@@ -99,7 +99,7 @@ test("Speech to text lists all three ways; a server on this computer is set up i
   // On this computer: the form in Model connections, then setup here.
   await app.press("id:stt-add-device");
   await app.waitFor("id:device-form");
-  expect(text(app)).toContain("On This Computer");
+  expect(text(app)).toContain("On this computer");
   await app.clear("id:provider-name");
   await app.type("id:provider-name", "Desk Whisper");
   await app.press("id:provider-create-device");
@@ -256,7 +256,7 @@ test("the web app lists the way on this computer as available in the desktop app
   await app.press("id:provider-capability:speech");
   await app.waitFor("id:provider:device-speech");
   expect(app.shows("id:provider:device-openai-compatible")).toBe(false);
-  expect(text(app)).toContain("Text to speech on this computer");
+  expect(text(app)).toContain("Text to Speech on This Computer");
   await app.press("id:provider:device-speech");
   await app.waitFor("id:device-form-desktop-only");
   expect(app.shows("id:provider-create-device")).toBe(false);

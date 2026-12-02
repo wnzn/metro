@@ -530,7 +530,7 @@ function ConnectionDetails(props: {
     const p = provider();
     if (!p) return c().providerId;
     const d = describePath(p, { packaged: packaged() });
-    return `${vendorOf(p).name} · ${d.method}${d.variant ? ` (${d.variant})` : ""}`;
+    return `${vendorOf(p).name} · ${titleCase(d.method)}${d.variant ? ` (${d.variant})` : ""}`;
   };
   const listingDetail = () => {
     const l = modelListings()[c().id];
