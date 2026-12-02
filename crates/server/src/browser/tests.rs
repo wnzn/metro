@@ -1739,3 +1739,29 @@ async fn using_a_tab_refuses_unknown_blank_and_other_agents_tabs_before_asking()
     app.abort();
     assert!(seen.lock().unwrap().iter().all(|(op, _)| op == "tabs"));
 }
+
+#[tokio::test]
+async fn open_tabs_need_a_desktop_that_has_them() {
+    let state = state().await;
+    // A 0.7.4 desktop (no local_sites in its claim) would never answer these.
+    let (app, seen) = fake_app_tabs(&state, "alice", |_| "approve", PUBLIC_HOST, open_tabs());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ctx = chat_ctx(&state, "alice");
+    for (tool, args) in [(TABS, json!({})), (USE_TAB, json!({"tab": "t1"}))] {
+        let err = ctx.call(tool, args).await.unwrap_err().to_string();
+        assert!(err.contains("too old for them"), "{err}");
+    }
+    // Its other tools are unaffected.
+    ctx.call(OPEN, json!({"url": "https://example.com/"}))
+        .await
+        .unwrap();
+    app.abort();
+    assert_eq!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .map(|(op, _)| op.as_str())
+            .collect::<Vec<_>>(),
+        ["approve", "open"]
+    );
+}

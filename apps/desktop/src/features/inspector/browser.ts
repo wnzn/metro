@@ -1,11 +1,17 @@
-// The Web tab's browser: a few private tabs for the person, and the agent's
-// tab for each run that uses the browser (Metro's `browser_*` tools). The
+// The Web tab's browser: private tabs for the person (no limit), and the
+// agent's tab for each run that uses the browser (Metro's `browser_*` tools). The
 // server relays each tool call to this app as a job (see browserHost.ts);
 // this module runs it on the agent's tab, which is an ordinary tab in the
 // Web tab the person watches live.
 //
-// - One agent tab per run. The first approved open selects it. Later
+// - One current agent tab per run. The first approved open selects it. Later
 //   jobs require it to stay in the foreground and never select it for the user.
+// - An agent can also take one of the person's own open tabs (`browser_tabs`,
+//   `browser_use_tab`; consent follows their browser policy, decided by the
+//   host in browserHost.ts). The binding is memory only: Take over pauses it,
+//   Release or the run's end drops it, and the tab stays open either way.
+//   `browser_open` never navigates a borrowed tab: it releases it and opens a
+//   new agent tab.
 // - Take over pauses the agent: its jobs wait up to 20 s for Release, then
 //   fail with `taken_over`. While the person browses, nothing of theirs is
 //   sent anywhere.
@@ -27,7 +33,6 @@ import { checkPage, exactOrigin, privateAgentHost } from "./addresses";
 import { bridgeAbandon, bridgeCall, bridgeMessage } from "./bridge";
 import type { BridgeView } from "./bridge";
 
-export const MAX_TABS = 4;
 /** How long an agent job waits for the person to release a tab they took over. */
 export const TAKE_OVER_WAIT_MS = 20_000;
 /** How long a job waits for its tab's web view to be on screen. */
@@ -47,8 +52,13 @@ export type BrowserTab = {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** The run driving it; null for the person's own tab. */
-  agent: { runId: string; name: string } | null;
+  /**
+   * The run driving it; null for the person's own tab. `done`: that run has
+   * ended (the tab stays, marked, until closed or taken by another run).
+   */
+  agent: { runId: string; name: string; done?: boolean } | null;
+  /** The person opened it and an agent run took it (`browser_use_tab`). */
+  borrowed: boolean;
   /** The person took it over: the agent waits. */
   takenOver: boolean;
   /** The agent is acting on it right now. */
@@ -64,13 +74,15 @@ export type BrowserTab = {
 export type ApprovalRequest = {
   jobId: string;
   approvalId: string;
-  kind: "origin";
+  kind: "origin" | "tab";
+  /** `kind: "tab"`: the open tab and the title it shows. */
+  tab?: { id: string; title: string };
   /** The page the agent asked to open there. */
   url: string;
   /** The exact origin proposed for this run (the URL's own). */
   origin: string;
   agent: string;
-  /** Whether this is a private development site. */
+  /** Whether this is a local or private site (Local and Private Sites). */
   privateSite: boolean;
 };
 
@@ -109,6 +121,8 @@ const navSeq = new Map<string, number>();
 const controlSeq = new Map<string, number>();
 const snapshots = new Map<string, { seed: number; token: string }>();
 const guards = new Map<string, readonly string[]>();
+/** The tab each run acts on now (a run's borrowed tab, else its own agent tab). */
+const boundTab = new Map<string, string>();
 // Stay blocked even if NSH goes back after a refused navigation. Only an
 // explicit address load starts over; a late history event cannot unblock.
 const blocked = new Set<string>();
@@ -146,15 +160,12 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the person's tabs
 
-export const CLOSE_A_TAB = "All four browser tabs are open. Close a tab first.";
-
-/** Opens a tab without replacing anyone's existing tab. */
-export function openTab(src = "", agent: BrowserTab["agent"] = null, mounted = true): string | null {
+/** Opens a tab without replacing anyone's existing tab. There is no limit; tabs stay until closed. */
+export function openTab(src = "", agent: BrowserTab["agent"] = null, mounted = true): string {
   const list = untracked(tabs);
-  if (list.length >= MAX_TABS) return null;
   const id = `t${nextTab++}`;
   src ||= "about:blank";
-  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, takenOver: false, busy: false, notice: null, error: null, mounted };
+  const t: BrowserTab = { id, src, url: src === "about:blank" ? "" : src, title: "", loading: src !== "about:blank", canGoBack: false, canGoForward: false, agent, borrowed: false, takenOver: false, busy: false, notice: null, error: null, mounted };
   batch(() => {
     tabs.set([...list, t]);
     activeTabId.set(id);
@@ -179,6 +190,7 @@ function forget(id: string) {
   views.delete(id);
   snapshots.delete(id);
   guards.delete(id);
+  for (const [run, bound] of boundTab) if (bound === id) boundTab.delete(run);
   blocked.delete(id);
   navSeq.delete(id);
   controlSeq.delete(id);
@@ -196,7 +208,7 @@ function invalidateDocument(id: string) {
 /** Loads `url` in tab `id` (the address bar). */
 export function go(id: string, url: string) {
   const t = tab(id);
-  if (!t || !checkPage(url, t.agent ? guards.get(id) ?? [] : null).ok) return;
+  if (!t || !checkPage(url, guardOf(t)).ok) return;
   invalidateDocument(id);
   blocked.delete(id);
   patch(id, { src: url, url, title: "", loading: true, notice: null, error: null });
@@ -240,15 +252,55 @@ export function resetBrowser() {
   });
 }
 
-/** A finished run's visible page stays, without its accumulated grants. */
+/**
+ * A finished run's visible page stays, without its accumulated grants. A tab
+ * it borrowed goes back to the person (it was theirs and stays open); the
+ * agent's own tab keeps its badge, marked as that run's, until closed.
+ */
 export function forgetRunOrigins(run: string) {
+  boundTab.delete(run);
   for (const t of untracked(tabs)) {
     if (t.agent?.runId !== run) continue;
+    if (t.borrowed) { releaseTab(t.id); continue; }
     const allowed = guards.get(t.id) ?? [];
     const current = approvedOrigin(t.url, allowed);
     guards.set(t.id, current ? [current] : []);
     snapshots.delete(t.id);
+    patch(t.id, { agent: { ...t.agent, done: true } });
   }
+}
+
+/** Where a tab may navigate: the person's own tab anywhere, an agent's tab only inside its run's origins (a taken-over borrowed tab is the person's again). */
+function guardOf(t: BrowserTab): readonly string[] | null {
+  if (!t.agent) return null;
+  if (t.borrowed && t.takenOver) return null;
+  return guards.get(t.id) ?? [];
+}
+
+/** The tab `run` acts on, if any (never a finished run's). */
+export function agentTabOf(run: string): BrowserTab | undefined {
+  const list = untracked(tabs);
+  const bound = boundTab.get(run);
+  return list.find(t => t.id === bound && t.agent?.runId === run)
+    ?? [...list].reverse().find(t => t.agent?.runId === run && !t.agent.done);
+}
+
+/** The run's own (not lent) agent tab that's on `origin`, if any. */
+function ownTabAt(run: string, origin: string): BrowserTab | undefined {
+  return [...untracked(tabs)].reverse().find(t => t.agent?.runId === run && !t.agent.done && !t.borrowed
+    && approvedOrigin(t.url || t.src, [origin]) === origin);
+}
+
+/** Ends an agent's use of a tab it borrowed (the tab stays open, the person's again). */
+export function releaseTab(id: string) {
+  const t = tab(id);
+  if (!t?.agent) return;
+  invalidateControl(id);
+  for (const [run, bound] of boundTab) if (bound === id) boundTab.delete(run);
+  guards.delete(id);
+  snapshots.delete(id);
+  patch(id, { agent: null, borrowed: false, takenOver: false, busy: false, notice: null });
+  wake(releaseWaiters, id);
 }
 
 // ---------------------------------------------------------------- what the web view reports
@@ -287,7 +339,7 @@ export function navigated(id: string, e: WebViewNavigation): boolean {
   const t = tab(id);
   if (!t) return true;
   invalidateDocument(id);
-  const check = checkPage(e.url, t.agent ? guards.get(id) ?? [] : null);
+  const check = checkPage(e.url, guardOf(t));
   if (!check.ok) {
     blocked.add(id);
     const view = views.get(id);
@@ -496,18 +548,87 @@ const ACTION_ERRORS = ["unknown_ref", "no_page", "not_editable", "credential_fie
 
 const ref = (r: unknown) => typeof r === "string" && /^e\d{1,7}$/.test(r) ? r : null;
 
+/** A tab as the person's strip names it; page-controlled text, so bounded. */
+function tabLabel(t: BrowserTab): string {
+  if (t.title) return t.title.slice(0, 160);
+  try { return t.url ? new URL(t.url).host : ""; } catch { return ""; }
+}
+
+/** `browser_tabs`: every open tab, with who has it (no page text, ever). */
+function listTabs(runId: string): JobAnswer {
+  const out = untracked(tabs).map(t => {
+    const owner = !t.agent || t.agent.done ? "person" : t.agent.runId === runId ? "this_run" : "agent";
+    let origin = "";
+    try { const u = new URL(t.url); if (u.protocol === "http:" || u.protocol === "https:") origin = u.origin; } catch { /* blank */ }
+    return { id: t.id, title: tabLabel(t), origin, owner, ...(owner === "agent" ? { agent: t.agent!.name.slice(0, 64) } : {}) };
+  });
+  return { ok: true, response: { v: 1, tabs: out } };
+}
+
+/**
+ * `browser_use_tab`: bind one of the person's open tabs to the run, once its
+ * origin is among the origins the host authorized (explicitly, or by Allow
+ * always). The origin must be the one the server asked consent for.
+ */
+async function useTab(job: Job, runId: string, origins: readonly string[], watching: () => boolean): Promise<JobAnswer> {
+  const req = job.request;
+  const id = typeof req.tab === "string" ? req.tab : "";
+  const t = tab(id);
+  if (!t) return fail("no_tab");
+  if (t.agent && !t.agent.done && t.agent.runId !== runId) return fail("tab_in_use");
+  const origin = approvedOrigin(t.url, origins);
+  if (!origin || origin !== req.origin) return fail("no_page");
+  if (t.loading || t.error || !t.mounted || blocked.has(id)) return fail("no_page");
+  if (t.busy) return fail("busy");
+  if (!watching()) return fail("hidden");
+  const name = typeof req.agent === "string" && req.agent.trim() ? req.agent.trim().slice(0, 64) : "Agent";
+  // The run's earlier borrowed tab goes back to the person; its own agent tab stays.
+  const previous = agentTabOf(runId);
+  if (previous && previous.id !== id && previous.borrowed) releaseTab(previous.id);
+  guards.set(id, origins);
+  invalidateControl(id);
+  snapshots.delete(id);
+  boundTab.set(runId, id);
+  batch(() => {
+    patch(id, { agent: { runId, name }, borrowed: t.borrowed || !t.agent || !!t.agent.done, takenOver: false, notice: null });
+    activeTabId.set(id);
+    listShown.set(false);
+  });
+  // Console messages are kept from the next one on (a tab the agent opens has
+  // the buffer from its start). Best effort: the binding doesn't depend on it.
+  const view = views.get(id);
+  if (view && t.url) void bridgeCall(view, `(function(){ ${CONSOLE_SCRIPT} return { installed: true }; })()`, t.url, () => tab(id)?.agent?.runId === runId).catch(() => {});
+  const bound = tab(id);
+  return { ok: true, response: { v: 1, url: bound?.url ?? t.url, title: bound?.title ?? t.title } };
+}
+
 /** Runs one agent job on its run's tab. */
 export async function runJob(job: Job, watching?: () => boolean, shown: () => boolean = () => true): Promise<JobAnswer> {
   const req = job.request;
   if (job.op === "approve") return askApproval(job);
   const runId = typeof req.run_id === "string" ? req.run_id : "";
   if (!runId) return fail("failed");
+  // Listing needs no page and no foreground view: only titles and origins.
+  if (job.op === "tabs") return listTabs(runId);
   if (!watching?.()) return fail("hidden");
   const g = (req.guard as { origins?: unknown } | undefined)?.origins;
   const origins = Array.isArray(g) ? g.filter((o): o is string => typeof o === "string") : [];
   const url = typeof req.url === "string" ? req.url : "";
+  if (job.op === "use_tab") return origins.length ? useTab(job, runId, origins, () => watching()) : fail("no_page");
   if (!origins.length || job.op === "open" && !approvedOrigin(url, origins)) return fail("no_page");
-  const existing = untracked(tabs).find(t => t.agent?.runId === runId);
+  let existing = agentTabOf(runId);
+  if (job.op === "open") {
+    const target = approvedOrigin(url, origins)!;
+    // Opening a page never navigates a tab the person lent: the agent moves
+    // on to a tab of its own and the person gets theirs back.
+    if (existing?.borrowed) { releaseTab(existing.id); existing = undefined; }
+    // A site the run already has a tab on is that tab; another site gets a
+    // tab of its own (there is no limit on tabs).
+    const current = existing;
+    existing = ownTabAt(runId, target);
+    // Going back to another tab of its own selects it, as opening one does.
+    if (existing && existing.id !== current?.id) batch(() => { activeTabId.set(existing!.id); listShown.set(false); });
+  }
   if (!existing && job.op !== "open") return fail("no_page");
   if (existing?.busy) return fail("busy");
   // A new tab starts at the approved page itself (its web view's first
@@ -515,17 +636,20 @@ export async function runJob(job: Job, watching?: () => boolean, shown: () => bo
   // never reached the site (NSH 0.6.1, WebKitGTK 2.54), so open failed.
   // It mounts (and so loads) only once its page is on screen (act).
   const id = existing?.id ?? openTab(job.op === "open" ? url : "", { runId, name: typeof req.agent === "string" ? req.agent : "Agent" }, false);
-  if (!id) return fail("tabs_full");
+  boundTab.set(runId, id);
   if (!existing) listShown.set(false);
   patch(id, { busy: true });
+  const still = () => tab(id)?.agent?.runId === runId;
   try {
     if (existing?.takenOver) {
       const released = await waitOn(releaseWaiters, id, TAKE_OVER_WAIT_MS, () => !tab(id)?.takenOver);
       if (!released) return fail("taken_over");
       if (!tab(id)) return fail("closed");
+      // Released for good (a borrowed tab handed back) while it waited.
+      if (!still()) return fail("no_page");
     }
     guards.set(id, origins);
-    return await act(id, job, () => watching() && shown(), origins, url, !existing);
+    return await act(id, job, () => watching() && shown() && still(), origins, url, !existing);
   } finally {
     if (tab(id)) patch(id, { busy: false });
   }
@@ -669,7 +793,7 @@ const APPROVAL_ID = /^[A-Za-z0-9_-]{1,128}$/;
  */
 export function approvalRequest(job: Job): ApprovalRequest | null {
   const r = job.request;
-  if (r.kind !== "origin" || typeof r.approval_id !== "string" || !APPROVAL_ID.test(r.approval_id)) return null;
+  if ((r.kind !== "origin" && r.kind !== "tab") || typeof r.approval_id !== "string" || !APPROVAL_ID.test(r.approval_id)) return null;
   const exact = exactOrigin(r.origin);
   if (!exact.ok || exact.origin !== r.origin) return null;
   if (typeof r.url !== "string" || !checkPage(r.url, null).ok) return null;
@@ -677,15 +801,16 @@ export function approvalRequest(job: Job): ApprovalRequest | null {
   try { url = new URL(r.url); } catch { return null; }
   if (url.origin !== exact.origin) return null;
   const privateSite = privateAgentHost(url.hostname);
-  return {
-    jobId: job.id,
-    approvalId: r.approval_id,
-    kind: "origin",
-    url: url.href,
-    origin: exact.origin,
-    agent: typeof r.agent === "string" && r.agent.trim() ? r.agent.trim().slice(0, 64) : "An agent",
-    privateSite,
-  };
+  const agent = typeof r.agent === "string" && r.agent.trim() ? r.agent.trim().slice(0, 64) : "An agent";
+  if (r.kind === "tab") {
+    // Only a tab that is still open, still at the origin the agent asked
+    // about, and not another run's, is worth asking about.
+    const id = typeof r.tab === "string" && /^t\d{1,9}$/.test(r.tab) ? r.tab : "";
+    const t = id ? tab(id) : null;
+    if (!t || (t.agent && !t.agent.done && t.agent.runId !== r.run_id) || approvedOrigin(t.url, [exact.origin]) !== exact.origin) return null;
+    return { jobId: job.id, approvalId: r.approval_id, kind: "tab", tab: { id, title: tabLabel(t) }, url: t.url, origin: exact.origin, agent, privateSite };
+  }
+  return { jobId: job.id, approvalId: r.approval_id, kind: "origin", url: url.href, origin: exact.origin, agent, privateSite };
 }
 
 async function askApproval(job: Job): Promise<JobAnswer> {

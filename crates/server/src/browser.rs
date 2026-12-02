@@ -1924,6 +1924,14 @@ impl BrowserContext {
             .map(|s| (s.public_always, s.local_sites))
             .unwrap_or((false, false));
         let auto = mode == Mode::PublicAlways && setup_public;
+        // Open tabs need a desktop that has them; an older one would never
+        // answer, so say so now instead of timing out.
+        if matches!(call.op, "tabs" | "use_tab") && !setup_local {
+            let text = format!(
+                "The browser couldn't use open tabs: {whose} Metro desktop app is too old for them. Ask them to update it. Check {SETTINGS}."
+            );
+            return Err(self.fail(tool, text, "unsupported").await);
+        }
         if call.op == "tabs" {
             let answer = self.list_tabs(tool, &grant, &host, &whose).await?;
             self.event(

@@ -1,13 +1,16 @@
 // Settings → Web search → Agent browser: the person's own browser policy.
 // The browser is always their own Metro desktop app, so they alone choose
-// and approve: Off, Ask every time, or Allow always for public HTTPS,
-// with an override per Space, plus the personal
-// Chat opt-in (off by default). Agents also need `browser` in their tools,
-// which only the Space owner turns on.
+// and approve: Off, Ask every time, or Allow always, with an override per
+// Space, plus the personal Chat opt-in (on by default). Agents also need
+// `browser` in their tools, which only the Space owner turns on.
+//
+// Local and Private Sites (on by default, 0.7.5, with a per-Space override):
+// localhost, private-network and Tailscale addresses follow that same
+// policy. Off, only a site saved on this device can ask.
 //
 // On the desktop it also shows whether this computer is Ready (and why
-// not), and optional saved sites on this device. Private origins need
-// local configuration, but listing a site approves no run.
+// not), and optional saved sites on this device. Listing a site approves
+// no run.
 
 import { signal } from "nsh";
 import { BROWSER_MODES } from "../api/browser";
@@ -36,7 +39,7 @@ export type BrowserStatus = { state: "ready" | "off" | "checking"; reason: strin
  * without them.
  */
 export function agentBrowserStatus(input: {
-  webApp: boolean; supported: boolean | null; host: HostStatus; prefs: Pick<BrowserPrefs, "mode" | "spaces"> | null;
+  webApp: boolean; supported: boolean | null; host: HostStatus; prefs: (Pick<BrowserPrefs, "mode" | "spaces"> & { localSites?: boolean }) | null;
   prefsFailed?: boolean;
 }): BrowserStatus {
   if (input.webApp) return { state: "off", reason: "The agent browser runs only in the Metro desktop app." };
@@ -53,7 +56,8 @@ export function agentBrowserStatus(input: {
   }
   if (input.host !== "serving" || input.supported !== true) return { state: "checking", reason: "Checking this computer’s web view." };
   const some = p.mode === "off" ? " in Spaces where it’s enabled" : "";
-  return { state: "ready", reason: `Agents you allow can browse public HTTPS sites${some}, under your policy below.` };
+  const local = p.localSites ? " and sites on this computer or your network" : "";
+  return { state: "ready", reason: `Agents you allow can browse public HTTPS sites${local}${some}, under your policy below.` };
 }
 
 const STATUS_BADGE = {
@@ -76,7 +80,7 @@ function SiteList() {
   };
   return (
     <SettingRow stacked testID="browser-sites" label="Saved Sites"
-      description="Public HTTPS sites don’t need to be saved. To let an agent ask to open a private development site you control, add its exact address here. This list stays on this computer; saving a site does not approve it.">
+      description="Sites don’t need to be saved. With Local and Private Sites off, an agent can still ask to open a site you save here by its exact address. This list stays on this computer; saving a site does not approve it.">
       <If when={browserSites().length} else={
         <Label variant="caption" color="muted" testID="browser-sites-empty">No saved sites.</Label>
       }>
@@ -159,11 +163,18 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
           <>
             <SettingRow stacked label="When an Agent Wants Your Browser"
               description={p().publicAlwaysSupported
-                ? "Ask every time: approve each site once per run. Allow always: agents can open any public HTTPS site without asking, including sites a page links to. What agents type or open can send parts of your conversation to those sites. Private sites still ask. Off: agents get no browser."
+                ? "Ask every time: approve each site once per run, and each open tab an agent wants to use. Allow always: agents can open any public HTTPS site, and local and private sites while Local and Private Sites is on, without asking, including sites a page links to. They can also act in any tab you have open, including ones you’re signed in to. What agents type or open can send parts of your conversation to those sites. Off: agents get no browser."
                 : "Ask every time: approve each exact site once per run. Off: agents get no browser."}>
               <SegmentedControl accessibilityLabel="When an agent wants your browser" testID="browser-mode" options={modes(p()).map(m => ({ value: m, label: LABELS[m], testID: `browser-mode:${m}` }))}
                 value={askMode(p().mode)} disabled={busy()} onChange={mode => void save(c => c.setBrowserPrefs({ mode }))} />
             </SettingRow>
+            <If when={p().localSitesSupported}>
+              <SettingRow label="Local and Private Sites" testID="browser-local-row"
+                description="On by default. Agents can open localhost, addresses on your network (192.168.x.x, 10.x.x.x), .local and .lan names and Tailscale (.ts.net) sites over http or https, under the policy above. That reaches routers, admin pages and dev servers on this computer’s network. Off: only a site you save below can ask.">
+                <Toggle label="Local and Private Sites" testID="browser-local-sites" checked={p().localSites} disabled={busy()}
+                  onChange={on => void save(c => c.setBrowserPrefs({ localSites: on }))} />
+              </SettingRow>
+            </If>
             <SettingRow label="Allow the Browser in Personal Chat" description="On by default. The Chat agent follows your browser policy above.">
               <Toggle label="Allow the Browser in Personal Chat" testID="browser-chat-opt-in" checked={p().personalChat} disabled={busy()}
                 onChange={on => void save(c => c.setBrowserPrefs({ personalChat: on }))} />
@@ -178,6 +189,18 @@ export function AgentBrowserSettings(props: { focusTitle?: boolean }) {
                 </SettingRow>
               )}
             </Each>
+            <If when={p().localSitesSupported}>
+              <Each of={spaces()} key={s => s.id}>
+                {s => (
+                  <SettingRow label={`Local and Private Sites in ${s().name}`} description="Your choice for agents in this Space; only you can change it.">
+                    <Picker accessibilityLabel={`Local and Private Sites in ${s().name}`} testID={`browser-local-space:${s().id}`} disabled={busy()}
+                      items={[{ value: INHERIT, label: `As above (${p().localSites ? "On" : "Off"})` }, { value: "on", label: "On" }, { value: "off", label: "Off" }]}
+                      value={p().localSpaces[s().id] === undefined ? INHERIT : p().localSpaces[s().id] ? "on" : "off"}
+                      onChange={v => void save(c => c.setBrowserSpaceLocalSites(s().id, v === "on" ? true : v === "off" ? false : null))} />
+                  </SettingRow>
+                )}
+              </Each>
+            </If>
             <If when={!isWebApp()}><SiteList /></If>
             <Label variant="caption" color="muted" testID="browser-settings-privacy">
               People who can read the conversation can see the agent’s addresses and actions, not what it types. Don’t share credentials or private links. The WebView is not a network sandbox.

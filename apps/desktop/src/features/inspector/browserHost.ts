@@ -14,11 +14,13 @@
 
 import { lifecycle, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
+import { localSitesFor } from "../../api/browser";
 import type { BrowserCapability, BrowserClaim, BrowserJob, BrowserPrefs } from "../../api/browser";
 import { isWebApp } from "../../platform";
 import { apiClient, onSessionEnd, onSessionStart, sessionGuard } from "../../store";
 import { checkPage, exactOrigin, privateAgentHost } from "./addresses";
-import { browserVisible, closeTab, forgetRunOrigins, jobGone, pageOnScreen, resetBrowser, revealBrowser, runJob, tabs } from "./browser";
+import { agentTabOf, browserVisible, closeTab, forgetRunOrigins, jobGone, pageOnScreen, releaseTab, resetBrowser, revealBrowser, runJob, tabs } from "./browser";
+import type { BrowserTab } from "./browser";
 import { bridgeSupport } from "./bridge";
 import { browserSitesReady, isBrowserSite } from "./browserSites";
 
@@ -165,11 +167,23 @@ const allowsAutomatic = (prefs: BrowserPrefs, space: string | null) =>
   space === null ? prefs.personalChat && prefs.mode === "public_always"
     : (prefs.spaces[space] ?? prefs.mode) === "public_always";
 
+/** Whether the page a tab shows is on this computer or its network (Local and Private Sites). */
+function privateTab(t: BrowserTab): boolean {
+  try { return privateAgentHost(new URL(t.url || t.src).hostname); } catch { return false; }
+}
+
 function applyBrowserPolicy(prefs: BrowserPrefs) {
   for (const [id, policy] of automaticTabs) {
     const tab = untracked(tabs).find(t => t.id === id);
-    if (!tab) automaticTabs.delete(id);
-    else if (!allowsAutomatic(prefs, policy.space) && !tab.takenOver) {
+    // Gone, or no longer an agent's (a borrowed tab already handed back is the person's).
+    if (!tab || !tab.agent) { automaticTabs.delete(id); continue; }
+    const allowed = allowsAutomatic(prefs, policy.space) && (!privateTab(tab) || localSitesFor(prefs, policy.space));
+    if (allowed) continue;
+    if (tab.borrowed) {
+      // The person's own tab stays open: only the agent's use of it ends.
+      automaticTabs.delete(id);
+      releaseTab(id);
+    } else if (!tab.takenOver) {
       automaticTabs.delete(id);
       closeTab(id);
     }
@@ -196,6 +210,8 @@ onSessionStart(() => {
     configured: true,
     supported: untracked(browserSupported) === true,
     publicAlways: true,
+    // This app enforces Local and Private Sites itself.
+    localSites: true,
   });
   const ready = () => canServe(capability());
   void bridgeSupport().then(async supported => {
@@ -215,8 +231,10 @@ onSessionStart(() => {
  * Local consent, bound to this desktop session, the run and one exact
  * canonical origin. An approval needs a well-formed exact origin matching
  * its URL, the app in use, an explicit Approve and the Web tab still shown;
- * only private origins must be configured. Automatic authorization uses
- * only public HTTPS and rechecks the current policy before each job. The
+ * a local or private origin needs Local and Private Sites on (else a saved
+ * site). Automatic authorization (Allow always) covers public HTTPS and,
+ * while that setting is on, local and private origins, and rechecks the
+ * current policy before each job. The
  * host still fences all jobs to the exact origins and foreground tab.
  */
 export function browserJobs(
@@ -240,19 +258,29 @@ export function browserJobs(
     if (job.op === "approve") {
       const exact = exactOrigin(job.request.origin);
       const target = exact.ok && exact.origin === job.request.origin ? exact.origin : "";
-      if (!target || job.request.kind !== "origin" || origin(job.request.url) !== target || !able() || !active() || editingPolicy) {
+      if (!target || (job.request.kind !== "origin" && job.request.kind !== "tab") || origin(job.request.url) !== target || !able() || !active() || editingPolicy) {
         return deny;
       }
       const privateSite = privateAgentHost(new URL(target).hostname);
+      // Local and Private Sites on: a local site follows the policy like a
+      // public one, so it can ask without being saved. Off (or the setting
+      // can't be read): only a site saved on this computer may ask, and the
+      // refusal names the setting.
+      let savedNeeded = false;
       if (privateSite) {
-        await browserSitesReady;
-        if (!privateConfigured(target)) return { ok: false, error: "private_not_configured" };
+        const space = typeof job.request.space_id === "string" ? job.request.space_id : null;
+        const prefs = await readPrefs?.().catch(() => null);
+        savedNeeded = !prefs || !localSitesFor(prefs, space);
+        if (savedNeeded) {
+          await browserSitesReady;
+          if (!privateConfigured(target)) return { ok: false, error: "private_not_configured" };
+        }
         if (!able() || !active() || editingPolicy) return deny;
       }
       const before = generation();
       const answer = await runJob(job);
       if (answer.ok && answer.response.decision === "approve" && able() && active() && visible() && generation() === before) {
-        if (privateSite && !privateConfigured(target)) return { ok: false, error: "private_not_configured" };
+        if (privateSite && savedNeeded && !privateConfigured(target)) return { ok: false, error: "private_not_configured" };
         const origins = approved.get(run) ?? new Set<string>();
         origins.add(target);
         approved.delete(run);
@@ -264,6 +292,8 @@ export function browserJobs(
     }
     if (!able()) return UNAVAILABLE;
     if (!active()) return { ok: false, error: "hidden" };
+    // The tab list is only titles and origins: no page, no foreground needed.
+    if (job.op === "tabs") return runJob(job);
     const before = generation();
     const publicGuard = job.request.public_always as { origins?: unknown; space_id?: unknown } | undefined;
     if (!visible() && publicGuard === undefined) return { ok: false, error: "hidden" };
@@ -274,7 +304,9 @@ export function browserJobs(
         || (publicGuard.space_id !== null && typeof publicGuard.space_id !== "string")) return changed;
       for (const o of publicGuard.origins) {
         const check = exactOrigin(o);
-        if (!check.ok || check.origin !== o || !o.startsWith("https://") || privateAgentHost(new URL(o).hostname)) return changed;
+        // Public sites are https; local and private ones (Local and Private
+        // Sites, checked below) may also be http.
+        if (!check.ok || check.origin !== o || (!o.startsWith("https://") && !privateAgentHost(new URL(o).hostname))) return changed;
         auto.add(o);
       }
       const prefs = await readPrefs?.().catch(() => null);
@@ -283,6 +315,7 @@ export function browserJobs(
       scope = publicGuard.space_id;
       applyBrowserPolicy(prefs);
       if (!allowsAutomatic(prefs, scope)) return changed;
+      for (const o of auto) if (privateAgentHost(new URL(o).hostname) && !localSitesFor(prefs, scope)) return changed;
     }
     const allowed = approved.get(run);
     const proposed = (job.request.guard as { origins?: unknown } | undefined)?.origins;
@@ -295,8 +328,8 @@ export function browserJobs(
     if (auto.size) {
       // Only the first automatic open can reveal the Web tab, never a
       // later action in a tab the requester has hidden or switched away from.
-      if (!visible() && job.op === "open" && watching()
-        && !untracked(tabs).some(t => t.agent?.runId === run) && revealBrowser()) {
+      if (!visible() && watching() && (job.op === "use_tab" || job.op === "open" && !agentTabOf(run))
+        && revealBrowser()) {
         const until = Date.now() + 1_000;
         while (!visible() && watching() && Date.now() < until) await new Promise(r => setTimeout(r, 25));
       }
@@ -304,9 +337,16 @@ export function browserJobs(
     if (!watching() || !visible()) return { ok: false, error: "hidden" };
     const updateTabPolicy = () => {
       for (const id of automaticTabs.keys()) if (!untracked(tabs).some(t => t.id === id)) automaticTabs.delete(id);
-      const tab = untracked(tabs).find(t => t.agent?.runId === run);
+      const tab = agentTabOf(run);
       if (!tab) return;
       const current = origin(tab.url || tab.src);
+      if (tab.borrowed) {
+        // A tab the person lent follows this job's grant: automatic (so a
+        // withdrawn policy hands it back) or explicitly approved.
+        if (auto.has(current)) automaticTabs.set(tab.id, { space: scope });
+        else automaticTabs.delete(tab.id);
+        return;
+      }
       if (allowed?.has(current)) automaticTabs.delete(tab.id);
       else if (auto.has(current)) automaticTabs.set(tab.id, { space: scope });
     };
@@ -318,6 +358,8 @@ export function browserJobs(
   return Object.assign(serve, {
     runs: () => [...new Set([...approved.keys(), ...untracked(tabs).flatMap(t => {
       const policy = automaticTabs.get(t.id);
+      // A lent tab's run is reported so the server can say when it ends.
+      if (t.agent && t.borrowed && !t.agent.done) return [t.agent.runId];
       return t.agent && policy && !policy.finished ? [t.agent.runId] : [];
     })])],
     forget: (runs: string[]) => {

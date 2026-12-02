@@ -3,15 +3,20 @@
 // - The list: this conversation's web searches, the pages agents read and
 //   the https links in its messages. Nothing loads until the person
 //   presses one (or types an address); then it opens in a tab here.
-// - The browser: up to four tabs with Back, Forward, Reload, an address bar
-//   and Open in browser. Each tab is its own private session. Tabs belong
-//   to this app, not to a conversation: they stay as the person moves
-//   around, and go when they sign out.
+// - The browser: any number of tabs (the strip scrolls) with Back, Forward,
+//   Reload, an address bar and Open in browser. Each tab is its own private
+//   session. Tabs belong to this app, not to a conversation: they stay as
+//   the person moves around until they close them, and go when they sign out.
 // - The agent's tab: an agent run that uses the browser (`browser_*` tools)
 //   drives a tab here, live. It's marked, says which agent is using it, and
 //   Take over pauses the agent until Release. Its approvals show above the
 //   tabs with the full origin, and the person's choice answers them: Allow
 //   for this run, or Don't allow. Neither choice saves the site.
+// - A lent tab: an agent can ask to use one of the person's own open tabs
+//   (`browser_use_tab`). The approval card names the tab (title and
+//   address); while it's lent the tab wears the agent's badge. Take over
+//   pauses the agent (Resume continues), Release hands the tab back; the tab
+//   stays open either way.
 // - Expand and Restore (a floating inspector only, saved on this device):
 //   Expand fills the conversation's transcript area with the inspector
 //   while the Web tab shows; the composer stays. The pages are native views
@@ -38,8 +43,8 @@ import { BrowserFrame, BrowserTabStrip, EntryRow, ExactOrigin, InspectorPinned, 
 import { httpsLink } from "../../ui/pageMarkdown";
 import { addressFromInput } from "./addresses";
 import {
-  activeTabId, approvals, attachView, back, browserSlot, browserVisible, CLOSE_A_TAB, closeTab, CONSOLE_SCRIPT, decide, forward, go, listShown,
-  loadFailed, MAX_TABS, navigated, openTab, pageMessage, release, reload, takeOver, tabs,
+  activeTabId, approvals, attachView, back, browserSlot, browserVisible, closeTab, CONSOLE_SCRIPT, decide, forward, go, listShown,
+  loadFailed, navigated, openTab, pageMessage, release, releaseTab, reload, takeOver, tabs,
 } from "./browser";
 import type { ApprovalRequest, BrowserTab } from "./browser";
 import { askWebView, webViewAvailable } from "./state";
@@ -69,7 +74,7 @@ export function WebTab(props: { events: readonly RoomEvent[]; covered: boolean; 
   const showTabs = () => browsing() && tabs().length > 0 && !listShown();
   const open = (url: string) => {
     if (!browsing()) { void openInBrowser(url); return; }
-    if (!openTab(url)) { announce(CLOSE_A_TAB); return; }
+    openTab(url);
     listShown.set(false);
   };
   return (
@@ -189,12 +194,18 @@ function ApprovalCard(props: { request: ApprovalRequest }) {
   const r = () => props.request;
   const id = () => r().approvalId;
   const origin = () => approvalOrigin(r());
-  const message = () => r().privateSite
-    ? `${r().agent} wants to open and interact with this private development site while you watch. Allow it only if you control the site. This approval ends with the run.`
+  const tab = () => r().kind === "tab" ? r().tab ?? null : null;
+  const message = () => tab()
+    ? `${r().agent} wants to use your open tab and act in it while you watch: read the page, click and type. Anything you're signed in to there is in reach. This approval ends with the run, and the tab stays open.`
+    : r().privateSite
+    ? `${r().agent} wants to open and interact with this site on this computer or your network while you watch. Allow it only if you control the site. This approval ends with the run.`
     : `${r().agent} wants to open and interact with pages at this exact address while you watch. This approval ends with the run and does not save the site.`;
   return (
-    <Banner tone="warning" variant="inline" testID={`browser-approval:${id()}`} title="Let the agent browse this site?">
+    <Banner tone="warning" variant="inline" testID={`browser-approval:${id()}`} title={tab() ? "Let the agent use this open tab?" : "Let the agent browse this site?"}>
       <Column gap={2}>
+        <If when={tab()}>
+          {t => <Label variant="caption" testID={`browser-approval-tab:${id()}`}>{t().title || "Untitled tab"}</Label>}
+        </If>
         <If when={origin()} else={<Label variant="caption" testID={`browser-approval-origin:${id()}`}>Site address unavailable</Label>}>
           {o => <ExactOrigin origin={o()} testID={`browser-approval-origin:${id()}`} />}
         </If>
@@ -228,9 +239,9 @@ function Browser(props: { covered: boolean; expand: WebExpand }) {
   };
   return (
     <Column grow testID="web-browser">
-      <BrowserTabStrip testID="browser-tabs" accessibilityLabel="Browser tabs" active={active()?.id ?? null} canAdd={tabs().length < MAX_TABS}
-        tabs={tabs().map(t => ({ id: t.id, title: tabTitle(t), agent: !!t.agent, working: t.busy }))}
-        onSelect={activeTabId.set} onClose={closeTab} onNew={() => { if (!openTab()) announce(CLOSE_A_TAB); }} />
+      <BrowserTabStrip testID="browser-tabs" accessibilityLabel="Browser tabs" active={active()?.id ?? null}
+        tabs={tabs().map(t => ({ id: t.id, title: tabTitle(t), agent: !!t.agent && !t.agent.done, working: t.busy }))}
+        onSelect={activeTabId.set} onClose={closeTab} onNew={() => { openTab(); }} />
       <If when={active()}>
         {t => {
           const locked = () => !!t().agent && !t().takenOver;
@@ -273,12 +284,25 @@ function tabTitle(t: BrowserTab): string {
 
 function AgentBar(props: { tab: BrowserTab }) {
   const t = () => props.tab;
+  const name = () => t().agent!.name;
+  // A tab the person lent keeps their page: Release hands it back for good,
+  // Take over only pauses the agent, and Resume lets it carry on.
+  const lent = () => t().borrowed && !t().agent!.done;
   return (
     <Banner tone={t().takenOver ? "warning" : "agent"} variant="bar" testID="browser-agent-bar"
       message={t().takenOver
-        ? `You took over. ${t().agent!.name} waits until you release this tab.`
-        : t().busy ? `${t().agent!.name} is using this tab.` : `Agent tab · ${t().agent!.name}`}
-      action={t().takenOver
+        ? lent() ? `You took over. ${name()} waits until you resume or release this tab.` : `You took over. ${name()} waits until you release this tab.`
+        : t().busy ? `${name()} is using this tab.` : lent() ? `Your tab · lent to ${name()}` : `Agent tab · ${name()}`}
+      action={lent()
+        ? (
+          <Row gap={1}>
+            <If when={t().takenOver} else={<Action label="Take over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />}>
+              <Action label="Resume" variant="secondary" compact testID="browser-resume" onPress={() => release(t().id)} />
+            </If>
+            <Action label="Release" variant="ghost" compact testID="browser-lent-release" onPress={() => releaseTab(t().id)} />
+          </Row>
+        )
+        : t().takenOver
         ? <Action label="Release" variant="secondary" compact testID="browser-release" onPress={() => release(t().id)} />
         : <Action label="Take over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />} />
   );

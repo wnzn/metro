@@ -1,6 +1,8 @@
 // Optional exact origins on this computer only, plus the legacy read-only
-// environment list. Listing a private origin makes it eligible to ask;
-// listing a public origin changes neither readiness nor approval policy.
+// environment list. With Local and Private Sites off, listing a private
+// origin makes it eligible to ask; with it on (the default) local sites need
+// no listing. Listing a public origin changes neither readiness nor approval
+// policy.
 
 import { computed, signal, Storage, untracked } from "nsh";
 import proc from "process";
