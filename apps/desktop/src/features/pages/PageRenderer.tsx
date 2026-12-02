@@ -2,7 +2,7 @@ import { computed, signal } from "nsh";
 import type { ActionKind, PageValues, PageSpec } from "../../api/pages";
 import { Action, Badge, Column, Disclosure, Divider, Label, Row, Surface } from "../../ui";
 import type { Tone } from "../../ui";
-import { PageBlockFrame, PageChart, PageGrid, PageGridCell, PageMarkdown, PageProgress, PageTable } from "../../ui/pageBlocks";
+import { PageBlockFrame, PageChart, PageGrid, PageAnswer, PageGridCell, PageMarkdown, PageProgress, PageTable } from "../../ui/pageBlocks";
 import { capabilityOf, number, planPage, str } from "./renderPlan";
 import type { PlanBlock } from "./renderPlan";
 
@@ -138,8 +138,8 @@ function BlockBody(props: { node: PlanBlock; interactions: Interactions }) {
             <Badge tone={item().status.tone ?? "agent"} label={item().status.label} />
             <Label variant="meta">{item().metadata}</Label>
           </Row>
-          <If when={n().document}>
-            {document => <PageMarkdown document={document()} onLink={props.interactions.readOnly ? undefined : props.interactions.onLink} />}
+          <If when={n().documents}>
+            {documents => <PageAnswer documents={documents()} onLink={props.interactions.readOnly ? undefined : props.interactions.onLink} />}
           </If>
           <If when={item().error}>{t => <Label color="warning">{t()}</Label>}</If>
         </>}</If>
@@ -160,9 +160,14 @@ function BlockBody(props: { node: PlanBlock; interactions: Interactions }) {
                 <Column grow gap={1}>
                   <Label variant="strong">{item().title || "Untitled"}</Label>
                   <If when={n().type === "MessageFeed"} else={<Label variant="meta">{item().metadata}</Label>}>
-                    <If when={n().messages?.[index()]}>{document =>
-                      <PageMarkdown document={document()} onLink={props.interactions.readOnly ? undefined : props.interactions.onLink} />
-                    }</If>
+                    <>
+                      <If when={n().messages?.[index()]}>{document =>
+                        <PageMarkdown document={document()} onLink={props.interactions.readOnly ? undefined : props.interactions.onLink} />
+                      }</If>
+                      <If when={n().answerDocuments?.[index()]}>{documents =>
+                        <PageAnswer documents={documents()} onLink={props.interactions.readOnly ? undefined : props.interactions.onLink} />
+                      }</If>
+                    </>
                   </If>
                 </Column>
                 <If when={status().label && status().label !== "—"}><Badge tone={status().tone ?? "neutral"} label={status().label} /></If>

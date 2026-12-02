@@ -742,7 +742,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
         when={failure()}
         else={
           <If when={event().text.trim().length > 0}>
-            <If when={event().kind === "message" || event().kind === "agent"}
+            <If when={event().kind === "message" || event().kind === "agent" || event().kind === "thread"}
               else={<FoldableText text={event().text} mono={tone() === "runner"} stateKey={disclosureKey(disclosureScope(), event().id, "all")} />}>
               <MentionedBody event={event()} sid={spaceId()} pieces={pieces()} stateKey={disclosureKey(bodyScope(), event().id, "all")} />
             </If>

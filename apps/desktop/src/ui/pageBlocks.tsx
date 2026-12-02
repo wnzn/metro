@@ -126,6 +126,13 @@ export function PageMarkdown(props: { document: TextViewDocument; onLink?: (url:
   }} />;
 }
 
+/** An agent's answer on a page, whole: one view per chunk (see ./messageMarkdown), stacked. */
+export function PageAnswer(props: { documents: readonly TextViewDocument[]; onLink?: (url: string) => void }) {
+  return <Column>
+    <Each of={props.documents} key="index">{document => <PageMarkdown document={document()} onLink={props.onLink} />}</Each>
+  </Column>;
+}
+
 export function PageCode(props: { value: string; readOnly?: boolean; onChange?: (value: string) => void; diagnostics?: EditorDiagnostic[] }) {
   return <Editor class="min-h-[240px] flex-1 rounded-(--radius-sm) border border-border bg-background"
     testID="page-code" accessibilityLabel="Page TSX source" language="tsx" value={props.value} readOnly={props.readOnly} autoFocus={!props.readOnly}

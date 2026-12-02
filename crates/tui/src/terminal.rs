@@ -425,19 +425,7 @@ impl Frame<'_> {
                         .map(|(i, line)| (if i == 0 { tone } else { Tone::Strong }, line)),
                 );
                 let text = redact(&entry.text, self.secret);
-                let limit = 16 * 1024;
-                lines.extend(
-                    wrap(
-                        &text[..text.floor_char_boundary(text.len().min(limit))],
-                        width,
-                    )
-                    .0
-                    .into_iter()
-                    .map(|line| (Tone::Plain, line)),
-                );
-                if text.len() > limit {
-                    lines.push((Tone::Strong, "[entry display truncated]".into()));
-                }
+                lines.extend(body_lines(&text, &entry.kind, width));
                 lines.push((Tone::Plain, String::new()));
             }
             if lines.is_empty() && app.transcript_status.is_empty() {
@@ -577,6 +565,29 @@ fn single_line(text: &str, secret: &str) -> String {
         .collect()
 }
 
+/// The wrapped body of one transcript entry. An agent's reply is the
+/// message: every line of it is reachable by scrolling. Other entries keep
+/// the display bound.
+fn body_lines(text: &str, kind: &str, width: usize) -> Vec<(Tone, String)> {
+    let limit = if kind == "agent" {
+        usize::MAX
+    } else {
+        16 * 1024
+    };
+    let mut lines: Vec<(Tone, String)> = wrap(
+        &text[..text.floor_char_boundary(text.len().min(limit))],
+        width,
+    )
+    .0
+    .into_iter()
+    .map(|line| (Tone::Plain, line))
+    .collect();
+    if text.len() > limit {
+        lines.push((Tone::Strong, "[entry display truncated]".into()));
+    }
+    lines
+}
+
 fn wrap(text: &str, width: usize) -> (Vec<String>, usize, usize) {
     wrap_at(text, width, None)
 }
@@ -614,6 +625,22 @@ fn wrap_at(text: &str, width: usize, at: Option<usize>) -> (Vec<String>, usize, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_agent_reply_shows_in_full_and_other_entries_keep_the_bound() {
+        let text = (0..6000).map(|i| format!("line {i}\n")).collect::<String>();
+        assert!(text.len() > 32 * 1024);
+        let agent = super::body_lines(&text, "agent", 40);
+        assert!(agent.iter().any(|(_, l)| l == "line 5999"));
+        assert!(!agent.iter().any(|(_, l)| l.contains("truncated")));
+        let message = super::body_lines(&text, "message", 40);
+        assert!(!message.iter().any(|(_, l)| l == "line 5999"));
+        assert!(
+            message
+                .iter()
+                .any(|(_, l)| l == "[entry display truncated]")
+        );
+    }
+
     use super::*;
 
     #[test]
