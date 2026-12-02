@@ -197,7 +197,7 @@ registered runner with or without the sandbox, and the
 whether each command runs. Without `METRO_SANDBOX=docker` a command runs
 as the runner's user and can read and change every Space's directory under
 `METRO_WORKSPACE`, and anything else that user can reach. Before you choose
-**Always allow** or **Any Space member** for a runner that serves several
+**Allow All** or **Any Space Member** for a runner that serves several
 Spaces, consider that a member of one Space could then reach the others.
 With the sandbox, the command sees only its own Space's directory.
 

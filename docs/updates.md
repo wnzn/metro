@@ -27,9 +27,9 @@ release, not just a newer version string.
 
 | Install type | What Metro does |
 | --- | --- |
-| Managed Linux desktop | **Update to … → Download and verify** downloads and verifies the signed checksums and archive against the pinned Sigstore workflow identity. **Restart Now** starts the trial. Metro can roll back when safe; uncertain recovery blocks startup instead of overwriting live data. The bundled runner updates with the app. |
-| Windows ZIP installed by the Windows script (since 0.6.5) | **Update to … → Download and verify → Restart Now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
-| Windows MSI (since 0.6.5) | **Update to … → Download and verify → Restart Now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
+| Managed Linux desktop | **Update to … → Download and Verify** downloads and verifies the signed checksums and archive against the pinned Sigstore workflow identity. **Restart Now** starts the trial. Metro can roll back when safe; uncertain recovery blocks startup instead of overwriting live data. The bundled runner updates with the app. |
+| Windows ZIP installed by the Windows script (since 0.6.5) | **Update to … → Download and Verify → Restart Now** stages the verified ZIP beside the current version and tries the new version before switching. Metro can roll back when safe. Start Metro from Start or from `<root>\Metro.exe`, which starts the current version. Older script installs need the one-time update below. |
+| Windows MSI (since 0.6.5) | **Update to … → Download and Verify → Restart Now** closes Metro, runs Windows Installer, and starts Metro again. It keeps the install folder and choices. See [MSI updates](#msi-updates). |
 | macOS | Update manually with the verified archive and installer. See [macOS installation](install.md#desktop-on-macos). |
 | Portable copy (including an extracted Windows ZIP) | Shows an official download link. Metro doesn't overwrite a portable folder. |
 | Older, unmigrated Linux install | Shows an official download link. Metro doesn't silently migrate old install locks. |

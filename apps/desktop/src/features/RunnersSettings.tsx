@@ -264,13 +264,13 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
   const panels = (
     <Column gap={2}>
       <If when={canRotate()}>
-        <ConfirmInline testID={`rotate-runner:${r().id}`} confirmLabel="Rotate token"
+        <ConfirmInline testID={`rotate-runner:${r().id}`} confirmLabel="Rotate Token"
           message={impactText("rotate", r(), scope(), props.installed)} scopeKey={scope()}
           open={confirming() === "rotate"} onOpenChange={(open) => changeConfirmation("rotate", open)} returnFocus={() => menuNode}
           busyLabel="Rotating…" busy={runnerBusy() === `rotate:${r().id}`} disabled={busy()}
           onConfirm={() => void rotateRunner(r().id)} />
       </If>
-      <ConfirmInline testID={`delete-runner:${r().id}`} confirmLabel="Delete runner"
+      <ConfirmInline testID={`delete-runner:${r().id}`} confirmLabel="Delete Runner"
         message={impactText("delete", r(), scope())} scopeKey={scope()}
         open={confirming() === "delete"} onOpenChange={(open) => changeConfirmation("delete", open)} returnFocus={() => menuNode}
         busyLabel="Deleting…" busy={runnerBusy() === `delete:${r().id}`}
@@ -445,7 +445,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
       </If>
       <ConfirmInline testID={`runner-update:${r().id}`}
         triggerLabel={eligible() || confirmOpen() ? (failure() || error() ? "Try Again…" : "Update…") : ""}
-        confirmLabel="Update runner" variant="primary" scopeKey={confirmationKey()}
+        confirmLabel="Update Runner" variant="primary" scopeKey={confirmationKey()}
         open={confirmOpen()} onOpenChange={open => void changeConfirmation(open)}
         disabled={checkingTasks() || !eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"
         message={`${r().name} downloads ${intent()?.target} from GitHub, verifies the signature itself and restarts. ${taskWarning()}`}

@@ -124,7 +124,7 @@ separate runner or real vendor
 - **Device connection in the app:** **Settings → Model Connections →
   Connect this device** asked for consent before pairing, and no device
   token was ever shown or entered. A test endpoint offered two models, and
-  only the approved one was listed by **Test connection** and used. The
+  only the approved one was listed by **Test Connection** and used. The
   agent answered through it, and kept answering after signing out and
   after a full restart.
 - **Local tools:** turned on separately for two Spaces from **Manage**.
@@ -213,11 +213,11 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
     overlapping another Space's chosen folder are refused. Nothing is
     moved. A chosen folder that stops working shows why on its row and
     fails that Space's jobs visibly; there's no fallback to the default.
-  - **Shell mode.** **Settings → Runners → Shell Commands** sets **Off**,
-    **Ask every time** (default), **Ask when Decisions flags it** or
-    **Always allow**, and who approves, **Runner owner** (default) or
-    **Any Space member**, with a per-Space override or **Inherit**.
-    **Always allow** applies only while the runner is attached to exactly
+  - **Shell mode.** **Settings → Runners → Shell Commands** sets **Deny All**,
+    **Ask Every Time** (default), **Decisions Checks** or **Allow All**,
+    and who approves, **Runner Owner** (default) or **Any Space Member**,
+    with a per-Space override or **Inherit**.
+    **Allow All** applies only while the runner is attached to exactly
     one attachment (a Space, or a Chat in the unreleased source). Members
     see the effective policy, read-only, under **Space Settings → Runner →
     Shell Commands**.
@@ -356,7 +356,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   acknowledgement is labelled "agent", and screen readers hear who reacted.
   Reactions are folded from `reaction` events and are never shown as
   transcript lines.
-- **Test runner** (every member, in **Space settings → Runner**):
+- **Test Runner** (every member, in **Space settings → Runner**):
   lists the workspace on this Space's runner; no model is used. It runs the
   deterministic `workspace.list` and posts the listing in the room you have
   open in that Space. It is offered only while the Space has a runner
@@ -424,7 +424,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   holds **Index** (or **Index again**), and **Delete…** for the uploader or
   the Space owner, which asks first. On this page, the top search box searches
   documents and media. The media model is chosen in **Settings › Model
-  providers › Documents & media**. See [docs/library.md](../../docs/library.md).
+  Choices › Documents & Media**. See [docs/library.md](../../docs/library.md).
 - **Scheduled tasks** (sidebar): **New task** creates a schedule. Each card
   has **Edit**, and **History**, **Pause**/**Resume** and **Delete…** in
   its **More** menu. See [docs/schedules.md](../../docs/schedules.md).
@@ -458,7 +458,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   model routing on or off there, and your default model in the Space and per
   agent, each with its thinking level when the model offers levels.
   **Members** shows the roster, and **Runner** shows the assignment and
-  **Test runner**. Only the owner manages members and the assignment.
+  **Test Runner**. Only the owner manages members and the assignment.
   See [Space settings](../../docs/released-0.5.0.md#space-settings).
 
 Chat, Search, Library and Scheduled tasks are your own pages, outside every
@@ -535,11 +535,10 @@ by automated tests. Windows and macOS weren't checked.
     name) renames it in place, <kbd>Return</kbd> saves and <kbd>Esc</kbd>
     cancels. A Sign in with ChatGPT connection shares only a bring-your-own
     preset: each person signs in with their own account.
-    Released in 0.3.2, this page also holds **Documents &
-    media**: **Index and search with** picks your media model (only
-    media-capable connections), and **Where your files go** says what Index
-    and search send, and to whom.
-  - **Model choices:** use-case routing is off by default and only applies
+  - **Model Choices** holds **Documents & Media**: **Index and Search with**
+    picks your media model (only media-capable connections), and
+    **Where Your Files Go** says what Index and search send, and to whom.
+    Use-case routing is off by default and only applies
     to your own runs. Pick a **Decisions** connection, an **embeddings model** for
     search, and a **fallback answer model**. Each picker offers only models of
     its capability that you own or that are shared with you, grouped by whose
@@ -592,7 +591,7 @@ that conversation has loaded.
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
     **Settings → Web Search → Agent Browser** shows this desktop's readiness
     and saved sites. Public HTTPS browsing without a saved site and
-    **Allow always** for public HTTPS are available since 0.7.3. In the
+    **Allow Always** for public HTTPS are available since 0.7.3. In the
     source after 0.7.4 (not released): **Local and Private Sites** (on by
     default, per Space override), agents using one of your open tabs, and no
     limit on tabs (the strip scrolls). In 0.7.1,
@@ -687,8 +686,8 @@ contributors only, in
   from the extracted folder. `install-metro-linux.sh check-deps` names
   what's missing, and `--install-deps` (opt-in) runs that fixed package
   command through `sudo` ([install.md](../../docs/install.md#desktop-on-linux-install-metro-linuxsh)).
-- **Test connection lists models, but the agent doesn't answer.** For a
-  connection **On this computer**, **Test connection** goes through the
+- **Test Connection lists models, but the agent doesn't answer.** For a
+  connection **On This Computer**, **Test Connection** goes through the
   Metro server to this computer, which asks the vendor for its model list
   with your sign-in or key. For Sign in with ChatGPT that's an
   authenticated `GET /v1/models`. Metro then shows only the models that are
@@ -707,7 +706,7 @@ contributors only, in
   in the composer makes no vendor call. It asks the Metro server, which
   answers from what it already knows: for a device connection, the models
   you approved on that computer, as the device reported them while online
-  (not checked against the vendor; use **Test connection** for that). So
+  (not checked against the vendor; use **Test Connection** for that). So
   approve the model under **Approved models → Change…** and keep Metro open
   so the device is online. A shared connection offers the models its
   owner left enabled and available. For your own server-stored connection, **Fetch

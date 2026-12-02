@@ -79,7 +79,7 @@ test("a managed registered runner saves its default and can return a Space overr
   await app.press(`id:runner-shell:${runner.id}:toggle`);
   const s = `${runner.id}:project`;
   await app.press(`id:runner-shell-approver:${runner.id}`);
-  await app.press("text:Any Space member");
+  await app.press("text:Any Space Member");
   await pick(app, `runner-shell-mode:${runner.id}`, "off");
   await app.press(`id:runner-shell-save:${runner.id}`);
   await app.waitUntil(() => writes.length === 1);
@@ -113,7 +113,7 @@ test("organization managers do not get a Decisions option", async () => {
   // For an organization runner, "owner" is any org admin.
   await app.waitFor(`id:runner-shell-effective:${runner.id}:project >> text:Ask every time · Org admin approves`);
   await app.press(`id:runner-shell-approver:${runner.id}`);
-  await app.waitFor("text:Any Space member");
+  await app.waitFor("text:Any Space Member");
   expect(app.texts()).toContain("Org admin");
   expect(app.texts()).not.toContain("Runner owner");
   await app.keyboard.press("escape");
@@ -144,7 +144,7 @@ test("a built-in runner shows the server's effective mode and downgrade", async 
   expect(app.texts()).toContain("A built-in runner allows commands only while it serves exactly one Space, so each command asks.");
   expect(app.texts()).toContain("On a built-in runner, Allow all applies only while it serves exactly one Space.");
   await app.press(`id:runner-shell-approver:${runner.id}`);
-  await app.press("text:Any Space member");
+  await app.press("text:Any Space Member");
   await app.press(`id:runner-shell-save:${runner.id}`);
   await app.waitFor(`id:runner-shell-notice:${runner.id}`);
   expect(writes).toEqual([{ path: base, body: { shell_mode: "allow", approver: "members" } }]);

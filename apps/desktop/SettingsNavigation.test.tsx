@@ -13,8 +13,15 @@ const updateWrites = (app: App) => app.requests()
   .filter(req => req.url.startsWith(`${statusPath}/`) && req.method !== "GET")
   .map(req => req.url.slice(statusPath.length));
 
-function fixture() {
+function fixture({ compaction = false } = {}) {
   const f = world();
+  if (compaction) {
+    const route = `GET ${BASE}/v1/*`;
+    const get = f.network[route]!;
+    f.network[route] = req => new URL(req.url).pathname === "/v1/compaction"
+      ? { status: 200, body: { auto: true, at_percent: 70, min_percent: 40, max_percent: 90, default_context_tokens: 32_000 } }
+      : get(req);
+  }
   const bridge = fakeBridge(f);
   let available = false;
   const updateState = () => ({
@@ -94,6 +101,14 @@ test("the production registry reads only the open Settings page and keeps it mou
   expect(app.shows("id:about-settings")).toBe(false);
   expect(calls(app, statusPath)).toBe(2);
   expect(updateWrites(app)).toEqual(["/started"]);
+});
+
+test("Model Choices includes the embedded section titles in Title Case", async () => {
+  const app = await start(fixture({ compaction: true }));
+  await app.press("id:nav-settings");
+  await app.press("id:nav-settings:routing");
+  await app.waitFor("id:compaction-settings >> text:Conversation Summaries");
+  await app.waitFor("id:library-model >> text:Documents & Media");
 });
 
 test("a polled offer turns on and off in the wide, collapsed and compact Settings navigation", async () => {

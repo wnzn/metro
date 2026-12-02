@@ -84,7 +84,11 @@ function choices(providers: readonly CatalogProvider[]): Choice[] {
  * renders; it shows only while `needsChatModel()`. Choosing a way opens
  * Settings › Model providers on that way's form.
  */
-export function ModelOnboarding(props: { testID?: string }) {
+export function ModelOnboarding({ testID, title = "Add a model to start chatting", methodTitle = (name) => name }: {
+  testID?: string;
+  title?: string;
+  methodTitle?: (name: string) => string;
+}) {
   effect(() => {
     me();
     const editing = settingsOpen();
@@ -94,20 +98,20 @@ export function ModelOnboarding(props: { testID?: string }) {
     }));
     return () => { disposed = true; };
   });
-  const list = () => choices(catalog()?.providers ?? []);
+  const list = () => choices(catalog()?.providers ?? []).map((choice) => ({ ...choice, title: methodTitle(choice.title) }));
   const choose = (id: string) => {
     startAdding(id);
     openSettings("providers");
   };
   return (
     <If when={needsChatModel()}>
-      <SettingsGroup testID={props.testID ?? "model-onboarding"} title="Add a model to start chatting" description="Nothing can answer you yet. Connect a model you already use; it stays yours until you share it.">
+      <SettingsGroup testID={testID ?? "model-onboarding"} title={title} description="Nothing can answer you yet. Connect a model you already use; it stays yours until you share it.">
         <If when={list().length > 0} else={<Column padX={4} padY={3}><Label variant="caption" color="muted">{catalog() ? "This server offers no chat providers. Ask its operator." : "Loading the ways to connect…"}</Label></Column>}>
           <Column padX={2} padY={2}>
             <Each of={list()} key={(c) => c.id}>
               {(c) => (
                 <MethodRow
-                  testID={`${props.testID && props.testID !== "model-onboarding" ? props.testID : "onboarding"}:${c().id}`}
+                  testID={`${testID && testID !== "model-onboarding" ? testID : "onboarding"}:${c().id}`}
                   label={c().title}
                   detail={c().detail}
                   capability={{ label: "Chat", tone: CAPABILITY_TONE.chat }}

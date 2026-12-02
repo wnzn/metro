@@ -68,16 +68,16 @@ export function CompactionSettings() {
   };
   return (
     <If when={!!me() && !unsupported()}>
-      <SettingsGroup title="Conversation summaries" testID="compaction-settings"
+      <SettingsGroup title="Conversation Summaries" testID="compaction-settings"
         description="Keep earlier messages in context for agent runs you start. Saved messages stay visible in Chat and Spaces.">
         <If when={saved()} else={
-          <SettingRow label={problem() ?? "Loading summary settings…"}>
-            <If when={problem()}><Action label="Try again" onPress={() => retry.set(retry() + 1)} /></If>
+          <SettingRow label="Summary Settings" description={problem() ?? "Loading summary settings…"}>
+            <If when={problem()}><Action label="Try Again" onPress={() => retry.set(retry() + 1)} /></If>
           </SettingRow>
         }>
-          <SettingRow label="Summarize automatically"
+          <SettingRow label="Summarize Automatically"
             description="On by default. Summarizing can make one extra call to the connection answering your run. If shared, its owner can see the request.">
-            <Toggle label="Summarize automatically" testID="compaction-auto" checked={auto()} disabled={busy()}
+            <Toggle label="Summarize Automatically" testID="compaction-auto" checked={auto()} disabled={busy()}
               onChange={value => { confirmation.set(false); auto.set(value); }} />
           </SettingRow>
           <SettingRow stacked label="Summarize at" description="40–90% of the model’s context budget (70% by default). Summaries can also run when a conversation has too many messages.">
@@ -88,7 +88,7 @@ export function CompactionSettings() {
           <Column padX={4} padY={3} gap={2}>
             <If when={problem()}>{message => <Label color="danger" variant="caption">{message()}</Label>}</If>
             <If when={confirmation()}><Label color="muted" variant="caption">Summary settings saved.</Label></If>
-            <Row><Action testID="compaction-save" label="Save summary settings" busyLabel="Saving…" busy={busy()}
+            <Row><Action testID="compaction-save" label="Save Summary Settings" busyLabel="Saving…" busy={busy()}
               disabled={!dirty() || !validPercent()} onPress={() => void save()} /></Row>
           </Column>
         </If>

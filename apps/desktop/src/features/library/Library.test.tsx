@@ -227,7 +227,7 @@ test("a failed refresh never leaves a cached media model draft saveable", async 
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
   expect(lib(w, LEGACY_SELECTION, "PUT")).toHaveLength(0);
   w.l.settingsReadStatus = 200;
-  await app.press("id:library-model-error >> label:Try again");
+  await app.press("id:library-model-error >> label:Try Again");
   await app.waitUntil(() => app.enabled("id:library-model-save"));
   expect(lib(w, LEGACY_SELECTION).slice(reads).map((r) => r.user)).toEqual(["alice", "alice"]);
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);

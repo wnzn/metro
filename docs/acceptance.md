@@ -3,6 +3,25 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Settings Title Case follow-up
+
+On the 0.7.5 source after the admin merge (`8342b2b`), the TypeScript
+Settings scan checked 879 labels and 18 `SettingsPageLayout` call sites.
+It follows embedded components from both Settings modals and the app's
+registered pages. In a temporary copy, the scan rejected sentence case
+in **Conversation Summaries**, **Documents & Media**, a forwarded
+button label and a helper-built picker option, but ignored an unrelated
+Library heading. The production Settings navigation test renders both
+embedded headings in Title Case.
+
+`nsh check` passed with NSH 0.6.1. The full headless suite through
+`METRO_NSH_WORKERS=3 python3 -B ../../packaging/nsh_ci_tests.py` passed:
+1,433 tests across 105 files, with 0 failures or skips. Earlier runs
+exposed stale casing assertions, which were corrected, and one Sender
+Notices failure that did not recur in the focused or final full run.
+The 22 `metro_docs` tests passed. Packaging: 286 passed, 23 skipped,
+0 failed (41 CI-routing tests also passed on their own).
+
 ## Source only: Metro 0.7.5 release preparation
 
 These are local source checks from 2026-12-02, not a publication record.

@@ -582,7 +582,7 @@ test("org admins add organization runners; others see them but can't manage them
   await app.press(`id:rotate-runner:${org.id}`);
   await app.waitFor("text:/Spaces you belong to that use it: Side project/");
   await app.press(`id:rotate-runner:${org.id}:confirm`);
-  await app.waitFor("text:/New token for/");
+  await app.waitFor("text:/New Token for/");
   await app.waitFor("id:runner-install-method:docker-compose");
   expect(text(app)).not.toContain(org.token);
   await app.press("id:hide-runner-token");
@@ -796,7 +796,8 @@ test("a device connection: no vendor key in Metro, a masked device token with me
   expect(text(app)).not.toContain(DEVICE_SECRET);
   expect(text(app)).toContain(`metro-connector setup --profile home-gpu --server-url ${BASE} --kind device-openai-compatible`);
   expect(text(app)).toContain("metro-connector run --profile home-gpu");
-  expect(text(app)).toContain("1. Run setup.");
+  expect(text(app)).toContain("Step 1");
+  expect(text(app)).toContain("Run setup.");
   expect(text(app)).not.toContain("cargo");
 
   await app.waitFor(`id:device-status:${c.id} >> text:Paired · disconnected`);
@@ -827,7 +828,7 @@ test("a device connection: no vendor key in Metro, a masked device token with me
 
   // The one fix pairs it again; delete asks first.
   await app.press(`id:connection-fix:${c.id}`);
-  await app.waitFor("text:/New device token for/");
+  await app.waitFor("text:/New Device Token for/");
   await app.press("id:settings-close"); // closing Settings wipes it
   await openSettings(app, "providers");
   expect(text(app)).not.toContain(DEVICE_SECRET);

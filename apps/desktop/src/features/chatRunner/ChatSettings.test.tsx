@@ -166,7 +166,7 @@ test("no runner: says so, offers your runners (never a dedicated token) and atta
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/attach")!.body).toEqual({ runner_id: "r1", assignment_revision: null });
   // Attached with no folder: nothing is chosen for it.
   await app.waitFor("id:chat-folder-summary");
-  expect(text(app)).toContain("Not chosen");
+  expect(text(app)).toContain("Not Chosen");
   expect(text(app)).toContain("Choose a folder to use your Chat's workspace");
 });
 

@@ -57,8 +57,8 @@ export function CopyBlock(props: { text: string; testID: string; label: string }
   );
 }
 
-function Step(props: { n: number; text: string; children?: JSX.Element }) {
-  return <SettingRow label={`${props.n}. ${props.text}`} stacked>{props.children}</SettingRow>;
+function Step(props: { n: number; title: string; text: string; children?: JSX.Element }) {
+  return <SettingRow label={`${props.n}. ${props.title}`} description={props.text} stacked>{props.children}</SettingRow>;
 }
 
 type RunnerInstallProps = { serverUrl: string; runnerName: string; appVersion: string; dedicated?: boolean };
@@ -83,16 +83,16 @@ export function RunnerInstall(props: RunnerInstallProps) {
           <SettingRow label={`Metro Releases · ${releaseTag(props.appVersion)}`} description={`${runnerArchive(props.appVersion)} and its .sha256`}>
             <Action testID="setup-releases" label="Open Metro Releases" variant="ghost" onPress={() => void openUrl(RELEASES_URL).catch(() => {})} />
           </SettingRow>
-          <Step n={1} text="In a new setup folder, download, verify and unpack the runner:">
+          <Step n={1} title="Download the Runner" text="In a new setup folder, download, verify and unpack the runner:">
             <CopyBlock testID="setup-download" label="the download commands" text={runnerDownloadCommand(props.appVersion)} />
           </Step>
-          <Step n={2} text="In the same folder, create a private runner.token file. Open it in an editor and paste the token as its only line:">
+          <Step n={2} title="Create the Token File" text="In the same folder, create a private runner.token file. Open it in an editor and paste the token as its only line:">
             <CopyBlock testID="setup-tokenfile" label="the command that creates runner.token" text={RUNNER_TOKEN_FILE_COMMAND} />
           </Step>
-          <Step n={3} text={`Start the runner from the same folder. ${workspace()}`}>
+          <Step n={3} title="Start the Runner" text={`Start the runner from the same folder. ${workspace()}`}>
             <CopyBlock testID="setup-standalone-run" label="the command that starts the runner" text={standaloneRunCommand(props)} />
           </Step>
-          <Step n={4} text={afterStart()} />
+          <Step n={4} title={props.dedicated ? "Test the Runner" : "Attach the Runner"} text={afterStart()} />
           <If when={!props.dedicated}><SettingRow label="What It Can Do" description={RUNNER_TOOLS_NOTE} /></If>
         </SettingsGroup>
       </If>
@@ -108,27 +108,27 @@ function DockerSteps(props: RunnerInstallProps & { workspace: string; afterStart
       description={`Image ${runnerImage(props.appVersion)}, when available. Docker admins can read the container's environment.`}
       testID="setup-docker-steps"
     >
-      <Step n={1} text="In a new setup folder, create a private runner.env file:">
+      <Step n={1} title="Create the Environment File" text="In a new setup folder, create a private runner.env file:">
         <CopyBlock testID="setup-envfile" label="the command that creates runner.env" text={PRIVATE_ENV_FILE_COMMAND} />
       </Step>
-      <Step n={2} text="Open runner.env in an editor, add these lines and replace the placeholder with the token:">
+      <Step n={2} title="Add the Runner Token" text="Open runner.env in an editor, add these lines and replace the placeholder with the token:">
         <CopyBlock testID="setup-env" label="the runner.env lines" text={runnerEnvTemplate(props.serverUrl)} />
       </Step>
       <If when={compose()} else={
         <>
-          <Step n={3} text={`Start the runner in the same folder, using a named volume for its workspace. ${props.workspace}`}>
+          <Step n={3} title="Start the Runner" text={`Start the runner in the same folder, using a named volume for its workspace. ${props.workspace}`}>
             <CopyBlock testID="setup-docker" label="the docker run command" text={dockerRunCommand(props)} />
           </Step>
-          <Step n={4} text={props.afterStart} />
+          <Step n={4} title={props.dedicated ? "Test the Runner" : "Attach the Runner"} text={props.afterStart} />
         </>
       }>
-        <Step n={3} text={`Save this as compose.yaml beside runner.env. It uses a named volume for its workspace. ${props.workspace}`}>
+        <Step n={3} title="Save the Compose File" text={`Save this as compose.yaml beside runner.env. It uses a named volume for its workspace. ${props.workspace}`}>
           <CopyBlock testID="setup-compose" label="the Compose file" text={dockerComposeFile(props)} />
         </Step>
-        <Step n={4} text="Start the runner from the same folder:">
+        <Step n={4} title="Start the Runner" text="Start the runner from the same folder:">
           <CopyBlock testID="setup-compose-up" label="the docker compose command" text="docker compose up -d" />
         </Step>
-        <Step n={5} text={props.afterStart} />
+        <Step n={5} title={props.dedicated ? "Test the Runner" : "Attach the Runner"} text={props.afterStart} />
       </If>
     </SettingsGroup>
   );

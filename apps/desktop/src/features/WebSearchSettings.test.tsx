@@ -203,7 +203,7 @@ test("the complete provider list reorders with accessible controls and status; a
   expect(text(app)).toContain("No key");
   await app.press("id:websearch-enabled:exa");
   await app.waitFor("text:Exa is off.");
-  await app.press("label:Move Exa down");
+  await app.press("label:Move Exa Down");
   await app.waitFor("text:Exa moved to position 2 of 5.");
   expect(w.calls.filter((c) => c.method === "PUT").at(-1)?.providers).toEqual(defaults);
   expect(w.alice.providers.find((p) => p.id === "exa")?.enabled).toBe(false);
@@ -407,7 +407,7 @@ test("an off provider cannot be tested from Settings", async () => {
   await app.press("id:websearch-enabled:exa");
   await app.waitFor("text:Exa is off.");
   await app.press("id:websearch-menu:exa");
-  await app.waitFor("text:Enable provider to test");
+  await app.waitFor("text:Enable Provider to Test");
   expect(app.enabled("id:websearch-test:exa")).toBe(false);
   expect(w.calls.some((r) => r.path.endsWith("/test"))).toBe(false);
 });
