@@ -3,6 +3,24 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 full agent replies
+
+- The full-replies lane's server and terminal Cargo suites passed 1,151
+  tests with 0 failures and 1 ignored. Loopback model fixtures checked
+  whole stored room, thread, Chat and Chat thread replies, the whole
+  mirror in a parent room, and the incomplete notice on a provider
+  output-limit stop. Unit tests covered whole Page answer data and
+  inclusion of the last wrapped line of a terminal agent entry.
+- After merge (`2345c5b`), the full `nsh test` suite with NSH 0.6.1 and
+  `dev/node_modules` present passed 1,438 tests, 0 failed. It includes
+  a roughly 200 KB answer with fenced code, tables and lists, the last
+  line and full Copy, collapsed thinking and tools, a whole parent-room
+  mirror, and a long human message that still folds.
+- The bundled-docs check on this update passed all 22 `metro_docs` tests.
+- This does not verify every provider stop-reason mapping, or imply the
+  terminal's non-agent entries lost their display limit. Read Aloud
+  still stops at 4,096 characters. This is not a publication record.
+
 ## Source only: Metro 0.7.5 admin panel refresh
 
 - Admin lane `14eb0a4`: browser test 44 passed, `admin_users` 10 passed,

@@ -193,7 +193,8 @@ A development copy of the app run without its launcher shows no mic button.
 
 Hover a message and press **Read Aloud** (the speaker). Press it again, or
 another message's, to stop. Long messages are read up to 4,096 characters;
-code blocks and link addresses are skipped.
+code blocks and link addresses are skipped. The speech limit also applies
+when [an agent's full reply](messages.md#markdown) is visible on screen.
 
 **Read Agent Replies Aloud** (Settings → Voice → Text to Speech, off by
 default) reads new agent replies in the conversation you're viewing,

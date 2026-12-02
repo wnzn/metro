@@ -380,11 +380,13 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   turn, or a failed tool, carries a badge that stays visible while collapsed.
   One press (or Space/Return) opens every step in order: the calls with their
   arguments, the results, and any summaries the model provider shared. Very
-  long output still folds. Metro shows no chain of thought of its own. The
+  long tool output still folds. Metro shows no chain of thought of its own. The
   group stays where its first event appeared, and later steps join it
-  without moving other messages or closing it on the next poll. People's
-  messages, the agent's replies, errors and reactions stay in the transcript
-  as before. Older events without metadata each stay a separate collapsed
+  without moving other messages or closing it on the next poll. In the
+  unreleased 0.7.5 source, agent replies stay in the transcript in full
+  without folding; people's long messages retain their fold.
+  See [Messages](../../docs/messages.md#markdown). Older events without
+  metadata each stay a separate collapsed
   group, because which run they belong to is unknown.
 - **Which model answered:** a turn's `started` marker carries the route the
   server recorded (`activity.route`). When it's worth saying (a use case, a
