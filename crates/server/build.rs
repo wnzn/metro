@@ -55,11 +55,17 @@ fn main() {
         .max_by_key(|f| version(f))
         .expect("docs/ has no released-<version>.md")
         .to_string();
+    // Release candidates can have draft notes before a release exists.
+    let newest_is_draft = std::fs::read_to_string(dir.join(&newest))
+        .unwrap_or_else(|e| panic!("reading docs/{newest}: {e}"))
+        .lines()
+        .next()
+        .is_some_and(|title| title.ends_with("(draft)"));
 
     let mut out = String::new();
     writeln!(
         out,
-        "/// The current release's notes, the only `released-*.md` bundled."
+        "/// The newest release notes (possibly draft), the only `released-*.md` bundled."
     )
     .unwrap();
     writeln!(out, "pub const RELEASE_NOTES: &str = {newest:?};").unwrap();
@@ -71,11 +77,11 @@ fn main() {
             continue;
         }
         let status = if *f == newest {
-            "ReleaseNotes"
+            format!("ReleaseNotes {{ draft: {newest_is_draft} }}")
         } else if f == "next-source.md" {
-            "Unreleased"
+            "Unreleased".to_owned()
         } else {
-            "Current"
+            "Current".to_owned()
         };
         let path = dir.join(f);
         let path = path.to_str().expect("UTF-8 path");

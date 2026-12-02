@@ -69,6 +69,7 @@ RULES = tuple((re.compile(pattern.encode()), frozenset(segments)) for pattern, s
     # build reads them (crates/ Markdown stays a build input: include_str!).
     (r"packaging/.+\.md|\.github/.+\.md", NONE),
     (r"apps/desktop/dev/.+|ops/.+|\.gitignore|\.env\.example", NONE),
+    (r"apps/desktop/dev/check-settings-labels\.mjs", {"desktop"}),
     # Rust workspace and everything its tests and end-to-end scripts read.
     # crates/ is also the Docker build context and a release build input.
     (r"crates/.+|Cargo\.lock|rust-toolchain(?:\.toml)?", {"rust", "containers", "previews", "windows_updates"}),

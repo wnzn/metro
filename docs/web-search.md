@@ -215,7 +215,7 @@ ending in `.local`, `.lan`, `.internal` or `.home.arpa`, and Tailscale
 environment setting. They follow your policy exactly like public sites:
 **Ask every time** asks once per site and run, and **Allow always** opens
 them without asking. Turn it on or off for yourself in **Settings → Web
-search → Agent browser**, with an override for each Space (only you can
+Search → Agent Browser**, with an override for each Space (only you can
 change your own). That reaches routers, admin pages and dev servers on
 this computer's network, so turn it off if you don't want agents there.
 With it off, an agent's request for such an address is refused and the

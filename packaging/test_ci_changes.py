@@ -138,6 +138,7 @@ class SegmentTests(GitFixture):
             "examples/workspace/check.sh": only("rust"),
             "examples/workspace/README.md": only("rust"),
             "apps/desktop/App.tsx": only("desktop", "containers", "previews"),
+            "apps/desktop/dev/check-settings-labels.mjs": only("desktop"),
             "apps/desktop/src/features/Shell.tsx": only("desktop", "containers", "previews"),
             "apps/desktop/test/fakeServer.ts": only("desktop", "containers", "previews"),
             "apps/desktop/theme/theme.json": only("desktop", "containers", "previews"),
