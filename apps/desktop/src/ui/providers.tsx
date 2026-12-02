@@ -212,7 +212,7 @@ export function ProblemNote(props: { text: string; tone?: Tone; action?: JSX.Ele
   const tone = () => props.tone ?? "warning";
   return (
     <View class={cx("flex-row flex-wrap items-center gap-(--space-2) pr-(--space-4) pb-(--space-2)", props.flush ? "pl-(--space-4)" : "pl-[56px]")} testID={props.testID} role="alert">
-      <Text class={cx(textClass.xs, toneTextClass[tone()])}>{props.text}</Text>
+      <Text class={cx(textClass.xs, "min-w-0 shrink", toneTextClass[tone()])}>{props.text}</Text>
       {props.action}
     </View>
   );

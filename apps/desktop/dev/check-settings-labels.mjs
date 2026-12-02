@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { isTitleCase, titleCase } from "../src/ui/titleCase.ts";
 
 const FILES = [
+  "src/ui/settings.tsx", "src/ui/IconPicker.tsx", "src/ui/iconChoices.ts", "src/ui/providers.tsx", "src/ui/modelPicker.tsx",
+  "src/ui/runnerInstall.tsx", "src/features/TokenReveal.tsx",
   "src/features/AboutSettings.tsx", "src/features/AppearanceSettings.tsx", "src/features/BrowserSettings.tsx",
   "src/features/ModelChoicesSettings.tsx", "src/features/MonitoringSettings.tsx", "src/features/NotificationSettings.tsx",
   "src/features/ProvidersSettings.tsx", "src/features/RunnersSettings.tsx", "src/features/SettingsView.tsx",
@@ -61,6 +63,18 @@ for (const file of FILES) {
       if (sentenceLike(lit[1]) || /^[a-z]+$/.test(lit[1]) && lit[1].length < 3) continue;
       checked++;
       if (!isTitleCase(lit[1])) bad.push(`${file}: ${component} ${m[1]}={... "${lit[1]}" ...} -> "${titleCase(lit[1])}"`);
+    }
+  }
+  // Picker choices written as choice(value, "Label") and fallbacks such as `?? "No icon"` in a picker.
+  for (const m of source.matchAll(/\bchoice\([^,()]+,\s*"([^"]+)"\)/g)) {
+    if (sentenceLike(m[1])) continue;
+    checked++;
+    if (!isTitleCase(m[1])) bad.push(`${file}: choice(..., "${m[1]}") -> "${titleCase(m[1])}"`);
+  }
+  if (file.endsWith("IconPicker.tsx")) {
+    for (const m of source.matchAll(/\?\? \(?[^"\n]*?"([^"]+)"/g)) {
+      const t = m[1];
+      if (t && !sentenceLike(t) && !/^[a-z-]+$/.test(t) && !isTitleCase(t)) bad.push(`${file}: "${t}" -> "${titleCase(t)}"`);
     }
   }
   // Option, fact and tab lists: `{ ..., label: "..." }` (status chips carry a tone and are skipped).

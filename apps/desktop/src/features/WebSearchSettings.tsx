@@ -73,9 +73,11 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
         <SettingRow label="Which Device Is Used" description={webDeviceSelection} />
         <SettingRow label="If None of Your Web Devices Is Online"
           description="The tool can't run. Open Metro with web search enabled on one of your devices. Scheduled prompts can still answer without web data if their model is available." />
-        <LearnMore testID="websearch-learn">
-          <Label variant="caption">Space owners allow search and page reads separately for each agent. Metro only fetches URLs from a person's message available to the run or from a search result in that run. It doesn't check where DNS or provider redirects lead.</Label>
-        </LearnMore>
+        <Column padX={4} padY={2}>
+          <LearnMore testID="websearch-learn">
+            <Label variant="caption">Space owners allow search and page reads separately for each agent. Metro only fetches URLs from a person's message available to the run or from a search result in that run. It doesn't check where DNS or provider redirects lead.</Label>
+          </LearnMore>
+        </Column>
       </SettingsGroup>
       <If when={model.phase() === "loading"}><Label testID="websearch-loading" variant="caption">Loading web search…</Label></If>
       {/* The web app has no helper on this computer: the subtitle already says where to set it up. */}

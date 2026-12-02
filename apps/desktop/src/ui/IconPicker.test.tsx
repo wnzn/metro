@@ -13,7 +13,7 @@ test("the grouped palette uses distinct printable values within the server limit
 test("search filters grouped icons, arrows move between choices, Return selects and No icon clears", async () => {
   const app = await open("./IconPicker.fixture.tsx", { platform: "linux", width: 640, height: 720 });
   await app.press("id:open");
-  await app.waitFor("id:pick >> text:Custom icon");
+  await app.waitFor("id:pick >> text:Custom Icon");
   await app.press("id:pick");
   await app.waitFor("id:pick-search");
   await app.type("id:pick-search", "book");
