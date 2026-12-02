@@ -444,12 +444,16 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
         let presence: Value = serde_json::from_str(&claim(0).unwrap().body).unwrap();
         let offers = presence["runner"]["features"].as_array().unwrap();
         if let Some(bad) = bad {
-            // Chosen folders are served with or without background tasks.
-            assert_eq!(offers, &["folders_v1"]);
+            // Chosen folders and the Files tab are served with or without
+            // background tasks.
+            assert_eq!(offers, &["files_v1", "folders_v1"]);
             assert!(reports(&srv.requests()).is_empty());
             assert_eq!(fs::read_to_string(&journal).unwrap(), bad);
         } else {
-            assert_eq!(offers, &["tasks_v1", "folders_v1", "tasks_paged_v1"]);
+            assert_eq!(
+                offers,
+                &["tasks_v1", "files_v1", "folders_v1", "tasks_paged_v1"]
+            );
             assert!(wait_for(|| !reports(&srv.requests()).is_empty()));
         }
         let report_count = reports(&srv.requests()).len();
@@ -498,7 +502,10 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
         let presence: Value = serde_json::from_str(&claim(1).unwrap().body).unwrap();
         let offers = presence["runner"]["features"].as_array().unwrap();
         if bad.is_none() && !pending_after_crash {
-            assert_eq!(offers, &["tasks_v1", "folders_v1", "tasks_paged_v1"]);
+            assert_eq!(
+                offers,
+                &["tasks_v1", "files_v1", "folders_v1", "tasks_paged_v1"]
+            );
             assert!(wait_for(|| reports(&srv.requests()).len() > report_count));
             assert!(
                 other_state
@@ -507,7 +514,7 @@ fn startup_identity_fences_competitors_and_binds_the_journal_across_restarts() {
                     .exists()
             );
         } else {
-            assert_eq!(offers, &["folders_v1"]);
+            assert_eq!(offers, &["files_v1", "folders_v1"]);
             assert_eq!(reports(&srv.requests()).len(), report_count);
             assert!(
                 !other_state
@@ -613,7 +620,7 @@ fn a_claimed_start_runs_in_the_background_and_obeys_a_stop() {
     let claim: Value = serde_json::from_str(&claim.body).unwrap();
     assert_eq!(
         claim["runner"]["features"],
-        serde_json::json!(["tasks_v1", "tasks_paged_v1"])
+        serde_json::json!(["tasks_v1", "files_v1", "folders_v1", "tasks_paged_v1"])
     );
     assert_eq!(claim["runner"]["platform"]["os"], "linux");
     assert_eq!(claim["runner"]["platform"]["shell"], "/bin/sh");

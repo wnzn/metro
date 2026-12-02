@@ -56,6 +56,21 @@ the Space's root, and absolute paths, `..` and symlinks anywhere in the path
 are refused. It creates missing parent folders (mode 755), replaces the file
 atomically, and never writes through a hard link. It never needs approval.
 
+*In the source, not released (0.7.5).* A runner that announces `files_v1`
+in its claim's `features` (both `metro-runner` and the desktop's built-in
+runner do) also implements what the Files tab needs:
+
+- `workspace.list` entries carry `modified`, seconds since the Unix epoch.
+- `workspace.write` takes an optional `expected_sha256` (lowercase hex
+  SHA-256 of the bytes the writer opened). If the target is missing, or its
+  bytes hash differently, nothing is written and no folder is created: the
+  job fails with a message holding `[metro:file_changed]`, which the server
+  turns into a `409 file_changed`. The hash is checked through the same
+  jailed handle, and the file's identity, size and time are looked at again
+  just before the replacing rename, so a file changed in between is a
+  conflict too; what remains is the instant between that last look and the
+  rename. Agents never send it (the tool's arguments don't include it).
+
 Both tools are in the agents' default tool list: new agents, and agents
 created without an explicit list, get them. In 0.6.3, agents created
 before it keep their saved list and don't gain them; a Space owner adds

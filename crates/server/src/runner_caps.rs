@@ -231,6 +231,15 @@ pub fn folders_support_in(conn: &Connection, sid: &str) -> rusqlite::Result<Task
     })
 }
 
+/// Whether Space `sid`'s runner implements the Files tab's conflict check
+/// (`files_v1`). A runner that never reported, or none, says no.
+pub fn files_checked_write_in(conn: &Connection, sid: &str) -> rusqlite::Result<bool> {
+    let Some((key, generation)) = runner_of(conn, sid)? else {
+        return Ok(false);
+    };
+    Ok(host_in(conn, &key, generation)?.is_some_and(|h| h.features.files_v1))
+}
+
 /// [`tasks_support_in`] for a run (lane L5); a read failure reads as
 /// unsupported, so no task tools are offered.
 pub async fn tasks_support(state: &AppState, sid: &str) -> (TasksSupport, Option<Platform>) {
@@ -523,6 +532,8 @@ impl SpaceCaps {
                 "online": crate::updates::last_seen(state, &r.key).is_some_and(|(_, on)| on),
                 "platform": self.host.as_ref().and_then(|h| h.platform.as_ref()).map(Platform::to_value),
                 "tasks": tasks.as_str(),
+                // Whether a save can be checked against changes (`files_v1`).
+                "files_check": self.host.as_ref().is_some_and(|h| h.features.files_v1),
             })
         });
         let refusal = self.mcp_refusal();

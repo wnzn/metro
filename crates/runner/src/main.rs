@@ -324,11 +324,17 @@ fn main() -> ExitCode {
             return ExitCode::from(75);
         }
     };
-    // Chosen folders are served whether or not background tasks are.
+    // Tasks only with a task table; the Files tab's contract and chosen
+    // folders need none.
     let features = table
         .as_ref()
-        .map_or_else(Default::default, |_| tasks::FEATURES)
-        .and_also(metro_runner_ext::tasks::Features::FOLDERS)
+        .map_or(
+            metro_runner_ext::tasks::Features {
+                tasks_v1: false,
+                ..tasks::FEATURES
+            },
+            |_| tasks::FEATURES,
+        )
         .and_also(if cfg.chat_unsandboxed_shell {
             metro_runner_ext::tasks::Features::CHAT_UNSANDBOXED_SHELL
         } else {

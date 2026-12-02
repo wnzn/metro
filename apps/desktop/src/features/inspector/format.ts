@@ -28,3 +28,14 @@ export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${trim(n / 1024)} KB`;
   return `${trim(n / (1024 * 1024))} MB`;
 }
+
+/** When a file last changed, short: "14:05" today, "Dec 2" this year, "Dec 2, 2025" before. `zone` and `locale` as the app's clock has them. */
+export function formatFileTime(ms: number, nowMs: number, clock: { zone: string; hourCycle: "h11" | "h12" | "h23" | "h24"; locale?: string }): string {
+  const day = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: clock.zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+  const format = (options: Intl.DateTimeFormatOptions) => {
+    try { return new Intl.DateTimeFormat(clock.locale, { ...options, timeZone: clock.zone }).format(new Date(ms)); }
+    catch { return new Intl.DateTimeFormat(undefined, { ...options, timeZone: clock.zone }).format(new Date(ms)); }
+  };
+  if (day(ms) === day(nowMs)) return format({ hour: "numeric", minute: "2-digit", hourCycle: clock.hourCycle });
+  return day(ms).slice(0, 4) === day(nowMs).slice(0, 4) ? format({ month: "short", day: "numeric" }) : format({ month: "short", day: "numeric", year: "numeric" });
+}

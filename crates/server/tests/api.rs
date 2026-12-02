@@ -1227,17 +1227,29 @@ async fn lane_data_workspace_browser_is_a_private_read_only_runner_job() {
         preview,
         (
             StatusCode::OK,
-            json!({"path":"dir/note.txt","text":"hello","truncated":false})
+            json!({"path":"dir/note.txt","text":"hello","truncated":false,"size":5,
+                   "sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+                   "editable":true})
         )
     );
-    let long = format!("{}🚀", "a".repeat(256 * 1024 - 1));
+    // A runner cuts a long file and says so on a last line of its own.
+    let long = format!(
+        "{}🚀\n[metro-runner: file truncated, 9999999 bytes total, first 1048000 shown]",
+        "a".repeat(600 * 1024 - 1)
+    );
     let (truncated, ()) = tokio::join!(s.get(BOB, &read), async {
         let job = s.claim(&runner).await;
         assert_eq!(s.result(&runner, &job, &long).await.0, StatusCode::OK);
     });
     assert_eq!(truncated.0, StatusCode::OK);
     assert_eq!(truncated.1["truncated"], true);
-    assert_eq!(truncated.1["text"].as_str().unwrap().len(), 256 * 1024 - 1);
+    assert_eq!(
+        truncated.1["text"].as_str().unwrap().len(),
+        600 * 1024 - 1 + 4
+    );
+    // Cut files have no hash and can't be edited.
+    assert_eq!(truncated.1["sha256"], Value::Null);
+    assert_eq!(truncated.1["editable"], false);
     let (unavailable, ()) = tokio::join!(s.get(BOB, &read), async {
         let job = s.claim(&runner).await;
         assert_eq!(
@@ -1269,6 +1281,236 @@ async fn lane_data_workspace_browser_is_a_private_read_only_runner_job() {
     });
     assert_eq!(denied.0, StatusCode::NOT_FOUND);
     assert!(!denied.1.to_string().contains("private result"));
+    assert!(s.events(ALICE, &sid, "lobby").await.is_empty());
+    assert!(s.runs(ALICE).await.is_empty());
+}
+
+/// A claim that says what the runner implements; `Some(job)` if one waited.
+async fn claim_as(s: &Server, runner: &str, features: Value) -> Option<Value> {
+    let presence = json!({"version": "0.7.5", "channel": "release", "install": "managed",
+        "platform": {"os": "linux", "os_version": "Ubuntu 24.04.1 LTS", "arch": "x86_64",
+                     "shell": "/bin/sh", "sandbox": "none"},
+        "features": features});
+    let (status, body) = s
+        .post(runner, "/v1/runner/claim", json!({"runner": presence}))
+        .await;
+    match status {
+        StatusCode::OK => Some(body),
+        StatusCode::NO_CONTENT => None,
+        other => panic!("claim returned {other}: {body}"),
+    }
+}
+
+async fn job_as(s: &Server, runner: &str, features: Value) -> Value {
+    for _ in 0..400 {
+        if let Some(job) = claim_as(s, runner, features.clone()).await {
+            return job;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no job to claim");
+}
+
+const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+#[tokio::test]
+async fn files_save_is_one_checked_write_job_on_the_spaces_own_runner() {
+    let s = Server::plain().await;
+    let sid = s.space(ALICE, "save").await;
+    s.add(ALICE, &sid, "bob").await;
+    let url = format!("/v1/spaces/{sid}/files/content");
+    let body = |extra: Value| {
+        let mut b = json!({"path": "src/main.rs", "content": "fn main() {}\n"});
+        b.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        b
+    };
+    // Outsiders and unknown Spaces: 404, whatever they send.
+    assert_eq!(
+        s.put(CAROL, &url, body(json!({}))).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.put(CAROL, &url, json!({"junk": 1})).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.put(BOB, "/v1/spaces/nope/files/content", body(json!({})))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    // No runner: 409, nothing queued.
+    let (status, none) = s.put(BOB, &url, body(json!({}))).await;
+    assert_eq!(
+        (status, none["code"].as_str()),
+        (StatusCode::CONFLICT, Some("runner_not_configured"))
+    );
+    let runner = s.runner_token(ALICE, &sid).await;
+    // Shape and size are judged before any job exists.
+    for bad in [
+        json!({"path": "", "content": "x"}),
+        json!({"path": "a\u{0}b", "content": "x"}),
+        body(json!({"expected_sha256": "ABC"})),
+        body(json!({"surprise": true})),
+        json!({"path": "a"}),
+    ] {
+        let (status, err) = s.put(BOB, &url, bad.clone()).await;
+        assert!(
+            status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}: {status} {err}"
+        );
+    }
+    let big = "a".repeat(1024 * 1024 + 1);
+    let (status, err) = s
+        .put(BOB, &url, json!({"path": "big", "content": big}))
+        .await;
+    assert_eq!(
+        (status, err["code"].as_str()),
+        (StatusCode::PAYLOAD_TOO_LARGE, Some("file_too_large"))
+    );
+    // A full 1 MiB of content is accepted.
+    let full = "a".repeat(1024 * 1024);
+    let features = json!(["tasks_v1", "files_v1"]);
+    let (saved, job) = tokio::join!(
+        s.put(BOB, &url, json!({"path": "big", "content": full})),
+        async {
+            let job = job_as(&s, &runner, features.clone()).await;
+            assert_eq!(s.result(&runner, &job, "wrote").await.0, StatusCode::OK);
+            job
+        }
+    );
+    assert_eq!(saved.0, StatusCode::OK, "{}", saved.1);
+    assert_eq!(
+        job["arguments"]["content"].as_str().unwrap().len(),
+        1024 * 1024
+    );
+
+    // With the hash of what was opened: the runner is told to check it.
+    let (saved, job) = tokio::join!(
+        s.put(BOB, &url, body(json!({"expected_sha256": HELLO}))),
+        async {
+            let job = job_as(&s, &runner, features.clone()).await;
+            assert_eq!(
+                s.result(&runner, &job, "wrote 13 bytes").await.0,
+                StatusCode::OK
+            );
+            job
+        }
+    );
+    assert_eq!(job["tool"], "workspace.write");
+    assert_eq!(
+        job["arguments"],
+        json!({"path": "src/main.rs", "content": "fn main() {}\n", "expected_sha256": HELLO})
+    );
+    assert_eq!(saved.0, StatusCode::OK, "{}", saved.1);
+    assert_eq!(saved.1["path"], "src/main.rs");
+    assert_eq!(saved.1["bytes"], 13);
+    assert_eq!(saved.1["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        saved.1["sha256"],
+        metro_runner_ext::files::sha256_hex(b"fn main() {}\n")
+    );
+
+    // Without a hash it is the plain write (Overwrite).
+    let (saved, job) = tokio::join!(s.put(BOB, &url, body(json!({}))), async {
+        let job = job_as(&s, &runner, features.clone()).await;
+        assert_eq!(s.result(&runner, &job, "ok").await.0, StatusCode::OK);
+        job
+    });
+    assert_eq!(saved.0, StatusCode::OK);
+    assert_eq!(
+        job["arguments"],
+        json!({"path": "src/main.rs", "content": "fn main() {}\n"})
+    );
+
+    // The runner says the file changed: 409 file_changed, and only that
+    // fixed marker means it; any other failure never relays the runner's text.
+    let (conflict, ()) = tokio::join!(
+        s.put(BOB, &url, body(json!({"expected_sha256": HELLO}))),
+        async {
+            let job = job_as(&s, &runner, features.clone()).await;
+            let id = job["id"].as_str().unwrap();
+            s.post(&runner, &format!("/v1/runner/jobs/{id}/result"),
+               json!({"ok": false, "output": format!("workspace.write \"x\": {}", metro_runner_ext::files::CONFLICT_TEXT)})).await;
+        }
+    );
+    assert_eq!(
+        (conflict.0, conflict.1["code"].as_str()),
+        (StatusCode::CONFLICT, Some("file_changed"))
+    );
+    let (refused, ()) = tokio::join!(s.put(BOB, &url, body(json!({}))), async {
+        let job = job_as(&s, &runner, features.clone()).await;
+        let id = job["id"].as_str().unwrap();
+        s.post(
+            &runner,
+            &format!("/v1/runner/jobs/{id}/result"),
+            json!({"ok": false, "output": "workspace.write: /home/x/secret path is a symlink"}),
+        )
+        .await;
+    });
+    assert_eq!(
+        (refused.0, refused.1["code"].as_str()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some("workspace_path_unavailable")
+        )
+    );
+    assert!(!refused.1.to_string().contains("/home/x"));
+
+    // The capabilities say whether this runner can check.
+    let (_, caps) = s.get(BOB, &format!("/v1/spaces/{sid}/capabilities")).await;
+    assert_eq!(caps["runner"]["files_check"], true);
+
+    // A runner without the check (older than 0.7.5): a save with a hash is
+    // refused and no job is queued; the same save without a hash goes.
+    let old = json!(["tasks_v1"]);
+    assert!(claim_as(&s, &runner, old.clone()).await.is_none());
+    let (status, err) = s
+        .put(BOB, &url, body(json!({"expected_sha256": HELLO})))
+        .await;
+    assert_eq!(
+        (status, err["code"].as_str()),
+        (StatusCode::CONFLICT, Some("conflict_check_unsupported"))
+    );
+    assert!(
+        claim_as(&s, &runner, old.clone()).await.is_none(),
+        "no job was queued"
+    );
+    let (_, caps) = s.get(BOB, &format!("/v1/spaces/{sid}/capabilities")).await;
+    assert_eq!(caps["runner"]["files_check"], false);
+    let (saved, ()) = tokio::join!(s.put(BOB, &url, body(json!({}))), async {
+        let job = job_as(&s, &runner, old.clone()).await;
+        assert_eq!(s.result(&runner, &job, "ok").await.0, StatusCode::OK);
+    });
+    assert_eq!(saved.0, StatusCode::OK);
+
+    // The assignment changes while the job waits: the result isn't returned.
+    let (changed, ()) = tokio::join!(s.put(BOB, &url, body(json!({}))), async {
+        let job = job_as(&s, &runner, features.clone()).await;
+        let _new = s.runner_token(ALICE, &sid).await;
+        s.result(&runner, &job, "ok").await;
+    });
+    assert_eq!(
+        (changed.0, changed.1["code"].as_str()),
+        (StatusCode::CONFLICT, Some("runner_changed"))
+    );
+    let runner = s.runner_token(ALICE, &sid).await;
+
+    // A member who leaves while it waits gets nothing.
+    let (gone, ()) = tokio::join!(s.put(BOB, &url, body(json!({}))), async {
+        let job = job_as(&s, &runner, features.clone()).await;
+        assert_eq!(
+            s.post(BOB, &format!("/v1/spaces/{sid}/leave"), json!({}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        s.result(&runner, &job, "ok").await;
+    });
+    assert_eq!(gone.0, StatusCode::NOT_FOUND);
+    // And never a room event or a run.
     assert!(s.events(ALICE, &sid, "lobby").await.is_empty());
     assert!(s.runs(ALICE).await.is_empty());
 }

@@ -345,7 +345,7 @@ fn platform_is_this_host_and_reported_only_by_the_built_in_runner() {
     let with = super::super::hosted::presence(Some(h));
     assert_eq!(
         with["runner"]["features"],
-        json!(["tasks_v1", "folders_v1"])
+        json!(["tasks_v1", "files_v1", "folders_v1"])
     );
     assert_eq!(with["runner"]["platform"], h.to_value());
     assert_eq!(with["runner"]["install"], "desktop");
