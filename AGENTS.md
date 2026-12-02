@@ -420,10 +420,15 @@ The rules describe the current source. For the published changes, see
   one. `delivery: "steer"` steers instead (see Steering); if the running
   turn ends first, the message is queued like any other.
 - Personal Chat can attach **one** of the owner's personal runners (including
-  the built-in runner) or an organization runner. Only the Chat owner
-  attaches, replaces, detaches or chooses its required folder; changes are
-  guarded by assignment revision. Nothing attaches a runner implicitly. The
-  main Chat and its threads share the assignment, which has no default folder.
+  the built-in runner) or an organization runner, never a dedicated runner.
+  Only the Chat owner attaches, replaces, detaches, chooses a folder or
+  clears the choice (**Use Default**), guarded by assignment revision.
+  Nothing attaches a runner implicitly. The main Chat and its threads share
+  the assignment. With no stored choice, Chat works in its own
+  `spaces/<scope id>/` under the runner's protected base, created like a
+  Space's default. A stale or unusable choice fails visibly and never falls
+  back. Chat jobs require `folders_v1` even with no choice. A dedicated
+  runner refuses every Chat job.
   Settings → Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
   MCP, `skill.read` and `workspace.tasks` (on by default), and individual MCP
   servers and skills. Switches never grant unsupported tools and persist
@@ -838,7 +843,8 @@ The rules describe the current source. For the published changes, see
   to Spaces they own. Any Space owner may attach an organization runner to
   their own Space. A registered runner serves only Spaces and Chats
   explicitly attached to it. Each Space defaults to its own `spaces/<sid>/`
-  root when using a registered runner.
+  root when using a registered runner. Each Chat defaults to its own
+  `spaces/<scope id>/`.
 - A dedicated token never serves a second Space or a Chat, and no job goes
   to a runner the assignment didn't explicitly choose. Don't add a
   server-wide runner token, a fallback Space or runner, or any implicit
@@ -858,7 +864,8 @@ The rules describe the current source. For the published changes, see
   room, not privately in Settings, and never calls a model.
 - **Chosen folders.** The Space owner or Chat owner chooses the assignment's
   folder on any supporting runner (`folders_v1`), guarded by assignment
-  revision. A Space without a choice uses its default; Chat has none.
+  revision. A Space or Chat without a choice uses its own default folder;
+  clearing an already-default assignment returns 409 `folder_not_set`.
   The runner checks the existing absolute directory when chosen and before
   every job: no links or reparse points, filesystem roots, home itself,
   overlap with a protected path or another assignment, or escape from
@@ -911,6 +918,10 @@ The rules describe the current source. For the published changes, see
 - Sandboxing is opt-in, and `docker` mode fails closed. Check and MCP
   commands are operator-defined JSON argv and are never run through a
   shell.
+- The runner creates default folders as its own user. To write there with
+  the default folder permissions, set `METRO_SANDBOX_USER` to that user's
+  non-root `uid:gid`. The opt-in `tests/e2e/docker_gate.py` checks isolation
+  with a real Docker daemon; see the recorded scope in `docs/acceptance.md`.
 - A registered runner never runs check or MCP commands as unsandboxed host
   processes, because they could read sibling Spaces' roots. They need
   `METRO_SANDBOX=docker`, which mounts only the claiming Space's root

@@ -3,6 +3,43 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 Chat runner Docker gate
+
+The folders lane reported five passing runs of the opt-in
+[`docker_gate.py`](../tests/e2e/docker_gate.py): three before the Chat
+default-folder change and two after. The gate used Docker 29.10.1,
+`node:24-alpine` resolved to its local image ID, and the real server and
+organization runner with a scripted loopback model. The gate ran as a
+non-root user and set `METRO_SANDBOX_USER` to that user's `uid:gid` so
+commands could write to the runner-created default folders.
+
+- Chat commands ran in `/workspace` as the sandbox user, with MCP offered.
+  The probes could not read the sibling, another Space's folder, the
+  runner's workspace or token, or the runner user's home. No canary
+  content appeared and no runner environment variables were exposed
+  except the in-container path `METRO_SPACE_ROOT`. Writes outside the
+  mount were refused. A Space with a chosen folder was isolated too.
+- A background task mounted only its assignment's folder. Docker inspect
+  showed a single bind mount, all capabilities dropped and a read-only
+  container root filesystem. The later runs covered default as well as
+  chosen Chat folders and checked that **Use Default** returned Chat to
+  its own folder, separate from the Spaces' default and chosen folders.
+- Restarting without Docker withdrew Chat commands, tasks and MCP. A
+  command pending at restart was refused even when approved afterward.
+  The operator waiver restored commands and tasks, not MCP. The host
+  sibling canary was readable in that unsandboxed control. Cleanup left
+  no containers and removed the temporary state folder.
+- Not tested by this gate: rootless Docker, other images, background task
+  networking (covered separately by `tasks.py`), Windows or macOS. The
+  lane did not drive the desktop against a real server or test the
+  Windows and macOS built-in runners. This is not a publication record.
+
+See [Real Docker gate for Chat runners](development.md#real-docker-gate-for-chat-runners).
+
+The documentation follow-up passed 22 `metro_docs` tests and the packaging
+suite (309 collected, 23 skipped). Local Markdown link and anchor checks
+found no new broken links.
+
 ## Source only: Metro 0.7.5 full agent replies
 
 - The full-replies lane's server and terminal Cargo suites passed 1,151
