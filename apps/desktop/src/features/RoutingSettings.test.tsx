@@ -385,7 +385,7 @@ test("a ChatGPT sign-in is shared only as a bring-your-own preset; a device shar
   await app.waitFor(`id:sharing-preset:${oauth.id}`);
   expect(text(app)).toContain("Your ChatGPT sign-in and plan can't be shared or lent.");
   await app.press(`id:sharing-visibility:${oauth.id}:organization`);
-  expect(app.shows(`id:sharing-save:${oauth.id} >> text:Share preset with the organization`)).toBe(true);
+  expect(app.shows(`id:sharing-save:${oauth.id} >> text:Share Preset with the Organization`)).toBe(true);
   expect(text(app)).toContain("Their requests go to their own sign-in, never through yours.");
 
   await app.press("id:connection-back");
