@@ -212,7 +212,8 @@ the app's own local workspace and only when the installer asked for it.
   values) and a skills folder. Skills are read only, never run, and work
   in every attached Space. MCP servers run as you, without a sandbox, and
   only while the runner is attached to exactly one Space; before each MCP
-  job the app confirms that with the server. Each Space's owner turns each
+  job the app confirms that with the server. *In the source, not released,*
+  a Chat also counts as an attachment. Each Space's owner turns each
   server and skill on or off for that Space, in the inspector's **Tools**
   tab. See [MCP servers and skills](runner.md#mcp-servers-and-skills).
 - **Installer choice.** The desktop installers still turn on **local runner
@@ -261,21 +262,22 @@ Available since 0.6.3.
   choose **Use default**; Metro never falls back to the default folder.
 - **In the source, not released (0.7.5): the server keeps the choice.**
   Every runner now has [chosen folders](runner.md#chosen-folders), kept on
-  the server with the Space's runner. The app page for this hasn't landed in
-  the source yet. Until it does, pressing the old **Change** on a 0.7.5
-  server is refused, because the server holds the choice. **Show
-  folder** stays on this computer, and for now it knows only the folders
-  kept here: for a Space whose choice is on the server, it shows the default
-  folder.
+  the server with the Space's runner. The built-in runner's Space rows use
+  **Change Folder…** and **Use Default** for that choice. **Copy Path**
+  copies a chosen path; **Show Folder** opens the default folder on this
+  computer when there is no chosen path.
   - **Your old choices move by themselves.** The app kept them in
     `folders.json`. It sends them to the server without asking you, and
-    tries again every 30 seconds until all are taken. The server takes a
+    retries pending entries about every 30 seconds while the runner is
+    active. The server takes a
     choice only for a Space this runner serves now that has no folder yet.
     If the server already has a folder for that Space, the server's wins.
-  - **What can't move stays in `folders.json`:** a Space this runner doesn't
-    serve now, an unusable path, or a stale choice. Until it's moved or
-    you choose again, that Space's jobs fail instead of using the default
-    folder. A moved choice is checked before every job like any other.
+  - **What can't move stays in `folders.json`:** for example, a Space this
+    runner no longer serves, an invalid path entry, or a stale choice.
+    If this runner gets a job for a Space with a pending local choice but
+    no server-held folder, the job fails rather than using the default.
+    Import doesn't verify the path on disk; the runner checks it before
+    every job.
   - **The old file is kept** as `folders.json.migrated` the first time
     something moves.
   - **Older server (before 0.7.5):** the choice stays in `folders.json` and

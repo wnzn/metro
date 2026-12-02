@@ -21,10 +21,14 @@ way. What it does is in [runner.md](../runner.md#chosen-folders) and
   changes, so no code path can forget. A leftover row counts as stale, never
   as "no folder", because that would run the job in the wrong place.
 - **A folder change works like a runner change.** It moves the assignment's
-  fence. Otherwise a task would go on working in a folder the owner just
-  took away.
+  fence, so the server no longer accepts work from the old assignment.
+  This isn't a guarantee that an offline runner has stopped a task.
 - **Old runners are held back at the claim.** They don't know the `folder`
-  field and would run the job in the default folder.
-- **The organization-runner rule (provisional) is checked at the claim too.**
-  A runner can restart without Docker between the approval and the job. Only
-  the claim says what is true now.
+  field and would run the job in the default folder. Only claims advertising
+  `folders_v1` can get jobs for a chosen folder or a Chat.
+- **The organization-runner rule (provisional) is checked at the call and
+  again at the claim.** A runner can restart without Docker between the
+  approval and the job. The server uses the claim's own advertisement, not
+  the last stored report: shell and task starts need Docker or the
+  `chat_unsandboxed_shell` waiver; MCP needs Docker either way. If the claim
+  fails that check, the job fails visibly with `refused at claim: …`.

@@ -110,7 +110,10 @@ a keyboard or touch; a fine pointer also shows the row's quick actions.
 Deleting a thread is permanent: its messages, replies, reactions,
 attachment links (the Library files stay), search index entries and
 summaries are removed, so no later run sends them to a model, and a
-reply Metro is still writing there stops. Deleting a main-Chat message
+reply Metro is still writing there stops. *In the source, not released,*
+deleting the thread also removes its background task records and pending
+wakes. The runner stops those tasks when it next reports to the server.
+Deleting a main-Chat message
 that has a thread leaves a **Message deleted** line while the thread
 exists.
 
@@ -171,6 +174,10 @@ rooms, Space threads or DMs, and it never counts as a message.
   everyone's search index entries for it, its token usage rows and any
   waiting turn decisions, in one step. Library files stay. The next
   answer doesn't know any of it, and search finds nothing from it.
+- It also deletes that conversation's background task records and pending
+  wakes in the same step. A later task end can't add an activity row or
+  start a turn there. The runner stops the tasks when it next reports to
+  the server.
 - A main-Chat message or reply that anchors a Chat reply thread stays as a
   **Message deleted** line while the thread exists, as when you delete
   that message yourself; a summary in that thread that covered the anchor
@@ -224,7 +231,7 @@ shell commands require approval.
 
 ## Task endings in the transcript
 
-**Since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
+**In Spaces, since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
 origin room or thread shows an activity row when Metro records its end
 (`task_ended`), with the outcome, exit code or signal when known, and
 who stopped it when applicable. **Show task** opens its card in the
@@ -255,6 +262,20 @@ there is no wake-chain limit. The activity rows and receipts aren't
 messages, transcript history sent to models, unread items or search
 results. The receiving run gets the task notice separately, with bounded
 output treated as untrusted data.
+
+**In Chat (in the source, not released).** Only you see the task end,
+in the main Chat or thread where it started. When an end wakes the agent,
+it queues a **new turn** in that conversation, never a notice into a turn
+already running. Several pending ends in the same conversation can share
+one turn. There is no new turn if the start tool already returned the end
+or the agent explicitly stopped the task.
+
+Metro removes the wake when it records that the turn started, when the
+turn can't start and says why, or when you stop that turn before it starts.
+On restart it retries pending wakes, but drops those older than an hour
+with a note. [Clearing the conversation](#clear-a-chat) or deleting a Chat
+thread deletes its pending wakes and task records. See
+[Background tasks in Chat](spaces.md#background-tasks-in-chat).
 
 ## Direct messages and the directory
 

@@ -544,8 +544,9 @@ clients hide them.
 ### A runner for your Chat
 
 **In the source, not released (0.7.5).** Attach one runner to your Chat and
-choose a folder, and your Chat's agent can work in that folder. The settings
-page for this is planned and isn't in the source yet; the API below is.
+choose a folder, and your Chat's agent can work in that folder. Use the
+API below until the [Settings → Chat page](settings.md#your-chats-runner-and-tools)
+is available.
 
 - **Which runner.** Your own personal runner (the built-in one included) or
   an organization runner. Never a dedicated Space token.
@@ -553,8 +554,8 @@ page for this is planned and isn't in the source yet; the API below is.
   the runner and the folder.
 - **Only you.** Nobody else can attach, replace, detach, choose the folder
   or use its routes, org admins included. Nothing attaches it for you.
-- **A folder is required.** There is no default folder, and no **Use
-  Default**. To have none, detach the runner.
+- **A folder is required.** There is no default folder. To remove a
+  folder without choosing another, detach the runner.
 - **Replacing or detaching** removes the folder, fails jobs in flight and
   ends the Chat's background tasks. Choosing another folder does the last
   two as well. Your tool switches stay.
@@ -566,32 +567,35 @@ and writing, shell commands, MCP servers, skills and background tasks. Each
 has a switch, all on at the start; each MCP server and skill also has its
 own. There is no `workspace.check` in Chat. What you can turn off, and why a
 tool can be missing, is in
-[settings.md](settings.md#your-chats-runner-and-tools). The agent works only
-with paths inside the folder, and Metro doesn't put the folder's full path
-in its prompt.
+[settings.md](settings.md#your-chats-runner-and-tools). File tools use
+paths inside the folder. The folder is the working directory for commands,
+not a sandbox for unsandboxed programs. Metro doesn't include its full path
+in the runner guidance sent to the model.
 
 > **The Background Tasks switch also runs shell commands.** Turning off
-> **Run Commands** alone doesn't stop them. Turn off both.
+> **Run Commands** alone doesn't prevent new background commands. Turn off
+> both to prevent new agent commands.
 
 **Commands.** The runner's default [shell policy](runner.md#shell-policy)
 decides whether a command asks first. In your Chat **only you approve**,
 whatever the runner's approver setting says. Neither the runner's owner nor
-an org admin can approve for you. **Decisions checks** uses your own
+an org admin can approve for you. Use **Approve** or **Deny** on the
+approval card in the Chat conversation. **Ask when Decisions flags it** uses your own
 Decisions connection; organization runners can't use it. On an organization
 runner, commands, background tasks and MCP also follow a [provisional
 rule](runner.md#chat-on-an-organization-runner-provisional).
 
-**Built-in runner and MCP.** Your Chat counts for its "exactly one
-attachment" rules. In the current source the built-in runner also refuses
-MCP jobs from a Chat even when the Chat is its only attachment, so MCP in
-Chat doesn't work there yet.
+**Built-in runner and MCP.** Your Chat counts as one attachment. If your
+Chat is the runner's only attachment, configured, enabled MCP servers
+can work there. With any additional attachment, built-in MCP is off and
+**Always allow** falls back to asking every time.
 
 **Who sees what.** The runner's operator can see the folder and everything
 run there. The model that answers your Chat gets what the tools return.
 
 | Request (always your own Chat) | Result |
 | --- | --- |
-| `GET /v1/chat/runner` | The runner, the folder (`path`, or `stale` with the problem), `folder_support`, `assignment_revision` and `workspace` (the tools view) |
+| `GET /v1/chat/runner` | The runner, the folder (`path`, or `stale` with the problem), `folder_support`, `assignment_revision`, `files_check` and `workspace` (the tools view) |
 | `POST /v1/chat/runner/attach` `{"runner_id", "assignment_revision"}` | `null` attaches only while there is none (`409` `runner_present`); a revision replaces exactly that one (`409` `assignment_changed`). Someone else's personal runner: `404` |
 | `POST /v1/chat/runner/detach` `{"assignment_revision"}` | Detaches |
 | `POST /v1/chat/runner/folder` `{"folder", "assignment_revision"}` | `{"folder", "assignment_revision"}`, or the runner's refusal (`422`) |
@@ -606,7 +610,8 @@ run there. The model that answers your Chat gets what the tools return.
 **In the source, not released (0.7.5).** The Chat's agent can start
 [background tasks](#background-tasks) with the same tools as in a Space:
 `workspace_task_start`, `_list`, `_output` and `_stop`. The start follows the
-command rules above.
+command rules above. The inspector's **Tasks** tab shows status and bounded
+output tails and lets you request a stop.
 
 - **The end goes where the task started:** a `task_ended` row in the main
   Chat or in that Chat thread. It isn't a message, isn't unread and isn't
@@ -615,19 +620,22 @@ command rules above.
   a turn of its own. If a turn is still running there, it waits its turn in
   line; it never joins the running one (a Space's can). Several ends waiting
   in one conversation make one turn.
-- **Not lost in a restart.** Metro removes the pending wake only together
-  with writing that the new turn started. After a crash or shutdown before
-  that, it's picked up at the next start. If the turn can't start, the Chat
-  says why and the wake is dropped. After a restart, wakes over an hour old
-  aren't run; the Chat says so.
-- **No new turn** if the agent itself stopped the task.
+- **Recorded until the turn starts.** Metro removes the pending wake in
+  the same transaction that writes the new turn's `started` marker. If the
+  turn can't start and the Chat says why, or you stop it before it starts,
+  the wake is dropped. After a crash or shutdown, Metro retries pending
+  wakes at startup, except those over an hour old: it drops those with
+  a note.
+- **No new turn** if the task's start already returned its end or the
+  agent itself stopped the task.
 - **Deleting a Chat thread or [clearing](messages.md#clear-a-chat) a
   conversation** deletes its task records and waiting wakes. A task that
   ends later leaves nothing there. The runner stops such tasks when it next
   contacts the server.
-- **Detaching or replacing the runner** ends the tasks (`runner_changed`)
-  and wakes each conversation they started from. The old runner stops them
-  when it next contacts the server.
+- **Detaching or replacing the runner, or changing the folder,** records
+  active tasks as ended (`runner_changed`). Any wake goes to the
+  conversation that started the task. The runner stops the old work when
+  it next reports to the server.
 
 For clients, `GET /v1/chat/tasks?conversation=&state=&cursor=&limit=` lists
 your Chat's tasks (`conversation` is `main` or a Chat thread), and `POST
@@ -636,12 +644,15 @@ your Chat's tasks (`conversation` is `main` or a Chat thread), and `POST
 
 ### Files in Chat
 
-**In the source, not released (0.7.5).** You alone can list, read and save
-text files in your Chat's folder with `GET /v1/chat/files?path=`, `GET
-/v1/chat/files/content?path=` and `PUT /v1/chat/files/content`. They work
-like a Space's [Files](#files), with the same save check (`expected_sha256`,
-`409` `file_changed`). They're your own actions, so the agent's tool
-switches don't apply. Without a runner or a usable folder the answer is
+**In the source, not released (0.7.5).** Only you can list, read and save text
+files in your Chat's folder. Open **Files** in the Chat inspector, or use
+`GET /v1/chat/files?path=`, `GET /v1/chat/files/content?path=` and
+`PUT /v1/chat/files/content`. They work like a Space's [Files](#files):
+send the hash from the read as `expected_sha256` for a checked save
+(`409` `file_changed` if the file changed). A checked save needs runner
+support (`files_check`). These are your own actions,
+with no admin bypass, so the agent's tool switches don't apply.
+If the Chat's runner or folder isn't ready, the API can return
 `409` with a code: `runner_not_configured`, `needs_folder`, `stale_folder`,
 `update_required` or `waiting_for_runner`.
 
@@ -952,8 +963,9 @@ name, scope and kind), never a credential.
 **In the source, not released (0.7.5).** The owner can choose the folder the
 Space's jobs run in, on a dedicated or a registered runner. What's allowed,
 and what happens when a check fails, is in [Chosen
-folders](runner.md#chosen-folders). The app's **Change Folder…** and **Use
-Default** controls are planned and not in the source yet.
+folders](runner.md#chosen-folders). In **Space settings → Runner**, use the
+**Folder** row's **Change Folder…** to enter a path or browse directories on
+the runner's machine. **Use Default** clears a chosen folder.
 
 | Request | Who | Result |
 | --- | --- | --- |

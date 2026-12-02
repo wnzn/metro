@@ -13,6 +13,7 @@ import type { Opts } from "./test/runnerBridge";
 import { parseInstalledRunner } from "./installedRunner";
 import { runnerOfferStorageKey } from "../../runnersState";
 import { launched } from "../../../test/launched";
+import { folderFake } from "../space/test/folderFake";
 
 type F = ReturnType<typeof world>;
 
@@ -1209,7 +1210,7 @@ test("Settings upgrades a held Sidebar poll to one folder fetch for the still-mo
     await app.clock!.runFor(1800);
     if (change === "same runner") {
       await app.waitFor("id:installed-runner-folder:solo");
-      expect(folders()).toBe(1);
+      expect(folders()).toBe(2); // The scan, and the row's own read of its folder.
     } else {
       expect(app.shows("id:installed-runner-folder:solo")).toBe(false);
       expect(folders()).toBe(0);
@@ -1221,7 +1222,7 @@ test("Settings upgrades a held Sidebar poll to one folder fetch for the still-mo
       await app.waitFor(`text:Create choice: ${replacement.id}`);
       await app.waitFor("id:installed-runner-folder:solo");
     }
-    expect(folders()).toBe(change === "unmounted" ? 0 : 1);
+    expect(folders()).toBe(change === "unmounted" ? 0 : 2);
     expect(posts(t)).toEqual([]);
   }
 });
@@ -1277,10 +1278,10 @@ test("mounted Settings retries a failed or empty joined read after offer dismiss
     await app.clock!.runFor(5000);
     await app.waitFor("id:installed-runner-folder:solo");
     expect(reads()).toBe(4);
-    expect(folderReads()).toBe(1);
+    expect(folderReads()).toBe(2); // The scan, and the row's own read of its folder.
     await app.clock!.runFor(15_000);
     expect(reads()).toBe(4);
-    expect(folderReads()).toBe(1);
+    expect(folderReads()).toBe(2);
     expect(app.shows("id:dismiss-fixture-offer")).toBe(false);
     expect(posts(t)).toEqual([]);
   }
@@ -1343,9 +1344,9 @@ test("persistent folder failures exhaust the mounted Settings budget without sto
     await app.press("id:installed-runner-folders-retry");
     await app.waitFor("id:installed-runner-folder:solo");
     expect(app.shows("id:installed-runner-folders-retry")).toBe(false);
-    expect(folderReads()).toBe(1);
+    expect(folderReads()).toBe(2); // The scan, and the row's own read of its folder.
     await app.clock!.runFor(35_000);
-    expect(folderReads()).toBe(1);
+    expect(folderReads()).toBe(2);
     // A stale registration ID needs one guarded follow-up for the new ID.
     if (mode !== "offer still active") expect(reads()).toBe(atExpiry + (mode === "unregistered" ? 2 : 1));
     expect(posts(t)).toEqual([]);
@@ -1832,4 +1833,107 @@ test("a runner that didn't start says why under its badge", async () => {
   await app.waitFor("id:installed-runner-detail");
   expect(installedRunnerBadge(parseInstalledRunner({ requested: true, available: true, state: "failed", tools: [] })!).label).toBe("Failed");
   expect(text(app)).toContain("Access is denied.");
+});
+
+// ---------------------------------------------------------------- folders held by the server
+
+test("with a server that holds folders, Change Folder…, Use Default and the path come from the server; the launcher only shows the default folder", async () => {
+  const f = world();
+  const mine = f.addRunner("This PC", "personal", "alice");
+  f.addSpace("target", "Target", "alice");
+  const fake = folderFake(f as any, "target", { runnerId: mine.id, folder: { custom: true, path: "/home/me/work" } });
+  f.network = { ...fake.net, ...f.network };
+  const t = bridgeWithRunner(f, mine.id, mine.name);
+  const app = await openWith(f, t);
+  await signInToRunners(app, "alice");
+  await app.waitFor("id:installed-runner-path:target");
+  expect(app.texts()).toContain("/home/me/work");
+  expect(app.texts()).toContain("Copy Path");
+  expect(app.texts()).toContain("Chosen folder");
+  // The chosen path came from the server: the launcher wasn't asked about this Space.
+  expect(t.log.filter((l) => l.path === "/v1/local-tools/runner/spaces/target/folder")).toEqual([]);
+
+  await app.press("id:installed-runner-folder-change:target");
+  await app.waitFor("id:installed-runner-folder-dialog:target-entry:projects");
+  expect(app.value("id:installed-runner-folder-dialog:target-input")).toBe("/home/me");
+  await app.clear("id:installed-runner-folder-dialog:target-input");
+  await app.type("id:installed-runner-folder-dialog:target-input", "/home/me/notes");
+  await app.press("id:installed-runner-folder-dialog:target-choose");
+  await app.waitFor("id:installed-runner-folder-dialog:target", { state: "gone" });
+  expect(fake.calls("POST", "/folder").map((l) => l.body)).toEqual([{ folder: "/home/me/notes", assignment_revision: "5" }]);
+  await app.waitUntil(() => app.texts().includes("/home/me/notes"));
+
+  await app.press("id:installed-runner-folder-default:target");
+  expect(app.texts().join(" ")).toContain("Changing the folder moves no files. Jobs running now fail, and live background tasks end.");
+  await app.press("id:installed-runner-folder-default:target:confirm");
+  await app.waitUntil(() => !app.texts().includes("/home/me/notes"));
+  expect(fake.calls("POST", "/folder/clear").map((l) => l.body)).toEqual([{ assignment_revision: "6" }]);
+  expect(app.shows("id:installed-runner-folder-default:target")).toBe(false);
+
+  // Only Show Folder asks the launcher, and only for the default folder.
+  await app.press("id:installed-runner-folder:target");
+  await app.waitUntil(() => app.texts().includes(`${ROOT}/target`));
+  expect(t.log.filter((l) => l.path === "/v1/local-tools/runner/spaces/target/folder").map((l) => l.method)).toEqual(["POST"]);
+  expect(t.log.some((l) => ["PUT", "DELETE"].includes(l.method) && l.path.includes("/folder"))).toBe(false);
+});
+
+test("the server's refusal in the built-in runner's dialog is shown as it said it", async () => {
+  const f = world();
+  const mine = f.addRunner("This PC", "personal", "alice");
+  f.addSpace("target", "Target", "alice");
+  const fake = folderFake(f as any, "target", { runnerId: mine.id });
+  fake.st.refuse.set("/home/me/notes", "That folder overlaps another assignment's folder.");
+  f.network = { ...fake.net, ...f.network };
+  const t = bridgeWithRunner(f, mine.id, mine.name);
+  const app = await openWith(f, t);
+  await signInToRunners(app, "alice");
+  await app.waitFor("id:installed-runner-folder-change:target");
+  await app.press("id:installed-runner-folder-change:target");
+  await app.waitFor("id:installed-runner-folder-dialog:target-entry:notes");
+  await app.clear("id:installed-runner-folder-dialog:target-input");
+  await app.type("id:installed-runner-folder-dialog:target-input", "/home/me/notes");
+  await app.press("id:installed-runner-folder-dialog:target-choose");
+  await app.waitFor("id:installed-runner-folder-dialog:target-refusal");
+  expect(app.texts()).toContain("That folder overlaps another assignment's folder.");
+  expect(t.log.some((l) => l.method === "PUT")).toBe(false);
+});
+
+test("an update-required runner disables the built-in runner's folder buttons", async () => {
+  const f = world();
+  const mine = f.addRunner("This PC", "personal", "alice");
+  f.addSpace("target", "Target", "alice");
+  const fake = folderFake(f as any, "target", { runnerId: mine.id, support: "unsupported", folder: { custom: true, path: "/home/me/work" } });
+  f.network = { ...fake.net, ...f.network };
+  const t = bridgeWithRunner(f, mine.id, mine.name);
+  const app = await openWith(f, t);
+  await signInToRunners(app, "alice");
+  await app.waitFor("id:installed-runner-folder-problem:target");
+  expect(app.texts()).toContain("Update this runner to choose a folder.");
+  expect(app.enabled("id:installed-runner-folder-change:target")).toBe(false);
+  expect(app.enabled("id:installed-runner-folder-default:target")).toBe(false);
+});
+
+test("folders the launcher couldn't hand to the server show once, as a warning; a clean import shows nothing", async () => {
+  for (const leftover of [true, false]) {
+    const f = world();
+    const mine = f.addRunner("This PC", "personal", "alice");
+    f.addSpace("target", "Target", "alice");
+    f.addSpace("other", "Other Space", "alice");
+    const fake = folderFake(f as any, "target", { runnerId: mine.id });
+    f.network = { ...fake.net, ...f.network };
+    const t = bridgeWithRunner(f, mine.id, mine.name);
+    if (leftover) t.folders.set("other", "/home/me/old");
+    const app = await openWith(f, t);
+    await signInToRunners(app, "alice");
+    await app.waitFor("id:installed-runner-folder-change:target");
+    if (leftover) {
+      await app.waitFor("id:installed-runner-leftover-folders");
+      expect(app.texts().join(" ")).toContain("Other Space");
+      expect(app.texts().join(" ")).not.toContain("/home/me/old");
+      // The launcher refuses to clear it now, so the section offers no Use Default for it.
+      expect(app.shows("id:installed-runner-stale-default:other")).toBe(false);
+    } else {
+      expect(app.shows("id:installed-runner-leftover-folders")).toBe(false);
+    }
+  }
 });

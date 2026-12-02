@@ -1,8 +1,8 @@
-import { signal } from "nsh";
+import { effect, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
-import { activeRoom, activeSpaceId, mainPlace, me, openSettings } from "../../store";
+import { activeRoom, activeSpaceId, apiClient, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, PageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
 import { desktopOnly } from "../../platform";
@@ -10,6 +10,8 @@ import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools
 import { profileName } from "../profile/profileState";
 import { TokenReveal } from "../TokenReveal";
 import { SpaceShellSection } from "../shellPolicy/ShellPolicySettings";
+import { RunnerFolderRow } from "./FolderRow";
+import { createFolderController } from "./folderState";
 import { TEST_RUNNER_DESCRIPTION, TEST_RUNNER_LABEL, TestRunnerAction } from "./TestRunner";
 import {
   changeMember, changeRunner, closeSpaceSettings, dedicatedRevealIsCurrent, isSettingsOwner, loadMembers, loadRunner, loadRunnerInventory,
@@ -138,6 +140,9 @@ export function RunnerPage() {
               {(assigned) => <SettingRow label="Runner platform" testID="runner-platform-row"
                 description={`${assigned().name} · ${runnerPlatformLabel(assigned().platform)}`} />}
             </If>
+            <If when={runner()?.kind === "registered" ? spaceSettingsFor() : null}>
+              {(sid) => <Each of={[sid()]} key={(k) => k}>{(k) => <SpaceFolder sid={k()} />}</Each>}
+            </If>
             <If when={runner()}>
               <SettingRow label={TEST_RUNNER_LABEL} testID="test-runner-row" description={`${TEST_RUNNER_DESCRIPTION}.${sameRoom() ? ` The listing is posted in # ${sameRoom()!.name}.` : ""}`}>
                 <TestRunnerAction spaceId={spaceSettingsFor()} paired={!!runner()} />
@@ -162,6 +167,21 @@ export function RunnerPage() {
 }
 
 const busy = () => !!runnerBusy() || !!localToolsBusy();
+
+/** The Space's runner folder: the owner changes it, members only see Default or Custom folder. */
+function SpaceFolder(props: { sid: string }) {
+  const c = createFolderController(
+    () => apiClient()!.spaceFolderRoutes(props.sid),
+    // A folder change moves the assignment's revision: read it again so Detach and the rest use the new one.
+    () => loadRunner(),
+  );
+  // The folder comes with the assignment read (no read of its own); a press reads it again.
+  effect(() => {
+    const view = runnerSnapshot()?.folderView ?? null;
+    untracked(() => c.view.set(view));
+  });
+  return <RunnerFolderRow controller={c} owner={isSettingsOwner()} subject="this Space" disabled={busy()} testID="space-runner-folder" autoLoad={false} />;
+}
 const visibilityTag = (r: { visibility: RegisteredRunner["visibility"] }) =>
   r.visibility === "organization" ? { label: "Organization", tone: "agent" as const } : { label: "Personal", tone: "neutral" as const };
 

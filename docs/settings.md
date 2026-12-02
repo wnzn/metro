@@ -714,6 +714,8 @@ background task starts, on desktop and web:
   or unclear needs approval. Organization runners can't use this mode.
 - **Allow all:** commands run without asking. A built-in runner serving
   anything other than exactly one Space still uses **Ask every time**.
+  *In the source, not released,* an attached Chat also counts toward
+  that limit.
 
 Members can see the mode. Only the Space owner for a dedicated runner,
 the personal runner's owner for a personal runner, or an organization
@@ -745,10 +747,9 @@ stored in that row.
 
 ## Your Chat's runner and tools
 
-**In the source, not released (0.7.5).** The server part is in the source.
-The **Settings → Chat** page isn't: it lands with the settings UI work, so
-the labels below may change. Until then use the
-[API](spaces.md#a-runner-for-your-chat).
+**In the source, not released (0.7.5).** The **Settings → Chat** page is
+still in progress. For now, use the [API](spaces.md#a-runner-for-your-chat)
+to set up the runner and choose which tools the agent can use.
 
 **Runner and folder.** Attach your own personal runner or an organization
 runner, then choose a folder. Both are yours alone and shared by the main
@@ -770,7 +771,8 @@ Chat's background tasks and fails jobs in flight.
 
 > **Background Tasks also runs shell commands.** With **Run Commands** off
 > and **Background Tasks** on, the agent can still start commands in the
-> background. Turn off both to stop commands.
+> background if the runner's policy allows it. Turn off both to prevent
+> new agent commands. This doesn't stop a task already running.
 
 Each MCP server and skill the runner reports has its own switch too
 (`/v1/chat/runner/capabilities`). A switch never adds something the runner
@@ -781,7 +783,7 @@ again at each call. `GET /v1/chat/runner/tools` gives the reason:
 
 - no runner, no folder, a stale folder, a runner that must be updated
   (`folders_v1`), or one that hasn't connected yet;
-- the runner's shell mode is **Deny all** (takes commands and background
+- the runner's shell mode is **Off** (takes commands and background
   tasks away);
 - the runner doesn't support background tasks;
 - an organization runner without the Docker sandbox (a [provisional
@@ -792,7 +794,7 @@ again at each call. `GET /v1/chat/runner/tools` gives the reason:
 **Approvals.** Chat uses the runner's default mode; there's no separate mode
 for your Chat. You're the only one who can approve. An approval expires
 after 10 minutes, and stopping the turn or changing the runner or folder
-cancels it. **Allow all** on the built-in runner works only while it has
+cancels it. **Always allow** on the built-in runner works only while it has
 exactly one attachment, and your Chat counts as one.
 
 **Network in the Docker sandbox.** Foreground commands have no network.

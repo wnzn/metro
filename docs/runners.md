@@ -161,8 +161,8 @@ See [Chosen folders](runner.md#chosen-folders) and the
 
 > **If you run an organization runner, set
 > [`folder_roots`](runner.md#limit-the-choice-folder_roots).** Without it,
-> any Space owner, and any signed-in user for their Chat, can pick any
-> folder the runner's user can read or write.
+> any Space owner, and any signed-in user for their Chat, can choose a
+> folder the runner's user can access, subject to the other folder checks.
 
 ### Check and MCP on a registered runner
 
@@ -443,8 +443,9 @@ docker run --rm --entrypoint ls -v metro-workspaces:/workspace:ro \
 
 - Every member of an attached Space can make the agent read anything in that
   Space's directory. Put only what all of them may see there.
-- *In the source, not released (0.7.5):* the runner's operator can also read
-  the folder of every Chat it serves, and sees the commands run there.
+- *In the source, not released (0.7.5):* the runner's operator can see
+  everything in each chosen folder, whether it serves a Space or a Chat,
+  as well as the commands the runner executes there.
 - The runner's operator can read every Space directory on the runner. Attach a
   personal runner only to Spaces whose files you're willing to hold, and use
   an organization runner only if you trust whoever runs it.

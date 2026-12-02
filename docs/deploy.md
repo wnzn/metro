@@ -567,16 +567,35 @@ in the same or a later pull request, because only a version bump releases.
   what that Space's members may see.
 - **Registered runner:** serves each Space it's attached to, each in its own
   `spaces/<sid>/` root. Members of one Space can't reach another Space's
-  root through its list, read and write tools, and it never runs check or
-  MCP commands on the host. Its operator can read every Space root on that
-  machine, so a Space owner who attaches someone's runner is trusting that
-  person with the Space's files.
+  root through its list, read and write tools. Standalone registered
+  runners need Docker for check and MCP. The built-in runner doesn't run
+  check; its MCP runs on the host only with
+  [one attachment](install.md#folders-and-shell-commands). A runner's
+  operator can read every Space root on that machine.
+- **Chosen folders (in the source, not released).** The Space or Chat
+  owner chooses a folder on the attached runner. An organization runner's
+  operator can see everything in that folder and the work the runner does
+  there, even for a personal Chat. Attach only a runner whose operator you
+  trust. If you operate an organization runner, set
+  [`folder_roots`](runner.md#limit-the-choice-folder_roots) to directories
+  you're willing to let people choose from. Without it, the runner can
+  accept folders elsewhere on its host, subject to the other folder checks.
+  This setting restricts folder choice, not what unsandboxed commands can
+  reach. For Chat, see the [provisional organization-runner
+  rule](runner.md#chat-on-an-organization-runner-provisional).
 - **Shell commands** (since 0.6.3): `workspace.shell` runs
   as the runner's user. Without the Docker sandbox it can reach everything
   that user can, including other Spaces' roots on the same runner. Whoever
   may approve commands, or **Always allow**, decides who effectively has
   that access. A Decisions check is a model's judgement, not containment.
   See [runner.md](runner.md#shell-commands).
+- **Background tasks** (since 0.7.4): Docker foreground shell has no
+  network, but Docker background tasks use the daemon's default network.
+  A task can send data it can read to any service it can reach, including
+  the runner's host or LAN. Review both file and network access before
+  approving a task or enabling unattended commands. *In the source, not
+  released,* this also applies to background commands in Chat. See
+  [Background task operation](runner.md#background-task-operation).
 - **Model provider:** room, thread and Chat history, with author and
   recipient labels, plus tool output (up to 64 KiB per tool call) go to the
   model connection of whoever started the run. That's their device connector,

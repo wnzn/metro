@@ -24,3 +24,4 @@ export type { ConnectionTag, MoreMenuItem } from "./providers";
 export * from "./modelPicker";
 export * from "./composerPolicyTrigger";
 export { CopyBlock, RunnerInstall } from "./runnerInstall";
+export * from "./folderBrowser";

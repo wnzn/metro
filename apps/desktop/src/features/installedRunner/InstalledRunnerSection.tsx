@@ -2,16 +2,20 @@
 // runner built into Metro, for the server this session is signed in to.
 // Shown only when the launcher's bridge says so (see installedRunner.ts).
 // Opening reads (including each chosen folder's state); Set up, Reconnect,
-// Show folder, Change and Use default act only when pressed.
+// Show Folder, Change Folder… and Use Default act only when pressed.
 
 import { Clipboard, effect, signal, untracked } from "nsh";
 import { isWebApp } from "../../platform";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { runnerBusy, runners } from "../../settings";
 import { attachMany, eligibleSpaces, installedFolderRefreshExhausted, installedRunnerChoice, retryInstalledFolderRefresh, runnerAttachBusy, runnerSessionKey } from "../../runnersState";
 import { sessionGuard, spaces } from "../../store";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { Action, Badge, Banner, Checkbox, Column, ConfirmInline, Field, Label, Row, SettingRow, SettingsGroup } from "../../ui";
+import { apiClient } from "../../store";
+import { FolderDialog } from "../space/FolderDialog";
+import { FOLDER_CHANGE_EFFECT, createFolderController, folderRowModel } from "../space/folderState";
+import { reconcileLocalToolsRunner } from "../space/spaceSettingsState";
 import type { Tone } from "../../ui";
 import {
   checkChosenFolder,
@@ -36,6 +40,7 @@ import {
 } from "./installedRunner";
 import type { InstalledRunner } from "./installedRunner";
 import { RunnerConfigSection } from "./RunnerConfigSection";
+import { noteFolderView, probeServerFolders, serverHoldsFolders, spaceNameOf } from "./serverFolders";
 import { runnerConfigCall } from "./runnerConfig";
 
 export function installedRunnerBadge(r: InstalledRunner): { tone: Tone; label: string } {
@@ -157,6 +162,11 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
     if (!id || ownedInstalledRunner()?.id !== id || chosenFolders() !== null) return;
     untracked(() => void loadChosenFolders());
   });
+  // Folders the launcher kept before the server held them: where they live, from a leftover's own Space.
+  effect(() => {
+    const chosen = chosenFolders();
+    if (chosen && Object.keys(chosen).length && serverHoldsFolders() === null) untracked(() => void probeServerFolders(Object.keys(chosen)));
+  });
   return (
     <SettingsGroup
       title="This computer's runner"
@@ -181,7 +191,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       <AttachPicks picks={props.picks} />
       <SettingRow
         label="Folders on this computer"
-        description={runnerSpaces().length ? "Each Space uses its own folder here unless you choose one. Changing it moves no files and applies to the next job."
+        description={runnerSpaces().length ? "Each Space uses its own folder here unless you choose one. The Metro server keeps the choice. Changing it moves no files, fails jobs in flight and ends live background tasks. A personal Chat on this runner counts like a Space for its one-assignment rules."
           : installedFolderRefreshExhausted() ? "Couldn’t verify attached Spaces." : "Attached Spaces will appear here."}
         stacked
       >
@@ -193,6 +203,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
           </Column>
         </If>
       </SettingRow>
+      <LeftoverFolders />
       <StaleFolders />
       <Each of={configScope()} key={key => key}>
         {() => configCall && <RunnerConfigSection call={configCall} disabled={folderBusy()} />}
@@ -213,21 +224,31 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
 
 const folderBusy = () => !!installedBusy() || runnerAttachBusy() || !!runnerBusy();
 
-/** One attached Space's folder: show it, change it by typing a path, or go back to the default. */
+/**
+ * One attached Space's folder. The server holds the choice, so Change Folder…
+ * and Use Default go to the server (the same dialog a Space's Runner page
+ * uses); the launcher's bridge is only asked to show where the default folder
+ * is on this computer. A server before 0.7.5 holds no folders: its rows keep
+ * the launcher's own editor.
+ */
 function FolderRow(props: { space: { id: string; name: string }; copied: string | null; onCopied: (id: string) => void }) {
   const sid = () => props.space.id;
-  const editing = signal(false);
-  const draft = signal("");
+  const c = createFolderController(
+    () => apiClient()!.spaceFolderRoutes(sid()),
+    // The assignment's revision moved: read the Space's runner again so nothing else acts on the old one.
+    () => reconcileLocalToolsRunner(sid(), () => true),
+    noteFolderView,
+  );
+  const refused = signal<string | null>(null);
+  const confirming = signal(false);
+  let opener: ViewRef | undefined;
   const loaded = () => folders()[sid()];
-  const chosen = () => chosenFolders()?.[sid()];
-  const shown = () => loaded()?.folder ?? chosen() ?? null;
-  const custom = () => loaded() ? loaded()!.custom : chosen() !== undefined;
-  const save = async () => {
-    if (await setRunnerFolder(sid(), draft())) editing.set(false);
-  };
-  // A chosen folder may have stopped working: read it so its problem shows.
+  const model = () => folderRowModel(c.view(), true);
+  // Until the server's view says it holds folders, the launcher's own editor stands in (disabled while the view is read).
+  const legacy = () => !model();
+  const shown = () => model()?.path ?? loaded()?.folder ?? null;
   effect(() => {
-    if (chosen() !== undefined && !loaded()) untracked(() => void checkChosenFolder(sid()));
+    if (!c.view() && !c.viewError()) untracked(() => void c.load());
   });
   return (
     <Column gap={1} testID={`installed-runner-space:${sid()}`}>
@@ -236,33 +257,45 @@ function FolderRow(props: { space: { id: string; name: string }; copied: string 
           <Label variant="strong">{props.space.name}</Label>
         </Column>
         <If when={shown()} else={
-          <Action testID={`installed-runner-folder:${sid()}`} label="Show folder" busyLabel="Opening…"
+          <Action testID={`installed-runner-folder:${sid()}`} label="Show Folder" busyLabel="Opening…"
             busy={installedBusy() === `folder:${sid()}`} disabled={folderBusy()} variant="ghost"
             onPress={() => void showRunnerFolder(sid())} />
         }>
           {(path) => (
-            <Action testID={`installed-runner-copy:${sid()}`} label={props.copied === sid() ? "Copied" : "Copy path"} variant="ghost"
+            <Action testID={`installed-runner-copy:${sid()}`} label={props.copied === sid() ? "Copied" : "Copy Path"} variant="ghost"
               onPress={() => {
                 Clipboard.writeText(path());
                 props.onCopied(sid());
               }} />
           )}
         </If>
-        <If when={!editing()}>
-          <Action testID={`installed-runner-folder-change:${sid()}`} label="Change…" variant="ghost" disabled={folderBusy()}
-            accessibilityLabel={`Change the folder for ${props.space.name}`}
-            onPress={() => {
-              draft.set(custom() ? shown() ?? "" : "");
-              editing.set(true);
-            }} />
+        <If when={model() !== null}>
+          {() => { const m = () => model()!; return (
+            <>
+              <Action testID={`installed-runner-folder-change:${sid()}`} label="Change Folder…" variant="ghost"
+                disabled={folderBusy() || !m().canChange || c.dialog()}
+                accessibilityLabel={`Change the folder for ${props.space.name}`}
+                onPress={() => { refused.set(null); void c.open(); }} />
+              <If when={m().offerUseDefault}>
+                <Action testID={`installed-runner-folder-default:${sid()}`} label="Use Default" variant="ghost"
+                  disabled={!m().canUseDefault || folderBusy() || c.dialog()}
+                  accessibilityLabel={`Use the default folder for ${props.space.name}`} viewRef={(node) => { opener = node; }}
+                  onPress={() => { refused.set(null); confirming.set(true); }} />
+              </If>
+            </>
+          ); }}
         </If>
-        <If when={custom()}>
-          <Action testID={`installed-runner-folder-default:${sid()}`} label="Use default" busyLabel="Resetting…" variant="ghost"
-            busy={installedBusy() === `folder-clear:${sid()}`} disabled={folderBusy()}
-            accessibilityLabel={`Use the default folder for ${props.space.name}`}
-            onPress={() => void clearRunnerFolder(sid())} />
+        <If when={legacy()}>
+          <LegacyFolderEditor space={props.space} pending={c.view() === null && !c.viewError()} custom={loaded() ? loaded()!.custom : chosenFolders()?.[sid()] !== undefined} shown={shown()} />
         </If>
       </Row>
+      <If when={model()?.canUseDefault}>
+        <ConfirmInline testID={`installed-runner-folder-default:${sid()}`} confirmLabel="Use Default" busyLabel="Resetting…"
+          open={confirming()} onOpenChange={confirming.set} returnFocus={() => opener} busy={c.clearing()} disabled={folderBusy() || c.dialog()} variant="primary"
+          message={`${props.space.name} goes back to this runner's default folder. ${FOLDER_CHANGE_EFFECT}`}
+          scopeKey={c.view()?.revision ?? ""}
+          onConfirm={() => { confirming.set(false); void c.useDefault().then(refused.set); }} />
+      </If>
       <If when={shown()}>
         {(path) => (
           <Label variant="mono" lines={2} testID={`installed-runner-path:${sid()}`}>
@@ -270,11 +303,55 @@ function FolderRow(props: { space: { id: string; name: string }; copied: string 
           </Label>
         )}
       </If>
-      <If when={shown() && custom()}>
+      <If when={model()?.path}>
         <Label variant="caption" color="muted" testID={`installed-runner-folder-chosen:${sid()}`}>Chosen folder</Label>
       </If>
-      <If when={loaded()?.problem}>
+      <If when={model()?.updateRequired || model()?.problem}>
+        <Label variant="caption" color={model()?.problem ? "danger" : "muted"} testID={`installed-runner-folder-problem:${sid()}`}>
+          {model()?.problem ? `Jobs fail until this is fixed: ${model()!.problem}` : model()!.summary}
+        </Label>
+      </If>
+      <If when={refused()}>
+        {(message) => <Label variant="caption" color="danger" testID={`installed-runner-folder-error:${sid()}`}>{message()}</Label>}
+      </If>
+      <If when={legacy() ? loaded()?.problem : null}>
         {(problem) => <Label variant="caption" color="danger" testID={`installed-runner-folder-problem:${sid()}`}>{`Jobs fail until this is fixed: ${problem()}`}</Label>}
+      </If>
+      <If when={folderErrors()[sid()]}>
+        {(message) => <Label variant="caption" color="danger" testID={`installed-runner-folder-error:${sid()}`}>{message()}</Label>}
+      </If>
+      <FolderDialog controller={c} subject={props.space.name} testID={`installed-runner-folder-dialog:${sid()}`} />
+    </Column>
+  );
+}
+
+/** For a server that holds no folders: the launcher keeps the choice, typed as a path. */
+function LegacyFolderEditor(props: { space: { id: string; name: string }; pending: boolean; custom: boolean; shown: string | null }) {
+  const sid = () => props.space.id;
+  const editing = signal(false);
+  const draft = signal("");
+  // A chosen folder may have stopped working: read it so its problem shows.
+  effect(() => {
+    if (chosenFolders()?.[sid()] !== undefined && !folders()[sid()]) untracked(() => void checkChosenFolder(sid()));
+  });
+  const save = async () => {
+    if (await setRunnerFolder(sid(), draft())) editing.set(false);
+  };
+  return (
+    <>
+      <If when={!editing()}>
+        <Action testID={`installed-runner-folder-change:${sid()}`} label="Change Folder…" variant="ghost" disabled={folderBusy() || props.pending}
+          accessibilityLabel={`Change the folder for ${props.space.name}`}
+          onPress={() => {
+            draft.set(props.custom ? props.shown ?? "" : "");
+            editing.set(true);
+          }} />
+      </If>
+      <If when={props.custom}>
+        <Action testID={`installed-runner-folder-default:${sid()}`} label="Use Default" busyLabel="Resetting…" variant="ghost"
+          busy={installedBusy() === `folder-clear:${sid()}`} disabled={folderBusy() || props.pending}
+          accessibilityLabel={`Use the default folder for ${props.space.name}`}
+          onPress={() => void clearRunnerFolder(sid())} />
       </If>
       <If when={editing()}>
         <Column gap={2} testID={`installed-runner-folder-editor:${sid()}`}>
@@ -291,10 +368,26 @@ function FolderRow(props: { space: { id: string; name: string }; copied: string 
           </Row>
         </Column>
       </If>
-      <If when={folderErrors()[sid()]}>
-        {(message) => <Label variant="caption" color="danger" testID={`installed-runner-folder-error:${sid()}`}>{message()}</Label>}
-      </If>
-    </Column>
+    </>
+  );
+}
+
+/**
+ * With a server that holds folders, an entry still in the launcher's own
+ * folder list is one the server couldn't take (it was imported silently
+ * otherwise): its Space's jobs run nothing until it's applied or chosen again.
+ * Shown only then; nothing appears for a clean import.
+ */
+function LeftoverFolders() {
+  const names = () => serverHoldsFolders() === true ? Object.keys(chosenFolders() ?? {}).map(spaceNameOf) : [];
+  return (
+    <If when={names().length > 0}>
+      <Column padX={4} padY={2}>
+        <Banner variant="inline" tone="warning" testID="installed-runner-leftover-folders"
+          title="Some saved folders couldn't be applied"
+          message={`Folders chosen on this computer before the Metro server kept them couldn't be applied for: ${names().join(", ")}. Jobs for those Spaces run nothing until the folder is applied, which Metro keeps trying, or you choose it again in the Space's runner settings.`} />
+      </Column>
+    </If>
   );
 }
 
@@ -304,6 +397,7 @@ function StaleFolders() {
     const chosen = chosenFolders();
     const proof = verifiedDetached();
     // Only Spaces a complete, current scan proved this runner doesn't serve.
+    if (serverHoldsFolders() === true) return [];
     if (!chosen || !proof || proof.serial !== installedFolderSnapshot() || proof.runnerId !== ownedInstalledRunner()?.id) return [];
     const attached = new Set(runnerSpaces().map((s) => s.id));
     return Object.entries(chosen).filter(([sid]) => proof.ids.has(sid) && !attached.has(sid)).map(([sid, folder]) => ({
