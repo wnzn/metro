@@ -411,17 +411,7 @@ pub(crate) fn assignment_in(
     conn: &Connection,
     sid: &str,
 ) -> rusqlite::Result<Option<(String, i64)>> {
-    Ok(conn
-        .query_row(
-            "SELECT CASE WHEN a.runner_id IS NOT NULL THEN 'runner:' || a.runner_id
-                         WHEN s.runner_token_hash IS NOT NULL THEN 'space:' || s.id END,
-                    s.runner_drop_before
-             FROM spaces s LEFT JOIN space_runners a ON a.space_id = s.id WHERE s.id = ?1",
-            [sid],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .optional()?
-        .and_then(|(key, fence)| key.map(|k| (k, fence))))
+    crate::scope::assignment_in(conn, sid)
 }
 
 fn random_u64() -> anyhow::Result<u64> {
@@ -1592,12 +1582,10 @@ fn served_in(
 ) -> rusqlite::Result<HashMap<String, i64>> {
     match credential {
         RunnerCredential::Registered { runner_id } => {
-            let mut stmt = tx.prepare_cached(
-                "SELECT s.id, s.runner_drop_before FROM space_runners a JOIN spaces s ON s.id = a.space_id
-                 WHERE a.runner_id = ?1",
-            )?;
-            let rows = stmt.query_map([runner_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect()
+            Ok(crate::scope::served_by_runner_in(tx, runner_id)?
+                .into_iter()
+                .map(|s| (s.scope_id, s.fence))
+                .collect())
         }
         RunnerCredential::Dedicated => {
             let Some(sid) = dedicated_space else {
@@ -2020,14 +2008,10 @@ fn verify_report_assignment(
 ) -> rusqlite::Result<Result<(), ReportRefused>> {
     let mut now_serving: Vec<(String, u64)> = match &auth.credential {
         RunnerCredential::Registered { runner_id } => {
-            let mut stmt = tx.prepare_cached(
-                "SELECT s.id, s.runner_generation FROM space_runners a
-                 JOIN spaces s ON s.id = a.space_id WHERE a.runner_id = ?1",
-            )?;
-            stmt.query_map([runner_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
-            })?
-            .collect::<Result<_, _>>()?
+            crate::scope::served_by_runner_in(tx, runner_id)?
+                .into_iter()
+                .map(|s| (s.scope_id, s.generation))
+                .collect()
         }
         RunnerCredential::Dedicated => {
             let Some(space) = tx

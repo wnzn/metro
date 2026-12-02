@@ -51,6 +51,7 @@ pub mod runner_caps;
 pub mod runner_pairing;
 pub mod runners;
 pub mod schedules;
+pub mod scope;
 pub mod search;
 pub mod shell;
 pub mod space_agents;

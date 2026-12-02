@@ -2165,17 +2165,7 @@ pub(crate) fn read_runner_queue_version(
     conn: &Connection,
     sid: &str,
 ) -> rusqlite::Result<Option<crate::jobs::RunnerVersion>> {
-    conn.query_row(
-        "SELECT runner_generation, runner_drop_before FROM spaces WHERE id = ?1",
-        [sid],
-        |r| {
-            Ok(crate::jobs::RunnerVersion {
-                generation: r.get::<_, i64>(0)? as u64,
-                drop_before: r.get::<_, i64>(1)? as u64,
-            })
-        },
-    )
-    .optional()
+    crate::scope::queue_version_in(conn, sid)
 }
 
 /// Additive: older databases gain a nullable `activity` column; their

@@ -366,15 +366,10 @@ impl Db {
             return Ok(None);
         };
         after_identity();
-        let mut stmt = tx.prepare_cached(
-            "SELECT s.id, s.runner_generation FROM space_runners a JOIN spaces s ON s.id = a.space_id
-             WHERE a.runner_id = ?1 ORDER BY s.id",
-        )?;
-        let spaces = stmt
-            .query_map([&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
-            })?
-            .collect::<Result<_, _>>()?;
+        let spaces = crate::scope::served_by_runner_in(&tx, &id)?
+            .into_iter()
+            .map(|s| (s.scope_id, s.generation))
+            .collect();
         Ok(Some((id, spaces)))
     }
 
