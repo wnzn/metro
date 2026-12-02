@@ -27,6 +27,26 @@ hasn't been demonstrated.
   code when given the compound command directly. Native Windows and macOS
   were not run; this is not a publication record.
 
+On PR #41's next native CI attempt (`51ebefc`), the launcher, update and
+rename fixtures, and sign-in and credential-storage fixtures passed. The
+built-in task test stopped the job before the platform-report test and the
+final native server integration step could run. The test used `USERNAME`
+as a scrubbing probe even though it is now deliberately inherited.
+With `USERNAME` defined, Wine's `cmd` reproduced exit 0 for the original
+command. The corrected test probes a parent variable that is actually set
+(`CARGO_MANIFEST_DIR`), groups the conditional, and checks `TERM`, exit 3
+and task stop as before. The foreground test uses the same inherited-
+variable probe. The production allowlist is unchanged.
+
+With fresh MinGW test binaries, Wine passed the foreground shell suite
+and the platform report. The background test passed its scrubbing,
+`TERM`, and exit-3 assertions, then failed before Stop because the
+`ping`-based long-task fixture exited instead of staying alive. The
+three server integration suites from the blocked native step passed
+under Wine (3 `desktop_local_runner`, 11 `desktop_tools`, 10
+`desktop_runner`). Native CI still needs to verify the full Job Object
+stop test, the platform report and those integration suites.
+
 ## Source only: Metro 0.7.5 final local gate
 
 Final local verification on `fad7630`, before the release PR:

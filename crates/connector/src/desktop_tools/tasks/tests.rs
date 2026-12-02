@@ -1646,11 +1646,15 @@ async fn windows_tasks_run_in_cmd_and_stop_ends_the_job() {
     let host = host(hosted);
     let dir = folder();
     // Quick exit with a code, scrubbed environment.
+    assert!(
+        std::env::var_os("CARGO_MANIFEST_DIR").is_some_and(|value| !value.is_empty()),
+        "the parent must have CARGO_MANIFEST_DIR for this test to check scrubbing"
+    );
     let r = start(
         &host,
         &dir,
         &tid(30),
-        "if defined USERNAME (echo leaked) else (echo clean)& echo %TERM%& exit /b 3",
+        "(if defined CARGO_MANIFEST_DIR (echo leaked) else (echo clean))& echo %TERM%& exit /b 3",
     )
     .await;
     assert_eq!(r.state, StartState::Exited);
