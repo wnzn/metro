@@ -280,8 +280,8 @@ def elf(path, max_glibc, ui=False, *, launcher=False):
     return {"glibc": ".".join(map(str, glibc)), "needed": sorted(needed)}
 
 
-def nsh_assets(actual, source):
-    """Allow the production icons, pinned Inter font and Metro's notification sound."""
+def renderer_asset_paths(source):
+    """Source paths for the assets the desktop package expects NSH to bundle."""
     names = set()
     for module in ICON_MODULES:
         text = regular(source / "src/ui" / module).read_text(encoding="utf-8")
@@ -289,7 +289,12 @@ def nsh_assets(actual, source):
         require(bool(imports) and len(imports) == len(set(imports)),
                 f"production src/ui/{module} must import distinct SVG icons from src/ui/icons")
         names.update(imports)
-    expected = {Path("src/ui/icons") / name for name in names} | {INTER_FONT, NOTIFY_SOUND}
+    return {ICONS_DIR / name for name in names} | {INTER_FONT, NOTIFY_SOUND}
+
+
+def nsh_assets(actual, source):
+    """Allow the production icons, pinned Inter font and Metro's notification sound."""
+    expected = renderer_asset_paths(source)
     parents = {parent for p in expected for parent in p.parents}
     found = {}
 
