@@ -805,6 +805,8 @@ impl Db {
         // 0.7.4: background tasks, for lists that hold workspace.shell.
         crate::space_agents::migrate_task_tools(&conn)?;
         crate::browser::migrate_chat_default(&conn)?;
+        // 0.7.5: Local and Private Sites on for everyone, once.
+        crate::browser::migrate_local_sites(&conn)?;
         interrupt_orphaned_activity(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),

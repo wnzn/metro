@@ -52,7 +52,7 @@ For later changes, see [In the source, not released](docs/next-source.md).
 - **Native desktop app** with reactions, profiles, and dark and light themes.
 
 - **[Pages and Daily briefs](docs/pages.md):** personal and Space dashboards, with previews before applying generated edits.
-- **[Agent browser](docs/web-search.md#the-agent-browser):** open public HTTPS pages in your foreground desktop app without saving the site first. Metro asks for approval by default.
+- **[Agent browser](docs/web-search.md#the-agent-browser):** open public HTTPS pages, local and private sites, and (with your approval) your open tabs in your foreground desktop app without saving the site first. Metro asks for approval by default. Local and private sites and open tabs are in the source, not released.
 - **[Background tasks](docs/spaces.md#background-tasks):** start long-running commands on a supporting Space runner, then view their status, read recent output or stop them in the inspector.
 - **[Built-in help](docs/spaces.md#metros-docs-for-agents):** ask a Space or personal Chat agent how Metro works or which setting you need.
 

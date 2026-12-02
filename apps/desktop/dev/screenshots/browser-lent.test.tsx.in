@@ -1,0 +1,10 @@
+import { expect, open, test } from "nsh/test";
+
+test("GTK: a person's own tab is lent to an agent run, clicked in, released and stays open; localhost needs no saved site", async () => {
+  const app = await open("./browser-lent.fixture.tsx", { platform: "linux", width: 1200, height: 800 });
+  await app.waitUntil(() => app.texts().some(t => t.includes("ALL OK") || t.includes("FAIL:")), { timeout: 90_000 });
+  const text = app.texts().find(t => t.includes("Bridge")) ?? "";
+  console.log(text.split(" | ").join("\n"));
+  expect(text).toContain("ALL OK");
+  expect(text).not.toContain("FAIL:");
+}, 120_000);

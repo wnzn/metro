@@ -72,7 +72,12 @@ export function privateHost(hostname: string): boolean {
   return !host.includes(".") || host === "localhost" || LOCAL_SUFFIXES.some(s => host.endsWith(s));
 }
 
-/** Recognized private destinations are never automatically authorized. */
+/**
+ * A local or private destination for the agent: loopback, private and
+ * link-local ranges, local names and `*.ts.net`. The person's Local and
+ * Private Sites setting decides whether an agent may reach these without a
+ * saved site; they otherwise follow the same policy as public sites.
+ */
 export function privateAgentHost(hostname: string): boolean {
   return privateHost(hostname) || hostname.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
 }
@@ -90,8 +95,9 @@ export function checkPage(url: string, guard: readonly string[] | null): PageChe
   try { u = new URL(url); } catch { return { ok: false, reason: "scheme" }; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, reason: "scheme" };
   if (u.username || u.password) return { ok: false, reason: "scheme" };
-  const priv = privateHost(u.hostname);
-  if (u.protocol === "http:" && !priv) return { ok: false, reason: "scheme" };
+  // Plain http only on this computer or a network it can reach: loopback,
+  // private ranges, local names and Tailscale (`*.ts.net`).
+  if (u.protocol === "http:" && !privateAgentHost(u.hostname)) return { ok: false, reason: "scheme" };
   if (guard !== null && !guard.includes(u.origin)) return { ok: false, reason: "origin" };
   return { ok: true };
 }

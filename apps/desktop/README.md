@@ -590,7 +590,10 @@ that conversation has loaded.
     use it under [The agent browser](../../docs/web-search.md#the-agent-browser);
     **Settings → Web search → Agent browser** shows this desktop's readiness
     and saved sites. Public HTTPS browsing without a saved site and
-    **Allow always** for public HTTPS are available since 0.7.3. In 0.7.1,
+    **Allow always** for public HTTPS are available since 0.7.3. In the
+    source after 0.7.4 (not released): **Local and Private Sites** (on by
+    default, per Space override), agents using one of your open tabs, and no
+    limit on tabs (the strip scrolls). In 0.7.1,
     Linux with stock NSH 0.6.1 can't run agent actions (no `evaluate`);
     0.7.2 uses a message bridge instead on every platform, verified by a
     handshake; a scripted agent drove a real page with it on Linux
