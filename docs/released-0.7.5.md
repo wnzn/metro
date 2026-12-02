@@ -65,6 +65,14 @@ and has a copy button. See [Themes](themes.md).
 The Windows built-in runner preserves standard Windows environment
 variables for tools such as npm, without inheriting Metro tokens.
 
-## Admin panel
+## Easier navigation in the admin panel
 
-TODO: Add the admin-panel changes once the admin lane is integrated.
+`/admin` now uses Metro's desktop colors and follows your system's light
+or dark setting. Its **System / Light / Dark** control remembers a choice
+in this browser, never the sign-in token.
+
+Section navigation stays in view and marks where you are. Find managed
+users by name or ID and see their token status in words. **Reset to
+Default** appears only when a saved agent prompt differs from Metro's
+default. The refresh also improves keyboard focus, announcements, and
+touch targets. See [Open the admin panel](deploy.md#3-open-the-admin-panel).

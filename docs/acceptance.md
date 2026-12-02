@@ -3,6 +3,43 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.5 admin panel refresh
+
+- Admin lane `14eb0a4`: browser test 44 passed, `admin_users` 10 passed,
+  formatting and strict server Clippy clean. The lane checked 132
+  captures (33 states at 1440 and 390 px in light and dark) without
+  horizontal overflow. Its measured minimums were 5.45:1 for text and
+  3.23:1 for non-text controls. The post-merge server library check
+  reported 662 passed and 1 ignored; `admin_users` again passed all 10.
+- On merged `6e3eccd`, the [admin browser test](development.md#admin-panel-browser-test)
+  passed all 44 checks, 0 failed, using headless Chromium 1208 in the
+  Playwright v1.58.2 Noble image with `--network none`. The test uses a
+  mocked admin API and covers the theme and
+  storage, section navigation, search, reset visibility, dialog focus,
+  narrow layouts, reduced motion, and CSP.
+- The bundled-docs suite (`cargo test --locked -p metro-server --lib
+  metro_docs`) passed 22 tests after the release notes were updated.
+- Not verified: Firefox, Safari, touch hardware, screen readers, or
+  forced-colors rendering beyond the browser test's focus/outline check.
+  This is a source verification record, not a release record.
+
+### Sender Notices follow-up
+
+On `6e3eccd`, ten consecutive runs of
+`nsh test src/features/senderNotices/SenderNotice.test.tsx` passed all
+41 tests each (410 passes, 0 failures). The earlier one-off in the full
+desktop run did not recur with the unmodified test file.
+
+In a scratch copy, the affected case passed with 0–3 additional seconds
+of virtual time after re-entering the Space. With 4–6 additional seconds
+it timed out waiting for `id:staged:accepted.txt`: the accepted send's
+response can retire that file before the test looks for it. This
+demonstrates a timing-sensitive intermediate assertion: with the extra
+four seconds and only that assertion removed, the eventual cleanup and
+draft-preservation checks passed. The original
+full-suite summary retained only the failed case name, so it does not
+establish that this was the exact assertion that failed then.
+
 ## Source only: Settings Title Case follow-up
 
 On the 0.7.5 source after the admin merge (`8342b2b`), the TypeScript
