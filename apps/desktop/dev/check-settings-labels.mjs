@@ -33,6 +33,8 @@ const PROPS = {
   ConfirmInline: ["label", "triggerLabel"], Toggle: ["label"], Checkbox: ["label"], OfficialLink: ["label"],
   Modal: ["title"], Disclosure: ["title"],
 };
+// Function calls whose result is user data or already Title Case (names the person or server chose, labels built elsewhere).
+const DATA_LABELS = new Set(["toolCount"]);
 // Sentences and status lines keep sentence case.
 // Wire values shown as written (reasoning_effort) are not prose either.
 const sentenceLike = (text) => /[.:,?—_]/.test(text);
@@ -57,6 +59,9 @@ for (const file of FILES) {
     const tags = [...source.slice(0, m.index).matchAll(/<([A-Z][A-Za-z]*)\b/g)];
     const component = tags[tags.length - 1]?.[1] ?? "";
     if (!PROPS[component]?.includes(m[1])) continue;
+    // A label that is a bare function call must be wrapped in titleCase(...) or be listed as data.
+    const bare = /^\s*([A-Za-z_$][\w$.]*)\(([^()]*)\)\s*$/.exec(source.slice(start, i - 1));
+    if (bare && !DATA_LABELS.has(bare[1])) bad.push(`${file}: ${component} ${m[1]}={${bare[1]}(...)} is a function call; wrap it in titleCase(...) or list it in DATA_LABELS`);
     const expr = source.slice(start, i - 1);
     for (const lit of expr.matchAll(/"([^"\n]+)"/g)) {
       if (/[=!]==?\s*$/.test(expr.slice(0, lit.index))) continue; // a comparison, not a label
