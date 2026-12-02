@@ -2831,7 +2831,7 @@ async fn execute_personal_run(
         PersonalLane::Chat { thread } => Some(thread.clone()),
         PersonalLane::Page { .. } => None,
     };
-    if thread.is_some() && trigger.kind == kind::MESSAGE {
+    if thread.is_some() && matches!(trigger.kind.as_str(), kind::MESSAGE | kind::TASK_ENDED) {
         let (user, trigger_id, author, marker, epoch) = (
             user_id.clone(),
             trigger.id,

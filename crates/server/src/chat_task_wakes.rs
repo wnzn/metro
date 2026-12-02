@@ -16,13 +16,18 @@
 //! the same shell policy, approvals and fences apply, and the task outlives
 //! the turn that started it.
 //!
+//! A wake row is removed only in the transaction that writes the `started`
+//! marker of the turn it starts ([`Db::append_personal_for_message`]), so a
+//! crash, a shutdown or a turn that fails before its marker leaves it for the
+//! next start; a turn that cannot start and says why in the Chat drops it
+//! after that note. `dispatched` only keeps one process from starting a
+//! group twice; startup clears it.
+//!
 //! A wake whose conversation is deleted or cleared while it waits goes with
 //! it (the task rows are deleted, and the rows here follow by foreign key),
 //! and writes no event and starts no turn. After a restart, wakes older than
 //! an hour are dropped with a visible note and never run
 //! ([`crate::decisions::STALE_AFTER`]).
-
-use std::collections::BTreeMap;
 
 use rusqlite::{Connection, TransactionBehavior, params};
 
@@ -39,6 +44,7 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
              event_id      INTEGER NOT NULL,
              origin_run_id TEXT NOT NULL,
              claimed_by    TEXT,
+             dispatched    INTEGER NOT NULL DEFAULT 0,
              created_at    INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS chat_wakes_group
@@ -69,90 +75,130 @@ pub(crate) fn insert_in(conn: &Connection, end: &TaskEnded) -> anyhow::Result<()
     Ok(())
 }
 
-#[derive(Clone, Debug)]
-struct Row {
-    task: String,
-    user: String,
-    thread: Option<String>,
-    event: i64,
+/// One conversation's pending ends: the latest is the new turn's trigger,
+/// the rest are in its history.
+pub(crate) struct Group {
+    pub user: String,
+    pub thread: Option<String>,
+    pub event: crate::db::Event,
 }
 
-fn rows_in(conn: &Connection, epoch: &str) -> rusqlite::Result<Vec<Row>> {
-    let mut stmt = conn.prepare(
-        "SELECT task_id, user_id, thread_id, event_id FROM chat_wakes
-         WHERE claimed_by = ?1 ORDER BY created_at, event_id",
-    )?;
-    stmt.query_map([epoch], |r| {
-        Ok(Row {
-            task: r.get(0)?,
-            user: r.get(1)?,
-            thread: r.get(2)?,
-            event: r.get(3)?,
-        })
-    })?
-    .collect()
-}
-
-/// Take every wake of this process, one conversation at a time: the rows go
-/// in one transaction, the latest end of each conversation is returned with
-/// the conversation and its owner. A wake whose event is gone (cleared or
-/// deleted since) is dropped without a word.
-fn take_in(
-    conn: &mut Connection,
-    epoch: &str,
-) -> anyhow::Result<Vec<(String, Option<String>, crate::db::Event)>> {
+/// Claim the next conversation whose ends no turn has been started for in
+/// this process, marking its rows dispatched (nothing is deleted). A row
+/// whose event is gone (cleared or deleted since) is dropped without a word.
+pub(crate) fn claim_next_in(conn: &mut Connection, epoch: &str) -> anyhow::Result<Option<Group>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let rows = rows_in(&tx, epoch)?;
-    let mut groups: BTreeMap<(String, Option<String>), Vec<Row>> = BTreeMap::new();
-    for r in rows {
-        groups
-            .entry((r.user.clone(), r.thread.clone()))
-            .or_default()
-            .push(r);
-    }
-    let mut out = Vec::new();
-    for ((user, thread), rows) in groups {
-        let mut last = None;
-        for r in &rows {
-            tx.execute(
-                "DELETE FROM chat_wakes WHERE task_id = ?1 AND claimed_by = ?2",
-                params![r.task, epoch],
+    loop {
+        let first: Option<(String, Option<String>)> = {
+            let mut stmt = tx.prepare(
+                "SELECT user_id, thread_id FROM chat_wakes
+                 WHERE claimed_by = ?1 AND dispatched = 0 ORDER BY created_at, event_id LIMIT 1",
             )?;
-            if let Some(e) = Db::personal_event_in(&tx, &user, r.event)?
-                && e.kind == kind::TASK_ENDED
-            {
-                last = Some(e);
+            let mut rows = stmt.query([epoch])?;
+            rows.next()?
+                .map(|r| Ok::<_, rusqlite::Error>((r.get(0)?, r.get(1)?)))
+                .transpose()?
+        };
+        let Some((user, thread)) = first else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let rows: Vec<(String, i64)> = {
+            let mut stmt = tx.prepare(
+                "SELECT task_id, event_id FROM chat_wakes
+                 WHERE claimed_by = ?1 AND dispatched = 0 AND user_id = ?2 AND thread_id IS ?3
+                 ORDER BY created_at, event_id",
+            )?;
+            stmt.query_map(params![epoch, user, thread], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut last = None;
+        for (task, event) in rows {
+            match Db::personal_event_in(&tx, &user, event)? {
+                Some(e) if e.kind == kind::TASK_ENDED => {
+                    tx.execute(
+                        "UPDATE chat_wakes SET dispatched = 1 WHERE task_id = ?1",
+                        [&task],
+                    )?;
+                    last = Some(e);
+                }
+                _ => {
+                    tx.execute("DELETE FROM chat_wakes WHERE task_id = ?1", [&task])?;
+                }
             }
         }
-        if let Some(e) = last {
-            out.push((user, thread, e));
+        if let Some(event) = last {
+            tx.commit()?;
+            return Ok(Some(Group {
+                user,
+                thread,
+                event,
+            }));
         }
     }
-    tx.commit()?;
-    Ok(out)
 }
 
-/// Start the Chat turns the ends of tasks are waiting for.
-pub(crate) async fn drain(state: &AppState) -> anyhow::Result<()> {
-    let epoch = state.decisions.epoch().to_owned();
-    let due = state
-        .db
-        .call(move |db| take_in(&mut db.lock(), &epoch))
-        .await?;
-    for (user, thread, event) in due {
-        if state.decisions.shutting_down() {
-            break;
-        }
-        crate::api::wake_chat_turn(state, user, thread, event).await;
-    }
+/// Give a claimed group back (its turn failed before it started, with
+/// nothing said): the next drain, or the next start, takes it again.
+pub(crate) fn release_in(
+    conn: &Connection,
+    epoch: &str,
+    user: &str,
+    thread: Option<&str>,
+    upto: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE chat_wakes SET dispatched = 0
+         WHERE claimed_by = ?1 AND user_id = ?2 AND thread_id IS ?3 AND event_id <= ?4",
+        params![epoch, user, thread, upto],
+    )?;
     Ok(())
+}
+
+/// Drop a group whose turn could not start and said why in the Chat.
+pub(crate) fn drop_in(
+    conn: &Connection,
+    epoch: &str,
+    user: &str,
+    thread: Option<&str>,
+    upto: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM chat_wakes
+         WHERE claimed_by = ?1 AND user_id = ?2 AND thread_id IS ?3 AND event_id <= ?4",
+        params![epoch, user, thread, upto],
+    )?;
+    Ok(())
+}
+
+/// Start the Chat turns the ends of tasks are waiting for, one conversation
+/// at a time. After a shutdown begins nothing more is claimed: what's left
+/// waits for the next start.
+pub(crate) async fn drain(state: &AppState) -> anyhow::Result<()> {
+    loop {
+        if state.decisions.shutting_down() {
+            return Ok(());
+        }
+        let epoch = state.decisions.epoch().to_owned();
+        let group = state
+            .db
+            .call(move |db| claim_next_in(&mut db.lock(), &epoch))
+            .await?;
+        let Some(group) = group else {
+            return Ok(());
+        };
+        crate::api::wake_chat_turn(state, group).await;
+    }
 }
 
 /// At startup: take every wake left behind. Those older than an hour are
 /// dropped with a note in their conversation; the rest are drained.
 pub(crate) fn recover_in(conn: &mut Connection, epoch: &str, now: i64) -> anyhow::Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute("UPDATE chat_wakes SET claimed_by = ?1", [epoch])?;
+    tx.execute(
+        "UPDATE chat_wakes SET claimed_by = ?1, dispatched = 0",
+        [epoch],
+    )?;
     let cutoff = now - crate::decisions::STALE_AFTER.as_millis() as i64;
     let stale: Vec<(String, String, Option<String>)> = {
         let mut stmt =

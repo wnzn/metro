@@ -37,6 +37,9 @@ pub(crate) async fn claim(
     let instance = advertisement
         .and_then(protocol::advertised_instance)
         .map(str::to_owned);
+    // What this claim says about the runner's host, for the organization-
+    // runner rule on Chat jobs.
+    let presence = crate::updates::parse_presence(body, 0);
     let jobs = state.jobs.clone();
     db(state, move |db| {
         let mut conn = db.lock();
@@ -72,6 +75,28 @@ pub(crate) async fn claim(
                 JobOutcome {
                     ok: false,
                     output: crate::scope::STALE_FOLDER.to_owned(),
+                },
+            );
+            job = None;
+        }
+        // A Chat job on an organization runner runs only if what this claim
+        // advertises allows it: fail it, visibly, otherwise.
+        if let Some(claimed) = &job
+            && let Some(why) = crate::chat_tools::claim_refusal(
+                &tx,
+                claimed.space_id.as_deref().unwrap_or_default(),
+                &claimed.tool,
+                presence.platform.clone(),
+                presence.features,
+            )?
+        {
+            let _ = jobs.complete_at(
+                &claimer,
+                &spaces,
+                &claimed.id,
+                JobOutcome {
+                    ok: false,
+                    output: format!("refused at claim: {why}"),
                 },
             );
             job = None;
@@ -251,7 +276,10 @@ pub(crate) fn bind_start_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::{AuthFailure, AuthFuture, HumanAuth, new_runner_token, runner_token_hash};
+    use crate::auth::{
+        AuthFailure, AuthFuture, HumanAuth, new_registered_token, new_runner_token,
+        runner_token_hash,
+    };
     use crate::{Config, Limits};
 
     const A: &str = "ri-1111111111111111";
@@ -476,5 +504,220 @@ mod tests {
             TaskState::Running,
             "the older publication cannot retire a replacement task"
         );
+    }
+
+    /// An organization runner's Chat: only this claim's own advertisement
+    /// decides whether a command, a task start or an MCP call is handed out,
+    /// however long ago it was queued or approved, and whatever the stored
+    /// host report says.
+    #[tokio::test]
+    async fn an_org_runners_chat_jobs_need_this_claims_sandbox_or_waiver() {
+        use crate::runners::Visibility;
+        let config = Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: ":memory:".into(),
+            model: None,
+            limits: Limits::default(),
+            org_admins: vec![],
+        };
+        let state = AppState::new(config, Db::open_in_memory().unwrap(), Arc::new(NoHuman))
+            .await
+            .unwrap();
+        let token = new_registered_token().unwrap();
+        let org = state
+            .db
+            .create_runner(
+                "carol",
+                "Org",
+                Visibility::Organization,
+                &runner_token_hash(&token),
+                5,
+            )
+            .unwrap();
+        let personal_token = new_registered_token().unwrap();
+        let mine = state
+            .db
+            .create_runner(
+                "bob",
+                "Mine",
+                Visibility::Personal,
+                &runner_token_hash(&personal_token),
+                5,
+            )
+            .unwrap();
+        let scope_of = |user: &str, runner: &str| {
+            let conn = state.db.lock();
+            let chat = crate::scope::ensure_chat_scope_in(&conn, user).unwrap();
+            conn.execute(
+                "UPDATE chat_scopes SET runner_id = ?2, runner_generation = 1, runner_drop_before = 1
+                 WHERE scope_id = ?1",
+                params![chat.scope_id, runner],
+            )
+            .unwrap();
+            chat.scope_id
+        };
+        let alice = scope_of("alice", &org.id);
+        let bob = scope_of("bob", &mine.id);
+        let headers = |token: &str| {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            h
+        };
+        let runner = |id: &str, scope: &str| Runner {
+            credential: RunnerCredential::Registered {
+                runner_id: id.to_owned(),
+            },
+            spaces: vec![(scope.to_owned(), 1)],
+            protocol: 2,
+        };
+        let advert = |sandbox: Option<&str>, waiver: bool| {
+            let mut features = vec!["tasks_v1", "folders_v1"];
+            if waiver {
+                features.push("chat_unsandboxed_shell");
+            }
+            let mut r = json!({"features": features});
+            if let Some(s) = sandbox {
+                r["platform"] = json!({"os": "linux", "shell": "sh", "sandbox": s});
+            }
+            json!({"runner": r}).to_string()
+        };
+        // Queue a job, then let the runner claim it with `body`: the claim's
+        // answer, and what the job's waiter was told.
+        let tools = [
+            ("workspace.shell", json!({"command": "ls"}), true),
+            (
+                wire::START_JOB,
+                json!({"task_id": "tk-0000000000000001", "command": "x"}),
+                true,
+            ),
+            (
+                "workspace.mcp",
+                json!({"server": "default", "tool": "t"}),
+                false,
+            ),
+            ("workspace.mcp_list", json!({}), false),
+            ("workspace.read", json!({"path": "a"}), true),
+        ];
+        let try_claim = |scope: String,
+                         id: String,
+                         token: String,
+                         tool: &'static str,
+                         args: Value,
+                         body: String| {
+            let state = state.clone();
+            let h = headers(&token);
+            let r = runner(&id, &scope);
+            async move {
+                let version = state.db.runner_queue_version(&scope).unwrap().unwrap();
+                // A task start has its row, as the tool wrote it.
+                let args = if tool == wire::START_JOB {
+                    let Inserted::Task { id, .. } = insert_starting(
+                        &state,
+                        NewTask {
+                            space_id: scope.clone(),
+                            room_id: crate::tasks::CHAT_MAIN.into(),
+                            started_by: "alice".into(),
+                            agent_id: "chat".into(),
+                            run_id: "run-1".into(),
+                            label: None,
+                            command: "x".into(),
+                            expected_fence: None,
+                        },
+                    )
+                    .await
+                    .unwrap() else {
+                        panic!("task insertion failed")
+                    };
+                    json!({"task_id": id, "command": "x"})
+                } else {
+                    args
+                };
+                let wait = state.jobs.enqueue_at(&scope, version, tool, args).unwrap();
+                let (job, _) = claim(&state, r, &h, body.as_bytes()).await.unwrap();
+                match job {
+                    Some(job) => {
+                        // Hand it back finished so the next one finds none.
+                        let outcome = JobOutcome {
+                            ok: true,
+                            output: "{}".into(),
+                        };
+                        state
+                            .jobs
+                            .complete_at(
+                                &format!("runner:{id}"),
+                                &[(
+                                    scope.clone(),
+                                    state.db.runner_queue_version(&scope).unwrap().unwrap(),
+                                )],
+                                &job.id,
+                                outcome,
+                            )
+                            .unwrap();
+                        let _ = wait.await;
+                        None
+                    }
+                    None => Some(wait.await.unwrap().output),
+                }
+            }
+        };
+        for (tool, args, command_like) in tools {
+            let _ = command_like;
+            let run = |sandbox: Option<&str>, waiver: bool| {
+                try_claim(
+                    alice.clone(),
+                    org.id.clone(),
+                    token.clone(),
+                    tool,
+                    args.clone(),
+                    advert(sandbox, waiver),
+                )
+            };
+            let shell_like = tool == "workspace.shell" || tool == wire::START_JOB;
+            let mcp_like = tool.starts_with("workspace.mcp");
+            // Queued under Docker, claimed by a runner restarted without it,
+            // with a platform that doesn't say, or with none at all.
+            for body in [(Some("none"), false), (None, false)] {
+                let refused = run(body.0, body.1).await;
+                match (shell_like || mcp_like, refused) {
+                    (true, Some(out)) => {
+                        assert!(out.starts_with("refused at claim:"), "{tool}: {out}")
+                    }
+                    (false, None) => {}
+                    (needs, got) => panic!("{tool}: needs the gate {needs}, got {got:?}"),
+                }
+            }
+            // The operator's waiver gives back commands and tasks, never MCP.
+            let waived = run(Some("none"), true).await;
+            assert_eq!(
+                waived.is_some(),
+                mcp_like,
+                "{tool} with the waiver: {waived:?}"
+            );
+            // A Docker sandbox in this very claim is enough for all of them.
+            assert_eq!(
+                run(Some("docker"), false).await,
+                None,
+                "{tool} under Docker"
+            );
+        }
+        // A personal runner's Chat and a Space's jobs are never refused here.
+        for (tool, args) in [
+            ("workspace.shell", json!({"command": "ls"})),
+            ("workspace.mcp", json!({"server": "default", "tool": "t"})),
+        ] {
+            let got = try_claim(
+                bob.clone(),
+                mine.id.clone(),
+                personal_token.clone(),
+                tool,
+                args,
+                advert(None, false),
+            )
+            .await;
+            assert_eq!(got, None, "{tool} on a personal runner");
+        }
     }
 }

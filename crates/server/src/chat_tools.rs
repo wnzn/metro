@@ -142,6 +142,60 @@ pub(crate) fn chat_gate(visibility: Visibility, host: Option<&Host>) -> Gate {
     }
 }
 
+/// The organization-runner rule applied to a **claim**: a job of a Chat
+/// served by an organization runner may be handed out only if what *this
+/// claim* advertises passes [`chat_gate`] for what the job does. The stored
+/// host report is no help here: a job queued or approved while the runner
+/// ran in Docker mustn't run on one that restarted without it. `Some(why)`:
+/// fail the job with that text; nothing else is checked (a Space's job, a
+/// personal runner or a job that isn't a command, a task start or MCP is
+/// never refused here).
+pub(crate) fn claim_refusal(
+    conn: &Connection,
+    scope: &str,
+    tool: &str,
+    platform: Option<metro_runner_ext::tasks::Platform>,
+    features: metro_runner_ext::tasks::Features,
+) -> rusqlite::Result<Option<&'static str>> {
+    use metro_runner_ext::tasks::START_JOB;
+    if !crate::scope::Scope::is_chat_id(scope) {
+        return Ok(None);
+    }
+    let shell = matches!(tool, "workspace.shell" | START_JOB);
+    let mcp = matches!(tool, "workspace.mcp" | "workspace.mcp_list");
+    if !shell && !mcp {
+        return Ok(None);
+    }
+    let Some((key, _)) = crate::scope::assignment_in(conn, scope)? else {
+        return Ok(None);
+    };
+    use rusqlite::OptionalExtension;
+    let visibility: Option<String> = conn
+        .query_row(
+            "SELECT visibility FROM runners WHERE 'runner:' || id = ?1",
+            [&key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let visibility = if visibility.as_deref() == Some("organization") {
+        Visibility::Organization
+    } else {
+        Visibility::Personal
+    };
+    let host = Host {
+        platform,
+        features,
+        generation: None,
+        reported_at: 0,
+    };
+    let gate = chat_gate(visibility, Some(&host));
+    Ok(if shell {
+        gate.shell_and_tasks
+    } else {
+        gate.mcp
+    })
+}
+
 // ---- what a run is offered ----
 
 /// Why the workspace tools aren't there at all.

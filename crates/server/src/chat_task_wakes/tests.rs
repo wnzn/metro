@@ -149,14 +149,22 @@ fn the_drain_takes_every_wake_once_and_batches_a_conversation_into_its_last_end(
                 r.get::<_, String>(0)
             })
             .unwrap();
-    let due = take_in(&mut f.db.lock(), &epoch).unwrap();
+    let first = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    let second = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    assert!(claim_next_in(&mut f.db.lock(), &epoch).unwrap().is_none());
     // One turn for the main Chat (its last end), one for the thread.
-    assert_eq!(due.len(), 2);
-    let main = due.iter().find(|(_, t, _)| t.is_none()).unwrap();
-    let events = f.events(None);
-    assert_eq!(main.2.id, events.last().unwrap().id);
-    assert!(f.wakes().is_empty(), "taken once");
-    assert!(take_in(&mut f.db.lock(), &epoch).unwrap().is_empty());
+    let main = [&first, &second]
+        .into_iter()
+        .find(|g| g.thread.is_none())
+        .unwrap();
+    assert!(
+        [&first, &second]
+            .iter()
+            .any(|g| g.thread.as_deref() == Some("ct-1"))
+    );
+    assert_eq!(main.event.id, f.events(None).last().unwrap().id);
+    // Claimed once; and none of it deleted yet: only a started turn does that.
+    assert_eq!(f.wakes().len(), 4);
 }
 
 #[test]
@@ -243,8 +251,145 @@ fn a_wake_left_over_a_restart_is_dropped_with_a_note_when_old_and_kept_when_not(
     assert_eq!(notes.len(), 1);
     assert!(notes[0].text.contains("npm run dev"), "{}", notes[0].text);
     // The kept one is the new process's to drain.
-    let taken = take_in(&mut f.db.lock(), "new-epoch").unwrap();
-    assert_eq!(taken.len(), 1);
+    let taken = claim_next_in(&mut f.db.lock(), "new-epoch")
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.thread.as_deref(), Some("ct-1"));
+}
+
+fn epoch_of(f: &Fx) -> String {
+    f.db.lock()
+        .query_row("SELECT epoch FROM temp.wake_epoch", [], |r| r.get(0))
+        .unwrap()
+}
+
+fn dispatched(f: &Fx) -> Vec<(Option<String>, i64)> {
+    let conn = f.db.lock();
+    let mut s = conn
+        .prepare("SELECT thread_id, dispatched FROM chat_wakes ORDER BY event_id")
+        .unwrap();
+    s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_shutdown_between_two_groups_leaves_the_second_waiting_and_a_restart_takes_both_back() {
+    let f = fx();
+    f.task("tk-0000000000000001", crate::tasks::CHAT_MAIN);
+    f.task("tk-0000000000000002", "ct-1");
+    f.end("tk-0000000000000001").unwrap();
+    f.end("tk-0000000000000002").unwrap();
+    let epoch = epoch_of(&f);
+    // The drain claimed the first group and was told to stop: it never
+    // claims the second.
+    let first = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    assert_eq!(first.thread, None);
+    assert_eq!(
+        dispatched(&f),
+        vec![(None, 1), (Some("ct-1".to_owned()), 0)]
+    );
+    // Neither is lost: the process dies before either turn's marker.
+    assert_eq!(f.wakes().len(), 2);
+    // The next start takes both back, fresh.
+    recover_in(&mut f.db.lock(), "next", crate::db::now_ms()).unwrap();
+    assert_eq!(
+        dispatched(&f),
+        vec![(None, 0), (Some("ct-1".to_owned()), 0)]
+    );
+    assert!(claim_next_in(&mut f.db.lock(), "next").unwrap().is_some());
+    assert!(claim_next_in(&mut f.db.lock(), "next").unwrap().is_some());
+}
+
+#[test]
+fn a_turn_that_fails_before_it_starts_gives_its_wake_back_and_one_that_says_why_drops_it() {
+    let f = fx();
+    f.task("tk-0000000000000001", crate::tasks::CHAT_MAIN);
+    f.task("tk-0000000000000002", "ct-1");
+    f.end("tk-0000000000000001").unwrap();
+    f.end("tk-0000000000000002").unwrap();
+    let epoch = epoch_of(&f);
+    let main = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    let thread = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    // The main Chat's turn failed before anything was said: it is given
+    // back and the next drain claims it again.
+    release_in(&f.db.lock(), &epoch, "alice", None, main.event.id).unwrap();
+    let again = claim_next_in(&mut f.db.lock(), &epoch).unwrap().unwrap();
+    assert_eq!(again.event.id, main.event.id);
+    assert_eq!(f.wakes().len(), 2);
+    // The thread's turn refused to start and said so in the Chat: dropped.
+    drop_in(&f.db.lock(), &epoch, "alice", Some("ct-1"), thread.event.id).unwrap();
+    assert_eq!(f.wakes().len(), 1);
+}
+
+#[test]
+fn the_started_marker_deletes_exactly_the_wakes_of_its_own_conversation_up_to_its_trigger() {
+    let f = fx();
+    for (i, conv) in [
+        (1, crate::tasks::CHAT_MAIN),
+        (2, crate::tasks::CHAT_MAIN),
+        (3, "ct-1"),
+    ] {
+        let id = format!("tk-000000000000000{i}");
+        f.task(&id, conv);
+        f.end(&id).unwrap();
+    }
+    let epoch = epoch_of(&f);
+    let main = f.events(None);
+    assert_eq!(main.len(), 2);
+    // A later end of the same conversation arrives while the turn starts.
+    f.task("tk-0000000000000004", crate::tasks::CHAT_MAIN);
+    f.end("tk-0000000000000004").unwrap();
+    let marker = crate::db::Activity::agent("turn-1".to_owned(), crate::db::Activity::AGENT_NAME)
+        .at(crate::db::activity::STARTED);
+    // A process that doesn't hold the wakes writes nothing.
+    f.db.append_personal_for_message(
+        "someone-else",
+        "alice",
+        main[1].id,
+        kind::ACTIVITY,
+        &Author::server(actor::AGENT),
+        "",
+        Some(&marker),
+    )
+    .unwrap();
+    assert_eq!(f.wakes().len(), 4);
+    let written =
+        f.db.append_personal_for_message(
+            &epoch,
+            "alice",
+            main[1].id,
+            kind::ACTIVITY,
+            &Author::server(actor::AGENT),
+            "",
+            Some(&marker),
+        )
+        .unwrap();
+    assert!(written.is_some());
+    // The two answered ends went with the marker; the thread's and the
+    // later end stay.
+    let left: Vec<_> = f.wakes().into_iter().map(|w| w.1).collect();
+    assert_eq!(left, vec![Some("ct-1".to_owned()), None]);
+    // An end whose event was deleted meanwhile starts nothing and deletes
+    // nothing it doesn't own.
+    f.db.lock()
+        .execute("DELETE FROM personal_events WHERE id = ?1", [main[1].id])
+        .unwrap();
+    assert!(
+        f.db.append_personal_for_message(
+            &epoch,
+            "alice",
+            main[1].id,
+            kind::ACTIVITY,
+            &Author::server(actor::AGENT),
+            "",
+            Some(&marker),
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(f.wakes().len(), 2);
 }
 
 #[test]

@@ -1773,18 +1773,25 @@ impl Db {
     ) -> anyhow::Result<Option<Event>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let present: Option<Option<String>> = tx
+        // A message, or the end of a background task that woke the agent.
+        let present: Option<(Option<String>, bool)> = tx
             .query_row(
-                "SELECT thread_id FROM personal_events WHERE id = ?1 AND user_id = ?2 AND kind = 'message'",
+                "SELECT thread_id, kind = 'task_ended' FROM personal_events
+                 WHERE id = ?1 AND user_id = ?2 AND kind IN ('message', 'task_ended')",
                 params![trigger, user_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         let ours = crate::decisions::settle_chat_in(&tx, epoch, trigger)?;
-        let (Some(thread), true) = (present, ours) else {
+        let (Some((thread, wake)), true) = (present, ours) else {
             tx.commit()?;
             return Ok(None);
         };
+        if wake {
+            // The turn is registered with this marker: the ends it answers
+            // are answered, and nothing else.
+            crate::chat_task_wakes::drop_in(&tx, epoch, user_id, thread.as_deref(), trigger)?;
+        }
         let at = now_ms();
         let addressed = Addressed::room();
         insert_personal_in(

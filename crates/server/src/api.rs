@@ -1228,6 +1228,15 @@ pub(crate) enum ChatRoute {
     Routing(routing::RoutingSettings),
 }
 
+/// How a Chat turn ended before or at its start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnEnd {
+    /// It could not start and said why in the Chat.
+    Refused,
+    /// It started, or ended some other way (message deleted, stopped).
+    Other,
+}
+
 /// Route and start the Chat turn answering `event` once `ticket` is served,
 /// that is once every earlier turn of the same conversation (the main Chat
 /// or this thread) has ended: each runs one turn at a time, in send order.
@@ -1248,7 +1257,7 @@ pub(crate) async fn chat_turn(
     turn_id: String,
     watch: crate::decisions::Watch,
     delivery: Delivery,
-) {
+) -> TurnEnd {
     use crate::decisions::{Scope, forget};
     let turn = crate::db::Activity::agent(turn_id, crate::db::Activity::AGENT_NAME);
     let (cancel, guard) = state.chat_runs.register(&turn.id, &user, thread.as_deref());
@@ -1264,7 +1273,7 @@ pub(crate) async fn chat_turn(
         {
             // In the running turn now; its marker settled the pending turn.
             watch.done();
-            return;
+            return TurnEnd::Other;
         }
     }
     let in_line = ticket.wait().await;
@@ -1282,7 +1291,8 @@ pub(crate) async fn chat_turn(
                 Some(_) if !stopped(&state, &cancel, event.id).await => {}
                 _ => {
                     watch.done();
-                    return forget(&state, Scope::Personal, event.id).await;
+                    forget(&state, Scope::Personal, event.id).await;
+                    return TurnEnd::Other;
                 }
             }
             // A background task's end is routed on what it says, as a
@@ -1306,7 +1316,8 @@ pub(crate) async fn chat_turn(
     };
     if stopped(&state, &cancel, event.id).await {
         watch.done();
-        return forget(&state, Scope::Personal, event.id).await;
+        forget(&state, Scope::Personal, event.id).await;
+        return TurnEnd::Other;
     }
     let (started, written) = tokio::sync::oneshot::channel();
     let start = crate::agent::ChatStart {
@@ -1323,7 +1334,8 @@ pub(crate) async fn chat_turn(
         .is_err()
     {
         watch.done();
-        return forget(&state, Scope::Personal, event.id).await;
+        forget(&state, Scope::Personal, event.id).await;
+        return TurnEnd::Refused;
     }
     // Hold the line until this turn's `started` marker is written (or it
     // found its message deleted, or the turn stopped first). Anything else
@@ -1346,6 +1358,7 @@ pub(crate) async fn chat_turn(
         }
         Err(_) => {}
     }
+    TurnEnd::Other
 }
 
 /// Whether the sender stopped this turn: live, or remembered with its
@@ -1368,16 +1381,31 @@ async fn stopped(
 /// the person's line like their own messages, routed like theirs, and
 /// triggered by the `task_ended` event. Nothing is stored for it: the end's
 /// event is already in the conversation.
-pub(crate) async fn wake_chat_turn(
-    state: &AppState,
-    user: String,
-    thread: Option<String>,
-    event: Event,
-) {
+pub(crate) async fn wake_chat_turn(state: &AppState, group: crate::chat_task_wakes::Group) {
+    let crate::chat_task_wakes::Group {
+        user,
+        thread,
+        event,
+    } = group;
+    let epoch = state.decisions.epoch().to_owned();
     let settings = match routing::preferences(state, &user).await {
         Ok(s) => s,
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "reading routing settings for a Chat wake");
+            // Nothing started: give the wake back.
+            let (u, t, id) = (user, thread, event.id);
+            let _ = state
+                .db
+                .call(move |db| {
+                    Ok(crate::chat_task_wakes::release_in(
+                        &db.lock(),
+                        &epoch,
+                        &u,
+                        t.as_deref(),
+                        id,
+                    )?)
+                })
+                .await;
             return;
         }
     };
@@ -1385,17 +1413,39 @@ pub(crate) async fn wake_chat_turn(
     let line = crate::decisions::chat_line(&user, thread.as_deref());
     let ((), ticket) = state.decisions.in_chat_order(&line, || ());
     let watch = crate::decisions::Watch::chat(state, &user, event.id, Some(&turn_id));
-    tokio::spawn(chat_turn(
-        state.clone(),
-        user,
-        thread,
-        event,
-        ChatRoute::Routing(settings),
-        ticket,
-        turn_id,
-        watch,
-        Delivery::Queue,
-    ));
+    let state = state.clone();
+    tokio::spawn(async move {
+        let (u, t, id) = (user.clone(), thread.clone(), event.id);
+        let end = chat_turn(
+            state.clone(),
+            user,
+            thread,
+            event,
+            ChatRoute::Routing(settings),
+            ticket,
+            turn_id,
+            watch,
+            Delivery::Queue,
+        )
+        .await;
+        // A turn that said why it couldn't start has answered the wake. One
+        // that started deleted it with its `started` marker; any other end
+        // leaves it for the next start.
+        if end == TurnEnd::Refused && !state.decisions.shutting_down() {
+            let _ = state
+                .db
+                .call(move |db| {
+                    Ok(crate::chat_task_wakes::drop_in(
+                        &db.lock(),
+                        state.decisions.epoch(),
+                        &u,
+                        t.as_deref(),
+                        id,
+                    )?)
+                })
+                .await;
+        }
+    });
 }
 
 /// Chat message (or background task end) `id` of `user` as stored now;
