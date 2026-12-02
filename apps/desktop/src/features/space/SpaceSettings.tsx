@@ -30,7 +30,8 @@ import {
   ModelPicker,
   MoreMenu,
   PageHeader,
-  SettingsPageLayout,
+  SettingsPageLayout, SettingsStack,
+  titleCase,
   Row,
   SettingRow,
   SettingsGroup,
@@ -578,7 +579,7 @@ function AgentEditor() {
   return (
     <If when={agentDraft()}>
       <Column testID="agent-editor">
-        <PageHeader title={isNew() ? "New agent" : `Edit ${current()?.name ?? "agent"}`} scope={{ kind: "space" }} subtitle="Members see everything on this page, including the instructions." />
+        <PageHeader title={isNew() ? "New Agent" : `Edit ${current()?.name ?? "Agent"}`} scope={{ kind: "space" }} subtitle="Members see everything on this page, including the instructions." />
 
         <SettingsGroup title="Picture" description="PNG or JPEG, up to 1 MB. Without one, the initial shows on the colour below.">
           <Row gap={4} align="center" padX={4} padY={4}>
@@ -700,7 +701,7 @@ function AgentToolGroups() {
                 <Each of={ids()} key={(id) => id}>
                   {(id) => {
                     const tool = () => toolInfo(id());
-                    const label = () => tool()?.label ?? id();
+                    const label = () => titleCase(tool()?.label ?? id());
                     return (
                       <SettingRow label={tool() ? label() : "Allow Tool"} description={tool()?.description}>
                         <If when={!tool()}><Label variant="mono">{id()}</Label></If>
@@ -752,7 +753,7 @@ function PreferencesPage() {
         }
       >
         {(v) => (
-          <Column>
+          <SettingsStack>
             <SettingsGroup title="Agent Pickup">
               <SettingRow
                 testID="classify-row"
@@ -882,7 +883,7 @@ function PreferencesPage() {
                 )}
               </Each>
             </SettingsGroup>
-          </Column>
+          </SettingsStack>
         )}
       </If>
     </SettingsPageLayout>

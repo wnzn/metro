@@ -46,6 +46,23 @@ for (const file of FILES) {
     checked++;
     if (!isTitleCase(m[2])) bad.push(`${file}: ${component} ${m[1]}="${m[2]}" -> "${titleCase(m[2])}"`);
   }
+
+  // The same props written as expressions: label={a ? "x" : "y"}, title={`...`} is skipped (dynamic).
+  for (const m of source.matchAll(/\b(label|title|triggerLabel)=\{/g)) {
+    let depth = 1, i = m.index + m[0].length;
+    const start = i;
+    while (i < source.length && depth > 0) { const c = source[i]; if (c === "{") depth++; else if (c === "}") depth--; i++; }
+    const tags = [...source.slice(0, m.index).matchAll(/<([A-Z][A-Za-z]*)\b/g)];
+    const component = tags[tags.length - 1]?.[1] ?? "";
+    if (!PROPS[component]?.includes(m[1])) continue;
+    const expr = source.slice(start, i - 1);
+    for (const lit of expr.matchAll(/"([^"\n]+)"/g)) {
+      if (/[=!]==?\s*$/.test(expr.slice(0, lit.index))) continue; // a comparison, not a label
+      if (sentenceLike(lit[1]) || /^[a-z]+$/.test(lit[1]) && lit[1].length < 3) continue;
+      checked++;
+      if (!isTitleCase(lit[1])) bad.push(`${file}: ${component} ${m[1]}={... "${lit[1]}" ...} -> "${titleCase(lit[1])}"`);
+    }
+  }
   // Option, fact and tab lists: `{ ..., label: "..." }` (status chips carry a tone and are skipped).
   for (const line of source.split("\n")) {
     if (line.includes("tone:") || line.includes("variant:")) continue;

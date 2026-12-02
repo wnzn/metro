@@ -450,7 +450,7 @@ export function AboutSettings(props: { updates?: DesktopUpdates; focusPrivacy?: 
     .filter(Boolean).join(" · ");
   const currentRelease = () => info()?.channel === "release" ? `${METRO_RELEASES}/tag/v${info()!.version}` : METRO_RELEASES;
   return <SettingsPageLayout testID="about-settings">
-    <PageHeader title={isWebApp() ? "About" : "About & updates"} scope={isWebApp() ? undefined : { kind: "computer" }} />
+    <PageHeader title={isWebApp() ? "About" : "About & Updates"} scope={isWebApp() ? undefined : { kind: "computer" }} />
     <SettingsGroup title="Metro">
       <SettingRow label="Version" description={version()} testID="about-version">
         <If when={info()}>{current => <Badge label={buildName[current().channel]} tone="neutral" />}</If>

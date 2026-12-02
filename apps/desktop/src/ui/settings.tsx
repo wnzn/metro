@@ -7,7 +7,7 @@ import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input, Progress } from "nsh/base";
 import { compactWidth, IconButton } from "./chrome";
-import { Disclosure, PageLayout } from "./primitives";
+import { Column, Disclosure, PageLayout } from "./primitives";
 import { controlEdgeClass, controlHeightClass, cx, textClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -161,4 +161,9 @@ export function SettingsPageLayout(props: { testID?: string; footer?: JSX.Elemen
       {props.children}
     </PageLayout>
   );
+}
+
+/** Groups stacked inside a page's own wrapper (a conditional branch) keep the page's gap between groups. */
+export function SettingsStack(props: { children?: JSX.Element }) {
+  return <Column gap={SETTINGS_GAP}>{props.children}</Column>;
 }

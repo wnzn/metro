@@ -38,7 +38,7 @@ import type { AvailableModel, DraftCase, RoutingDraft } from "../routing";
 import { providerById, settingsAccountScope } from "../settings";
 import type { Capability } from "../settings";
 import { openSettings, settingsExtensionAvailable } from "../store";
-import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
+import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, SettingsStack, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import type { Fact, ModelOption } from "../ui";
 import { vendorOf } from "./providerGroups";
 import { MediaModelSettings, MediaModelFeedback, MediaModelSaveBar } from "./library/LibraryView";
@@ -101,13 +101,13 @@ export function ModelChoicesSettings() {
       <If when={!routingUnsupported()}>
         <If when={draft()} else={<If when={!routingError()}><SettingsGroup><SettingRow label="Loading Your Model Choices…" /></SettingsGroup></If>}>
           {(d) => (
-            <Column>
+            <SettingsStack>
               <If when={availableLoading()}><SettingsGroup><SettingRow label="Loading the Models You Can Use…" /></SettingsGroup></If>
               <ClassifierGroup draft={d()} />
               <RoutingGroup draft={d()} />
               <AddressingGroup draft={d()} />
               <SearchGroup draft={d()} />
-            </Column>
+            </SettingsStack>
           )}
         </If>
       </If>

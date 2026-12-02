@@ -194,11 +194,11 @@ export function describePath(p: CatalogProvider, opts: { packaged?: boolean } = 
     return { method: "Sign in with ChatGPT", variant: null, where: "On your device", billing: "Your own ChatGPT plan; can't be shared or lent", scope };
   }
   if (p.id === "device-claude-code") {
-    return { method: "Claude Code with your API key", variant: null, where: "On your device", billing: "Anthropic API billing on your key (not a Pro or Max sign-in)", scope };
+    return { method: "Claude Code with Your API Key", variant: null, where: "On your device", billing: "Anthropic API billing on your key (not a Pro or Max sign-in)", scope };
   }
   if (p.execution === "device" && isVoiceCapability(p.capability)) {
     return {
-      method: opts.packaged ? "On this computer" : "Your endpoint, via metro-connector",
+      method: opts.packaged ? "On This Computer" : "Your Endpoint, via metro-connector",
       variant: null,
       where: p.capability === "transcription" ? "Such as a local Whisper server" : "Such as a local text to speech server",
       billing: "Your key stays on this computer",
@@ -206,15 +206,15 @@ export function describePath(p: CatalogProvider, opts: { packaged?: boolean } = 
     };
   }
   if (p.execution === "device") {
-    return { method: opts.packaged ? "Your endpoint, from this computer" : "Your endpoint, via metro-connector", variant, where: "On your device", billing: "Whoever runs the endpoint", scope };
+    return { method: opts.packaged ? "Your Endpoint, From This Computer" : "Your Endpoint, via metro-connector", variant, where: "On your device", billing: "Whoever runs the endpoint", scope };
   }
   if (p.requiresKey) {
-    return { method: "API key", variant, where: "Key stored encrypted on the server", billing: "Billed to the key's account", scope };
+    return { method: "API Key", variant, where: "Key stored encrypted on the server", billing: "Billed to the key's account", scope };
   }
   if (p.allowCustomUrl && !p.defaultBaseUrl) {
-    return { method: "Approved endpoint", variant, where: "Called by the server", billing: "Whoever runs the endpoint", scope };
+    return { method: "Approved Endpoint", variant, where: "Called by the server", billing: "Whoever runs the endpoint", scope };
   }
-  return { method: "API key optional", variant, where: "Called by the server", billing: "Whoever runs the endpoint", scope };
+  return { method: "API Key Optional", variant, where: "Called by the server", billing: "Whoever runs the endpoint", scope };
 }
 
 // ------------------------------------------------------------------ the add-connection picker

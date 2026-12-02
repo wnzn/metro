@@ -22,7 +22,7 @@ import {
   runnersError,
 } from "../settings";
 import type { RegisteredRunner, RunnerVisibility } from "../settings";
-import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, SettingsPageLayout, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
+import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure, FactList, Field, Label, LearnMore, MoreMenu, PageHeader, SettingsPageLayout, SettingsStack, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, StatusSummary } from "../ui";
 import { pinnedRunnerImage, requestRunnerUpdate, runnerAttachBusy, runnerAttachFeedback, runnerSessionKey, runnerUpdateBusy, runnerUpdateErrors, runnerUpdateTarget, selfUpdateTarget, watchInstalledRunner } from "../runnersState";
 import { runnerPlatformLabel } from "./runnerPlatformLabel";
 import { TokenReveal } from "./TokenReveal";
@@ -49,7 +49,7 @@ export function RunnersSettings() {
       <If
         when={token()}
         else={
-          <Column>
+          <SettingsStack>
             <Column gap={2}>
               <PageHeader title="Runners" subtitle="A runner runs workspace tools for the Spaces you attach it to.">
                 <Action testID="runner-add-toggle" label={adding() ? "Cancel" : "Add Runner"} variant={adding() ? "ghost" : "primary"}
@@ -78,7 +78,7 @@ export function RunnersSettings() {
             } />
             <RunnerList visibility="personal" />
             <RunnerList visibility="organization" />
-          </Column>
+          </SettingsStack>
         }
       >
         <TokenReveal />
@@ -145,7 +145,7 @@ function RunnerList(props: { visibility: RunnerVisibility }) {
     (!personal() || r.id !== ownedInstalledRunner()?.id));
   return (
     <SettingsGroup
-      title={personal() ? "Your runners" : "Organization runners"}
+      title={personal() ? "Your Runners" : "Organization Runners"}
       description={personal() ? "Only you can attach these to Spaces you own." : "Any Space owner can attach these. Organization admins manage them."}
       testID={personal() ? "runner-list" : "organization-runner-list"}
     >
@@ -408,7 +408,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
       </If>
       <If when={target() && r().canManage && r().presence?.install === "container" && u()?.action === "container"}>
         <Disclosure title="How to Update" testID={`runner-update-docker:${r().id}`} open={dockerOpen()} onToggle={dockerOpen.set}>
-          <If when={pinnedRunnerImage(r())} else={<ProblemNote text="The server did not provide a valid pinned Metro runner image. Check the official release before updating." />}>
+          <If when={pinnedRunnerImage(r())} else={<ProblemNote flush text="The server did not provide a valid pinned Metro runner image. Check the official release before updating." />}>
             {(image) => (
               <Column gap={2}>
                 <Label variant="mono">{`docker pull ${image()}`}</Label>
@@ -436,15 +436,15 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
       <StatusSummary viewRef={(node) => { result = node; }} focusable={resultFocusable()}
         accessibilityLabel={resultFocusable() ? `${r().name}: ${resultText()}` : undefined} testID={`runner-update-result:${r().id}`}>
         <If when={pendingText()}>{(text) => <Label variant="caption" color="muted">{text()}</Label>}</If>
-        <If when={error()}>{(text) => <ProblemNote testID={`runner-update-error:${r().id}`} text={`${r().name}: ${text()}`} />}</If>
+        <If when={error()}>{(text) => <ProblemNote flush testID={`runner-update-error:${r().id}`} text={`${r().name}: ${text()}`} />}</If>
         <If when={unavailableText()}>{(text) => <Label variant="caption" color="muted">{text()}</Label>}</If>
       </StatusSummary>
       <If when={failure()}>
-        {(last) => <ProblemNote testID={`runner-update-failed:${r().id}`}
+        {(last) => <ProblemNote flush testID={`runner-update-failed:${r().id}`}
           text={`Update to ${last().target} failed on ${r().name}: ${updateFailure(last().code)}${r().presence?.version ? ` Last reported version: v${r().presence?.version}.` : ""}`} />}
       </If>
       <ConfirmInline testID={`runner-update:${r().id}`}
-        triggerLabel={eligible() || confirmOpen() ? (failure() || error() ? "Try again…" : "Update…") : ""}
+        triggerLabel={eligible() || confirmOpen() ? (failure() || error() ? "Try Again…" : "Update…") : ""}
         confirmLabel="Update runner" variant="primary" scopeKey={confirmationKey()}
         open={confirmOpen()} onOpenChange={open => void changeConfirmation(open)}
         disabled={checkingTasks() || !eligible() || !!runnerBusy() || !!runnerUpdateBusy()} busy={submitting()} busyLabel="Requesting…"

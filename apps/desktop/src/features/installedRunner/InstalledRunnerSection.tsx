@@ -164,7 +164,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       testID="installed-runner"
     >
       <SettingRow
-        label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not registered yet")}
+        label={r().runner?.name ?? (r().unconfirmedName ? `Not confirmed (asked for “${r().unconfirmedName}”)` : "Not Registered Yet")}
         description={`${installedRunnerNote(r())}${version() ? `v${version()}` : "Version unknown until it connects"}. Updates with Metro.${r().tools.length ? ` Tools: ${r().tools.join(", ")}.` : ""} It never runs checks.\n${runnerPlatformLabel(registered()?.platform ?? r().platform)}`}
       >
         <Badge testID="installed-runner-state" tone={badge().tone} label={badge().label} />

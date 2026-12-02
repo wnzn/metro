@@ -60,11 +60,11 @@ for (const defaults of ["legacy", "empty", "current"] as const) {
     await app.press("id:add-agent");
     await app.type("id:agent-name", "Fixture assistant");
     await app.type("id:agent-description", "Checks tool defaults.");
-    expect(app.shows("id:agent-tools:workspace >> text:Write files")).toBe(true);
-    expect(app.shows("id:agent-tools:workspace >> text:Run shell commands")).toBe(true);
-    expect(app.shows("id:agent-tools:workspace >> text:Background tasks")).toBe(true);
-    expect(app.shows("id:agent-tools:workspace >> text:Read skills")).toBe(true);
-    expect(app.shows("id:agent-tools:search >> text:Search this Space")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Write Files")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Run Shell Commands")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Background Tasks")).toBe(true);
+    expect(app.shows("id:agent-tools:workspace >> text:Read Skills")).toBe(true);
+    expect(app.shows("id:agent-tools:search >> text:Search This Space")).toBe(true);
     if (defaults === "empty") {
       await app.press("id:agent-tool:page_read");
       await app.press("id:agent-tool:web_search");
@@ -97,11 +97,11 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.press("id:space-settings-tab:agents");
   await app.waitFor(`id:agent:${a.id}`);
   await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
-  await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
+  await app.waitFor(`id:agent:${a.id} >> text:Propose Page Changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
-  expect(app.shows("id:agent-tools:web >> text:Read web pages")).toBe(true);
-  expect(app.shows("id:agent-tools:workspace >> text:List files")).toBe(true);
+  expect(app.shows("id:agent-tools:web >> text:Read Web Pages")).toBe(true);
+  expect(app.shows("id:agent-tools:workspace >> text:List Files")).toBe(true);
   expect(app.shows("id:agent-tool:web_search")).toBe(false);
   expect(app.shows("id:agent-tool:page_read")).toBe(false);
   expect(app.texts().join(" ")).toContain("Members can see exact queries in run activity");

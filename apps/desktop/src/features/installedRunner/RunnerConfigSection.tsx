@@ -56,7 +56,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
     if (path().trim() && await request("PUT", `${configPath}/skills`, { path: path() })) skills.set(false);
   };
   return <Column gap={3} testID="runner-config">
-    <If when={error() && !editing() && !skills()}><ProblemNote testID="runner-config-error" text={error()} /></If>
+    <If when={error() && !editing() && !skills()}><ProblemNote flush testID="runner-config-error" text={error()} /></If>
     <If when={config()} else={
       <If when={busy()} else={<Action label="Retry" testID="runner-config-retry" onPress={() => void request("GET")} />}>
         <Label color="muted">Loading runner configuration…</Label>
@@ -65,7 +65,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
       {c => <>
         <Label variant="caption" color="muted" testID="runner-mcp-note">{c().note}</Label>
         <If when={c().error}>
-          {message => <ProblemNote testID="runner-config-invalid" text={message()} />}
+          {message => <ProblemNote flush testID="runner-config-invalid" text={message()} />}
         </If>
         <Row align="center" gap={2} wrap>
           <Column grow><Label heading variant="heading">MCP servers</Label></Column>
@@ -113,7 +113,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
               <Field testID="runner-skills-input" accessibilityLabel="Skills folder path" placeholder="Full path to an existing folder"
                 value={path()} autoFocus verbatim onChange={path.set} disabled={locked()} onSubmit={() => void saveSkills()}
                 onCancel={() => { if (!locked()) { skills.set(false); error.set(""); } }} />
-              <If when={error()}><ProblemNote testID="runner-config-error" text={error()} /></If>
+              <If when={error()}><ProblemNote flush testID="runner-config-error" text={error()} /></If>
               <Row gap={2}>
                 <Action label="Save Folder" testID="runner-skills-save" variant="primary" disabled={locked() || !path().trim()} onPress={() => void saveSkills()} />
                 <Action label="Cancel" variant="ghost" disabled={locked()} onPress={() => { skills.set(false); error.set(""); }} />
@@ -121,7 +121,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
             </If>
             <If when={c().skillsDir && !c().skills.length}><Label color="muted">No skills found.</Label></If>
             <Each of={c().skills} key={s => s.name}>{s => <Label variant="caption">{`${s().name} · ${s().description}`}</Label>}</Each>
-            <Each of={c().issues}>{issue => <ProblemNote text={issue()} />}</Each>
+            <Each of={c().issues}>{issue => <ProblemNote flush text={issue()} />}</Each>
           </Column>
         </SettingRow>
       </>}
@@ -211,7 +211,7 @@ function McpEditor(props: {
     <If when={problem() && (current || name() || argv()[0].value)}>
       <Label variant="caption" color="muted">{problem()}</Label>
     </If>
-    <If when={props.error}><ProblemNote testID="runner-config-error" text={props.error} /></If>
+    <If when={props.error}><ProblemNote flush testID="runner-config-error" text={props.error} /></If>
     <Row gap={2} wrap>
       <Action label="Save Server" testID="runner-mcp-save" variant="primary" disabled={props.disabled || !!problem()} onPress={submit} />
       <Action label="Cancel" variant="ghost" disabled={props.disabled} onPress={props.onCancel} />

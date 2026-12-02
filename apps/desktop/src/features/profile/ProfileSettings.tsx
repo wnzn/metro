@@ -6,7 +6,7 @@
 // they're in view on a compact window too.
 
 import { Clipboard, effect, signal, untracked } from "nsh";
-import { Action, ActionBar, Banner, Column, compactWidth, Field, Label, PageHeader, SettingsPageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
+import { Action, ActionBar, Banner, Column, compactWidth, Field, Label, PageHeader, SettingsPageLayout, SettingsStack, Row, SettingRow, SettingsGroup } from "../../ui";
 import { MAX_AVATAR_BYTES, MAX_BIO, MAX_DISPLAY_NAME } from "../../api/profile";
 import { me } from "../../store";
 import { settingsAccountScope } from "../../settings";
@@ -80,7 +80,7 @@ export function ProfileSettings() {
         }
       >
         {(profile) => (
-          <Column>
+          <SettingsStack>
             <SettingsGroup title="Picture" description={`Use a PNG or JPEG up to ${MAX_AVATAR_BYTES / (1024 * 1024)} MB; picture changes apply immediately.`}>
               <SettingRow label="Your Picture" description="Without a picture, Metro shows your initials." stacked>
                 <Row gap={4} align="center" wrap>
@@ -138,7 +138,7 @@ export function ProfileSettings() {
                 <UserId id={profile().id} />
               </SettingRow>
             </SettingsGroup>
-          </Column>
+          </SettingsStack>
         )}
       </If>
     </SettingsPageLayout>

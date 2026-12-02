@@ -97,7 +97,7 @@ import {
   Field,
   Label,
   PageHeader,
-  SettingsPageLayout,
+  SettingsPageLayout, SettingsStack, titleCase,
   Row,
   SegmentedControl,
   SettingRow,
@@ -192,7 +192,7 @@ export function ProvidersSettings() {
           <If
             when={open()}
             else={
-              <Column>
+              <SettingsStack>
                 <PageHeader title="Model Connections" subtitle="Add and manage the connections Metro can use for your work." scope={settingsAccountScope()}>
                   <Action testID="provider-picker" label="Add Connection" icon="plus" variant="primary" accessibilityLabel="Add a model connection" onPress={() => openPicker()} />
                 </PageHeader>
@@ -201,7 +201,7 @@ export function ProvidersSettings() {
                   <ModelOnboarding />
                 </If>
                 <ConnectionList />
-              </Column>
+              </SettingsStack>
             }
           >
             {(c) => (
@@ -459,7 +459,7 @@ function ConnectionList() {
         </If>
       }>
         {(list) => (
-          <Column>
+          <SettingsStack>
             <If when={list().length === 0 && !needsChatModel()}>
               <SettingsGroup testID="connections-empty">
                 <SettingRow label="No Connections Yet" description="Until you add one, Ask agent uses what the server operator configured, if anything." />
@@ -474,7 +474,7 @@ function ConnectionList() {
                 </SettingsGroup>
               )}
             </Each>
-          </Column>
+          </SettingsStack>
         )}
       </If>
     </Column>
@@ -1493,7 +1493,7 @@ function Picker() {
     const offered = new Set((catalog()?.providers ?? []).map((p) => p.capability));
     return [
       { value: "all" as const, label: "All" },
-      ...CAPABILITIES.map((c) => ({ value: c, label: CAPABILITY_LABEL[c], disabled: !offered.has(c) })),
+      ...CAPABILITIES.map((c) => ({ value: c, label: titleCase(CAPABILITY_LABEL[c]), disabled: !offered.has(c) })),
     ];
   };
   const groups = () => pickerGroups(catalog()?.providers ?? [], { query: pickQuery(), capability: pickCapability(), vendor: pickVendor() }, wayOpts());
@@ -1552,7 +1552,7 @@ function PickerGroup(props: { group: VendorGroup }) {
       <Column testID={`provider-ways:${g().key}`}>
         <Each of={g().paths} key={(p) => p.id}>
           {(p) => {
-            const label = () => wayLabel(p(), wayOpts());
+            const label = () => titleCase(wayLabel(p(), wayOpts()));
             return (
               <Column testID={`provider-way:${p().id}`}>
                 <MethodRow
@@ -1772,7 +1772,7 @@ function ServerForm(props: { provider: CatalogProvider; onDone: () => void }) {
         }
       >
         <SettingRow
-          label={p.listsModels ? "Models (optional)" : "Models"}
+          label={p.listsModels ? "Models (Optional)" : "Models"}
           description={p.listsModels ? "Whatever the endpoint lists is added too. Add any it doesn't list." : "Add each model ID the provider documents."}
           stacked
         >

@@ -97,7 +97,7 @@ function AddWays(props: { kind: Kind; testID: string }) {
   const what = stt ? "recording" : "text";
   return (
     <If when={any()}>
-      <SettingsGroup title={stt ? "Add a speech to text connection" : "Add a text to speech connection"}
+      <SettingsGroup title={stt ? "Add a Speech to Text Connection" : "Add a Text to Speech Connection"}
         description="It's yours alone until you share it in Model connections." testID={`${props.testID}-ways`}>
         <If when={offered(ways().openai)}>
           <SettingRow label="OpenAI" description={`Your OpenAI API key, stored encrypted on the server. OpenAI receives the ${what}.`}>
