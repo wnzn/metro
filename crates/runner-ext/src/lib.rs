@@ -1,6 +1,7 @@
 //! Runner extensions shared by `metro-runner`, the desktop app's built-in
 //! runner (`metro-connector`) and `metro-server`.
 //!
+//! - [`chosen`]: the folder checks for a folder chosen per assignment.
 //! - [`file`]: the runner config file: named MCP servers (JSON argv, never a
 //!   shell) and a skills folder, strictly validated.
 //! - [`skills`]: Agent Skills (`<skills>/<name>/SKILL.md` with YAML front
@@ -14,6 +15,7 @@
 //!   channel's report and orders, and output cleaning. Bounded and validated
 //!   on both sides.
 
+pub mod chosen;
 pub mod file;
 pub mod mcp;
 pub mod report;

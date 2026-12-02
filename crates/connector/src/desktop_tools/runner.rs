@@ -604,6 +604,8 @@ fn job_folder(spec: &Spec, sid: &str) -> Result<(File, PathBuf), String> {
         let limits = Limits {
             home: Limits::home_from_env(),
             data_root: &spec.data_root,
+            protected: &[],
+            roots: None,
         };
         chosen::recheck(p, sid, &limits, &as_others(&folders)).map_err(|r| {
             format!(
@@ -963,6 +965,8 @@ impl Ctx<'_> {
         Limits {
             home: Limits::home_from_env(),
             data_root: self.data_root,
+            protected: &[],
+            roots: None,
         }
     }
     fn load(&self) -> io::Result<Option<Record>> {
@@ -1844,6 +1848,8 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
                 let limits = Limits {
                     home: limits_home,
                     data_root: &s.data_root,
+                    protected: &[],
+                    roots: None,
                 };
                 runner_ext::skill_read(&file, &a, &limits, &others)
             })
@@ -2000,6 +2006,8 @@ impl Reporter {
             let limits = Limits {
                 home,
                 data_root: &s.data_root,
+                protected: &[],
+                roots: None,
             };
             runner_ext::report(&file, &s.live, &limits, &others).to_json()
         })
@@ -2401,6 +2409,7 @@ mod tests {
                 env: BTreeMap::new(),
             }],
             skills_dir: None,
+            folder_roots: None,
         };
         runner_ext::save(&dir, &file).unwrap();
         // The server can't be asked: nothing runs.
