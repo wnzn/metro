@@ -57,7 +57,8 @@ available in Spaces or DMs. See [Clearing Chat history](messages.md#clear-a-chat
 
 Metro keeps the whole reply and mirrors a thread's whole result into its
 parent room. Replies no longer fold in Space rooms and threads, Chat, or
-Pages, and individual agent replies are fully scrollable in the terminal.
+Pages. Individual agent replies and mirrored thread results are fully
+scrollable in the terminal.
 Thinking and tool activity stay collapsed by default, and people's long
 messages still fold in the app. If the provider reports stopping early
 because of an output limit or content filter, Metro shows what arrived
