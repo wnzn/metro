@@ -174,7 +174,7 @@ With the sandbox, the command sees only its own Space's directory.
 
 ### Background tasks on a registered runner
 
-**In the source, not released.** The runner reports its platform and
+**Since Metro 0.7.4.** The runner reports its platform and
 sandbox for display in **Settings → Runners**, **Space settings →
 Runner** and the Space inspector when known. A background task belongs
 to one Space's current assignment. Its start uses the same command
@@ -224,7 +224,7 @@ and `POST /v1/runners/{id}/token` accept `"built_in": true` for a personal
 runner, and `GET /v1/runners` items include `built_in`; the desktop sets it
 for its own runner.
 
-**In the source, not released.** For the Space composer,
+**Since Metro 0.7.4.** For the Space composer,
 `GET /v1/spaces/{sid}/runner` also reports `shell.policy_revision`,
 `can_change`, `changer`, `has_override` and `runner_default_mode` as
 applicable. `PUT /v1/spaces/{sid}/shell-mode` takes `mode`, `room_id` and
