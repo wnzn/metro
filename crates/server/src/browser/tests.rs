@@ -1670,7 +1670,7 @@ async fn using_an_open_tab_asks_once_per_tab_and_run_under_ask_every_time() {
     // The stored event never carries the person's tab title or its id.
     for a in &asked {
         assert!(a.get("title").is_none() && a.get("tab").is_none(), "{a}");
-        assert_eq!(a["origin"].as_str().is_some(), true);
+        assert!(a["origin"].as_str().is_some());
     }
     assert!(
         !events.iter().any(|(_, t)| t.contains("My signed-in app")),
