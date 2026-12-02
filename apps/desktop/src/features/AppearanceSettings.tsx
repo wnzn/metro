@@ -3,6 +3,7 @@ import { cleanup, signal } from "nsh";
 import { Action, APPEARANCE_OPTIONS, appearancePreference, Badge, Banner, compactWidth, PageHeader, PageLayout, resolvedAppearance, SegmentedControl, setAppearancePreference, SettingRow, SettingsGroup } from "../ui";
 import type { AppearancePreference } from "../ui";
 import { isWebApp } from "../platform";
+import { ThemeSettings } from "./ThemeSettings";
 
 export function AppearanceSettings() {
   const web = isWebApp();
@@ -23,9 +24,9 @@ export function AppearanceSettings() {
         message={state() === "saved" ? `Appearance saved ${where}.` : "Appearance changed, but couldn't be saved for next time."}
         action={state() === "failed" ? <Action label="Try again" onPress={() => void save(appearancePreference())} /> : undefined} />
     ) : undefined}>
-      <PageHeader title="Appearance" subtitle="Choose how Metro looks." scope={{ kind: "computer" }} />
-      <SettingsGroup title="Theme">
-        <SettingRow label="Color scheme" description={web ? "System, the default, follows your browser and operating system." : "Dark is the default; System follows your operating system."} stacked={compactWidth()}>
+      <PageHeader title="Appearance" subtitle="Choose how Metro looks: its color scheme and theme." scope={{ kind: "computer" }} />
+      <SettingsGroup title="Color Scheme">
+        <SettingRow label="Color Scheme" description={web ? "System, the default, follows your browser and operating system." : "Dark is the default; System follows your operating system."} stacked={compactWidth()}>
           <SegmentedControl testID="appearance" accessibilityLabel="Color scheme" options={APPEARANCE_OPTIONS}
             value={appearancePreference()} disabled={state() === "saving"} onChange={(v) => void save(v)} />
         </SettingRow>
@@ -35,6 +36,7 @@ export function AppearanceSettings() {
           </SettingRow>
         </If>
       </SettingsGroup>
+      <ThemeSettings />
     </PageLayout>
   );
 }

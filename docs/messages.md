@@ -16,6 +16,17 @@ credentials are clickable. Verified Space mentions still show as chips
 in formatted text, and as literal text inside code. Rendering is bounded
 to 32 KiB and 800 nodes per message.
 
+**Code highlighting** (in the source, not released): a fenced code block
+is colored by the language on its opening line (` ```rust `, `ts`, `json`,
+`bash`, `python`, …), in the Dark and the Light appearance, and shows a copy
+button over its top right corner; **Copy** on the block copies only that code.
+Only the language's first word is used, lower-cased (the rest of the
+line is ignored), and a block with no language, an unknown one or a
+name with odd characters shows as plain code. The colors are Native Shell's
+built-in code palette, not a [theme](themes.md) key. Pages show their
+Markdown code blocks the same way. Code in the middle of a line (`like this`)
+stays plain monospace.
+
 ## Tag items with #
 
 Since Metro 0.7.1, type `#` in a Space room or thread,

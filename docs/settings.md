@@ -785,6 +785,14 @@ at once, without a restart, and is remembered on that device
 ([screenshot](screenshots/settings-appearance.png)). The setting
 isn't secret and never leaves the device.
 
+**Themes** (in the source, not released; see [themes.md](themes.md)):
+**Settings → Appearance → Theme** lists Metro's built-in theme and JSON themes
+saved on this computer (or in this browser on the web app). **Import JSON…**
+takes pasted text or a file, **Save Example Theme** writes the full built-in
+theme for you to edit, and each saved theme can be used, edited with a live
+preview, duplicated or deleted. Themes aren't saved to your account, and
+Dark, Light and System still apply inside the theme you use.
+
 **Agent activity starts collapsed.**
 
 - Each agent turn shows in the transcript as **one** collapsed group, not as
