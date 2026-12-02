@@ -603,7 +603,7 @@ test("atomic conflicts and a missing empty-only route preserve the created Space
     await app.press("id:new-space-open-runner");
     await app.waitFor("id:space-runner");
     expect(app.shows("id:space-members")).toBe(false);
-    const expected = kind === "registered" ? "Attached · Shared" : kind === "dedicated" ? "Dedicated Token" : "No Runner";
+    const expected = kind === "registered" ? "Attached · Shared" : kind === "dedicated" ? "Dedicated token" : "No runner";
     await app.waitFor(`id:space-runner-status >> text:${expected}`);
     if (kind === "missing route") {
       await app.waitFor(`id:space-runner-attach:${r.id}`);

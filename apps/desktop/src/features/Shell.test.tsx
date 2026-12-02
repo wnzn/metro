@@ -111,12 +111,12 @@ test("narrow Settings hides group headings, keeps the legacy hooks, and returns 
   expect(app.shows("id:settings-group:computer")).toBe(false);
   expect(app.shows("id:settings-group:metro")).toBe(false);
   await app.press("id:nav-settings:providers");
-  await app.waitFor("id:providers-settings >> text:Model connections");
+  await app.waitFor("id:providers-settings >> text:Model Connections");
   await app.press("id:settings-close");
   await app.press("id:nav-settings");
   await app.waitFor("id:providers-settings");
   await app.press("id:nav-settings:routing");
-  await app.waitFor("id:routing-settings >> text:Model choices");
+  await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.waitFor("id:library-model");
   expect(app.shows("id:providers-settings")).toBe(false);
 });
@@ -135,7 +135,7 @@ test("aliased Settings routes work; optional pages need registration and About e
   await app.waitFor("id:about-fixture");
   expect(app.shows("id:nav-settings:websearch")).toBe(false);
   expect(app.shows("id:nav-settings:about:dot")).toBe(true);
-  expect(app.shows("label:About & updates, Update available")).toBe(true);
+  expect(app.shows("label:About & Updates, Update available")).toBe(true);
   await app.press("label:Hide settings sections");
   await app.waitFor("id:rail-settings:about:dot");
 });

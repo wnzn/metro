@@ -1187,7 +1187,7 @@ test("Files: browse folders with a breadcrumb and preview text, with the truncat
 });
 
 for (const [status, code, title] of [
-  [409, "runner_not_configured", "No Runner"],
+  [409, "runner_not_configured", "No runner"],
   [422, "workspace_path_unavailable", "Can't open this"],
   [429, "runner_queue_full", "The runner is busy"],
   [504, "runner_timeout", "The runner didn't answer"],

@@ -165,7 +165,7 @@ test("an approval shows the exact origin and lets you allow for this run without
 
   await app.press("id:browser-approval-settings:ba-a");
   await app.waitFor("id:websearch-settings");
-  await app.waitFor("id:browser-settings >> text:Agent browser");
+  await app.waitFor("id:browser-settings >> text:Agent Browser");
   expect(app.storage()["probe.decision.ba-a"]).toBeUndefined();
   await app.press("id:settings-close");
   await app.waitFor("id:browser-approval:ba-a");

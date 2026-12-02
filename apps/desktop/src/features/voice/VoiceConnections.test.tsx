@@ -99,7 +99,7 @@ test("Speech to text lists all three ways; a server on this computer is set up i
   // On this computer: the form in Model connections, then setup here.
   await app.press("id:stt-add-device");
   await app.waitFor("id:device-form");
-  expect(text(app)).toContain("On This Computer");
+  expect(text(app)).toContain("On this computer");
   await app.clear("id:provider-name");
   await app.type("id:provider-name", "Desk Whisper");
   await app.press("id:provider-create-device");
@@ -248,7 +248,7 @@ test("the web app lists the way on this computer as available in the desktop app
   expect(app.shows("id:tts-add-custom")).toBe(true);
   expect(app.shows("id:tts-add-device")).toBe(false);
   await app.waitFor("id:tts-device-desktop-only");
-  expect(text(app)).toContain("On this computer | A local text to speech server, such as http://localhost:8000/v1. Metro reaches it from this computer while Metro is open; any key stays here. | Available in the desktop app");
+  expect(text(app)).toContain("On This Computer | A local text to speech server, such as http://localhost:8000/v1. Metro reaches it from this computer while Metro is open; any key stays here. | Available in the desktop app");
 
   // In Model connections the way is listed too, and says the same.
   await app.press("id:nav-settings:providers");

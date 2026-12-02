@@ -289,7 +289,7 @@ test("Test runner lives with the runner controls, needs this Space's runner and 
 
   // A Space without a runner, which alice doesn't own: its status, nothing to test, no management.
   await app.press("id:space:side");
-  await app.waitFor("text:No Runner");
+  await app.waitFor("text:No runner");
   await app.press("id:space-settings-open");
   await app.press("id:space-settings-tab:runner");
   await app.waitFor("id:space-runner-status");
@@ -1089,14 +1089,14 @@ test("a late settings answer never lands after sign-out or in the next user's se
   await signIn(app, "alice");
   await openSettings(app, "runners");
   await app.waitUntil(() => held.arrived() === 1, { timeout: 500 });
-  expect(app.shows("id:runner-list >> text:Loading runners…")).toBe(true);
+  expect(app.shows("id:runner-list >> text:Loading Runners…")).toBe(true);
   await app.press("id:settings-close");
   await signOut(app); // while GET /v1/runners is still on its way
   await app.waitFor("id:connect");
   await signIn(app, "bob");
   await openSettings(app, "runners");
-  const noPersonal = "id:runner-list >> text:No other personal runners";
-  const noOrganization = "id:organization-runner-list >> text:No organization runners";
+  const noPersonal = "id:runner-list >> text:No Other Personal Runners";
+  const noOrganization = "id:organization-runner-list >> text:No Organization Runners";
   await app.waitFor(noPersonal, { timeout: 500 });
   expect(app.shows(noOrganization)).toBe(true);
   expect(rosterReads()).toEqual(["alice", "bob"]);

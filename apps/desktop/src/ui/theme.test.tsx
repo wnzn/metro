@@ -522,7 +522,7 @@ test("Settings primitives: grouped navigation keeps update indicators named and 
   await app.waitFor("id:fx-header >> text:Profile page");
   await app.press("id:fx-update");
   expect(app.shows("id:fx-tab-about:dot")).toBe(false);
-  expect(app.shows("label:About & Updates")).toBe(true);
+  expect(app.shows("label:About & updates")).toBe(true);
 });
 
 test("Settings primitives: the page header shows the fixed scope wording beside its usable action", async () => {
