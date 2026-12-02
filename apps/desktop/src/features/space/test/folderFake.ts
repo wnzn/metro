@@ -2,7 +2,7 @@
 // runners.rs answer them, layered over the shared fake server (test/fakeServer.ts):
 // the runner view carries `folder`, `folder_support` and the assignment revision
 // (owner only; members learn only that it is custom), choosing and clearing
-// are guarded by the revision (409 `assignment changed`), browse lists
+// are guarded by the revision (409 `assignment_changed`), browse lists
 // directories only and flags unusable ones. Fake tokens and paths only.
 
 import { BASE, header, TOKENS } from "../../../../test/fakeServer";
@@ -72,13 +72,16 @@ export function folderFake(f: World, sid: string, init: { folder?: FakeFolder; s
     if (space.owner !== userOf(req)) return reply(403, { error: "only the owner can do that" });
     return null;
   };
-  const stale = () => reply(409, { error: "this runner assignment changed; nothing was changed", code: "assignment_changed" });
-  const updateRequired = () => reply(409, { error: "Update this runner to choose a folder.", code: "runner_update_required" });
+  // Same codes as the server, different wording to catch prose-dependent recovery.
+  const stale = () => reply(409, { error: "That revision is no longer current.", code: "assignment_changed" });
+  const updateRequired = () => reply(409, { error: "A newer runner is needed.", code: "runner_update_required" });
+  const noRunner = () => reply(409, { error: "There is no runner attached here.", code: "runner_not_configured" });
   net[`POST ${root}/folders/browse`] = (req) => {
     const body = req.body ? JSON.parse(req.body) : {};
     st.log.push({ method: "POST", path: `/v1/spaces/${sid}/runner/folders/browse`, body });
     const denied = owned(req);
     if (denied) return denied;
+    if (!f.state.attached.has(sid)) return noRunner();
     if (st.support === "unsupported") return updateRequired();
     const path = body.path ?? st.start;
     const entries = st.tree[path];
@@ -91,8 +94,9 @@ export function folderFake(f: World, sid: string, init: { folder?: FakeFolder; s
     st.log.push({ method: "POST", path: `/v1/spaces/${sid}/runner/folder`, body });
     const denied = owned(req);
     if (denied) return denied;
-    if (st.support === "unsupported") return updateRequired();
     if (body.assignment_revision !== String(st.revision)) return stale();
+    if (!f.state.attached.has(sid)) return noRunner();
+    if (st.support === "unsupported") return updateRequired();
     const refusal = st.refuse.get(body.folder);
     if (refusal) return reply(422, { error: refusal, code: "folder_overlaps" });
     st.folder = { custom: true, path: body.folder };
@@ -105,6 +109,8 @@ export function folderFake(f: World, sid: string, init: { folder?: FakeFolder; s
     const denied = owned(req);
     if (denied) return denied;
     if (body.assignment_revision !== String(st.revision)) return stale();
+    if (!f.state.attached.has(sid)) return noRunner();
+    if (!st.folder.custom) return reply(409, { error: "This Space already uses the default folder.", code: "folder_not_set" });
     st.folder = { custom: false };
     st.revision++;
     return reply(200, { assignment_revision: String(st.revision) });

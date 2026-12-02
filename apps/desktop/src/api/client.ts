@@ -492,9 +492,9 @@ export function createClient(options: ClientOptions) {
         : method === "POST" && path.endsWith("/compact") ? "compact"
         : method === "PATCH" && /^\/v1\/providers\/[^/]+$/.test(path) && isObject(body) && "base_url" in body ? "endpoint"
         : method === "GET" && /^\/v1\/(?:spaces\/[^/]+|chat)\/tasks\?/.test(path) ? "taskList"
-        : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "files"
-        // The Chat's folder says why it can't be browsed (no folder, a stale one, a runner to update) in a fixed code.
-        : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "files"
+        : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "coded"
+        : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "coded"
+        : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/runner\/(?:folder(?:\/clear)?|folders\/browse)|chat\/runner\/(?:folder|folders\/browse|attach|detach))$/.test(path) ? "coded"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
       const text = await response.text();
@@ -1795,7 +1795,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
 }
 
 /** Maps a non-2xx response to its ApiError. */
-async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList" | "files"): Promise<void> {
+async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList" | "coded"): Promise<void> {
   if (response.status === 401) {
     throw new ApiError("auth", "The server rejected the access token (HTTP 401). Check the token and connect again.", 401);
   }
@@ -1812,8 +1812,8 @@ async function checkStatus(response: Response, method: string, path: string, err
     throw new ApiError("not_found", "Forwarding is unavailable.", 404,
       code === "forward_source_not_found" || code === "forward_destination_not_found" ? { code } : undefined);
   }
-  // A save says why it failed in a fixed code (a changed file is not a changed runner).
-  if (errorDetails === "files" && !response.ok && response.status !== 403) {
+  // Files and runner actions distinguish refusals by code, not by their display text.
+  if (errorDetails === "coded" && !response.ok && response.status !== 403) {
     const data: unknown = await response.json().catch(() => undefined);
     const code = isObject(data) && typeof data.code === "string" ? data.code : undefined;
     const reason = isObject(data) && typeof data.error === "string" ? data.error.trim().slice(0, 200) : "";

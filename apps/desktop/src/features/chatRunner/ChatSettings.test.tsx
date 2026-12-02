@@ -13,6 +13,7 @@ import { parseChatRunnerView } from "../../api/chatRunner";
 type F = ReturnType<typeof world>;
 type Log = { method: string; path: string; body: any }[];
 const ok = (body: unknown, status = 200) => ({ status, body });
+const conflict = (code: string, error: string) => ok({ error, code }, 409);
 const text = (app: App) => app.texts().join(" | ");
 
 // ---------------------------------------------------------------- fixtures
@@ -221,7 +222,7 @@ test("Replace asks first, says what ends, and names the revision it read", async
 });
 
 test("a Replace that lost a race says nothing changed and reads again", async () => {
-  const st = attached({ fail: { "POST /v1/chat/runner/attach": { status: 409, body: { error: "assignment changed", code: "assignment_changed" } } } });
+  const st = attached({ fail: { "POST /v1/chat/runner/attach": conflict("assignment_changed", "Read the current revision.") } });
   const { app, log } = await page(st);
   await app.waitFor("id:chat-candidate:r2");
   await app.press("id:chat-attach:r2");
@@ -230,6 +231,18 @@ test("a Replace that lost a race says nothing changed and reads again", async ()
   expect(text(app)).toContain("changed since this page loaded");
   expect(text(app)).toContain("nothing was changed");
   expect(log.filter((r) => r.method === "GET" && r.path === "/v1/chat/runner").length).toBeGreaterThan(1);
+});
+
+test("Attach recognises when another client already filled the Chat's runner slot", async () => {
+  const st = attached({
+    view: emptyView(),
+    fail: { "POST /v1/chat/runner/attach": conflict("runner_present", "The slot is occupied.") },
+  });
+  const { app } = await page(st);
+  await app.waitFor("id:chat-candidate:r1");
+  await app.press("id:chat-attach:r1");
+  await app.waitFor("id:chat-error");
+  expect(text(app)).toContain("changed since this page loaded");
 });
 
 test("Detach asks first, says what ends, and names the revision", async () => {
@@ -242,6 +255,26 @@ test("Detach asks first, says what ends, and names the revision", async () => {
   await app.press("id:chat-detach:confirm");
   await app.waitFor("id:chat-no-runner");
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/detach")!.body).toEqual({ assignment_revision: "4" });
+});
+
+test("Detach distinguishes an assignment conflict from another 409", async () => {
+  const route = "POST /v1/chat/runner/detach";
+  const fail = { [route]: conflict("assignment_changed", "Read the current revision.") };
+  const { app, log } = await page(attached({ fail }));
+  await app.waitFor("id:chat-detach");
+  const reads = () => log.filter((r) => r.method === "GET" && r.path === "/v1/chat/runner").length;
+  const before = reads();
+  await app.press("id:chat-detach");
+  await app.press("id:chat-detach:confirm");
+  await app.waitFor("id:chat-error");
+  expect(text(app)).toContain("changed since this page loaded");
+  await app.waitUntil(() => reads() > before && app.enabled("id:chat-detach"));
+
+  fail[route] = conflict("other_conflict", "The assignment changed.");
+  await app.press("id:chat-detach");
+  await app.press("id:chat-detach:confirm");
+  await app.waitUntil(() => text(app).includes("Couldn't detach the runner. Nothing was changed."));
+  expect(text(app)).not.toContain("changed since this page loaded");
 });
 
 // ---------------------------------------------------------------- folder
@@ -263,6 +296,26 @@ test("Change Folder… uses the Chat's routes, offers no Use Default, and saves 
   await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/folder"));
   expect(writes(log).find((r) => r.path === "/v1/chat/runner/folder")!.body).toEqual({ folder: "/home/alice/work", assignment_revision: "4" });
   await app.waitUntil(() => !app.shows("id:chat-folder-dialog"));
+});
+
+test("the Chat folder dialog uses refusal codes when browsing or choosing", async () => {
+  const browse = "POST /v1/chat/runner/folders/browse";
+  const fail: NonNullable<State["fail"]> = {
+    [browse]: conflict("runner_update_required", "A newer runner is needed."),
+    "POST /v1/chat/runner/folder": conflict("assignment_changed", "Read the current revision."),
+  };
+  const { app } = await page(attached({ fail }));
+  await app.waitFor("id:chat-folder-change");
+  await app.press("id:chat-folder-change");
+  await app.waitFor("id:chat-folder-dialog-browse-error");
+  expect(text(app)).toContain("Update this runner to choose a folder.");
+
+  delete fail[browse];
+  await app.press("id:chat-folder-dialog-browse-retry");
+  await app.waitFor("id:chat-folder-dialog-entry:work");
+  await app.press("id:chat-folder-dialog-choose");
+  await app.waitFor("id:chat-folder-dialog-refresh");
+  expect(text(app)).toContain("This runner assignment changed. Nothing was changed.");
 });
 
 test("an organization runner's folder dialog warns that its operator sees the folder", async () => {

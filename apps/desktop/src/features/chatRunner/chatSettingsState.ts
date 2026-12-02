@@ -106,7 +106,7 @@ export const workspace = (): ChatWorkspace | null => tools() ?? chatRunnerView()
 const changeText = (error: unknown, what: string): string => {
   if (error instanceof ApiError) {
     const code = error.details && typeof error.details === "object" ? (error.details as { code?: unknown }).code : undefined;
-    if (code === "assignment_changed" || code === "runner_present" || error.status === 409) return "Your Chat's runner changed since this page loaded. It was read again; nothing was changed. Try again.";
+    if (error.status === 409 && (code === "assignment_changed" || code === "runner_present")) return "Your Chat's runner changed since this page loaded. It was read again; nothing was changed. Try again.";
     if (error.status === 404) return "That runner isn't available to you any more.";
     if (error.status === 403) return "Only you can change your Chat's workspace.";
   }
