@@ -43,7 +43,7 @@ don't affect which model Metro calls at runtime.
 ## Rules
 
 The rules describe the current source. For the published changes, see
-[New in Metro 0.7.5](docs/released-0.7.5.md); for later changes, see
+[New in Metro 0.7.6](docs/released-0.7.6.md); for later changes, see
 [In the source, not released](docs/next-source.md).
 
 ### Working on Metro
@@ -1271,21 +1271,21 @@ The rules describe the current source. For the published changes, see
   A newer release is named in docs only once its publication is recorded
   in `docs/acceptance.md`. A deployment's own address (such as a dev LAN
   host) is never a documented default.
-- **Current release: Metro 0.7.5**, stable GitHub release `v0.7.5`
-  (https://github.com/wnzn/metro/releases/tag/v0.7.5, 2026-12-02T13:51:08Z),
-  tag on `1c5e82f` (PR #41), made by CI run 46889099042, with 22 assets,
+- **Current release: Metro 0.7.6**, stable GitHub release `v0.7.6`
+  (https://github.com/wnzn/metro/releases/tag/v0.7.6, 2026-12-07T14:10:08Z),
+  tag on `d2742d8` (PR #43), made by CI run 47832086402, with 22 assets,
   Sigstore-signed `SHA256SUMS` and signed GHCR images
-  ([release record](docs/acceptance.md#published-metro-075-2026-12-02-github-release-v075)):
-  `Metro-0.7.5-linux-x64.tar.gz`, `Metro-0.7.5-windows-x64.zip`,
-  `Metro-0.7.5-windows-x64.unsigned-preview.msi`,
-  `Metro-0.7.5-macos-arm64.tar.gz`, `Metro-runner-0.7.5-linux-x64.tar.gz`
+  ([release record](docs/acceptance.md#published-metro-076-2026-12-07-github-release-v076)):
+  `Metro-0.7.6-linux-x64.tar.gz`, `Metro-0.7.6-windows-x64.zip`,
+  `Metro-0.7.6-windows-x64.unsigned-preview.msi`,
+  `Metro-0.7.6-macos-arm64.tar.gz`, `Metro-runner-0.7.6-linux-x64.tar.gz`
   (each with `.sha256`), the installer scripts, `SHA256SUMS` with its
   Sigstore bundle, `IMAGES.txt`, and the images
-  `ghcr.io/wnzn/metro-server:v0.7.5`, `ghcr.io/wnzn/metro-runner:v0.7.5`
-  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.5` (pinned by digest).
+  `ghcr.io/wnzn/metro-server:v0.7.6`, `ghcr.io/wnzn/metro-runner:v0.7.6`
+  and `ghcr.io/wnzn/metro-embeddinggemma2:v0.7.6` (pinned by digest).
   Windows files are **unsigned** (no Authenticode); the Apple-silicon
   archive is ad hoc signed.
-- Earlier releases (0.7.4 on `6483974`, 0.7.3 on `8b2ce30`,
+- Earlier releases (0.7.5 on `1c5e82f`, 0.7.4 on `6483974`, 0.7.3 on `8b2ce30`,
   0.7.2 on `df93255`, 0.7.1 on `f2922a4`, 0.7.0 on `e048916`,
   0.6.5 on `0100465`, 0.6.4 on `ddbfe42`, 0.6.3 on
   `f5c0cf2`, 0.6.2 on `3c0e4d1`, 0.6.1 on `5384e8a`, 0.6.0 on `430c835`,
@@ -1296,7 +1296,7 @@ The rules describe the current source. For the published changes, see
   local gate as a release result.
 - Still unverified, so never claimed: native Windows by a person (keep
   unattended native Windows CI checks separate from Wine attempts),
-  a GUI launch on a Mac (the 0.7.5 release install check was headless),
+  a GUI launch on a Mac (the 0.7.6 release install check was headless),
   real vendor accounts and sign-ins, a real commercial provider, production auth,
   pretrained `google/embeddinggemma-2` ranking quality, native audio and
   video playback and seeking, the native file picker for library uploads,

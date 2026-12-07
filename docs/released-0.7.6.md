@@ -1,8 +1,9 @@
-# Metro 0.7.6 release notes (draft)
+# Metro 0.7.6 release notes
 
-**In the source, not released.** [Metro 0.7.5](released-0.7.5.md) is the
-current published release. See the
-[local verification record](acceptance.md#source-only-metro-076-release-preparation).
+[Metro 0.7.6](https://github.com/wnzn/metro/releases/tag/v0.7.6) was
+published on 2026-12-07. See [Install](install.md) for downloads and the
+[release record](acceptance.md#published-metro-076-2026-12-07-github-release-v076)
+for verification and limits. This release builds on [Metro 0.7.5](released-0.7.5.md).
 
 ## Scheduled Prompts naming
 
