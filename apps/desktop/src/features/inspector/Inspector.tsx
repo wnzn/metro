@@ -298,7 +298,7 @@ export function Inspector(props: { place: InspectorPlace }) {
       return list.filter(isActiveRun).length;
     },
     returnMs: 30_000,
-    triggers: [{ on: () => activeEvents().length, delayMs: () => 5_000 }],
+    triggers: [{ on: () => activeEvents().length, delayMs: () => 5_000 }, { on: runsEnded, delayMs: () => 250 }],
   });
   effect(() => {
     const v = roomRuns.value();
