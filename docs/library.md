@@ -497,7 +497,7 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > you've moved the timeline. Playback and seeking aren't verified (see
 > below). You choose the media model in **Settings ›
 > Model Choices › Documents & Media** (**Index and Search with**, then
-> **Save Media Model**). There you'll also find **Where Your Files Go**. To search files, type in the search box at the
+> the page's **Save**; changing or clearing an indexed model asks first). There you'll also find **Where Your Files Go**. To search files, type in the search box at the
 > top of the window (on the Library page it searches documents and media).
 > While you type, [quick results](system-one.md#quick-results-as-you-type)
 > match file **names** and extensions, indexed or not, through a literal

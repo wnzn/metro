@@ -9,6 +9,16 @@
 | **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
 
+**In the source, not released:** **Model Choices** has one **Save** and
+**Revert** footer for routing, conversation summaries and the media model,
+and leaving the page or closing Settings with unsaved changes asks
+**Discard Unsaved Changes?** (**Keep Editing** or **Discard Changes**). In
+**Space settings**, closing the window (**Esc**, the backdrop or the close
+button) or switching pages with unsaved agent edits asks the same way; an
+agent's picture is applied when you save the agent, not when you choose it;
+and **Done** on a runner token you haven't copied asks before discarding it
+(**Discard Token**).
+
 Open **Settings** from the sidebar. **Model Choices** also holds
 **Documents & Media**, where you choose the media model that indexes and
 searches your files ([library.md](library.md#in-the-desktop-app)). That
@@ -753,7 +763,7 @@ stored in that row.
 
 ## Your Chat's runner and tools
 
-**Since Metro 0.7.5.** **Settings → Chat** sets up the
+**Since Metro 0.7.5.** **Settings → Personal Chat** sets up the
 runner and folder and chooses which tools the agent can use. The same
 settings are in the [API](spaces.md#a-runner-for-your-chat).
 

@@ -228,6 +228,11 @@ Open [Space settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
 **Runner**, **Agents**, and **Your Preferences** in one window.
 
+**In the source, not released:** closing that window or switching pages with
+unsaved agent edits asks **Discard Unsaved Changes?**. An agent's picture is
+applied when you press save on the agent, and **Done** on a token you haven't
+copied asks before it's discarded.
+
 ## Messages and addressing
 
 See [desktop mentions](released-0.5.0.md#mentions-in-rooms-and-threads),
@@ -544,7 +549,7 @@ clients hide them.
 
 **Since Metro 0.7.5.** Attach one supporting runner to
 your Chat and its agent can work in its own default folder. Do it in
-[Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
+[Settings → Personal Chat](settings.md#your-chats-runner-and-tools), or use the API
 below.
 
 - **Which runner.** Your own personal runner (the built-in one included) or

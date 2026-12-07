@@ -287,7 +287,7 @@ Available since 0.6.3.
     with a chosen folder, so nothing runs in the wrong folder. Update the app.
   - **`folder_roots`** in the built-in runner's `runner-config.json` also
     [limits the choice](runner.md#limit-the-choice-folder_roots).
-  - **Your Chat** can use this runner too. In **Settings → Chat**, press
+  - **Your Chat** can use this runner too. In **Settings → Personal Chat**, press
     **Attach This Computer's Runner** to attach it. Your Chat uses its own
     default folder in Metro's data folder unless you choose another
     ([how](spaces.md#a-runner-for-your-chat)). It counts as an attachment:
