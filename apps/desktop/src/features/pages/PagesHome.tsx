@@ -9,6 +9,7 @@ import { profileName } from "../profile/profileState";
 import { Diagnostics, DraftPrompt, PagesError, scopeAudience, scopeName, showDraft, showPage } from "./controls";
 import { cell } from "./renderPlan";
 import { pageMenu } from "./pageMenu";
+import { archiveError, archiveErrorOrigin, clearArchiveError } from "../archiveState";
 
 type Home = Extract<PagesRoute, { kind: "home" }>;
 type StartMode = "prompt" | "template";
@@ -60,6 +61,10 @@ export function PagesHome(props: { route: Home }) {
         subtitle={inSpace() ? scopeAudience(scopeId()) : "Private and shared dashboards or briefs."}>
         <Action testID="new-page" label="New page" variant="primary" onPress={() => creating.set("prompt")} />
       </PageHeader>
+      <If when={archiveError() && archiveErrorOrigin() === "pages-home" ? archiveError() : ""}>
+        {message => <Banner testID="pages-archive-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />}
+      </If>
       <Row gap={2} align="center" wrap>
         <SegmentedControl accessibilityLabel="Pages view" value={deleted() ? "deleted" : "pages"}
           options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently deleted", testID: "pages-deleted" }]}

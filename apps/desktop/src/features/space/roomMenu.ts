@@ -2,7 +2,9 @@ import { roomsOf, saveRoomMetadata, sessionGuard, spaces } from "../../store";
 import type { Room } from "../../store";
 import type { ActionsMenuItem, NavQuickAction } from "../../ui";
 import { muteItem, roomUnread } from "../../notifications";
+import type { MuteErrorOrigin } from "../../notifications";
 import { archiveAction } from "../archiveState";
+import type { ArchiveErrorOrigin } from "../archiveState";
 import { closeNavigationDrawer } from "../navigation";
 import { editSidebarItem } from "../SidebarDialogs";
 import { sidebarMenu } from "../sidebarMenu";
@@ -17,7 +19,7 @@ export function roomMenuItems(
   sid: string,
   room: Room,
   prefix: string,
-  options?: { rename?: boolean; muteId?: string },
+  options?: { rename?: boolean; muteId?: string; archiveOrigin?: ArchiveErrorOrigin; muteOrigin?: MuteErrorOrigin },
 ): { menu: ActionsMenuItem[]; quick?: NavQuickAction[] } {
   const kind = room.parentRoomId ? "thread" : "room";
   const id = (verb: string) => `${prefix}-${verb}:${room.id}`;
@@ -32,13 +34,13 @@ export function roomMenuItems(
       save: patch => saveRoomMetadata(sid, room.id, patch),
     });
   };
-  const archive = archiveAction({ kind, id: room.id, spaceId: sid }, id("archive"), room.archived);
+  const archive = archiveAction({ kind, id: room.id, spaceId: sid }, id("archive"), room.archived, options?.archiveOrigin);
   const [remove] = deleteThreadAction(sid, room, id("delete"));
   const muted = roomUnread(sid, room.id).muted;
   const menu = sidebarMenu({ kind, owner, lastRoom: !remove }, {
     rename: options?.rename === false ? undefined : { id: id("rename"), onPress: () => edit("rename") },
     icon: { id: id("icon"), onPress: () => edit("icon") },
-    mute: muteItem(options?.muteId ?? id("mute"), { kind: "room", space_id: sid, room_id: room.id }, muted),
+    mute: muteItem(options?.muteId ?? id("mute"), { kind: "room", space_id: sid, room_id: room.id }, muted, options?.muteOrigin),
     archive,
     delete: remove,
   });

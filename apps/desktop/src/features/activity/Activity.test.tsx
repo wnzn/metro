@@ -617,3 +617,52 @@ test("an agent turn can carry its own agent's name and picture", async () => {
   const app = await signedIntoAcme(f);
   await app.waitFor("text:Coder · Listing the workspace…");
 });
+
+test("a failed Stop shows its error inline on the activity row", async () => {
+  const f = world();
+  f.state.runs.push({ id: "run_stuck", space_id: "acme", room_id: "lobby", status: "running", actor: "alice", task: "look" });
+  startTurn(f, turn("run_stuck"));
+  const postKey = `POST ${BASE}/v1/*`;
+  const origPost = f.network[postKey]!;
+  f.network[postKey] = (req) => {
+    if (new URL(req.url).pathname === "/v1/runs/run_stuck/stop") {
+      return { status: 500, body: { error: "Runner did not respond to stop" } };
+    }
+    return origPost(req);
+  };
+  const app = await signedIntoAcme(f);
+  await app.waitFor("id:activity-stop:agent:run_stuck");
+  await app.press("id:activity-stop:agent:run_stuck");
+  await app.waitFor("id:activity-error:agent:run_stuck");
+  expect(shown(app, "text:/Runner did not respond to stop/")).toBe(true);
+});
+
+test("a failed Space run offers Retry in the feed only to its initiator", async () => {
+  const f = world();
+  const { ask } = startTurn(f, turn("run_fail"));
+  post(f, { kind: "activity", actor: "agent", text: "Model timed out", activity: phase(turn("run_fail"), "failed") });
+  f.state.runs.push({
+    id: "run_fail", kind: "room", space_id: "acme", room_id: "lobby", status: "failed",
+    actor: "alice", task: "what is in the workspace?", trigger_event_id: ask.id, agent_id: "ag_default",
+  } as any);
+  const retries: string[] = [];
+  const postKey = `POST ${BASE}/v1/*`;
+  const origPost = f.network[postKey]!;
+  f.network[postKey] = (req) => {
+    const m = /^\/v1\/runs\/([^/]+)\/retry$/.exec(new URL(req.url).pathname);
+    if (m) {
+      retries.push(m[1]!);
+      return { status: 202, body: { run_id: "run_retried" } };
+    }
+    return origPost(req);
+  };
+  // Initiator sees Retry in the feed (without opening the inspector) and can retry.
+  const app = await signedIntoAcme(f, "alice");
+  await app.waitFor("id:activity-retry:agent:run_fail");
+  await app.press("id:activity-retry:agent:run_fail");
+  await app.waitUntil(() => retries.includes("run_fail"));
+  // Another member sees the failed badge but never Retry.
+  const bobApp = await signedIntoAcme(f, "bob");
+  await bobApp.waitFor("id:activity-outcome:agent:run_fail");
+  expect(shown(bobApp, "id:activity-retry:agent:run_fail")).toBe(false);
+});

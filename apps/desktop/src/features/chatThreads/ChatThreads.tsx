@@ -38,17 +38,19 @@ export const openDeleteThread = (thread: ChatThread) => deleting.set(thread);
 
 /** A thread's own actions, for its row and the Chat's header. */
 export function threadMenuItems(thread: ChatThread, prefix: string): ActionsMenuItem[] {
+  const origin = prefix === "chat-header" ? "chat-header" : "sidebar";
   const [archive, remove] = quickActions(thread, prefix);
   return sidebarMenu({ kind: "chat_thread" }, {
     rename: { id: `${prefix}-rename:${thread.id}`, onPress: () => openRenameThread(thread) },
-    mute: muteItem(`${prefix}-mute:${thread.id}`, { kind: "chat", thread_id: thread.id }, chatThreadUnread(thread.id).muted),
+    mute: muteItem(`${prefix}-mute:${thread.id}`, { kind: "chat", thread_id: thread.id }, chatThreadUnread(thread.id).muted, origin),
     archive, delete: remove,
   });
 }
 
 function quickActions(thread: ChatThread, prefix: string): [ReturnType<typeof archiveAction>, NavQuickAction] {
+  const origin = prefix === "chat-header" ? "chat-header" : "sidebar";
   return [
-    archiveAction({ kind: "chat_thread", id: thread.id }, `${prefix}-archive:${thread.id}`, thread.archived),
+    archiveAction({ kind: "chat_thread", id: thread.id }, `${prefix}-archive:${thread.id}`, thread.archived, origin),
     { id: `${prefix}-delete:${thread.id}`, label: "Delete…", icon: "trash", destructive: true, onPress: () => openDeleteThread(thread) },
   ];
 }

@@ -190,7 +190,30 @@ export const chatEvents = computed(() => eventsByScope()[activeChatScope()] ?? E
 /** Events of the main Chat, wherever the Chat is. */
 export const mainChatEvents = computed(() => eventsByScope()[CHAT] ?? EMPTY_EVENTS);
 /** Chat turns this session started, by id and their message, before their `started` (or `steered`) marker arrives. */
-export const pendingChatTurns = signal<readonly { id: string; eventId: number; delivery?: ChatDelivery }[]>([]);
+export const pendingChatTurns = signal<readonly { id: string; eventId: number; delivery?: ChatDelivery; steerTarget?: string }[]>([]);
+/** Messages sent with Steer while a Chat reply ran that arrived after it finished and started their own run. */
+export const steerFallbackEvents = signal<ReadonlySet<number>>(new Set());
+/** The running Chat turn id in `events` (if any), used to know whether a Steer was sent into a live reply. */
+function activeChatTurnId(): string | null {
+  const events = chatEvents();
+  const done = new Set<string>();
+  const seen = new Set<string>();
+  for (const e of events) if (e.kind === "activity" && e.activity?.id) seen.add(e.activity.id);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!, a = e.activity;
+    if (e.kind !== "activity" || a?.source !== "agent" || !a.id.startsWith("chat_") || !a.phase || done.has(a.id)) continue;
+    if (a.phase === "started") return a.id;
+    done.add(a.id);
+  }
+  const pending = pendingChatTurns();
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const p = pending[i]!;
+    if (done.has(p.id) || seen.has(p.id)) continue;
+    if (!events.some((e) => e.id === p.eventId) || events.some((e) => e.kind === "error" && e.turnId === p.id)) continue;
+    return p.id;
+  }
+  return null;
+}
 const CHAT_DELIVERY_KEY = "metro.chatDelivery";
 /** What a Chat message sent while Metro replies does. Device-local; Queue unless the user chose Steer. */
 export const chatDelivery = signal<ChatDelivery>("queue");
@@ -307,8 +330,16 @@ export const chatUnavailable = signal<string | null>(null);
 export const runs = signal<Run[]>([]);
 export const runsLoaded = signal(false);
 export const runsError = signal<string | null>(null);
+/** Error from the last Stop or Retry action, keyed by run id so the feed's activity row can show it inline. */
+export const runActionError = signal<{ runId: string; message: string } | null>(null);
 export const runBusy = signal<string | null>(null);
 export const runRetryBusy = signal<string | null>(null);
+
+/** Merge a room's fetched runs into `runs()` without overwriting other rooms' entries. */
+export function recordRoomRuns(spaceId: string, roomId: string, list: readonly Run[]) {
+  const others = runs().filter((r) => !(r.spaceId === spaceId && r.roomId === roomId));
+  runs.set([...list, ...others]);
+}
 /** Where a task from the Chat goes: an explicit Space and room, never implied. */
 export const dispatchTarget = signal<{ spaceId: string; roomId: string | null } | null>(null);
 export const dispatchDraft = signal("");
@@ -1056,11 +1087,12 @@ function publishCreatedSpace(space: Space, request: number): boolean {
 }
 
 type CreateSpaceOptions = {
-  formIsCurrent: () => boolean;
-  attachRunner: (space: Space, scope: {
+  formIsCurrent?: () => boolean;
+  attachRunner?: (space: Space, scope: {
     mayAttach: () => boolean;
     mayShowOutcome: () => boolean;
   }) => Promise<void>;
+  onError?: (message: string) => void;
 };
 
 // Also catches a modal opened and closed while creating or checking the runner.
@@ -1072,7 +1104,9 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
   const c = client;
   if (!c || creatingSpace()) return false;
   if (!name) {
-    actionError.set("Space name can't be empty.");
+    const message = "Space name can't be empty.";
+    if (options?.onError) options.onError(message);
+    else actionError.set(message);
     return false;
   }
   const ok = guard();
@@ -1085,7 +1119,7 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
   const captureForm = () => {
     // Publishing the first Space can unmount onboarding. Check the actual
     // submitting form before that expected transition, not after the read.
-    fromOriginalForm = stillHere() && source === createSpaceContext && !!options?.formIsCurrent();
+    fromOriginalForm = stillHere() && source === createSpaceContext && !!options?.formIsCurrent?.();
   };
   batch(() => {
     creatingSpace.set(true);
@@ -1126,7 +1160,7 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
     // Returning to the same Space can show a missing attachment, but cannot
     // revive consent invalidated by a move or dialog.
     const mayShowOutcome = () => spaceOK() && basePlace() === "space" && view() === "room" && activeSpaceId() === space.id;
-    if (options && mayShowOutcome()) {
+    if (options?.attachRunner && mayShowOutcome()) {
       await options.attachRunner(confirmed, {
         mayAttach: () => fromOriginalForm && navigation === navigationGeneration && createSpaceContext === expectedContext &&
           mayShowOutcome() && !newerSpaceDenial(space.id, verifiedSpaceRequest(space.id)),
@@ -1138,7 +1172,10 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
     if (!ok()) return false;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
     else if (created) return true; // a follow-up failure doesn't undo the POST
-    else if (stillHere()) handleActionError(error, "Could not create the Space");
+    else if (stillHere()) {
+      if (options?.onError) options.onError(describe(error, "Could not create the Space"));
+      else handleActionError(error, "Could not create the Space");
+    }
     return false;
   } finally {
     if (ok()) creatingSpace.set(false);
@@ -1435,13 +1472,15 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
   }
 }
 
-export async function createRoom(nameInput: string): Promise<boolean> {
+export async function createRoom(nameInput: string, options?: { onError?: (message: string) => void }): Promise<boolean> {
   const name = nameInput.trim();
   const c = client;
   const sid = activeSpaceId();
   if (!c || !sid || creatingRoom()) return false;
   if (!name) {
-    actionError.set("Room name can't be empty.");
+    const message = "Room name can't be empty.";
+    if (options?.onError) options.onError(message);
+    else actionError.set(message);
     return false;
   }
   const ok = guard(sid);
@@ -1464,7 +1503,13 @@ export async function createRoom(nameInput: string): Promise<boolean> {
     kick();
     return true;
   } catch (error) {
-    if (ok()) handleActionError(error, "Could not create the room", sid);
+    if (ok()) {
+      if (options?.onError && !(error instanceof ApiError && error.kind === "auth") && !isAccessDenial(error)) {
+        options.onError(describe(error, "Could not create the room"));
+      } else {
+        handleActionError(error, "Could not create the room", sid);
+      }
+    }
     return false;
   } finally {
     if (ok()) creatingRoom.set(false);
@@ -1844,7 +1889,14 @@ export async function deleteMessage(event: RoomEvent, roomId?: string): Promise<
     if (!ok()) return false;
     applyDeletions(scope, markers.map(parseDeletion).filter((d): d is Deletion => !!d));
     // Its turn, if it was still waiting, won't start.
-    if (chat) pendingChatTurns.set(pendingChatTurns().filter((p) => p.eventId !== event.id));
+    if (chat) {
+      pendingChatTurns.set(pendingChatTurns().filter((p) => p.eventId !== event.id));
+      if (steerFallbackEvents().has(event.id)) {
+        const next = new Set(steerFallbackEvents());
+        next.delete(event.id);
+        steerFallbackEvents.set(next);
+      }
+    }
     announce("Message deleted");
     kick();
     return true;
@@ -2235,10 +2287,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
         origin.acknowledge(null);
       } else {
         const delivery = chatDelivery();
+        const steerTarget = delivery === "steer" ? activeChatTurnId() ?? undefined : undefined;
         const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread, chatRefs);
         origin.acknowledge(sent.notes);
         if (sent.turn && sameSession()) {
-          const turn = { ...sent.turn, delivery };
+          const turn = { ...sent.turn, delivery, ...(steerTarget && steerTarget !== sent.turn.id ? { steerTarget } : {}) };
           pendingChatTurns.set([...pendingChatTurns().filter((p) => p.id !== turn.id), turn].slice(-20));
           const sess = session;
           setTimeout(() => { if (sess === session) dropPendingTurn(turn.id); }, PENDING_TURN_MS);
@@ -2585,6 +2638,7 @@ export async function stopRun(run: Run): Promise<void> {
   batch(() => {
     runBusy.set(run.id);
     runsError.set(null);
+    runActionError.set(null);
   });
   try {
     await c.stopRun(run.id);
@@ -2594,7 +2648,14 @@ export async function stopRun(run: Run): Promise<void> {
   } catch (error) {
     if (!ok()) return;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
-    else runsError.set(describe(error, "Could not stop the run"));
+    else {
+      const msg = describe(error, "Could not stop the run");
+      batch(() => {
+        runsError.set(msg);
+        runActionError.set({ runId: run.id, message: msg });
+      });
+      announce(msg);
+    }
   } finally {
     if (ok()) runBusy.set(null);
   }
@@ -2619,6 +2680,7 @@ export async function retryRun(run: Run): Promise<boolean> {
   batch(() => {
     runRetryBusy.set(run.id);
     runsError.set(null);
+    runActionError.set(null);
   });
   try {
     await readHostedAccess(c, () => c.retryRun(run.id));
@@ -2627,7 +2689,14 @@ export async function retryRun(run: Run): Promise<boolean> {
     kick();
     return visible();
   } catch (error) {
-    if (visible() && !isAborted(error)) runsError.set(describe(error, "Could not retry the run"));
+    if (visible() && !isAborted(error)) {
+      const msg = describe(error, "Could not retry the run");
+      batch(() => {
+        runsError.set(msg);
+        runActionError.set({ runId: run.id, message: msg });
+      });
+      announce(msg);
+    }
     if (current() && isAccessDenial(error)) refreshChatEvents(true);
     return false;
   } finally {
@@ -3090,6 +3159,7 @@ export function setRunnerPaired(spaceId: string, paired: boolean | null) {
 
 function clearTransient(keepReply = false) {
   commandHint.set(null);
+  runActionError.set(null);
   if (!keepReply) clearReplyPane();
   else {
     replyOpenRequest++;
@@ -3113,14 +3183,25 @@ effect(() => {
   if (!pending.length) return;
   const events = chatEvents();
   if (!events.length) return;
-  const own = new Set<string>();
+  const ownActivity = new Set<string>();
+  const ownError = new Set<string>();
   for (const e of events) {
-    if (e.kind === "activity" && e.activity?.id) own.add(e.activity.id);
-    if (e.kind === "error" && e.turnId) own.add(e.turnId);
+    if (e.kind === "activity" && e.activity?.id) ownActivity.add(e.activity.id);
+    if (e.kind === "error" && e.turnId) ownError.add(e.turnId);
   }
   const steered = steeredIn(events);
-  const settled = pending.filter((p) => own.has(p.id) || steered.has(p.eventId));
-  if (settled.length) untracked(() => pendingChatTurns.set(pending.filter((p) => !settled.includes(p))));
+  const settled = pending.filter((p) => ownActivity.has(p.id) || ownError.has(p.id) || steered.has(p.eventId));
+  if (settled.length) {
+    const missed = settled.filter((p) => !!p.steerTarget && ownActivity.has(p.id) && !steered.has(p.eventId));
+    untracked(() => {
+      pendingChatTurns.set(pending.filter((p) => !settled.includes(p)));
+      if (missed.length) {
+        const next = new Set(steerFallbackEvents());
+        for (const p of missed) next.add(p.eventId);
+        steerFallbackEvents.set(next);
+      }
+    });
+  }
 });
 // Tags follow every edit of the draft, one edit at a time.
 effect(() => {
@@ -3184,6 +3265,7 @@ effect(syncActiveDraftScope);
 function endSession() {
   replySelections.set({});
   pendingChatTurns.set([]);
+  steerFallbackEvents.set(new Set());
   lastChatThreadsRefresh = 0;
   session++;
   abort?.abort();
@@ -3236,6 +3318,7 @@ function endSession() {
     runs.set([]);
     runsLoaded.set(false);
     runsError.set(null);
+    runActionError.set(null);
     runBusy.set(null);
     runRetryBusy.set(null);
     dispatchTarget.set(null);

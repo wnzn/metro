@@ -5,7 +5,10 @@ import { applyPageArchiveFlag } from "../pagesState";
 import { apiClient, applyArchiveFlag, ApiError, describe, onSessionEnd, readHostedAccess, sessionGuard } from "../store";
 import type { NavQuickAction } from "../ui/primitives";
 
+export type ArchiveErrorOrigin = "sidebar" | "rail" | "chat-header" | "thread-pane" | "pages-home";
 export const archiveError = signal("");
+export const archiveErrorOrigin = signal<ArchiveErrorOrigin>("sidebar");
+export function clearArchiveError() { archiveError.set(""); }
 const pending = signal<ReadonlySet<string>>(new Set());
 export const archiveBusy = (target: ArchiveTarget) => pending().has(archiveKey(target));
 
@@ -36,7 +39,7 @@ export async function changeArchive(target: ArchiveTarget, archived: boolean): P
   }
 }
 
-export function archiveAction(target: ArchiveTarget, testID: string, archived = false): NavQuickAction & { active: boolean } {
+export function archiveAction(target: ArchiveTarget, testID: string, archived = false, origin: ArchiveErrorOrigin = "sidebar"): NavQuickAction & { active: boolean } {
   return {
     id: testID,
     active: archived,
@@ -46,7 +49,14 @@ export function archiveAction(target: ArchiveTarget, testID: string, archived = 
     onPress: () => {
       const current = sessionGuard();
       archiveError.set("");
-      void changeArchive(target, !archived).catch(error => { if (current()) archiveError.set(archiveProblem(error)); });
+      void changeArchive(target, !archived).catch(error => {
+        if (current()) {
+          const message = archiveProblem(error);
+          archiveErrorOrigin.set(origin);
+          archiveError.set(message);
+          announce(message);
+        }
+      });
     },
   };
 }

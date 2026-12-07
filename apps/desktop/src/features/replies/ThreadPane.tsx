@@ -1,8 +1,9 @@
 import type { JSX } from "nsh";
 import { activeSpace, replyAnchor, replyPane, rooms } from "../../store";
 import type { RoomEvent } from "../../store";
-import { Column, IconButton, IconMark, InlineLink, Label, MoreMenu, Row } from "../../ui";
+import { Action, Banner, Column, IconButton, IconMark, InlineLink, Label, MoreMenu, Row } from "../../ui";
 import { ThreadAnchor, Transcript } from "../Conversation";
+import { archiveError, archiveErrorOrigin, clearArchiveError } from "../archiveState";
 import { roomMenuItems } from "../space/roomMenu";
 
 export function ThreadPane(props: {
@@ -25,12 +26,24 @@ export function ThreadPane(props: {
             <MoreMenu
               testID="reply-thread-actions"
               accessibilityLabel="Thread actions"
-              items={roomMenuItems(activeSpace()?.id ?? "", r(), "reply-thread", { rename: false }).menu}
+              items={roomMenuItems(activeSpace()?.id ?? "", r(), "reply-thread", {
+                rename: false,
+                archiveOrigin: "thread-pane",
+                muteOrigin: "chat-header",
+              }).menu}
             />
           )}</If>
           <IconButton icon="close" accessibilityLabel="Close thread" onPress={props.onClose} testID="close-thread" />
         </Row>
       </Row>
+      <If when={archiveError() && archiveErrorOrigin() === "thread-pane" ? archiveError() : ""}>
+        {message => (
+          <Column padX={3}>
+            <Banner testID="thread-archive-error" tone="danger" variant="inline" message={message()}
+              action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />
+          </Column>
+        )}
+      </If>
       <If when={replyAnchor()} else={
         <Column grow pad={4}><Label color="muted">Loading thread…</Label></Column>
       }>

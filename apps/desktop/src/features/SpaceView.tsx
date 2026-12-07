@@ -308,7 +308,10 @@ export function RoomHeaderActions() {
           <MoreMenu
             testID="room-header-actions"
             accessibilityLabel={`More for ${r().name}`}
-            items={roomMenuItems(activeSpaceId() ?? "", r(), "room-header").menu}
+            items={roomMenuItems(activeSpaceId() ?? "", r(), "room-header", {
+              archiveOrigin: "chat-header",
+              muteOrigin: "chat-header",
+            }).menu}
           />
         )}
       </If>

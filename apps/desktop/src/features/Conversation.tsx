@@ -64,7 +64,7 @@ import {
   activeRoomId,
   activeChatThreadId,
 } from "../store";
-import { cancelQueuedTurn, queuedChatTurns } from "./meta/state";
+import { cancelQueuedTurn, queuedChatTurns, steerFallbackChatTurns, steeringChatTurns } from "./meta/state";
 import type { Reactions as ReactionMap, RoomEvent } from "../store";
 import { choiceForTurn, ComposerModelControls } from "./composerModels";
 import type { AttachedFile, EventAgent } from "../api/client";
@@ -793,14 +793,24 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
   );
 }
 
-/** "Steered" on a message delivered into a running agent turn; "Queued" on the user's own queued Chat message. */
+/** "Steered", pending steer, steer fallback, or "Queued" on Chat messages. */
 function DeliveryNote(props: { eventId: number; events: readonly RoomEvent[] }) {
   const queued = () => (mainPlace() === "chat" ? queuedChatTurns().get(props.eventId) ?? null : null);
+  const steering = () => mainPlace() === "chat" && steeringChatTurns().has(props.eventId);
+  const fallback = () => mainPlace() === "chat" && steerFallbackChatTurns().has(props.eventId);
   return (
     <If when={!steeredIn(props.events).has(props.eventId)} else={
       <HeaderNote testID={`steered:${props.eventId}`} text="Steered" accessibilityLabel="Added to the agent's running reply" />
     }>
-      <If when={queued()}>
+      <If when={queued()} else={
+        <If when={steering()} else={
+          <If when={fallback()}>
+            <HeaderNote testID={`steer-fallback:${props.eventId}`} text="Arrived after the reply finished; answered separately" />
+          </If>
+        }>
+          <HeaderNote testID={`steering:${props.eventId}`} text="Adding to Metro's reply…" />
+        </If>
+      }>
         {(turn) => (
           <Row gap={2} align="center" testID={`queued:${props.eventId}`}>
             <HeaderNote text="Queued" accessibilityLabel="Queued: runs after the current reply" />

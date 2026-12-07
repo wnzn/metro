@@ -44,10 +44,10 @@ import { CreateSpaceForm } from "./CreateSpaceForm";
 import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
 import { activeDm, openMessages } from "./dms/state";
-import { archiveAction, archiveError } from "./archiveState";
+import { archiveAction, archiveError, archiveErrorOrigin, clearArchiveError } from "./archiveState";
 import { DeleteThreadDialog } from "./space/DeleteThreadDialog";
 import { roomMenuItems } from "./space/roomMenu";
-import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
+import { chatUnread, clearMuteError, dmUnreadUnmuted, muteError, muteErrorOrigin, muteItem, roomUnread, spaceUnread } from "../notifications";
 import { editSidebarItem, SidebarDialogs } from "./SidebarDialogs";
 import { sidebarMenu } from "./sidebarMenu";
 import { pageMenu } from "./pages/pageMenu";
@@ -93,8 +93,10 @@ export function Sidebar(props: { mode: NavigationMode }) {
         <PinnedPages />
         <NavItem testID="nav-schedules" label="Scheduled Prompts" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
         <NavItem testID="nav-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
-        <If when={archiveError()}>{message => <Banner tone="danger" variant="inline" message={message()}
-          action={<Action compact label="Dismiss" onPress={() => archiveError.set("")} />} />}</If>
+        <If when={archiveError() && archiveErrorOrigin() === "sidebar" ? archiveError() : ""}>{message => <Banner testID="sidebar-archive-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />}</If>
+        <If when={muteError() && muteErrorOrigin() === "sidebar" ? muteError() : ""}>{message => <Banner testID="sidebar-mute-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}</If>
         <DirectMessagesSection visible={shown()} />
         <SpacesSection visible={shown()} />
       </ScrollArea>
@@ -225,11 +227,12 @@ function spaceMenu(space: Space, prefix: "space" | "rail-space") {
       return true;
     } });
   };
+  const origin = prefix === "rail-space" ? "rail" : "sidebar";
   return sidebarMenu({ kind: "space", owner: space.role === "owner" }, {
     rename: { id: id("rename"), onPress: () => edit("rename") },
     icon: { id: id("icon"), onPress: () => edit("icon") },
-    mute: muteItem(id("mute"), { kind: "space", space_id: sid }, spaceUnread(sid).muted),
-    archive: archiveAction({ kind: "space", id: sid }, id("archive"), space.archived),
+    mute: muteItem(id("mute"), { kind: "space", space_id: sid }, spaceUnread(sid).muted, origin),
+    archive: archiveAction({ kind: "space", id: sid }, id("archive"), space.archived, origin),
     settings: { id: id("settings"), onPress: settings },
     extra: [...(prefix === "space" ? [
       { id: id("agents"), label: "Agents", onPress: () => openSpaceSettings(sid, "agents") },
@@ -397,9 +400,17 @@ function roomActions(sid: string, room: Room) {
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
+  const formError = signal("");
   const submit = async () => {
-    if (await createRoom(name())) {
+    if (!name().trim()) {
+      formError.set("Room name can't be empty.");
+      announce("Room name can't be empty.");
+      return;
+    }
+    formError.set("");
+    if (await createRoom(name(), { onError: (msg) => { formError.set(msg); announce(msg); } })) {
       name.set("");
+      formError.set("");
       adding.set(false);
     }
   };
@@ -435,10 +446,15 @@ function RoomTree() {
         }
       >
         <Column padX={2} padY={1} gap={2}>
-          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()} onChange={name.set} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()}
+            onChange={(next) => { formError.set(""); name.set(next); }} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <If when={formError()}>
+            {(message) => <Label variant="caption" color="danger" testID="new-room-error">{message()}</Label>}
+          </If>
           <Row gap={2}>
-            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()} variant="primary" onPress={() => void submit()} />
-            <Action label="Cancel" variant="ghost" onPress={() => adding.set(false)} />
+            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()}
+              disabled={!name().trim()} variant="primary" onPress={() => void submit()} />
+            <Action label="Cancel" variant="ghost" onPress={() => { formError.set(""); adding.set(false); }} />
           </Row>
         </Column>
       </If>
