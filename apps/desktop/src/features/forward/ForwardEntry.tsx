@@ -4,7 +4,7 @@ import type { DirectoryPerson } from "../../api/directory";
 import type { ForwardDestination } from "../../api/dms";
 import { ApiError, activeSpaceId, apiClient, openExactRoom, readHostedAccess, spaces } from "../../store";
 import type { Room } from "../../store";
-import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, ScrollArea, SegmentedControl, Toast } from "../../ui";
+import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, SegmentedControl, Toast } from "../../ui";
 import { DirectorySearch } from "../dms/DirectorySearch";
 import { refreshDmList, startDm } from "../dms/state";
 import { MentionedBody } from "../mentions/MentionedBody";
@@ -175,7 +175,7 @@ function ForwardForm(props: { selection: Selection }) {
   const previewKey = `forward:${JSON.stringify(props.selection.source)}`;
   return <>
     <Column padX={4} padY={3}><Label variant="heading" heading>Forward message</Label></Column>
-    <ScrollArea padX={4} padY={1} gap={3}>
+    <Column padX={4} padY={1} gap={3}>
       <If when={!sourceLost()}>
         <FormRow label="Preview">
           <MentionedBody event={props.selection.event} pieces={[]} stateKey={previewKey} />
@@ -223,7 +223,7 @@ function ForwardForm(props: { selection: Selection }) {
       <Field testID="forward-comment" value={comment()} onChange={comment.set} placeholder="Add a comment (optional)"
         multiline disabled={busy() || sourceLost()} />
       <If when={error()}><Banner tone="warning" variant="inline" testID="forward-error" message={error()} /></If>
-    </ScrollArea>
+    </Column>
     <Column padX={4} padY={3} gap={1}>
       <If when={destination()}>{target => <Label variant="caption" color="muted" lines={1}>{`To ${target().name}`}</Label>}</If>
       <Row gap={2} wrap justify="end">
