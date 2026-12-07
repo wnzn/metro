@@ -19,9 +19,10 @@
 import { announce, cleanup, computed, effect, keymap, signal, untracked } from "nsh";
 import type { JSX } from "nsh";
 import type { Bounds, ViewRef } from "nsh";
-import { RoomIconMenu } from "./space/RoomIconMenu";
+import { roomMenuItems } from "./space/roomMenu";
 import {
   actionError,
+  activateComposer,
   activeRoom,
   activeLoaded,
   activeSpace,
@@ -32,12 +33,14 @@ import {
   closeReplyPane,
   composerScope,
   draft,
+  draftForScope,
   inSpaceComposer,
   loadMembersForMentions,
   me,
   members,
   membersError,
   mentionDraft,
+  mentionDraftForScope,
   mentionVisitKey,
   mentions,
   muteReplyAgent,
@@ -47,6 +50,8 @@ import {
   previewMentionDraft,
   previewMentionMatches,
   replyAnchor,
+  replyComposerActive,
+  roomEventScope,
   rooms,
   roomsLoaded,
   replyPane,
@@ -75,6 +80,7 @@ import {
   Label,
   MembersButton,
   Modal,
+  MoreMenu,
   PlaceTitle,
   PopoverNote,
   RecipientBar,
@@ -146,6 +152,15 @@ export function SpaceView() {
       if (layout && !replyPane()) button.focus();
     });
   };
+  const closeThreadToRoom = () => {
+    opener = undefined;
+    closeReplyPane();
+    queueMicrotask(() => focusComposer());
+  };
+  effect(() => {
+    // At narrow widths the thread modal covers the room, so its composer is the active one.
+    if (replyPane() && !sidePanelFits()) activateComposer("thread");
+  });
   const reply = (event: RoomEvent, button?: ViewRef) => {
     if (activeRoom()?.parentRoomId) {
       chooseReplyTarget(event);
@@ -194,7 +209,7 @@ export function SpaceView() {
             A thread pane sits beside them; the keyboard reaches the inspector after the thread's composer. */}
         <InspectorHost testID="room-conversation" layer={<Inspector place="space" />} reserve={inspectorReserve()}
           coversConversation={inspectorCoversConversation()}
-          footer={<If when={!replyPane()}><RoomComposer /></If>}
+          footer={<If when={!replyPane() || sidePanelFits()}><Column testID="room-composer"><RoomComposer /></Column></If>}
           aside={
             <If when={replyPane() && sidePanelFits()}>
               <ResizeHandle panel={threadPanel} edge="start" name="thread" testID="resize-thread" />
@@ -208,7 +223,8 @@ export function SpaceView() {
         </InspectorHost>
         <Modal testID="thread-dialog" title="Thread" size="full-height" open={!!replyPane() && !sidePanelFits()} onClose={closeThread}>
           <If when={replyPane() && !sidePanelFits()}>
-            <ThreadPane onReply={pickThreadReply} onClose={closeThread} composer={<RoomComposer thread />} />
+            <ThreadPane onReply={pickThreadReply} onClose={closeThread} onCloseToRoom={closeThreadToRoom}
+              narrowRoomName={activeRoom()?.name} composer={<RoomComposer thread />} />
           </If>
         </Modal>
       </If>
@@ -286,7 +302,15 @@ export function RoomHeaderActions() {
           tooltip="Members"
           pictures={(people() ?? []).slice(0, 3).map(m => <PersonAvatar userId={m.userId} name={m.userId} size="sm" />)}
           onPress={() => openManage()} />
-        <If when={activeRoom()}>{r => <RoomIconMenu spaceId={activeSpaceId() ?? ""} roomId={r().id} icon={r().icon} thread={!!r().parentRoomId} />}</If>
+      </If>
+      <If when={activeRoom()}>
+        {r => (
+          <MoreMenu
+            testID="room-header-actions"
+            accessibilityLabel={`More for ${r().name}`}
+            items={roomMenuItems(activeSpaceId() ?? "", r(), "room-header").menu}
+          />
+        )}
       </If>
       <IconButton
         testID="space-settings-open"
@@ -371,6 +395,12 @@ export function mentionOptions(
 }
 
 function RoomComposer(props: { thread?: boolean }) {
+  const target = (): "room" | "thread" => (props.thread ? "thread" : "room");
+  const roomId = () => (props.thread ? replyPane()?.roomId : activeRoom()?.id) ?? null;
+  const scope = () => (activeSpaceId() && roomId() ? roomEventScope(roomId()!) : "");
+  const isActive = () => !replyPane() || (props.thread ? replyComposerActive() : !replyComposerActive());
+  const activate = () => { if (replyPane()) activateComposer(target()); };
+  const myDraft = () => (isActive() ? draft() : draftForScope(scope()));
   /** Opened with the @ button (not by typing). */
   const explicit = signal(false);
   /** The draft the user closed the suggestions at: typing on opens them again. */
@@ -382,18 +412,24 @@ function RoomComposer(props: { thread?: boolean }) {
   const optionRefs = new Map<string, ViewRef>();
   /** The composer's field has the keyboard focus. */
   const fieldFocused = signal(false);
-  const commandDraft = () => isCommandDraft(draft());
+  const commandDraft = () => isCommandDraft(myDraft());
   let atButton: ViewRef | null = null;
-  const tags = refPicker({ spaceId: () => activeSpaceId(), enabled: () => inSpaceComposer() && !!activeRoom() && !commandDraft() });
+  const tags = refPicker({ spaceId: () => activeSpaceId(), enabled: () => isActive() && inSpaceComposer() && !!activeRoom() && !commandDraft() });
   const preview = computed(previewMentionDraft);
-  const matches = computed(() => commandDraft() ? [] : previewMentionMatches(preview()));
+  const matches = computed(() => !isActive() || commandDraft() ? [] : previewMentionMatches(preview()));
   const ambiguous = () => matches().find(d => d.kind === "ambiguous");
   const currentDirectory = () => ambiguous()?.preflight ? verifiedConfirmationDirectory()
     : activeSpaceId() ? spaceMentionDirectory(activeSpaceId()!) : null;
   const unresolved = () => matches().find(d => d.kind === "unresolved");
-  const chips = computed(() => commandDraft() ? [] :
-    mentions().filter(a => !matches().some(m => m.kind === "ambiguous" && m.start === a.start)));
+  const chips = computed(() => {
+    if (commandDraft()) return [];
+    if (isActive()) return mentions().filter(a => !matches().some(m => m.kind === "ambiguous" && m.start === a.start));
+    const stashed = mentionDraftForScope(scope());
+    return [...new Map(stashed.anchors.map(a => [mentionIdentityKey(a.mention), a])).values()];
+  });
+  const showReplyContext = () => (props.thread || !!activeRoom()?.parentRoomId) && isActive();
   const replyAgent = () => {
+    if (!showReplyContext()) return null;
     const target = replyTarget();
     if (!target || target.event.kind !== "agent" || target.muted) return null;
     const saved = target.event.activity?.agent;
@@ -431,11 +467,11 @@ function RoomComposer(props: { thread?: boolean }) {
     return index < 0 && !ambiguous() ? 0 : index;
   };
   const typing = () => !!partial() && fieldFocused() && (options().length > 0 || !currentDirectory() && !query());
-  const open = () => inSpaceComposer() && !commandDraft() &&
+  const open = () => isActive() && inSpaceComposer() && !commandDraft() &&
     (explicit() || dismissedAt() !== draft() && (typing() || !!ambiguous() && fieldFocused()));
 
   // The same roster feeds sent chips even if the picker was never opened.
-  const visitKey = computed(() => spaceSettingsFor() ? null : mentionVisitKey());
+  const visitKey = computed(() => !isActive() || spaceSettingsFor() ? null : mentionVisitKey());
   effect(() => {
     if (!visitKey()) return;
     const sid = untracked(activeSpaceId);
@@ -537,6 +573,7 @@ function RoomComposer(props: { thread?: boolean }) {
     focusComposer(end);
   };
   const toggle = () => {
+    activate();
     if (open()) close();
     else {
       dismissedAt.set(null);
@@ -566,6 +603,9 @@ function RoomComposer(props: { thread?: boolean }) {
 
   return (
     <Composer
+      scope={scope()}
+      active={isActive()}
+      onActivate={activate}
       placeholder={props.thread ? "Reply in thread…" : activeRoom() ? `Message #${activeRoom()!.name}` : "Select a room"}
       agentHint={
         hasAgentChoice(activeSpaceId())
@@ -577,7 +617,7 @@ function RoomComposer(props: { thread?: boolean }) {
       askLabel={askLabel()}
       askPicture={askPicture()}
       askChooser={askChooser()}
-      disabled={!activeRoom() || (props.thread && !activeLoaded())}
+      disabled={!activeRoom() || (props.thread && isActive() && !activeLoaded())}
       onSubmitIntercept={() => tags.handlers.intercept() || intercept()}
       onCaretMove={(e) => { caret.set(e.pageBounds); tags.handlers.onCaretMove(e); }}
       onSelectionChange={(s) => { selection.set(s); tags.handlers.onSelectionChange(s); }}
@@ -598,7 +638,7 @@ function RoomComposer(props: { thread?: boolean }) {
       </>}
       above={
         <>
-          <If when={replyTarget()}>
+          <If when={showReplyContext() ? replyTarget() : null}>
             {target => <Column gap={1} testID="reply-context">
               <If when={!props.thread || target().event.id !== replyAnchor()?.id}>
                 <ComposerContext>
@@ -610,7 +650,7 @@ function RoomComposer(props: { thread?: boolean }) {
               <If when={commandDraft() ? null : replyAgent()}>
                 {agent => <RecipientBar><RecipientChip testID="reply-agent-chip" agent
                   label={`Replying to ${agent().name}`} accessibilityLabel={`Don't ask ${agent().name} to reply`}
-                  onRemove={() => { muteReplyAgent(); focusComposer(); }} /></RecipientBar>}
+                  onRemove={() => { activate(); muteReplyAgent(); focusComposer(); }} /></RecipientBar>}
               </If>
             </Column>}
           </If>
@@ -623,7 +663,7 @@ function RoomComposer(props: { thread?: boolean }) {
                     label={chipLabel(a().mention, a().literal)}
                     agent={a().mention.kind === "agent"}
                     accessibilityLabel={`Remove mention ${chipLabel(a().mention, a().literal)}`}
-                    onRemove={() => removeMention(a().mention)}
+                    onRemove={() => { activate(); removeMention(a().mention); }}
                   />
                 )}
               </Each>

@@ -29,7 +29,7 @@ import { desktopBridge } from "../../device/state";
 import {
   activeChatThread, activeChatThreadId, activeEvents, activeLoaded, activeSpaceId, activeTranscriptCheck,
   activeTranscriptOnScreen, activeTranscriptRefused, apiClient, chatUnavailable, composerScope, inSpaceComposer, onSessionEnd, openingReply,
-  place, replyAnchor, replyPane, sessionGuard, status, transcriptAttemptNow,
+  place, replyAnchor, replyComposerActive, sessionGuard, status, transcriptAttemptNow,
 } from "../../store";
 import { ensurePrivateDir } from "../library/privateDir";
 import { cleanVoiceFiles, voiceScratchDir } from "./voiceFiles";
@@ -588,7 +588,7 @@ function automaticScope(): string | null {
       status().phase !== "online" || activeTranscriptRefused() || !activeTranscriptOnScreen()) return null;
   const where = place();
   if (where === "chat" && !chatUnavailable() && (!activeChatThreadId() || activeChatThread())) return composerScope();
-  if (where === "space" && inSpaceComposer() && !openingReply() && (!replyPane() || replyAnchor())) return composerScope();
+  if (where === "space" && inSpaceComposer() && !openingReply() && (!replyComposerActive() || replyAnchor())) return composerScope();
   return null;
 }
 let watched: { key: string; newest: number | null; afterAttempt: number; events?: readonly RoomEvent[] } | null = null;

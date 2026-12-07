@@ -411,8 +411,9 @@ completion note.
 *Since 0.7.1,* the Space owner can delete a
 thread, agent-made or reply thread, after a confirmation: **Delete** on
 the thread's row in the sidebar (or its **⋯** menu on a touch screen), or
-**Thread options › Delete** in an open thread. Since 0.7.2,
-**⋯ › Delete…** is available for Space threads and eligible rooms.
+**⋯ › Delete…** in an open thread's header. Since 0.7.2,
+**⋯ › Delete…** is available for Space threads and eligible rooms in both
+the sidebar and the room or thread header.
 Deleting is permanent, with no Trash. One transaction
 removes the thread's own data: its messages and other events,
 reactions, attachment links (the Library files stay), search vectors,
@@ -480,15 +481,16 @@ In the desktop and web app:
   **Delete**, which opens the same confirmation as before, and so do Space
   thread rows for the Space owner ([Deleting a thread](#deleting-a-thread)).
   On a touch screen these buttons are hidden; use the row's **⋯** menu
-  instead. A Space reply thread has no sidebar row: open it and choose
-  **Thread options › Archive** (or **Delete**, for the owner).
+  instead. A Space reply thread has no sidebar row: open it and use its
+  header's **⋯** menu for **Mute**, **Archive** (and **Change icon…** or
+  **Delete…**, for the owner).
 - **Archive a Space** from its **⋯** menu in the sidebar (or the Space
   icon's menu in the rail), next to **Space settings**.
 - **Archive a Page** from **Page options › Archive** on the Page. Since
   0.7.2, Page rows in the sidebar and Pages list also have
   **⋯ › Archive**; the same menu offers **Rename…**, **Change icon…**
-  and **Delete…** when allowed. **⋯ › Archive** on a room works the
-  same way.
+  and **Delete…** when allowed. **⋯ › Archive** on a room (in the sidebar
+  or the room header) works the same way.
 - **Find them again** on the **Archive** page, below **Scheduled Prompts**
   (**Scheduled tasks** in 0.7.5 and earlier) in the sidebar (and in the
   rail). It groups your items under Threads,
