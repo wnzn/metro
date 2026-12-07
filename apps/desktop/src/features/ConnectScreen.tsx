@@ -1,4 +1,5 @@
 import { cleanup, effect, keymap, Scroll, signal, View } from "nsh";
+import { sentence } from "../ui/titleCase";
 import type { JSX, ViewRef } from "nsh";
 import { localAvailability, localError, localOpening, openLocalWorkspace } from "../localWorkspace";
 import { pendingPlainHttp } from "../plainHttp";
@@ -128,8 +129,8 @@ export function ConnectScreen() {
       <ConnectViewport contentRef={(node) => { content = node; }}>
         <If when={!startupOpening()} else={<Column gap={3} align="center">
           <MetroMark size="lg" />
-          <Label variant="strong">Opening workspace…</Label>
-          <Action testID="startup-choose-manually" label="Choose a server" variant="ghost" onPress={other} />
+          <Label variant="strong">{sentence("Opening workspace…")}</Label>
+          <Action testID="startup-choose-manually" label="Choose a Server" variant="ghost" onPress={other} />
         </Column>}>
         <Surface variant="dialog" pad={6} gap={4}>
           <Column gap={3}>
@@ -143,7 +144,7 @@ export function ConnectScreen() {
 
           <If when={offerLocal()}>
             <Column gap={2} testID="local-workspace">
-              <Label variant="heading">On this computer</Label>
+              <Label variant="heading">On This Computer</Label>
               <If when={localAvailability() === "unavailable"}>
                 <Label variant="body" color="muted" testID="local-unavailable">
                   This Metro install doesn't include the local server.
@@ -165,7 +166,7 @@ export function ConnectScreen() {
                 <Action
                   testID="open-local"
                   accessibilityLabel="Use locally"
-                  label="Use locally"
+                  label="Use Locally"
                   busyLabel="Opening…"
                   busy={localOpening()}
                   disabled={localAvailability() !== "available" || connecting()}
@@ -175,12 +176,12 @@ export function ConnectScreen() {
               </Row>
             </Column>
             <Divider />
-            <Label variant="heading">Or connect to a server</Label>
+            <Label variant="heading">Or Connect to a Server</Label>
           </If>
 
           <If when={savedServers().length > 0 && !startupPrompt()}>
             <Column gap={1} testID="saved-servers">
-              <Label variant="strong">Saved servers</Label>
+              <Label variant="strong">Saved Servers</Label>
               <Each of={savedServers()} key={(s) => s.id}>
                 {(s) => (
                   <SavedServerChoice
@@ -198,7 +199,7 @@ export function ConnectScreen() {
 
           <If when={!showForm()}>
             <Row justify="start">
-              <Action testID="show-server-form" label="Connect to another server" variant="ghost" onPress={other} />
+              <Action testID="show-server-form" label="Connect to Another Server" variant="ghost" onPress={other} />
             </Row>
           </If>
 
@@ -217,7 +218,7 @@ export function ConnectScreen() {
                 />
               </FormRow>
 
-              <FormRow label="Access token" hint="Never saved to disk.">
+              <FormRow label="Access Token" hint="Never saved to disk.">
                 <Field
                   testID="access-token"
                   accessibilityLabel="Access token"
@@ -238,10 +239,10 @@ export function ConnectScreen() {
               </FormRow>
 
               <If when={!target()}>
-                <Toggle testID="save-server" label="Save this server" showLabel checked={save()} onChange={save.set} />
+                <Toggle testID="save-server" label="Save This Server" showLabel checked={save()} onChange={save.set} />
               </If>
               <If when={target() || save()}>
-                <Toggle testID="keep-signed-in" label="Keep token until quit" showLabel checked={keep()} onChange={keep.set} />
+                <Toggle testID="keep-signed-in" label="Keep Token Until Quit" showLabel checked={keep()} onChange={keep.set} />
               </If>
 
               <If when={connectError() || savedError()}>
@@ -275,7 +276,7 @@ export function ConnectScreen() {
 
               <If when={!consent()}>
                 <Row justify="end">
-                  <If when={target()}><Action testID="choose-other-server" label="Choose another server" variant="ghost" onPress={other} disabled={connecting()} /></If>
+                  <If when={target()}><Action testID="choose-other-server" label="Choose Another Server" variant="ghost" onPress={other} disabled={connecting()} /></If>
                   <Action
                     testID="connect"
                     label="Connect"

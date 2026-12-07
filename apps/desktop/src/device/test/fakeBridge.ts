@@ -137,11 +137,11 @@ export function fakeBridge(f: F, opts: { instance?: "primary" | "secondary"; kin
         return ok(next);
       }
       case "POST rotate":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         server.deviceToken = `${BRIDGE_DEVICE_SECRET}_rotated`;
         return ok(c);
       case "POST credentials": {
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         if (c.kind === "device-openai-oauth") {
           c.login = { state: "waiting", browser_ready: true, before_browser: false, browser: "opened", browser_error: null, stage: null, error: null };
           return ok(c);
@@ -162,26 +162,26 @@ export function fakeBridge(f: F, opts: { instance?: "primary" | "secondary"; kin
         c.login.browser_error = null;
         return ok(c);
       case "DELETE login":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         c.login = null;
         return ok(c);
       case "DELETE credentials":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         c.credential = ENDPOINT.includes(c.kind) ? "missing" : "signed_out";
         state.keys.delete(id);
         ready(c);
         return ok(c);
       case "GET available-models":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         if (state.noListing) return err(502, "list_failed", "The endpoint didn't list its models.");
         return ok({ models: LOCAL_MODELS });
       case "PUT models":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         c.models = body.models;
         ready(c);
         return ok(c);
       case "PUT endpoint":
-        if (!c) return err(404, "not_paired", "Not paired here.");
+        if (!c) return err(404, "not_paired", "Not Paired here.");
         if (c.base_url !== body.base_url) {
           c.base_url = body.base_url;
           c.credential = "missing";

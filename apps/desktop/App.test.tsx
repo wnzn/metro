@@ -127,7 +127,7 @@ test("@mentions: pick a member, send, prune and clear on room change", async () 
   expect(app.shows(`id:audience:${toBob.id}`)).toBe(false);
   expect(app.shows("text:to people")).toBe(false);
 
-  // Ask agent with no mention: invoke_agent on the wire, and one "to the agent" badge.
+  // Ask Agent with no mention: invoke_agent on the wire, and one "To the Agent" badge.
   await app.type("id:composer", "summarise the lobby");
   await askAgent(app);
   expect(f.posts().filter((p) => p.path.endsWith("/messages")).at(-1)!.body).toEqual({ text: "summarise the lobby", invoke_agent: true, infer_text_mentions: false, defer_decisions: true });
@@ -135,7 +135,7 @@ test("@mentions: pick a member, send, prune and clear on room change", async () 
   await app.waitFor(`id:recipient:${asked.id}:ask-agent`);
   expect(app.count(`id:recipient:${asked.id}:ask-agent`)).toBe(1);
   expect(app.shows(`id:recipient:${asked.id}:agent`)).toBe(false);
-  expect(app.shows("label:Addressed to the agent (Ask agent)")).toBe(true);
+  expect(app.shows("label:Addressed to the agent (Ask Agent)")).toBe(true);
   await app.waitFor("text:(agent) on it: summarise the lobby");
 
   // A chip disappears when its text is deleted, and on room change.
@@ -174,7 +174,7 @@ test("mixed @bob @agent is addressed to both and starts the agent with no extra 
   expect(body.invoke_agent === true || body.mentions.some((m) => m.kind === "agent")).toBe(true);
   expect(body.text).toBe("please both look @bob @agent ");
   // In the transcript: exactly one agent badge (the @agent pill, no second
-  // Ask agent badge) and one pill for bob; no verbose audience sentence.
+  // Ask Agent badge) and one pill for bob; no verbose audience sentence.
   const ev = f.state.events.get("acme/lobby")!.find((e) => e.actor === "alice" && e.text.startsWith("please both look"))!;
   await app.waitFor(`id:recipient:${ev.id}:agent`);
   expect(app.count(`id:recipient:${ev.id}:agent`)).toBe(1);
@@ -182,7 +182,7 @@ test("mixed @bob @agent is addressed to both and starts the agent with no extra 
   expect(app.count(`id:recipient:${ev.id}:bob`)).toBe(1);
   expect(app.shows("label:Addressed to the agent")).toBe(true);
   expect(app.shows("label:Addressed to @bob")).toBe(true);
-  expect(app.shows("text:to the agent and people")).toBe(false);
+  expect(app.shows("text:To the Agent and people")).toBe(false);
   expect(app.shows("text:to people")).toBe(false);
   // The agent is addressed explicitly, so it answers without a classification call.
   await app.waitFor("text:/\\(agent\\) on it: please both look/");
@@ -200,7 +200,7 @@ test("a message that mentions me shows my current label and announces it as addr
   expect(app.shows("label:Addressed to you")).toBe(true);
   expect(app.count(`id:recipient:${ev.id}:agent`)).toBe(1);
   expect(app.shows(`id:recipient:${ev.id}:ask-agent`)).toBe(false);
-  expect(app.shows("text:to the agent and people")).toBe(false);
+  expect(app.shows("text:To the Agent and people")).toBe(false);
 });
 
 test("drafts are per place: a room, another room and the personal Chat each keep their own", async () => {
@@ -274,8 +274,8 @@ test("Test runner lives with the runner controls, needs this Space's runner and 
   await app.waitFor("text:Requested. The listing appears in # lobby as Runner activity.");
   expect(f.posts().at(-1)).toMatchObject({ path: "/v1/spaces/acme/rooms/lobby/demo", body: {} });
   await app.press("id:space-settings-close");
-  // One collapsed Runner activity group: the test is deterministic, so nothing says "thinking".
-  await app.waitFor("text:Runner activity");
+  // One collapsed Runner Activity group: the test is deterministic, so nothing says "thinking".
+  await app.waitFor("text:Runner Activity");
   expect(app.shows("text:/thinking/")).toBe(false);
   expect(app.shows("text:README.md\nsrc/")).toBe(false); // collapsed until opened
 
@@ -293,7 +293,7 @@ test("Test runner lives with the runner controls, needs this Space's runner and 
   await app.press("id:space-settings-open");
   await app.press("id:space-settings-tab:runner");
   await app.waitFor("id:space-runner-status");
-  expect(app.shows("id:space-runner-status >> text:No runner")).toBe(true);
+  expect(app.shows("id:space-runner-status >> text:No Runner")).toBe(true);
   expect(app.shows("id:test-runner")).toBe(false);
   expect(app.shows("id:space-runner-advanced:toggle")).toBe(false);
 });
@@ -455,9 +455,9 @@ test("long tool output starts folded and expands on demand", async () => {
   // Uncorrelated (older) output: its own collapsed group, opened once.
   await app.waitFor(`id:activity-toggle:event:${ev.id}`);
   await app.press(`id:activity-toggle:event:${ev.id}`);
-  await app.waitFor("text:Show all 30 lines");
-  await app.press("text:Show all 30 lines");
-  await app.waitFor("text:Show less");
+  await app.waitFor("text:Show All 30 Lines");
+  await app.press("text:Show All 30 Lines");
+  await app.waitFor("text:Show Less");
 });
 
 // ------------------------------------------------------------------ Settings
@@ -573,6 +573,12 @@ test("org admins add organization runners; others see them but can't manage them
   await app.waitFor("id:token-reveal");
   await app.waitFor("id:runner-install-method:linux");
   await app.press("id:hide-runner-token");
+  // Uncopied token asks before discarding; Cancel keeps it visible, Discard Token closes it.
+  await app.waitFor("id:token-discard-confirm:confirm");
+  await app.press("id:token-discard-confirm:cancel");
+  await app.waitFor("id:token-reveal");
+  await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   const org = [...f.state.runners.values()].find((r) => r.name === "Shared CI")!;
   expect(org.visibility).toBe("organization");
   f.state.attached.set("side", org.id); // Bob attached it to his Space
@@ -586,6 +592,7 @@ test("org admins add organization runners; others see them but can't manage them
   await app.waitFor("id:runner-install-method:docker-compose");
   expect(text(app)).not.toContain(org.token);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
 
   await app.press(`id:runner-menu:${org.id}`);
   await app.press(`id:delete-runner:${org.id}`);
@@ -640,7 +647,7 @@ test("a Space owner attaches and detaches a runner from the same list; attached 
   await app.waitFor("id:runners-settings");
 });
 
-test("Model providers come from the server's catalog: an API key saves with every listed model on, and the first becomes the default by itself", async () => {
+test("Model Providers come from the server's catalog: an API key saves with every listed model on, and the first becomes the default by itself", async () => {
   const f = world();
   const app = await openApp(f);
   await signIn(app, "alice");
@@ -800,7 +807,7 @@ test("a device connection: no vendor key in Metro, a masked device token with me
   expect(text(app)).toContain("Run setup.");
   expect(text(app)).not.toContain("cargo");
 
-  await app.waitFor(`id:device-status:${c.id} >> text:Paired · disconnected`);
+  await app.waitFor(`id:device-status:${c.id} >> text:Paired · Disconnected`);
   await app.press("id:reveal-test-connection");
   await app.waitFor(`id:listing-error:${c.id}`);
   expect(text(app)).toContain("metro-connector for this connection didn't answer");
@@ -809,6 +816,7 @@ test("a device connection: no vendor key in Metro, a masked device token with me
   await app.waitFor(`id:listing-ok:${c.id}`);
   await app.waitFor(`id:device-status:${c.id} >> text:Connected`);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   // Its details follow, with the models it listed already there and on.
   await app.waitFor(`id:connection-details:${c.id}`);
   await app.waitFor(`id:model-row:${c.id}:fixture-local-large`);
@@ -876,8 +884,8 @@ test("the footer says On this device only for the app-hosted workspace, never fr
   expect(serverPlace("http://127.0.0.1:8787", false)).toEqual({ local: false, title: "127.0.0.1:8787", detail: "http://127.0.0.1:8787" });
   expect(serverPlace("http://localhost:9000", false).title).toBe("localhost:9000");
   expect(serverPlace("https://metro.example.org", false).title).toBe("metro.example.org");
-  expect(serverPlace("http://127.0.0.1:41234", true)).toEqual({ local: true, title: "On this device", detail: "http://127.0.0.1:41234" });
-  expect(serverPlace(null, false).title).toBe("Not connected");
+  expect(serverPlace("http://127.0.0.1:41234", true)).toEqual({ local: true, title: "On This Device", detail: "http://127.0.0.1:41234" });
+  expect(serverPlace(null, false).title).toBe("Not Connected");
 });
 
 test("a manually connected loopback server shows its actual host once; the account menu copies its exact origin and my ID", async () => {
@@ -885,10 +893,10 @@ test("a manually connected loopback server shows its actual host once; the accou
   const app = await openApp(f);
   await signIn(app, "alice");
   await app.waitFor("id:account-menu");
-  // Compact footer: the host it connected to, once, and never "On this device".
+  // Compact footer: the host it connected to, once, and never "On This Device".
   expect(app.count("id:active-server >> text:127.0.0.1:8787")).toBe(1);
   expect(app.shows("label:/connected to 127\\.0\\.0\\.1:8787/")).toBe(true);
-  expect(text(app)).not.toContain("On this device");
+  expect(text(app)).not.toContain("On This Device");
   expect(text(app)).not.toContain(TOKENS.alice);
 
   const before = f.posts().length;

@@ -76,13 +76,16 @@ test("the production registry reads only the open Settings page and keeps it mou
 
   await app.press("id:nav-settings:websearch");
   await app.waitFor("id:websearch-unsupported");
-  await app.waitFor("id:websearch-chat-opt-in");
-  expect(calls(app, chatPath)).toBe(1);
+  expect(calls(app, chatPath)).toBe(0);
   expect(calls(app, webPath)).toBe(1);
   expect(calls(app, serverPath)).toBe(0);
   await app.setViewport(760, 900);
   await app.waitFor("id:nav-settings:websearch");
   expect(calls(app, webPath)).toBe(1);
+  expect(calls(app, chatPath)).toBe(0);
+
+  await app.press("id:nav-settings:chat");
+  await app.waitFor("id:websearch-chat-opt-in");
   expect(calls(app, chatPath)).toBe(1);
 
   await app.press("id:nav-settings:about");

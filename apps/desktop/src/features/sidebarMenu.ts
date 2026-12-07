@@ -30,14 +30,14 @@ export function sidebarMenu(target: Target, actions: Actions): ActionsMenuItem[]
   };
   if (edit) {
     add(rename, "Rename…");
-    if (kind !== "chat_thread") add(icon, "Change icon…");
+    if (kind !== "chat_thread") add(icon, "Change Icon…");
   }
   if (kind !== "page") add(mute, mute?.active ? "Unmute" : "Mute");
   if (kind !== "dm") add(archive, archive?.active ? "Unarchive" : "Archive");
-  if (kind === "space") add(settings, "Space settings");
+  if (kind === "space") add(settings, "Space Settings");
   if (actions.extra) items.push(...actions.extra);
   if (remove) add(actions.delete, "Delete…", true);
   if (kind === "space" && !owner) add(actions.leave, "Leave Space…", true);
-  if (kind === "dm") add(actions.hide, "Hide conversation", true);
+  if (kind === "dm") add(actions.hide, "Hide Conversation", true);
   return items;
 }

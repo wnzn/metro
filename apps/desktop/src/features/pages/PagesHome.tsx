@@ -1,4 +1,5 @@
 import { cleanup, effect, signal, untracked } from "nsh";
+import { sentence } from "../../ui/titleCase";
 import type { DraftMeta, PageMeta, PageTarget, Template } from "../../api/pages";
 import { isPageStatus, pageFailure } from "../../api/pages";
 import { forgetPageDraft, goPages, hasSpace, pageDrafts, pageDraftsError, pageGuard, pages, pagesError, pagesLoading, pagesProblem, refreshPageDrafts, refreshPages, scopeVisible, spaceGrants, watchPageScope } from "../../pagesState";
@@ -9,6 +10,7 @@ import { profileName } from "../profile/profileState";
 import { Diagnostics, DraftPrompt, PagesError, scopeAudience, scopeName, showDraft, showPage } from "./controls";
 import { cell } from "./renderPlan";
 import { pageMenu } from "./pageMenu";
+import { archiveError, archiveErrorOrigin, clearArchiveError } from "../archiveState";
 
 type Home = Extract<PagesRoute, { kind: "home" }>;
 type StartMode = "prompt" | "template";
@@ -54,18 +56,22 @@ export function PagesHome(props: { route: Home }) {
   });
   return <PageLayout testID="pages-home" width="list" gap={4}>
     <Column gap={2}>
-      <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All pages" onPress={() => goPages()} /></Row></If>
-      <PageHeader title={inSpace() ? `${scopeName(scopeId())} pages` : "Pages"}
+      <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All Pages" onPress={() => goPages()} /></Row></If>
+      <PageHeader title={inSpace() ? `${scopeName(scopeId())} Pages` : "Pages"}
         mark={spaces().find(s => s.id === scopeId())?.icon}
         subtitle={inSpace() ? scopeAudience(scopeId()) : "Private and shared dashboards or briefs."}>
-        <Action testID="new-page" label="New page" variant="primary" onPress={() => creating.set("prompt")} />
+        <Action testID="new-page" label="New Page" variant="primary" onPress={() => creating.set("prompt")} />
       </PageHeader>
+      <If when={archiveError() && archiveErrorOrigin() === "pages-home" ? archiveError() : ""}>
+        {message => <Banner testID="pages-archive-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />}
+      </If>
       <Row gap={2} align="center" wrap>
         <SegmentedControl accessibilityLabel="Pages view" value={deleted() ? "deleted" : "pages"}
-          options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently deleted", testID: "pages-deleted" }]}
+          options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently Deleted", testID: "pages-deleted" }]}
           onChange={(view) => deleted.set(view === "deleted")} />
         <If when={!deleted()}>
-          <Action compact testID="pages-reload" label="Refresh pages" variant="ghost" onPress={() => {
+          <Action compact testID="pages-reload" label="Refresh Pages" variant="ghost" onPress={() => {
             void refreshPages(); void refreshPageDrafts(valid);
           }} />
         </If>
@@ -73,7 +79,7 @@ export function PagesHome(props: { route: Home }) {
     </Column>
     <If when={props.route.afterDelete && !deleted()}>
       <Banner tone="success" variant="inline" message="Page deleted. You can restore it for 30 days."
-        action={<Action compact label="Recently deleted" testID="page-deleted-recovery" onPress={() => deleted.set(true)} />} />
+        action={<Action compact label="Recently Deleted" testID="page-deleted-recovery" onPress={() => deleted.set(true)} />} />
     </If>
     <If when={deleted()}><DeletedPages route={props.route} /></If>
     <If when={!deleted()}>
@@ -82,12 +88,12 @@ export function PagesHome(props: { route: Home }) {
     <If when={empty()}>
       <Column gap={3} testID="pages-empty">
         <Column gap={1}>
-          <Label heading variant="heading">No pages yet</Label>
+          <Label heading variant="heading">{sentence("No pages yet")}</Label>
           <Label>Start with a ready-made page, or describe what you want and review a draft before publishing.</Label>
         </Column>
         <Row gap={2} wrap>
-          <Action testID="pages-start-template" label="Use a template" onPress={() => creating.set("template")} />
-          <Action testID="pages-start-prompt" label="Describe a page" variant="ghost" onPress={() => creating.set("prompt")} />
+          <Action testID="pages-start-template" label="Use a Template" onPress={() => creating.set("template")} />
+          <Action testID="pages-start-prompt" label="Describe a Page" variant="ghost" onPress={() => creating.set("prompt")} />
         </Row>
         <If when={loadingTemplates()}><Label variant="meta">Loading templates…</Label></If>
         <PagesError message={templateError()} onRetry={() => void templatesLoad()} />
@@ -100,7 +106,7 @@ export function PagesHome(props: { route: Home }) {
         </If>
       </Column>
     </If>
-    <If when={!inSpace() && personal().length}><PageGroup title="Only you" entries={personal()} /></If>
+    <If when={!inSpace() && personal().length}><PageGroup title="Only You" entries={personal()} /></If>
     <Each of={spaceGroups()} key={s => s.id}>
       {space => <PageGroup title={`Members of ${space().name}`} entries={pages().filter(p => p.space_id === space().id)} />}
     </Each>
@@ -150,12 +156,12 @@ function DraftGroup(props: { route: Home }) {
       </SettingsGroup>
     </If>
     <If when={selected() && rows().some(d => d.id === selected()?.id)}>
-      <Modal open title="Discard draft?" onClose={() => { if (!busy()) selected.set(null); }}>
+      <Modal open title="Discard Draft?" onClose={() => { if (!busy()) selected.set(null); }}>
         <Column pad={4} gap={3}>
           <Label>The published page won’t change.</Label>
           <ActionBar>
             <Action label="Cancel" variant="ghost" disabled={busy()} onPress={() => selected.set(null)} />
-            <Action label="Discard draft" testID="discard-listed-draft-confirm" variant="danger" busy={busy()} onPress={() => {
+            <Action label="Discard Draft" testID="discard-listed-draft-confirm" variant="danger" busy={busy()} onPress={() => {
               const draft = selected(); if (draft) void discard(draft);
             }} />
           </ActionBar>
@@ -224,12 +230,12 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
   })} layout={(fields, generate, checking) => {
     const locked = () => !!busy() || checking();
     const close = () => { if (!locked()) props.close(); };
-    return <Modal open size="form" title="New page" testID="new-page-sheet" guardDismiss onClose={close}>
+    return <Modal open size="form" title="New Page" testID="new-page-sheet" guardDismiss onClose={close}>
       <PageLayout testID="new-page-form" inset={compactWidth() ? 4 : 6} gap={3} footer={
         <ActionBar>
           <Action label="Cancel" disabled={locked()} variant="ghost" onPress={close} />
           <If when={mode() === "prompt"} else={
-            <Action testID="create-page-template" label="Create page" variant="primary"
+            <Action testID="create-page-template" label="Create Page" variant="primary"
               disabled={!pickedTemplate() || !hasSpace(scope()) || (needsRoom() && !pickedRoom())} busy={!!busy()}
               onPress={() => void create(async (client, dest, current) => {
                 const t = pickedTemplate(), r = needsRoom() ? pickedRoom() : undefined;
@@ -241,17 +247,17 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
           }>{generate}</If>
         </ActionBar>
       }>
-        <PageHeader title="New page" />
+        <PageHeader title="New Page" />
         <Column gap={1}>
           <Label variant="meta">Who can see the published page?</Label>
           <Picker testID="new-page-scope" accessibilityLabel="Page scope" disabled={locked()}
-            items={[{ value: "personal", label: "Only you", detail: "Keep the page private." },
+            items={[{ value: "personal", label: "Only You", detail: "Keep the page private." },
               ...spaces().map(s => ({ value: `space:${s.id}`, label: `Members of ${s.name}`, group: "Spaces", detail: "Share the page with this Space." }))]}
             value={scope() ? `space:${scope()}` : "personal"} onChange={value => scope.set(value?.startsWith("space:") ? value.slice(6) : null)} />
         </Column>
         <SegmentedControl accessibilityLabel="How to start" value={mode()} disabled={locked()} options={[
-          { value: "prompt", label: "Describe a page", testID: "new-page-prompt" },
-          { value: "template", label: "Use a template", testID: "new-page-templates" },
+          { value: "prompt", label: "Describe a Page", testID: "new-page-prompt" },
+          { value: "template", label: "Use a Template", testID: "new-page-templates" },
         ]} onChange={next => {
           mode.set(next);
           if (next === "template" && !props.templates.length && !props.templatesError) props.loadTemplates();
@@ -259,14 +265,14 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
         <If when={mode() === "prompt"} else={<Column gap={2}>
           <If when={!hasSpace(scope())}><Label color="warning">You no longer have access to this Space. Choose a different scope.</Label></If>
           <PagesError message={props.templatesError} onRetry={props.loadTemplates} />
-          <Picker accessibilityLabel="Page template" testID="page-template" placeholder={props.loadingTemplates ? "Loading templates…" : "Choose a template"} value={template()}
+          <Picker accessibilityLabel="Page template" testID="page-template" placeholder={props.loadingTemplates ? sentence("Loading templates…") : "Choose a Template"} value={template()}
             disabled={!!busy()} items={options().map(t => ({ value: t.id, label: t.title, detail: t.description }))} onChange={value => {
               template.set(value); room.set(null);
             }} />
           <If when={pickedTemplate()?.description}><Label variant="caption" color="muted">{pickedTemplate()?.description}</Label></If>
           <If when={needsRoom()}>
             <Picker accessibilityLabel="Template room" testID="page-template-room" disabled={!!busy() || !rooms().length} value={pickedRoom()?.id ?? null}
-              placeholder="No room available" items={rooms().map(r => ({ value: r.id, label: r.name }))} onChange={room.set} />
+              placeholder={sentence("No room available")} items={rooms().map(r => ({ value: r.id, label: r.name }))} onChange={room.set} />
             <Label variant="caption" color="muted">This template uses the selected room and the Space’s default agent.</Label>
           </If>
         </Column>}>{fields}</If>
@@ -321,7 +327,7 @@ function DeletedPages(props: { route: Home }) {
   return <Column gap={3} testID="pages-recently-deleted" accessibilityLabel="Recently deleted pages">
     <Row gap={2} align="center" justify="between" wrap>
       <Label color="muted">You can restore pages you manage for 30 days after deletion.</Label>
-      <Action compact variant="ghost" label="Refresh pages" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
+      <Action compact variant="ghost" label="Refresh Pages" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
     </Row>
     <PagesError message={error()} onRetry={() => void load()} />
     <If when={loading()}><Label color="muted">Loading deleted pages…</Label></If>
@@ -334,7 +340,7 @@ function DeletedPages(props: { route: Home }) {
               <Label>{entry().page.title} · {scopeName(entry().page.space_id)}</Label>
               <Label variant="meta">{restoreTime(entry().page.deleted_at)}</Label>
             </Column>
-            <Action compact label="Restore page" accessibilityLabel={`Restore ${entry().page.title}`} testID={`undelete-page:${entry().page.id}`} disabled={!!busy()} busy={busy()?.pageId === entry().page.id} onPress={() => void restore(entry())} />
+            <Action compact label="Restore Page" accessibilityLabel={`Restore ${entry().page.title}`} testID={`undelete-page:${entry().page.id}`} disabled={!!busy()} busy={busy()?.pageId === entry().page.id} onPress={() => void restore(entry())} />
           </Row>}
         </Each>
       </Column>

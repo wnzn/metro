@@ -42,18 +42,18 @@ For later changes, see [In the source, not released](docs/next-source.md).
 
 ## Features
 
-- **Personal Chat:** Send asks your agent directly; **Save note** keeps a message without starting a run. You can also see your agent runs across Spaces.
+- **Personal Chat:** Send asks your agent directly; **Save Note** keeps a message without starting a run. You can also see your agent runs across Spaces.
 - **Spaces:** private groups of rooms. Only members see them, and only the owner adds people, renames or deletes the Space and manages its agents. Any member except the owner can leave.
 - **Several agents per Space:** up to 16, each with its own `@handle`, description, instructions and tools, and one default. Every member can read their settings ([details](docs/spaces.md#agents)).
 - **Child threads:** a room's agent can hand work to bounded threads that report back.
-- **Clear addressing:** `@bob` only notifies Bob. An agent's `@handle` starts that agent; `@agent` or **Ask agent** starts the default agent, or the one your opt-in classifier picks.
+- **Clear addressing:** `@bob` only notifies Bob. An agent's `@handle` starts that agent; `@agent` or **Ask Agent** starts the default agent, or the one your opt-in classifier picks.
 - **Your own model:** a device connection keeps your vendor sign-in or key on your computer; a server-stored API profile keeps an encrypted key on the server. Each connection has its own model list. A run uses the model picked for that turn, else yours for that agent or Space, else your routing or default chat connection, and never falls back silently ([details](docs/settings.md#which-model-a-run-uses)).
 - **Runners (optional):** give one Space's agent tools over that Space's own directory.
 - **Native desktop app** with reactions, profiles, and dark and light themes.
 
 - **[Pages and Daily briefs](docs/pages.md):** personal and Space dashboards, with previews before applying generated edits.
 - **[Agent browser](docs/web-search.md#the-agent-browser):** open public HTTPS pages, local and private sites, and (with your approval) your open tabs in your foreground desktop app without saving the site first. Metro asks for approval by default.
-- **[Background tasks](docs/spaces.md#background-tasks):** start long-running commands on a supporting Space runner, then view their status, read recent output or stop them in the inspector.
+- **[Background Tasks](docs/spaces.md#background-tasks):** start long-running commands on a supporting Space runner, then view their status, read recent output or stop them in the inspector.
 - **[Built-in help](docs/spaces.md#metros-docs-for-agents):** ask a Space or personal Chat agent how Metro works or which setting you need.
 
 Opt-in extras:
@@ -61,7 +61,7 @@ Opt-in extras:
 - **Scheduled prompts:** the agent gets your prompt once or on a recurrence, in Chat or a room.
 - **Classification (per Space) and use-case routing:** Decisions decides which agent, if any, an unaddressed message is for, and which of your models answers.
 - **Semantic search:** embeddings over what you can already read, reranked by Decisions.
-- **Documents & media:** files you upload yourself, indexed on request and searchable by content.
+- **Documents & Media:** files you upload yourself, indexed on request and searchable by content.
 - **[Web search and fetch](docs/web-search.md):** agent tools that run on your paired computer, with separate opt-ins.
 
 New in 0.7.1 ([details](docs/released-0.7.1.md)):
@@ -90,10 +90,10 @@ Also available since 0.7.0:
 | Inspector: context | Inspector: the runner's MCP servers and skills |
 | ![The web app at 390 points wide, three phone screens: #lobby with the strip, the navigation drawer, and the inspector as a sheet](docs/screenshots/web-app-phone.png) | ![/admin in the dark theme: the Agent prompts card, with Space rooms and threads using Metro's default and its default text shown](docs/screenshots/admin-prompts.png) |
 | The web app on a phone | Agent prompts in /admin |
-| ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time task that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
+| ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled prompts, shown under their earlier name Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time prompt that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
 | Model connections | Scheduled prompts |
-| ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by Decisions, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & media search in similarity order, with no Decisions connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
-| Semantic search | Documents & media search |
+| ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by Decisions, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & Media search in similarity order, with no Decisions connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
+| Semantic search | Documents & Media search |
 
 Agent replies and model lists in these screenshots come from a local
 scripted model; Decisions and embeddings use local fixtures. The scripts
@@ -104,7 +104,7 @@ For Archive, item tags and inline previews, Notifications and Voice, see the
 
 ## Get started
 
-**Solo.** Install the desktop app and choose **Use locally**. It starts a
+**Solo.** Install the desktop app and choose **Use Locally**. It starts a
 bundled Metro server on your computer, just for you, with no URL or token
 to set up. Details: [docs/install.md](docs/install.md).
 
@@ -165,7 +165,7 @@ before sending a token over ordinary plain HTTP; see
 | [Runner](docs/runner.md) | Runner settings and the Docker sandbox |
 | [Schedules](docs/schedules.md) | Scheduled prompts |
 | [Decisions](docs/system-one.md) | Classification, routing, semantic search |
-| [Library](docs/library.md) | Documents & media |
+| [Library](docs/library.md) | Documents & Media |
 | [Pages](docs/pages.md) | Personal and Space dashboards, Daily briefs |
 | [Web search](docs/web-search.md) | Paired web devices and privacy |
 | [Updates](docs/updates.md) | Update checks, installation and recovery |

@@ -37,18 +37,18 @@ test("summary preferences default on at 70%; only whole percentages from 40 to 9
   const field = "id:compaction-percent";
   await app.waitFor(field);
   expect(app.value(field)).toBe("70");
-  expect(app.enabled("id:compaction-save")).toBe(false);
+  expect(app.enabled("id:routing-save")).toBe(false);
   await app.press("id:compaction-auto");
   for (const bad of ["39", "91", "80.5", ""]) {
     await replace(app, field, bad);
-    expect(app.enabled("id:compaction-save")).toBe(false);
+    expect(app.enabled("id:routing-save")).toBe(false);
     expect(app.shows("text:Enter a whole number from 40 to 90.")).toBe(true);
   }
   expect(writes).toHaveLength(0);
   for (const edge of ["40", "90"]) {
     await replace(app, field, edge);
-    expect(app.enabled("id:compaction-save")).toBe(true);
-    await app.press("id:compaction-save");
+    expect(app.enabled("id:routing-save")).toBe(true);
+    await app.press("id:routing-save");
     await app.waitFor("text:Summary settings saved.");
   }
   expect(writes).toEqual([{ auto: false, at_percent: 40 }, { auto: false, at_percent: 90 }]);

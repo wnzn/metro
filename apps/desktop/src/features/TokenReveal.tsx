@@ -9,14 +9,15 @@
 // panel shows in-app setup on this computer (src/device/DeviceSetup.tsx), and
 // the launcher's bridge gets the device token from the server itself.
 
-import { Clipboard } from "nsh";
+import { Clipboard, effect, signal } from "nsh";
+import type { ViewRef } from "nsh";
 import manifest from "../../nsh.json";
 import { connectedTo } from "../store";
 import { DeviceSetup } from "../device/DeviceSetup";
 import { localBadge, localConnections, packaged } from "../device/state";
 import { deviceStatuses, dismissReveal, fetchModels, modelListings, revealCopied, revealed, revealShown } from "../settings";
 import type { Reveal } from "../settings";
-import { Action, Badge, Banner, Column, CopyBlock, Label, Row, RunnerInstall, SecretValue, SettingRow, SettingsGroup } from "../ui";
+import { Action, Badge, Banner, Column, ConfirmInline, CopyBlock, Label, Row, RunnerInstall, SecretValue, SettingRow, SettingsGroup } from "../ui";
 import type { Tone } from "../ui";
 import { deviceGuide } from "./setupTemplates";
 
@@ -51,12 +52,27 @@ function subtitleOf(r: Reveal): string {
 
 export function TokenReveal() {
   const serverUrl = () => connectedTo() ?? "https://metro.example.com";
+  const confirmDiscard = signal(false);
+  let doneBtn: ViewRef | undefined;
+  effect(() => {
+    revealed();
+    confirmDiscard.set(false);
+  });
   const copy = () => {
     const r = revealed();
     if (!r || r.token === null) return;
+    confirmDiscard.set(false);
     Clipboard.writeText(r.token)
       .then(() => revealCopied.set(true))
       .catch(() => {});
+  };
+  const done = () => {
+    if (revealCopied()) {
+      confirmDiscard.set(false);
+      dismissReveal();
+    } else {
+      confirmDiscard.set(true);
+    }
   };
   return (
     <If when={revealed()}>
@@ -84,8 +100,17 @@ export function TokenReveal() {
                       accessibilityLabel={revealShown() ? "Hide the token" : "Show the token"}
                       onPress={() => revealShown.set(!revealShown())}
                     />
-                    <Action testID="hide-runner-token" label="Done" accessibilityLabel="Done, forget the token" onPress={dismissReveal} />
+                    <Action testID="hide-runner-token" label="Done" accessibilityLabel="Done, forget the token" viewRef={(node) => { doneBtn = node; }} onPress={done} />
                   </Row>
+                  <ConfirmInline
+                    testID="token-discard-confirm"
+                    open={confirmDiscard() && !revealCopied()}
+                    onOpenChange={confirmDiscard.set}
+                    returnFocus={() => doneBtn}
+                    confirmLabel="Discard Token"
+                    message="You haven't copied this token. After you close this screen, Metro can't show it again."
+                    onConfirm={() => { confirmDiscard.set(false); dismissReveal(); }}
+                  />
                 </Column>
               </SettingRow>
             </SettingsGroup>
@@ -175,9 +200,9 @@ export function ListingResult(props: { connectionId: string }) {
 export function deviceState(connectionId: string): { tone: Tone; label: string } {
   const st = deviceStatuses()[connectionId];
   if (!st) return { tone: "neutral", label: "Checking…" };
-  if ("error" in st) return { tone: "warning", label: "Status unknown" };
-  if (!st.paired) return { tone: "neutral", label: "Not paired" };
-  return st.online ? { tone: "success", label: "Connected" } : { tone: "warning", label: "Paired · disconnected" };
+  if ("error" in st) return { tone: "warning", label: "Status Unknown" };
+  if (!st.paired) return { tone: "neutral", label: "Not Paired" };
+  return st.online ? { tone: "success", label: "Connected" } : { tone: "warning", label: "Paired · Disconnected" };
 }
 
 export function deviceStatusText(connectionId: string): string {
@@ -186,7 +211,7 @@ export function deviceStatusText(connectionId: string): string {
     const here = localConnections()[connectionId];
     if (!st) return "Checking whether its device is online…";
     if ("error" in st) return `Couldn't check its device: ${st.error}`;
-    if (!st.paired) return "No computer is paired yet. Press Set up on this computer.";
+    if (!st.paired) return "No computer is paired yet. Press Set Up Here.";
     const seen = st.lastSeenSecs === null ? "" : ` Last seen ${ago(st.lastSeenSecs)}.`;
     if (here) return st.online ? `This computer serves it (${localBadge(here).label.toLowerCase()}).${seen}` : `Paired with this computer, which isn't serving it now (${localBadge(here).label.toLowerCase()}).${seen}`;
     return st.online ? `Another computer serves it.${seen}` : `Paired with another computer, which isn't serving it now.${seen}`;

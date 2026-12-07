@@ -12,7 +12,7 @@ registered runner in Docker. For the variables and time limits that both
 kinds share, see [runner.md](runner.md).
 
 **Local tools aren't a runner you install.** In the desktop app's own local
-workspace (**Use locally**), a Space's owner can turn on read-only local tools
+workspace (**Use Locally**), a Space's owner can turn on read-only local tools
 instead: `workspace.list` and `workspace.read` over one private folder per
 Space on that computer, with no check, MCP or commands. They're offered
 only when the Space has no runner, and they never replace one. See
@@ -48,7 +48,7 @@ Space's jobs to a runner that isn't attached to that Space.
 
 These are Space-owned tokens. The owner issues the token (it's shown once
 and stored only as a hash), and can rotate or revoke the reviewed
-assignment from Space settings. See
+assignment from Space Settings. See
 [spaces.md](spaces.md#runner-pairing). A dedicated runner stays private to its
 Space: it can't be shared or attached anywhere else.
 
@@ -210,7 +210,7 @@ With the sandbox, the command sees only its own Space's directory.
 ### Background tasks on a registered runner
 
 **Since Metro 0.7.4.** The runner reports its platform and
-sandbox for display in **Settings → Runners**, **Space settings →
+sandbox for display in **Settings → Runners**, **Space Settings →
 Runner** and the Space inspector when known. A background task belongs
 to one Space's current assignment. Its start uses the same command
 policy as foreground shell, but current Space members can stop it
@@ -294,6 +294,20 @@ workspaces live in a named Docker volume.
 > by the digest in the release's `IMAGES.txt`
 > ([deploy.md](deploy.md#release-files-and-images)). Contributors can build
 > the same image themselves ([development.md](development.md#images-and-binaries)).
+
+The desktop app shows the same steps after you add a runner: a selector
+with **Linux**, **Docker Run** and **Docker Compose** (a fourth choice,
+**Cloud · Coming Soon**, is disabled), then numbered, copyable steps that never
+contain the credential. Docker Run: **1. Create the Environment File**
+(`install -m 600 /dev/null runner.env`), **2. Add the Runner Token** (open the
+file in an editor and replace the placeholder), **3. Start the Runner**,
+**4. Attach the Runner**. Docker Compose has **3. Save the Compose File**,
+**4. Start the Runner** and **5. Attach the Runner**. The Linux choice
+downloads the release archive, creates a `runner.token` file the same way,
+starts the runner, then attaches it. The manual steps below reach the same
+result with a prompt instead of an editor
+(`apps/desktop/src/ui/runnerInstall.tsx`). The app's last step says Space
+owners attach it from **Space Settings › Runner**.
 
 You need Docker, `bash`, and Linux ≥ 5.6 (the kernel inside Docker Desktop's
 VM also counts), because the runner confines file access with `openat2`. It
@@ -390,14 +404,13 @@ source, so it's contributor tooling
 ### 5. Attach it to a Space
 
 [Settings → Runners](screenshots/settings-runners.png) lists the runners you
-can see. A Space's [Manage view](screenshots/settings-space-runner.png) shows
-which runner that Space uses, and its folder on the runner. (Both
-screenshots show Metro 0.7.0, where the Manage view is
-**Space settings → Runner**, and the screenshot shows a Space with a
-dedicated runner.)
+can see. A Space's [Runner page](screenshots/settings-space-runner.png) (**Space
+settings → Runner**) shows which runner that Space uses, and its folder on the
+runner. (Both screenshots show Metro 0.7.0, and the second shows a Space with
+a dedicated runner.)
 
-As the Space's owner, open the Space's **Manage** view and click **Attach**
-next to the registered runner, or call `PUT /v1/spaces/{sid}/runner` with
+As the Space's owner, open **Space Settings → Runner**, and under **Choose a
+Runner** click **Attach** next to the registered runner, or call `PUT /v1/spaces/{sid}/runner` with
 `{"runner_id"}`. Attaching replaces any other registered runner. A Space with a dedicated token must revoke it
 first, because a Space uses at most one runner.
 

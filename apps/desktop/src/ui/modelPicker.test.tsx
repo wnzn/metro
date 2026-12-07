@@ -115,7 +115,7 @@ test("search arrows never choose an unmatched Default, even with an existing pin
   await app.keyboard.press("down");
   await app.keyboard.press("return");
   await app.waitFor(SEARCH, { state: "gone" });
-  await app.waitFor("id:picker >> text:Default model");
+  await app.waitFor("id:picker >> text:Default Model");
   await app.waitFor("text:Choices: 3");
 
   await show(app);
@@ -124,7 +124,7 @@ test("search arrows never choose an unmatched Default, even with an existing pin
   await app.type(SEARCH, "Claude");
   await app.press(DEFAULT); // a deliberate press still works despite the nonmatching query
   await app.waitFor(SEARCH, { state: "gone" });
-  await app.waitFor("id:picker >> text:Default model");
+  await app.waitFor("id:picker >> text:Default Model");
   await app.waitFor("text:Choices: 5");
 });
 

@@ -54,7 +54,7 @@ export function ShellApprovalCard(props: { event: RoomEvent; resolution: ShellRe
   return (
     <If when={request()} else={
       <Surface variant="card" gap={2} pad={3} testID={`shell-approval-unreadable:${props.event.id}`}>
-        <Badge tone="warning" label="Command approval" />
+        <Badge tone="warning" label="Command Approval" />
         <Label variant="caption" color="muted">This approval request can't be shown.</Label>
       </Surface>
     }>
@@ -109,13 +109,13 @@ function Card(props: { request: ShellApprovalRequest; resolution: ShellResolutio
     if (r) return { tone: resolutionTone(r), label: r.decision === "approve" ? "Approved" : r.decision === "deny" ? "Denied" : r.decision === "expired" ? "Expired" : "Cancelled" };
     if (closed()) return { tone: "neutral", label: "Closed" };
     if (expired()) return { tone: "neutral", label: "Expired" };
-    return { tone: "warning", label: "Waiting for approval" };
+    return { tone: "warning", label: "Waiting for Approval" };
   };
 
   return (
     <Surface variant="card" gap={2} pad={3} testID={`shell-approval:${id()}`}>
       <Row gap={2} align="center" wrap>
-        <Badge tone="runner" label="Run command" />
+        <Badge tone="runner" label="Run Command" />
         <If when={props.background}><Badge tone="runner" label="Background" testID={`shell-approval-background:${id()}`} /></If>
         <Badge testID={`shell-approval-status:${id()}`} tone={status().tone} label={status().label} />
       </Row>

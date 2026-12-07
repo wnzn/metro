@@ -209,3 +209,39 @@ test("on web an archived Page is hidden from pinned navigation and the Pages lis
   await app.waitFor("id:archive-empty");
   expect(f.calls).toEqual([["PUT", `page/${PERSONAL}`], ["DELETE", `page/${PERSONAL}`]]);
 });
+
+test("Mute failures show next to the sidebar control and remain visible when collapsed to rail; Chat header Archive errors show under the top bar", async () => {
+  const f = fixture();
+  const putKey = `PUT ${BASE}/v1/*`;
+  const origPut = f.network[putKey]!;
+  let failMute = true;
+  let failArchive = true;
+  f.network[putKey] = (req) => {
+    const p = new URL(req.url).pathname;
+    if (p === "/v1/notifications/mute" && failMute) return { status: 500, body: { error: "mute failed" } };
+    if (p.startsWith("/v1/archive/") && failArchive) return { status: 500, body: { error: "archive failed" } };
+    return origPut(req);
+  };
+  const app = await start(f);
+  // Trigger Mute failure from full sidebar -> shown inline in sidebar.
+  await app.press("id:space-menu:acme");
+  await app.press("id:space-mute:acme");
+  await app.waitFor("id:sidebar-mute-error");
+  expect(app.shows("text:Couldn't mute. Try again.")).toBe(true);
+  // Collapse sidebar to rail -> error stays visible under the top bar.
+  await app.press("id:toggle-navigation");
+  await app.waitFor("id:app-mute-error");
+  await app.press("id:app-mute-error >> text:Dismiss");
+  await app.waitFor("id:app-mute-error", { state: "gone" });
+  // Expand, open a Chat thread, collapse to rail, then fail Archive from its header menu -> shown under the top bar.
+  await app.press("id:toggle-navigation");
+  await app.press("id:chat-thread:ct-trip");
+  await app.waitFor("id:chat-thread-actions");
+  await app.press("id:toggle-navigation");
+  await app.press("id:chat-thread-actions");
+  await app.press("id:chat-header-archive:ct-trip");
+  await app.waitFor("id:app-archive-error");
+  expect(app.shows("text:/archive failed/")).toBe(true);
+  await app.press("id:app-archive-error >> text:Dismiss");
+  await app.waitFor("id:app-archive-error", { state: "gone" });
+});

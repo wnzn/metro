@@ -349,7 +349,7 @@ try {
 
   await test("the sign-in screen asks only for the token", async () => {
     await open(base + "/");
-    await waitFor(bodyHas("Access token"), "the sign-in screen");
+    await waitFor(bodyHas("Access Token"), "the sign-in screen");
     const text = await evaluate("document.body.innerText");
     assert(!text.includes("Server URL"), "shows a server URL field");
     assert(!text.includes("Use locally"), "offers Use locally");
@@ -431,7 +431,7 @@ try {
         return caps.runner?.tasks === "supported" && caps.runner.online;
       }, "real runner capabilities");
       await openRoom();
-      await waitFor(hasText(`${chip}:value`, "Ask every time"), "the command-mode chip");
+      await waitFor(hasText(`${chip}:value`, "Ask Every Time"), "the command-mode chip");
       const primary = sessionId;
       let other;
       try {
@@ -441,13 +441,13 @@ try {
         await typeInto("Access token", MEMBER_TOKEN);
         await press("Sign in");
         await openRoom();
-        await waitFor(hasText(`${chip}:value`, "Ask every time"), "initial mode on the member's open room");
+        await waitFor(hasText(`${chip}:value`, "Ask Every Time"), "initial mode on the member's open room");
 
         sessionId = primary;
         await page("Page.bringToFront");
         await pressId(chip);
         await pressId(`${chip}:off`);
-        await waitFor(hasText(`${chip}:value`, "Deny all"), "Deny all in the same composer");
+        await waitFor(hasText(`${chip}:value`, "Deny All"), "Deny all in the same composer");
         await waitFor(`document.querySelector('[data-testid^="shell-mode-changed:"]')`,
           "the composer change in the room transcript");
 
@@ -456,7 +456,7 @@ try {
         // Opening the policy menu refreshes its view without navigating or
         // signing the member back in. The room was open before the save.
         await pressId(chip);
-        await waitFor(hasText(`${chip}:value`, "Deny all"), "refreshed mode in the member's open room");
+        await waitFor(hasText(`${chip}:value`, "Deny All"), "refreshed mode in the member's open room");
         await waitFor(byId(`${chip}:read-only`), "the member's read-only mode menu");
       } finally {
         if (other) await cdp("Target.closeTarget", { targetId: other });
@@ -465,7 +465,7 @@ try {
       }
       await pressId(chip);
       await pressId(`${chip}:allow`);
-      await waitFor(hasText(`${chip}:value`, "Allow all"), "Allow all in the same composer");
+      await waitFor(hasText(`${chip}:value`, "Allow All"), "Allow all in the same composer");
     });
 
     await test("the Tasks inspector shows OS, count and output, and Show task reveals the stopped task", async () => {
@@ -500,25 +500,25 @@ try {
 
   const signOut = async () => {
     await press({ suffix: "Account menu" });
-    await press("Sign out");
+    await press("Sign Out");
   };
 
   await test("signing out clears the token", async () => {
     await signOut();
-    await waitFor(bodyHas("Access token"), "the sign-in screen after sign-out");
+    await waitFor(bodyHas("Access Token"), "the sign-in screen after sign-out");
     const kept = JSON.parse(await storage());
     assert(![...kept.local, ...kept.session].some(([, v]) => v.includes(TOKEN)), "token kept after sign-out");
   });
 
   await test("Remember on this browser keeps the token in localStorage", async () => {
     await typeInto("Access token", TOKEN);
-    await press("Remember on this browser");
+    await press("Remember on This Browser");
     await press("Sign in");
     await waitFor(bodyHas("Web smoke Space"), "the Space");
     const kept = JSON.parse(await storage());
     assert(kept.local.some(([, v]) => v.includes(TOKEN)), "token not remembered");
     await signOut();
-    await waitFor(bodyHas("Access token"), "the sign-in screen");
+    await waitFor(bodyHas("Access Token"), "the sign-in screen");
     const after = JSON.parse(await storage());
     assert(![...after.local, ...after.session].some(([, v]) => v.includes(TOKEN)), "token kept after sign-out");
   });
@@ -555,7 +555,7 @@ try {
       await delay(1500);
       await shot("tour-space.png");
       await press("More for Web smoke Space");
-      await press("Space settings");
+      await press("Space Settings");
       await delay(1000);
       await shot("tour-space-settings.png");
       for (const tab of ["Runner", "Agents"]) {

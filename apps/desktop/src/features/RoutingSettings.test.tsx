@@ -5,11 +5,12 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { BASE, TOKENS, world } from "../../test/fakeServer";
 import { launched } from "../../test/launched";
+import { withProfiles } from "./profile/test/fixtures";
 
 type F = ReturnType<typeof world>;
 
-async function signIn(f: F, user: string, existing?: App) {
-  const app = existing ?? (await open("../../App.tsx", { modules: launched(), network: f.network as any, platform: "linux", width: 1200, height: 900 }));
+async function signIn(f: F, user: string, existing?: App, network: unknown = f.network) {
+  const app = existing ?? (await open("../../App.tsx", { modules: launched(), network: network as any, platform: "linux", width: 1200, height: 900 }));
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS[user]!);
@@ -117,7 +118,7 @@ test("pickers offer only models of their capability that I can use, mine and sha
   await app.type("id:case-description:0", "Reviewing a diff or a pull request");
   await app.press("id:case-model:0");
   await app.waitFor(`id:case-model:0:${shared.id}`);
-  // A shared one says whose it is and that they see the requests.
+  // A shared one says whose it is and that they see the requests. With no profile visible, the disclosure falls back to the stable id; it never gets vaguer.
   expect(app.shows(`id:case-model:0:${shared.id} >> text:Bob's Qwen · Shared by bob, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
   expect(f.state.log.some((r) => r.path === "/v1/models/available?scope=any" && r.user === "alice")).toBe(true);
   expect(app.shows(`id:case-model:0:${hidden.id}`)).toBe(false);
@@ -324,7 +325,8 @@ test("the provider list filters by capability; an embeddings endpoint that can't
 
 test("the owner shares a connection with chosen Spaces, others can use it without seeing its key, and the owner revokes it", async () => {
   const { f, chat } = routingWorld();
-  const app = await signIn(f, "alice");
+  // Profiles are visible between people who share a Space: the disclosure names the owner and keeps the id.
+  const app = await signIn(f, "alice", undefined, withProfiles(f).network);
   await settings(app, "providers");
   await menu(app, chat.id, "connection-sharing");
   await app.waitFor(`id:sharing-visibility:${chat.id}`);
@@ -351,7 +353,7 @@ test("the owner shares a connection with chosen Spaces, others can use it withou
   await app.press("id:routing-add-case");
   await app.press("id:case-model:0");
   await app.waitFor(`id:case-model:0:${chat.id}`);
-  expect(app.shows(`id:case-model:0:${chat.id} >> text:gpt-fixture-2 · Shared by alice, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
+  expect(app.shows(`id:case-model:0:${chat.id} >> text:gpt-fixture-2 · Shared by Alice Moreno (alice), who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
   expect(text(app)).not.toContain("sk-fixture-not-real");
   await signOut(app);
   await signIn(f, "carol", app);
@@ -399,7 +401,7 @@ test("a ChatGPT sign-in is shared only as a bring-your-own preset; a device shar
 
 // ------------------------------------------------------------------ navigation
 
-test("Search is the box at the top of every page and Scheduled tasks a sidebar destination, both with no Space", async () => {
+test("Search is at the top of every page and Scheduled Prompts is a sidebar destination, both with no Space", async () => {
   const f = world();
   const app = await signIn(f, "carol");
   expect(app.shows("id:nav-search")).toBe(false); // no second way into Search
@@ -410,7 +412,9 @@ test("Search is the box at the top of every page and Scheduled tasks a sidebar d
   expect(f.posts().some((p) => p.path === "/v1/search" || p.path === "/v1/search/index")).toBe(false);
   await app.submit("id:top-search"); // Return opens Search
   await app.waitFor("id:search-view");
+  expect(app.shows("id:nav-schedules >> text:Scheduled Prompts")).toBe(true);
   await app.press("id:nav-schedules");
+  await app.waitFor("id:schedules-page >> text:Scheduled Prompts");
   await app.waitFor("id:search-view", { state: "gone" });
   expect(app.shows("id:top-search")).toBe(true);
   expect(app.value("id:top-search")).toBe("pricing");
@@ -441,4 +445,27 @@ test("in the narrowest window routing consent, Save and the runner controls stay
   await app.waitFor("id:runner-name");
   expect(app.shows("id:add-runner")).toBe(true);
   expect(app.shows("text:You'll get its token once, with the steps to start it.")).toBe(true);
+});
+
+test("switching tabs or closing Settings asks before discarding an unsaved Model Choices draft", async () => {
+  const { f } = routingWorld();
+  const app = await signIn(f, "alice");
+  await settings(app, "routing");
+  await app.waitFor("id:routing-enabled");
+  await app.press("id:routing-enabled");
+  await app.waitFor("id:routing-unsaved");
+
+  // Switching to another Settings tab asks first; Keep Editing preserves the draft.
+  await app.press("id:nav-settings:profile");
+  await app.waitFor("id:settings-unsaved-guard");
+  await app.press("id:settings-unsaved-keep");
+  await app.waitFor("id:settings-unsaved-guard", { state: "gone" });
+  expect(app.shows("id:routing-settings")).toBe(true);
+  expect(app.shows("id:routing-unsaved")).toBe(true);
+
+  // Closing Settings also asks; Discard Changes leaves and drops the draft.
+  await app.press("id:settings-close");
+  await app.waitFor("id:settings-unsaved-guard");
+  await app.press("id:settings-unsaved-discard");
+  await app.waitFor("id:settings-dialog", { state: "gone" });
 });

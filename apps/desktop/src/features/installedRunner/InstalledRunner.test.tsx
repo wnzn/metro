@@ -606,7 +606,7 @@ test("reconnect is offered only when allowed, explains itself, and posts only af
   await app.waitFor(`id:delete-runner:${mine.id}`);
   expect(app.shows(`id:rotate-runner:${mine.id}`)).toBe(false); // Reconnect already rotates the token.
   await app.keyboard.press("Escape");
-  expect(text(app)).toContain("Token no longer accepted");
+  expect(text(app)).toContain("Token No Longer Accepted");
   await app.press("id:installed-runner-reconnect");
   await app.waitFor("id:installed-runner-reconnect:warning");
   expect(text(app)).toContain("its old token stops working at once");
@@ -649,6 +649,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.press(`${rotate}:confirm`);
   await app.waitFor("id:token-reveal");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:installed-runner-folder:solo");
   await app.press(menu);
   await app.press(remove);
@@ -666,7 +667,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   expect(app.shows("id:runners-error")).toBe(false);
 });
 
-test("Set up on a signed-in server posts only on the press, then offers Spaces to attach", async () => {
+test("Set Up on a signed-in server posts only on the press, then offers Spaces to attach", async () => {
   const f = world();
   f.addSpace("solo", "Solo", "alice");
   const t = bridgeWithRunner(f, null, "Metro desktop on this computer (abc123)", { state: "not_set_up", requested: false });
@@ -762,7 +763,7 @@ test("parse and badge are strict and honest", () => {
   expect(parseInstalledRunner({ available: true, state: "weird" })).toBe(null);
   const fresh = parseInstalledRunner({ available: true, state: "not_set_up", can_set_up: true })!;
   expect([fresh.canSetUp, fresh.canReconnect, fresh.runner]).toEqual([true, false, null]);
-  expect(installedRunnerBadge(fresh).label).toBe("Not set up");
+  expect(installedRunnerBadge(fresh).label).toBe("Not Set Up");
   const r = parseInstalledRunner({ requested: true, available: true, state: "offline", runner: { id: "rn1", name: "PC" }, tools: ["workspace.list"], can_reconnect: false })!;
   expect(r.runner).toEqual({ id: "rn1", name: "PC" });
   expect(installedRunnerBadge(r).tone).toBe("warning");
@@ -891,6 +892,7 @@ test("adding an unrelated runner keeps Reviewed and Late unchecked through the t
   await revealUnrelatedRunner(app);
   expect(app.shows("id:runner-attach-pick:reviewed")).toBe(false);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:reviewed");
   await app.waitFor("id:runner-attach-pick:late");
   expect(app.enabled("id:runner-attach-many")).toBe(false);
@@ -932,6 +934,7 @@ test("the first verified bulk snapshot waits until the list is visible after the
   await app.clock!.runFor(11_000);
   await app.waitFor("id:space:late");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-many >> text:Attach to 2 Spaces");
   expect(f.posts().filter((p) => p.path.endsWith("/runner/attach-if-empty"))).toEqual([]);
 });
@@ -953,6 +956,7 @@ test("the receipt preserves continuous picks but drops Spaces that lose eligibil
   await app.clock!.runFor(11_000);
   await app.waitFor("id:space:returning");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:returning");
   await app.waitFor("id:runner-attach-many >> text:Attach to 1 Space");
   await app.press("id:runner-attach-many");
@@ -983,6 +987,7 @@ test("an installed runner change during the receipt clears picks even if the ori
   await app.clock!.runFor(5100);
   await app.waitFor("id:runner-offer");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:reviewed");
   expect(app.enabled("id:runner-attach-many")).toBe(false);
   expect(f.posts().filter((p) => p.path.endsWith("/runner/attach-if-empty"))).toEqual([]);

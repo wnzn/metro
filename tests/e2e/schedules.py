@@ -862,7 +862,8 @@ def verify_outcomes(api, users, stubs, plans, old_marker, alice_space, label):
         errors = [e for e in events[owner] if e.get("kind") == "error"]
         if owner == "bob":
             # The one expected notice: his Room task was revoked when he left the Space.
-            require(len(errors) == 1 and "did not run" in errors[0].get("text", "")
+            require(len(errors) == 1 and errors[0].get("text", "").startswith("Scheduled prompt \"")
+                    and "did not run" in errors[0].get("text", "")
                     and plans["room-removed"].view["name"] in errors[0]["text"],
                     f"{label}: Bob's Chat should hold exactly the revoked-task notice, "
                     f"got {len(errors)} error events")

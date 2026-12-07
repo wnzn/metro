@@ -53,7 +53,7 @@ function Harness() {
             <Action testID="h-toggle" label="Toggle" onPress={() => shown.set(!shown())} />
             <Action testID="h-dup" label="Duplicate" onPress={() => duplicate.set(!duplicate())} />
             <Action testID="h-swap" label="Swap" onPress={() => swapped.set(!swapped())} />
-            <Action testID="h-signout" label="Sign out" onPress={() => {
+            <Action testID="h-signout" label="Sign Out" onPress={() => {
               assets.set([]);
               disconnect();
             }} />

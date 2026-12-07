@@ -14,6 +14,7 @@
 import { batch, cleanup, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { AvailableCatalog, Client, Member, RegisteredRunner, SpaceRunner } from "../../api/client";
+import type { DirectoryPage } from "../../api/directory";
 import type { FolderView } from "../../api/spaces";
 import type { ShellPolicy, SpaceShell } from "../../api/shell";
 import { AVATAR_EXTENSIONS, MAX_AVATAR_BYTES, sniffAvatar } from "../../api/profile";
@@ -34,6 +35,7 @@ import { beginSpaceRunnerObservation, isSpaceRunnerAccessDenied } from "../../sp
 import { spaceRunnerExactPending } from "../../spaceRunnerOrder";
 import { dismissRunnerOffer, installedRunnerChoice, snapshotInstalledRunner } from "../../runnersState";
 import { clearLocalToolsMessages, localToolsBusy } from "../localtools/localTools";
+import { profileName } from "../profile/profileState";
 import { noteClassifierPrefs } from "./askAgent";
 import { noteSettingsPolicySaved, settingsPolicyKey } from "../shellPolicy/settingsPolicyChanges";
 import { adoptAgent, agentList, dropAgent, ensureSpaceAgents, forgetSpaceAgents, invalidateSpaceAgents, isOptInTool, showPicture, spaceAgents } from "./agents";
@@ -66,6 +68,12 @@ export const isSettingsOwner = computed(() => settingsSpace()?.role === "owner" 
 export const rosterError = signal<string | null>(null);
 export const memberBusy = signal<string | null>(null);
 export const memberNotice = signal<{ ok: boolean; message: string } | null>(null);
+/** A typed ID the directory doesn't list: it has never signed in to this server. Adding it needs an explicit confirmation. */
+export const memberUnconfirmed = signal<string | null>(null);
+/** The lookup ran out of pages before it could tell: the ID is still unconfirmed, but not known to be unsigned. */
+export const memberUnconfirmedPartial = signal(false);
+/** The directory is name-ordered and paged, so an exact ID can sit past the first page; look at this many. */
+const LOOKUP_PAGES = 5;
 
 type RunnerSnapshot = {
   runner: SpaceRunner | null; legacy: boolean; guardedTokenChanges: boolean; shell: SpaceShell | null;
@@ -116,8 +124,27 @@ export type AgentDraft = {
 /** The agent being edited: a new one, or an existing one by id. */
 export const editing = signal<null | { mode: "new" } | { mode: "edit"; id: string }>(null);
 export const agentDraft = signal<AgentDraft | null>(null);
-/** A picture picked for an agent that doesn't exist yet: sent right after it's created. */
-export const pendingPicture = signal<{ bytes: Uint8Array; mime: AvatarMime } | null>(null);
+/** Staged picture change for the edited agent: applied only when Save / Add Agent is pressed. */
+export type PendingPicture =
+  | { kind: "set"; bytes: Uint8Array; mime: AvatarMime; previewUrl: string }
+  | { kind: "remove" };
+export const pendingPicture = signal<PendingPicture | null>(null);
+
+function setPendingPicture(next: PendingPicture | null) {
+  const prev = untracked(pendingPicture);
+  if (prev?.kind === "set" && prev.previewUrl && (!next || next.kind !== "set" || next.previewUrl !== prev.previewUrl)) {
+    try { URL.revokeObjectURL(prev.previewUrl); } catch { /* ignore */ }
+  }
+  pendingPicture.set(next);
+}
+
+function makePreviewUrl(bytes: Uint8Array, mime: AvatarMime): string {
+  try {
+    return URL.createObjectURL(new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: mime }));
+  } catch {
+    return "";
+  }
+}
 export const savingAgent = signal(false);
 export const agentError = signal<string | null>(null);
 /** `${action}:${agentId}` while an agent action runs (default, delete, picture). */
@@ -175,6 +202,8 @@ function resetSection() {
   pageGeneration++;
   memberBusy.set(null);
   memberNotice.set(null);
+  memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
   runnerSource.set(null);
   runnerError.set(null);
   runnerInventory.set(null);
@@ -207,7 +236,7 @@ function resetPages() {
     dangerError.set(null);
     editing.set(null);
     agentDraft.set(null);
-    pendingPicture.set(null);
+    setPendingPicture(null);
     savingAgent.set(false);
     agentError.set(null);
     agentBusy.set(null);
@@ -335,7 +364,65 @@ export async function loadMembers(): Promise<void> {
   }
 }
 
-export async function changeMember(action: "add" | "remove", input: string): Promise<boolean> {
+/**
+ * Add a person typed by stable ID. The directory (people who have signed in)
+ * is asked for that exact ID: a listed person is added by name at once; an
+ * unlisted ID waits in `memberUnconfirmed` for `confirmUnsignedMember`. A
+ * failed lookup adds nothing.
+ */
+export async function addMemberById(input: string): Promise<boolean> {
+  const api = apiClient();
+  const sid = spaceSettingsFor();
+  const uid = input.trim();
+  if (!api || !sid || !isSettingsOwner() || spaceSettingsSection() !== "members" || memberBusy() || uid === me()) return false;
+  memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
+  if (!uid) {
+    memberNotice.set({ ok: false, message: "Enter a user ID or search for a person by name." });
+    return false;
+  }
+  const live = guardPage(sid, "members");
+  memberBusy.set(uid);
+  memberNotice.set(null);
+  let known: string | null = null;
+  let partial = false;
+  try {
+    let cursor: string | null = null;
+    for (let n = 0; ; n++) {
+      const at: string | null = cursor;
+      const page: DirectoryPage = await readHostedAccess(api, () => api.searchDirectory(uid, at, new AbortController().signal));
+      const hit = page.users.find((p) => p.id === uid);
+      if (hit) { known = hit.name; break; }
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      if (n + 1 >= LOOKUP_PAGES) { partial = true; break; }
+      cursor = page.nextCursor;
+    }
+  } catch (error) {
+    if (live() && !isAborted(error)) {
+      if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
+      else memberNotice.set({ ok: false, message: `Couldn't check whether ${uid} has signed in. Try again.` });
+    }
+    return false;
+  } finally {
+    if (live()) memberBusy.set(null);
+  }
+  if (!live()) return false;
+  if (known === null) {
+    memberUnconfirmedPartial.set(partial);
+    memberUnconfirmed.set(uid);
+    return false;
+  }
+  return changeMember("add", uid, known);
+}
+
+/** The owner confirmed adding an ID that has never signed in. */
+export function confirmUnsignedMember(): Promise<boolean> {
+  const uid = memberUnconfirmed();
+  memberUnconfirmed.set(null);
+  return uid ? changeMember("add", uid) : Promise.resolve(false);
+}
+
+export async function changeMember(action: "add" | "remove", input: string, name?: string): Promise<boolean> {
   const api = apiClient();
   const sid = spaceSettingsFor();
   const uid = input.trim();
@@ -345,6 +432,11 @@ export async function changeMember(action: "add" | "remove", input: string): Pro
     return false;
   }
   if (action === "remove" && !roster()?.some((m) => m.userId === uid && m.role === "member")) return false;
+  const label = name ?? profileName(uid) ?? uid;
+  if (action === "add" && roster()?.some((m) => m.userId === uid)) {
+    memberNotice.set({ ok: true, message: `${label} is already in this Space.` });
+    return false;
+  }
   const live = guardPage(sid, "members");
   memberRead++; // an older read must not overwrite the post-mutation roster
   memberBusy.set(uid);
@@ -353,14 +445,14 @@ export async function changeMember(action: "add" | "remove", input: string): Pro
     if (action === "add") await api.addMember(sid, uid);
     else await api.removeMember(sid, uid);
     if (!live()) return false;
-    memberNotice.set({ ok: true, message: action === "add" ? `Added ${uid}.` : `Removed ${uid}.` });
+    memberNotice.set({ ok: true, message: action === "add" ? `Added ${label}.` : `Removed ${label}.` });
     await loadMembers();
     return live();
   } catch (error) {
     if (!live() || isAborted(error)) return false;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
     else {
-      memberNotice.set({ ok: false, message: reason(error, `Couldn't ${action} ${uid}`) });
+      memberNotice.set({ ok: false, message: reason(error, `Couldn't ${action} ${label}`) });
       // A 404 could also mean a missing user, not lost access to the Space.
       await loadMembers();
     }
@@ -844,7 +936,7 @@ export function startNewAgent() {
   batch(() => {
     editing.set({ mode: "new" });
     agentDraft.set({ name: "", handle: "", handleTouched: false, description: "", instructions: "", tools: (agentList(sid)?.defaultTools ?? []).filter((tool) => !isOptInTool(tool)), color });
-    pendingPicture.set(null);
+    setPendingPicture(null);
     agentError.set(null);
     spaceNotice.set(null);
     confirmDeleteAgent.set(null);
@@ -858,7 +950,7 @@ export function startEditAgent(agentId: string) {
   batch(() => {
     editing.set({ mode: "edit", id: a.id });
     agentDraft.set(draftOf(a));
-    pendingPicture.set(null);
+    setPendingPicture(null);
     agentError.set(null);
     spaceNotice.set(null);
     confirmDeleteAgent.set(null);
@@ -869,7 +961,7 @@ export function cancelAgentEdit() {
   batch(() => {
     editing.set(null);
     agentDraft.set(null);
-    pendingPicture.set(null);
+    setPendingPicture(null);
     agentError.set(null);
   });
 }
@@ -918,7 +1010,10 @@ export function draftDirty(): boolean {
   if (!d) return false;
   const a = editedAgent();
   if (!a) return true;
+  const pic = pendingPicture();
+  const pictureDirty = pic?.kind === "set" || (pic?.kind === "remove" && !!a.avatarVersion);
   return (
+    pictureDirty ||
     d.name.trim() !== a.name ||
     d.handle !== a.handle ||
     d.description.trim() !== a.description ||
@@ -926,6 +1021,22 @@ export function draftDirty(): boolean {
     d.color !== a.color ||
     d.tools.slice().sort().join(",") !== a.tools.slice().sort().join(",")
   );
+}
+
+/** True when the open agent editor has any unsaved edits (including a staged picture). */
+export function hasUnsavedAgentDraft(): boolean {
+  const e = editing();
+  const d = agentDraft();
+  if (!e || !d) return false;
+  if (e.mode === "edit") return draftDirty();
+  return !!(d.name.trim() || d.handle.trim() || d.description.trim() || d.instructions.trim() || pendingPicture());
+}
+
+/** True when Space settings has unsaved changes that closing or switching tabs would discard. */
+export function hasUnsavedSpaceDraft(): boolean {
+  if (hasUnsavedAgentDraft()) return true;
+  if (spaceSettingsSection() === "general" && generalDirty()) return true;
+  return false;
 }
 
 export const canAddAgent = () => spaceAgents(spaceSettingsFor()).length < MAX_SPACE_AGENTS;
@@ -956,7 +1067,7 @@ export async function saveAgent(): Promise<void> {
       if (!live()) return;
       adoptAgentOrReload(saved);
       const picture = pendingPicture();
-      if (picture) {
+      if (picture?.kind === "set") {
         const withPicture = await api.setAgentAvatar(sid, saved.id, picture.bytes, picture.mime);
         if (!live()) return;
         if (withPicture) {
@@ -978,12 +1089,27 @@ export async function saveAgent(): Promise<void> {
       saved = Object.keys(patch).length ? await api.updateAgent(sid, a.id, patch) : a;
       if (!live()) return;
       adoptAgentOrReload(saved);
+      const picture = pendingPicture();
+      if (picture?.kind === "set") {
+        const withPicture = await api.setAgentAvatar(sid, saved.id, picture.bytes, picture.mime);
+        if (!live()) return;
+        if (withPicture) {
+          saved = withPicture;
+          adoptAgentOrReload(saved);
+          if (saved.avatarVersion) showPicture(sid, saved.id, saved.avatarVersion, picture.bytes, picture.mime);
+        }
+      } else if (picture?.kind === "remove" && saved.avatarVersion) {
+        await api.removeAgentAvatar(sid, saved.id);
+        if (!live()) return;
+        saved = { ...saved, avatarVersion: null };
+        adoptAgentOrReload(saved);
+      }
     }
     invalidateSpaceAgents(sid);
     batch(() => {
       editing.set(null);
       agentDraft.set(null);
-      pendingPicture.set(null);
+      setPendingPicture(null);
       spaceNotice.set({ ok: true, message: e.mode === "new" ? `Added ${saved.name} (@${saved.handle}).` : `Saved ${saved.name}.` });
     });
   } catch (error) {
@@ -1085,12 +1211,11 @@ async function pickPicture(live: () => boolean): Promise<{ bytes: Uint8Array; mi
   return { bytes, mime };
 }
 
-/** Chooses the edited agent's picture: sent at once for an existing agent, after creating for a new one. */
+/** Chooses the edited agent's picture: staged until Save / Add Agent. */
 export async function chooseAgentPicture(): Promise<void> {
-  const api = apiClient();
   const sid = spaceSettingsFor();
   const e = editing();
-  if (!api || !sid || !e || !isSettingsOwner() || agentBusy()) return;
+  if (!sid || !e || !isSettingsOwner() || agentBusy()) return;
   const live = guardFor(sid);
   const busyKey = `picture:${e.mode === "edit" ? e.id : "new"}`;
   batch(() => {
@@ -1100,56 +1225,27 @@ export async function chooseAgentPicture(): Promise<void> {
   try {
     const picture = await pickPicture(live);
     if (!picture || !live() || !isSettingsOwner()) return;
-    if (e.mode === "new") {
-      pendingPicture.set(picture);
-      return;
-    }
-    const saved = await api.setAgentAvatar(sid, e.id, picture.bytes, picture.mime);
-    if (!live()) return;
-    if (saved) {
-      adoptAgentOrReload(saved);
-      if (saved.avatarVersion) showPicture(sid, saved.id, saved.avatarVersion, picture.bytes, picture.mime);
-    } else {
-      await ensureSpaceAgents(sid, true);
-    }
-    invalidateSpaceAgents(sid);
-    spaceNotice.set({ ok: true, message: "Picture updated." });
-  } catch (error) {
-    if (!live() || lost(error, sid)) return;
-    agentError.set(reason(error, "Couldn't update the picture"));
+    setPendingPicture({ kind: "set", bytes: picture.bytes, mime: picture.mime, previewUrl: makePreviewUrl(picture.bytes, picture.mime) });
   } finally {
     if (live()) agentBusy.set(null);
   }
 }
 
-export async function removeAgentPicture(): Promise<void> {
-  const api = apiClient();
+export function removeAgentPicture(): void {
   const sid = spaceSettingsFor();
   const e = editing();
-  if (!api || !sid || !e || !isSettingsOwner() || agentBusy()) return;
+  if (!sid || !e || !isSettingsOwner() || agentBusy()) return;
   if (e.mode === "new") {
-    pendingPicture.set(null);
+    setPendingPicture(null);
     return;
   }
   const a = editedAgent();
-  if (!a?.avatarVersion) return;
-  const live = guardFor(sid);
-  batch(() => {
-    agentBusy.set(`picture:${e.id}`);
-    agentError.set(null);
-  });
-  try {
-    await api.removeAgentAvatar(sid, e.id);
-    if (!live()) return;
-    adoptAgentOrReload({ ...a, avatarVersion: null });
-    invalidateSpaceAgents(sid);
-    spaceNotice.set({ ok: true, message: "Picture removed. The initial shows instead." });
-  } catch (error) {
-    if (!live() || lost(error, sid)) return;
-    agentError.set(reason(error, "Couldn't remove the picture"));
-  } finally {
-    if (live()) agentBusy.set(null);
+  if (pendingPicture()?.kind === "set" && !a?.avatarVersion) {
+    setPendingPicture(null);
+    return;
   }
+  if (!a?.avatarVersion && !pendingPicture()) return;
+  setPendingPicture({ kind: "remove" });
 }
 
 // ---------------------------------------------------------------- your preferences

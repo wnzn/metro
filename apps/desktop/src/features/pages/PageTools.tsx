@@ -124,14 +124,14 @@ export function SourceEditor(props: PageToolProps) {
     const start = { line: d.line - 1, column: d.column - 1 };
     return [{ range: { start, end: { ...start, column: start.column + 1 } }, message: d.message, severity: "error" }];
   });
-  return <Modal open guardDismiss={busy() || source() !== target().source} testID="page-source-sheet" title="Edit page source" onClose={close}>
+  return <Modal open guardDismiss={busy() || source() !== target().source} testID="page-source-sheet" title="Edit Page Source" onClose={close}>
     <Column grow pad={compactWidth() ? 4 : 6} gap={4}>
-      <PageHeader title="Edit page source" subtitle={`Page TSX · based on version ${target().head_version} · checked by Metro, never run as code.`} />
+      <PageHeader title="Edit Page Source" subtitle={`Page TSX · based on version ${target().head_version} · checked by Metro, never run as code.`} />
       <If when={conflict() !== null}>
         <Banner tone="warning" variant="inline" title="The published page changed"
           message="Your unsaved source is still here. Compare it with the current version. Nothing was merged or overwritten." />
         <SegmentedControl testID="page-source-conflict-tab" accessibilityLabel="Review source conflict" value={review()} onChange={review.set}
-          options={[{ value: "diff", label: "Compare" }, { value: "source", label: "Your source" }]} />
+          options={[{ value: "diff", label: "Compare" }, { value: "source", label: "Your Source" }]} />
       </If>
       <If when={review() === "diff" && conflict() !== null} else={
         <PageCode value={source()} onChange={source.set} readOnly={busy() || discard()} diagnostics={codeDiagnostics()} />
@@ -147,7 +147,7 @@ export function SourceEditor(props: PageToolProps) {
             <If when={head().can_edit}>
               <Label variant="caption" color="muted">Using this base keeps your source as-is. Saving later replaces the published source; Metro does not merge the edits.</Label>
               <Row justify="end"><Action testID="page-use-current-base"
-                label="Keep my source and review before saving" disabled={discard()} onPress={useReviewedBase} /></Row>
+                label="Keep My Source and Review Before Saving" disabled={discard()} onPress={useReviewedBase} /></Row>
             </If>
           </>}
         </If>
@@ -156,11 +156,11 @@ export function SourceEditor(props: PageToolProps) {
       <If when={diagnostics().length}><ScrollArea><Diagnostics items={diagnostics()} /></ScrollArea></If>
       <PagesError message={error()} />
       <If when={discard()} else={<ActionBar><Action label="Close" testID="page-close-source" variant="ghost" disabled={busy()} onPress={close} />
-        <Action testID="page-save-source" label="Save source" variant="primary" busy={busy()}
+        <Action testID="page-save-source" label="Save Source" variant="primary" busy={busy()}
           disabled={!target().can_edit || source() === target().source || status() !== "valid" || conflict() !== null} onPress={() => void save()} /></ActionBar>}>
         <Banner tone="warning" variant="inline" message="Discard your unsaved source changes?" />
-        <ActionBar><Action label="Keep editing" testID="page-keep-source" onPress={() => discard.set(false)} />
-          <Action label="Discard changes" testID="page-discard-source" variant="danger" onPress={props.close} /></ActionBar>
+        <ActionBar><Action label="Keep Editing" testID="page-keep-source" onPress={() => discard.set(false)} />
+          <Action label="Discard Changes" testID="page-discard-source" variant="danger" onPress={props.close} /></ActionBar>
       </If>
     </Column>
   </Modal>;
@@ -217,9 +217,9 @@ export function PageHistory(props: PageToolProps) {
     } finally { if (valid()) busy.set(false); }
   }
   untracked(() => void load());
-  return <Modal open title="Page history" testID="page-history-sheet" onClose={() => { if (!busy()) props.close(); }}>
+  return <Modal open title="Page History" testID="page-history-sheet" onClose={() => { if (!busy()) props.close(); }}>
     <Column grow pad={compactWidth() ? 4 : 6} gap={4}>
-      <PageHeader title="Page history" subtitle="Restoring publishes a new version." />
+      <PageHeader title="Page History" subtitle="Restoring publishes a new version." />
       <PagesError message={error()} />
       <If when={loading()}><Label color="muted">Loading history…</Label></If>
       <If when={version()} else={<ScrollArea gap={2}>
@@ -238,7 +238,7 @@ export function PageHistory(props: PageToolProps) {
         }</Each>
       </ScrollArea>}>{v => <>
         <Row gap={2} wrap align="center">
-          <Action compact label="‹ All versions" variant="ghost" disabled={busy()} onPress={() => { confirm.set(false); version.set(null); }} />
+          <Action compact label="‹ All Versions" variant="ghost" disabled={busy()} onPress={() => { confirm.set(false); version.set(null); }} />
           <SegmentedControl testID="page-history-tab" accessibilityLabel="Review version" value={tab()} onChange={tab.set}
             options={[{ value: "preview", label: "Preview" }, { value: "changes", label: "Changes" }, { value: "source", label: "Source" }]} />
         </Row>
@@ -252,10 +252,10 @@ export function PageHistory(props: PageToolProps) {
         </If>
         <If when={tab() === "source"}><PageCode value={v().source} readOnly /></If>
         <If when={head().can_edit && v().version !== head().head_version}>
-          <If when={confirm()} else={<Action testID="page-restore-version" label="Restore this version…" onPress={() => confirm.set(true)} disabled={busy()} />}>
+          <If when={confirm()} else={<Action testID="page-restore-version" label="Restore This Version…" onPress={() => confirm.set(true)} disabled={busy()} />}>
             <Banner tone="warning" variant="inline" title={`Restore version ${v().version}?`} message="This publishes the restored content as a new version." />
             <ActionBar><Action label="Cancel" variant="ghost" onPress={() => confirm.set(false)} />
-              <Action testID="page-restore-now" label="Restore version" variant="primary" busy={busy()} onPress={() => void restore()} /></ActionBar>
+              <Action testID="page-restore-now" label="Restore Version" variant="primary" busy={busy()} onPress={() => void restore()} /></ActionBar>
           </If>
         </If>
       </>}</If>
@@ -267,10 +267,10 @@ export function PageHistory(props: PageToolProps) {
 function versionKind(v: VersionMeta) {
   switch (v.kind) {
     case "create": return "Created";
-    case "manual": return "Source edit";
-    case "prompt": return "Prompt edit";
-    case "restore": return `Restored from ${v.restored_from ?? "history"}`;
-    case "template": return "Created from template";
+    case "manual": return "Source Edit";
+    case "prompt": return "Prompt Edit";
+    case "restore": return `Restored From ${v.restored_from ?? "history"}`;
+    case "template": return "Created From Template";
     case "rename": return "Renamed";
     default: return "Saved";
   }
@@ -298,9 +298,9 @@ export function PageSettings(props: PageToolProps) {
       error.set(conflict() ? outOfDate : pagesProblem(e));
     } finally { if (valid()) busy.set(false); }
   }
-  return <Modal open size="compact" title="Page settings" testID="page-settings-sheet" onClose={() => { if (!busy()) props.close(); }}>
+  return <Modal open size="compact" title="Page Settings" testID="page-settings-sheet" onClose={() => { if (!busy()) props.close(); }}>
     <Column pad={4} gap={3}>
-      <PageHeader title="Page settings" />
+      <PageHeader title="Page Settings" />
       <If when={base.space_id}><Label>Everyone in {scopeName(base.space_id)} can view.</Label></If>
       <If when={base.can_edit}>
         <Column gap={1}>
@@ -310,19 +310,19 @@ export function PageSettings(props: PageToolProps) {
       </If>
       <If when={base.can_edit}>
         <Column gap={1}>
-          <Label variant="strong">Icon (optional)</Label>
+          <Label variant="strong">Icon (Optional)</Label>
           <IconPicker accessibilityLabel="Page icon" testID="page-setting-icon" value={icon()} onChange={icon.set} disabled={busy()} />
         </Column>
       </If>
       <If when={base.can_manage}>
         <If when={base.space_id}>
-          <Toggle label="Members can edit" checked={members()} onChange={members.set} testID="page-members-edit" disabled={busy()} />
+          <Toggle label="Members Can Edit" checked={members()} onChange={members.set} testID="page-members-edit" disabled={busy()} />
           <Label variant="caption" color="muted">Editing doesn’t grant permission to delete or manage the page. When off, only the creator and Space owner can edit.</Label>
         </If>
       </If>
       <PagesError message={error()} />
       <ActionBar><Action label="Cancel" variant="ghost" disabled={busy()} onPress={props.close} />
-        <Action label="Save settings" testID="page-save-settings" variant="primary" disabled={!changed() || !title().trim() || conflict()}
+        <Action label="Save Settings" testID="page-save-settings" variant="primary" disabled={!changed() || !title().trim() || conflict()}
           busy={busy()} onPress={() => void save()} /></ActionBar>
     </Column>
   </Modal>;

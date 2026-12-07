@@ -238,26 +238,16 @@ test("Web search describes device selection and privacy with no disclosure requi
   expect(text(app)).toContain("Privacy opened");
 });
 
-test("master notice and Chat consent are separate, with no optimistic or cross-server write", async () => {
+test("master notice acknowledges independently of computer switch, with no account-wide Chat toggle on Web Search", async () => {
   const w = fixture();
   const app = await start(w);
   await app.waitFor("id:websearch-notice");
-  await app.waitFor("id:websearch-chat-opt-in");
+  expect(app.shows("id:websearch-chat-opt-in")).toBe(false);
   expect(text(app)).toContain("third-party providers");
   await app.press("id:websearch-ack");
   await app.waitFor("id:websearch-notice", { state: "gone" });
   await app.press("id:websearch-master");
   await app.waitFor("text:Web search is off on this computer.");
-  w.replies.refusePrefs = true;
-  await app.press("id:websearch-chat-opt-in");
-  await app.waitFor("id:websearch-chat-error");
-  expect(text(app)).not.toContain(REFLECTED);
-  w.replies.refusePrefs = false;
-  await app.press("id:websearch-chat-reload");
-  await app.waitFor("id:websearch-chat-opt-in");
-  await app.press("id:websearch-chat-opt-in");
-  await app.waitUntil(() => w.chatWrites.length === 2);
-  expect(w.chatWrites).toEqual([{ host: BASE, enabled: true }, { host: BASE, enabled: true }]);
   expect(w.alice.enabled).toBe(false);
   await app.press("id:websearch-privacy");
   expect(text(app)).toContain("Privacy opened");
@@ -416,13 +406,11 @@ test("missing and old helper, unsupported server and out-of-service worker never
   const no = fixture();
   const absent = await start(no, false);
   await absent.waitFor("id:websearch-unavailable");
-  await absent.waitFor("id:websearch-chat-opt-in");
   expect(no.calls).toEqual([]);
   const old = fixture();
   old.replies.unsupported = old.replies.oldServer = true;
   const older = await start(old);
   await older.waitFor("id:websearch-unsupported");
-  await older.waitFor("id:websearch-chat-unsupported");
   await older.press("Open About & Updates");
   expect(text(older)).toContain("About opened");
   const w = fixture();
@@ -432,7 +420,7 @@ test("missing and old helper, unsupported server and out-of-service worker never
   w.alice.device.worker = "error";
   w.alice.device.detail = "Couldn't set up web search with Metro: This Metro server doesn't offer web search yet";
   await app.press("id:websearch-refresh");
-  await app.waitFor("id:websearch-worker >> text:Unsupported server");
+  await app.waitFor("id:websearch-worker >> text:Unsupported Server");
 });
 
 test("a helper bound to the wrong account is never read or written", async () => {
@@ -446,7 +434,6 @@ test("a helper bound to the wrong account is never read or written", async () =>
   };
   const app = await start(w);
   await app.waitFor("text:/isn't serving this account on this server/");
-  await app.waitFor("id:websearch-chat-opt-in");
   expect(w.calls).toEqual([]);
   expect(app.shows("id:websearch-master")).toBe(false);
 });

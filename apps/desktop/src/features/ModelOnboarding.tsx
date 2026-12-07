@@ -68,11 +68,11 @@ function choices(providers: readonly CatalogProvider[]): Choice[] {
   const oauth = chat.find((p) => p.id === "device-openai-oauth");
   if (oauth) out.push({ id: oauth.id, title: "Sign in with ChatGPT", detail: methodDetail(oauth, opts) });
   const endpoint = chat.find((p) => p.id === "device-openai-compatible") ?? chat.find((p) => p.allowCustomUrl);
-  if (endpoint) out.push({ id: endpoint.id, title: "Your own endpoint", detail: methodDetail(endpoint, opts) });
+  if (endpoint) out.push({ id: endpoint.id, title: "Your Own Endpoint", detail: methodDetail(endpoint, opts) });
   const keyed = [...new Set(chat.filter((p) => p.execution === "server" && p.requiresKey).map((p) => vendorOf(p).name))];
   if (keyed.length) {
     const names = keyed.length > 3 ? `${keyed.slice(0, 3).join(", ")} and more` : keyed.join(", ");
-    out.push({ id: "chat", title: "An API key", detail: `${names}. Stored encrypted on the server, never shown again.` });
+    out.push({ id: "chat", title: "An API Key", detail: `${names}. Stored encrypted on the server, never shown again.` });
   }
   // Anything else this server offers for chat, if none of the main ways is there.
   if (out.length === 0) for (const p of chat.slice(0, 3)) out.push({ id: p.id, title: wayLabel(p, opts), detail: methodDetail(p, opts) });

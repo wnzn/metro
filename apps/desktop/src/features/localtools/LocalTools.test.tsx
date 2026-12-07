@@ -355,7 +355,7 @@ test("badge reflects the worker honestly", () => {
   expect(localToolsBadge({ ...base, state: "on", worker: "offline" }).tone).toBe("warning");
   expect(localToolsBadge({ ...base, state: "revoked", worker: "revoked" }).tone).toBe("danger");
   expect(localToolsBadge({ ...base, state: "on", worker: "stopped" }).label).toBe("Paused");
-  expect(localToolsBadge({ ...base, state: "on", worker: "failed" })).toEqual({ tone: "danger", label: "Not working" });
+  expect(localToolsBadge({ ...base, state: "on", worker: "failed" })).toEqual({ tone: "danger", label: "Not Working" });
 });
 
 test("a pairing that isn't served says why, and so does a problem on this computer", async () => {
@@ -371,7 +371,7 @@ test("a pairing that isn't served says why, and so does a problem on this comput
   await signIn(app, "alice");
   await manage(app, "solo");
   await app.waitFor("id:local-tools-detail");
-  expect(app.shows("text:Not working")).toBe(true);
+  expect(app.shows("text:Not Working")).toBe(true);
   expect(text(app)).toContain("Access is denied.");
   // The computer-wide reason is shown too, once.
   await app.waitFor("id:local-tools-problem");

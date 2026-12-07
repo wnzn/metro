@@ -50,7 +50,7 @@ person has tried it on a Mac.
 
 In 0.2.0, the first screen, **Connect to Metro**, offers two choices:
 
-- **On this computer → Use locally:** a private workspace that the app
+- **On this computer → Use Locally:** a private workspace that the app
   runs on this computer, just for you. It needs no server address or
   token, and its data stays on this computer, separate from any server you
   connect to.
@@ -80,7 +80,7 @@ from a read-only install, with Docker `--network none`
 ([acceptance](../../docs/acceptance.md)). It isn't a release.
 
 - **Local workspace:** the local button (labelled *Open local workspace* in
-  that candidate; **Use locally** in the final wording) started the bundled server
+  that candidate; **Use Locally** in the final wording) started the bundled server
   with no token or remote service. QA created a Space and posted a message,
   which showed its time. After quitting, the app's listeners and child
   processes had all ended. On reopening, the same room, the message and the
@@ -139,7 +139,7 @@ Checked by tests:
 
 ### Local tools on this computer
 
-In the app's own local workspace, a Space's owner can open **Space settings →
+In the app's own local workspace, a Space's owner can open **Space Settings →
 Runner → Advanced: dedicated token and local tools** and turn on local
 tools. The agents in that Space can
 then list and read files (`workspace.list` and `workspace.read`) in one
@@ -162,9 +162,9 @@ They never stand in for each other.
 
 | | Local tools | The app's personal runner | A standalone runner |
 | --- | --- | --- | --- |
-| What it is | Per-Space pairing in **Use locally** | A real registered personal runner, run by the app | `metro-runner`, installed separately (binary or image) |
+| What it is | Per-Space pairing in **Use Locally** | A real registered personal runner, run by the app | `metro-runner`, installed separately (binary or image) |
 | Server | This app's own local workspace | Any Metro server you're signed in to | Any Metro server, local or remote |
-| Who turns it on | The Space owner, under **Space settings → Runner** | You, with **Set up** in **Settings → Runners** (or the installer's choice, for the local workspace) | Its operator |
+| Who turns it on | The Space owner, under **Space Settings → Runner** | You, with **Set up** in **Settings → Runners** (or the installer's choice, for the local workspace) | Its operator |
 | Attached to Spaces | That one Space | Only the Spaces the owner [explicitly chooses](../../docs/released-0.5.0.md#this-computers-runner) | As its owner or the Space owners choose |
 | Tools | List and read | List and read; write and shell since 0.6.3 | List and read; check and MCP when configured ([runners.md](../../docs/runners.md)); write and shell since 0.6.3 |
 | Runs while | Metro is open | Metro is open and signed in to that server | Its process or container runs |
@@ -229,7 +229,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
     [install.md](../../docs/install.md#folders-and-shell-commands).
   - On Windows, commands run with `cmd.exe` in a job object; a process
     started just before it joins the job object may survive a stop.
-- **Local tools** in **Use locally** stay list and read only.
+- **Local tools** in **Use Locally** stay list and read only.
 
 ### Not verified yet
 
@@ -260,7 +260,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   neither have arbitrary paths. In the UI-validation build, QA also saw
   the general runner token controls and *Runner attached* under the local
   tools card.
-- Documents & media: the native file picker was verified only for the
+- Documents & Media: the native file picker was verified only for the
   profile picture. Library uploads, and audio and video playback and
   seeking, haven't been verified. In a headless GTK run of the source
   after 0.2.0, the audio player loaded a file's real duration (0:10) but
@@ -287,9 +287,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   that you pick explicitly. The recipient is spelled out before **Send to
   agent** ("To: agent in Acme › #lobby"). Follow up opens the same form, and
   Close folds it while keeping your draft. This is separate from
-  **Scheduled tasks › New task**, which creates a schedule.
+  **Scheduled Prompts › New Prompt**, which creates a schedule.
 - **Asking in Chat:** **Send** or **Return** asks the agent directly, even
-  with only attachments. **Save note** doesn't start a run, including
+  with only attachments. **Save Note** doesn't start a run, including
   when the text mentions `@agent`. Attached files go to your Library,
   not to the model. See [Personal Chat](../../docs/released-0.5.0.md#personal-chat).
 - **Model for agent turns** (released in 0.3.2): the **Model**
@@ -341,10 +341,10 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   list. Picked mentions show as chips. A chip goes away when its text is
   deleted, and all chips are cleared when you change room or Space.
   Mentioning a person never starts agent work. Only an agent mention or
-  **Ask agent** does. Messages show their audience and recipients, and
+  **Ask Agent** does. Messages show their audience and recipients, and
   `@you` is highlighted.
-- **Ask agent in a Space with several agents** (released in 0.4.0;
-  covered by automated tests): **Ask agent** gets a small
+- **Ask Agent in a Space with several agents** (released in 0.4.0;
+  covered by automated tests): **Ask Agent** gets a small
   chevron that chooses which agent it asks. The Space's default agent is
   preselected and the button names the chosen one (**Ask Coder**). **Let the
   classifier choose** is offered only when you have a Decisions connection
@@ -356,7 +356,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   acknowledgement is labelled "agent", and screen readers hear who reacted.
   Reactions are folded from `reaction` events and are never shown as
   transcript lines.
-- **Test Runner** (every member, in **Space settings → Runner**):
+- **Test Runner** (every member, in **Space Settings → Runner**):
   lists the workspace on this Space's runner; no model is used. It runs the
   deterministic `workspace.list` and posts the listing in the room you have
   open in that Space. It is offered only while the Space has a runner
@@ -404,7 +404,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
 - **Search** (the box at the top of the window; <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd>
   focuses it): **Return** runs the full search. The
   Search page has two modes, **Conversations** (messages you can read) and
-  **Documents & media** (your indexed files), and no second query field.
+  **Documents & Media** (your indexed files), and no second query field.
   A result opens your Chat, or the room or thread it came from, if you're
   still a member. Results show no raw scores.
   **Quick results:** about 220 ms after you stop typing, the app sends a
@@ -427,20 +427,22 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   the Space owner, which asks first. On this page, the top search box searches
   documents and media. The media model is chosen in **Settings › Model
   Choices › Documents & Media**. See [docs/library.md](../../docs/library.md).
-- **Scheduled tasks** (sidebar): **New task** creates a schedule. Each card
-  has **Edit**, and **History**, **Pause**/**Resume** and **Delete…** in
-  its **More** menu. See [docs/schedules.md](../../docs/schedules.md).
+- **Scheduled Prompts** (sidebar; **Scheduled tasks** in 0.7.5 and
+  earlier): **New Prompt** creates a schedule. Each card has **Edit**
+  (the **Edit Prompt** form), and **History**, **Pause**/**Resume** and
+  **Delete…** (confirmed with **Delete Prompt**) in its **More** menu.
+  See [docs/schedules.md](../../docs/schedules.md).
 - **Account row** (sidebar footer): your picture, name and host, with the
   connection's status as a dot (and words only while reconnecting or
   connecting). Its menu offers **Copy server URL**, **Copy ID** and **Sign
   out**.
 - **Icon rail:** the sidebar's toggle (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>)
-  collapses it to a rail of icons: Chat, Library, Scheduled tasks, each Space
+  collapses it to a rail of icons: Chat, Library, Scheduled Prompts, each Space
   as its initial tile, Settings and your picture. Each name is the icon's
   tooltip and accessible name.
 - **Resizable panels** (released in 0.4.0; covered by automated tests): drag the thin handle on the inner edge of the sidebar
   (200–400 points), of Chat's agent runs (260–520) or of the Settings and
-  Space settings sections (180–320, one width for both). Double-click the
+  Space Settings sections (180–320, one width for both). Double-click the
   handle to restore the default width (headless tests can't double-click,
   so that part is unchecked). The handle is also a keyboard stop:
   <kbd>←</kbd>/<kbd>→</kbd> move the edge by 16 points (with
@@ -448,9 +450,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   and widest, and <kbd>Return</kbd> restores the default. Dragging the
   sidebar well below its narrowest width collapses it to the icon rail. Each
   width is remembered on this device, like the collapsed state.
-- **Space settings:** every member opens a Space's settings from the cog
+- **Space Settings:** every member opens a Space's settings from the cog
   in the room's header, from the **⋯** that shows when hovering the Space in
-  the sidebar (**Space settings**, **Agents**, **Your preferences**), or with
+  the sidebar (**Space Settings**, **Agents**, **Your preferences**), or with
   a secondary click on its tile in the icon rail. **General** renames and
   describes the Space and deletes it (owner, with its exact name typed), or
   leaves it (other members). **Agents**: everyone reads each agent's name,
@@ -461,9 +463,9 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   agent, each with its thinking level when the model offers levels.
   **Members** shows the roster, and **Runner** shows the assignment and
   **Test Runner**. Only the owner manages members and the assignment.
-  See [Space settings](../../docs/released-0.5.0.md#space-settings).
+  See [Space Settings](../../docs/released-0.5.0.md#space-settings).
 
-Chat, Search, Library and Scheduled tasks are your own pages, outside every
+Chat, Search, Library and Scheduled Prompts are your own pages, outside every
 Space, and work with or without any Space. The entries above describe the
 source after 0.2.0, released in 0.3.2. Quick results were
 checked natively at `95a3d2b` ([acceptance](../../docs/acceptance.md#staged-quick-search-as-you-type-2026-11-23-project-manager-local)). Before they
@@ -476,11 +478,11 @@ of the source after 0.2.0 (before 0.3.2). Below 1100 points, Chat's runs open
 in an **Agent runs** dialog from a **Runs** button. At 860 points, a native
 recheck of source `13c80b4` showed that **Escape** and **Close** each
 returned the typed draft unchanged. At 1200 the runs stay inline. The
-composer hint stays clear of **Ask agent** and **Send**. In a room at 720
+composer hint stays clear of **Ask Agent** and **Send**. In a room at 720
 points it wraps to two lines and ends with an ellipsis, and its accessible
 label keeps the full wording. The account menu's items and the Ctrl/⌘+K shortcut are covered
 by automated tests. Windows and macOS weren't checked.
-- **Manage** opens **Space settings → Members**. To change assignments,
+- **Manage** opens **Space Settings → Members**. To change assignments,
   use the [guarded Runner page](../../docs/released-0.5.0.md#guarded-runner-changes);
   only the Space owner can attach or detach a runner or manage a
   dedicated token.
@@ -720,7 +722,7 @@ contributors only, in
   container itself: set `METRO_SERVER_URL` to the server's `https://`
   address, or to its Compose service name on the same Docker network
   ([runners.md](../../docs/runners.md#3-choose-a-server-url-the-container-can-reach)).
-  Local tools in **Use locally** need no runner.
+  Local tools in **Use Locally** need no runner.
 - **Metro's own errors on this computer** (released in 0.3.2:
   `322dc9b`, with Sign in with ChatGPT details from `9144e1c` and
   `38749f3`; covered by automated tests. In the local 57409bb setup cut its
@@ -859,7 +861,7 @@ These IDs are used by the tests and screenshot steps; keep them stable:
   `recipient:<event>:<agent|agent:<agent id>|user>`, `space-settings-open`, `reactions:<id>`, `react:<id>`,
   `palette:<id>`, `pick-reaction:<id>:<emoji>`, `reaction:<id>:<emoji>`,
   `notice`, `action-error`, `connection-banner`, `retry-now`
-- **Space settings:** `space-menu:<sid>`, `space-settings:<sid>`,
+- **Space Settings:** `space-menu:<sid>`, `space-settings:<sid>`,
   `space-agents:<sid>`, `space-prefs:<sid>`, `rail-space-settings:<sid>`,
   `space-settings`, `space-settings-close`, `space-default-thinking`,
   `agent-thinking:<agent id>`
@@ -878,7 +880,8 @@ These IDs are used by the tests and screenshot steps; keep them stable:
   `activity-pick-text:<key>` (opened), and `activity-step:<event id>` for each step
 - **Manage:** `manage-space`, `close-manage`, `members-card`,
   `members-list`, `member:<user>`, `remove-member:<user>`, `add-member-id`,
-  `add-member`, `runner-card`, `runner-paired`, `attached-runner`,
+  `add-member`, `add-member-unsigned`, `add-member-confirm`,
+  `add-member-cancel`, `runner-card`, `runner-paired`, `attached-runner`,
   `detach-runner`, `confirm-detach`, `dedicated-runner`,
   `issue-runner-token`, `revoke-runner-token`, `confirm-revoke`,
   `attach-runner-list`, `attachable:<runner>`, `attach-runner:<runner>`,
@@ -939,7 +942,7 @@ These IDs are used by the tests and screenshot steps; keep them stable:
   `search-error`, `search-open-error`, `search-open-providers`,
   `search-index-progress`, `search-index-more`, `search-index-notice`,
   `search-index-error`
-- **Scheduled tasks:** `schedules-view`, `schedule-list`, `schedule-new`,
+- **Scheduled Prompts:** `schedules-view`, `schedule-list`, `schedule-new`,
   `schedules-reload`, `schedules-error`, `schedules-notice`, `schedule-form`,
   `schedule-name`, `schedule-prompt`, `schedule-destination` (and
   `schedule-destination:…`), `schedule-room`, `schedule-rooms-state`,

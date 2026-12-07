@@ -161,7 +161,7 @@ test("dictation discloses and uses automatic upload at the recording limit", asy
   expect(chatPosts(w.f)).toHaveLength(0);
 });
 
-test("Read aloud speaks a message and stops on a second press; replies are read only when opted in", async () => {
+test("Read Aloud speaks a message and stops on a second press; replies are read only when opted in", async () => {
   const w = voiceWorld();
   seedChat(w, "An **earlier** reply");
   const app = await inChat(w);

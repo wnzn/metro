@@ -1,4 +1,5 @@
 import { announce, cleanup, Clipboard, signal } from "nsh";
+import { sentence } from "../ui/titleCase";
 import { webNotSecure } from "../platform";
 import { onLocalWorkspace } from "../localWorkspace";
 import {
@@ -18,8 +19,6 @@ import {
   openSettings as openSettingsNow,
   rooms,
   runs,
-  roomsOf,
-  saveRoomMetadata,
   selectRoom as selectRoomNow,
   selectSpace as selectSpaceNow,
   settingsOpen,
@@ -46,15 +45,16 @@ import { CreateSpaceForm } from "./CreateSpaceForm";
 import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
 import { activeDm, openMessages } from "./dms/state";
-import { archiveAction, archiveError } from "./archiveState";
-import { DeleteThreadDialog, deleteThreadAction } from "./space/DeleteThreadDialog";
-import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
+import { archiveAction, archiveError, archiveErrorOrigin, clearArchiveError } from "./archiveState";
+import { DeleteThreadDialog } from "./space/DeleteThreadDialog";
+import { roomMenuItems } from "./space/roomMenu";
+import { chatUnread, clearMuteError, dmUnreadUnmuted, muteError, muteErrorOrigin, muteItem, roomUnread, spaceUnread } from "../notifications";
 import { editSidebarItem, SidebarDialogs } from "./SidebarDialogs";
 import { sidebarMenu } from "./sidebarMenu";
 import { pageMenu } from "./pages/pageMenu";
 
 /**
- * The app's navigation: Chat, Library, Scheduled tasks, the Spaces and their
+ * The app's navigation: Chat, Library, Scheduled Prompts, the Spaces and their
  * rooms, and Settings (a modal). Search is the box at the top of the main
  * panel. Who is signed in, where, and whether the connection is up, is the
  * account menu at the bottom.
@@ -92,10 +92,12 @@ export function Sidebar(props: { mode: NavigationMode }) {
         <NavItem testID="nav-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
         <NavItem testID="nav-pages" label="Pages" icon="file" selected={selectedPages()} onPress={() => goPages()} />
         <PinnedPages />
-        <NavItem testID="nav-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+        <NavItem testID="nav-schedules" label="Scheduled Prompts" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
         <NavItem testID="nav-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
-        <If when={archiveError()}>{message => <Banner tone="danger" variant="inline" message={message()}
-          action={<Action compact label="Dismiss" onPress={() => archiveError.set("")} />} />}</If>
+        <If when={archiveError() && archiveErrorOrigin() === "sidebar" ? archiveError() : ""}>{message => <Banner testID="sidebar-archive-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />}</If>
+        <If when={muteError() && muteErrorOrigin() === "sidebar" ? muteError() : ""}>{message => <Banner testID="sidebar-mute-error" tone="danger" variant="inline" message={message()}
+          action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}</If>
         <DirectMessagesSection visible={shown()} />
         <SpacesSection visible={shown()} />
       </ScrollArea>
@@ -114,7 +116,7 @@ export function Sidebar(props: { mode: NavigationMode }) {
           {panel()}
         </Surface>
       }>
-        <Drawer testID="navigation-drawer" title="Workspace navigation" open={navigationDrawerOpen()} onClose={closeNavigationDrawer}>
+        <Drawer testID="navigation-drawer" title="Workspace Navigation" open={navigationDrawerOpen()} onClose={closeNavigationDrawer}>
           <Column grow testID="sidebar">{panel()}</Column>
         </Drawer>
       </If>
@@ -144,11 +146,11 @@ function SidebarRail() {
       <RailBrand>
         <MetroMark symbolOnly size="sm" />
       </RailBrand>
-      <RailButton testID="rail-chat" label={runs() ? `Chat, ${runs()} running` : "Chat"} icon="chat" selected={mainPlace() === "chat"}
+      <RailButton testID="rail-chat" label={runs() ? sentence(`Chat, ${runs()} running`) : "Chat"} icon="chat" selected={mainPlace() === "chat"}
         dot={unreadDot(chatUnread(true).count)} onPress={openChat} />
       <RailButton testID="rail-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
       <RailButton testID="rail-pages" label="Pages" icon="file" selected={mainPlace() === "pages"} onPress={() => goPages()} />
-      <RailButton testID="rail-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+      <RailButton testID="rail-schedules" label="Scheduled Prompts" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
       <RailButton testID="rail-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
       <RailButton testID="rail-messages" label="Messages" icon="chat" selected={mainPlace() === "dm"}
         dot={unreadDot(dmUnreadUnmuted())}
@@ -226,15 +228,16 @@ function spaceMenu(space: Space, prefix: "space" | "rail-space") {
       return true;
     } });
   };
+  const origin = prefix === "rail-space" ? "rail" : "sidebar";
   return sidebarMenu({ kind: "space", owner: space.role === "owner" }, {
     rename: { id: id("rename"), onPress: () => edit("rename") },
     icon: { id: id("icon"), onPress: () => edit("icon") },
-    mute: muteItem(id("mute"), { kind: "space", space_id: sid }, spaceUnread(sid).muted),
-    archive: archiveAction({ kind: "space", id: sid }, id("archive"), space.archived),
+    mute: muteItem(id("mute"), { kind: "space", space_id: sid }, spaceUnread(sid).muted, origin),
+    archive: archiveAction({ kind: "space", id: sid }, id("archive"), space.archived, origin),
     settings: { id: id("settings"), onPress: settings },
     extra: [...(prefix === "space" ? [
       { id: id("agents"), label: "Agents", onPress: () => openSpaceSettings(sid, "agents") },
-      { id: id("prefs"), label: "Your preferences", onPress: () => openSpaceSettings(sid, "preferences") },
+      { id: id("prefs"), label: "Your Preferences", onPress: () => openSpaceSettings(sid, "preferences") },
     ] : []), { id: prefix === "space" ? id("menu-pages") : id("pages"), label: "Pages", onPress: () => goPages({ kind: "home", spaceId: sid }) }],
     delete: { id: id("delete"), onPress: () => danger("delete") },
     leave: { id: id("leave"), onPress: () => danger("leave") },
@@ -253,7 +256,7 @@ function SpacesSection(props: { visible: boolean }) {
         label="Spaces"
         action={{
           icon: adding() ? "close" : "plus",
-          label: adding() ? "Cancel new Space" : "New Space",
+          label: adding() ? "Cancel New Space" : "New Space",
           tooltip: adding() ? "Cancel" : "New Space",
           testID: "new-space-toggle",
           shown: adding() || spaces().length === 0,
@@ -267,7 +270,7 @@ function SpacesSection(props: { visible: boolean }) {
             <Row gap={1} wrap>
               <Action compact testID="runner-offer-choose" label="Choose Spaces…" variant="ghost"
                 onPress={() => { if (!creatingSpace() && runnerOfferCount()) openSettings("runners"); }} />
-              <Action compact testID="runner-offer-dismiss" label="Not now" variant="ghost"
+              <Action compact testID="runner-offer-dismiss" label="Not Now" variant="ghost"
                 onPress={() => { if (!creatingSpace() && runnerOfferCount()) dismissRunnerOffer(); }} />
             </Row>
           </Banner>
@@ -391,37 +394,24 @@ export function roomTree(list: readonly Room[]): TreeRow[] {
 const roomCount = (rid: string) => roomUnread(activeSpaceId() ?? "", rid);
 const roomMuted = (rid: string) => roomCount(rid).muted;
 function roomActions(sid: string, room: Room) {
-  const kind = room.parentRoomId ? "thread" : "room";
-  const prefix = kind === "thread" ? "space-thread" : "room";
-  const id = (verb: string) => `${prefix}-${verb}:${room.id}`;
-  const owner = spaces().find(s => s.id === sid)?.role === "owner";
-  const edit = (operation: "rename" | "icon") => {
-    const grant = sessionGuard(sid);
-    const valid = () => grant() && spaces().some(s => s.id === sid && s.role === "owner")
-      && roomsOf(sid).some(r => r.id === room.id);
-    closeNavigationDrawer();
-    editSidebarItem({ operation, kind, name: room.name, icon: room.icon, valid,
-      save: patch => saveRoomMetadata(sid, room.id, patch) });
-  };
-  const archive = archiveAction({ kind, id: room.id, spaceId: sid }, id("archive"), room.archived);
-  const [remove] = deleteThreadAction(sid, room, id("delete"));
-  return {
-    menu: sidebarMenu({ kind, owner, lastRoom: !remove }, {
-      rename: { id: id("rename"), onPress: () => edit("rename") },
-      icon: { id: id("icon"), onPress: () => edit("icon") },
-      mute: muteItem(`room-mute:${room.id}`, { kind: "room", space_id: sid, room_id: room.id }, roomMuted(room.id)),
-      archive, delete: remove,
-    }),
-    quick: kind === "thread" ? [archive, ...(remove ? [remove] : [])] : undefined,
-  };
+  const prefix = room.parentRoomId ? "space-thread" : "room";
+  return roomMenuItems(sid, room, prefix, { muteId: `room-mute:${room.id}` });
 }
 
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
+  const formError = signal("");
   const submit = async () => {
-    if (await createRoom(name())) {
+    if (!name().trim()) {
+      formError.set("Room name can't be empty.");
+      announce("Room name can't be empty.");
+      return;
+    }
+    formError.set("");
+    if (await createRoom(name(), { onError: (msg) => { formError.set(msg); announce(msg); } })) {
       name.set("");
+      formError.set("");
       adding.set(false);
     }
   };
@@ -453,14 +443,19 @@ function RoomTree() {
         when={adding()}
         else={
           // In line with the rooms: the plus where their # is.
-          <NavItem testID="new-room-toggle" label="New room" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />
+          <NavItem testID="new-room-toggle" label="New Room" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />
         }
       >
         <Column padX={2} padY={1} gap={2}>
-          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()} onChange={name.set} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()}
+            onChange={(next) => { formError.set(""); name.set(next); }} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <If when={formError()}>
+            {(message) => <Label variant="caption" color="danger" testID="new-room-error">{message()}</Label>}
+          </If>
           <Row gap={2}>
-            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()} variant="primary" onPress={() => void submit()} />
-            <Action label="Cancel" variant="ghost" onPress={() => adding.set(false)} />
+            <Action testID="create-room" label="Create Room" busyLabel="Creating…" busy={creatingRoom()}
+              disabled={!name().trim()} variant="primary" onPress={() => void submit()} />
+            <Action label="Cancel" variant="ghost" onPress={() => { formError.set(""); adding.set(false); }} />
           </Row>
         </Column>
       </If>
@@ -475,8 +470,8 @@ function RoomTree() {
  * computer. Every other session shows the host and URL it connected to.
  */
 export function serverPlace(url: string | null, hosted: boolean): { local: boolean; title: string; detail: string } {
-  if (!url) return { local: false, title: "Not connected", detail: "" };
-  if (hosted) return { local: true, title: "On this device", detail: url };
+  if (!url) return { local: false, title: "Not Connected", detail: "" };
+  if (hosted) return { local: true, title: "On This Device", detail: url };
   try {
     return { local: false, title: new URL(url).host, detail: url };
   } catch {
@@ -522,10 +517,10 @@ function AccountFooter(props: { compact?: boolean }) {
   // out ends this session and forgets its server's token in memory.
   const items = (): readonly AccountMenuItem[] => [
     ...workspaceItems(),
-    ...(settingsPageDot("about") ? [{ id: "account-update", label: "Update available", onPress: () => openSettings("about") }] : []),
-    { id: "copy-server-url", label: "Copy server URL", icon: "copy", onPress: () => copy(connectedTo(), "Server URL copied") },
+    ...(settingsPageDot("about") ? [{ id: "account-update", label: "Update Available", onPress: () => openSettings("about") }] : []),
+    { id: "copy-server-url", label: "Copy Server URL", icon: "copy", onPress: () => copy(connectedTo(), "Server URL copied") },
     { id: "copy-id", label: "Copy ID", icon: "copy", onPress: () => copy(me(), "ID copied") },
-    { id: "disconnect", label: "Sign out", icon: "logout", destructive: true, onPress: () => signOut() },
+    { id: "disconnect", label: "Sign Out", icon: "logout", destructive: true, onPress: () => signOut() },
   ];
   const where = () => (server().local ? "on this device" : `connected to ${server().title}`);
   // The accessible name ends with "<where>. Account menu": screen readers and

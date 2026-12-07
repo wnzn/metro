@@ -97,7 +97,7 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.press("id:space-settings-tab:agents");
   await app.waitFor(`id:agent:${a.id}`);
   await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
-  await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
+  await app.waitFor(`id:agent:${a.id} >> text:Propose Page Changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
   expect(app.shows("id:agent-tools:web >> text:Read Web Pages")).toBe(true);
@@ -159,21 +159,22 @@ test("the owner chooses a Space icon and sets and clears the room icon from its 
   await app.press("id:space-settings-close");
   await app.waitFor("id:space:acme >> text:⭐");
 
-  const route = `/v1/spaces/acme/rooms/${w.f.state.rooms.get("acme")![0].id}`;
-  await app.press("id:room-icon-menu");
-  await app.press("id:edit-room-icon");
-  await app.press("id:room-icon");
-  await app.type("id:room-icon-search", "target");
+  const roomId = w.f.state.rooms.get("acme")![0].id;
+  const route = `/v1/spaces/acme/rooms/${roomId}`;
+  await app.press("id:room-header-actions");
+  await app.press(`id:room-header-icon:${roomId}`);
+  await app.press("id:sidebar-icon-picker");
+  await app.type("id:sidebar-icon-picker-search", "target");
   await app.keyboard.press("return");
-  await app.press("id:room-icon-save");
+  await app.press("id:sidebar-icon-confirm");
   await app.waitFor("id:room-header >> text:🎯");
   expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }]);
 
-  await app.press("id:room-icon-menu");
-  await app.press("id:edit-room-icon");
-  await app.press("id:room-icon");
-  await app.press("id:room-icon-pick:none");
-  await app.press("id:room-icon-save");
+  await app.press("id:room-header-actions");
+  await app.press(`id:room-header-icon:${roomId}`);
+  await app.press("id:sidebar-icon-picker");
+  await app.press("id:sidebar-icon-picker-pick:none");
+  await app.press("id:sidebar-icon-confirm");
   await app.waitFor("id:room-header >> text:🎯", { state: "gone" });
   expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }, { icon: null }]);
 });
@@ -230,7 +231,7 @@ test("a member reads General and the agents, can't edit them, and can leave", as
   expect(app.shows("id:add-member")).toBe(false);
   expect(app.shows("id:member-menu:bob")).toBe(false);
   await app.press("id:space-settings-tab:runner");
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:space-runner-advanced:toggle")).toBe(false);
   await app.press("id:test-runner");
   await app.waitFor("text:/^Requested\\. The listing appears in # lobby/");
@@ -287,6 +288,117 @@ test("legacy room shortcut opens Members and preserves the room draft; owner add
   await app.waitFor("id:space-settings-dialog", { state: "gone" });
   expect(app.value("id:composer")).toBe("Unsent room draft");
   expect(app.texts()).toContain("# lobby");
+});
+
+async function openMembers(app: App) {
+  await app.press("id:space:acme");
+  await app.waitFor("id:manage-space");
+  await app.press("id:manage-space");
+  await app.waitFor("id:space-members");
+  await app.waitFor("id:member:alice");
+}
+const added = (w: W) => w.f.posts().filter((p) => p.path === "/v1/spaces/acme/members").map((p) => p.body);
+
+test("owner adds a person found by name; the notice shows the display name, not the ID", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:directory-search", "car");
+  await app.waitFor("id:directory-person:carol");
+  await app.press("id:directory-person:carol");
+  await app.waitFor("id:member:carol");
+  expect(added(w)).toEqual([{ user_id: "carol" }]);
+  expect(app.texts()).toContain("Added Carol.");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+});
+
+test("a typed ID the directory knows is added without confirmation, with its name", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "carol");
+  await app.press("id:add-member");
+  await app.waitFor("id:member:carol");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(app.texts()).toContain("Added Carol.");
+});
+
+test("an ID that has never signed in is marked and added only after confirmation", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  expect(app.texts()).toContain("Not Signed in Yet");
+  expect(added(w)).toEqual([]);
+  // Editing the ID discards the pending confirmation.
+  await app.type("id:add-member-id", "x");
+  await app.waitFor("id:add-member-unsigned", { state: "gone" });
+  expect(added(w)).toEqual([]);
+  await app.clear("id:add-member-id");
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  await app.press("id:add-member-cancel");
+  await app.waitFor("id:add-member-unsigned", { state: "gone" });
+  expect(added(w)).toEqual([]);
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-confirm");
+  await app.press("id:add-member-confirm");
+  await app.waitFor("id:member:zed");
+  expect(added(w)).toEqual([{ user_id: "zed" }]);
+  expect(app.texts()).toContain("Added zed.");
+});
+
+function pagedDirectory(w: W, pages: number, hit: boolean) {
+  const respond = w.network[`GET ${BASE}/v1/*`]!;
+  w.network[`GET ${BASE}/v1/*`] = (req) => {
+    const u = new URL(req.url);
+    if (u.pathname !== "/v1/directory" || u.searchParams.get("q") !== "al") return respond(req);
+    const page = Number(u.searchParams.get("cursor") ?? 0);
+    const users = [{ id: `al-${page}`, display_name: `Al ${page}`, avatar_version: null }];
+    if (hit && page === 1) users.push({ id: "al", display_name: "Alma", avatar_version: null });
+    return { status: 200, body: { users, ...(page + 1 < pages ? { next_cursor: String(page + 1) } : {}) } };
+  };
+}
+
+test("an exact ID on the directory's second page is found and added without confirmation", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 3, true);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:member:al");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(app.texts()).toContain("Added Alma.");
+  expect(added(w)).toEqual([{ user_id: "al" }]);
+});
+
+test("an ID not found within the page bound asks, saying it couldn't confirm", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 50, false);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  expect(app.texts()).toContain("Couldn't Confirm");
+  expect(added(w)).toEqual([]);
+});
+
+test("when the directory can't be read nothing is added", async () => {
+  const w = spaceWorld();
+  const respond = w.network[`GET ${BASE}/v1/*`]!;
+  w.network[`GET ${BASE}/v1/*`] = (req) => new URL(req.url).pathname === "/v1/directory" ? { status: 500, body: { error: "boom" } } : respond(req);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:manage-error");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(added(w)).toEqual([]);
 });
 
 test("a Members page refreshes live and closes when the viewer loses access", async () => {
@@ -398,7 +510,7 @@ test("attach and confirmed detach affect only the Space being configured", async
   expect(w.f.state.attached.get("empty")).toBe(r.id);
   await app.press("id:space-runner-detach");
   await app.press("id:space-runner-detach:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   expect(w.f.state.attached.has("empty")).toBe(false);
   expect(w.f.state.attached.get("other")).toBe(r.id);
 });
@@ -430,7 +542,7 @@ test("a concurrent dedicated pairing is never replaced, and detach confirms the 
   await app.waitFor(`id:space-runner-attach:${r.id}`);
   w.f.state.beforeEmptyAttach = (sid) => { w.f.state.spaces.get(sid)!.runnerToken = "fixture-dedicated"; };
   await app.press(`id:space-runner-attach:${r.id}`);
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:manage-error")).toBe(true);
   expect(w.f.state.attached.has("empty")).toBe(false);
   expect(w.f.state.spaces.get("empty")!.runnerToken).toBe("fixture-dedicated");
@@ -462,7 +574,7 @@ test("a concurrent dedicated pairing is never replaced, and detach confirms the 
   await app.press("id:space-runner-detach");
   expect(app.texts().join(" ")).toContain("This Space stops sending jobs to Different runner.");
   await app.press("id:space-runner-detach:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   expect(attempts()).toHaveLength(3);
   expect(attempts().at(-1)!.body.assignment_revision).not.toBe(oldRevision);
 });
@@ -522,7 +634,7 @@ test("revoke requires a fresh confirmation after a dedicated token rotates", asy
   w.f.state.beforeGuardedDetach = null;
   await app.press("id:revoke-runner-token");
   await app.press("id:revoke-runner-token:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   const writes = w.f.posts().filter((p) => p.path.includes("/runner"));
   expect(writes.map((p) => [p.method, p.path])).toEqual([
     ["POST", "/v1/spaces/acme/runner/detach-if-current"],
@@ -578,7 +690,7 @@ test("a dedicated token starts masked and cannot be recovered by reopening Runne
   expect(app.texts().some((t) => t.includes(issued))).toBe(false);
   await app.press("id:space-settings-tab:members");
   await app.press("id:space-settings-tab:runner");
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:token-reveal")).toBe(false);
   await app.press("id:space-runner-advanced:toggle");
   await app.waitFor("id:issue-runner-token");
@@ -601,7 +713,7 @@ test("issue refuses both kinds of runner paired before the guarded request commi
     };
     await app.press("id:issue-runner-token");
     await app.waitFor("id:manage-error");
-    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated token";
+    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated Token";
     await app.waitFor(`id:space-runner-status >> text:${status}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(w.f.state.attached.get("empty")).toBe(kind === "registered" ? r.id : undefined);
@@ -639,7 +751,7 @@ test("rotate refuses a dedicated revision revoked or rotated after the confirmat
     w.f.state.beforeGuardedTokenChange = (sid) => { w.f.state.spaces.get(sid)!.runnerToken = changed; };
     await app.press("id:issue-runner-token:confirm");
     await app.waitFor("id:manage-error");
-    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No runner" : "Dedicated token"}`);
+    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No Runner" : "Dedicated Token"}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(app.shows("id:issue-runner-token:confirm")).toBe(false);
     expect(w.f.state.spaces.get("acme")!.runnerToken === changed).toBe(true);
@@ -671,7 +783,7 @@ test("a delayed or missing token receipt never reveals a superseded token or ret
     await app.clock!.runFor(800);
     if (mode === "scope left") {
       await app.press("id:space-settings-tab:runner");
-      await app.waitFor("id:space-runner-status >> text:Dedicated token");
+      await app.waitFor("id:space-runner-status >> text:Dedicated Token");
     } else {
       await app.waitFor("id:manage-error");
       expect(app.texts().join(" ")).toContain(mode === "lost" ? "Check the current runner before deciding" : "No token was shown");
@@ -867,7 +979,7 @@ test("a model with thinking levels offers them under your Space and per-agent ch
   expect(calls(w, "PUT", "/v1/spaces/acme/prefs")[4]!.body.agent_models).toEqual({ [def.id]: { provider_connection_id: chat.id, model_id: "gpt-test", reasoning_effort: "low" } });
 });
 
-test("an agent's picture comes from the file picker, checked by its bytes; a new agent's is sent after it's created", async () => {
+test("an agent's picture comes from the file picker, checked by its bytes, and follows Save for both existing and new agents", async () => {
   const w = spaceWorld();
   const app = await signIn(w);
   await openSettingsFor(app);
@@ -882,13 +994,23 @@ test("an agent's picture comes from the file picker, checked by its bytes; a new
   const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   app.onPick(() => [{ name: "bot.png", type: "image/png", data: PNG }]);
   await app.press("id:agent-picture-choose");
-  await app.waitFor("text:Picture updated.");
+  await app.waitFor("id:agent-picture-pending");
+  // Staged only: nothing uploaded until Save.
+  expect(calls(w, "PUT", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(0);
+  expect(app.enabled("id:agent-save")).toBe(true);
+  await app.press("id:agent-save");
+  await app.waitUntil(() => !app.shows("id:agent-editor"));
   expect(calls(w, "PUT", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(1);
+
+  // Removing an existing picture also waits for Save.
+  await app.press(`id:edit-agent:${def.id}`);
   await app.waitFor("id:agent-picture-remove");
   await app.press("id:agent-picture-remove");
-  await app.waitFor("text:/Picture removed/");
+  await app.waitFor("id:agent-picture-pending");
+  expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(0);
+  await app.press("id:agent-save");
+  await app.waitUntil(() => !app.shows("id:agent-editor"));
   expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(1);
-  await app.press("id:agent-cancel");
 
   // A new agent: the picture waits for the agent to exist.
   await app.press("id:add-agent");
@@ -902,4 +1024,30 @@ test("an agent's picture comes from the file picker, checked by its bytes; a new
   await app.waitUntil(() => !app.shows("id:agent-editor"));
   const bot = w.s.agents.get("acme")!.find((a) => a.handle === "bot")!;
   expect(calls(w, "PUT", `/v1/spaces/acme/agents/${bot.id}/avatar`).length).toBe(1);
+});
+
+test("closing or switching tabs in Space settings asks before discarding unsaved agent instructions", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:agents");
+  const def = w.s.agents.get("acme")![0]!;
+  await app.waitFor(`id:edit-agent:${def.id}`);
+  await app.press(`id:edit-agent:${def.id}`);
+  await app.type("id:agent-instructions", "Always cite exact file paths.");
+
+  // Close button asks before discarding; Keep Editing preserves the draft.
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space-unsaved-guard");
+  await app.press("id:space-unsaved-keep");
+  await app.waitFor("id:space-unsaved-guard", { state: "gone" });
+  expect(app.shows("id:space-settings-dialog")).toBe(true);
+  expect(app.value("id:agent-instructions")).toContain("Always cite exact file paths.");
+
+  // Switching tabs also asks; Discard Changes leaves and drops the draft.
+  await app.press("id:space-settings-tab:general");
+  await app.waitFor("id:space-unsaved-guard");
+  await app.press("id:space-unsaved-discard");
+  await app.waitFor("id:space-unsaved-guard", { state: "gone" });
+  await app.waitFor("id:space-general");
 });

@@ -10,6 +10,7 @@ import type { App } from "nsh/test";
 import { BASE, TOKENS } from "../../../test/fakeServer";
 import { libraryWorld } from "./test/fixtures";
 import { launched } from "../../../test/launched";
+import { withProfiles } from "../profile/test/fixtures";
 
 type W = ReturnType<typeof libraryWorld>;
 
@@ -20,8 +21,10 @@ async function connect(app: App, user: string) {
   await app.press("id:connect");
 }
 
-async function signIn(w: W, user: "alice" | "bob" | "carol" = "alice"): Promise<App> {
-  const app = await open("../../../App.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1280, height: 900 });
+/** `profiles`: people who share a Space can read each other's profile, as the server answers them. */
+async function signIn(w: W, user: "alice" | "bob" | "carol" = "alice", profiles = false): Promise<App> {
+  const network = profiles ? withProfiles(w.f, w.network as any).network : w.network;
+  const app = await open("../../../App.tsx", { modules: launched(), network: network as any, platform: "linux", width: 1280, height: 900 });
   await connect(app, user);
   await app.waitFor("id:top-search");
   return app;
@@ -76,7 +79,7 @@ function seed(w: W) {
 test("Library is its own page listing only what I can access; Search's file mode lists nothing and typing sends nothing", async () => {
   const w = libraryWorld();
   const s = seed(w);
-  const app = await signIn(w);
+  const app = await signIn(w, "alice", true);
   expect(lib(w, "/v1/library/assets").length).toBe(0); // nothing listed before the Library opens
   await openLibrary(app);
   await app.waitFor(`id:library-file:${s.mine.id}`);
@@ -86,7 +89,9 @@ test("Library is its own page listing only what I can access; Search's file mode
   expect(text(app)).not.toContain("bob-private.txt");
   expect(text(app)).not.toContain("carol-secret.pdf");
   expect(text(app)).toContain("Uploaded by you · Markdown · ");
-  expect(text(app)).toContain("Uploaded by bob · PNG · 7 B");
+  // Bob's profile is visible to Alice (they share Acme): his display name, never the stable id.
+  await app.waitFor("text:/Uploaded by Bob Tan · PNG · 7 B/");
+  expect(text(app)).not.toContain("Uploaded by bob");
   expect(text(app)).toContain("Personal");
   expect(text(app)).toContain("Acme");
   expect(lib(w, "/v1/library/assets")[0]!.url).toBe(`${BASE}/v1/library/assets?scope=all`);
@@ -153,9 +158,9 @@ test("a revoked Documents & media model is shown as unavailable until explicitly
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
   await app.press("id:library-model-clear");
   expect(w.l.settings.get("alice")).toBe(revoked);
-  await app.press("id:library-model-save");
-  await app.waitFor("id:library-model-save:warning >> text:/removes your Documents & media index/");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.waitFor("id:routing-save:warning >> text:/removes your Documents & media index/");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-notice");
   const writes = lib(w, GUARDED_SELECTION, "PUT");
   expect(writes).toHaveLength(1);
@@ -176,11 +181,11 @@ test("cancelling a replacement or clear sends no PUT and preserves the person's 
   for (const choice of [replacement, "none"]) {
     await app.press("id:library-model-picker");
     await app.press(`id:library-model-picker:${choice}`);
-    await app.press("id:library-model-save");
-    await app.waitFor("id:library-model-save:warning >> text:/not your files or anyone else's index/");
+    await app.press("id:routing-save");
+    await app.waitFor("id:routing-save:warning >> text:/not your files or anyone else's index/");
     expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
-    await app.press("id:library-model-save:cancel");
-    await app.waitFor("id:library-model-save:panel", { state: "gone" });
+    await app.press("id:routing-save:cancel");
+    await app.waitFor("id:routing-save:panel", { state: "gone" });
     expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
     expect(lib(w, LEGACY_SELECTION, "PUT")).toHaveLength(0);
     expect(w.l.settings.get("alice")).toBe(current);
@@ -189,8 +194,8 @@ test("cancelling a replacement or clear sends no PUT and preserves the person's 
   // Confirming a replacement explicitly clears the index, with no new work sent.
   await app.press("id:library-model-picker");
   await app.press(`id:library-model-picker:${replacement}`);
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-notice");
   expect(w.l.settings.get("alice")).toBe(replacement);
   expect(w.l.index.has("alice")).toBe(false);
@@ -263,7 +268,7 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   const b = await signIn(w);
   await openModelChoices(b);
   await chooseModel(b, beta);
-  await b.press("id:library-model-save");
+  await b.press("id:routing-save");
   await b.waitFor("id:library-model-notice");
   await b.press("id:settings-close");
   await openLibrary(b);
@@ -276,10 +281,10 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   };
   await indexFromB();
 
-  await a.press("id:library-model-save");
+  await a.press("id:routing-save");
   await a.waitFor("id:library-model-conflict >> text:/changed elsewhere/");
   await a.waitFor("text:Saved: Beta model.");
-  expect(a.shows("id:library-model-save")).toBe(false); // draft was discarded, not retried
+  expect(a.enabled("id:routing-save")).toBe(false); // draft was discarded, not retried
   expect(w.l.selectionConflicts).toBe(1);
   expect(w.l.settings.get("alice")).toBe(beta);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -291,20 +296,20 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   // A opens a clear confirmation for Beta, but B replaces the model and
   // indexes before A confirms. That confirmation isn't consent for Alpha.
   await chooseModel(a, "none");
-  await a.press("id:library-model-save");
-  await a.waitFor("id:library-model-save:confirm");
+  await a.press("id:routing-save");
+  await a.waitFor("id:routing-save:confirm");
   await openModelChoices(b);
   await chooseModel(b, alpha);
-  await b.press("id:library-model-save");
-  await b.press("id:library-model-save:confirm");
+  await b.press("id:routing-save");
+  await b.press("id:routing-save:confirm");
   await b.waitFor("id:library-model-notice");
   await b.press("id:settings-close");
   await indexFromB();
-  await a.press("id:library-model-save:confirm");
+  await a.press("id:routing-save:confirm");
   await a.waitFor("id:library-model-conflict >> text:/draft was discarded/");
   await a.waitFor("text:Saved: Alpha model.");
-  expect(a.shows("id:library-model-save:panel")).toBe(false);
-  expect(a.shows("id:library-model-save")).toBe(false);
+  expect(a.shows("id:routing-save:panel")).toBe(false);
+  expect(a.enabled("id:routing-save")).toBe(false);
   expect(w.l.selectionConflicts).toBe(2);
   expect(w.l.settings.get("alice")).toBe(alpha);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -340,8 +345,8 @@ test("an older server or a missing guarded route never falls back to a legacy me
   await app.press("id:settings-close");
   await openModelChoices(app);
   await chooseModel(app, next);
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-error >> text:/couldn't confirm/");
   expect(w.l.settings.get("alice")).toBe(old);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -407,11 +412,12 @@ test("an unchanged reload after a lost save acknowledgement keeps Index and Sear
   await openModelChoices(app);
   await chooseModel(app, beta);
   w.l.loseSelectionAck = true;
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-error >> text:/couldn't confirm/");
   expect(w.l.settings.get("alice")).toBe(alpha);
   await app.press("id:settings-close");
+  if (app.shows("id:settings-unsaved-guard")) await app.press("id:settings-unsaved-discard");
   await openLibrary(app);
   await app.waitFor("id:library-media-paused");
   await app.press(`id:library-actions:${file.id}`);
@@ -508,7 +514,7 @@ test("the media model settings offer only media-capable connections and disclose
   w.f.addConnection("alice", "custom-embeddings", "Text embeddings", "nomic-embed");
   const own = w.addMediaConnection("alice", "device-embeddinggemma-2", "My EG2");
   w.addMediaConnection("bob", "embeddinggemma-2", "Bob's EG2 server", { visibility: "organization", space_ids: [] });
-  const app = await open("./test/ModelHarness.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1280, height: 900 });
+  const app = await open("./test/ModelHarness.tsx", { modules: launched(), network: withProfiles(w.f, w.network as any).network as any, platform: "linux", width: 1280, height: 900 });
   await connect(app, "alice");
   await app.waitFor("id:library-model");
   await app.waitFor(`id:library-file:${s.mine.id}`);
@@ -530,7 +536,8 @@ test("the media model settings offer only media-capable connections and disclose
   expect(text(app)).toContain("Index sends the whole original file to it, which extracts, renders or splits it there.");
   expect(text(app)).toContain("Uploading and opening files send it nothing.");
   expect(text(app)).toContain("never whole files");
-  expect(text(app)).toContain("Shared by bob: it runs on bob's endpoint, so whoever runs that endpoint can see the files and queries sent, and bob may pay for it.");
+  // Name first, the stable id kept as secondary text: the disclosure names exactly who sees the files.
+  await app.waitFor("text:/Shared by Bob Tan \\(bob\\): it runs on the endpoint of Bob Tan \\(bob\\), so whoever runs that endpoint can see the files and queries sent, and Bob Tan \\(bob\\) may pay for it\\./");
   // Picking isn't saving: nothing is used yet.
   expect(lib(w, GUARDED_SELECTION, "PUT").length).toBe(0);
 
@@ -646,7 +653,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   expect(JSON.parse(lib(w, SEARCH, "POST")[0]!.body!)).toEqual({ query: "rollback plan", scope: "all", limit: 10, selection_revision: "1" });
   expect(text(app)).toContain("5 matches for “rollback plan” · Everything you can access");
   expect(text(app)).not.toContain("carol's secret");
-  expect(text(app)).toContain("Documents reranked by Decisions");
+  expect(text(app)).toContain("Documents Reranked by Decisions");
   // No raw numbers on results.
   expect(text(app)).not.toContain("relevance 0.");
   expect(text(app)).not.toContain("similarity 0.");
@@ -703,7 +710,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   // A PDF page: the indexed text of that page, and an honest way to open the original.
   await app.press("text:Open at page 3");
   await app.waitFor("id:library-viewer-document");
-  expect(text(app)).toContain("Indexed text of page 3");
+  expect(text(app)).toContain("Indexed Text of Page 3");
   expect(text(app)).toContain("then go to page 3");
   expect(lib(w, `/v1/library/assets/${pdf.id}/content`).length).toBe(1);
   // Opening never indexes or sends a file anywhere.
@@ -729,7 +736,7 @@ test("similarity-only answers say so; without a media model Search says what's m
   await app.waitFor("text:Saved: EG2.");
   await app.press("id:settings-close");
   await searchFiles(app, "rollback");
-  expect(text(app)).toContain("Similarity order");
+  expect(text(app)).toContain("Similarity Order");
   expect(text(app)).toContain("Decisions didn't rerank these.");
   expect(text(app)).not.toContain("reranked by Decisions");
 });
@@ -815,7 +822,7 @@ test("zero-similarity matches fold under Less relevant; a folded, collapsed or l
 
   // Readable and shown counts are separate; the folded one isn't called lost.
   expect(text(app)).toContain("3 matches for “whiteboard”");
-  expect(text(app)).toContain("Less relevant (1)");
+  expect(text(app)).toContain("Less Relevant (1)");
   expect(text(app)).not.toContain("no longer in"); // carol's file is not mine to read: no lost-membership notice either
   expect(app.shows(`id:library-hit:${faintKey}`)).toBe(false);
   expect(app.shows(`id:library-hit:${s.mine.id}:text:0`)).toBe(true); // classifier 0 stays in the list
@@ -854,5 +861,5 @@ test("zero-similarity matches fold under Less relevant; a folded, collapsed or l
   await openFileSearch(app);
   await searchFiles(app, "whiteboard again");
   expect(app.shows(`id:library-hit:${faintKey}`)).toBe(false);
-  expect(text(app)).toContain("Less relevant (1)");
+  expect(text(app)).toContain("Less Relevant (1)");
 });

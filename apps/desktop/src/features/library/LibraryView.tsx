@@ -12,9 +12,11 @@
 //
 // Message search (Search's Conversations mode) is a separate corpus.
 
+import { sentence } from "../../ui/titleCase";
 import { signal, untracked } from "nsh";
 import { desktopOnly } from "../../platform";
 import { me, onSessionEnd, openPlace, openSettings, spaces } from "../../store";
+import { disclosedName, nameOf } from "../profile/profileState";
 import { ACCEPTED } from "../../api/library";
 import type { AvailableModel } from "../../api/client";
 import {
@@ -143,11 +145,11 @@ function scopeFrom(v: string | null): LibraryScope {
 }
 
 const spaceItems = (): PickerItem[] => spaces().map((s) => ({ value: `space:${s.id}`, label: s.name, group: "Spaces you're in" }));
-const accessItems = (): PickerItem[] => [{ value: "all", label: "Everything you can access" }, { value: "personal", label: "Your personal library" }, ...spaceItems()];
+const accessItems = (): PickerItem[] => [{ value: "all", label: "Everything You Can Access" }, { value: "personal", label: "Your Personal Library" }, ...spaceItems()];
 
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(ACCEPTED.map((a) => [a.kind, a.label]));
 const KIND_OPTIONS: { value: "any" | MediaKind; label: string }[] = [
-  { value: "any", label: "Any type" },
+  { value: "any", label: "Any Type" },
   { value: "document", label: "Documents" },
   { value: "image", label: "Images" },
   { value: "audio", label: "Audio" },
@@ -196,7 +198,7 @@ function LibraryFiles() {
  */
 function UploadButton() {
   const destinations = () => [
-    { id: "personal", label: "Your personal library", detail: "Only you see these files." },
+    { id: "personal", label: "Your Personal Library", detail: "Only you see these files." },
     ...spaces().map((s) => ({ id: `space:${s.id}`, label: s.name, detail: `Adds to ${s.name}'s library · its members can see them.` })),
   ];
   return (
@@ -281,7 +283,7 @@ function ModelStatus() {
         {(m) => (
           <Row align="center" gap={2} wrap testID="library-model-status">
             <Label variant="caption" color="muted">
-              {`Index sends the whole file to ${m().name}${m().owned ? "" : `, shared by ${m().ownerId ?? "someone"}`}; whoever runs it can see it.`}
+              {`Index sends the whole file to ${m().name}${m().owned ? "" : `, shared by ${disclosedName(m().ownerId, "its owner")}`}; whoever runs it can see it.`}
             </Label>
             <Action testID="library-open-model-settings" label="Change" variant="ghost" onPress={chooseMediaModel} />
           </Row>
@@ -292,7 +294,7 @@ function ModelStatus() {
 }
 
 function sourceText(a: LibraryAsset): string {
-  return a.uploaderId === me() ? "Uploaded by you" : `Uploaded by ${a.uploaderId || "someone"}`;
+  return a.uploaderId === me() ? "Uploaded by you" : `Uploaded by ${nameOf(a.uploaderId, "someone")}`;
 }
 
 function FilesSection() {
@@ -331,12 +333,12 @@ function FilesSection() {
         }
       >
         <SettingsGroup testID="library-file-list">
-          <SettingRow label="No files yet" description="Upload a document, image or recording, or pick another place under Show." testID="library-files-empty" />
+          <SettingRow label={sentence("No files yet")} description="Upload a document, image or recording, or pick another place under Show." testID="library-files-empty" />
         </SettingsGroup>
       </If>
       <If when={nextCursor()}>
         <Row justify="center">
-          <Action testID="library-more" label="Show more" busyLabel="Loading…" busy={loadingAssets()} variant="ghost" onPress={() => void loadAssets(true)} />
+          <Action testID="library-more" label="Show More" busyLabel="Loading…" busy={loadingAssets()} variant="ghost" onPress={() => void loadAssets(true)} />
         </Row>
       </If>
     </Column>
@@ -367,7 +369,7 @@ function AssetRow(props: { asset: LibraryAsset }) {
                   { id: `library-index:${a().id}`, label: "Choose a Media Model to Index", onPress: chooseMediaModel }
                 : {
                     id: `library-index:${a().id}`,
-                    label: state()?.state === "indexing" ? "Indexing…" : state()?.state === "indexed" ? "Index again" : "Index",
+                    label: state()?.state === "indexing" ? "Indexing…" : state()?.state === "indexed" ? "Index Again" : "Index",
                     disabled: !mediaActionsReady() || !savedModel() || state()?.state === "indexing",
                     onPress: () => void indexAsset(a()),
                   },
@@ -413,10 +415,10 @@ function AssetRow(props: { asset: LibraryAsset }) {
 export function dataFlowText(m: AvailableModel): string {
   const common = "Index sends the whole original file to it, which extracts, renders or splits it there. Each search sends your query text to it. Uploading and opening files send it nothing.";
   if (m.runsOn === "owner_connection") {
-    const who = m.ownerId ?? "its owner";
+    const who = disclosedName(m.ownerId, "its owner");
     return m.execution === "device"
-      ? `${common} Shared by ${who}: it runs on ${who}'s own device, so ${who} can see the files and queries sent and pays for it.`
-      : `${common} Shared by ${who}: it runs on ${who}'s endpoint, so whoever runs that endpoint can see the files and queries sent, and ${who} may pay for it.`;
+      ? `${common} Shared by ${who}: it runs on the device of ${who}, so ${who} can see the files and queries sent and pays for it.`
+      : `${common} Shared by ${who}: it runs on the endpoint of ${who}, so whoever runs that endpoint can see the files and queries sent, and ${who} may pay for it.`;
   }
   if (m.execution === "device") return `${common} It runs in your own metro-connector on your device; the Metro server relays the request.`;
   return `${common} The Metro server sends them to this connection's endpoint; whoever runs it can see the files and queries sent.`;
@@ -434,7 +436,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
   untracked(() => void loadModels());
   const items = (): PickerItem[] => [
     { value: "none", label: "None", detail: "Indexing and file search are off." },
-    ...mediaModels().map((m) => ({ value: m.connectionId, label: `${m.name}${m.model ? ` · ${m.model}` : ""}${m.owned ? "" : ` · shared by ${m.ownerId ?? "someone"}`}` })),
+    ...mediaModels().map((m) => ({ value: m.connectionId, label: `${m.name}${m.model ? ` · ${m.model}` : ""}${m.owned ? "" : ` · shared by ${disclosedName(m.ownerId, "its owner")}`}` })),
   ];
   const missing = () => modelsLoaded() && !modelsLoading() && modelDraft() !== null && !draftModel();
   const editable = () => modelsLoaded() && !modelsLoading() && mediaSelectionPrecondition() && mediaSavePending() === null;
@@ -473,7 +475,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
         <Column gap={2}>
           <If when={editable()}>
             <Picker testID="library-model-picker" accessibilityLabel="Media model" items={items()}
-              value={missing() ? null : modelDraft() ?? "none"} placeholder="Unavailable selection"
+              value={missing() ? null : modelDraft() ?? "none"} placeholder="Unavailable Selection"
               disabled={savingModel()} onChange={(v) => {
                 if (!editable() || savingModel()) return;
                 editMediaModel(v === "none" ? null : v);
@@ -537,6 +539,12 @@ function MediaSaveStatus() {
   return <Banner variant="inline" tone="warning" testID="library-media-paused"
     message="The media model save is not confirmed. Indexing and file search are paused."
     action={<Action label="Reload Media Model" disabled={savingModel() || modelsLoading()} onPress={() => void loadModels()} />} />;
+}
+
+export async function saveMediaModelFromSettings(confirmed?: { previous: string; next: string | null }): Promise<boolean> {
+  const saved = await saveModel(confirmed);
+  if (saved && savedModelId()) mediaModelAsked.set(false);
+  return saved;
 }
 
 export function MediaModelSaveBar(props: { separate?: boolean }) {
@@ -603,7 +611,7 @@ function LibraryFilters() {
   const disclosure = () => {
     const m = mediaActionsReady() ? savedModel() : null;
     if (!m) return null;
-    const who = m.owned ? "" : m.execution === "device" ? `, which runs on ${m.ownerId ?? "its owner"}'s device` : `, shared by ${m.ownerId ?? "someone"}: whoever runs it sees the query`;
+    const who = m.owned ? "" : m.execution === "device" ? `, which runs on the device of ${disclosedName(m.ownerId, "its owner")}` : `, shared by ${disclosedName(m.ownerId, "its owner")}: whoever runs it sees the query`;
     return libSearching() ? "Searching…" : `Return in the search box at the top, or More results under it, sends your query to ${m.name}${who}. While you type, Metro only looks up literal matches itself, with no model; changing a filter sends nothing. ${RERANK_NOTE}`;
   };
   return (
@@ -683,11 +691,11 @@ export function libraryRankingText(ranking: LibraryRanking, hits: readonly Libra
   if (ranking !== "embeddings" && reranked) {
     return {
       tone: "system",
-      label: "Documents reranked by Decisions",
+      label: "Documents Reranked by Decisions",
       explain: "Decisions scored the text excerpts of matching documents. Images, audio and video are never sent to Decisions; they keep their similarity order.",
     };
   }
-  return { tone: "neutral", label: "Similarity order", explain: "Ordered by embedding similarity. Decisions didn't rerank these." };
+  return { tone: "neutral", label: "Similarity Order", explain: "Ordered by embedding similarity. Decisions didn't rerank these." };
 }
 
 const hitKey = (h: LibraryHit) => `${h.assetId}:${h.locator.kind}:${h.locator.kind === "page" ? h.locator.page : h.locator.kind === "time" ? h.locator.startMs : h.locator.kind === "text" ? h.locator.start ?? 0 : 0}`;
@@ -700,7 +708,7 @@ function Results() {
         <If when={!libSearchError()}>
           <SettingsGroup testID="library-search-start">
             <SettingRow
-              label="Search your files by meaning"
+              label="Search Your Files by Meaning"
               description="Only files you indexed are searched."
             >
               <Action testID="search-open-library" label="Open Library" variant="ghost" onPress={() => openPlace("library")} />
@@ -734,7 +742,7 @@ function Results() {
           </If>
           <If when={visibleHits().length === 0}>
             <SettingsGroup testID="library-results-empty">
-              <SettingRow label="No matches" description="Index the files you want to find (only files in your own index are searched), or try other words.">
+              <SettingRow label={sentence("No matches")} description="Index the files you want to find (only files in your own index are searched), or try other words.">
                 <Action testID="library-results-open-library" label="Open Library" variant="ghost" onPress={() => openPlace("library")} />
               </SettingRow>
             </SettingsGroup>
@@ -745,7 +753,7 @@ function Results() {
           <If when={lessRelevantHits().length > 0}>
             <Disclosure
               testID="library-less-relevant"
-              title={`Less relevant (${lessRelevantHits().length})`}
+              title={`Less Relevant (${lessRelevantHits().length})`}
               summary="No measurable similarity to your query"
               accessibilityLabel={`Less relevant: ${lessRelevantHits().length} ${lessRelevantHits().length === 1 ? "match" : "matches"} with no measurable similarity to your query`}
               open={lessRelevantOpen()}
@@ -823,7 +831,7 @@ function Viewer(props: { target: ViewTarget; backLabel: string }) {
       <Row gap={2} align="center" wrap>
         {/* Writing to this computer's Downloads folder needs the desktop app. */}
         <If when={desktopOnly.localFiles()}>
-          <Action testID="library-save-copy" label="Save a copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
+          <Action testID="library-save-copy" label="Save a Copy to Downloads" busyLabel="Saving…" busy={saving()} disabled={!viewContent() || viewContent()!.status === "loading" || viewContent()!.status === "error"} onPress={() => void saveCopy()} />
         </If>
         <If when={saveNotice()}>
           {(n) => (
@@ -913,7 +921,7 @@ function ViewerBody(props: { target: ViewTarget }) {
             <If when={t().excerpt}>
               {(x) => (
                 <Column gap={1}>
-                  <Label variant="strong">{t().locator?.kind === "page" ? `Indexed text of page ${(t().locator as { page: number }).page}` : "Indexed text of the match"}</Label>
+                  <Label variant="strong">{t().locator?.kind === "page" ? `Indexed Text of Page ${(t().locator as { page: number }).page}` : "Indexed Text of the Match"}</Label>
                   <TextSection testID="library-viewer-excerpt" before="" match={x()} after="" />
                 </Column>
               )}
@@ -944,7 +952,7 @@ function VideoPlayer(props: { target: ViewTarget; player: Player; startSeconds: 
       />
       <Row gap={2} align="center" wrap>
         <If when={t().locator?.kind === "time"}>
-          <Action testID="library-play-match" label={`Play from ${clock(props.startSeconds * 1000)}`} variant="primary" onPress={playFromMatch} />
+          <Action testID="library-play-match" label={`Play From ${clock(props.startSeconds * 1000)}`} variant="primary" onPress={playFromMatch} />
         </If>
         <Action testID="library-play-toggle" label={playing() ? "Pause" : "Play"} variant="ghost" onPress={() => playing.set(!playing())} />
         <If when={t().locator?.kind === "time"}>

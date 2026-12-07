@@ -37,7 +37,7 @@ export function outputView(text: string, open: boolean, copyable = true): Output
     shown = lines.slice(0, MAX_SHOWN_LINES).join("\n").slice(0, MAX_SHOWN_CHARS);
     bounded = true;
   }
-  const toggleLabel = !foldable ? null : open ? "Show less" : lineCount > MAX_SHOWN_LINES ? `Show first ${plural(MAX_SHOWN_LINES, "line", "lines")}` : `Show all ${plural(lineCount, "line", "lines")}`;
+  const toggleLabel = !foldable ? null : open ? "Show Less" : lineCount > MAX_SHOWN_LINES ? `Show First ${plural(MAX_SHOWN_LINES, "Line", "Lines")}` : `Show All ${plural(lineCount, "Line", "Lines")}`;
   const notice = bounded ? `Showing part of ${plural(lineCount, "line", "lines")}.${copyable ? " Copy includes all of it." : ""}` : null;
   return { shown, lineCount, foldable, bounded, toggleLabel, notice };
 }

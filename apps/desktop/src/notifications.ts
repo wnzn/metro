@@ -15,7 +15,7 @@
 // - Signing out forgets all of it, removes the app's notifications and
 //   clears the icon's count.
 
-import { computed, effect, lifecycle, Notifications, signal, Sound, untracked } from "nsh";
+import { announce, computed, effect, lifecycle, Notifications, signal, Sound, untracked } from "nsh";
 import type { NotificationPermission } from "nsh";
 import notifySound from "../assets/sounds/notify.wav";
 import { DEFAULT_NOTIFY_PREFS } from "./api/notifications";
@@ -263,8 +263,11 @@ export async function saveNotifyPrefs(change: Partial<NotifyPrefs>) {
   }
 }
 
+export type MuteErrorOrigin = "sidebar" | "rail" | "chat-header" | "dm-inbox";
 export const muteError = signal("");
-export async function setMuted(target: MuteTarget, muted: boolean) {
+export const muteErrorOrigin = signal<MuteErrorOrigin>("sidebar");
+export function clearMuteError() { muteError.set(""); }
+export async function setMuted(target: MuteTarget, muted: boolean, origin: MuteErrorOrigin = "sidebar") {
   const api = apiClient();
   if (!api) return;
   const gen = generation;
@@ -272,15 +275,23 @@ export async function setMuted(target: MuteTarget, muted: boolean) {
   muteError.set("");
   try {
     await readHostedAccess(api, () => api.setMuted(target, muted));
-    if (current()) await poll(true);
+    if (current()) {
+      announce(muted ? "Muted." : "Unmuted.");
+      await poll(true);
+    }
   } catch (error) {
-    if (current() && !isAborted(error)) muteError.set(muted ? "Couldn't mute. Try again." : "Couldn't unmute. Try again.");
+    if (current() && !isAborted(error)) {
+      const message = muted ? "Couldn't mute. Try again." : "Couldn't unmute. Try again.";
+      muteErrorOrigin.set(origin);
+      muteError.set(message);
+      announce(message);
+    }
   }
 }
 
 /** Menu entries to mute or unmute a conversation. */
-export function muteItem(id: string, target: MuteTarget, muted: boolean) {
-  return { id, active: muted, onPress: () => void setMuted(target, !muted) };
+export function muteItem(id: string, target: MuteTarget, muted: boolean, origin: MuteErrorOrigin = "sidebar") {
+  return { id, active: muted, onPress: () => void setMuted(target, !muted, origin) };
 }
 
 /** The system-notification setting's name here. */

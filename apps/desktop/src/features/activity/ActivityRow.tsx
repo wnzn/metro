@@ -15,9 +15,10 @@
 // Opened with a press, Space or Return; the open state lives in the
 // disclosure store under the group's stable key, so polls never reset it.
 
+import { sentence } from "../../ui/titleCase";
 import { Clipboard, announce, signal } from "nsh";
 import type { JSX } from "nsh";
-import { activeRoom, activeSpaceId, isActiveRun, mainPlace, me, runBusy, runs, stopRun } from "../../store";
+import { activeRoom, activeSpaceId, canRetryRun, isActiveRun, mainPlace, me, retryRun, runActionError, runBusy, runRetryBusy, runs, stopRun } from "../../store";
 import { webSearchSettingsAction } from "../../webSearch";
 import { WEB_PROVIDERS } from "../../api/webSearch";
 import { visibleCommand } from "../../api/shell";
@@ -48,7 +49,7 @@ export function ActivityGroupRow(props: {
   const key = () => disclosureKey(disclosureScope(), g().key);
   const expanded = () => isOpen(key());
   const id = () => g().key;
-  const name = () => (g().source === "agent" ? props.agentName || g().name : "Runner activity");
+  const name = () => (g().source === "agent" ? props.agentName || g().name : "Runner Activity");
   /** Something to open: its steps, or the route it took. */
   const hasDetails = () => g().steps.length > 0 || !!g().route || !!privateCompactionReason();
   /** Still working, and nothing has failed: the live line shows. */
@@ -71,6 +72,19 @@ export function ActivityGroupRow(props: {
   const run = () => {
     const aid = g().activityId;
     return working() && aid ? runs().find((r) => r.id === aid && isActiveRun(r)) ?? null : null;
+  };
+  /** Initiator-only Retry for a failed or cancelled Space run right in the feed. */
+  const retryable = () => {
+    const aid = g().activityId;
+    if (working() || !aid) return null;
+    const r = runs().find((item) => item.id === aid);
+    return r && canRetryRun(r) ? r : null;
+  };
+  /** Inline error from Stop or Retry on this run. */
+  const actionError = () => {
+    const aid = g().activityId;
+    const err = runActionError();
+    return aid && err?.runId === aid ? err.message : null;
   };
   const label = () => groupAccessibleLabel(g(), name());
   const mark = () => (g().source === "agent" ? <AgentMark picture={props.agentAvatar} /> : undefined);
@@ -111,7 +125,7 @@ export function ActivityGroupRow(props: {
           </Row>
         </If>
         <If when={failed()}>
-          <Badge testID={`activity-outcome:${id()}`} tone="danger" label="failed" />
+          <Badge testID={`activity-outcome:${id()}`} tone="danger" label="Failed" />
         </If>
         <If when={run()}>
           {(r) => (
@@ -126,10 +140,35 @@ export function ActivityGroupRow(props: {
             />
           )}
         </If>
+        <If when={retryable()}>
+          {(r) => (
+            <Action
+              compact
+              testID={`activity-retry:${id()}`}
+              label="Retry"
+              busyLabel="Retrying…"
+              busy={runRetryBusy() === r().id}
+              disabled={!!runRetryBusy() && runRetryBusy() !== r().id}
+              accessibilityLabel={`Retry ${name()}`}
+              onPress={() => {
+                void retryRun(r()).then((ok) => {
+                  if (ok) announce("Retried as a new run");
+                });
+              }}
+            />
+          )}
+        </If>
       </Row>
+      <If when={actionError()}>
+        {(message) => (
+          <Label variant="caption" color="danger" testID={`activity-error:${id()}`}>
+            {message()}
+          </Label>
+        )}
+      </If>
       <If when={g().wokenBy?.length && (mainPlace() === "space" || mainPlace() === "chat")}>
         <If when={props.showWake} else={<Label variant="caption" color="muted">Woken by a background task</Label>}>
-          {(show) => <InlineLink label="Woken by a background task" testID={`activity-wake:${id()}`} onPress={() => show()()} />}
+          {(show) => <InlineLink label={sentence("Woken by a background task")} testID={`activity-wake:${id()}`} onPress={() => show()()} />}
         </If>
       </If>
       <If when={g().compactionMiss}>
@@ -263,7 +302,7 @@ function WebToolView(props: { item: Extract<TimelineItem, { type: "tool" }>; gro
       <Label variant="strong">{props.item.name}{provider() ? ` · ${WEB_PROVIDERS[provider()!]}` : ""}</Label>
       <If when={args()}>
         <Row>
-          <DisclosureToggle label={web().note.name === "web_search" ? "Query details" : "Page addresses"}
+          <DisclosureToggle label={web().note.name === "web_search" ? "Query Details" : "Page Addresses"}
             testID={`activity-web-args:${call()?.eventId}`} expanded={isOpen(foldKey())} onPress={() => toggle(foldKey())} />
         </Row>
         <If when={isOpen(foldKey())}>
@@ -288,7 +327,7 @@ function WebToolView(props: { item: Extract<TimelineItem, { type: "tool" }>; gro
         </If>
         <If when={own() && (web().note.failure === "exhausted" || web().note.failure === "no_device")}>
           <If when={webSearchSettingsAction()}>
-            {(action) => <Row><Action label="Open Web search" variant="ghost" testID="activity-open-websearch" onPress={() => { if (own()) action().open(); }} /></Row>}
+            {(action) => <Row><Action label="Open Web Search" variant="ghost" testID="activity-open-websearch" onPress={() => { if (own()) action().open(); }} /></Row>}
           </If>
         </If>
       </If>

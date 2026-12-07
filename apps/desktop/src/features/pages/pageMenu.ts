@@ -28,7 +28,8 @@ export function pageMenu(page: PageMeta, prefix: string, options?: {
       return true;
     } });
   };
-  const archive = archiveAction({ kind: "page", id: page.id, spaceId: sid }, id("archive"), pageIsArchived(page.id) ?? page.archived);
+  const origin = prefix === "pages-row" ? "pages-home" : "sidebar";
+  const archive = archiveAction({ kind: "page", id: page.id, spaceId: sid }, id("archive"), pageIsArchived(page.id) ?? page.archived, origin);
   return sidebarMenu({ kind: "page", canEdit: page.can_edit, canDelete: page.can_delete }, {
     rename: { id: id("rename"), onPress: () => edit("rename") },
     icon: { id: id("icon"), onPress: () => edit("icon") },

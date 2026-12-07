@@ -126,7 +126,7 @@ test("packaged: an endpoint connection is set up in-app with consent; the UI nev
   await app.press("id:device-models-save");
   await app.waitFor("id:device-ready");
   expect(b.calls(`/v1/connections/${c.id}/models`, "PUT")[0]!.body).toEqual({ models: [LOCAL_MODELS[1]] });
-  await app.waitFor(`id:device-local-state:${c.id} >> text:Serving from here`);
+  await app.waitFor(`id:device-local-state:${c.id} >> text:Serving From Here`);
 
   // The server sees it online; a test goes through.
   await app.press("id:device-test");
@@ -313,7 +313,7 @@ test("packaged: a starting worker turns to serving by itself, with spaced status
 
   // The worker reaches the server; nothing is pressed or reopened.
   b.serve(c.id);
-  await app.waitFor(`id:device-local-state:${c.id} >> text:Serving from here`, { timeout: 5000 });
+  await app.waitFor(`id:device-local-state:${c.id} >> text:Serving From Here`, { timeout: 5000 });
   // Only status reads followed it: no vendor or model call, and never two at once.
   expect(b.calls(`/v1/connections/${c.id}/available-models`)).toHaveLength(listed);
   // The server's view followed too: the row says this computer serves it.

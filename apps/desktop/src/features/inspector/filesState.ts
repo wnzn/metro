@@ -7,6 +7,7 @@
 // conflict the person resolves (Reload or Overwrite), never a silent
 // overwrite.
 
+import { sentence } from "../../ui/titleCase";
 import { signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { FilePreview } from "../../api/inspector";
@@ -25,23 +26,23 @@ export const MAX_SAVE_BYTES = 1024 * 1024;
 export type FilesProblem = { title: string; text: string; retry: boolean; runnerSettings?: boolean };
 
 export function filesProblem(p: Problem, subject: "folder" | "file" = "folder"): FilesProblem {
-  if (p.offline) return { title: "Metro didn't answer", text: "Check your connection, then try again.", retry: true };
+  if (p.offline) return { title: sentence("Metro didn't answer"), text: "Check your connection, then try again.", retry: true };
   // The Chat's own reasons (no folder, a stale one, a runner to update or still to report).
   const chat = p.status === 409 ? chatCodeNote(p.code ?? null) : null;
   if (chat) return { title: chat.title, text: chat.text, retry: !chat.settings && chat.title !== "Update the runner" };
   switch (p.status) {
     case 409: return /no runner/i.test(p.message)
-      ? { title: "No runner", text: "Files live on the Space's runner. The owner can attach one.", retry: false, runnerSettings: true }
-      : { title: "The runner changed", text: "The Space's runner was replaced or its token rotated. Try again.", retry: true };
-    case 404: return { title: "Not available", text: "You may no longer be a member of this Space, or this server can't browse files.", retry: false };
+      ? { title: sentence("No runner"), text: "Files live on the Space's runner. The owner can attach one.", retry: false, runnerSettings: true }
+      : { title: sentence("The runner changed"), text: "The Space's runner was replaced or its token rotated. Try again.", retry: true };
+    case 404: return { title: sentence("Not available"), text: "You may no longer be a member of this Space, or this server can't browse files.", retry: false };
     case 422: return subject === "file"
-      ? { title: "Can't open this", text: "It may be missing, not allowed, or not UTF-8 text. Files only opens (and never rewrites) text it can read exactly.", retry: true }
-      : { title: "Can't open this", text: "It may be missing, not allowed, or not that kind of item.", retry: true };
-    case 429: return { title: "The runner is busy", text: "Too many requests are waiting. Try again in a moment.", retry: true };
-    case 504: return { title: "The runner didn't answer", text: "It may be offline or busy. Try again when it's back.", retry: true };
-    case 502: return { title: "The runner's answer was unreadable", text: "Try again. If it keeps happening, update the runner.", retry: true };
-    case 400: return { title: "Can't open this path", text: "Paths stay inside the workspace.", retry: false };
-    default: return { title: "Couldn't load files", text: "Try again in a moment.", retry: true };
+      ? { title: sentence("Can't open this"), text: "It may be missing, not allowed, or not UTF-8 text. Files only opens (and never rewrites) text it can read exactly.", retry: true }
+      : { title: sentence("Can't open this"), text: "It may be missing, not allowed, or not that kind of item.", retry: true };
+    case 429: return { title: sentence("The runner is busy"), text: "Too many requests are waiting. Try again in a moment.", retry: true };
+    case 504: return { title: sentence("The runner didn't answer"), text: "It may be offline or busy. Try again when it's back.", retry: true };
+    case 502: return { title: sentence("The runner's answer was unreadable"), text: "Try again. If it keeps happening, update the runner.", retry: true };
+    case 400: return { title: sentence("Can't open this path"), text: "Paths stay inside the workspace.", retry: false };
+    default: return { title: sentence("Couldn't load files"), text: "Try again in a moment.", retry: true };
   }
 }
 
@@ -228,17 +229,17 @@ export function saveProblem(error: unknown): SaveProblem {
   if (known === "file_changed") return { kind: "conflict" };
   if (known === "conflict_check_unsupported") return { kind: "unchecked" };
   if (known === "file_too_large") {
-    return { kind: "error", problem: { title: "Too large to save", text: "A file can be saved up to 1 MiB.", retry: false } };
+    return { kind: "error", problem: { title: sentence("Too large to save"), text: "A file can be saved up to 1 MiB.", retry: false } };
   }
   if (known === "workspace_path_unavailable") {
-    return { kind: "error", problem: { title: "Couldn't save this file", text: "It may be a folder or a link, not allowed, or not writable.", retry: false } };
+    return { kind: "error", problem: { title: sentence("Couldn't save this file"), text: "It may be a folder or a link, not allowed, or not writable.", retry: false } };
   }
   // No answer, a timeout, a runner swapped while it ran, a server error: the job may have run.
   const status = error instanceof ApiError ? error.status : null;
   const silent = error instanceof ApiError && (error.kind === "timeout" || error.kind === "network");
   if (silent || status === 504 || status === 502 || (status !== null && status >= 500) || (status === 409 && known === "runner_changed")) return { kind: "unknown" };
   const p = filesProblem(problemOf(error));
-  return { kind: "error", problem: { ...p, title: p.title === "Can't open this" ? "Couldn't save this file" : p.title } };
+  return { kind: "error", problem: { ...p, title: p.title === "Can't open this" ? sentence("Couldn't save this file") : p.title } };
 }
 
 /**

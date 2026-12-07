@@ -1,6 +1,7 @@
 // How event kinds and actors are presented: domain mapping only, no styling.
 // Unknown kinds fall back to "neutral" so new server event types still render.
 
+import { sentence } from "../ui/titleCase";
 import type { Tone } from "../ui";
 import type { TaskEnd } from "./activity/taskActivity";
 
@@ -25,7 +26,7 @@ export function toneForEvent(kind: string, actor: string, task?: TaskEnd | null)
 /** A short, readable label for a kind like "runner.result" or "agent_message". */
 export function kindLabel(kind: string): string {
   const label = kind.trim().replace(/[_]+/g, " ");
-  return label || "event";
+  return label || sentence("event");
 }
 
 export type MentionLike = { kind: "agent"; addressedBy?: "classifier" | "schedule" | "reply" | "metro" } | { kind: "user"; id: string };
@@ -34,9 +35,9 @@ export type MentionLike = { kind: "agent"; addressedBy?: "classifier" | "schedul
 export function mentionText(m: MentionLike, myId: string | null): string {
   // Not typed by the sender, so never shown as an "@agent" they wrote. An
   // agent the classifier picked shows like any agent recipient.
-  if (m.kind === "agent" && m.addressedBy === "schedule") return "agent · scheduled prompt";
-  if (m.kind === "agent" && m.addressedBy === "reply") return "agent · reply";
-  if (m.kind === "agent" && m.addressedBy === "metro") return "agent · via Metro";
+  if (m.kind === "agent" && m.addressedBy === "schedule") return "Agent · Scheduled Prompt";
+  if (m.kind === "agent" && m.addressedBy === "reply") return "Agent · Reply";
+  if (m.kind === "agent" && m.addressedBy === "metro") return "Agent · Via Metro";
   if (m.kind === "agent") return "@agent";
   return m.id === myId ? "@you" : `@${m.id}`;
 }
@@ -62,14 +63,22 @@ export function mentionsMe(mentions: readonly MentionLike[] | undefined, myId: s
 /**
  * Who reacted with one emoji: reactor keys are "user:<id>" or "agent:<id>".
  * `count` counts people (the agent is shown separately), `description` is for
- * screen readers.
+ * screen readers. `who` looks names up (never ids): a person reads as their
+ * display name ("Someone" when unavailable), an agent by its name ("an agent"
+ * when unknown).
  */
-export function reactionSummary(reactors: readonly string[], myId: string | null) {
+export function reactionSummary(
+  reactors: readonly string[],
+  myId: string | null,
+  who: { person: (id: string) => string; agent: (id: string) => string },
+) {
   const people = reactors.filter((r) => r.startsWith("user:")).map((r) => r.slice(5));
-  const agent = reactors.some((r) => r.startsWith("agent:"));
+  const agents = reactors.filter((r) => r.startsWith("agent:")).map((r) => r.slice(6));
+  const agent = agents.length > 0;
   const mine = !!myId && people.includes(myId);
-  const others = people.filter((p) => p !== myId);
-  const names = [...(mine ? ["you"] : []), ...others, ...(agent ? ["the agent"] : [])];
+  const others = people.filter((p) => p !== myId).map((p) => who.person(p));
+  const agentNames = [...new Set(agents.map((a) => who.agent(a)))];
+  const names = [...(mine ? ["you"] : []), ...others, ...agentNames];
   const description = names.length === 0 ? "no reactions" : `reacted by ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}`;
   return { count: people.length, mine, agent, description };
 }

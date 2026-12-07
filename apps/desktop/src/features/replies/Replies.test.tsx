@@ -85,8 +85,8 @@ test("creates and reopens the same thread, showing the anchor, count and partici
   // An open thread with no reply adds no "0 replies" under the message.
   await app.wait(50);
   expect(app.shows(`id:replies:${anchor.id}`)).toBe(false);
-  await app.type("id:composer", "Tell me more");
-  await app.press("id:send");
+  await app.type("id:thread-aside >> id:composer", "Tell me more");
+  await app.press("id:thread-aside >> id:send");
   await app.waitFor("text:New agent reply");
   await app.waitFor(`label:/^Open thread, 2 replies/`);
   expect(sends[0]).toMatchObject({ reply_to: anchor.id, text: "Tell me more" });
@@ -110,17 +110,17 @@ test("the anchor isn't quoted again, while replying to another thread message st
   const { app, anchor, sends, f } = await fixture();
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor("id:reply-agent-chip");
-  await app.type("id:composer", "People only please");
+  await app.type("id:thread-aside >> id:composer", "People only please");
   await app.press("id:reply-agent-chip");
   expect(app.shows("id:reply-agent-chip")).toBe(false);
   expect(app.shows("id:composer-reply-quote")).toBe(false);
-  expect(app.value("id:composer")).toBe("People only please");
+  expect(app.value("id:thread-aside >> id:composer")).toBe("People only please");
   await app.press("id:close-thread");
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor(`id:anchor:${anchor.id}`);
   expect(app.shows("id:composer-reply-quote")).toBe(false);
   expect(app.shows("id:reply-agent-chip")).toBe(false);
-  await app.press("id:send");
+  await app.press("id:thread-aside >> id:send");
   await app.waitFor("text:People only please");
   expect(sends[0]).toMatchObject({ reply_to: anchor.id, reply_to_agent: false });
   const reply = f.state.events.get("acme/reply-room")![0]!;
@@ -129,29 +129,29 @@ test("the anchor isn't quoted again, while replying to another thread message st
   await app.waitFor("id:composer-reply-quote");
   expect(app.texts()).toContain("alice · People only please");
   expect(app.shows("id:reply-agent-chip")).toBe(false);
-  await app.type("id:composer", "A follow-up to the reply");
-  await app.press("id:send");
+  await app.type("id:thread-aside >> id:composer", "A follow-up to the reply");
+  await app.press("id:thread-aside >> id:send");
   await app.waitFor("text:Reply to alice · People only please");
 });
 
 test("the thread model picker fits like the room picker at default and narrow widths", async () => {
   const { app, anchor } = await fixture();
-  const pickerFits = async () => {
+  const pickerFits = async (scope?: string) => {
     // The chevron is after both labels, where the trigger used to clip.
-    await app.press("id:composer-model-chevron");
-    await app.waitFor("text:Model for agent turns");
+    await app.press(scope ? `${scope} >> id:composer-model-chevron` : "id:composer-model-chevron");
+    await app.waitFor("text:Model for Agent Turns");
     await app.keyboard.press("escape");
-    await app.waitFor("text:Model for agent turns", { state: "gone" });
+    await app.waitFor("text:Model for Agent Turns", { state: "gone" });
   };
   await pickerFits();
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor("id:thread-aside");
-  await pickerFits();
+  await pickerFits("id:thread-aside");
   await app.drag("id:resize-thread", { x: 120, y: 0 });
-  await pickerFits();
+  await pickerFits("id:thread-aside");
   await app.setViewport(440, 840);
   await app.waitFor("id:thread-dialog");
-  await pickerFits();
+  await pickerFits("id:thread-dialog");
 });
 
 test("an access denial closes the narrow thread immediately; resizing chooses the aside without losing the draft", async () => {
@@ -160,10 +160,10 @@ test("an access denial closes the narrow thread immediately; resizing chooses th
   await app.waitFor("id:thread-dialog");
   expect(app.shows("label:Close thread")).toBe(true);
   expect(app.shows("id:thread-aside")).toBe(false);
-  await app.type("id:composer", "Unsaved thread draft");
+  await app.type("id:thread-dialog >> id:composer", "Unsaved thread draft");
   await app.setViewport(1300, 840);
   await app.waitFor("id:thread-aside");
-  expect(app.value("id:composer")).toBe("Unsaved thread draft");
+  expect(app.value("id:thread-aside >> id:composer")).toBe("Unsaved thread draft");
   await app.setViewport(850, 840);
   await app.waitFor("id:thread-dialog");
   deny();
@@ -180,15 +180,15 @@ for (const width of [1300, 850, 440]) {
     const { app, anchor, f } = await fixture(width);
     await app.press(`id:reply:${anchor.id}`);
     await app.waitFor(pane);
-    await app.type("id:composer", "Tell me more");
-    await app.press("id:send");
+    await app.type(`${pane} >> id:composer`, "Tell me more");
+    await app.press(`${pane} >> id:send`);
     await app.waitFor("text:New agent reply");
     await app.waitFor(`id:replies:${anchor.id}`);
     await app.press("id:reply-thread-actions");
     await app.press("id:reply-thread-delete:reply-room");
     // The confirmation mounts over the thread, in either layout.
     await app.waitFor("id:delete-space-thread-confirm");
-    expect(app.shows("id:delete-space-thread >> text:Delete this thread?")).toBe(true);
+    expect(app.shows("id:delete-space-thread >> text:Delete This Thread?")).toBe(true);
     expect(app.shows("id:delete-space-thread >> text:/The message it replies to stays/")).toBe(true);
     await app.press("id:delete-space-thread-confirm");
     await app.waitFor(pane, { state: "gone" });
@@ -203,13 +203,67 @@ for (const width of [1300, 850, 440]) {
   });
 }
 
-test("a member's Thread options keep Archive but have no Delete", async () => {
+test("a member's thread and room header menus keep Mute and Archive without owner actions", async () => {
   const { app, anchor } = await fixture(1300, "bob");
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor("id:reply-thread-actions");
+  expect(app.shows("id:thread-icon-menu")).toBe(false);
+  expect(app.shows("id:room-icon-menu")).toBe(false);
   await app.press("id:reply-thread-actions");
   await app.waitFor("id:reply-thread-archive:reply-room");
+  expect(app.shows("id:reply-thread-mute:reply-room")).toBe(true);
+  expect(app.shows("id:reply-thread-icon:reply-room")).toBe(false);
   expect(app.shows("id:reply-thread-delete:reply-room")).toBe(false);
+  await app.keyboard.press("escape");
+  await app.press("id:room-header-actions");
+  await app.waitFor("id:room-header-archive:lobby");
+  expect(app.shows("id:room-header-mute:lobby")).toBe(true);
+  expect(app.shows("id:room-header-rename:lobby")).toBe(false);
+  expect(app.shows("id:room-header-icon:lobby")).toBe(false);
+  expect(app.shows("id:room-header-delete:lobby")).toBe(false);
+});
+
+test("opening a reply thread keeps the room composer usable side-by-side and shows a close-to-post affordance when narrow", async () => {
+  const { app, anchor, f, sends } = await fixture(1300);
+  await app.type("id:composer", "Room draft before thread");
+  await app.press(`id:reply:${anchor.id}`);
+  await app.waitFor("id:thread-aside");
+  // Both composers are visible side-by-side with their own drafts.
+  expect(app.shows("id:room-composer >> id:composer")).toBe(true);
+  expect(app.value("id:room-composer >> id:composer")).toBe("Room draft before thread");
+  expect(app.value("id:thread-aside >> id:composer")).toBe("");
+
+  // Type in the thread, then post from the room composer without closing the thread or losing the thread draft.
+  await app.type("id:thread-aside >> id:composer", "Thread draft kept");
+  await app.press("id:room-composer >> id:send");
+  await app.waitFor("text:Room draft before thread");
+  expect(app.shows("id:thread-aside")).toBe(true);
+  expect(app.value("id:thread-aside >> id:composer")).toBe("Thread draft kept");
+  expect(f.state.events.get("acme/lobby")!.some(e => e.text === "Room draft before thread")).toBe(true);
+  expect(sends.length).toBe(0);
+
+  // Sending from the thread composer posts to the thread, not the room.
+  await app.press("id:thread-aside >> id:send");
+  await app.waitFor("id:thread-transcript >> text:Thread draft kept");
+  expect(sends[0]).toMatchObject({ reply_to: anchor.id, text: "Thread draft kept" });
+
+  // Owner thread header has one merged menu (Change icon, Mute, Archive, Delete) and no separate icon menu.
+  expect(app.shows("id:thread-icon-menu")).toBe(false);
+  await app.press("id:reply-thread-actions");
+  await app.waitFor("id:reply-thread-icon:reply-room");
+  expect(app.shows("id:reply-thread-mute:reply-room")).toBe(true);
+  expect(app.shows("id:reply-thread-archive:reply-room")).toBe(true);
+  expect(app.shows("id:reply-thread-delete:reply-room")).toBe(true);
+  await app.keyboard.press("escape");
+
+  // Narrow width: the thread modal covers the room and offers "Close thread to post in #lobby".
+  await app.setViewport(760, 840);
+  await app.waitFor("id:thread-dialog");
+  await app.waitFor("id:close-thread-to-post");
+  expect(app.shows("text:Close thread to post in #lobby")).toBe(true);
+  await app.press("id:close-thread-to-post");
+  await app.waitFor("id:thread-dialog", { state: "gone" });
+  expect(app.shows("id:room-composer >> id:composer")).toBe(true);
 });
 
 test("legacy messages still render and cancelling Forward sends nothing; modern attribution and no-reply activity are visible", async () => {
@@ -299,9 +353,9 @@ test("with a thread pane open, the keyboard reaches the inspector's strip after 
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor(`id:thread-aside >> id:anchor:${anchor.id}`);
   await app.waitFor("id:inspector-fact:runs >> text:No active runs");
-  // Views come in focus order: the thread's composer (its Ask agent) before the strip.
+  // Views come in focus order: the thread's composer (its Ask Agent) before the strip.
   const texts = app.texts();
-  const ask = texts.lastIndexOf("Ask agent");
+  const ask = texts.lastIndexOf("Ask Agent");
   const strip = texts.indexOf("No active runs");
   expect(ask).toBeGreaterThan(-1);
   expect(strip).toBeGreaterThan(ask);

@@ -11,6 +11,7 @@
 // (Reload or Overwrite), never a silent overwrite. Binary and cut files
 // stay preview only, with the reason.
 
+import { sentence } from "../../ui/titleCase";
 import { effect, keymap, localeSettings, signal, untracked } from "nsh";
 import { CHAT_SCOPE } from "../../api/chatRunner";
 import type { FileEntry, FileListing, FilePreview, SpaceCapabilities } from "../../api/inspector";
@@ -109,7 +110,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
   const runner = (): { name: string; online: boolean } | null | undefined => chat()
     ? chatView()?.runner : spaceRunner();
   // The Chat's folder isn't usable yet (stale, runner to update or still to report): say so, ask for nothing.
-  const blocked = () => chat() ? (chatView() ? chatWorkspaceNote() : { title: "Reading your Chat's runner…", text: "", settings: false }) : null;
+  const blocked = () => chat() ? (chatView() ? chatWorkspaceNote() : { title: sentence("Reading your Chat's runner…"), text: "", settings: false }) : null;
   const known = () => chat() ? !!chatView() : !!props.caps?.data;
   const offline = () => known() && !blocked() && (!runner() || !runner()!.online) && !tryAnyway();
   // A Chat's runner view says whether it can check a save (`files_check`); a server that doesn't say is asked anyway, and an older
@@ -187,7 +188,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
     const parts = folder() === "." ? [] : folder().split("/");
     const at = (i: number) => parts.slice(0, i + 1).join("/");
     return [
-      { label: chat() ? "Chat folder" : "Workspace", onPress: parts.length || file() ? () => guarded(() => setFolder(".")) : undefined, testID: "files-crumb:root" },
+      { label: chat() ? "Chat Folder" : "Workspace", onPress: parts.length || file() ? () => guarded(() => setFolder(".")) : undefined, testID: "files-crumb:root" },
       ...parts.map((p, i) => ({ label: p, onPress: i < parts.length - 1 || file() ? () => guarded(() => setFolder(at(i))) : undefined, testID: `files-crumb:${at(i)}` })),
     ];
   };
@@ -202,7 +203,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
       <If when={chat() ? null : !props.caps?.data || props.caps.data.runner ? null : true}>
         <InspectorNote testID="files-no-runner" title="No runner" text="Files live on the Space's runner. The owner can attach one.">
           <If when={props.target.kind === "room" && props.target.owner}>
-            <Action compact testID="files-runner-settings" label="Runner settings" onPress={() => openSpaceSettings(sid(), "runner")} />
+            <Action compact testID="files-runner-settings" label="Runner Settings" onPress={() => openSpaceSettings(sid(), "runner")} />
           </If>
         </InspectorNote>
       </If>
@@ -220,7 +221,7 @@ export function FilesTab(props: { target: Extract<InspectorTarget, { kind: "room
       </If>
       <If when={runner() && offline()}>
         <InspectorNote testID="files-offline" title="The runner is offline" text={`${runner()!.name} isn't connected. Files show up when it's back.`}>
-          <Action compact testID="files-try-anyway" label="Try anyway" onPress={() => tryAnyway.set(true)} />
+          <Action compact testID="files-try-anyway" label="Try Anyway" onPress={() => tryAnyway.set(true)} />
         </InspectorNote>
       </If>
       <If when={!blocked()}>
@@ -263,9 +264,9 @@ function ProblemNote(props: { problem: Problem | FilesProblem; file?: boolean; o
   const p = (): FilesProblem => "title" in props.problem ? props.problem : filesProblem(props.problem, props.file ? "file" : "folder");
   return (
     <InspectorNote testID={props.testID} tone={p().retry ? "danger" : "muted"} title={p().title} text={p().text}>
-      <If when={p().retry}><Action compact testID={`${props.testID}-retry`} label="Try again" onPress={props.onRetry} /></If>
+      <If when={p().retry}><Action compact testID={`${props.testID}-retry`} label="Try Again" onPress={props.onRetry} /></If>
       <If when={p().runnerSettings && props.owner && space()}>
-        <Action compact testID={`${props.testID}-runner`} label="Runner settings" onPress={() => openSpaceSettings(props.spaceId, "runner")} />
+        <Action compact testID={`${props.testID}-runner`} label="Runner Settings" onPress={() => openSpaceSettings(props.spaceId, "runner")} />
       </If>
     </InspectorNote>
   );
@@ -355,20 +356,20 @@ function Detail(props: {
       <Column grow gap={2} pad={2} testID="files-preview">
         <Row align="center" gap={2}>
           <If when={!props.split}>
-            <InspectorButton glyph="back" testID="files-preview-back" accessibilityLabel="Back to folder" tooltip="Back to folder" onPress={props.onBack} />
+            <InspectorButton glyph="back" testID="files-preview-back" accessibilityLabel="Back to Folder" tooltip="Back to Folder" onPress={props.onBack} />
           </If>
           <Column grow><Label variant="strong" lines={1} testID="files-file-name">{name()}</Label></Column>
           <If when={f() && isDirty(f())}><FileTag tone="warning" label="Unsaved" testID="files-unsaved" /></If>
-          <If when={f() && !f()!.editing}><FileTag tone="neutral" label="Read only" testID="files-readonly" /></If>
+          <If when={f() && !f()!.editing}><FileTag tone="neutral" label="Read Only" testID="files-readonly" /></If>
           <If when={f()?.saved && !isDirty(f())}><FileTag tone="success" label="Saved" testID="files-saved" /></If>
         </Row>
         <If when={props.leave}>
           <Banner variant="inline" tone="warning" testID="files-leave" title="Unsaved changes"
             message={`${name()} has changes that aren't saved.`}>
             <ActionBar>
-              <Action compact variant="primary" testID="files-leave-save" label="Save and continue" onPress={() => props.onLeave("save")} />
-              <Action compact variant="destructive" testID="files-leave-discard" label="Discard and continue" onPress={() => props.onLeave("discard")} />
-              <Action compact variant="ghost" testID="files-leave-keep" label="Keep editing" onPress={() => props.onLeave("keep")} />
+              <Action compact variant="primary" testID="files-leave-save" label="Save and Continue" onPress={() => props.onLeave("save")} />
+              <Action compact variant="destructive" testID="files-leave-discard" label="Discard and Continue" onPress={() => props.onLeave("discard")} />
+              <Action compact variant="ghost" testID="files-leave-keep" label="Keep Editing" onPress={() => props.onLeave("keep")} />
             </ActionBar>
           </Banner>
         </If>
@@ -405,7 +406,7 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
         }>
           <Action compact variant="primary" testID="files-save" label="Save" busy={f().saving} busyLabel="Saving…" disabled={!dirty()}
             onPress={() => { void props.onSave(); }} />
-          <Action compact variant={dirty() ? "destructive" : "ghost"} testID="files-discard" label={dirty() ? "Discard changes" : "Done"}
+          <Action compact variant={dirty() ? "destructive" : "ghost"} testID="files-discard" label={dirty() ? "Discard Changes" : "Done"}
             onPress={() => {
               if (dirty()) props.onAsk();
               else discardEdits(props.spaceId, f().path);
@@ -423,7 +424,7 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
           <ActionBar>
             <Action compact variant="primary" testID="files-conflict-reload" label="Reload" onPress={props.onReload} />
             <Action compact variant="destructive" testID="files-conflict-overwrite" label="Overwrite" onPress={() => { void props.onSave(true); }} />
-            <Action compact variant="ghost" testID="files-conflict-keep" label="Keep editing" onPress={() => clearProblem(props.spaceId, f().path)} />
+            <Action compact variant="ghost" testID="files-conflict-keep" label="Keep Editing" onPress={() => clearProblem(props.spaceId, f().path)} />
           </ActionBar>
         </Banner>
       </If>
@@ -432,8 +433,8 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
           message="Metro didn't hear back from the runner, so the file may or may not have been written. Reload to see what's there now (your edits are dropped), or save again: if the first save did land, Metro says the file changed instead of overwriting it.">
           <ActionBar>
             <Action compact variant="primary" testID="files-unknown-reload" label="Reload" onPress={props.onReload} />
-            <Action compact variant="secondary" testID="files-unknown-again" label="Save again" onPress={() => { void props.onSave(); }} />
-            <Action compact variant="ghost" testID="files-unknown-keep" label="Keep editing" onPress={() => clearProblem(props.spaceId, f().path)} />
+            <Action compact variant="secondary" testID="files-unknown-again" label="Save Again" onPress={() => { void props.onSave(); }} />
+            <Action compact variant="ghost" testID="files-unknown-keep" label="Keep Editing" onPress={() => clearProblem(props.spaceId, f().path)} />
           </ActionBar>
         </Banner>
       </If>
@@ -441,7 +442,7 @@ function Open(props: Parameters<typeof Detail>[0] & { file: () => NonNullable<Re
         <Banner variant="inline" tone="warning" testID="files-unchecked" title="This runner can't check for changes"
           message="It's older than Metro 0.7.5, so Metro can't tell whether the file changed since you opened it. Saving replaces whatever is there now.">
           <ActionBar>
-            <Action compact variant="destructive" testID="files-unchecked-overwrite" label="Overwrite anyway" onPress={() => { void props.onSave(true); }} />
+            <Action compact variant="destructive" testID="files-unchecked-overwrite" label="Overwrite Anyway" onPress={() => { void props.onSave(true); }} />
             <Action compact variant="ghost" testID="files-unchecked-cancel" label="Cancel" onPress={() => clearProblem(props.spaceId, f().path)} />
           </ActionBar>
         </Banner>

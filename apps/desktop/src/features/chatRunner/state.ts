@@ -9,6 +9,7 @@
 // Owner only (it's your Chat), so nothing here is shared or sent anywhere
 // but to the server that holds the Chat.
 
+import { sentence } from "../../ui/titleCase";
 import { batch, signal, untracked } from "nsh";
 import type { ChatRunnerView, ChatWorkspaceState } from "../../api/chatRunner";
 import { apiClient, isAborted, onSessionEnd, readHostedAccess, sessionGuard } from "../../store";
@@ -117,24 +118,24 @@ export function chatWorkspaceNote(): { title: string; text: string; settings: bo
   const reason = w.reason ? `${w.reason.charAt(0).toUpperCase()}${w.reason.slice(1)}${/[.!?]$/.test(w.reason) ? "" : "."}` : null;
   switch (w.state) {
     case "ready": return null;
-    case "no_runner": return { title: "Your Chat has no runner", text: "Attach one in Settings to browse its files and run commands.", settings: true };
+    case "no_runner": return { title: sentence("Your Chat has no runner"), text: "Attach one in Settings to browse its files and run commands.", settings: true };
     case "stale_folder": return {
-      title: "The Chat's folder can't be used now",
+      title: sentence("The Chat's folder can't be used now"),
       text: view.folder.kind === "stale" ? `${view.folder.problem} Change the folder or use the default in Settings; Metro won't switch on its own.` : reason ?? "Change the folder or use the default in Settings.",
       settings: true,
     };
-    case "update_required": return { title: "Update the runner", text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
-    case "waiting_for_runner": return { title: "Waiting for the runner", text: reason ?? "The runner hasn't reported yet. Files and tasks show up when it connects.", settings: false };
+    case "update_required": return { title: sentence("Update the runner"), text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
+    case "waiting_for_runner": return { title: sentence("Waiting for the runner"), text: reason ?? "The runner hasn't reported yet. Files and tasks show up when it connects.", settings: false };
   }
 }
 
 /** A 409 code from a Chat files route, as the same notes. */
 export function chatCodeNote(code: string | null): { title: string; text: string; settings: boolean } | null {
   switch (code) {
-    case "runner_not_configured": return { title: "Your Chat has no runner", text: "Attach one in Settings to browse its files.", settings: true };
-    case "stale_folder": return { title: "The Chat's folder can't be used now", text: "Change the folder or use the default in Settings; Metro won't switch on its own.", settings: true };
-    case "update_required": return { title: "Update the runner", text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
-    case "waiting_for_runner": return { title: "Waiting for the runner", text: "The runner hasn't reported yet. Files show up when it connects.", settings: false };
+    case "runner_not_configured": return { title: sentence("Your Chat has no runner"), text: "Attach one in Settings to browse its files.", settings: true };
+    case "stale_folder": return { title: sentence("The Chat's folder can't be used now"), text: "Change the folder or use the default in Settings; Metro won't switch on its own.", settings: true };
+    case "update_required": return { title: sentence("Update the runner"), text: "This runner is too old to use a chosen folder. Update it, then try again.", settings: false };
+    case "waiting_for_runner": return { title: sentence("Waiting for the runner"), text: "The runner hasn't reported yet. Files show up when it connects.", settings: false };
     default: return null;
   }
 }

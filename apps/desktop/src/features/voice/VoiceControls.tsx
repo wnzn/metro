@@ -54,7 +54,7 @@ export function DictationButton(props: { scopeKey: string; spaceId: string | nul
         icon={recording() ? "stop" : "mic"}
         active={recording() || state()?.phase === "ready"}
         accessibilityLabel={recording() ? "Stop recording and transcribe into the message" : state()?.phase === "ready" ? "Close dictation" : "Dictate a message"}
-        tooltip={recording() ? "Stop and transcribe" : "Dictate"}
+        tooltip={recording() ? "Stop and Transcribe" : "Dictate"}
         disabled={props.disabled || state()?.phase === "starting" || state()?.phase === "transcribing"}
         onPress={press}
       />
@@ -78,7 +78,7 @@ export function DictationBar(props: { scopeKey: string; testID?: string }) {
                 <Label variant="caption">Metro sends audio to your speech-to-text endpoint when you press Transcribe or reach the time limit. Cancel before upload to discard it. Your message stays a draft.</Label>
                 <Row gap={2} wrap>
                   <Action compact variant="ghost" label="Cancel" testID={`${id}-consent-cancel`} onPress={() => cancelDictation(props.scopeKey)} />
-                  <Action compact variant="primary" label="Start recording" testID={`${id}-record`} disabled={!!dictationBlock()} onPress={() => ready().start()} />
+                  <Action compact variant="primary" label="Start Recording" testID={`${id}-record`} disabled={!!dictationBlock()} onPress={() => ready().start()} />
                 </Row>
               </Column>
             )}
@@ -110,7 +110,7 @@ export function DictationBar(props: { scopeKey: string; testID?: string }) {
             </If>
             <If when={s().phase === "error"}>
               <If when={setUpMissing()}>
-                <Action compact variant="ghost" testID={`${id}-setup`} label="Set up" onPress={() => openSettings("speech-to-text")} />
+                <Action compact variant="ghost" testID={`${id}-setup`} label="Set Up" onPress={() => openSettings("speech-to-text")} />
               </If>
               <Action compact variant="ghost" testID={`${id}-dismiss`} label="Dismiss" onPress={() => dismissDictation(props.scopeKey)} />
             </If>
@@ -136,7 +136,7 @@ export function ReadAloudButton(props: { messageKey: string; text: string; space
         icon={active() ? "stop" : "volume"}
         active={active()}
         accessibilityLabel={active() ? (reading()?.phase === "loading" ? "Preparing audio. Stop" : "Stop reading aloud") : failed() ? `Read aloud failed: ${failed()}. Try again` : "Read this message aloud"}
-        tooltip={active() ? "Stop" : failed() ? `Couldn't read aloud: ${failed()}` : "Read aloud"}
+        tooltip={active() ? "Stop" : failed() ? `Couldn't Read Aloud: ${failed()}` : "Read Aloud"}
         onPress={() => void readAloud(props.messageKey, props.text, props.spaceId)}
       />
     </If>

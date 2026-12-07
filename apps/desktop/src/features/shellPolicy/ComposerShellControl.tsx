@@ -1,4 +1,5 @@
 import { batch, cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import { sentence } from "../../ui/titleCase";
 import { ApiError } from "../../api/client";
 import type { SpaceRunner } from "../../api/client";
 import { hasComposerShell } from "../../api/shell";
@@ -37,7 +38,7 @@ function optionsFor(shell: ComposerSpaceShell, checking = false): (PolicyOption 
     disabledReason: value === "classify" && changer.kind === "org_admins" ? CLASSIFY_UNAVAILABLE : undefined,
   }));
   return hasOverride && runnerDefaultMode ? [
-    { value: "inherit", label: `Use runner default (${MODE_LABEL[runnerDefaultMode]})`, separated: true, disabled: checking },
+    { value: "inherit", label: `Use Runner Default (${MODE_LABEL[runnerDefaultMode]})`, separated: true, disabled: checking },
     ...items,
   ] : items;
 }
@@ -287,7 +288,7 @@ export function ComposerShellControl(props: { thread?: boolean }) {
         accessibilityLabel={`Agent commands: ${MODE_LABEL[policy().effectiveMode]}. ${policy().composer.canChange
           ? "Change for this Space" : whoCanChange(policy())}`}
         tooltip="Agent commands on this Space's runner"
-        title="Agent commands"
+        title="Agent Commands"
         subtitle={`Shell commands and background tasks on ${policy().runnerName}, for everyone in this Space`}
         options={optionsFor(policy(), reading() || !!readError())}
         open={open()}
@@ -300,7 +301,7 @@ export function ComposerShellControl(props: { thread?: boolean }) {
         busyLabel="Saving…"
         error={problem()}
         footerAction={canEditApprover() ? {
-          label: `Approver: ${approverText(policy())} · change in ${policy().source === "dedicated" ? "Space settings → Runner" : "Settings → Runners"}`,
+          label: sentence(`Approver: ${approverText(policy())} · change in ${policy().source === "dedicated" ? "Space settings → Runner" : "Settings → Runners"}`),
           onPress: editApprover,
         } : undefined}
         footer={[

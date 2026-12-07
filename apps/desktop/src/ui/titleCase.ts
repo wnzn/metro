@@ -36,3 +36,10 @@ export function titleCase(text: string): string {
 
 /** True when `text` is already in Title Case. */
 export const isTitleCase = (text: string) => titleCase(text) === text;
+
+/**
+ * Marks a status fact, empty-state or message that is rendered through a label
+ * or title prop and intentionally stays in sentence case. Identity at run time;
+ * the label check skips it.
+ */
+export const sentence = (text: string): string => text;

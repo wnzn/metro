@@ -102,7 +102,7 @@ test("search covers my Chat and my Spaces only, says it was reranked by Decision
   expect(app.shows("id:search-ranking")).toBe(true);
   expect(text(app)).toContain("Reranked by Decisions");
   expect(text(app)).toContain("Every result was scored by your Decisions connection.");
-  expect(text(app)).not.toContain("Partly reranked");
+  expect(text(app)).not.toContain("Partly Reranked");
   expect(text(app)).toContain("Acme › #lobby");
   expect(text(app)).toContain("Personal Chat");
   expect(app.shows("id:search-partial")).toBe(false);
@@ -164,9 +164,9 @@ test("similarity-only and incomplete answers say so; Index more advances indexin
   await app.waitFor("id:search-partial");
   // Similarity only: the matches are listed, and nothing claims a rerank.
   expect(app.shows("id:search-result:chat:chat:7")).toBe(true);
-  expect(text(app)).toContain("Similarity order");
+  expect(text(app)).toContain("Similarity Order");
   expect(text(app)).toContain("Ordered by embedding similarity only. Decisions didn't rerank these.");
-  expect(text(app)).not.toContain("Partly reranked");
+  expect(text(app)).not.toContain("Partly Reranked");
   expect(text(app)).not.toContain("Reranked by Decisions");
   expect(text(app)).toContain("Incomplete: not everything was searched.");
   expect(text(app)).toContain("120 messages aren't indexed yet. Search again or index more.");
@@ -183,7 +183,7 @@ test("similarity-only and incomplete answers say so; Index more advances indexin
   w.d.partial = false;
   w.d.notice = null;
   await search(app, "deploy");
-  await app.waitFor("text:Partly reranked");
+  await app.waitFor("text:Partly Reranked");
   expect(text(app)).toContain("Decisions scored the top results; the rest follow in similarity order.");
   expect(text(app)).not.toContain("Reranked by Decisions");
   expect(app.shows("id:search-partial")).toBe(false);
@@ -228,15 +228,16 @@ test("a daily 09:00 task in Asia/Manila goes to a chosen room, shows its next fi
   const w = discoveryWorld();
   const app = await signIn(w, "alice", "UTC", NOW);
   await app.press("id:h-schedules");
-  await app.waitFor("text:No scheduled tasks yet");
+  await app.waitFor("text:No scheduled prompts yet");
+  expect(app.shows("id:schedule-new >> text:New Prompt")).toBe(true);
   await app.press("id:schedule-new");
-  await app.waitFor("id:schedule-form");
+  await app.waitFor("id:schedule-form >> text:New Prompt");
   await app.type("id:schedule-name", "Morning summary");
   await app.type("id:schedule-prompt", "Summarise yesterday in the lobby.");
   await app.press("id:schedule-destination");
   await app.press("text:Acme");
   await app.waitFor("text:To: the agent in Acme · #lobby");
-  // A new task starts as a one-time reminder; Repeats gives every day at 09:00, in the device's zone.
+  // A new prompt starts as a one-time reminder; Repeats gives every day at 09:00, in the device's zone.
   await app.press("id:schedule-when:recurring");
   expect(app.value("id:schedule-timezone")).toBe("UTC");
   await app.press("id:schedule-zone:other");
@@ -271,7 +272,7 @@ test("a daily 09:00 task in Asia/Manila goes to a chosen room, shows its next fi
 
   // A zone the server doesn't know: its own reason, and nothing saved.
   await app.press(`id:schedule-edit:${id}`);
-  await app.waitFor("id:schedule-form");
+  await app.waitFor("id:schedule-form >> text:Edit Prompt");
   await app.press("id:schedule-repeat:custom");
   await app.clear("id:schedule-cron");
   await app.type("id:schedule-cron", "30 7 1 * *");
@@ -299,7 +300,7 @@ test("a one-time task in UTC or the device's zone is sent with its offset; past 
   await app.type("id:schedule-prompt", "Remind me about the release.");
   await app.waitFor("id:schedule-once-date"); // once is where a new task starts
   // This device is UTC: the device choice is UTC itself.
-  expect(text(app)).toContain("This device (UTC)");
+  expect(text(app)).toContain("This Device (UTC)");
   await app.press("id:schedule-once-zone:utc");
   await app.clear("id:schedule-once-date");
   await app.type("id:schedule-once-date", "2020-01-01");
@@ -358,7 +359,7 @@ test("pause, resume, history (dispatched is not completed) and delete with confi
 
   await app.waitFor("id:schedule:st11");
   // Already fired, nothing left: the badge says so and there's no "next" line.
-  expect(app.shows("id:schedule:st11 >> text:No more firings")).toBe(true);
+  expect(app.shows("id:schedule:st11 >> text:No More Firings")).toBe(true);
   expect(app.shows("id:schedule-next:st11")).toBe(false);
   expect(app.shows("id:schedule-edit:st11")).toBe(true);
   // Its menu holds History and Delete…, but nothing to pause or resume.
@@ -392,6 +393,7 @@ test("pause, resume, history (dispatched is not completed) and delete with confi
   // Delete… only asks; Cancel keeps the task, and only the confirmation deletes it.
   await taskMenu(app, "st9", "delete");
   await app.waitFor("id:schedule-confirm:st9");
+  expect(app.shows("id:schedule-confirm-delete:st9 >> text:Delete Prompt")).toBe(true);
   expect(w.d.tasks.some((t) => t.id === "st9")).toBe(true);
   await app.press("id:schedule-cancel-delete");
   await app.waitFor("id:schedule-confirm:st9", { state: "gone" });

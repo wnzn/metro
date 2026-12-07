@@ -95,10 +95,14 @@ for Metro in Chat, like writing its name.
 
 In a top-level Space room, **Reply** opens a thread anchored to that
 message. The same message always opens the same thread. Use the reply
-count under the message to return to it. In a thread, **Reply** quotes a
-message there without creating another thread. Anchored reply threads
-inherit membership and the runner from the Space and don't post results
-back to the parent room. They are separate from agent-created threads.
+count under the message to return to it. On wide windows the thread pane
+sits beside the room and the room's own composer stays usable alongside
+it, each keeping its own draft; on narrow windows where the thread covers
+the room, the thread offers **Close thread to post in #room**. In a
+thread, **Reply** quotes a message there without creating another thread.
+Anchored reply threads inherit membership and the runner from the Space
+and don't post results back to the parent room. They are separate from
+agent-created threads.
 
 A text reply to an agent's message explicitly asks that agent even if
 classification is off. Remove the **Replying to** recipient chip to keep
@@ -116,7 +120,7 @@ opens a Chat thread (below).
 
 **Since 0.6.2.** Your personal Chat can have
 threads: separate conversations with Metro, listed under **Chat** in the
-navigation while the Chat is open. Use **New thread** and give it a title,
+navigation while the Chat is open. Use **New Thread** and give it a title,
 or choose **Reply** on a message or reply in the main Chat to open the
 thread for that message; the same message always opens the same thread,
 and the reply count under it leads back. Threads are one level deep.
@@ -160,6 +164,18 @@ Forward copies the text, not its mentions, attachments, reactions or
 replies. Metro shows how many files were omitted. The comment goes first
 as a separate message. Neither message asks an agent or runs classification.
 The server rechecks source and destination access together.
+
+The Forward dialog is a small window sized to its content; a long preview
+scrolls inside it, so Forward and Cancel stay in view. It starts on the Space
+the message is in (or, for a DM, the Space you're viewing or your only
+Space), so you pick just the room. Reply threads are listed as the parent
+room plus the start of the message they answer, such as
+`Workshop › "Release notes plan"`; only the first 20 reply threads get that
+excerpt, the rest read `Workshop › Reply thread`. When the copy is sent,
+screen readers announce **Forwarded to …** and the same text stays visible
+under the header with **Open** (go to the destination, which rechecks your
+access) and **Dismiss**. It disappears after about 10 seconds unless keyboard
+focus is on it.
 
 ## Delete
 
@@ -236,13 +252,19 @@ running in the same thread.
   **Cancel** takes it out of the queue (the message stays and never gets a
   reply). Deleting it does the same. **Stop** ends only the running
   reply; queued messages still run.
-- **Steer:** the message goes into the running reply. Metro adds it to
-  what the model sees at its next step (for example after a tool call)
-  and the message shows **Steered**. If the reply ends before that, the
-  message gets its own reply instead, after any queued ones.
+- **Steer:** the message goes into the running reply. While it waits for
+  the model's next step, it shows **Adding to Metro's reply…**. Metro adds
+  it to what the model sees at its next step (for example after a tool
+  call) and the message shows **Steered**. If the reply ends before that,
+  the message gets its own reply instead, after any queued ones, and notes
+  **Arrived after the reply finished; answered separately**.
 
 **Space rooms and threads.** Your message is posted to everyone at once,
-as always. If it asks an agent that is already working on your own
+as always. While a Space run is working, its activity row shows **Stop**
+(any Stop error appears inline on that row). If a run fails or is stopped,
+its initiator also gets **Retry** beside the activity row in the feed (as
+well as in the inspector's **Runs** tab), starting a fresh run with fresh
+routing. If a message asks an agent that is already working on your own
 message in the same room or thread, it steers that run instead of
 starting a second one, and shows **Steered**. The running run's model
 answers it. A message from someone else, for another agent, or with a
@@ -264,7 +286,7 @@ shell commands require approval.
 **In Spaces, since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
 origin room or thread shows an activity row when Metro records its end
 (`task_ended`), with the outcome, exit code or signal when known, and
-who stopped it when applicable. **Show task** opens its card in the
+who stopped it when applicable. **Show Task** opens its card in the
 verified conversation's inspector while the record is still listed.
 
 For an ordinary completion, Metro delivers the notice to the run that
@@ -322,7 +344,7 @@ bypass. DMs support text, quotes, reactions and forwarding, but have no
 agents, attachments or structured mentions. They are not included in
 search, the Library or Metro in Chat.
 
-**Hide conversation** hides the current history for you only. A new
+**Hide Conversation** hides the current history for you only. A new
 message brings back the conversation, not the history you hid. Once both
 people have hidden all its messages, the conversation and history are
 purged. Hiding doesn't block a person from contacting you.
@@ -415,7 +437,7 @@ these; anyone else, and an unknown thread, gets `404`.
 | Request | Does |
 | --- | --- |
 | `GET /v1/chat/threads` | `{threads}`, most recently active first |
-| `POST /v1/chat/threads` with `{title?}` | Creates a thread (`201`); the title defaults to `New thread` |
+| `POST /v1/chat/threads` with `{title?}` | Creates a thread (`201`); the title defaults to `New Thread` |
 | `POST /v1/chat/events/{eid}/thread` with `{}` | The reply thread of main-Chat `message` or `agent` event `eid`: `201` if created, `200` if it exists; an event in a thread or of another kind gives `409` |
 | `PATCH /v1/chat/threads/{tid}` with `{title}` | Renames it |
 | `DELETE /v1/chat/threads/{tid}` | Deletes it and everything in it: `{deleted: true, events}` |

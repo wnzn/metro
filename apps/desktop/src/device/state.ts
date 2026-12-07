@@ -517,23 +517,23 @@ export function localStep(c: LocalConnection | undefined): LocalStep {
 
 /** A short state of a connection on this computer, for a badge. */
 export function localBadge(c: LocalConnection | undefined): { tone: "success" | "warning" | "danger" | "neutral"; label: string } {
-  if (!c) return { tone: "neutral", label: "Not set up here" };
+  if (!c) return { tone: "neutral", label: "Not Set Up Here" };
   const step = localStep(c);
-  if (step === "signing-in") return { tone: "warning", label: "Signing in…" };
-  if (step === "credentials") return { tone: "warning", label: c.credential === "signed_out" ? "Signed out here" : "Needs a key here" };
-  if (step === "models") return { tone: "warning", label: "Choose models" };
+  if (step === "signing-in") return { tone: "warning", label: "Signing In…" };
+  if (step === "credentials") return { tone: "warning", label: c.credential === "signed_out" ? "Signed Out Here" : "Needs a Key Here" };
+  if (step === "models") return { tone: "warning", label: "Choose Models" };
   switch (c.worker) {
     case "online":
-      return { tone: "success", label: "Serving from here" };
+      return { tone: "success", label: "Serving From Here" };
     case "starting":
       return { tone: "neutral", label: "Starting…" };
     case "unauthorized":
-      return { tone: "danger", label: "Re-pair needed" };
+      return { tone: "danger", label: "Re-Pair Needed" };
     case "error":
-      return { tone: "danger", label: "Error here" };
+      return { tone: "danger", label: "Error Here" };
     case "needs_setup":
-      return { tone: "warning", label: "Needs setup here" };
+      return { tone: "warning", label: "Needs Setup Here" };
     default:
-      return { tone: "warning", label: "Not serving" };
+      return { tone: "warning", label: "Not Serving" };
   }
 }

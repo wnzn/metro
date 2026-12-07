@@ -1,6 +1,7 @@
 import {
   activeSenderNotice, dismissSenderNotice, openSettings, prepareSenderNoticeDraft, senderNoticeIsCurrent,
 } from "../../store";
+import { sentence } from "../../ui/titleCase";
 import type { RoomEvent, SenderNotice as Notice } from "../../store";
 import { Action, Banner, Column, IconButton, Label, Row } from "../../ui";
 import { openSpaceSettings } from "../space/spaceSettingsState";
@@ -46,7 +47,7 @@ function NoticeCard(props: { notice: Notice; focusComposer: (caret: number) => v
               <Label variant="caption">{addressingText(note())}</Label>
               <Row gap={1} wrap>
                 <If when={note().kind === "classification_failed"}>
-                  <Action compact variant="ghost" label="Ask agent" testID={`addressing-note-ask:${id()}`} onPress={ask} />
+                  <Action compact variant="ghost" label="Ask Agent" testID={`addressing-note-ask:${id()}`} onPress={ask} />
                 </If>
                 <Action compact variant="ghost" label="Settings" accessibilityLabel="Open Space preferences"
                   testID={`addressing-note-settings:${id()}`} onPress={() => settingsFor(props.notice, "addressing")} />
@@ -58,7 +59,7 @@ function NoticeCard(props: { notice: Notice; focusComposer: (caret: number) => v
           {(note) => (
             <Column gap={1} testID={`routing-note:${id()}`}>
               <If when={props.notice.destination.kind === "room"}>
-                <Label variant="strong">One agent turn couldn’t start</Label>
+                <Label variant="strong">{sentence("One agent turn couldn’t start")}</Label>
               </If>
               <Label variant="caption">{routingText(note(), props.notice.destination.kind === "room")}</Label>
               <Row>

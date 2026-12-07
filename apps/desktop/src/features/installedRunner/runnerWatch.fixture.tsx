@@ -35,7 +35,7 @@ function WatchFixture() {
       <Label>{`Offer appearances: ${visibleCount()}`}</Label>
       <Label>{`Create choice: ${installedRunnerChoice()?.id ?? "none"}`}</Label>
       <If when={runnerOfferCount()}>
-        <Action testID="dismiss-fixture-offer" label="Not now" onPress={dismissRunnerOffer} />
+        <Action testID="dismiss-fixture-offer" label="Not Now" onPress={dismissRunnerOffer} />
       </If>
       <Action testID="toggle-watchers" label="Toggle watches" onPress={() => active.set(!active())} />
       <Action testID="toggle-runner-settings" label="Toggle runner settings" onPress={() => settings.set(!settings())} />

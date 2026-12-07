@@ -1,4 +1,4 @@
-import { cleanup, effect, signal } from "nsh";
+import { announce, cleanup, effect, signal } from "nsh";
 import { attachCreatedSpaceRunner, installedRunnerChoice, snapshotInstalledRunner } from "../runnersState";
 import { activeSpace, createSpace, creatingSpace, onSessionEnd, onTransientClear, openManage, sessionGuard } from "../store";
 import { Action, Banner, Checkbox, Column, Field, Label, modalOpen } from "../ui";
@@ -24,6 +24,7 @@ export function CreateSpaceForm(props: {
   onCreated?: () => void;
 }) {
   const checked = signal(true);
+  const formError = signal("");
   const offeredInSession = signal<(() => boolean) | null>(null);
   const wasOffered = () => !!offeredInSession()?.();
   const runnerId = () => props.visible !== false ? installedRunnerChoice()?.id ?? null : null;
@@ -41,6 +42,12 @@ export function CreateSpaceForm(props: {
 
   const submit = async () => {
     if (!mounted || props.visible === false || modalOpen() || creatingSpace()) return;
+    if (!props.name().trim()) {
+      formError.set("Space name can't be empty.");
+      announce("Space name can't be empty.");
+      return;
+    }
+    formError.set("");
     const id = runnerId();
     const choice = checked() && id ? snapshotInstalledRunner(id) : null;
     // A previously displayed checked choice can disappear (e.g. Reconnect).
@@ -49,7 +56,13 @@ export function CreateSpaceForm(props: {
     const submitted = revision;
     const submittedModal = modalEpoch;
     const unchanged = () => revision === submitted && modalEpoch === submittedModal && !modalOpen();
+    const onError = (message: string) => {
+      if (!mounted) return;
+      formError.set(message);
+      announce(message);
+    };
     const created = await createSpace(props.name(), wantsRunner ? {
+      onError,
       formIsCurrent: () => mounted && unchanged(),
       async attachRunner(space, scope) {
         const stillConsented = () => unchanged() && scope.mayAttach() &&
@@ -80,19 +93,27 @@ export function CreateSpaceForm(props: {
           });
         }
       },
-    } : undefined);
+    } : { onError });
     if (created && mounted) props.onCreated?.();
   };
 
   return (
     <Column gap={2}>
       <Field testID={props.onboarding ? "onboarding-space-name" : "new-space-name"}
-        accessibilityLabel="New Space name" value={props.name()} onChange={props.setName}
+        accessibilityLabel="New Space name" value={props.name()}
+        onChange={(next) => { formError.set(""); props.setName(next); }}
         placeholder={props.onboarding ? "Name your first Space" : "Space name"}
         autoFocus={!props.onboarding} maxLength={80} onSubmit={() => void submit()} />
+      <If when={formError()}>
+        {(message) => (
+          <Label variant="caption" color="danger" testID={props.onboarding ? "onboarding-space-error" : "new-space-error"}>
+            {message()}
+          </Label>
+        )}
+      </If>
       <If when={runnerId()}>
         <Checkbox testID={props.onboarding ? "onboarding-space-use-runner" : "new-space-use-runner"}
-          label="Use this computer's runner" hint="Agents in this Space can list and read files in its own folder on this computer."
+          label="Use This Computer's Runner" hint="Agents in this Space can list and read files in its own folder on this computer."
           checked={checked()} onChange={(next) => { revision++; checked.set(next); }} />
       </If>
       <If when={choiceMissing()}>
@@ -102,7 +123,8 @@ export function CreateSpaceForm(props: {
         </Label>
       </If>
       <Action testID={props.onboarding ? "onboarding-create-space" : "create-space"}
-        label="Create Space" busyLabel="Creating…" busy={creatingSpace()} variant="primary" onPress={() => void submit()} />
+        label="Create Space" busyLabel="Creating…" busy={creatingSpace()}
+        disabled={!props.name().trim()} variant="primary" onPress={() => void submit()} />
     </Column>
   );
 }

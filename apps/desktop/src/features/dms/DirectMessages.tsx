@@ -9,7 +9,7 @@ import {
 import { PersonAvatar } from "../profile/PersonAvatar";
 import { DirectorySearch } from "./DirectorySearch";
 import { activeDm, dmHiding, dmListError, dms, dmStarting, hideDm, openDm, refreshDmList, startDm } from "./state";
-import { dmMuted, muteItem } from "../../notifications";
+import { clearMuteError, dmMuted, muteError, muteErrorOrigin, muteItem } from "../../notifications";
 import { sidebarMenu } from "../sidebarMenu";
 
 const noticed = new Set<string>();
@@ -62,8 +62,8 @@ export function DirectMessagesSection(props: { visible: boolean; inbox?: boolean
     if (!opened) queueMicrotask(() => addButton?.focus());
   };
   return <Column gap={1} padY={2} testID={props.inbox ? "dm-inbox-list" : "dm-section"}>
-    <SectionHeader label="Direct messages" action={{
-      icon: adding() ? "close" : "plus", label: adding() ? "Cancel new message" : "New message",
+    <SectionHeader label="Direct Messages" action={{
+      icon: adding() ? "close" : "plus", label: adding() ? "Cancel New Message" : "New Message",
       testID: props.inbox ? "inbox-new-dm" : "new-dm", shown: true,
       ref: node => { addButton = node; },
       onPress: () => adding() ? finish() : adding.set(true),
@@ -75,6 +75,10 @@ export function DirectMessagesSection(props: { visible: boolean; inbox?: boolean
       <Banner tone="warning" variant="inline" message={dmListError()}>
         <Row><Action compact variant="ghost" label="Retry" onPress={refreshDmList} /></Row>
       </Banner>
+    </If>
+    <If when={props.inbox && muteError() && muteErrorOrigin() === "dm-inbox" ? muteError() : ""}>
+      {message => <Banner testID="dm-mute-error" tone="danger" variant="inline" message={message()}
+        action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}
     </If>
     <Each of={dms()} key={dm => dm.id}>
       {dm => <DmItem dm={dm()} inbox={props.inbox} fallback={() => addButton}
@@ -103,13 +107,13 @@ function DmItem(props: { dm: DirectMessage; inbox?: boolean; fallback: () => Vie
         accessibilityLabel: `More for ${name()}`, testID: `${prefix}-menu:${id()}`,
         ref: node => { menu = node; },
         items: sidebarMenu({ kind: "dm" }, {
-          mute: muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id())),
+          mute: muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id()), props.inbox ? "dm-inbox" : "sidebar"),
           hide: { id: `${prefix}-hide:${id()}`, onPress: () => { failure.set(""); confirming.set(true); } },
         }),
       }} />
     <If when={confirming()}>
       <ConfirmInline open={confirming()} onOpenChange={confirming.set} testID={`${prefix}-confirm-hide:${id()}`}
-        returnFocus={() => menu} scopeKey={id()} confirmLabel="Hide conversation" title="Hide this conversation?"
+        returnFocus={() => menu} scopeKey={id()} confirmLabel="Hide Conversation" title="Hide This Conversation?"
         message={`${name()} keeps their copy. It comes back if either of you sends a message.`}
         busy={busy()} busyLabel="Hiding…" disabled={!!dmHiding() && !busy()}
         onConfirm={() => {

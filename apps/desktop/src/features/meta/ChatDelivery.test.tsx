@@ -78,11 +78,13 @@ test("Steer sends into the running reply and marks the message once it was deliv
   await app.waitUntil(() => f.sent.length === 1);
   expect(f.sent[0]!.delivery).toBe("steer");
   const id = (f.state.events.get("chat:alice")!.at(-1) as { id: number }).id;
-  // A steer that hasn't been delivered yet isn't called queued.
-  await app.wait(300);
+  // A steer that hasn't been delivered yet shows pending steering, not queued.
+  await app.waitFor(`id:steering:${id}`);
+  expect(app.shows("text:Adding to Metro's reply…")).toBe(true);
   expect(app.shows(`id:queued:${id}`)).toBe(false);
   const marker = f.addChat({ kind: "steered", actor: "agent", text: "", activity: { ...turn(liveId), steered: id } } as any);
   await app.waitFor(`id:steered:${id}`);
+  expect(app.shows(`id:steering:${id}`)).toBe(false);
   // The marker itself is no transcript row, and the reply keeps running.
   expect(app.shows(`id:event:${marker.id}`)).toBe(false);
   expect(app.shows("id:chat-stop")).toBe(true);
@@ -114,6 +116,24 @@ test("a steer the running reply never took shows as queued behind the next turn"
   f.addChat({ kind: "activity", actor: "agent", text: "", activity: turn("chat_sent1", "started") });
   await app.waitFor(`id:queued:${steer}`);
   await app.waitFor(`id:queued:${first}`, { state: "gone" });
+});
+
+test("a steer whose reply finishes before taking it shows the fallback note when answered separately", async () => {
+  const f = setup();
+  const app = await launch(f);
+  await app.waitFor("id:chat-delivery");
+  await app.press("id:chat-delivery:steer");
+  await app.type("id:composer", "late follow-up");
+  await app.submit("id:composer");
+  await app.waitUntil(() => f.sent.length === 1);
+  const id = (f.state.events.get("chat:alice")!.at(-1) as { id: number }).id;
+  await app.waitFor(`id:steering:${id}`);
+  // The running reply finishes without taking the steer; the follow-up starts its own run.
+  f.addChat({ kind: "activity", actor: "agent", text: "", activity: turn(liveId, "completed") });
+  f.addChat({ kind: "activity", actor: "agent", text: "", activity: turn("chat_sent1", "started") });
+  await app.waitFor(`id:steer-fallback:${id}`);
+  expect(app.shows("text:Arrived after the reply finished; answered separately")).toBe(true);
+  expect(app.shows(`id:steering:${id}`)).toBe(false);
 });
 
 test("with nothing running there is no Queue or Steer choice", async () => {

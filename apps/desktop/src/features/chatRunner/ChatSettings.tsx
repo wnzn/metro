@@ -7,12 +7,17 @@
 // Everything here is yours alone: no admin or runner owner can change it.
 // Reads happen when the page opens and after each action, never on a timer.
 
-import { effect, signal } from "nsh";
+import { computed, effect, signal } from "nsh";
 import type { ViewRef } from "nsh";
+import type { BrowserPrefs } from "../../api/browser";
 import type { RegisteredRunner } from "../../api/client";
 import { DESKTOP_ONLY, isWebApp } from "../../platform";
-import { apiClient, openSettings } from "../../store";
+import { settingsAccountScope } from "../../settings";
+import { apiClient, connectedTo, me, openSettings, settingsExtensionAvailable } from "../../store";
 import { Action, Badge, Banner, Column, Label, PageHeader, ProblemNote, Row, SettingRow, SettingsGroup, SettingsPageLayout, SettingsStack, Toggle, ConfirmInline } from "../../ui";
+import { createWebSearchChatPref } from "../../webSearch";
+import { browserPolicyChanging } from "../inspector/browserHost";
+import { MetaSettingsGroups } from "../meta/MetaSettings";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { FolderDialog } from "../space/FolderDialog";
 import { createFolderController, folderRowModel } from "../space/folderState";
@@ -37,10 +42,20 @@ const ENDS = "Live background tasks end, and the folder choice is removed.";
 export function ChatSettings() {
   void loadChatSettings();
   const folder = createFolderController(() => apiClient()!.chatFolderRoutes(), () => folderChanged());
+  const targets = computed(() => {
+    const server = connectedTo();
+    const account = me();
+    return server && account ? [{ server, account }] : [];
+  });
   return (
     <SettingsPageLayout testID="chat-settings" footer={problem() ? <Banner variant="inline" tone="danger" testID="chat-error" message={problem()!} /> : undefined}>
       <SettingsStack>
-        <PageHeader title="Chat" subtitle="The computer and folder your personal Chat's agent works in." />
+        <PageHeader title="Personal Chat" scope={settingsAccountScope()}
+          subtitle="Your personal Chat's Spaces access, web and browser opt-ins, and workspace." />
+        <MetaSettingsGroups />
+        <Each of={targets()} key={(t) => JSON.stringify([t.server, t.account])}>
+          {(t) => <ChatWebBrowserOptIns server={t().server} account={t().account} />}
+        </Each>
         <Banner variant="inline" tone="warning" testID="chat-risk" message={RISK_NOTE} />
         <If when={chatRunnerView()} else={<Loading />}>
           {() => (
@@ -53,6 +68,73 @@ export function ChatSettings() {
         </If>
       </SettingsStack>
     </SettingsPageLayout>
+  );
+}
+
+function ChatWebBrowserOptIns(props: { server: string; account: string }) {
+  const web = createWebSearchChatPref(props.server, props.account);
+  const webSetting = () => { const pref = web.chat(); return pref.phase === "ready" ? pref : null; };
+  const browserPrefs = signal<BrowserPrefs | null>(null);
+  const browserBusy = signal(false);
+  const browserError = signal<string | null>(null);
+  const loadBrowser = async () => {
+    const c = apiClient();
+    if (!c) return;
+    browserError.set(null);
+    try { browserPrefs.set(await c.browserPrefs()); }
+    catch { browserError.set("Couldn't load your browser settings from this server."); }
+  };
+  const setBrowserChat = async (personalChat: boolean) => {
+    const c = apiClient();
+    if (!c || browserBusy()) return;
+    browserBusy.set(true);
+    browserError.set(null);
+    browserPolicyChanging(true);
+    let saved: BrowserPrefs | undefined;
+    try { saved = await c.setBrowserPrefs({ personalChat }); browserPrefs.set(saved); }
+    catch { browserError.set("Couldn't save that. Try again."); }
+    finally { browserPolicyChanging(false, saved); browserBusy.set(false); }
+  };
+  void loadBrowser();
+  return (
+    <SettingsGroup title="Web and Browser" testID="chat-web-browser"
+      description="Control whether your personal Chat agent can use web search and the agent browser.">
+      <SettingRow label="Allow Web Search in Personal Chat"
+        description="Off by default. Lets your Chat agent search and read pages through your online web devices. It doesn't change the computer switch or Space permissions.">
+        <If when={webSetting()} else={<Badge label={web.chat().phase === "loading" ? "Loading" : "Unavailable"} tone="neutral" />}>
+          {(pref) => <Toggle label="Allow Web Search in Personal Chat" testID="websearch-chat-opt-in"
+            checked={pref().enabled} disabled={web.chatBusy()} onChange={(on) => void web.setChat(on)} />}
+        </If>
+      </SettingRow>
+      <If when={web.chat().phase === "unsupported"}>
+        <ProblemNote flush tone="warning" text="This Metro server doesn't support web search in personal Chat yet." testID="websearch-chat-unsupported" />
+      </If>
+      <If when={web.chat().phase === "error"}>
+        <ProblemNote flush text={web.chatError() ?? "Couldn't load the personal Chat setting from this server."} testID="websearch-chat-error"
+          action={<Action label="Reload" testID="websearch-chat-reload" onPress={() => void web.readChat()} />} />
+      </If>
+      <SettingRow label="Allow the Browser in Personal Chat"
+        description="On by default. The Chat agent follows your Agent Browser policy.">
+        <If when={browserPrefs()} else={
+          <If when={browserError()} else={<Badge label="Loading" tone="neutral" />}>
+            <Badge label="Unavailable" tone="neutral" />
+          </If>
+        }>
+          {(p) => <Toggle label="Allow the Browser in Personal Chat" testID="browser-chat-opt-in"
+            checked={p().personalChat} disabled={browserBusy()} onChange={(on) => void setBrowserChat(on)} />}
+        </If>
+      </SettingRow>
+      <If when={browserError()}>
+        {(m) => <ProblemNote flush text={m()} testID="browser-chat-error"
+          action={<Action label="Reload" onPress={() => void loadBrowser()} />} />}
+      </If>
+      <Row padX={4} padY={2} gap={2} wrap>
+        <If when={settingsExtensionAvailable("websearch")}>
+          <Action variant="ghost" label="Open Web Search" testID="chat-open-websearch" onPress={() => openSettings("websearch")} />
+        </If>
+        <Action variant="ghost" label="Open Agent Browser" testID="chat-open-browser" onPress={() => openSettings("browser")} />
+      </Row>
+    </SettingsGroup>
   );
 }
 
@@ -118,7 +200,7 @@ function BuiltInPrompt(props: { runner: RegisteredRunner; locked: boolean }) {
   return (
     <SettingRow label="This Computer's Runner" stacked testID="chat-builtin-prompt" description={BUILTIN_ATTACH_NOTE}>
       <Row gap={2} wrap align="center">
-        <Badge label="Built-in" tone="neutral" variant="outline" />
+        <Badge label="Built-In" tone="neutral" variant="outline" />
         <Badge label={r().presence?.online ? "Online" : "Offline"} tone={r().presence?.online ? "success" : "neutral"} />
         <Action label="Attach This Computer's Runner" testID={`chat-attach:${r().id}`} variant="primary" disabled={props.locked}
           busy={busy() === `attach:${r().id}`} busyLabel="Attaching…" onPress={() => void attachRunner(r().id, false)} />
@@ -136,7 +218,7 @@ function AttachedRunner(props: { runner: NonNullable<ReturnType<typeof chatRunne
       description={runnerPlatformLabel(r().platform)}>
       <Row gap={2} wrap align="center">
         <Badge label={r().visibility === "organization" ? "Organization" : "Personal"} tone="neutral" variant="outline" testID="chat-runner-owner" />
-        <If when={r().builtIn}><Badge label="Built-in" tone="neutral" variant="outline" testID="chat-runner-builtin" /></If>
+        <If when={r().builtIn}><Badge label="Built-In" tone="neutral" variant="outline" testID="chat-runner-builtin" /></If>
         <Badge label={r().online ? "Online" : "Offline"} tone={r().online ? "success" : "neutral"} testID="chat-runner-online" />
         <Action label="Detach" testID="chat-detach" variant="secondary" compact disabled={props.locked}
           viewRef={(node) => { opener = node; }} onPress={() => confirming.set(true)} />
@@ -160,7 +242,7 @@ function Candidate(props: { runner: RegisteredRunner; replaces: boolean; locked:
       description={[runnerPlatformLabel(r().platform), org() ? "An organization runner: its operator can see what your Chat does there." : null].filter(Boolean).join(" ")}>
       <Row gap={2} wrap align="center">
         <Badge label={org() ? "Organization" : "Personal"} tone="neutral" variant="outline" />
-        <If when={r().builtIn}><Badge label="Built-in" tone="neutral" variant="outline" /></If>
+        <If when={r().builtIn}><Badge label="Built-In" tone="neutral" variant="outline" /></If>
         <Badge label={r().presence?.online ? "Online" : "Offline"} tone={r().presence?.online ? "success" : "neutral"} />
         <If when={props.replaces} else={
           <Action label="Attach" testID={id("")} variant="primary" compact disabled={props.locked}

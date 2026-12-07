@@ -25,4 +25,4 @@ export * from "./modelPicker";
 export * from "./composerPolicyTrigger";
 export { CopyBlock, RunnerInstall } from "./runnerInstall";
 export * from "./folderBrowser";
-export { isTitleCase, titleCase } from "./titleCase";
+export { isTitleCase, sentence, titleCase } from "./titleCase";

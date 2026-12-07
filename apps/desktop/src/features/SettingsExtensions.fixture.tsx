@@ -8,7 +8,7 @@ const update = signal(false);
 function AboutFixture() {
   return <PageLayout testID="about-fixture"><PageHeader title="Fixture About" /></PageLayout>;
 }
-registerSettingsPage("about", { Page: AboutFixture, dot: () => update() ? "Update available" : undefined });
+registerSettingsPage("about", { Page: AboutFixture, dot: () => update() ? "Update Available" : undefined });
 
 function Fixture() {
   return (

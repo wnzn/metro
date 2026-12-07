@@ -1728,7 +1728,7 @@ impl<'a> Compiler<'a> {
                 self.push(
                     e.at,
                     key,
-                    "a personal page can't run schedules: a scheduled task writes to your Chat or a \
+                    "a personal page can't run schedules: a scheduled prompt writes to your Chat or a \
                      Space room, and a personal page's buttons only start private runs shown on the page",
                 );
                 return None;
@@ -1736,7 +1736,7 @@ impl<'a> Compiler<'a> {
             spec::action::RUN_SCHEDULE => match s("schedule") {
                 Some(id) if valid_schedule_id(&id) => action.schedule_id = Some(id),
                 Some(_) => {
-                    self.push(e.at, key, "schedule must be a scheduled task id (sch_…)");
+                    self.push(e.at, key, "schedule must be a scheduled prompt id (sch_…)");
                     return None;
                 }
                 None => {

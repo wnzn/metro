@@ -1,4 +1,4 @@
-// What scheduled tasks and search answers say, in words. Pure functions of
+// What scheduled prompts and search answers say, in words. Pure functions of
 // their inputs (plus the Spaces the user belongs to), no UI.
 
 import type { SearchRanking, ScheduleTarget, ScheduledTask } from "../../api/discovery";
@@ -12,7 +12,7 @@ export type SpaceLookup = { spaceName: (spaceId: string) => string | null; roomN
 export function destinationText(target: ScheduleTarget, lookup: SpaceLookup): { text: string; lost: boolean } {
   if (target.kind === "chat") return { text: "Your personal Chat", lost: false };
   const space = lookup.spaceName(target.spaceId);
-  if (!space) return { text: "A Space you're no longer in. Its next firing will be refused and the task paused.", lost: true };
+  if (!space) return { text: "A Space you're no longer in. The prompt will be paused when it next tries to run.", lost: true };
   const room = lookup.roomName(target.spaceId, target.roomId) ?? target.roomId;
   return { text: `${space} · #${room}`, lost: false };
 }
@@ -69,7 +69,7 @@ export function taskState(task: ScheduledTask): TaskState {
 
 export function taskBadge(task: ScheduledTask): { label: string; tone: Tone } {
   const state = taskState(task);
-  if (state === "finished") return { label: "No more firings", tone: "neutral" };
+  if (state === "finished") return { label: "No More Firings", tone: "neutral" };
   return state === "paused" ? { label: "Paused", tone: "neutral" } : { label: "Active", tone: "success" };
 }
 
@@ -121,15 +121,15 @@ export function runStatus(status: string): { label: string; tone: Tone; explain:
     case "dispatched":
       return { label: "Dispatched", tone: "agent", explain: "The agent accepted the prompt. This doesn't mean it succeeded: its answer, or a model or tool error, is in the conversation." };
     case "error":
-      return { label: "Not dispatched", tone: "danger", explain: "Refused before it reached the agent, for example because your model connection can't be used or your device is offline." };
+      return { label: "Not Dispatched", tone: "danger", explain: "Refused before it reached the agent, for example because your model connection can't be used or your device is offline." };
     case "unknown":
       return { label: "Unknown", tone: "warning", explain: "The hand-off didn't answer within 60 seconds. It may still be running and this status may change. It isn't retried." };
     case "missed":
       return { label: "Missed", tone: "warning", explain: "The server wasn't running when it was due. Skipped firings aren't run late." };
     case "cancelled":
-      return { label: "Cancelled", tone: "neutral", explain: "The task was paused, edited or deleted just before it fired." };
+      return { label: "Cancelled", tone: "neutral", explain: "The scheduled prompt was paused, edited or deleted just before it fired." };
     case "revoked":
-      return { label: "Refused: no access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The task was paused and a notice went to your personal Chat." };
+      return { label: "Refused: No Access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The scheduled prompt was paused and a notice went to your personal Chat." };
     case "interrupted":
       return { label: "Interrupted", tone: "warning", explain: "The server stopped during the hand-off, so the prompt may or may not have been posted. It isn't retried." };
     default:
@@ -171,9 +171,9 @@ export function rankingText(ranking: SearchRanking): { label: string; tone: Tone
     case "classifier":
       return { label: "Reranked by Decisions", tone: "success", explain: "Every result was scored by your Decisions connection." };
     case "mixed":
-      return { label: "Partly reranked", tone: "warning", explain: "Decisions scored the top results; the rest follow in similarity order." };
+      return { label: "Partly Reranked", tone: "warning", explain: "Decisions scored the top results; the rest follow in similarity order." };
     case "embeddings":
-      return { label: "Similarity order", tone: "neutral", explain: "Ordered by embedding similarity only. Decisions didn't rerank these." };
+      return { label: "Similarity Order", tone: "neutral", explain: "Ordered by embedding similarity only. Decisions didn't rerank these." };
   }
 }
 

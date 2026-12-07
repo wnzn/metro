@@ -14,6 +14,7 @@
 //   user's. A late answer for a closed viewer, a previous session or a lost
 //   Space is thrown away.
 
+import { sentence } from "../../ui/titleCase";
 import { batch, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
 import { mkdir, readdir, stat, unlink, writeFile } from "fs/promises";
 import proc from "process";
@@ -219,7 +220,7 @@ const selectionCode = (error: unknown) => error instanceof ApiError
   ? (error.details as { code?: string } | undefined)?.code : undefined;
 
 const joinedIds = () => new Set(spaces().map((s) => s.id));
-export const spaceName = (spaceId: string) => spaces().find((s) => s.id === spaceId)?.name ?? "a Space";
+export const spaceName = (spaceId: string) => spaces().find((s) => s.id === spaceId)?.name ?? sentence("a Space");
 const isJoined = (spaceId: string | null) => spaceId === null || spaces().some((s) => s.id === spaceId);
 
 export function scopeLabel(scope: LibraryScope | UploadTarget): string {
@@ -740,16 +741,16 @@ export function clock(ms: number): string {
 
 /** Where a match is, in words. */
 export function locatorText(locator: Locator | null): string {
-  if (!locator) return "From the start";
+  if (!locator) return "From the Start";
   switch (locator.kind) {
     case "page":
       return `Page ${locator.page}`;
     case "time":
       return locator.endMs !== null && locator.endMs > locator.startMs ? `${clock(locator.startMs)}–${clock(locator.endMs)}` : `At ${clock(locator.startMs)}`;
     case "image":
-      return "The whole image";
+      return "The Whole Image";
     case "text":
-      return "Matching section";
+      return "Matching Section";
   }
 }
 

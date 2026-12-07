@@ -41,6 +41,7 @@ import { Action, ActionBar, Badge, Chip, Column, Field, Icon, Label, Modal, Row,
 import { InspectorBody, InspectorSection } from "../../ui/inspector";
 import { runStatusLabel, runTitle, runTone } from "../activity/runs";
 import { roomTree } from "../Sidebar";
+import { nameOf } from "../profile/profileState";
 import { formatTokens } from "./format";
 import { inspectorTarget } from "./state";
 import type { InspectorTarget } from "./state";
@@ -160,7 +161,7 @@ export function RunsTab(props: { target: InspectorTarget; visible: boolean; onLe
             </Label>
           </Column>
           <If when={chat() && !dispatchOpen()}>
-            <Action compact testID="dispatch-new" icon="plus" label="New task" accessibilityLabel="New task for a Space's agent" onPress={() => dispatchOpen.set(true)} />
+            <Action compact testID="dispatch-new" icon="plus" label="New Task" accessibilityLabel="New task for a Space's agent" onPress={() => dispatchOpen.set(true)} />
           </If>
         </Row>
       </Column>
@@ -185,7 +186,7 @@ export function RunsTab(props: { target: InspectorTarget; visible: boolean; onLe
         }>
           {l => (
             <Column gap={4}>
-              <InspectorSection title="This conversation" testID="runs-here">
+              <InspectorSection title="This Conversation" testID="runs-here">
                 <Each of={l().here} key={(run) => run.id}>{card}</Each>
                 <If when={runsLoaded() && l().here.length === 0}>
                   <Label variant="caption" color="muted" testID="runs-here-empty">No runs here yet. Ask an agent in this conversation to start one.</Label>
@@ -202,20 +203,20 @@ export function RunsTab(props: { target: InspectorTarget; visible: boolean; onLe
       </InspectorBody>
       <If when={activeChoice()}>
         {item => (
-          <Modal open size="compact" title="Move task draft" testID="dispatch-move-confirm" onClose={closeChoice}>
+          <Modal open size="compact" title="Move Task Draft" testID="dispatch-move-confirm" onClose={closeChoice}>
             <Column pad={4} gap={3}>
-              <Label heading variant="title">Move this draft?</Label>
+              <Label heading variant="title">Move This Draft?</Label>
               <Label>{`Follow up in ${runDestination(item().run)} instead? Your draft text stays the same. Nothing is sent.`}</Label>
               <Label variant="caption" color="muted">{dispatchRecipient()}</Label>
               <ActionBar>
-                <Action label="Keep draft" testID="dispatch-keep-draft" onPress={closeChoice}
+                <Action label="Keep Draft" testID="dispatch-keep-draft" onPress={closeChoice}
                   viewRef={node => {
                     const active = choice();
                     void node.measure().then(layout => {
                       if (layout && active && choice() === active && props.visible && active.decision.current()) node.focus();
                     });
                   }} />
-                <Action label="Move draft" testID="dispatch-move-draft" variant="primary" disabled={dispatching()} onPress={() => void move(item().decision)} />
+                <Action label="Move Draft" testID="dispatch-move-draft" variant="primary" disabled={dispatching()} onPress={() => void move(item().decision)} />
               </ActionBar>
             </Column>
           </Modal>
@@ -227,8 +228,8 @@ export function RunsTab(props: { target: InspectorTarget; visible: boolean; onLe
 
 /** Task drafts the empty runs list suggests. Nothing names a Space or room: the user picks those. */
 export const TASK_SUGGESTIONS: readonly { label: string; draft: string }[] = [
-  { label: "Summarize a room", draft: "Summarize what happened in this room recently." },
-  { label: "List open work", draft: "List the open tasks here and anything that's blocked." },
+  { label: "Summarize a Room", draft: "Summarize what happened in this room recently." },
+  { label: "List Open Work", draft: "List the open tasks here and anything that's blocked." },
 ];
 
 /**
@@ -312,7 +313,7 @@ function RunCard(props: { run: () => Run; chat: boolean; onFollow: (run: Run, op
         {runTitle(run().task)}
       </Label>
       <Label variant="caption" color="muted">
-        {`Started by ${run().actor === me() ? "you" : run().actor}`}
+        {`Started by ${run().actor === me() ? "you" : nameOf(run().actor)}`}
       </Label>
       <If when={runUsageText(run())}>
         {text => <Label variant="meta" testID={`run-usage:${run().id}`}>{text()}</Label>}
@@ -332,7 +333,7 @@ function RunCard(props: { run: () => Run; chat: boolean; onFollow: (run: Run, op
           <Action
             compact
             testID={`run-follow:${run().id}`}
-            label="Follow up"
+            label="Follow Up"
             accessibilityLabel={destination() ? `Follow up in ${destination()}` : `Look up the follow-up destination${lookupScope()}`}
             viewRef={node => { followButton = node; }}
             onPress={() => props.onFollow(run(), followButton)}
@@ -377,7 +378,7 @@ function Dispatch(props: { verification: string | null; onEdit: () => void; onCl
     <Surface variant="card" pad={3} gap={2} testID="dispatch">
       <Row align="center" gap={2}>
         <Column grow>
-          <Label variant="strong">Send a task to a Space's agent</Label>
+          <Label variant="strong">Send a Task to a Space's Agent</Label>
         </Column>
         {/* Folding the form keeps the draft and the chosen Space and room. */}
         <Action compact testID="dispatch-close" label="Close" variant="ghost" accessibilityLabel="Close the task form (your draft is kept)" onPress={props.onClose} />
@@ -449,7 +450,7 @@ function Dispatch(props: { verification: string | null; onEdit: () => void; onCl
             <Spacer />
             <Action
               testID="dispatch-send"
-              label="Send to agent"
+              label="Send to Agent"
               busyLabel="Sending…"
               busy={dispatching()}
               disabled={!ready()}

@@ -19,7 +19,7 @@ function Harness() {
         <Action label="Alice" testID="h-alice" onPress={() => void connect(BASE, TOKENS.alice)} />
         <Action label="Bob" testID="h-bob" onPress={() => void connect(BASE, TOKENS.bob)} />
         <Action label="Other server" testID="h-other-server" onPress={() => void connect(OTHER, TOKENS.alice)} />
-        <Action label="Sign out" testID="h-sign-out" onPress={() => disconnect()} />
+        <Action label="Sign Out" testID="h-sign-out" onPress={() => disconnect()} />
       </ActionBar>
       <Label>{me() ?? "Signed out"}</Label>
       <If when={rendered()}><Surface variant="card" pad={4} onLaidOut={desktopUpdates.start}><Label>App rendered</Label></Surface></If>

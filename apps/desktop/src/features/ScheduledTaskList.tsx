@@ -1,9 +1,10 @@
-// The list of the user's scheduled tasks: one card each, with when it fires
+// The list of the user's scheduled prompts: one card each, with when it fires
 // next, where it goes and its prompt on one line; Edit, and a More menu for
 // History, Pause or Resume and Delete…. A task's history says "dispatched"
 // (the agent got it) apart from work that finished, which only the
 // conversation shows, and explains each status once.
 
+import { sentence } from "../ui/titleCase";
 import { spaces } from "../store";
 import { Action, ActionsMenu, Badge, Banner, Column, Divider, Icon, Label, Row, SettingRow, SettingsGroup, Surface } from "../ui";
 import type { ActionsMenuItem } from "../ui";
@@ -38,12 +39,12 @@ const lookup: SpaceLookup = {
 
 export function TaskList() {
   return (
-    <SettingsGroup title="Your tasks" description={`Times come from the server. Up to ${MAX_TASKS} tasks; each keeps its last 100 firings.`} testID="schedule-list">
-      <If when={tasks()} else={<SettingRow label={tasksError() ? "Couldn't load your tasks" : "Loading scheduled tasks…"} />}>
+    <SettingsGroup title="Your Prompts" description={`Times come from the server. Up to ${MAX_TASKS} scheduled prompts; each keeps its last 100 firings.`} testID="schedule-list">
+      <If when={tasks()} else={<SettingRow label={tasksError() ? sentence("Couldn't load your prompts") : sentence("Loading scheduled prompts…")} />}>
         {(list) => (
           <Column>
             <If when={list().length === 0}>
-              <SettingRow label="No scheduled tasks yet" description="New task sends a prompt once, or every day, on weekdays, weekly or on a cron schedule." />
+              <SettingRow label={sentence("No scheduled prompts yet")} description="Use New Prompt to schedule a prompt once, daily, on weekdays, weekly, or on a cron schedule." />
             </If>
             <Each of={list()} key={(t) => t.id}>
               {(t) => <TaskCard task={t()} />}
@@ -70,7 +71,7 @@ function TaskCard(props: { task: ScheduledTask }) {
   const menu = (): ActionsMenuItem[] => {
     const task = t();
     const id = task.id;
-    const items: ActionsMenuItem[] = [{ id: `schedule-history:${id}`, label: open() ? "Hide history" : "History", onPress: () => void toggleHistory(id) }];
+    const items: ActionsMenuItem[] = [{ id: `schedule-history:${id}`, label: open() ? "Hide History" : "History", onPress: () => void toggleHistory(id) }];
     const state = taskState(task);
     if (state === "active") items.push({ id: `schedule-pause:${id}`, label: "Pause", disabled: !!busy(), onPress: () => void setEnabled(task, false) });
     if (state === "paused") items.push({ id: `schedule-resume:${id}`, label: "Resume", disabled: !!busy(), onPress: () => void setEnabled(task, true) });
@@ -149,7 +150,7 @@ function TaskCard(props: { task: ScheduledTask }) {
             <Action testID="schedule-cancel-delete" label="Cancel" variant="ghost" onPress={cancelDelete} />
             <Action
               testID={`schedule-confirm-delete:${t().id}`}
-              label="Delete task"
+              label="Delete Prompt"
               busyLabel="Deleting…"
               busy={busy() === `delete:${t().id}`}
               variant="danger"
@@ -162,7 +163,7 @@ function TaskCard(props: { task: ScheduledTask }) {
         <Column padX={4} padY={2} gap={3}>
           <If when={next() && next()!.exact.length > 0}>
             <Column gap={1} testID={`schedule-exact:${t().id}`}>
-              <Label variant="strong">Next firing, exactly</Label>
+              <Label variant="strong">Next Firing, Exactly</Label>
               <Each of={next()!.exact} key={(line) => line}>
                 {(line) => (
                   <Label variant="caption" color="muted">

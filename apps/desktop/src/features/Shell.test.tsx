@@ -135,7 +135,7 @@ test("aliased Settings routes work; optional pages need registration and About e
   await app.waitFor("id:about-fixture");
   expect(app.shows("id:nav-settings:websearch")).toBe(false);
   expect(app.shows("id:nav-settings:about:dot")).toBe(true);
-  expect(app.shows("label:About & Updates, Update available")).toBe(true);
+  expect(app.shows("label:About & Updates, Update Available")).toBe(true);
   await app.press("label:Hide settings sections");
   await app.waitFor("id:rail-settings:about:dot");
 });
@@ -146,12 +146,12 @@ test("the account shows the host once, and its menu copies the server URL and th
   // The host once; not the full URL beside it.
   expect(app.count("text:127.0.0.1:8787")).toBe(1);
   expect(app.texts()).not.toContain(BASE);
-  expect(text(app)).not.toContain("On this device");
+  expect(text(app)).not.toContain("On This Device");
 
   await app.press("id:account-menu");
   await app.waitFor("id:copy-server-url");
   expect(app.shows("id:copy-id")).toBe(true);
-  expect(app.shows("text:Sign out")).toBe(true);
+  expect(app.shows("text:Sign Out")).toBe(true);
   await app.press("id:copy-server-url");
   await app.waitFor("id:account-copied");
   expect(app.clipboard()).toBe(BASE);
@@ -165,9 +165,9 @@ test("the account shows the host once, and its menu copies the server URL and th
   await app.waitFor("id:connect-screen");
 });
 
-test("On this device only for the app-hosted workspace, never from a loopback URL", () => {
+test("On This Device only for the app-hosted workspace, never from a loopback URL", () => {
   expect(serverPlace("http://127.0.0.1:8787", false)).toEqual({ local: false, title: "127.0.0.1:8787", detail: "http://127.0.0.1:8787" });
-  expect(serverPlace("http://127.0.0.1:41234", true).title).toBe("On this device");
+  expect(serverPlace("http://127.0.0.1:41234", true).title).toBe("On This Device");
 });
 
 test("mod+k puts the keyboard focus in the top search box, and nothing else", async () => {
@@ -281,6 +281,7 @@ test("collapsed, the navigation is an icon rail with names on hover; a narrow wi
   expect(app.shows("id:rail-space:acme >> text:A")).toBe(true); // the Space's initial
   expect(app.shows("label:Space Acme")).toBe(true);
   expect(app.shows("label:Library")).toBe(true);
+  expect(app.shows("label:Scheduled Prompts")).toBe(true);
   await app.press("id:rail-space:acme");
   await app.waitFor("text:hello from bob in acme");
   await app.press("id:rail-library");

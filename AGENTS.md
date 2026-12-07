@@ -89,8 +89,15 @@ The rules describe the current source. For the published changes, see
   Opening Archive loads its list even in a visible but inactive window;
   its timed refresh runs only while the app reports that it is active.
   Sidebar and Pages list rows share a permission-filtered menu model:
-  Rename… and Change icon…, Mute / Unmute, Archive / Unarchive, then
+  Rename… and Change Icon…, Mute / Unmute, Archive / Unarchive, then
   any item-specific actions and separated Delete… or Leave Space….
+  Each Space room and each Space thread (agent-made or reply) also has
+  one ⋯ menu in its header, built by `roomMenuItems` from that same model
+  as the sidebar rows, so permissions and order are identical. A room
+  header offers Rename…, Change Icon…, Mute / Unmute, Archive /
+  Unarchive and Delete… (owner only, never the last top-level room); a
+  thread header leaves out Rename… and offers Change Icon…, Mute / Unmute, Archive / Unarchive
+  and Delete… (owner only).
   The More button is keyboard reachable; optional quick actions only
   show with a fine pointer and aren't focus stops on touch.
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
@@ -197,20 +204,20 @@ The rules describe the current source. For the published changes, see
   - **People only** (`@bob`, without an agent recipient from any source).
     It never starts agent work and is never sent to Decisions for an
     addressing or routing decision.
-  - **To a named agent** (its `@handle`, Ask agent with that agent chosen,
+  - **To a named agent** (its `@handle`, Ask Agent with that agent chosen,
     or a text reply to that agent in a thread unless the sender opts out).
     That recipient bypasses classification. Deduplicate it with other
     explicit recipients. A separate generic mention still resolves
     normally. A deleted reply agent is not replaced; the sender gets a
     private notice.
-  - **To the generic agent** (`@agent` or Ask agent without an agent,
+  - **To the generic agent** (`@agent` or Ask Agent without an agent,
     including mixed `@bob @agent`). It starts agent work, with no "was this
     for an agent?" decision. The default agent runs, unless the sender
     opted in to classification in that Space; then one Decisions Choice
     among the agents (with no "no agent" option) picks it. An unsure answer
     runs the default agent. A failed decision shows a visible error, and no
     agent runs for `@agent`.
-  - **Unaddressed** (no mention, Ask agent or agent reply target). By
+  - **Unaddressed** (no mention, Ask Agent or agent reply target). By
     default it's ordinary conversation. Only the sender's opt-in
     classification (below) can start an agent from it.
 
@@ -222,7 +229,7 @@ The rules describe the current source. For the published changes, see
   isn't an identity card. Don't fall back to legacy text inference on a
   server refusal. Manual Dispatch from Chat is an explicit generic request
   to the verified room or thread, with no implicit recipients from its
-  text. Follow up checks the exact destination and doesn't silently change
+  text. Follow Up checks the exact destination and doesn't silently change
   it.
 - **Steering.** A message that would start agent A for sender S where A is
   running a run S started from S's own message is delivered into that run
@@ -236,6 +243,11 @@ The rules describe the current source. For the published changes, see
   and writes a `steered` marker (never a message, history or indexed).
   Anything not delivered when the run ends starts as it would have.
   Inboxes are memory only.
+- **Stop and Retry in the feed.** A Space run's activity row shows Stop
+  while it works; a Stop or Retry error appears inline on that row. Only
+  the run's initiator sees Retry, on a failed or cancelled room run with a
+  retryable trigger message (never a task-wake run); it starts a fresh run
+  with fresh routing, like Retry in the inspector's Runs tab.
 - **Agent replies** are stored whole in Space rooms and threads, personal
   Chat and Chat threads, and Page conversations. A thread's result is
   mirrored whole into its parent room. Don't apply `max_event_text` to
@@ -330,7 +342,7 @@ The rules describe the current source. For the published changes, see
   `dev/notify_sound.py`, Metro's own) and shows system notifications only
   while the app isn't in use, at most 80-character titles and 140-character
   bodies. The web app asks for browser permission only from the explicit
-  **Allow notifications** button in Settings → Notifications.
+  **Allow Notifications** button in Settings → Notifications.
 
 ### Opt-in classification
 
@@ -404,7 +416,7 @@ The rules describe the current source. For the published changes, see
 
 - **Personal Chat is direct.** Send starts the Chat agent, including for
   attachment-only messages; no addressing classifier or marker is needed.
-  **Save note** stores the message without starting a run and overrides
+  **Save Note** stores the message without starting a run and overrides
   text mentions and the legacy `invoke_agent` flag. `infer_addressing`
   remains accepted for compatibility and the one-time Space migration, but
   doesn't control Chat dispatch. Use-case routing remains separate and can
@@ -429,7 +441,7 @@ The rules describe the current source. For the published changes, see
   Space's default. A stale or unusable choice fails visibly and never falls
   back. Chat jobs require `folders_v1` even with no choice. A dedicated
   runner refuses every Chat job.
-  Settings → Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
+  Settings → Personal Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
   MCP, `skill.read` and `workspace.tasks` (on by default), and individual MCP
   servers and skills. Switches never grant unsupported tools and persist
   across detaching. Chat has no `workspace.check` or agent-thread management
@@ -457,10 +469,12 @@ The rules describe the current source. For the published changes, see
   anchor stays as a tombstone while its thread exists. Scheduled prompts
   target the main Chat only.
 - **Metro in Chat** can read and act as the user in their eligible Spaces.
-  The per-account switch is on by default but gated on showing the notice,
+  Its switch and per-Space exclusions are the Spaces in Chat groups of
+  Settings → Personal Chat (the old Metro in Chat page; `metro-chat` opens
+  it). The per-account switch is on by default but gated on showing the notice,
   with per-Space exclusions and live access checks. Space content read goes
   to the model answering Chat, visible to a shared connection's owner.
-  Posts go directly as the user, marked `via Metro`, only to a Space named
+  Posts go directly as the user, marked `Via Metro`, only to a Space named
   in the user's own text. Address exactly one agent: the named one, else
   the agent whose message the post replies to, else the default agent.
   Don't infer recipients from text. A schedule Metro creates may name only
@@ -503,7 +517,7 @@ The rules describe the current source. For the published changes, see
   used; a choice that can't be used fails the run visibly. Nothing ever
   falls back silently to the next step, to another person's connection or
   to `METRO_MODEL` after a connection fails. `METRO_MODEL` is shown as
-  "Server model (operator)", and only to someone with no default chat
+  "Server Model (Operator)", and only to someone with no default chat
   connection.
 - There are two kinds of connection, and docs must keep them apart:
   - **Device connections** (`device-*` providers) run in the user's own
@@ -555,7 +569,7 @@ The rules describe the current source. For the published changes, see
   Accounts are never shared.
 - **Use-case routing** is a separate opt-in, and it decides only which of
   a person's usable chat connections answers. It can run on any run that
-  starts for that person: a named agent, `@agent`, Ask agent, or one
+  starts for that person: a named agent, `@agent`, Ask Agent, or one
   started by classification. An explicit model chosen for that turn and the
   person's per-agent and per-Space models override it, and each person can
   turn it off per Space. With routing off, the person's default chat
@@ -568,7 +582,7 @@ The rules describe the current source. For the published changes, see
   with the owner's key, `custom-*` on an exact
   `METRO_PROVIDER_ALLOWED_BASE_URLS` entry, plain HTTP included) or, since
   0.7.2, device connections
-  (`device-transcription`, `device-speech`; UI "On this computer"). They
+  (`device-transcription`, `device-speech`; UI "On This Computer"). They
   follow every connection rule above: personal, explicit sharing (the
   owner sees borrowers' requests), rechecked on each use, no fallback.
 - Device voice connections call an OpenAI-compatible
@@ -603,7 +617,7 @@ The rules describe the current source. For the published changes, see
   conversation on screen and while `lifecycle()` is active. Automatic speech
   carries the current settings revision, checked with the opt-in before
   provider dispatch, before returning audio and again before playback.
-  Manual Read aloud does not require the opt-in.
+  Manual Read Aloud does not require the opt-in.
 - Recording needs confirmed server support and a configured transcription
   connection. The web app needs a secure context and browser microphone
   APIs; it uses MediaRecorder. The desktop app
@@ -633,7 +647,7 @@ The rules describe the current source. For the published changes, see
   Server dispatch and device claim check the same live scope and bounded
   IDs and text hashes before handing off the request. Stale batches
   reload once without advancing the cursor; a reloaded batch with no
-  surviving inputs can still advance. The Documents & media library is
+  surviving inputs can still advance. The Documents & Media library is
   a separate corpus.
 - **Agent search** (`crate::agent_search`) runs as the run's initiator,
   with only their own message and library indexes, and never indexes
@@ -646,7 +660,7 @@ The rules describe the current source. For the published changes, see
   (`metro:file/<id>`, `metro:room/<space_id>/<room_id>`). No index or model: a short note, never anyone
   else's (Chat's message part keeps its literal-text fallback). The room
   sees the query and counts, never results.
-- **Documents & media** ([docs/library.md](docs/library.md)) holds only
+- **Documents & Media** ([docs/library.md](docs/library.md)) holds only
   files a person **explicitly uploads**, either to their personal library
   (only the uploader sees it, with no admin bypass) or to a Space they're a
   member of (only its current members see it). Metro never scans runner
@@ -673,7 +687,8 @@ The rules describe the current source. For the published changes, see
   - A result with no text excerpt is never labelled reranked by Decisions,
     because Decisions is text only. Files are opened only through an
     authenticated request that runs the access check again.
-- **Scheduled prompts** run once or on a recurrence, in the creator's
+- **Scheduled prompts** (the Scheduled Prompts page; Scheduled tasks
+  until 0.7.5) run once or on a recurrence, in the creator's
   personal Chat or in a Space room, dispatched by the server in an IANA
   time zone. Each occurrence is dispatched at most once, across restarts
   too. On every trigger the server rechecks the creator's membership and
@@ -749,20 +764,20 @@ The rules describe the current source. For the published changes, see
   opt-in) and the policy.
 - **Policy is the person's own** (the browser is on their computer, so they
   alone set and approve it): `off` / `approve` (default, **Ask every
-  time**; legacy `allow` also asks) / `public_always` (**Allow always**,
+  time**; legacy `allow` also asks) / `public_always` (**Allow Always**,
   a new explicit option). A personal default plus per-Space overrides
   (`null` inherits), removed on leaving and with the Space.
   The 0.7.3 upgrade enables the personal Chat browser switch once
   (`browser_chat_default_v073`): old saved Off values cannot be
   distinguished from the old default. Later changes persist; the
   migration changes no browser policy or Space override.
-  **Ask every time** asks per exact site, once per run and host, and
-  separately per tab and run. **Allow always** lets an enabled agent open
+  **Ask Every Time** asks per exact site, once per run and host, and
+  separately per tab and run. **Allow Always** lets an enabled agent open
   public HTTPS and enabled local/private sites without asking, and use the
   person's open tabs, including signed-in tabs. What it types or opens can
   send conversation content to those sites. Private sites can include
   routers, admin consoles and development servers.
-  **Allow for this run** does not save a site. Automatic grants are
+  **Allow for This Run** does not save a site. Automatic grants are
   separate from approvals; recheck policy at delivery, before automatic
   action and at its result. If the desktop can't read the policy, it asks
   for approval before opening instead, keeping existing tabs. Only a
@@ -770,12 +785,12 @@ The rules describe the current source. For the published changes, see
   approved or took over. Per-run grants expire when the run ends. A 0.7.2
   desktop can't load settings with a default of `public_always` and still
   asks per site. No security testing. A scheduled prompt can open public
-  sites without asking under **Allow always** while the app is foregrounded.
+  sites without asking under **Allow Always** while the app is foregrounded.
   Approvals are `browser_approval` /
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
-  minutes; pending ones expire at restart. **Browser settings…** on the
-  card opens Settings → Web Search → Agent Browser without answering it.
+  minutes; pending ones expire at restart. **Browser Settings…** on the
+  card opens Settings → Agent Browser without answering it.
 - Addresses: public HTTPS, or HTTP(S) on an allowed private address
   (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
   userinfo are refused. The address field and `browser_open` accept bare
@@ -786,7 +801,7 @@ The rules describe the current source. For the published changes, see
   restrict requests made by the page.
 - The app's Web tab has a scrolling tab strip, no tab-count cap and no
   automatic eviction. An agent can open multiple tabs in a run. Opened tabs
-  remain after the run. **Take over** pauses agent actions (calls wait up to
+  remain after the run. **Take Over** pauses agent actions (calls wait up to
   20 s, then fail `taken_over`).
   The first automatic page opens the inspector's Web tab.
   Fixed DOM actions check the live origin, document and snapshot in the
@@ -800,7 +815,7 @@ The rules describe the current source. For the published changes, see
   withheld with Local and Private Sites off or unreadable settings. Activity
   shows a count, not titles. `browser_use_tab` follows policy and binds a
   tab only for the run; approving it covers that tab at that origin, never
-  the origin generally. The person can Take over, Resume or Release. The
+  the origin generally. The person can Take Over, Resume or Release. The
   tab stays open on release or run end. An agent that opens a URL after
   borrowing the person's tab opens a new one instead of navigating it.
   Metro doesn't hook a lent page; its console isn't offered for that tab.
@@ -851,8 +866,8 @@ The rules describe the current source. For the published changes, see
   cross-assignment access.
 - A standalone runner without `METRO_WORKSPACE` uses its current
   directory, and refuses `/`.
-- **Space settings** combines General, Members, Runner, Agents and Your
-  preferences. Members can read and change their own preferences; preserve
+- **Space Settings** combines General, Members, Runner, Agents and Your
+  Preferences. Members can read and change their own preferences; preserve
   owner-only management and the old Manage entry to Members. Runner
   attachment and dedicated token issue require an empty slot. Detach,
   revoke and rotate require the reviewed assignment revision; never retry
@@ -860,7 +875,7 @@ The rules describe the current source. For the published changes, see
   superseded assignment. Rotation invalidates claimed work under the old
   credential and can preserve waiting work for the same runner; removing or
   replacing an assignment drops old work rather than transferring it.
-  **Test runner** posts its listing as Runner activity in the open Space
+  **Test Runner** posts its listing as Runner activity in the open Space
   room, not privately in Settings, and never calls a model.
 - **Chosen folders.** The Space owner or Chat owner chooses the assignment's
   folder on any supporting runner (`folders_v1`), guarded by assignment
@@ -890,7 +905,7 @@ The rules describe the current source. For the published changes, see
 #### The desktop's built-in runner
 
 - The desktop app has a personal registered runner built in (no separate
-  install, binary or terminal). It exists only after an explicit Set up for
+  install, binary or terminal). It exists only after an explicit Set Up for
   the signed-in server and account (or, on the app's own local workspace
   only, the installer's marker). It keeps its credential in one mode-600
   file, starts and stops with the app, updates with it, and serves list,
@@ -908,7 +923,7 @@ The rules describe the current source. For the published changes, see
   paths must use an atomic attach-if-empty check, never replace or detach
   assignments (including dedicated tokens or offline runners), and never
   fall back to a replacing route.
-- The app's **Use locally** runs a bundled local server with no token. Its
+- The app's **Use Locally** runs a bundled local server with no token. Its
   owner-only, per-Space, read-only local tools (`workspace.list` /
   `workspace.read`) never stand in for an operator's separately installed
   runner or for the built-in runner.
@@ -1075,7 +1090,7 @@ The rules describe the current source. For the published changes, see
   receiving run separately as untrusted data. Ended rows are listed
   for 24 hours and swept after 7 days by default (independent org settings).
   Sweeping task rows doesn't erase bounded excerpts in task activity.
-- The Space room/thread composer's **Agent commands** control changes only
+- The Space room/thread composer's **Agent Commands** control changes only
   the Space mode or mode override, guards the live assignment/policy revision
   and never decides old approvals or stops running work. Only the
   dedicated Space owner, personal runner owner, or org-runner admin can
@@ -1120,11 +1135,13 @@ The rules describe the current source. For the published changes, see
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
     to the app. A room reads `/v1/runs?space_id=&room_id=` for its
-    active-run count on open, after event changes (at most every 5 s) and
-    on return; it polls the full runs list only while its Runs tab is open.
+    active-run count on open, after event changes (at most every 5 s), on
+    return and shortly (250 ms) after any run ends, so a feed's Retry
+    appears at once; each such read also updates the run list the feed
+    uses. It polls the full runs list only while its Runs tab is open.
     Nothing refreshes while the app isn't in use (`lifecycle()`).
   - Escape closes the checklist, then a thread pane, then the inspector.
-    Compact now is the `/compact` command without a focus and never touches
+    Compact Now is the `/compact` command without a focus and never touches
     the draft.
   - The Web tab lists searches, fetched pages and https links from loaded
     events, loads nothing until pressed, and opens pages in an incognito
@@ -1146,10 +1163,10 @@ The rules describe the current source. For the published changes, see
   (`script-src 'self' 'wasm-unsafe-eval'`, never `'unsafe-inline'`), never
   shadowing `/v1`, `/admin` or `/healthz`. It signs in only to the page's
   origin, with the same bearer token, kept in `sessionStorage`
-  (`localStorage` only with "Remember on this browser", never both),
+  (`localStorage` only with "Remember on This Browser", never both),
   cleared on sign-out or refusal, never logged. The browser chose the
   origin, so there's no plain-HTTP question; plain HTTP to a host that
-  isn't loopback or Tailscale shows "Not secure". It never uses the
+  isn't loopback or Tailscale shows "Not Secure". It never uses the
   launcher bridge, local files or another server: those features are
   hidden or say "Available in the desktop app" (`src/platform.ts`), never a
   control that fails. The web build carries the UI's third-party notices
@@ -1171,12 +1188,39 @@ The rules describe the current source. For the published changes, see
   any still-pending earlier decision as cancelled. The panel announces
   results, respects reduced motion and uses at least 44 px controls on
   narrow screens.
-- **Settings layout and labels.** Settings pages and Space settings tabs
-  share `SettingsPageLayout` with no page-level padding or gap overrides.
-  Use Title Case for page and group titles, row labels, buttons and tabs;
-  descriptions, help and status use sentence case. CI runs
-  `apps/desktop/dev/check-settings-labels.mjs`; maintain its coverage
-  when adding pages or label forms.
+- **Labels and titles (whole app).** Every user-facing title, label,
+  button, tab, menu item, badge and dialog title in the desktop and web app
+  uses Title Case, as `/admin` does; descriptions, help text, status and error
+  messages, placeholders and notices stay sentence case. Small words
+  (`a`, `an`, `the`, `and`, `or`, `for`, `of`, `on`, `in`, `to`, `with`, `at`,
+  `by`) stay lowercase unless first; product and technical terms keep their
+  spelling (`GitHub`, `MCP`); the ellipsis in `Rename…` stays. A picker's
+  placeholder is the text on its closed button, so it is a label. A status
+  or message that reaches the UI through a label or title prop is wrapped
+  in `sentence("…")` (`apps/desktop/src/ui/titleCase.ts`) to say so on
+  purpose. Banner, inspector-note and place-title titles are notices and
+  stay sentence case. Feature components keep using only semantic props.
+  CI runs `apps/desktop/dev/check-settings-labels.mjs` over every
+  non-test file in `apps/desktop/src` and `App.tsx`; maintain its coverage
+  when adding components or label forms.
+- **Settings layout.** Settings pages and Space Settings tabs
+  share `SettingsPageLayout` with no page-level padding or gap overrides
+  (the label rule above also applies to them).
+  - Settings → You holds Profile, Model Connections, Model Choices,
+    Personal Chat (`chat`; the old `metro-chat` alias opens it: Spaces in
+    Chat, Allow Web Search in Personal Chat, Allow the Browser in Personal
+    Chat and the Chat runner and tools), Agent Browser (`browser`; the old
+    `websearch-browser` alias opens it: policy, Local and Private Sites,
+    saved sites and per-Space overrides, listed only for Spaces that have
+    one, plus Add Space Override), Notifications and Runners. This Computer
+    (This Browser on the web) holds only Web Search and Appearance.
+  - Model Choices has one footer Save and Revert for routing, summaries
+    and the media model (changing or clearing an indexed media model asks
+    first). Leaving Model Choices or closing Settings with unsaved changes
+    asks Discard Unsaved Changes?; Space Settings asks the same on Esc, the
+    backdrop, a page switch or Cancel with unsaved agent edits. An agent's
+    picture is sent when the agent is saved, never on choosing it, and Done
+    on a runner token not yet copied asks before discarding it.
 - **Themes and code.** Settings → Appearance → Theme starts with Metro’s
   built-in theme. JSON themes are versioned, allow only keys from
   `theme/theme.json` in their groups, and layer over Metro's defaults.
@@ -1263,7 +1307,7 @@ The rules describe the current source. For the published changes, see
   of the 0.7.1 source, recorded in `docs/acceptance.md`); the 0.7.2
   message bridge passed a local live gate in the same container setup, not on
   physical Linux hardware.
-- **Use locally** and the other features checked in the 0.2.0 Linux
+- **Use Locally** and the other features checked in the 0.2.0 Linux
   candidate are described as verified in that local candidate, never as
   released.
 - **Status:** [docs/system-one.md](docs/system-one.md) tracks each part.

@@ -3,6 +3,82 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.6 release preparation
+
+These are local source checks from 2026-12-07, not a publication record.
+
+### Scheduled Prompts naming (2026-12-07, SET-22, local)
+
+This covers the source after Metro 0.7.5 that renames the scheduling
+screen to **Scheduled Prompts** ([draft notes](released-0.7.6.md#scheduled-prompts-naming)),
+with the fix commit `222c35f`. It isn't a release result.
+
+- `nsh check` passed with NSH 0.6.1. The Settings label guard checked
+  885 labels and 18 `SettingsPageLayout` call sites. Focused desktop
+  suites passed: Discovery 7/7, RoutingSettings 13/13, Pages 53/53,
+  Shell 24/24, Voice 23/23, Schedules 5/5.
+- With Rust 1.98.1, `cargo fmt --all -- --check` and
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`
+  passed, and a locked debug build of the five CI binaries succeeded.
+  In a separate isolated review, `cargo test -p metro-server --lib
+  schedules` passed 37 tests and `cargo test -p metro-server --lib
+  pages::` passed 58.
+- E2e: `schedules`, `pages` and `meta_agent` passed, including the
+  updated assertion on the scheduled-prompt revocation notice. These
+  e2e scripts, which this change doesn't touch, also passed: `smoke`,
+  `threads`, `shell`, `folders`, `chat_runner`, `messaging`,
+  `compaction`, `settings`, `device_connector`, `intelligence`,
+  `library`, `attachments`, `web_search` and `agent_pages`. The
+  updater fixture also passed in isolation
+  (`tests/e2e/updates.py --timeout 120`, the `e2e-test-release` gate).
+  Apart from these and the background-task and Docker runs listed here,
+  no e2e scripts were run for this record. The
+  background-task e2e passed in its legacy, paging, receipts and built-in
+  modes. The `metro-tui` PTY check passed on retry.
+- The Linux Docker server and runner images built locally from the same
+  source. With binaries extracted from those images, the CI Docker
+  task-network e2e passed.
+- **Full desktop suite passed on retry.** The first full isolated NSH
+  run didn't complete because the host disk filled up. After freeing
+  space, a fresh isolated NSH 0.6.1 run with three workers passed: 106/106
+  files, 1,445 tests passed, with 0 failures, errors or skips.
+- **Full Rust workspace passed.** `cargo +1.98.1 test --locked
+  --workspace` passed: 101 reported suites, 1,961 tests passed, 0 failed,
+  4 ignored, including the `meta_agent` integration test.
+  `METRO_SERVER_BIN` pointed at the locked build in the shared Cargo
+  target. An earlier attempt had stopped when the disk filled up.
+- **Browser screenshots.** NSH web builds of base `main` (`75c2082`) and
+  of the revised source were each served by a real `metro-server` with
+  an isolated database and the repository's `scripted_model.py`.
+  Playwright drove Chromium headless shell 145 at 1280×800 in the light
+  theme. Each run captured the sidebar and page with no scheduled prompts,
+  and the create form. In both runs a scheduled prompt was dispatched
+  and the scripted reply appeared in Chat. The four screenshots
+  (`/tmp/opencode/metro-flows/flows-naming/{before,after}/scheduling-{empty,new}.png`)
+  stay local and aren't in the repository. The same Playwright check
+  also passed with the `metro-server` binary and web app taken from the
+  locally built server image.
+- The repository's stock CDP browser runners timed out locally, both
+  for the web app (at `Page.navigate`, on the base and revised builds)
+  and for `/admin`, so they give no result for this change. The
+  Playwright checks above passed.
+
+### Release candidate
+
+- The 0.7.6 workspace and NSH manifest versions agree.
+  `cargo update -w --offline` changed only the ten workspace crate
+  versions in `Cargo.lock`; `python3 -B packaging/release_policy.py
+  version` passed (`version=0.7.6`, `prerelease=false`).
+- `cargo fmt --all -- --check`, `cargo test --locked -p metro-server
+  --lib metro_docs` (22 passed, 0 failed), and the desktop Title Case
+  label guard (`node --experimental-strip-types
+  dev/check-settings-labels.mjs`: 1,911 labels across 258 app files;
+  18 `SettingsPageLayout` pages) passed locally.
+- Updated `packaging/test_ci_runner_routing.py` for the renamed
+  `Check app labels and Settings layout` CI step (10 passed, 0 failed).
+  CI runs the full desktop, Rust, container, web app browser and
+  platform preview gates.
+
 ## Source only: Metro 0.7.5 PR 41 CI follow-up
 
 - Compared the three unattributed file glyphs with the pinned

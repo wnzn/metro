@@ -23,20 +23,20 @@ export function taskStatus(task: BackgroundTask, accepted = false): { label: str
   if (accepted && taskIsLive(state) || state === "stopping") return { label: "Stopping…", tone: "neutral" };
   switch (state) {
     case "starting": return { label: "Starting…", tone: "neutral" };
-    case "running": return task.runnerOffline ? { label: "Runner offline", tone: "warning" } : { label: "Running", tone: "runner" };
-    case "exited": return task.signal !== null ? { label: `Ended · signal ${task.signal}`, tone: "neutral" }
-      : task.exitCode === 0 ? { label: "Finished · exit 0", tone: "success" }
-      : task.exitCode !== null ? { label: `Failed · exit ${task.exitCode}`, tone: "danger" }
+    case "running": return task.runnerOffline ? { label: "Runner Offline", tone: "warning" } : { label: "Running", tone: "runner" };
+    case "exited": return task.signal !== null ? { label: `Ended · Signal ${task.signal}`, tone: "neutral" }
+      : task.exitCode === 0 ? { label: "Finished · Exit 0", tone: "success" }
+      : task.exitCode !== null ? { label: `Failed · Exit ${task.exitCode}`, tone: "danger" }
       : { label: "Ended", tone: "neutral" };
     case "stopped": {
-      if (stopReason === "runner_changed") return { label: "Stopped · runner changed", tone: "warning" };
-      if (stopReason === "runner_shutdown") return { label: "Stopped · runner shut down", tone: "warning" };
+      if (stopReason === "runner_changed") return { label: "Stopped · Runner Changed", tone: "warning" };
+      if (stopReason === "runner_shutdown") return { label: "Stopped · Runner Shut Down", tone: "warning" };
       const who = stoppedBy?.kind === "person" ? stoppedBy.name
         : stoppedBy?.agent?.handle ? `@${stoppedBy.agent.handle}` : stoppedBy?.agent?.name;
       return { label: who ? `Stopped by ${who}` : "Stopped", tone: "neutral" };
     }
-    case "lost": return { label: stopReason === "runner_restarted" ? "Lost · runner restarted"
-      : stopReason === "runner_unreachable" ? "Lost · runner stopped responding" : "Lost · runner no longer has it", tone: "warning" };
+    case "lost": return { label: stopReason === "runner_restarted" ? "Lost · Runner Restarted"
+      : stopReason === "runner_unreachable" ? "Lost · Runner Stopped Responding" : "Lost · Runner No Longer Has It", tone: "warning" };
   }
 }
 
@@ -51,7 +51,7 @@ function runtime(task: BackgroundTask, now: number) {
   return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
 
-const titleOf = (task: BackgroundTask) => task.label || task.command.split(/\r?\n/, 1)[0] || "Background command";
+const titleOf = (task: BackgroundTask) => task.label || task.command.split(/\r?\n/, 1)[0] || "Background Command";
 const roomLabel = (task: BackgroundTask, chat = false) => chat ? task.roomName || "Chat"
   : task.roomName ? (task.thread ? `Thread: ${task.roomName}` : `# ${task.roomName}`) : "Room or thread unavailable";
 
@@ -184,7 +184,7 @@ export function TasksTab(props: {
         onPress: () => void navigate(task(), false),
       });
       if (task().runId && !chat()) out.push({
-        id: "run", kind: "run", label: "Show run", onPress: () => void navigate(task(), true),
+        id: "run", kind: "run", label: "Show Run", onPress: () => void navigate(task(), true),
       });
       return out;
     };
@@ -202,7 +202,7 @@ export function TasksTab(props: {
           {p => (
             <Row align="center" wrap gap={2} testID={`task-stop-error:${id()}`}>
               <Label color="danger" variant="caption">{p().offline ? "Metro didn’t answer the stop request." : "Couldn’t stop this task."}</Label>
-              <Action compact label="Try again" disabled={!appInUse()} testID={`task-stop-retry:${id()}`} onPress={() => void store.stop(id())} />
+              <Action compact label="Try Again" disabled={!appInUse()} testID={`task-stop-retry:${id()}`} onPress={() => void store.stop(id())} />
             </Row>
           )}
         </If>
@@ -233,7 +233,7 @@ export function TasksTab(props: {
           {p => (
             <InspectorNote testID="tasks-error" title="Couldn’t load background tasks" tone="danger"
               text={p().status === 403 || p().status === 404 ? `Background tasks aren’t available in this ${where()}.` : p().message}>
-              <Action compact label="Try again" disabled={store.busy() || !appInUse()} onPress={store.refresh} />
+              <Action compact label="Try Again" disabled={store.busy() || !appInUse()} onPress={store.refresh} />
             </InspectorNote>
           )}
         </If>
@@ -255,13 +255,13 @@ export function TasksTab(props: {
             <InspectorNote title="No background tasks." text="Agents can start commands that keep running, like dev servers, builds or test watchers." />
           </If>
           <If when={groups().here.length || groups().elsewhere.length || page()?.counts.running}>
-            <InspectorSection title="Running here" testID="tasks-here">
+            <InspectorSection title="Running Here" testID="tasks-here">
               <Each of={groups().here} key={t => t.id}>{t => card(t)}</Each>
               <If when={!groups().here.length}>
                 <Label variant="caption" color="muted">{page()?.counts.runningHere ? "More tasks are on later pages." : "No running tasks here."}</Label>
               </If>
             </InspectorSection>
-            <InspectorSection title={chat() ? "Running elsewhere in your Chat" : "Running elsewhere in this Space"} testID="tasks-elsewhere">
+            <InspectorSection title={chat() ? "Running Elsewhere in Your Chat" : "Running Elsewhere in This Space"} testID="tasks-elsewhere">
               <Each of={groups().elsewhere} key={t => t.id}>{t => card(t, true)}</Each>
               <If when={!groups().elsewhere.length}>
                 <Label variant="caption" color="muted">{(page()?.counts.running ?? 0) > (page()?.counts.runningHere ?? 0)
@@ -276,7 +276,7 @@ export function TasksTab(props: {
             </Disclosure>
           </If>
           <If when={page()?.nextCursor}>
-            <Action compact label="Load more" testID="tasks-more" disabled={store.busy() || !appInUse()} onPress={store.loadMore} />
+            <Action compact label="Load More" testID="tasks-more" disabled={store.busy() || !appInUse()} onPress={store.loadMore} />
           </If>
         </If>
       </InspectorBody>

@@ -4,16 +4,26 @@
 
 | Group | Pages |
 | --- | --- |
-| **You** | [Profile](spaces.md#profiles), Model Connections, [Model Choices](system-one.md#use-case-routing), [Metro in Chat](spaces.md#personal-chat), [Notifications](messages.md#unread-and-notifications), [Runners](runners.md), [Chat](#your-chats-runner-and-tools) |
+| **You** | [Profile](spaces.md#profiles), Model Connections, [Model Choices](system-one.md#use-case-routing), [Personal Chat](#your-chats-runner-and-tools), [Agent Browser](web-search.md#the-agent-browser), [Notifications](messages.md#unread-and-notifications), [Runners](runners.md) |
 | **Voice** | [Speech to Text, Text to Speech](voice.md) |
 | **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
+
+**In the source, not released:** **Model Choices** has one **Save** and
+**Revert** footer for routing, conversation summaries and the media model,
+and leaving the page or closing Settings with unsaved changes asks
+**Discard Unsaved Changes?** (**Keep Editing** or **Discard Changes**). In
+**Space Settings**, closing the window (**Esc**, the backdrop or the close
+button) or switching pages with unsaved agent edits asks the same way; an
+agent's picture is applied when you save the agent, not when you choose it;
+and **Done** on a runner token you haven't copied asks before discarding it
+(**Discard Token**).
 
 Open **Settings** from the sidebar. **Model Choices** also holds
 **Documents & Media**, where you choose the media model that indexes and
 searches your files ([library.md](library.md#in-the-desktop-app)). That
 choice was checked in a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). Your account is in the sidebar's account row.
-Its menu offers **Copy server URL**, **Copy ID** and **Sign out**. The
+Its menu offers **Copy Server URL**, **Copy ID** and **Sign Out**. The
 account row was checked in the same native GTK review, and its menu items
 are covered by automated tests. Since then (released in 0.4.0; covered by automated tests only), the account card also shows the connection to the
 server (*Connecting*, *Reconnecting*, or online), and collapsing the
@@ -25,8 +35,10 @@ This page also covers the server settings that operators set behind them.
 
 **Since 0.6.0:**
 
-- **Settings → Metro in Chat** controls [which Spaces Metro may use in
-  Chat](released-0.6.0.md#metro-in-chat).
+- **Settings → Personal Chat** groups your personal Chat opt-ins
+  ([which Spaces Metro may use in Chat](released-0.6.0.md#metro-in-chat),
+  [Web Search](web-search.md) and [Agent Browser](web-search.md#the-agent-browser))
+  with your personal Chat workspace, runner and tools.
 - **Settings → Model Choices → Conversation Summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
   you start. **Space Classification** has a
@@ -36,24 +48,26 @@ This page also covers the server settings that operators set behind them.
 
 ## Adding a connection in Settings → Model Connections
 
-As seen in the 0.2.0 Linux candidate:
+In the current source:
 
 - **Your connections** comes first, with each one's capability, whether
   it's your default, whether it's shared, and whether it runs on this
   device or uses a saved key.
-- **Add a connection** then asks:
-  - **For:** All, Chat, Decisions or Embeddings, which narrows the list.
-  - **Provider:** one dropdown of what this server supports, grouped by
-    vendor and searchable (**Search providers**). Each vendor is one row
-    showing how many ways it can be connected and its capabilities. For
-    example, OpenAI is one row with three ways to connect, covering Chat
-    and Embeddings. Vendor marks are bundled with the app (monochrome SVGs
-    from `@lobehub/icons-static-svg`, MIT) and never fetched over the
-    network.
-  - **Connect <vendor>:** the ways to connect that vendor, each with its
-    capability and a **Choose** button. Ways on your device (your own
-    sign-in or key stays on your computer) are preferred. Ways stored on the
-    server use a key encrypted there.
+- **Add Connection** opens one panel:
+  - **Search providers** narrows the list as you type.
+  - A segmented capability filter with six choices: **All**, **Chat**,
+    **Decisions**, **Embeddings**, **Speech to Text** and **Text to Speech**.
+    A capability the server offers no way for is disabled.
+  - **Providers:** one list, grouped by vendor. Pressing a vendor's heading
+    shows only that vendor; **All Providers** brings the rest back. Under
+    each heading is one row for each way to connect it, with a capability
+    badge and a line on where it runs and who pays. For example, OpenAI has
+    three ways to connect, covering Chat and Embeddings. Vendor marks are
+    bundled with the app (monochrome SVGs from `@lobehub/icons-static-svg`,
+    MIT) and never fetched over the network.
+  - Press a row to choose that way; the form for it follows. Ways on your
+    device (your own sign-in or key stays on your computer) are preferred.
+    Ways stored on the server use a key encrypted there.
 
 The ways map to the provider ids below: the `device-*` kinds run on your
 device, and the others are [server-stored API profiles](#server-stored-api-profiles).
@@ -89,7 +103,7 @@ before it can be the default.
 - If the person has no default chat connection, the run uses the operator's
   `METRO_MODEL` environment model, as before. Pickers show it as **Server
   model (operator)**, and only to people with no default chat connection. If
-  neither exists, Ask agent reports that no model is configured.
+  neither exists, Ask Agent reports that no model is configured.
 - If the chosen connection can't be used (a device that's offline, a key
   that can't be decrypted, a revoked device token, a model that's no longer
   enabled), the run **fails with a clear error**. It never quietly switches
@@ -131,7 +145,7 @@ before it can be the default.
     `chat_models` gives each model's `id`, `display_name` and
     `reasoning_efforts`. `chat_providers` groups the usable chat
     connections by provider for pickers, and `operator_model` is the
-    **Server model (operator)** when it's what Ask agent would use for you
+    **Server Model (Operator)** when it's what Ask Agent would use for you
     (otherwise `null`).
   - Levels are offered for exact model IDs Metro knows (Sign in with
     ChatGPT, and OpenAI or Anthropic API profiles on their standard
@@ -162,7 +176,7 @@ Every connection has one fixed **capability**, set by its provider. You get
 | `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
 | `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional), `device-transcription` (an OpenAI-compatible speech to text endpoint reached from your own computer; since 0.7.2) | [Dictation](voice.md) (since 0.7.1) |
-| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; since 0.7.2) | [Read aloud](voice.md) (since 0.7.1) |
+| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; since 0.7.2) | [Read Aloud](voice.md) (since 0.7.1) |
 
 - A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
@@ -274,7 +288,8 @@ key. The server relays each request to your machine and the answer back.
 > desktop app includes a device bridge that serves device connections while
 > it's open, so there's no separate program or terminal. A packaged smoke of
 > that bridge with the bundled server passed. In the packaged app you pair
-> with **Connect This Device**, and later use **Manage connection**.
+> with **Connect This Device**, and later open the connection's
+> **This Computer…** button.
 > Verified in a packaged Linux build against a local test endpoint
 > ([acceptance](acceptance.md)): you consent before pairing, you never see
 > or enter a device token, only the models you approve are offered, and
@@ -311,7 +326,9 @@ connection's owner can create, replace or revoke it. Creating it again
 replaces the old one, and revoking it or deleting the connection fails that
 connection's pending jobs.
 
-Once paired, the button becomes **Manage connection**. Earlier development
+On a connection that's paired but not served from this computer, the
+button on its row is **Set Up Here**; once this computer serves it, the
+button becomes **This Computer…**. Earlier development
 builds showed a **Set up metro-connector** guide instead. The
 [screenshot](screenshots/settings-device-onboarding.png), retaken on
 2026-11-30 from the source, shows a development build without the launcher right after it
@@ -663,7 +680,7 @@ details page has its **Models** (switches, names, **Make Default**,
 self-hosted endpoints), and its device, key, sharing and delete controls.
 The composer and **Model Choices** use one searchable model picker, grouped
 by provider, that shows each model's name with its id, whose connection it
-is, and the **Server model (operator)** when it applies.
+is, and the **Server Model (Operator)** when it applies.
 
 ## Operator settings
 
@@ -673,7 +690,7 @@ is, and the **Server model (operator)** when it applies.
 | `METRO_PROVIDER_KEY_FILE` | The same value, read from a file. Set only one of the two. The server warns if the file is readable by others, or if it sits beside the database. |
 | `METRO_PROVIDER_ALLOWED_BASE_URLS` | JSON array of the exact custom base URLs people may use, for example `'["https://llm.internal.example/v1"]'` |
 | `METRO_ORG_ADMINS` | JSON array of stable user ids, see [below](#organization-admins) |
-| `METRO_MODEL`, `METRO_MODEL_BASE_URL`, `METRO_MODEL_API_KEY` | The model for people with no default chat connection, shown to them as **Server model (operator)**. It's never used after someone's own connection fails. |
+| `METRO_MODEL`, `METRO_MODEL_BASE_URL`, `METRO_MODEL_API_KEY` | The model for people with no default chat connection, shown to them as **Server Model (Operator)**. It's never used after someone's own connection fails. |
 
 **Without a master key**, nobody can save an API key (`409`), and keyless and
 device connections still work. **If the master key changes or is lost**, saved
@@ -704,17 +721,17 @@ their runs keep using `METRO_MODEL` until they choose a default.
 ## Agent commands and background tasks
 
 **Since Metro 0.7.4.** In a Space room or thread (including a
-reply pane), open **Agent commands** beside the model picker. The control
+reply pane), open **Agent Commands** beside the model picker. The control
 appears when a runner is assigned and the server reports a policy
 revision. It shows the effective mode for foreground shell commands and
 background task starts, on desktop and web:
 
 - **Deny all:** new commands are refused.
-- **Ask every time** (default): each command needs approval.
+- **Ask Every Time** (default): each command needs approval.
 - **Decisions checks:** Decisions checks each command; anything flagged
   or unclear needs approval. Organization runners can't use this mode.
 - **Allow all:** commands run without asking. A built-in runner serving
-  anything other than exactly one Space still uses **Ask every time**.
+  anything other than exactly one Space still uses **Ask Every Time**.
   Since Metro 0.7.5, an attached Chat also counts toward
   that limit.
 
@@ -730,8 +747,8 @@ approver stay in runner Settings; Settings saves don't post a
 conversation row. A mode change neither decides waiting approvals nor
 stops running work.
 
-The Space owner can turn **Background tasks** on or off for each agent
-under **Space settings → Agents**. The switch is on for new agents; a
+The Space owner can turn **Background Tasks** on or off for each agent
+under **Space Settings → Agents**. The switch is on for new agents; a
 one-time upgrade enables it on readable saved lists that already allow
 shell. A supporting runner is still required. In the inspector, use
 **Tasks** or enable its task count in the strip checklist.
@@ -748,7 +765,7 @@ stored in that row.
 
 ## Your Chat's runner and tools
 
-**Since Metro 0.7.5.** **Settings → Chat** sets up the
+**Since Metro 0.7.5.** **Settings → Personal Chat** sets up the
 runner and folder and chooses which tools the agent can use. The same
 settings are in the [API](spaces.md#a-runner-for-your-chat).
 
@@ -797,7 +814,7 @@ again at each call. `GET /v1/chat/runner/tools` gives the reason:
 **Approvals.** Chat uses the runner's default mode; there's no separate mode
 for your Chat. You're the only one who can approve. An approval expires
 after 10 minutes, and stopping the turn or changing the runner or folder
-cancels it. **Always allow** on the built-in runner works only while it has
+cancels it. **Allow All** on the built-in runner works only while it has
 exactly one attachment, and your Chat counts as one.
 
 **Network in the Docker sandbox.** Foreground commands have no network.
@@ -893,7 +910,7 @@ Dark, Light and System still apply inside the theme you use.
     output in a bounded, copyable code view, the reasoning summaries, and
     any failure as one sentence with the technical text under **Details**.
 - Demo never calls a model. Its call and listing show as one collapsed
-  *Runner activity* group.
+  *Runner Activity* group.
 - People's messages, the agent's replies, errors and reactions always stay
   visible, including messages posted while a turn is running.
 

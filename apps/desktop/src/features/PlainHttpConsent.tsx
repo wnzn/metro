@@ -18,7 +18,7 @@ export function PlainHttpConsent(props: {
       <Banner variant="inline" tone="warning" testID={props.testID} message={plainHttpWarning(props.baseUrl)} />
       <Row gap={2} justify="end">
         <Action testID={`${props.testID}:cancel`} label="Cancel" variant="secondary" onPress={props.onCancel} viewRef={(node) => props.cancelRef?.(node)} />
-        <Action testID={`${props.testID}:accept`} label="Connect anyway" variant="destructive" onPress={props.onAccept} />
+        <Action testID={`${props.testID}:accept`} label="Connect Anyway" variant="destructive" onPress={props.onAccept} />
       </Row>
     </Column>
   );

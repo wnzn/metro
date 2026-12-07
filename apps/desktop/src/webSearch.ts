@@ -49,6 +49,54 @@ export function providerSettings(rows: readonly WebProviderRow[], id: WebProvide
   return list;
 }
 
+export function createWebSearchChatPref(server: string, account: string) {
+  const sameSession = sessionGuard();
+  const client = apiClient();
+  let mounted = true;
+  cleanup(() => { mounted = false; });
+  const current = () => mounted && sameSession() && connectedTo() === server && me() === account;
+  const chat = signal<Chat>({ phase: "loading" });
+  const chatBusy = signal(false);
+  const chatError = signal<string | null>(null);
+
+  async function readChat() {
+    if (!client || !current() || chatBusy()) return;
+    chat.set({ phase: "loading" });
+    chatError.set(null);
+    try {
+      const enabled = await client.webSearchChatPref();
+      if (current()) chat.set(enabled === null ? { phase: "error" } : { phase: "ready", enabled });
+    } catch (error) {
+      if (current()) chat.set({ phase: error instanceof ApiError && error.status === 404 ? "unsupported" : "error" });
+    }
+  }
+  void readChat();
+
+  async function setChat(enabled: boolean) {
+    if (!client || !current() || chatBusy() || chat().phase !== "ready") return;
+    chatBusy.set(true);
+    chatError.set(null);
+    try {
+      const confirmed = await client.setWebSearchChatPref(enabled);
+      if (!current()) return;
+      if (confirmed !== enabled) throw new Error("unconfirmed");
+      chat.set({ phase: "ready", enabled: confirmed });
+      announce(`Web search in personal Chat is ${confirmed ? "on" : "off"}.`);
+    } catch {
+      if (current()) {
+        const message = "Metro couldn't confirm the personal Chat change. Reload the setting to check what was saved.";
+        chat.set({ phase: "error" });
+        chatError.set(message);
+        announce(message);
+      }
+    } finally {
+      if (current()) chatBusy.set(false);
+    }
+  }
+
+  return { chat, chatBusy, chatError, readChat, setChat };
+}
+
 export function createWebSearchSettings(server: string, account: string) {
   const sameSession = sessionGuard();
   const client = apiClient();
@@ -74,9 +122,6 @@ export function createWebSearchSettings(server: string, account: string) {
   const canRefresh = computed(() => binding() === "ready");
   const canTest = computed(() => webSearchBinding(server, account)?.generation !== undefined);
   const localMessage = signal<Message | null>(null);
-  const chat = signal<Chat>({ phase: "loading" });
-  const chatBusy = signal(false);
-  const chatError = signal<string | null>(null);
 
   const say = (text: string, tone: Message["tone"] = "success") => {
     localMessage.set({ text, tone });
@@ -181,44 +226,9 @@ export function createWebSearchSettings(server: string, account: string) {
     try { await readLocal(); } finally { if (current()) localBusy.set(false); }
   }
 
-  async function readChat() {
-    if (!client || !current() || chatBusy()) return;
-    chat.set({ phase: "loading" });
-    chatError.set(null);
-    try {
-      const enabled = await client.webSearchChatPref();
-      if (current()) chat.set(enabled === null ? { phase: "error" } : { phase: "ready", enabled });
-    } catch (error) {
-      if (current()) chat.set({ phase: error instanceof ApiError && error.status === 404 ? "unsupported" : "error" });
-    }
-  }
-  void readChat();
-
-  async function setChat(enabled: boolean) {
-    if (!client || !current() || chatBusy() || chat().phase !== "ready") return;
-    chatBusy.set(true);
-    chatError.set(null);
-    try {
-      const confirmed = await client.setWebSearchChatPref(enabled);
-      if (!current()) return;
-      if (confirmed !== enabled) throw new Error("unconfirmed");
-      chat.set({ phase: "ready", enabled: confirmed });
-      announce(`Web search in personal Chat is ${confirmed ? "on" : "off"}.`);
-    } catch {
-      if (current()) {
-        const message = "Metro couldn't confirm the personal Chat change. Reload the setting to check what was saved.";
-        chat.set({ phase: "error" });
-        chatError.set(message);
-        announce(message);
-      }
-    } finally {
-      if (current()) chatBusy.set(false);
-    }
-  }
-
   const ok = (text: string): Message => ({ tone: "success", text });
   return {
-    phase, local, busy, canRefresh, canTest, localMessage, chat, chatBusy, chatError, refresh, readChat, setChat,
+    phase, local, busy, canRefresh, canTest, localMessage, refresh,
     update: (data: WebUpdate, text: string) => mutateLocal((b) => b.updateWebSearch(data), () => ok(text), "Metro couldn't confirm the web search change. Check the current settings before trying again."),
     saveKey: (id: WebProvider, key: string) => mutateLocal((b) => b.setWebSearchKey(id, key),
       () => ok(`Saved your ${WEB_PROVIDERS[id]} key on this computer.`), `Couldn't save the ${WEB_PROVIDERS[id]} key. Check it and enter it again.`),

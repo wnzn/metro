@@ -373,7 +373,7 @@ fn bad(m: impl Into<String>) -> ScheduleError {
     ScheduleError::BadRequest(m.into())
 }
 
-const NO_TASK: &str = "no such scheduled task";
+const NO_TASK: &str = "no such scheduled prompt";
 
 fn check_name(name: &str) -> Result<String, ScheduleError> {
     let name = name.trim();
@@ -464,7 +464,7 @@ pub fn parse_schedule(input: &ScheduleIn, now: DateTime<Utc>) -> Result<Schedule
             let cron = CronExpr::parse(expression).map_err(bad)?;
             if cron.min_spacing_minutes() < MIN_INTERVAL_MINUTES {
                 return Err(bad(format!(
-                    "a recurring task may fire at most every {MIN_INTERVAL_MINUTES} minutes"
+                    "a recurring prompt may fire at most every {MIN_INTERVAL_MINUTES} minutes"
                 )));
             }
             if cron.next_after(timezone, now).is_none() {
@@ -675,7 +675,7 @@ pub fn create_task(
     )?;
     if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_TASKS_PER_USER {
         return Err(ScheduleError::Conflict(format!(
-            "scheduled task limit reached ({MAX_TASKS_PER_USER})"
+            "scheduled prompt limit reached ({MAX_TASKS_PER_USER})"
         )));
     }
     let (space, room) = match &target {
@@ -764,7 +764,7 @@ pub fn update_task(
         let next = schedule.next_after(now);
         if next.is_none() && matches!(schedule, Schedule::Once { .. }) {
             return Err(bad(
-                "this one-time task's time has passed; set a new schedule.at to enable it",
+                "this one-time prompt's time has passed; set a new schedule.at to enable it",
             ));
         }
         next
@@ -802,7 +802,7 @@ pub fn update_task(
     )?;
     if changed == 0 {
         return Err(ScheduleError::Conflict(
-            "the task changed while it was being edited; try again".to_owned(),
+            "the scheduled prompt changed while it was being edited; try again".to_owned(),
         ));
     }
     let task = get_task(&tx, id)?.context("reading the edited task")?;
@@ -1091,14 +1091,14 @@ async fn fire(
         .call(move |db| Ok(get_task(&db.lock(), &task_id)?))
         .await?;
     let Some(task) = task else {
-        return Ok(Outcome::Cancelled("the task was deleted before dispatch"));
+        return Ok(Outcome::Cancelled("the prompt was deleted before dispatch"));
     };
     if !task.enabled {
-        return Ok(Outcome::Cancelled("the task was paused before dispatch"));
+        return Ok(Outcome::Cancelled("the prompt was paused before dispatch"));
     }
     if task.revision != claim.revision {
         return Ok(Outcome::Cancelled(
-            "the task was edited after this occurrence was claimed; it was not sent",
+            "the prompt was edited after this occurrence was claimed; it was not sent",
         ));
     }
     let (owner, target) = (task.owner_id.clone(), task.target.clone());
@@ -1110,12 +1110,12 @@ async fn fire(
         Access::Ok => {}
         Access::NoSpace => {
             return Ok(Outcome::Revoked(
-                "the owner is no longer a member of the task's Space; the task was paused",
+                "the owner is no longer a member of the prompt's Space; the prompt was paused",
             ));
         }
         Access::NoRoom => {
             return Ok(Outcome::Revoked(
-                "the task's room no longer exists in its Space; the task was paused",
+                "the prompt's room no longer exists in its Space; the prompt was paused",
             ));
         }
     }
@@ -1193,7 +1193,7 @@ fn revoke(db: &Db, claim: &Claim, detail: &str) -> anyhow::Result<()> {
     };
     if let Some(task) = task {
         let text = format!(
-            "Scheduled task \"{}\" did not run at {}: {detail}.",
+            "Scheduled prompt \"{}\" did not run at {}: {detail}.",
             task.name,
             rfc3339(claim.due_at)
         );
@@ -1252,7 +1252,7 @@ pub(crate) async fn process_claims(
         let outcomes = futures::future::join_all(claims.iter().map(|claim| async move {
             let outcome = match fire(state, claim, submit, timeout).await {
                 Ok(o) => o,
-                Err(e) => Outcome::Error(format!("checking the task failed: {e:#}")),
+                Err(e) => Outcome::Error(format!("checking the scheduled prompt failed: {e:#}")),
             };
             (claim.clone(), outcome)
         }))
@@ -1334,26 +1334,26 @@ pub(crate) fn claim_now_in(
     let task = get_owned(conn, owner, id)?;
     if expected_revision.is_some_and(|r| r != task.revision) {
         return Err(ScheduleError::Conflict(
-            "the task changed since it was shown; review it and try again".to_owned(),
+            "the scheduled prompt changed since it was shown; review it and try again".to_owned(),
         ));
     }
     if let Some(sid) = required_space
         && task.target.as_ref().is_none_or(|(s, _)| s != sid)
     {
         return Err(ScheduleError::Conflict(
-            "this task doesn't run in this Space".to_owned(),
+            "this scheduled prompt doesn't run in this Space".to_owned(),
         ));
     }
     match access_in(conn, owner, &task.target)? {
         Access::Ok => {}
         Access::NoSpace => {
             return Err(ScheduleError::Conflict(
-                "you're no longer a member of this task's Space; it can't run".to_owned(),
+                "you're no longer a member of this prompt's Space; it can't run".to_owned(),
             ));
         }
         Access::NoRoom => {
             return Err(ScheduleError::Conflict(
-                "this task's room no longer exists; it can't run".to_owned(),
+                "this prompt's room no longer exists; it can't run".to_owned(),
             ));
         }
     }

@@ -428,7 +428,7 @@ export const isDeviceConnection = (c: ProviderConnection) => (providerById(c.pro
 export const connectionCapability = (c: ProviderConnection): Capability => c.capability ?? providerById(c.providerId)?.capability ?? "chat";
 
 export const CAPABILITY_LABEL: Record<Capability, string> = { chat: "Chat", system_one: "Decisions", embeddings: "Embeddings",
-  transcription: "Speech to text", speech: "Text to speech" };
+  transcription: "Speech to Text", speech: "Text to Speech" };
 /** What a default of each capability is used for, in a sentence. */
 export const CAPABILITY_USE: Record<Capability, string> = {
   chat: "answers and tool turns of runs you start",
@@ -512,7 +512,7 @@ export async function createConnection(body: NewProviderConnection, opts: { fetc
     if (device && packaged()) {
       // In-app setup: nothing is issued until the user agrees to pair this computer.
       if (onProvidersPage()) reveal({ kind: "device", reason: "created", connectionId: created.id, connectionName: created.name, providerId: created.providerId, token: null });
-      else providerNotice.set(`“${created.name}” was added. Open it and press Set up on this computer.`);
+      else providerNotice.set(`“${created.name}” was added. Open it and press Set Up Here.`);
       void loadDeviceStatus(created.id);
     } else if (device) {
       try {

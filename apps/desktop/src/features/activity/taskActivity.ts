@@ -60,7 +60,7 @@ export function readTaskEnd(text: string): TaskEnd | null {
   const ms = integer(v.runtime_ms);
   const tail = typeof v.tail === "string" && withinBytes(v.tail, 2048) ? v.tail : "";
   return {
-    id: v.task_id, label: name(v.label) || "Shell command", state: v.state, exitCode: integer(v.exit_code),
+    id: v.task_id, label: name(v.label) || "Shell Command", state: v.state, exitCode: integer(v.exit_code),
     signal: integer(v.signal), reason: v.stop_reason,
     stoppedBy: taskStopper(v),
     runtimeMs: ms !== null && ms >= 0 ? ms : null, tail,

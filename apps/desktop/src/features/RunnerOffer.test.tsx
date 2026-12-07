@@ -603,7 +603,7 @@ test("atomic conflicts and a missing empty-only route preserve the created Space
     await app.press("id:new-space-open-runner");
     await app.waitFor("id:space-runner");
     expect(app.shows("id:space-members")).toBe(false);
-    const expected = kind === "registered" ? "Attached · Shared" : kind === "dedicated" ? "Dedicated token" : "No runner";
+    const expected = kind === "registered" ? "Attached · Shared" : kind === "dedicated" ? "Dedicated Token" : "No Runner";
     await app.waitFor(`id:space-runner-status >> text:${expected}`);
     if (kind === "missing route") {
       await app.waitFor(`id:space-runner-attach:${r.id}`);
@@ -1006,7 +1006,7 @@ test("a superseded Space settings attach neither dismisses the offer nor records
   await openSpaceRunner(app);
   await app.press("id:space-runner-detach");
   await app.press("id:space-runner-detach:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   await app.clock!.runFor(800);
   await app.press("id:space-settings-close");
   expect(app.shows(offer)).toBe(true);

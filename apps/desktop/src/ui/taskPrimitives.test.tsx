@@ -10,7 +10,7 @@ test("task card: status, tail disclosure, stop press, folded tail, long command"
   await app.waitFor("id:task:command-toggle");
   expect(app.shows("id:ended:command-toggle")).toBe(false);
   await app.press("id:task:tail-more");
-  await app.waitFor("text:Show less");
+  await app.waitFor("text:Show Less");
   await app.press("label:Stop background task dev server");
   await app.waitFor("text:Stopped: 1");
   expect(app.shows("id:ended:tail")).toBe(false);
@@ -31,7 +31,7 @@ test("task card: a status change with announcements on or off keeps the card liv
 
 test("policy chip: keyboard pick, stays open, Escape returns focus to the chip", async () => {
   const app = await launch();
-  expect(app.shows("label:Agent commands: Ask every time. Change for this Space, works as Ask every time")).toBe(true);
+  expect(app.shows("label:Agent Commands: Ask every time. Change for this Space, works as Ask every time")).toBe(true);
   await app.keyboard.press("tab");
   await app.keyboard.press("return");
   await app.waitFor("id:policy:allow");

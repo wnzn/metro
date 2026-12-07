@@ -4,6 +4,7 @@ import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
 import { activeRoom, activeSpaceId, apiClient, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, SettingsPageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
+import { DirectorySearch } from "../dms/DirectorySearch";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
 import { desktopOnly } from "../../platform";
 import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools/localTools";
@@ -14,7 +15,7 @@ import { RunnerFolderRow } from "./FolderRow";
 import { createFolderController } from "./folderState";
 import { TEST_RUNNER_DESCRIPTION, TEST_RUNNER_LABEL, TestRunnerAction } from "./TestRunner";
 import {
-  changeMember, changeRunner, closeSpaceSettings, dedicatedRevealIsCurrent, isSettingsOwner, loadMembers, loadRunner, loadRunnerInventory,
+  addMemberById, confirmUnsignedMember, memberUnconfirmed, memberUnconfirmedPartial, changeMember, changeRunner, closeSpaceSettings, dedicatedRevealIsCurrent, isSettingsOwner, loadMembers, loadRunner, loadRunnerInventory,
   memberBusy, memberNotice, preferredSpaceRunner, roster, rosterError, runnerAdvanced, runnerBusy, runnerError,
   reconcileLocalToolsRunner, runnerInventory, runnerInventoryError, runnerNotice, runnerSnapshot, setRunnerAdvanced, spaceSettingsFor,
 } from "./spaceSettingsState";
@@ -27,7 +28,7 @@ export function MembersPage() {
   const newId = signal("");
   const removing = signal<string | null>(null);
   const submit = async () => {
-    if (await changeMember("add", newId())) newId.set("");
+    if (await addMemberById(newId())) newId.set("");
   };
   return (
     <SettingsPageLayout testID="space-members" footer={
@@ -57,7 +58,7 @@ export function MembersPage() {
                   return {
                     key: uid,
                     testID: `member:${uid}`,
-                    label: uid === me() ? `${display} (you)` : display,
+                    label: uid === me() ? `${display} (You)` : display,
                     values: { role: m.role === "owner" ? "Owner" : "Member", id: uid },
                     actions: removable ? (
                       <MoreMenu testID={`member-menu:${uid}`} accessibilityLabel={`More for ${display}`} disabled={!!memberBusy()}
@@ -77,15 +78,37 @@ export function MembersPage() {
           )}
         </If>
         <If when={isSettingsOwner()}>
-          <SettingRow label="Add Member by User ID" description="Ask the person to use Copy ID in their account menu." stacked>
+          <SettingRow label="Find a Person" description="Search people who have signed in to this server by name." stacked>
+            <DirectorySearch placeholder="Search people by name" disabled={!!memberBusy()}
+              onPick={(person) => { newId.set(""); void changeMember("add", person.id, person.name); }} />
+          </SettingRow>
+          <SettingRow label="Add Member by User ID" description="For someone who hasn't signed in yet, ask them for the ID from Copy ID in their account menu." stacked>
             <Row gap={2} align="center">
               <Column grow>
-                <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={newId.set}
+                <Field testID="add-member-id" accessibilityLabel="User ID to add" value={newId()} onChange={(v) => { newId.set(v); memberUnconfirmed.set(null); }}
                   placeholder="User ID" disabled={!!memberBusy()} onSubmit={() => void submit()} />
               </Column>
               <Action testID="add-member" label="Add Member" busyLabel="Adding…" busy={memberBusy() === newId().trim()}
                 disabled={!!memberBusy()} variant="secondary" onPress={() => void submit()} />
             </Row>
+            <If when={memberUnconfirmed()}>
+              {(uid) => <Column gap={2} testID="add-member-unsigned">
+                <Row gap={2} align="center">
+                  <Badge tone="warning" label={memberUnconfirmedPartial() ? "Couldn't Confirm" : "Not Signed in Yet"} />
+                  <Label variant="caption" color="muted">{uid()}</Label>
+                </Row>
+                <Label variant="caption" color="muted">
+                  {memberUnconfirmedPartial()
+                    ? "Metro couldn't confirm whether this ID has signed in to this server. If it's mistyped, whoever later signs in with it gets access. Add it only if it's the exact ID they will sign in with."
+                    : "No one with this ID has signed in to this server yet. If it's mistyped, whoever later signs in with it gets access. Add it only if it's the exact ID they will sign in with."}
+                </Label>
+                <Row gap={2}>
+                  <Action testID="add-member-confirm" label="Add Anyway" variant="secondary" disabled={!!memberBusy()}
+                    onPress={() => { void confirmUnsignedMember().then((ok) => { if (ok) newId.set(""); }); }} />
+                  <Action testID="add-member-cancel" label="Cancel" variant="ghost" onPress={() => memberUnconfirmed.set(null)} />
+                </Row>
+              </Column>}
+            </If>
           </SettingRow>
         </If>
       </SettingsGroup>
@@ -97,10 +120,10 @@ export function RunnerPage() {
   const runner = () => runnerSnapshot()?.runner;
   const badge = () => {
     const r = runner();
-    if (runnerError()) return { tone: "warning", label: "Status unknown" } as const;
+    if (runnerError()) return { tone: "warning", label: "Status Unknown" } as const;
     if (r === undefined) return { tone: "neutral", label: "Checking…" } as const;
-    if (r === null) return { tone: "neutral", label: "No runner" } as const;
-    return { tone: "runner", label: r.kind === "dedicated" ? "Dedicated token" : `Attached · ${r.name}` } as const;
+    if (r === null) return { tone: "neutral", label: "No Runner" } as const;
+    return { tone: "runner", label: r.kind === "dedicated" ? "Dedicated Token" : `Attached · ${r.name}` } as const;
   };
   const sameRoom = () => mainPlace() === "space" && activeSpaceId() === spaceSettingsFor() ? activeRoom() : null;
   const showLocalFeedback = () => isSettingsOwner() && runnerAdvanced();

@@ -1,4 +1,4 @@
-// Scheduled tasks: prompts the server sends to the agent for the user, once
+// Scheduled prompts: prompts the server sends to the agent for the user, once
 // or on a recurrence, in their personal Chat or a Space room. Each counts as
 // the user asking the agent. This file is the page and its form; the list of
 // tasks, their cards and history are in ScheduledTaskList.tsx.
@@ -71,9 +71,9 @@ export function ScheduledTasksView() {
     <Surface variant="panel" grow testID="schedules-view">
       <ConnectionBanner />
       <PageLayout width="list" gap={6} testID="schedules-page">
-        <PageHeader title="Scheduled tasks" subtitle="Prompts Metro sends for you, once or on a repeat.">
+        <PageHeader title="Scheduled Prompts" subtitle="Prompts Metro sends for you, once or on a repeat.">
           <If when={!formOpen()}>
-            <Action testID="schedule-new" label="New task" variant="primary" disabled={atTaskLimit()} onPress={openNewTask} />
+            <Action testID="schedule-new" label="New Prompt" variant="primary" disabled={atTaskLimit()} onPress={openNewTask} />
           </If>
         </PageHeader>
         <Messages />
@@ -110,7 +110,7 @@ function Messages() {
 function TaskForm() {
   const editing = () => formOpen()?.mode === "edit";
   return (
-    <SettingsGroup title={editing() ? "Edit task" : "New task"} testID="schedule-form">
+    <SettingsGroup title={editing() ? "Edit Prompt" : "New Prompt"} testID="schedule-form">
       <SettingRow label="Prompt" stacked>
         <Field
           testID="schedule-prompt"
@@ -142,7 +142,7 @@ function TaskForm() {
       <SettingRow label="Name" stacked>
         <Field
           testID="schedule-name"
-          accessibilityLabel="Task name (optional)"
+          accessibilityLabel="Prompt name (optional)"
           value={formName()}
           onChange={formName.set}
           placeholder={nameFromPrompt(formPrompt()) || "Optional: the prompt's first line"}
@@ -163,7 +163,7 @@ function TaskForm() {
         <Action testID="schedule-cancel" label="Cancel" variant="ghost" onPress={closeForm} />
         <Action
           testID="schedule-save"
-          label={editing() ? "Save changes" : "Schedule"}
+          label={editing() ? "Save Changes" : "Schedule"}
           busyLabel="Saving…"
           busy={scheduleBusy() === "save"}
           variant="primary"
@@ -175,7 +175,7 @@ function TaskForm() {
 }
 
 function DestinationRows() {
-  const items = (): PickerItem[] => [{ value: "chat", label: "Your personal Chat" }, ...spaces().map((s) => ({ value: `space:${s.id}`, label: s.name, group: "A room in a Space you're in" }))];
+  const items = (): PickerItem[] => [{ value: "chat", label: "Your Personal Chat" }, ...spaces().map((s) => ({ value: `space:${s.id}`, label: s.name, group: "A room in a Space you're in" }))];
   const value = () => {
     const d = formDestination();
     return d.kind === "chat" ? "chat" : `space:${d.spaceId}`;
@@ -224,7 +224,7 @@ function DestinationRows() {
                     items={roomItems(d().spaceId)}
                     value={d().roomId}
                     onChange={(v) => v && setDestinationRoom(v)}
-                    placeholder="Pick a room"
+                    placeholder="Pick a Room"
                   />
                 </If>
               );
@@ -249,20 +249,20 @@ function OnceRows() {
   };
   return (
     <Column>
-      <SettingRow label="Date and time" stacked>
+      <SettingRow label="Date and Time" stacked>
         <Row gap={2} align="center">
           <Field testID="schedule-once-date" accessibilityLabel={`Date, YYYY-MM-DD, at most ${MAX_ONCE_AHEAD_DAYS} days ahead`} value={formOnceDate()} onChange={formOnceDate.set} placeholder="YYYY-MM-DD" maxLength={10} />
           <Field testID="schedule-once-time" accessibilityLabel="Time, HH:MM, 24-hour" value={formOnceTime()} onChange={formOnceTime.set} placeholder="HH:MM" maxLength={5} />
         </Row>
       </SettingRow>
-      <SettingRow label="Time zone">
+      <SettingRow label="Time Zone">
         <SegmentedControl
           testID="schedule-once-zone"
           accessibilityLabel="Time zone of the date and time"
           value={formOnceZone()}
           onChange={formOnceZone.set}
           options={[
-            { value: "device", label: `This device (${deviceZone()})` },
+            { value: "device", label: `This Device (${deviceZone()})` },
             { value: "utc", label: "UTC" },
           ]}
         />
@@ -288,7 +288,7 @@ function RecurringRows() {
           value={formRecurrence()}
           onChange={formRecurrence.set}
           options={[
-            { value: "daily", label: "Every day" },
+            { value: "daily", label: "Every Day" },
             { value: "weekdays", label: "Weekdays" },
             { value: "weekly", label: "Weekly" },
             { value: "custom", label: "Cron" },
@@ -309,14 +309,14 @@ function RecurringRows() {
         }
       >
         <SettingRow
-          label="Cron expression"
+          label="Cron Expression"
           description="Minute hour day month weekday: 30 8 * * 1-5 is 08:30 on weekdays. At most every 15 minutes."
           stacked
         >
           <Field testID="schedule-cron" accessibilityLabel="Cron expression" value={formCron()} onChange={formCron.set} placeholder="0 9 * * 1-5" maxLength={100} />
         </SettingRow>
       </If>
-      <SettingRow label="Time zone" stacked>
+      <SettingRow label="Time Zone" stacked>
         <Column gap={2}>
           <SegmentedControl<ZoneChoice>
             testID="schedule-zone"
@@ -324,7 +324,7 @@ function RecurringRows() {
             value={formZoneChoice()}
             onChange={chooseZone}
             options={[
-              { value: "device", label: `This device (${deviceZone()})` },
+              { value: "device", label: `This Device (${deviceZone()})` },
               { value: "utc", label: "UTC" },
               { value: "other", label: "Other" },
             ]}

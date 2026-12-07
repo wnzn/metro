@@ -87,10 +87,10 @@ test("a saved Light preference survives a restart", async () => {
 test("System follows the operating system live", async () => {
   const app = await openFixture({ [APPEARANCE_KEY]: "system" }, "dark");
   await expectScheme(app, dark);
-  await app.waitFor("text:Dark, from your system");
+  await app.waitFor("text:Dark, From Your System");
   await app.setColorScheme("light");
   await expectScheme(app, light);
-  await app.waitFor("text:Light, from your system");
+  await app.waitFor("text:Light, From Your System");
   // An explicit choice stops following it.
   await app.press("id:appearance:dark");
   await app.setColorScheme("light");
@@ -256,7 +256,7 @@ test("Showing now appears only while System is chosen", async () => {
   await expectScheme(app, dark);
   expect(app.shows("id:appearance-shown")).toBe(false);
   await app.press("id:appearance:system");
-  await app.waitFor("text:Light, from your system");
+  await app.waitFor("text:Light, From Your System");
   await app.press("id:appearance:dark");
   await app.waitFor("id:appearance-shown", { state: "gone" });
 });
@@ -425,7 +425,7 @@ for (const [scheme, palette] of [["dark", dark], ["light", light]] as const) {
     await app.press("id:open");
     await app.press("id:picker");
     await app.waitFor("id:picker:beta");
-    expect(fg(app, "id:picker: >> text:Default model")).toBe(rgba(palette["popover-foreground"]));
+    expect(fg(app, "id:picker: >> text:Default Model")).toBe(rgba(palette["popover-foreground"]));
     expect(fg(app, "text:OpenAI · 2")).toBe(rgba(palette["muted-foreground"]));
     expect(fg(app, "text:Alpha")).toBe(rgba(palette["popover-foreground"]));
     expect(fg(app, "text:alpha-1")).toBe(rgba(palette["muted-foreground"]));
@@ -471,8 +471,8 @@ test("the chrome has no violet: agent tones, mentions, Space tiles, file familie
 test("DataTable: one header row, a row per item with tabular end-aligned numbers, each row spoken as one line", async () => {
   const app = await openFixture({ [APPEARANCE_KEY]: "dark" });
   await expectScheme(app, dark);
-  expect(app.shows("label:Tokens, This conversation 1,200, Today 3,400")).toBe(true);
-  expect(app.shows("label:Model calls, This conversation 2, Today none")).toBe(true);
+  expect(app.shows("label:Tokens, This Conversation 1,200, Today 3,400")).toBe(true);
+  expect(app.shows("label:Model Calls, This Conversation 2, Today none")).toBe(true);
   expect(app.shows("id:fx-table:tokens >> text:1,200")).toBe(true);
   expect(app.shows("id:fx-table:calls >> text:—")).toBe(true);
   expect(fg(app, "id:fx-table:tokens >> text:1,200")).toBe(rgba(dark.foreground));
@@ -507,9 +507,9 @@ test("Settings primitives: grouped navigation keeps update indicators named and 
   await app.waitFor("id:fx-section-you");
   expect(app.shows("id:fx-section-metro")).toBe(true);
   expect(app.shows("id:fx-tab-about:dot")).toBe(true);
-  expect(app.shows("label:About & updates, Update available")).toBe(true);
+  expect(app.shows("label:About & updates, Update Available")).toBe(true);
   expect(app.shows("id:fx-rail-dot")).toBe(true);
-  expect(app.shows("label:Settings, Update available")).toBe(true);
+  expect(app.shows("label:Settings, Update Available")).toBe(true);
   await app.press("id:fx-tab-about");
   expect(bg(app, "id:fx-tab-about")).toBe(rgba(dark["sidebar-accent"]));
   await app.waitFor("id:fx-header >> text:About");

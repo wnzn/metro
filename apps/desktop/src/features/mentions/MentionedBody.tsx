@@ -151,7 +151,7 @@ function IdentityDetails(props: { info: Identity; sid: string; close: () => void
             {a().tools.length ? a().tools.map(toolName).join(" · ") : "No tools enabled"}
           </Label>
           <Row>
-            <Action testID="identity-card-agent-settings" label="Agent settings" viewRef={node => node.focus()} onEscape={props.close} onPress={() => {
+            <Action testID="identity-card-agent-settings" label="Agent Settings" viewRef={node => node.focus()} onEscape={props.close} onPress={() => {
               const sid = props.sid, id = a().id, current = localMentionIdentity(sid, { kind: "agent", agentId: id });
               if (!current) return;
               props.close();

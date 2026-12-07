@@ -191,7 +191,7 @@ function RunnerRow(props: { runner: RegisteredRunner }) {
               <Row align="center" gap={2} wrap justify="end">
                 <If when={r().visibility === "organization"}>
                   <Badge tone="agent" label="Organization" />
-                  <If when={r().canManage}><Badge tone="neutral" label="Org admin" /></If>
+                  <If when={r().canManage}><Badge tone="neutral" label="Org Admin" /></If>
                 </If>
                 <If when={target()}>{(v) => <Badge tone="info" label={`Update ${v()}`} />}</If>
                 <If when={r().canManage}>{management.menu}</If>

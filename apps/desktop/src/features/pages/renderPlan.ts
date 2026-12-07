@@ -1,4 +1,5 @@
 import type { ActionKind, Capability, PageValues, SourceResult } from "../../api/pages";
+import { sentence } from "../../ui/titleCase";
 import type { TextViewDocument } from "nsh/base";
 import { messageMarkdown } from "../../ui/messageMarkdown";
 import { pageRichText, utf8Prefix } from "../../ui/pageMarkdown";
@@ -85,9 +86,9 @@ export function cell(value: unknown, format?: string): Cell {
       if (format === "datetime") return { label: new Date(ms).toLocaleString() };
       const diff = Math.round((Date.now() - ms) / 1000);
       const s = Math.abs(diff);
-      if (s < 60) return { label: "Just now" };
+      if (s < 60) return { label: sentence("Just now") };
       const [amount, unit] = s < 3600 ? [Math.floor(s / 60), "min"] : s < 86400 ? [Math.floor(s / 3600), "h"] : [Math.floor(s / 86400), "d"];
-      return { label: diff < 0 ? `In ${amount} ${unit}` : `${amount} ${unit} ago` };
+      return { label: sentence(diff < 0 ? `In ${amount} ${unit}` : `${amount} ${unit} ago`) };
     }
   }
   if (format === "status") {

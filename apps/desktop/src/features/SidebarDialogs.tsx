@@ -76,8 +76,8 @@ async function confirm(t: Edit | Remove) {
 export function SidebarDialogs() {
   const live = () => { const item = target(); return item?.valid() ? item : null; };
   const close = () => { if (!busy()) target.set(null); };
-  const title = (t: Edit | Remove) => t.operation === "delete" ? "Delete page"
-    : t.operation === "rename" ? `Rename ${t.kind}` : `Change ${t.kind} icon`;
+  const title = (t: Edit | Remove) => t.operation === "delete" ? "Delete Page"
+    : t.operation === "rename" ? `Rename ${t.kind}` : `Change ${t.kind} Icon`;
   return <If when={live()}>{item => {
     const removing = () => { const t = item(); return t.operation === "delete" ? t.page : null; };
     const maxLength = () => { const t = item(); return t.operation !== "delete" && t.kind === "page" ? 120 : 80; };
@@ -101,7 +101,7 @@ export function SidebarDialogs() {
         <ActionBar>
           <Action label="Cancel" variant="ghost" onPress={close} disabled={busy()} />
           <Action testID={`sidebar-${item().operation}-confirm`}
-            label={item().operation === "delete" ? "Delete page" : item().operation === "rename" ? "Rename" : "Save icon"}
+            label={item().operation === "delete" ? "Delete Page" : item().operation === "rename" ? "Rename" : "Save Icon"}
             variant={item().operation === "delete" ? "danger" : "primary"} busy={busy()} disabled={!changed(item())}
             onPress={() => void confirm(item())} />
         </ActionBar>

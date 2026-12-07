@@ -140,7 +140,7 @@ test("Named page rows open in their scope and unpinned page and draft keep Pages
   const app = await start(f);
   await app.press("id:nav-pages");
   await app.waitFor("text:Members of Acme");
-  expect(app.shows("text:Only you")).toBe(true);
+  expect(app.shows("text:Only You")).toBe(true);
   const active = app.viewStyle("id:nav-pages")?.backgroundColor;
   expect(active).toBeTruthy();
   await app.press("id:open-page:pg_personal >> text:Alice’s dashboard");
@@ -151,7 +151,7 @@ test("Named page rows open in their scope and unpinned page and draft keep Pages
   await app.press("id:page-generate");
   await app.waitFor("id:page-draft-summary");
   expect(app.viewStyle("id:nav-pages")?.backgroundColor).toBe(active);
-  expect(app.shows("id:page-draft-view:footer >> text:Apply changes")).toBe(true);
+  expect(app.shows("id:page-draft-view:footer >> text:Apply Changes")).toBe(true);
 });
 
 test("Pages navigation, scoped list, pins and Space template creation", async () => {
@@ -309,7 +309,7 @@ test("A removed explicit page-builder model blocks submission rather than sendin
   await expect(app.press("id:page-generate")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 });
 
-test("New page sheet recovers when a delayed create returns after Space access is lost", async () => {
+test("New Page sheet recovers when a delayed create returns after Space access is lost", async () => {
   const f = pagesFixture();
   f.state.createDelay = 8000;
   const app = await start(f);
@@ -330,7 +330,7 @@ test("New page sheet recovers when a delayed create returns after Space access i
   expect(app.shows("id:new-page-sheet")).toBe(true);
 });
 
-test("Recently deleted rows cannot revive on rejoin; a stale restore releases the sheet", async () => {
+test("Recently Deleted rows cannot revive on rejoin; a stale restore releases the sheet", async () => {
   const f = pagesFixture();
   f.state.restoreDelay = 8000;
   for (const id of [TEAM, PERSONAL]) f.entries.set(id, { ...f.entries.get(id)!, deleted_at: stamp });
@@ -353,7 +353,7 @@ test("Recently deleted rows cannot revive on rejoin; a stale restore releases th
   expect(app.shows("id:page-view")).toBe(false);
 });
 
-test("Recently deleted shows the empty state when only other scopes have rows", async () => {
+test("Recently Deleted shows the empty state when only other scopes have rows", async () => {
   const f = pagesFixture();
   f.entries.set(PERSONAL, { ...f.entries.get(PERSONAL)!, deleted_at: stamp });
   const app = await start(f);
@@ -382,7 +382,7 @@ test("Schedule consent sends the exact displayed version and revision, never ret
   expect(text(app)).toContain("Release reminder");
   expect(text(app)).toContain("Acme › Renamed room");
   expect(app.shows("id:page-action-confirm >> text:/Approves every agent and schedule button in version 1. Only this button runs now/")).toBe(true);
-  expect(app.shows("id:page-action-confirm >> text:Task revision 3")).toBe(true);
+  expect(app.shows("id:page-action-confirm >> text:Prompt revision 3")).toBe(true);
   expect(app.shows("id:page-action-confirm >> text:/Permission and schedule checks still apply/")).toBe(true);
   expect(text(app).indexOf("Only this button runs now")).toBeLessThan(text(app).indexOf("Send the exact release summary"));
   expect(f.state.started).toBe(0);
@@ -391,7 +391,7 @@ test("Schedule consent sends the exact displayed version and revision, never ret
   await app.press("id:page-action:run");
   await app.waitFor("id:page-action-confirm");
   f.state.revision = 4;
-  await app.press("id:page-action-confirm >> label:Approve version and run");
+  await app.press("id:page-action-confirm >> label:Approve Version and Run");
   await app.waitFor("text:/changed.*no action ran/");
   expect(f.state.started).toBe(0);
   expect(f.calls(`/${TEAM}/actions`, "POST").map(r => r.body)).toEqual([
@@ -405,7 +405,7 @@ test("Schedule consent sends the exact displayed version and revision, never ret
   await app.waitFor("id:page-action-confirm");
   expect(text(app)).toContain("Acme › Updated destination");
   await app.press("id:page-action-run");
-  await app.waitFor("text:Scheduled task started.");
+  await app.waitFor("text:Scheduled prompt started.");
   expect(f.state.started).toBe(1);
   expect(f.calls(`/${TEAM}/actions`, "POST").slice(-2).map(r => r.body)).toEqual([
     { version: 1, block_key: "run", schedule_revision: 4 },
@@ -438,7 +438,7 @@ for (const size of [{ width: 720, height: 480 }, { width: 1280, height: 900 }]) 
     const dataReads = f.calls(`/${TEAM}/data`, "POST").length;
     await app.press("id:page-action:run");
     await app.waitFor(dialog);
-    expect(app.shows(`${dialog} >> text:Approve version 1 and run the scheduled task?`)).toBe(true);
+    expect(app.shows(`${dialog} >> text:Approve Version 1 and run the scheduled prompt?`)).toBe(true);
     expect(app.shows(`${covered} >> text:/Ask for a brief/`)).toBe(true);
     expect(app.shows(`${covered} >> id:page-action:ask`)).toBe(false);
     expect(app.shows(`${covered} >> text:/Run schedule|Restricted schedule|Refresh this page|Open another page|• Action/`)).toBe(false);
@@ -447,8 +447,8 @@ for (const size of [{ width: 720, height: 480 }, { width: 1280, height: 900 }]) 
     expect(calls()).toEqual([{ version: 1, block_key: "run", schedule_revision: 3 }]);
     expect(f.calls(`/${TEAM}/data`, "POST")).toHaveLength(dataReads);
 
-    await app.press(`${dialog} >> id:page-action-review:footer >> label:Approve version and run`);
-    await app.waitFor("text:Scheduled task started.");
+    await app.press(`${dialog} >> id:page-action-review:footer >> label:Approve Version and Run`);
+    await app.waitFor("text:Scheduled prompt started.");
     expect(f.state.started).toBe(1);
     expect(app.shows(dialog)).toBe(false);
     expect(calls()).toEqual([
@@ -520,9 +520,9 @@ test("A Space brief ignores unrelated replies for click status and checks the ex
   expect(text(app)).toContain("Waiting for the run");
   expect(f.state.runReads).toBeGreaterThan(0);
   f.state.runStatus = "completed";
-  f.state.answer = "New room answer";
+  f.state.answer = "New Room answer";
   await app.waitFor("text:Agent run finished in the room.");
-  await app.waitFor("text:New room answer");
+  await app.waitFor("text:New Room answer");
 });
 
 test("Action failure survives a passive refresh failure and recovery", async () => {
@@ -595,7 +595,7 @@ for (const clear of [true, false]) {
     f.state.modelDelay = 5000;
     await app.press("id:page-generate");
     await app.waitUntil(() => validations() > before);
-    await app.press(clear ? "text:Edit whole page" : "id:page-edit-block:intro");
+    await app.press(clear ? "text:Edit Whole Page" : "id:page-edit-block:intro");
     await app.clock!.fastForward(5100);
     await app.waitFor("text:/The edit target changed/");
     expect(f.calls("/drafts", "POST")).toHaveLength(0);
@@ -630,7 +630,7 @@ test("A republished page keeps the prompt and requires reselecting a removed blo
   await app.press("id:page-refresh");
   await app.waitFor("text:/The selected block is gone/");
   expect(app.value("id:page-prompt")).toBe(textBefore);
-  expect(app.shows("text:Edit whole page")).toBe(false);
+  expect(app.shows("text:Edit Whole Page")).toBe(false);
   expect(app.enabled("id:page-generate")).toBe(false);
   expect(f.calls("/drafts", "POST")).toHaveLength(0);
   await app.press("id:page-edit-block:replacement");
@@ -666,7 +666,7 @@ for (const removed of [false, true]) {
       expect(f.calls("/drafts", "POST")).toHaveLength(1);
       await app.press("id:composer-model");
       await app.press("id:page-model-options");
-      await app.press("text:Default model");
+      await app.press("text:Default Model");
     }
     f.state.draftError = "";
     await app.waitUntil(() => app.enabled("id:page-generate"));
@@ -759,7 +759,8 @@ test("Scheduled refresh is offered only for a room-and-agent Space brief, not a 
   await app.waitFor("id:page-open-schedule-form");
   expect(text(app)).toContain("including scheduled answers");
   expect(text(app)).toContain("Acme › lobby · Agent (default agent)");
-  expect(text(app)).toContain("Saving the task starts the schedule; opening the form does not.");
+  expect(text(app)).toContain("Saving the prompt starts the schedule; opening the form does not.");
+  expect(app.shows("id:page-open-schedule-form >> text:Open Prompt Form")).toBe(true);
   await app.press("id:page-open-schedule-form");
   await app.waitFor("id:schedule-prompt");
   expect(app.value("id:schedule-prompt")).toBe("Summarize today");
@@ -794,7 +795,7 @@ test("Prompt creation polls a private draft, previews disabled actions and appli
   await app.waitFor("text:Proposed dashboard");
   expect(app.shows("text:Draft · not published")).toBe(true);
   expect(text(app)).toContain("1 added · 1 changed · 1 removed");
-  expect(app.shows("id:page-draft-view:footer >> text:Publish page")).toBe(true);
+  expect(app.shows("id:page-draft-view:footer >> text:Publish Page")).toBe(true);
   await app.waitFor("id:page-action:ask");
   await expect(app.press("id:page-action:ask")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   expect(f.calls("/drafts", "POST")[0]?.body).toEqual({ scope: "personal", prompt: "Build a release dashboard" });
@@ -820,7 +821,7 @@ test("Selected-block edit requires review of outside changes; stale conflict re-
   await app.press("id:page-select-block");
   await app.press("id:page-edit-block:stat");
   await app.waitFor("text:Editing stat: Active runs");
-  expect(app.shows("label:Describe what to change in stat: Active runs")).toBe(true);
+  expect(app.shows("label:Describe What to Change in stat: Active runs")).toBe(true);
   await app.keyboard.press("shift+r");
   expect(app.value("id:page-prompt")).toBe("R");
   await app.type("id:page-prompt", "etitle the metric");
@@ -1132,7 +1133,7 @@ test("Source conflict preserves my changes, diffs the new head, and requires an 
   expect(text(app)).toContain("Kept my unsaved edit");
   expect(saves().map(r => r.body)).toEqual([{ base_version: 1, source: edited }]);
   expect(app.enabled("id:page-save-source")).toBe(false);
-  expect(app.shows("text:Keep my source and review before saving")).toBe(true);
+  expect(app.shows("text:Keep My Source and Review Before Saving")).toBe(true);
   await app.press("id:page-use-current-base");
   await app.waitFor("id:page-code");
   expect(saves()).toHaveLength(1);
@@ -1195,7 +1196,7 @@ test("Settings rename, history restore, delete and undelete preserve version che
   await app.press("id:page-delete-now");
   await app.waitFor("id:pages-home");
   await app.press("id:page-deleted-recovery");
-  await app.waitFor("text:Restore page");
+  await app.waitFor("text:Restore Page");
   expect(text(app)).toMatch(/left to restore|Restore window ended/);
   await app.press(`id:undelete-page:${TEAM}`);
   await app.waitFor("id:page-view");

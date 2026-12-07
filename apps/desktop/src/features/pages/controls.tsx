@@ -29,14 +29,14 @@ export function showDraft(draft: Draft, choice?: TurnModelChoice) {
 export function PagesError(props: { message: string; onRetry?: () => void; retryLabel?: string; testID?: string }) {
   return <If when={props.message}>
     <Banner testID={props.testID ?? "pages-error"} variant="inline" tone="danger" message={props.message}
-      action={props.onRetry ? <Action compact label={props.retryLabel ?? "Try again"} onPress={() => props.onRetry?.()} /> : undefined} />
+      action={props.onRetry ? <Action compact label={props.retryLabel ?? "Try Again"} onPress={() => props.onRetry?.()} /> : undefined} />
   </If>;
 }
 
 export function Diagnostics(props: { items: PageDiagnostic[] }) {
   return <If when={props.items.length}>
     <Column gap={1} testID="page-diagnostics">
-      <Label variant="strong">Source diagnostics</Label>
+      <Label variant="strong">Source Diagnostics</Label>
       <Each of={props.items.slice(0, 100)}>{item =>
         <Label color="warning" variant="caption">{`Line ${item().line}, column ${item().column}${item().key ? ` · ${item().key}` : ""}: ${item().message}`}</Label>
       }</Each>
@@ -98,7 +98,7 @@ function PageModel(props: { model: ReturnType<typeof createPageModel>; disabled?
   const { open, current, selected, pin, pick, load } = props.model;
   return <Column gap={2}>
     <Row stacked={!props.compact} gap={props.compact ? 1 : 2} align={props.compact ? "center" : "start"} wrap={props.compact}>
-      <Label variant="strong">Model for this draft</Label>
+      <Label variant="strong">Model for This Draft</Label>
       <ComposerModelTrigger model={selected()?.model ?? (pin()?.modelId || (pin() ? "Check selection" : null))}
         thinking={pin()?.reasoningEffort ?? "Provider default"} mark={selected()?.provider.mark ?? null}
         accessibilityLabel="Model for this draft" onPress={() => {
@@ -110,17 +110,17 @@ function PageModel(props: { model: ReturnType<typeof createPageModel>; disabled?
     <If when={open()}>
       <If when={current()?.phase === "ready"} else={<Row gap={2} align="center">
         <Label variant="caption">{current()?.phase === "failed" ? "Could not load available models." : "Loading available models…"}</Label>
-        <If when={current()?.phase === "failed"}><Action compact label="Try again" onPress={() => void load()} /></If>
-        <If when={current()?.phase === "failed" && pin()}><Action compact label="Use Default model" disabled={props.disabled} onPress={() => pick("")} /></If>
+        <If when={current()?.phase === "failed"}><Action compact label="Try Again" onPress={() => void load()} /></If>
+        <If when={current()?.phase === "failed" && pin()}><Action compact label="Use Default Model" disabled={props.disabled} onPress={() => pick("")} /></If>
       </Row>}>
         <ModelOptionPicker testID="page-model-options" value={selected()?.key ?? (pin() ? null : "")}
-          options={[{ value: "", model: "Default model", title: "Default model", detail: "Your normal routing" },
+          options={[{ value: "", model: "Default Model", title: "Default Model", detail: "Your normal routing" },
             ...(current()?.targets ?? []).map(t => ({ value: t.key, model: t.model, modelId: t.modelId, provider: t.provider,
               detail: [t.connection, t.detail].filter(Boolean).join(" · "), title: t.label, thinking: t.levels.join(" · ") }))]}
           onChange={key => { if (!props.disabled) pick(key ?? ""); }} />
         <If when={selected()?.levels.length}>
           <ThinkingChoice testID="page-model-thinking" value={pin()?.reasoningEffort ?? ""}
-            options={[{ value: "", label: "Provider default" }, ...(selected()?.levels ?? []).map(level => ({ value: level, label: level }))]}
+            options={[{ value: "", label: "Provider Default" }, ...(selected()?.levels ?? []).map(level => ({ value: level, label: level }))]}
             onChange={level => { const key = selected()?.key; if (key && !props.disabled) pick(key, level || undefined); }} />
         </If>
       </If>
@@ -161,7 +161,7 @@ export function DraftPrompt(props: {
     <If when={model.error()}>{message => <Label color="warning">{message()}</Label>}</If>
     <If when={!props.compact}>{privacyNote()}</If>
   </Column>;
-  const generate = <Action testID="page-generate" label="Generate draft" busyLabel={checking() ? "Checking model…" : "Building draft…"} variant="primary"
+  const generate = <Action testID="page-generate" label="Generate Draft" busyLabel={checking() ? "Checking Model…" : "Building Draft…"} variant="primary"
     disabled={props.blocked || !prompt().trim() || !!model.error()} busy={props.busy || checking()} onPress={() => void submit()} />;
   return props.layout ? props.layout(fields, generate, checking) : <Column gap={2}>
     {fields}

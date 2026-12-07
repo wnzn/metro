@@ -41,17 +41,17 @@ export function UnsavedFilesGuard() {
   });
   cleanup(() => { if (asking()) cancelRequest(); asking.set(false); });
   return (
-    <Modal open={asking() && unsavedPaths().length > 0} size="compact" title="Unsaved changes" testID="files-quit" onClose={keepEditing}>
+    <Modal open={asking() && unsavedPaths().length > 0} size="compact" title="Unsaved Changes" testID="files-quit" onClose={keepEditing}>
       <Column pad={4} gap={3}>
-        <Label heading variant="title">Quit with unsaved changes?</Label>
+        <Label heading variant="title">Quit with Unsaved Changes?</Label>
         <Label>{unsavedPaths().length === 1 ? "A file in Files has edits that aren't saved:" : `${unsavedPaths().length} files in Files have edits that aren't saved:`}</Label>
         <Column gap={1}>
           <Each of={unsavedPaths().slice(0, 6)} key={p => p}>{p => <Label variant="mono" lines={1}>{p()}</Label>}</Each>
           <If when={unsavedPaths().length > 6}><Label variant="caption" color="muted">{`and ${unsavedPaths().length - 6} more`}</Label></If>
         </Column>
         <ActionBar>
-          <Action label="Keep editing" variant="primary" testID="files-quit-keep" onPress={keepEditing} />
-          <Action label="Quit without saving" variant="destructive" testID="files-quit-quit" onPress={() => { asking.set(false); Application.quit(); }} />
+          <Action label="Keep Editing" variant="primary" testID="files-quit-keep" onPress={keepEditing} />
+          <Action label="Quit Without Saving" variant="destructive" testID="files-quit-quit" onPress={() => { asking.set(false); Application.quit(); }} />
         </ActionBar>
       </Column>
     </Modal>

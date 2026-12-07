@@ -7,6 +7,7 @@
 // An empty Chat offers a few suggested drafts. Pressing one only fills an
 // empty message box: it never sends, and never replaces what the user typed.
 
+import { sentence } from "../ui/titleCase";
 import { signal } from "nsh";
 import {
   activeChatThread,
@@ -44,9 +45,9 @@ const DELIVERY_OPTIONS = [
 
 /** Drafts the empty Chat suggests without relying on any tool being available. */
 export const CHAT_SUGGESTIONS: readonly { label: string; draft: string }[] = [
-  { label: "Plan my day", draft: "Help me plan my day. Here's what I need to get done: " },
-  { label: "Draft a status update", draft: "Help me write a short status update about: " },
-  { label: "Explain something simply", draft: "Explain this in plain words: " },
+  { label: "Plan My Day", draft: "Help me plan my day. Here's what I need to get done: " },
+  { label: "Draft a Status Update", draft: "Help me write a short status update about: " },
+  { label: "Explain Something Simply", draft: "Explain this in plain words: " },
 ];
 
 /** The Chat's title in the app's header row: "Chat", or the open thread's name. */
@@ -148,7 +149,7 @@ function ChatEmpty() {
       <Column padX={6} padY={needsChatModel() ? 4 : 0}>
         <ModelOnboarding testID="chat-onboarding" />
       </Column>
-      <EmptyState testID="chat-empty" title="Ask Metro anything" text="Ask about your Spaces or plan something. A suggestion only fills the message box.">
+      <EmptyState testID="chat-empty" title="Ask Metro Anything" text="Ask about your Spaces or plan something. A suggestion only fills the message box.">
       <Row gap={2} wrap justify="center">
         <Each of={[...CHAT_SUGGESTIONS]} key={(s) => s.label}>
           {(s) => (
@@ -175,7 +176,7 @@ function Onboarding() {
   return (
     <Banner tone="neutral" testID="onboarding">
       <Column grow gap={2}>
-        <Label variant="strong">You're not in any Space yet</Label>
+        <Label variant="strong">{sentence("You're not in any Space yet")}</Label>
         <Label variant="caption" color="muted">
           Create one, or ask a Space owner to add you.
         </Label>

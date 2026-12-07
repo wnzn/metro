@@ -73,8 +73,8 @@ Press **F1** in the app for this list.
 | **Tab** | Switch between the conversation list and the draft |
 | **↑ / ↓** | Move through Spaces, rooms or models |
 | **Enter** | Expand a Space, open a conversation, or choose a model. In the draft, the action shown below it |
-| **F2** | Ask agent explicitly (adds `@agent` to any recipients) |
-| **F3** | Send, or **Save note** in personal Chat; typed mentions and server routing still apply |
+| **F2** | Ask Agent explicitly (adds `@agent` to any recipients) |
+| **F3** | Send, or **Save Note** in personal Chat; typed mentions and server routing still apply |
 | **F4** | Pick a model and an advertised thinking level |
 | **F5** | Refresh Spaces, rooms, the transcript and available models |
 | **F6** | Insert a newline in the draft |
@@ -83,7 +83,7 @@ Press **F1** in the app for this list.
 | **← / →**, **Home / End** | Move the caret; jump to the draft's start or end |
 
 The line under the draft names what **Enter** and **F3** do right now, for
-example `Enter Ask agent · F2 Ask · F3 Save note`.
+example `Enter Ask Agent · F2 Ask · F3 Save Note`.
 
 ## What it does, and doesn't
 

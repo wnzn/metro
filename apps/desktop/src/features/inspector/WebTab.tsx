@@ -98,7 +98,7 @@ export function ExpandButton(props: { expand: WebExpand }) {
       {x => (
         <InspectorButton glyph={x().on ? "restore" : "expand"} testID={x().on ? "inspector-restore" : "inspector-expand"}
           accessibilityLabel={x().on ? "Restore the inspector's size" : "Expand the inspector"}
-          tooltip={x().on ? "Restore (show the conversation)" : "Expand over the conversation"}
+          tooltip={x().on ? "Restore (Show the Conversation)" : "Expand Over the Conversation"}
           onPress={() => {
             const next = !x().on;
             x().set(next);
@@ -127,7 +127,7 @@ function WebList(props: { events: readonly RoomEvent[]; browsing: boolean; onOpe
             placeholder="Go to an address" accessibilityLabel="Address" testID="web-address-new"
             error={invalid() ? "Enter an https address, or http on this computer or your network." : null} />
           <If when={tabs().length > 0} else={
-            <Action label="New tab" variant="ghost" compact testID="web-new-tab" onPress={() => props.onOpen("")} />
+            <Action label="New Tab" variant="ghost" compact testID="web-new-tab" onPress={() => props.onOpen("")} />
           }>
             <Action label="Tabs" variant="ghost" compact testID="web-show-tabs" onPress={() => listShown.set(false)} />
           </If>
@@ -142,7 +142,7 @@ function WebList(props: { events: readonly RoomEvent[]; browsing: boolean; onOpe
           text="Searches, pages agents read or open, and links in messages show up here. Nothing opens until you choose it." />
       </If>
       <If when={pages().length > 0}>
-        <InspectorSection title="Pages and links" testID="web-pages">
+        <InspectorSection title="Pages and Links" testID="web-pages">
           <Each of={pages()} key={p => p.id}>
             {p => <PageRow page={p()} browsing={props.browsing} onOpen={props.onOpen} />}
           </Each>
@@ -211,13 +211,13 @@ function ApprovalCard(props: { request: ApprovalRequest }) {
         </If>
         <Label variant="caption" color="muted">{message()}</Label>
         <ActionBar justify="start">
-          <Action label="Allow for this run" variant="primary" compact disabled={!origin()} testID={`browser-approval-allow:${id()}`}
+          <Action label="Allow for This Run" variant="primary" compact disabled={!origin()} testID={`browser-approval-allow:${id()}`}
             onPress={() => decide(r().jobId, "approve")} />
-          <Action label="Don't allow" variant="ghost" compact testID={`browser-approval-deny:${id()}`} onPress={() => decide(r().jobId, "deny")} />
+          <Action label="Don't Allow" variant="ghost" compact testID={`browser-approval-deny:${id()}`} onPress={() => decide(r().jobId, "deny")} />
         </ActionBar>
         <Row>
-          <Action label="Browser settings…" variant="ghost" compact edgeAligned testID={`browser-approval-settings:${id()}`}
-            onPress={() => openSettings("websearch-browser")} />
+          <Action label="Browser Settings…" variant="ghost" compact edgeAligned testID={`browser-approval-settings:${id()}`}
+            onPress={() => openSettings("browser")} />
         </Row>
       </Column>
     </Banner>
@@ -279,7 +279,7 @@ function Browser(props: { covered: boolean; expand: WebExpand }) {
 function tabTitle(t: BrowserTab): string {
   if (t.title) return t.title;
   if (t.url) { try { return new URL(t.url).host; } catch { return t.url; } }
-  return t.agent ? t.agent.name : "New tab";
+  return t.agent ? t.agent.name : "New Tab";
 }
 
 function AgentBar(props: { tab: BrowserTab }) {
@@ -296,7 +296,7 @@ function AgentBar(props: { tab: BrowserTab }) {
       action={lent()
         ? (
           <Row gap={1}>
-            <If when={t().takenOver} else={<Action label="Take over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />}>
+            <If when={t().takenOver} else={<Action label="Take Over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />}>
               <Action label="Resume" variant="secondary" compact testID="browser-resume" onPress={() => release(t().id)} />
             </If>
             <Action label="Release" variant="ghost" compact testID="browser-lent-release" onPress={() => releaseTab(t().id)} />
@@ -304,7 +304,7 @@ function AgentBar(props: { tab: BrowserTab }) {
         )
         : t().takenOver
         ? <Action label="Release" variant="secondary" compact testID="browser-release" onPress={() => release(t().id)} />
-        : <Action label="Take over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />} />
+        : <Action label="Take Over" variant="secondary" compact testID="browser-take-over" onPress={() => takeOver(t().id)} />} />
   );
 }
 

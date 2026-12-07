@@ -38,11 +38,14 @@ import type { AvailableModel, DraftCase, RoutingDraft } from "../routing";
 import { providerById, settingsAccountScope } from "../settings";
 import type { Capability } from "../settings";
 import { openSettings, settingsExtensionAvailable } from "../store";
-import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, SettingsStack, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
+import { disclosedName } from "./profile/profileState";
+import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, SettingsStack, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import type { Fact, ModelOption } from "../ui";
 import { vendorOf } from "./providerGroups";
-import { MediaModelSettings, MediaModelFeedback, MediaModelSaveBar } from "./library/LibraryView";
-import { CompactionSettings } from "./commands/CompactionSettings";
+import { MediaModelSettings, MediaModelFeedback, saveMediaModelFromSettings } from "./library/LibraryView";
+import { draftModel, mediaActionsReady, mediaSelectionRevision, modelDraft, modelsLoaded, revertMediaModel, savedModelId, savingModel } from "./library/libraryState";
+import { CompactionSettings, CompactionFeedback } from "./commands/CompactionSettings";
+import { compactionBusy, compactionDirty, compactionSaved, compactionValid, revertCompaction, saveCompaction } from "./commands/compactionState";
 
 const NONE = "";
 
@@ -81,17 +84,24 @@ function percentsValid(d: RoutingDraft): boolean {
 }
 
 const catalogReady = () => !!available() && !availableLoading() && !availableError();
+const mediaDirty = () => modelsLoaded() && modelDraft() !== savedModelId();
 
-export function ModelChoicesSettings() {
+/** True when any section on Model Choices has unsaved edits. */
+export function modelChoicesDirty(): boolean {
+  return routingDirty() || compactionDirty() || mediaDirty();
+}
+
+export function ModelChoicesSettings(props: { onNavigate?: (section: "connections" | "websearch") => void }) {
+  const openSection = (section: "connections" | "websearch") => (props.onNavigate ? props.onNavigate(section) : openSettings(section));
   return (
     <SettingsPageLayout
       testID="routing-settings"
       footer={
         <Column gap={2}>
           <Messages />
+          <CompactionFeedback />
           <MediaModelFeedback />
-          <MediaModelSaveBar separate />
-          <If when={!routingUnsupported() && draft()}>
+          <If when={(!routingUnsupported() && draft()) || compactionSaved() || modelsLoaded()}>
             <SaveBar />
           </If>
         </Column>
@@ -103,10 +113,10 @@ export function ModelChoicesSettings() {
           {(d) => (
             <SettingsStack>
               <If when={availableLoading()}><SettingsGroup><SettingRow label="Loading the Models You Can Use…" /></SettingsGroup></If>
-              <ClassifierGroup draft={d()} />
-              <RoutingGroup draft={d()} />
+              <ClassifierGroup draft={d()} onOpenConnections={() => openSection("connections")} />
+              <RoutingGroup draft={d()} onOpenConnections={() => openSection("connections")} />
               <AddressingGroup draft={d()} />
-              <SearchGroup draft={d()} />
+              <SearchGroup draft={d()} onOpenConnections={() => openSection("connections")} />
             </SettingsStack>
           )}
         </If>
@@ -114,7 +124,7 @@ export function ModelChoicesSettings() {
       <CompactionSettings />
       <MediaModelSettings separate canReveal={!availableLoading() && !!(draft() || routingUnsupported() || routingError())} />
       <If when={routingUnsupported() ? null : draft()}>
-        {(d) => <DataFlow draft={d()} />}
+        {(d) => <DataFlow draft={d()} onOpenWebSearch={() => openSection("websearch")} />}
       </If>
     </SettingsPageLayout>
   );
@@ -162,8 +172,8 @@ function modelDetail(m: AvailableModel): string {
   const whose = m.owned
     ? "Yours"
     : m.runsOn === "your_own_sign_in"
-      ? `Preset from ${m.ownerId ?? "someone"} · runs on your own sign-in`
-      : `Shared by ${m.ownerId ?? "someone"}, who can see these requests`;
+      ? `Preset from ${disclosedName(m.ownerId, "its owner")} · runs on your own sign-in`
+      : `Shared by ${disclosedName(m.ownerId, "its owner")}, who can see these requests`;
   const scope = !m.owned && m.visibility === "spaces" ? " · Shared Spaces only, not personal Chat" : "";
   const model = defaultModelOf(m);
   const notReady = !m.model ? " · Add a model to it first"
@@ -185,7 +195,7 @@ function optionsFor(capability: Capability, none?: string): ModelOption[] {
       value: m.connectionId,
       model: m.name,
       detail: modelDetail(m),
-      title: [m.name, defaultModelOf(m), m.model, v.name, m.owned ? "yours" : m.ownerId].filter(Boolean).join(" · "),
+      title: [m.name, defaultModelOf(m), m.model, v.name, m.owned ? "yours" : disclosedName(m.ownerId, "")].filter(Boolean).join(" · "),
       provider: v,
       disabled: !modelChoiceUsable(m, capability),
     };
@@ -236,14 +246,14 @@ function RoutingModelPicker(props: {
   );
 }
 
-function NoneOf(props: { capability: Capability; what: string; testID: string }) {
+function NoneOf(props: { capability: Capability; what: string; testID: string; onOpenConnections: () => void }) {
   return (
     <If when={catalogReady() && modelsFor(props.capability).length === 0}>
       <Row gap={2} align="center" wrap testID={props.testID}>
         <Label variant="caption" color="muted">
           {`You have no ${props.what} connection, and none is shared with you.`}
         </Label>
-        <Action label="Open Model Connections" variant="ghost" onPress={() => openSettings("connections")} />
+        <Action label="Open Model Connections" variant="ghost" onPress={props.onOpenConnections} />
       </Row>
     </If>
   );
@@ -260,7 +270,7 @@ function SectionMore(props: { testID: string; children?: JSX.Element }) {
   );
 }
 
-function ClassifierGroup(props: { draft: RoutingDraft }) {
+function ClassifierGroup(props: { draft: RoutingDraft; onOpenConnections: () => void }) {
   return (
     <SettingsGroup
       title="Decisions"
@@ -279,13 +289,13 @@ function ClassifierGroup(props: { draft: RoutingDraft }) {
           onChange={(id) => editRouting({ classifierId: id })}
           none="None"
         />
-        <NoneOf capability="system_one" what="Decisions" testID="routing-no-classifier" />
+        <NoneOf capability="system_one" what="Decisions" testID="routing-no-classifier" onOpenConnections={props.onOpenConnections} />
       </SettingRow>
     </SettingsGroup>
   );
 }
 
-function RoutingGroup(props: { draft: RoutingDraft }) {
+function RoutingGroup(props: { draft: RoutingDraft; onOpenConnections: () => void }) {
   const d = () => props.draft;
   return (
     <SettingsGroup
@@ -334,7 +344,7 @@ function RoutingGroup(props: { draft: RoutingDraft }) {
       <If when={d().cases.length === 0}>
         <SettingRow label="No Use Cases Yet" description="Add one per kind of request, such as Code review." />
       </If>
-      <NoneOf capability="chat" what="chat" testID="routing-no-chat" />
+      <NoneOf capability="chat" what="chat" testID="routing-no-chat" onOpenConnections={props.onOpenConnections} />
       <Row padX={4} padY={3} gap={2} align="center">
         <Action testID="routing-add-case" label="Add Use Case" disabled={d().cases.length >= MAX_CASES || routingSaving()} onPress={addCase} />
         <Label variant="caption" color="muted">
@@ -407,7 +417,7 @@ function AddressingGroup(props: { draft: RoutingDraft }) {
   );
 }
 
-function SearchGroup(props: { draft: RoutingDraft }) {
+function SearchGroup(props: { draft: RoutingDraft; onOpenConnections: () => void }) {
   return (
     <SettingsGroup title="Search" description="Finds messages by meaning in your Chat and the Spaces you're in. Needs an embeddings model." testID="search-model-group">
       <SettingRow label="Embeddings Model" stacked>
@@ -419,7 +429,7 @@ function SearchGroup(props: { draft: RoutingDraft }) {
           onChange={(id) => editRouting({ embeddingId: id })}
           none="None (search is off)"
         />
-        <NoneOf capability="embeddings" what="embeddings" testID="routing-no-embedding" />
+        <NoneOf capability="embeddings" what="embeddings" testID="routing-no-embedding" onOpenConnections={props.onOpenConnections} />
       </SettingRow>
     </SettingsGroup>
   );
@@ -435,7 +445,7 @@ function SearchGroup(props: { draft: RoutingDraft }) {
 export function endpointFacts(m: AvailableModel | null, to = "To"): Fact[] {
   if (!m) return [{ label: to, value: "Nobody (none chosen)" }];
   const name = providerById(m.providerId)?.name ?? m.providerId;
-  const owner = m.ownerId ?? "its owner";
+  const owner = disclosedName(m.ownerId, "its owner");
   const facts: Fact[] = [{ label: to, value: `“${m.name}” (${name})` }];
   if (m.runsOn === "your_own_sign_in") {
     facts.push({ label: "Runs on", value: `Your own sign-in. ${owner} shared only the preset` }, { label: "Who Sees It", value: `Not ${owner}: they see none of it` });
@@ -447,7 +457,7 @@ export function endpointFacts(m: AvailableModel | null, to = "To"): Fact[] {
     return facts;
   }
   facts.push(
-    { label: "Runs on", value: device ? `${owner}'s computer, shared by ${owner}` : `${owner}'s connection, shared by ${owner}` },
+    { label: "Runs on", value: device ? `The computer of ${owner}, shared by them` : `The connection of ${owner}, shared by them` },
     { label: "Who Sees It", value: `${owner} can see these requests` },
   );
   if (m.billing === "owner") facts.push({ label: "Who Pays", value: `${owner} may pay for them` });
@@ -470,7 +480,7 @@ function FlowRow(props: { label: string; on: boolean; off: string; facts: Fact[]
   );
 }
 
-function DataFlow(props: { draft: RoutingDraft }) {
+function DataFlow(props: { draft: RoutingDraft; onOpenWebSearch: () => void }) {
   const d = () => props.draft;
   const flow = (id: string | null, cap: Capability, label?: string): Fact[] => {
     if (!id) return endpointFacts(null, label);
@@ -521,7 +531,7 @@ function DataFlow(props: { draft: RoutingDraft }) {
       <If when={settingsExtensionAvailable("websearch")}>
         <SettingRow label="Web Search" stacked testID="dataflow-websearch"
           description="For runs you start, Metro relays each permitted web request through your most recently seen online web device on this server, regardless of the model connection. Contacted providers may receive queries, page URLs and options like keywords or page focus. Metro keeps activity; the model may see limited web results for that run.">
-          <Action label="Open Web Search" variant="ghost" onPress={() => openSettings("websearch")} />
+          <Action label="Open Web Search" variant="ghost" onPress={props.onOpenWebSearch} />
         </SettingRow>
       </If>
     </SettingsGroup>
@@ -529,38 +539,83 @@ function DataFlow(props: { draft: RoutingDraft }) {
 }
 
 function SaveBar() {
-  const invalid = () => {
+  const routingInvalid = () => {
     const d = draft();
     return !!d && !percentsValid(d);
   };
+  const summaryInvalid = () => !!compactionSaved() && !compactionValid();
+  const mediaInvalid = () => mediaDirty() && (!mediaActionsReady() || (modelDraft() !== null && !draftModel()));
+  const dirty = () => modelChoicesDirty();
+  const saving = () => routingSaving() || compactionBusy() || savingModel();
+  const invalid = () => (routingDirty() && (routingInvalid() || !catalogReady()))
+    || (compactionDirty() && summaryInvalid())
+    || mediaInvalid();
+  const needsMediaConfirm = () => mediaDirty() && !!savedModelId();
+  const revertAll = () => {
+    if (routing() && routingDirty()) revertRouting();
+    if (compactionDirty()) revertCompaction();
+    if (mediaDirty()) revertMediaModel();
+  };
+  const saveAll = async (mediaConfirmed?: { previous: string; next: string | null }) => {
+    if (saving() || !dirty() || invalid()) return;
+    if (routingDirty()) await saveRouting();
+    if (compactionDirty()) await saveCompaction();
+    if (mediaDirty()) await saveMediaModelFromSettings(mediaConfirmed);
+  };
+  const invalidText = () => routingInvalid()
+    ? "Fix the confidence above: a whole number of percent."
+    : summaryInvalid()
+      ? "Fix the summary threshold above: a whole number from 40 to 90."
+      : null;
   return (
-    <ActionBar justify="between" testID="routing-footer">
-      <Column grow>
-        <If
-          when={invalid()}
-          else={
-            <If when={routingDirty()}>
-              <Label variant="caption" color="muted" testID="routing-unsaved">Unsaved model choices</Label>
-            </If>
-          }
-        >
-          <Label variant="caption" color="danger" testID="routing-invalid">
-            Fix the confidence above: a whole number of percent.
-          </Label>
-        </If>
-      </Column>
-      <Row gap={2}>
-        <Action testID="routing-revert" label="Revert" variant="ghost" disabled={!routing() || !routingDirty() || routingSaving()} onPress={revertRouting} />
-        <Action
-          testID="routing-save"
-          label="Save Routing & Search"
-          busyLabel="Saving…"
-          busy={routingSaving()}
-          disabled={!routingDirty() || invalid() || !catalogReady()}
-          variant="primary"
-          onPress={() => void saveRouting()}
-        />
-      </Row>
-    </ActionBar>
+    <Column gap={2} testID="routing-footer">
+      <ActionBar justify="between">
+        <Column grow>
+          <If
+            when={invalidText()}
+            else={
+              <If when={dirty()}>
+                <Label variant="caption" color="muted" testID="routing-unsaved">Unsaved model choices</Label>
+              </If>
+            }
+          >
+            {(text) => (
+              <Label variant="caption" color="danger" testID="routing-invalid">
+                {text()}
+              </Label>
+            )}
+          </If>
+        </Column>
+        <Row gap={2}>
+          <Action testID="routing-revert" label="Revert" variant="ghost" disabled={!dirty() || saving()} onPress={revertAll} />
+          <If when={!needsMediaConfirm()}>
+            <Action
+              testID="routing-save"
+              label="Save"
+              busyLabel="Saving…"
+              busy={saving()}
+              disabled={!dirty() || invalid()}
+              variant="primary"
+              onPress={() => void saveAll()}
+            />
+          </If>
+        </Row>
+      </ActionBar>
+      <If when={needsMediaConfirm() ? savedModelId() : null}>
+        {(previous) => (
+          <ConfirmInline
+            testID="routing-save"
+            triggerLabel={modelDraft() === null ? "Save and Clear Media Model…" : "Save and Change Media Model…"}
+            confirmLabel={modelDraft() === null ? "Clear Model and Index" : "Change Model and Clear Index"}
+            message="This removes your Documents & media index, not your files or anyone else's index. Index your files again to search them with a new model."
+            scopeKey={JSON.stringify([previous(), modelDraft(), mediaSelectionRevision(), mediaActionsReady()])}
+            busy={saving()}
+            busyLabel="Saving…"
+            disabled={!dirty() || invalid()}
+            onConfirm={() => void saveAll({ previous: previous(), next: modelDraft() })}
+          />
+        )}
+      </If>
+    </Column>
   );
 }

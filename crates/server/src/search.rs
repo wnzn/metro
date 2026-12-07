@@ -163,6 +163,10 @@ pub struct SearchResult {
     pub room_id: Option<String>,
     pub event_id: i64,
     pub actor: String,
+    /// A person's stable id, so clients can show their current display name;
+    /// absent for agents and the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor_id: Option<String>,
     pub text: String,
     pub score: f64,
 }

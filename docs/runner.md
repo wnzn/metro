@@ -424,7 +424,7 @@ background tasks keep only the following inherited variables when set:
 `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`,
 `CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`,
 `PROCESSOR_ARCHITECTURE`, `PROCESSOR_IDENTIFIER`, `NUMBER_OF_PROCESSORS`
-and `LANG`. Built-in MCP servers and the private **Use locally** server
+and `LANG`. Built-in MCP servers and the private **Use Locally** server
 share this Windows allowlist. MCP servers still take their configured
 non-secret variables, and the local server still keeps its existing
 locale, certificate and proxy settings.
@@ -453,7 +453,7 @@ Space.
   runner reads or changes them. Overrides are dropped when the runner is
   detached or the Space deleted.
 - A dedicated runner has one policy per Space, set by the Space owner
-  under **Space settings → Runner → Shell Commands**.
+  under **Space Settings → Runner → Shell Commands**.
 - Every member sees the effective policy for their Space under **Space
   settings → Runner → Shell Commands**, read-only.
 - Organization runners can't use **Decisions Checks**, because
@@ -680,8 +680,8 @@ For a **registered** runner, which can serve several Spaces, follow
 section is about a **dedicated** runner.
 
 Get the Space's runner token from its owner. They issue it with
-`POST /v1/spaces/{sid}/runner-token`, or under **Manage → Runner → Issue
-token** in the desktop app.
+`POST /v1/spaces/{sid}/runner-token`, or under **Space Settings → Runner →
+Advanced: Dedicated Token → Issue Dedicated Token** in the desktop app.
 Store it in a mode-600 file and send it over a private channel. Issuing a new
 token rotates it, and any runner still using the old one stops getting
 jobs.

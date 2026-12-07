@@ -89,7 +89,7 @@ export function discoveryWorld() {
     const m = /^\/v1\/schedules\/([^/]+)(\/history)?$/.exec(path);
     if (m) {
       const task = d.tasks.find((t) => t.id === decodeURIComponent(m[1]) && t.owner === user);
-      if (!task) return err(404, "no such scheduled task");
+      if (!task) return err(404, "no such scheduled prompt");
       if (m[2] && req.method === "GET") return ok({ runs: d.runs.get(task.id) ?? [] });
       if (req.method === "DELETE") {
         d.tasks = d.tasks.filter((t) => t !== task);

@@ -51,16 +51,16 @@ export function PageDraftCard(props: { event: RoomEvent }) {
   };
   return <Surface variant="card" gap={2} pad={3} testID={`page-draft-card:${event().id}`}>
     <Row gap={2} align="center" wrap>
-      <Badge tone="agent" label="Page draft" />
+      <Badge tone="agent" label="Page Draft" />
       <Label variant="meta">{event().activity?.agent?.name ?? event().activity?.name ?? "Agent"}</Label>
     </Row>
-    <Label variant="strong">{card()?.title || "Page draft"}</Label>
+    <Label variant="strong">{card()?.title || "Page Draft"}</Label>
     <Label color="muted">{card()?.summary || event().text}</Label>
     <Label variant="caption" color="muted">Nothing has been published by this proposal.</Label>
     <If when={owner()}>
       <Column gap={1} align="start">
         <If when={expired() || Date.now() >= Date.parse(card()?.expires_at ?? "") || pageDraftUnavailable(card()?.draft_id ?? "")} else={
-          <Action compact testID={`review-page-draft:${event().id}`} label="Review draft"
+          <Action compact testID={`review-page-draft:${event().id}`} label="Review Draft"
             accessibilityLabel={`Review draft: ${card()?.title || "Page draft"}`}
             busy={pending()} busyLabel="Opening…" onPress={() => void review()} />
         }><Label variant="caption" color="muted">This draft is no longer available.</Label></If>

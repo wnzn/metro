@@ -589,7 +589,7 @@ export function createClient(options: ClientOptions) {
     return {
       models: out,
       chatProviders: Array.isArray(data.chat_providers) ? data.chat_providers.flatMap(toPickerProvider) : null,
-      operatorModel: op ? { modelId: String(op.model_id), label: typeof op.label === "string" && op.label ? op.label : "Server model (operator)" } : null,
+      operatorModel: op ? { modelId: String(op.model_id), label: typeof op.label === "string" && op.label ? op.label : "Server Model (Operator)" } : null,
     };
   }
 
@@ -947,9 +947,9 @@ export function createClient(options: ClientOptions) {
       return toRoom(data);
     },
 
-    async listEvents(spaceId: string, roomId: string, after: number): Promise<RoomEvent[]> {
+    async listEvents(spaceId: string, roomId: string, after: number, signal?: AbortSignal): Promise<RoomEvent[]> {
       const path = `${room(spaceId, roomId)}/events?after=${encodeURIComponent(String(after))}`;
-      const data = await request("GET", path);
+      const data = await request("GET", path, undefined, signal);
       const events = isObject(data) ? data.events : undefined;
       if (!Array.isArray(events)) throw new ApiError("protocol", "GET …/events did not return { events: [...] }.");
       return events.filter(isEvent).map(toEvent);

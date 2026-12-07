@@ -47,7 +47,7 @@ test("zero-similarity messages fold under Less relevant, closed, with separate c
   const app = await signIn(w);
   await search(app, "deploy");
   expect(text(app)).toContain("3 results for “deploy”"); // everything readable is counted
-  expect(text(app)).toContain("Less relevant (2)");
+  expect(text(app)).toContain("Less Relevant (2)");
   expect(app.shows("id:search-result:chat:chat:7")).toBe(true);
   expect(app.shows("id:search-result:acme:lobby:101")).toBe(false);
   expect(app.shows("id:search-hidden")).toBe(false); // folded is not "no longer a member"

@@ -8,7 +8,7 @@ import { ThemeSettings } from "./ThemeSettings";
 export function AppearanceSettings() {
   const web = isWebApp();
   const where = web ? "in this browser" : "on this computer";
-  const shown = () => `${resolvedAppearance() === "dark" ? "Dark" : "Light"}, from your system`;
+  const shown = () => `${resolvedAppearance() === "dark" ? "Dark" : "Light"}, From Your System`;
   const state = signal<"saving" | "saved" | "failed" | null>(null);
   let mounted = true;
   cleanup(() => { mounted = false; });

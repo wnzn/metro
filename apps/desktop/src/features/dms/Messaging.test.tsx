@@ -12,10 +12,15 @@ const message = (id: number, actor: typeof peer, text: string, reply_to?: number
 const sent = { ...peer, id: "alice", display_name: "Alice" };
 const dmPath = "/v1/dms/dm-one";
 
-async function fixture(width = 1280) {
+async function fixture(width = 1280, height = 840) {
   const f = world();
   f.addRoom("side", { id: "work", name: "Workshop" });
   f.addRoom("side", { id: "thread", name: "Design review", parent_room_id: "work" });
+  f.addRoom("acme", { id: "planning", name: "Planning" });
+  const longReply = f.post("acme/lobby", { kind: "agent", actor: "agent",
+    text: Array.from({ length: 200 }, (_, i) => `Line ${i + 1} of a long agent reply`).join("\n\n") } as any);
+  const anchor = f.post("side/work", { kind: "message", actor: "bob", text: "Release notes plan\n for the week" } as any);
+  f.addRoom("side", { id: "reply-room", name: "reply-1", parent_room_id: "work", anchor_event_id: anchor.id } as any);
   const original = f.post("acme/lobby", { kind: "message", actor: "bob", text: "**Source Markdown**",
     attachments: [{ removed: true }] } as any);
   const calls: { method: string; path: string; body: any }[] = [];
@@ -98,14 +103,14 @@ async function fixture(width = 1280) {
     };
   }
   const app = await open("../../../App.tsx", { modules: launched(), network: network as any, platform: "linux",
-    width, height: 840, clock: {} });
+    width, height, clock: {} });
   await app.clear("id:server-url");
   await app.type("id:server-url", BASE);
   await app.type("id:access-token", TOKENS.alice!);
   await app.press("id:connect");
   await app.waitFor("id:workspace");
   return {
-    app, calls, original, events, fail: (code: string | null) => { forwardError = code; },
+    app, calls, original, longReply, events, fail: (code: string | null) => { forwardError = code; },
     rateLimit: (enabled: boolean) => { directoryLimited = enabled; },
     incoming: (text: string) => { started = true; const event = message(nextId++, peer, text); events.push(event); return event; },
     denyDm: () => { gone = true; },
@@ -120,7 +125,7 @@ test("directory debounces, paginates by cursor, suppresses stale matches, and Re
   await app.waitUntil(() => calls.some(c => c.path === "/v1/directory?q=d&limit=20"));
   await app.type("id:directory-search", "a");
   await app.waitFor("id:directory-person:person-2");
-  await app.press("label:More people");
+  await app.press("label:More People");
   await app.waitFor("id:directory-person:person-3");
   expect(calls.some(c => c.path.includes("cursor=opaque%2F%2B%20cursor"))).toBe(true);
   await app.clear("id:directory-search");
@@ -233,6 +238,49 @@ test("Forward distinguishes top-level rooms, explicit threads and people and sen
   await app.waitFor("text:Forwarded from Bob");
 });
 
+test("Forward starts on the current Space, labels reply threads by room and excerpt, and shows a visible notice with Open", async () => {
+  const { app, calls, original } = await fixture();
+  await app.press("id:space:acme");
+  await app.press(`id:forward:${original.id}`);
+  await app.waitFor("id:forward-omitted");
+  // The message's own Space is already chosen: its rooms load, and pick one, with no Space press.
+  await app.waitUntil(() => calls.some(c => c.path === "/v1/spaces/acme/rooms?top_level_only=true"));
+  await app.press("id:forward-room");
+  await app.press("label:Planning >> nth=0");
+  await app.waitFor("text:/To Acme › Planning/");
+  await app.press("id:forward-target:threads");
+  await app.press("id:forward-space");
+  await app.press("label:Side project >> nth=0");
+  await app.press("id:forward-room");
+  await app.waitFor("label:Workshop › “Release notes plan for the week”");
+  expect(app.shows("label:Reply thread · 1")).toBe(false);
+  await app.press("label:Workshop › “Release notes plan for the week”");
+  await app.press("id:forward-submit");
+  await app.waitFor("id:forward-dialog", { state: "gone" });
+  expect(calls.find(c => c.path === "/v1/forward")?.body.destination)
+    .toEqual({ kind: "space", space_id: "side", room_id: "reply-room" });
+  await app.waitFor("id:forward-notice");
+  await app.waitFor("text:/Forwarded to Side project › Workshop/");
+  await app.press("id:forward-notice-open");
+  await app.waitFor("id:forward-notice", { state: "gone" });
+});
+
+for (const [width, height] of [[1280, 800], [360, 740]] as const) {
+  test(`a very long agent reply keeps Forward reachable at ${width}px`, async () => {
+    const { app, calls, longReply } = await fixture(width, height);
+    await app.press("id:space:acme");
+    await app.press(`id:forward:${longReply.id}`);
+    await app.waitFor("id:forward-dialog");
+    await app.waitFor("id:forward-body");
+    await app.press("id:forward-room");
+    await app.press("label:Planning >> nth=0");
+    await app.press("id:forward-submit");
+    await app.waitFor("id:forward-dialog", { state: "gone" });
+    expect(calls.find(c => c.path === "/v1/forward")?.body.destination)
+      .toEqual({ kind: "space", space_id: "acme", room_id: "planning" });
+  });
+}
+
 test("narrow Forward handles directory throttling and distinct denials, and Escape restores the invoking button", async () => {
   const { app, original, rateLimit, fail } = await fixture(700);
   await app.press("id:space:acme");
@@ -246,7 +294,7 @@ test("narrow Forward handles directory throttling and distinct denials, and Esca
   await app.press("id:forward-target:people");
   await app.waitFor("id:directory-error");
   rateLimit(false);
-  await app.press("label:Retry search");
+  await app.press("label:Retry Search");
   await app.waitFor("id:directory-person:person-1");
   fail("forward_destination_not_found");
   await app.press("id:directory-person:person-1");

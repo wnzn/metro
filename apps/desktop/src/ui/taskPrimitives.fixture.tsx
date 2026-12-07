@@ -4,10 +4,10 @@ import { ComposerPolicyTrigger } from "./composerPolicyTrigger";
 import { BackgroundTaskCard } from "./inspector";
 
 const OPTIONS = [
-  { value: "allow", label: "Allow all", detail: "Commands run without asking." },
-  { value: "approve", label: "Ask every time", detail: "Each command waits for an approver.", checked: true },
-  { value: "classify", label: "Decisions checks", detail: "Decisions checks each command.", disabledReason: "Organization runners can't use Decisions checks." },
-  { value: "off", label: "Deny all", detail: "Agents can't run commands." },
+  { value: "allow", label: "Allow All", detail: "Commands run without asking." },
+  { value: "approve", label: "Ask Every Time", detail: "Each command waits for an approver.", checked: true },
+  { value: "classify", label: "Decisions Checks", detail: "Decisions Checks each command.", disabledReason: "Organization runners can't use Decisions checks." },
+  { value: "off", label: "Deny All", detail: "Agents can't run commands." },
 ];
 
 function Fixture() {
@@ -25,9 +25,9 @@ function Fixture() {
     <View class="flex-1 gap-(--space-3) bg-background p-(--space-3)">
       <ComposerPolicyTrigger
         testID="policy"
-        value="Ask every time"
-        accessibilityLabel="Agent commands: Ask every time. Change for this Space"
-        title="Agent commands"
+        value="Ask Every Time"
+        accessibilityLabel="Agent Commands: Ask every time. Change for this Space"
+        title="Agent Commands"
         subtitle="Shell commands and background tasks on Alice's desktop, for everyone in this Space"
         options={OPTIONS}
         downgraded
@@ -51,10 +51,10 @@ function Fixture() {
         tail={{ text: "line 5\nline 6", fullText: "line 1\nline 2\nline 3\nline 4\nline 5\nline 6", total: "Output 1.2 MB in total" }}
         actions={[
           { id: "stop", kind: "stop", label: "Stop", busyLabel: "Stopping…", accessibilityLabel: "Stop background task dev server", onPress: () => stopped.set(stopped() + 1) },
-          { id: "run", kind: "run", label: "Show run", onPress: () => {} },
+          { id: "run", kind: "run", label: "Show Run", onPress: () => {} },
         ]}
       />
-      <BackgroundTaskCard testID="ended" title="build" command="make all" status={{ tone: "success", label: "Finished · exit 0" }} tail={{ text: "done", folded: true }} />
+      <BackgroundTaskCard testID="ended" title="build" command="make all" status={{ tone: "success", label: "Finished · Exit 0" }} tail={{ text: "done", folded: true }} />
       <View role="button" testID="end" onPress={() => label.set("Stopping…")}><Text class="text-foreground">End it</Text></View>
       <View role="button" testID="toggle-announce" onPress={() => announcing.set(!announcing())}><Text class="text-foreground">Toggle announce</Text></View>
       <View role="button" testID="toggle-slow" onPress={() => slow.set(!slow())}><Text class="text-foreground">Slow saves</Text></View>

@@ -85,7 +85,7 @@ async function voicePage(app: App, page: "speech-to-text" | "text-to-speech") {
 const text = (app: App) => app.texts().join(" | ");
 const connectionNamed = (f: F, name: string) => [...f.state.connections.values()].find((c) => c.name === name)!;
 
-test("Speech to text lists all three ways; a server on this computer is set up in-app with no key and a typed model", async () => {
+test("Speech to Text lists all three ways; a server on this computer is set up in-app with no key and a typed model", async () => {
   const w = voiceWorld();
   const { app, b } = await packaged(w);
   b.state.noListing = true; // many voice servers don't list models
@@ -99,7 +99,7 @@ test("Speech to text lists all three ways; a server on this computer is set up i
   // On this computer: the form in Model connections, then setup here.
   await app.press("id:stt-add-device");
   await app.waitFor("id:device-form");
-  expect(text(app)).toContain("On this computer");
+  expect(text(app)).toContain("On This Computer");
   await app.clear("id:provider-name");
   await app.type("id:provider-name", "Desk Whisper");
   await app.press("id:provider-create-device");

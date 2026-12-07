@@ -51,13 +51,13 @@ export default (
 - `runs` (room?, agent?, limit ≤ 50): `{active, items: [{id, agent, agent_handle, room, room_id, status, started, sender, task}]}`
 - `messages` (room, agent?, kind all|messages|answers, limit ≤ 50): `{room, items: [{id, kind, author, author_id, agent, text, at}]}`
 - `agentAnswer` (room, agent?, block?): the latest answer: `{status, text, at, agent, room, error}` or null. With `block="<button key>"`, the latest answer to that button.
-- `schedules` (room?): the viewer's own scheduled tasks: `{items: [{id, name, enabled, next_run, last_status, last_run, room}]}`
+- `schedules` (room?): the viewer's own scheduled prompts: `{items: [{id, name, enabled, next_run, last_status, last_run, room}]}`
 - `library` (query?, kind document|image|audio|video, limit ≤ 20): `{items: [{id, name, kind, mime_type, size, uploaded}]}`
 - `agents`: the Space's agents: `{items: [{id, name, handle, description, is_default}]}`
 
 # Actions
 
-- Space pages: `action="runAgent" agent="handle" room="room name" prompt="exact text"` sends the prompt to that agent, in one of the Space's top-level rooms (never a thread), as the person who clicks. The prompt is literal text. `action="runSchedule" schedule="sch_…"` runs one of the clicker's own scheduled tasks for this Space now.
+- Space pages: `action="runAgent" agent="handle" room="room name" prompt="exact text"` sends the prompt to that agent, in one of the Space's top-level rooms (never a thread), as the person who clicks. The prompt is literal text. `action="runSchedule" schedule="sch_…"` runs one of the clicker's own scheduled prompts for this Space now.
 - Personal pages are strictly private: their only working button is `action="runAgent" room="chat" prompt="exact text"` (no `space`, no `agent`), whose answer appears only on the page. They can't send work to a Space room and can't run schedules.
 - `action="openRoom" room="…"`, `action="openPage" page="pg_…"`, `action="refresh"`.
 

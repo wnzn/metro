@@ -1,4 +1,4 @@
-# Documents & media
+# Documents & Media
 
 > **Status: verified locally with fixtures.** It's in the published
 > [Metro 0.3.2](https://github.com/wnzn/metro/releases/tag/v0.3.2),
@@ -53,7 +53,7 @@
 >
 >   See [Not yet recorded](#not-yet-recorded).
 
-The **Documents & media** library is a second, separate search corpus. It
+The **Documents & Media** library is a second, separate search corpus. It
 holds only files that someone **explicitly uploads**:
 
 - to their **personal library**, which only the uploader can see, or
@@ -374,7 +374,7 @@ excerpt. No model caption or transcript is shown as their content.
 Your message-search `embeddings` connection speaks OpenAI's text wire, `POST
 /v1/embeddings` with `input: string[]`
 ([reference](https://platform.openai.com/docs/api-reference/embeddings/create)).
-That wire carries strings only, so it can't carry a file. Documents & media
+That wire carries strings only, so it can't carry a file. Documents & Media
 uses its own adapter, `metro-media-embeddings`, with two connection types:
 
 | Connection type (provider id) | Where it runs | Who sees what you index |
@@ -383,9 +383,9 @@ uses its own adapter, `metro-media-embeddings`, with two connection types:
 | **EmbeddingGemma 2 (on your device)** (`device-embeddinggemma-2`) | Your own `metro-connector`, which calls an endpoint reachable from your machine. The key stays on your device. | You, the device owner, including other people's files if you share the connection |
 
 Both are marked `media_inputs: true` in `GET /v1/models/available`. Only
-those can be chosen for Documents & media.
+those can be chosen for Documents & Media.
 
-| Endpoint | Use it for Documents & media? |
+| Endpoint | Use it for Documents & Media? |
 | --- | --- |
 | Metro's reference service, `POST /v1/media/embeddings` (Metro's own typed contract, not a Google or OpenAI standard) | **Yes.** It's what this adapter calls. |
 | vLLM serving `google/embeddinggemma-2`. It uses `POST /v1/embeddings` with a vLLM-only `messages` extension for images ([vLLM docs](https://docs.vllm.ai/en/latest/models/pooling_models/embed/)). | **No.** It's a different request shape, and no matching adapter exists. |
@@ -490,20 +490,20 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > **Navigation since 0.3.2.** Files
 > live on their own **Library** page in the sidebar: **Upload** and the file
 > list. Each row shows **Open**. Its **More** menu holds **Index** (or
-> **Index again**), and **Delete…** for the uploader or the Space owner,
+> **Index Again**), and **Delete…** for the uploader or the Space owner,
 > which asks before it deletes. Index needs a saved media model and sends
 > only that one file. An audio match opens in a compact player with one
 > play/pause control. The first play asks to start at the match unless
 > you've moved the timeline. Playback and seeking aren't verified (see
 > below). You choose the media model in **Settings ›
 > Model Choices › Documents & Media** (**Index and Search with**, then
-> **Save Media Model**). There you'll also find **Where Your Files Go**. To search files, type in the search box at the
+> the page's **Save**; changing or clearing an indexed model asks first). There you'll also find **Where Your Files Go**. To search files, type in the search box at the
 > top of the window (on the Library page it searches documents and media).
 > While you type, [quick results](system-one.md#quick-results-as-you-type)
 > match file **names** and extensions, indexed or not, through a literal
 > lookup on your Metro server. It never looks inside a file and never calls a
-> model. Press **Return**, or choose **More results**, to run the full
-> search by content below, or choose **Documents & media** in Search.
+> model. Press **Return**, or choose **More Results**, to run the full
+> search by content below, or choose **Documents & Media** in Search.
 > Results show no raw scores, and matches with no measurable similarity are
 > folded away.
 >
@@ -516,7 +516,7 @@ POST {base_url}/media/embeddings        (base_url includes /v1; Bearer key if se
 > natively later, at `95a3d2b` ([acceptance](acceptance.md#staged-quick-search-as-you-type-2026-11-23-project-manager-local)).
 
 The screenshots below were retaken on 2026-11-30 from the 0.7.0 source and show the Library page in the sidebar and file
-search in Search › Documents & media. The media model was chosen in
+search in Search › Documents & Media. The media model was chosen in
 **Settings → Model Choices** before them.
 They're native Linux captures, taken against the real `metro-server`
 binary, with a **scripted** media endpoint, so the scores show only that
@@ -527,7 +527,7 @@ verified.
 
 | | |
 | --- | --- |
-| ![The Library page: Upload, the notice about where Index sends files, and five indexed files with Personal or Acme badges](screenshots/library-assets.png) | ![Documents & media search: a PDF page match in similarity order, with the rest folded under Less relevant](screenshots/library-search.png) |
+| ![The Library page: Upload, the notice about where Index sends files, and five indexed files with Personal or Acme badges](screenshots/library-assets.png) | ![Documents & Media search: a PDF page match in similarity order, with the rest folded under Less relevant](screenshots/library-search.png) |
 | The Library: Upload, where Index sends files, and each file indexed in your own index | Results in similarity order (no Decisions chosen): one PDF page match, and *Less relevant (8)* folded away |
 | ![A PDF result opened at its page, with the indexed page text](screenshots/library-open-page.png) | ![An image result shown inside the app](screenshots/library-open-image.png) |
 | A PDF match: the indexed text of page 2 | An image match, shown in the app |
@@ -544,11 +544,11 @@ model were under Search (the current source differs as described above):
   embeddings connection can't be picked. Under it, **Where your files go**
   says what pressing **Index** and running a search send, and to whom.
 - **Files** lists what you can access now, each with a **Personal** or Space
-  badge, **Open**, **Index** or **Index again**, and **Delete**. Each status
+  badge, **Open**, **Index** or **Index Again**, and **Delete**. Each status
   line says your index is your own, and that other members index a Space
   file for themselves.
 - **Search** results show the file, its badge, the locator (*Page 2*, *The
-  whole image*, *0:05–0:10*, *Matching section*) and a labelled score. Media
+  whole image*, *0:05–0:10*, *Matching Section*) and a labelled score. Media
   results say *No text excerpt: matched by its image content* (or audio
   content) instead of showing invented text. The ranking badge and the
   notice say whether Decisions reranked anything.
@@ -559,7 +559,7 @@ access check runs again.
 | File | What you get in the app |
 | --- | --- |
 | TXT, Markdown | The file's text, opened at the matching section, or the whole file when opened from the file list |
-| PDF, DOCX | The **indexed text** of the matching page or section, with its location, and **Save a copy to Downloads**. There's no built-in PDF or DOCX renderer, so open the saved copy in your own viewer. |
+| PDF, DOCX | The **indexed text** of the matching page or section, with its location, and **Save a Copy to Downloads**. There's no built-in PDF or DOCX renderer, so open the saved copy in your own viewer. |
 | PNG, JPEG | The image, shown in the app |
 | WAV, MP3, MP4, WebM | A player that's meant to start at the matching time. Native playback and seeking haven't been verified. In the 0.2.0-era capture the machine had no sound device, and only a WAV's duration was seen to load. In the later headless GTK run, the player loaded a file's real duration (0:10) but showed no playback progress. |
 
@@ -738,7 +738,7 @@ guessable file links.
   only**: its files through the index of the person who started the run,
   and its rooms' and threads' messages through that person's own [message
   search](system-one.md#semantic-search) index. It's on by default; the
-  Space owner can turn it off per agent in **Space settings → Agents →
+  Space owner can turn it off per agent in **Space Settings → Agents →
   Tools → Search**.
 - **Metro in Chat**'s `spaces_search` also finds files: your personal
   library and the Spaces Metro in Chat may use (not excluded ones). Naming

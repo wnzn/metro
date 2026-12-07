@@ -20,6 +20,7 @@
 // the composer has separate Ask agent and Send actions; explicit recipients
 // still decide who a Space message reaches.
 
+import { sentence } from "../ui/titleCase";
 import { Clipboard, announce, cleanup, computed, effect, keymap, localeSettings, signal } from "nsh";
 import type { CaretEvent, InputRef, JSX, ViewRef } from "nsh";
 import {
@@ -35,6 +36,7 @@ import {
   compacting,
   deleteMessage,
   deletePending,
+  draftForScope,
   eventsInRoom,
   focusTarget,
   draft,
@@ -63,7 +65,7 @@ import {
   activeRoomId,
   activeChatThreadId,
 } from "../store";
-import { cancelQueuedTurn, queuedChatTurns } from "./meta/state";
+import { cancelQueuedTurn, queuedChatTurns, steerFallbackChatTurns, steeringChatTurns } from "./meta/state";
 import type { Reactions as ReactionMap, RoomEvent } from "../store";
 import { choiceForTurn, ComposerModelControls } from "./composerModels";
 import type { AttachedFile, EventAgent } from "../api/client";
@@ -132,7 +134,7 @@ import { SpacePostRow } from "./meta/SpacePostRow";
 import { clockFor, stampOf } from "./chatTime";
 import type { Stamp } from "./chatTime";
 import { PersonAvatar } from "./profile/PersonAvatar";
-import { profileName } from "./profile/profileState";
+import { nameOf, profileName } from "./profile/profileState";
 import { headerAudience, textNamesRecipients, transcriptRows } from "./transcriptRows";
 import type { TranscriptRow } from "./transcriptRows";
 import { stagedFor } from "./attachments/attachmentDraft";
@@ -171,11 +173,12 @@ export const replyExcerpt = (event: RoomEvent) => event.text.trim().replace(/\s+
 
 // ------------------------------------------------------------------ the composer's field
 
-let composerInput: InputRef | null = null;
+const composerInputs = new Map<string, InputRef>();
+let lastComposerInput: InputRef | null = null;
 
-/** Puts the keyboard focus in the composer, the caret after its text. */
+/** Puts the keyboard focus in the active composer, the caret after its text. */
 export function focusComposer(caret = draft().length) {
-  const input = composerInput;
+  const input = composerInputs.get(composerScope()) ?? lastComposerInput;
   if (!input) return;
   input.focus();
   input.setSelection(caret);
@@ -269,7 +272,7 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
           <EmptyConversation
             testID="transcript-empty"
             glyph={glyph()}
-            title={props.emptyTitle ?? (chat() ? "Your Chat with the agent" : "Start the conversation")}
+            title={props.emptyTitle ?? (chat() ? "Your Chat with the Agent" : "Start the Conversation")}
             text={props.emptyText}
           >
             <Each of={ideas()} key={(idea) => idea.id}>
@@ -390,8 +393,10 @@ function authorOf(e: RoomEvent, myId: string | null): Author {
     const userId = e.actorId ?? null;
     return { kind: "person", userId, name: profileName(userId) ?? (e.actor.trim() || userId || "unknown"), mine: !!userId && userId === myId };
   }
-  if (kind === "agent") {
+  if (kind === "agent" || kind === "thread") {
     // A Space agent's reply shows that agent (a thread's agent keeps the thread's name).
+    // A thread's result mirrored into its parent room is that agent's reply too:
+    // never the raw `thread` kind or the generic actor.
     const badge = mainPlace() === "space" ? e.activity?.agent ?? null : null;
     return { kind: "agent", name: e.activity?.name || badge?.name || DEFAULT_AGENT_NAME, badge };
   }
@@ -404,16 +409,16 @@ function recipientAgent(id: string | undefined) {
 }
 
 function recipientText(m: NonNullable<RoomEvent["mentions"]>[number], myId: string | null, lastKnown?: string): string {
-  if (m.kind === "agent" && !m.addressedBy && mainPlace() === "chat") return "to the agent";
+  if (m.kind === "agent" && !m.addressedBy && mainPlace() === "chat") return "To the Agent";
   // An agent the classifier picked shows like any agent recipient.
   if (m.kind === "agent" && m.addressedBy && m.addressedBy !== "classifier" && (m.agentId || mainPlace() === "space")) {
     const a = recipientAgent(m.agentId);
-    const reason = { schedule: "scheduled prompt", reply: "reply", metro: "via Metro" };
+    const reason = { schedule: "Scheduled Prompt", reply: "Reply", metro: "Via Metro" };
     return `${a?.name ?? "agent"} · ${reason[m.addressedBy]}`;
   }
   if (mainPlace() === "space") {
     const sid = activeSpace()?.id;
-    const fallback = lastKnown ?? (m.kind === "user" ? "Person unavailable" : m.agentId ? "Agent unavailable" : "@agent");
+    const fallback = lastKnown ?? (m.kind === "user" ? "Person Unavailable" : m.agentId ? "Agent Unavailable" : "@agent");
     return sid ? sentMentionLabel(sid, m, fallback) : fallback;
   }
   if (m.kind === "user" && m.id !== myId) {
@@ -601,7 +606,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
                 testID={`react:${event().id}`}
                 icon="reaction"
                 accessibilityLabel={palette() ? "Close the reaction choices" : "Add a reaction"}
-                tooltip="Add a reaction"
+                tooltip="Add a Reaction"
                 active={palette()}
                 ref={(node) => (reactButton = node)}
                 onPress={() => palette.set(!palette())}
@@ -623,7 +628,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
                 testID={`copy:${event().id}`}
                 icon={copied() ? "check" : "copy"}
                 accessibilityLabel={copied() ? "Copied" : "Copy the message text"}
-                tooltip={copied() ? "Copied" : "Copy text"}
+                tooltip={copied() ? "Copied" : "Copy Text"}
                 onPress={copy}
               />
             </If>
@@ -644,7 +649,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
           <If when={confirming() && deletable()}>
             <AnchoredPopover anchor={deleteButton} onClose={closeConfirm} placement="top" align="end" role="dialog"
               testID={`confirm-delete:${event().id}`} accessibilityLabel="Delete this message?">
-              <DeleteConfirmation testID={`delete-dialog:${event().id}`} title="Delete this message?" detail={deleteDetail()}
+              <DeleteConfirmation testID={`delete-dialog:${event().id}`} title="Delete This Message?" detail={deleteDetail()}
                 busy={deleting()} onConfirm={() => void confirmDelete()} onCancel={closeConfirm} />
             </AnchoredPopover>
           </If>
@@ -685,10 +690,10 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
               accessibilityLabel={author().kind === "agent" ? `${author().name}, agent` : undefined}
             />
             <If when={person()?.mine}>
-              <AuthorTag testID={`you:${event().id}`} label="you" tone="neutral" />
+              <AuthorTag testID={`you:${event().id}`} label="You" tone="neutral" />
             </If>
             <If when={event().via === "metro"}>
-              <AuthorTag testID={`via-metro:${event().id}`} label="via Metro" tooltip={`Sent from ${author().name}'s Chat by Metro`} />
+              <AuthorTag testID={`via-metro:${event().id}`} label="Via Metro" tooltip={`Sent from ${author().name}'s Chat by Metro`} />
             </If>
             <If when={server()}>{(a) => <Badge tone={a().tone} label={a().label} testID={`kind:${event().id}`} />}</If>
             <If when={props.row().stamp}>
@@ -703,8 +708,8 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
               testID={`recipient:${event().id}:ask-agent`}
               slim={continued()}
               tone="agent"
-              label="to the agent"
-              accessibilityLabel={`${audience().spoken ?? "Addressed to the agent"} (Ask agent)`}
+              label="To the Agent"
+              accessibilityLabel={`${audience().spoken ?? "Addressed to the agent"} (Ask Agent)`}
             />
           </If>
           <Each of={event().mentions ?? []} key={(m) => (m.kind === "agent" ? `agent:${m.agentId ?? ""}` : `user:${m.id}`)}>
@@ -730,7 +735,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
         {f => <Row gap={1} align="center" wrap testID={`forwarded:${event().id}`}>
           <If when={f().sameSpace && sourceRoom() && spaceId() && !props.actions.readOnly}
             else={<Label variant="caption" color="muted">Forwarded from {f().authorName}</Label>}>
-            <InlineLink label={`Forwarded from ${f().authorName} in ${sourceRoom()?.anchorEventId ? "Thread" : `#${sourceRoom()?.name}`}`}
+            <InlineLink label={sentence(`Forwarded from ${f().authorName} in ${sourceRoom()?.anchorEventId ? "Thread" : `#${sourceRoom()?.name}`}`)}
               onPress={() => { const s = f().sameSpace; if (s) void openLocation({ spaceId: spaceId()!, roomId: s.roomId, eventId: s.eventId }); }} />
           </If>
           <If when={forwardedTime()}>
@@ -789,14 +794,24 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
   );
 }
 
-/** "Steered" on a message delivered into a running agent turn; "Queued" on the user's own queued Chat message. */
+/** "Steered", pending steer, steer fallback, or "Queued" on Chat messages. */
 function DeliveryNote(props: { eventId: number; events: readonly RoomEvent[] }) {
   const queued = () => (mainPlace() === "chat" ? queuedChatTurns().get(props.eventId) ?? null : null);
+  const steering = () => mainPlace() === "chat" && steeringChatTurns().has(props.eventId);
+  const fallback = () => mainPlace() === "chat" && steerFallbackChatTurns().has(props.eventId);
   return (
     <If when={!steeredIn(props.events).has(props.eventId)} else={
       <HeaderNote testID={`steered:${props.eventId}`} text="Steered" accessibilityLabel="Added to the agent's running reply" />
     }>
-      <If when={queued()}>
+      <If when={queued()} else={
+        <If when={steering()} else={
+          <If when={fallback()}>
+            <HeaderNote testID={`steer-fallback:${props.eventId}`} text="Arrived after the reply finished; answered separately" />
+          </If>
+        }>
+          <HeaderNote testID={`steering:${props.eventId}`} text="Adding to Metro's reply…" />
+        </If>
+      }>
         {(turn) => (
           <Row gap={2} align="center" testID={`queued:${props.eventId}`}>
             <HeaderNote text="Queued" accessibilityLabel="Queued: runs after the current reply" />
@@ -884,7 +899,12 @@ function Reactions(props: ReactionTarget) {
       <Row gap={1} wrap align="center" testID={`reactions:${props.eventId}`}>
         <Each of={emojis()} key={(e) => e}>
           {(emoji) => {
-            const summary = () => reactionSummary(byEmoji()[emoji()] ?? [], me());
+            const sid = () => activeSpace()?.id;
+            const summary = () => reactionSummary(byEmoji()[emoji()] ?? [], me(), {
+              person: (id) => nameOf(id),
+              // Personal Chat has one agent: Metro. A Space's reactor is its agent by id.
+              agent: (id) => mainPlace() === "chat" ? DEFAULT_AGENT_NAME : agentById(sid(), id)?.name ?? "an agent",
+            });
             return (
               <ReactionChip
                 testID={`reaction:${props.eventId}:${emoji()}`}
@@ -965,9 +985,9 @@ function StagedChip(props: { scope: string; file: StagedFile }) {
   );
 }
 
-/** The files staged for the active place, where they go, and what a pick left out. */
-function StagedFiles() {
-  const scope = () => composerScope();
+/** The files staged for this composer's place, where they go, and what a pick left out. */
+function StagedFiles(props: { scope: string }) {
+  const scope = () => props.scope;
   const files = () => stagedFor(scope());
   const note = () => {
     const n = pickNote();
@@ -989,6 +1009,12 @@ export function Composer(props: {
   /** How sending works here (Return, @mentions, what Ask agent asks): Ask agent's tooltip and spoken description. */
   agentHint: string;
   disabled?: boolean;
+  /** Explicit scope when several composers are mounted side-by-side (defaults to the active composerScope). */
+  scope?: string;
+  /** Whether this composer is the currently active destination (defaults to true). */
+  active?: boolean;
+  /** Called before editing, focusing or sending in this composer so it becomes the active destination. */
+  onActivate?: () => void;
   /** Inside the box, above the field (the recipients of a room message), and its popovers. */
   above?: JSX.Element;
   /** Tools at the bottom left of the box, after the paperclip (the @ button). */
@@ -1016,23 +1042,39 @@ export function Composer(props: {
   /** One quiet line under the box: who can read this conversation. */
   footnote?: string;
 }) {
-  const hasFiles = () => stagedFor(composerScope()).length > 0;
-  const ready = () => !props.disabled && status().phase !== "signedOut" && !sending() && !compacting();
-  const canSend = () => ready() && (draft().trim().length > 0 || hasFiles());
+  const scope = () => props.scope ?? composerScope();
+  const active = () => props.active ?? true;
+  const activate = () => props.onActivate?.();
+  const text = () => (active() ? draft() : draftForScope(scope()));
+  let inputRef: InputRef | null = null;
+  effect(() => {
+    const key = scope();
+    if (!key || !inputRef) return;
+    composerInputs.set(key, inputRef);
+    return () => { if (composerInputs.get(key) === inputRef) composerInputs.delete(key); };
+  });
+  cleanup(() => {
+    if (inputRef && lastComposerInput === inputRef) lastComposerInput = null;
+    for (const [k, v] of composerInputs) if (v === inputRef) composerInputs.delete(k);
+  });
+  const hasFiles = () => stagedFor(scope()).length > 0;
+  const ready = () => !props.disabled && status().phase !== "signedOut" && !sending() && (!active() || !compacting());
+  const canSend = () => ready() && (text().trim().length > 0 || hasFiles());
   // A Space Ask needs a typed question; Chat Send can start a turn with files alone.
-  const canAsk = () => ready() && draft().trim().length > 0;
+  const canAsk = () => ready() && text().trim().length > 0;
   const personal = () => mainPlace() === "chat";
-  const parsed = computed(() => parseCommand(draft(), composerCommandPlace()));
+  const parsed = computed(() => active() ? parseCommand(draft(), composerCommandPlace()) : null);
   const command = () => parsed() !== null;
   const focused = signal(false);
   const dismissed = signal<string | null>(null);
   const selected = signal(0);
-  const suggestions = computed(() => ready() && !hasFiles() ? commandSuggestions(draft(), composerCommandPlace()) : []);
-  const suggestionKey = () => `${composerScope()}:${draft()}`;
+  const suggestions = computed(() => active() && ready() && !hasFiles() ? commandSuggestions(draft(), composerCommandPlace()) : []);
+  const suggestionKey = () => `${scope()}:${text()}`;
   const listOpen = () => suggestions().length > 0 && dismissed() !== suggestionKey();
   const choose = (index: number) => {
     const item = suggestions()[index];
     if (!listOpen() || !item) return false;
+    activate();
     setDraft(`/${item.name} `);
     focusComposer();
     return true;
@@ -1052,6 +1094,7 @@ export function Composer(props: {
     }, { when: "always", repeat: true });
   });
   const post = (ask: boolean) => {
+    activate();
     if (!(ask && !personal() ? canAsk() : canSend())) return;
     if (!personal()) {
       void send(ask, choiceForTurn, ask ? props.askAgentId : undefined, props.replyAgentId);
@@ -1062,6 +1105,7 @@ export function Composer(props: {
     } else void send(false);
   };
   const submit = () => {
+    activate();
     if (command()) {
       if (!choose(selected()) && ready()) void runComposerCommand();
       return;
@@ -1071,10 +1115,10 @@ export function Composer(props: {
   };
   return (
     <Column padX={4} padY={3} gap={2}>
-      <ComposerFeedback />
+      <If when={active()}><ComposerFeedback /></If>
       <ComposerBox testID="composer-box">
         {props.above}
-        <StagedFiles />
+        <StagedFiles scope={scope()} />
         <If when={listOpen()}>
           <Column padX={3} padY={2}>
             <SuggestionList accessibilityLabel="Commands" testID="command-suggestions">
@@ -1089,18 +1133,23 @@ export function Composer(props: {
         </If>
         <ComposerField
           testID="composer"
-          ref={(node) => (composerInput = node)}
-          accessibilityLabel={mainPlace() === "chat" ? "Message your Chat" : "Message"}
-          value={draft()}
-          onChange={(text) => { dismissed.set(null); selected.set(0); setDraft(text); }}
+          ref={(node) => {
+            inputRef = node;
+            lastComposerInput = node;
+            const key = scope();
+            if (key) composerInputs.set(key, node);
+          }}
+          accessibilityLabel={mainPlace() === "chat" ? "Message your Chat" : props.placeholder}
+          value={text()}
+          onChange={(next) => { activate(); dismissed.set(null); selected.set(0); setDraft(next); }}
           onSubmit={submit}
-          onFocusChange={(f) => { focused.set(f); props.onFocusChange?.(f); }}
+          onFocusChange={(f) => { if (f) activate(); focused.set(f); props.onFocusChange?.(f); }}
           onCaretMove={props.onCaretMove}
           onSelectionChange={props.onSelectionChange}
           placeholder={props.placeholder}
           disabled={props.disabled}
         />
-        <DictationBar scopeKey={composerScope()} />
+        <DictationBar scopeKey={scope()} />
         <If when={command()}>
           <Column padX={3} gap={1}>
             <If when={commandHint()} else={
@@ -1117,16 +1166,16 @@ export function Composer(props: {
                 testID="attach"
                 icon="attach"
                 accessibilityLabel={mainPlace() === "chat" ? "Attach files (saved to your personal Library)" : "Attach files (saved to this Space's Library)"}
-                tooltip="Attach files"
-                active={picking()}
+                tooltip="Attach Files"
+                active={active() && picking()}
                 disabled={props.disabled || status().phase === "signedOut" || picking()}
-                onPress={() => void pickAttachments()}
+                onPress={() => { activate(); void pickAttachments(); }}
               />
               <DictationButton
-                scopeKey={composerScope()}
+                scopeKey={scope()}
                 spaceId={mainPlace() === "space" ? activeSpace()?.id ?? null : null}
                 disabled={props.disabled || status().phase === "signedOut"}
-                insert={(text) => { setDraft(withDictated(draft(), text)); focusComposer(); }}
+                insert={(chunk) => { activate(); setDraft(withDictated(draft(), chunk)); focusComposer(); }}
               />
               {props.tools}
               <If when={!command()}><ComposerModelControls /></If>
@@ -1138,7 +1187,7 @@ export function Composer(props: {
               <>
                 <AskAgentButton
                   testID="ask-agent"
-                  label={props.askLabel ?? "Ask agent"}
+                  label={props.askLabel ?? "Ask Agent"}
                   picture={props.askPicture}
                   chooser={props.askChooser}
                   busyLabel="Asking…"
@@ -1162,7 +1211,7 @@ export function Composer(props: {
                 testID="save-note"
                 note
                 accessibilityLabel="Save note without asking the agent"
-                tooltip="Save note without asking the agent"
+                tooltip="Save Note Without Asking the Agent"
                 busy={sending() === "message"}
                 disabled={!canSend()}
                 onPress={() => void saveChatNote()}
@@ -1171,13 +1220,13 @@ export function Composer(props: {
               <SendButton
                 testID="send"
                 accessibilityLabel={hasFiles() ? "Send to your agent. The agent cannot read attached files." : "Send to your agent"}
-                tooltip="Send to your agent (Return)"
+                tooltip="Send to Your Agent (Return)"
                 busy={sending() === "agent"}
                 disabled={!canSend()}
                 onPress={() => post(true)}
               />
             </If>}>
-              <Action compact variant="primary" testID="run-command" label="Run command" busyLabel="Running…"
+              <Action compact variant="primary" testID="run-command" label="Run Command" busyLabel="Running…"
                 busy={compacting()} disabled={!ready()} onPress={submit} />
             </If>
           }

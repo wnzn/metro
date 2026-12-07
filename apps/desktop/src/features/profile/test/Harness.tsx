@@ -19,7 +19,7 @@ function Harness() {
       <Surface variant="app">
         <Surface variant="panel" grow>
           <Row gap={1}>
-            <Action testID="h-profile" label={showProfile() ? "Close profile" : "Profile"} onPress={() => showProfile.set(!showProfile())} />
+            <Action testID="h-profile" label={showProfile() ? "Close Profile" : "Profile"} onPress={() => showProfile.set(!showProfile())} />
           </Row>
           <If when={showProfile()} else={<Shell />}>
             <ProfileSettings />
