@@ -350,6 +350,43 @@ test("an ID that has never signed in is marked and added only after confirmation
   expect(app.texts()).toContain("Added zed.");
 });
 
+function pagedDirectory(w: W, pages: number, hit: boolean) {
+  const respond = w.network[`GET ${BASE}/v1/*`]!;
+  w.network[`GET ${BASE}/v1/*`] = (req) => {
+    const u = new URL(req.url);
+    if (u.pathname !== "/v1/directory" || u.searchParams.get("q") !== "al") return respond(req);
+    const page = Number(u.searchParams.get("cursor") ?? 0);
+    const users = [{ id: `al-${page}`, display_name: `Al ${page}`, avatar_version: null }];
+    if (hit && page === 1) users.push({ id: "al", display_name: "Alma", avatar_version: null });
+    return { status: 200, body: { users, ...(page + 1 < pages ? { next_cursor: String(page + 1) } : {}) } };
+  };
+}
+
+test("an exact ID on the directory's second page is found and added without confirmation", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 3, true);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:member:al");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(app.texts()).toContain("Added Alma.");
+  expect(added(w)).toEqual([{ user_id: "al" }]);
+});
+
+test("an ID not found within the page bound asks, saying it couldn't confirm", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 50, false);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  expect(app.texts()).toContain("Couldn't confirm");
+  expect(added(w)).toEqual([]);
+});
+
 test("when the directory can't be read nothing is added", async () => {
   const w = spaceWorld();
   const respond = w.network[`GET ${BASE}/v1/*`]!;

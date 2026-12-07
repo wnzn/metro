@@ -15,7 +15,7 @@ import { RunnerFolderRow } from "./FolderRow";
 import { createFolderController } from "./folderState";
 import { TEST_RUNNER_DESCRIPTION, TEST_RUNNER_LABEL, TestRunnerAction } from "./TestRunner";
 import {
-  addMemberById, confirmUnsignedMember, memberUnconfirmed, changeMember, changeRunner, closeSpaceSettings, dedicatedRevealIsCurrent, isSettingsOwner, loadMembers, loadRunner, loadRunnerInventory,
+  addMemberById, confirmUnsignedMember, memberUnconfirmed, memberUnconfirmedPartial, changeMember, changeRunner, closeSpaceSettings, dedicatedRevealIsCurrent, isSettingsOwner, loadMembers, loadRunner, loadRunnerInventory,
   memberBusy, memberNotice, preferredSpaceRunner, roster, rosterError, runnerAdvanced, runnerBusy, runnerError,
   reconcileLocalToolsRunner, runnerInventory, runnerInventoryError, runnerNotice, runnerSnapshot, setRunnerAdvanced, spaceSettingsFor,
 } from "./spaceSettingsState";
@@ -94,11 +94,13 @@ export function MembersPage() {
             <If when={memberUnconfirmed()}>
               {(uid) => <Column gap={2} testID="add-member-unsigned">
                 <Row gap={2} align="center">
-                  <Badge tone="warning" label="Not signed in yet" />
+                  <Badge tone="warning" label={memberUnconfirmedPartial() ? "Couldn't confirm" : "Not signed in yet"} />
                   <Label variant="caption" color="muted">{uid()}</Label>
                 </Row>
                 <Label variant="caption" color="muted">
-                  No one with this ID has signed in to this server. If it's mistyped, a person you didn't mean, or nobody, gets access. Add it only if it's the exact ID they will sign in with.
+                  {memberUnconfirmedPartial()
+                    ? "Metro couldn't confirm whether this ID has signed in to this server. If it's mistyped, whoever later signs in with it gets access. Add it only if it's the exact ID they will sign in with."
+                    : "No one with this ID has signed in to this server yet. If it's mistyped, whoever later signs in with it gets access. Add it only if it's the exact ID they will sign in with."}
                 </Label>
                 <Row gap={2}>
                   <Action testID="add-member-confirm" label="Add Anyway" variant="secondary" disabled={!!memberBusy()}

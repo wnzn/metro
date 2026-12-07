@@ -14,6 +14,7 @@
 import { batch, cleanup, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { AvailableCatalog, Client, Member, RegisteredRunner, SpaceRunner } from "../../api/client";
+import type { DirectoryPage } from "../../api/directory";
 import type { FolderView } from "../../api/spaces";
 import type { ShellPolicy, SpaceShell } from "../../api/shell";
 import { AVATAR_EXTENSIONS, MAX_AVATAR_BYTES, sniffAvatar } from "../../api/profile";
@@ -69,6 +70,10 @@ export const memberBusy = signal<string | null>(null);
 export const memberNotice = signal<{ ok: boolean; message: string } | null>(null);
 /** A typed ID the directory doesn't list: it has never signed in to this server. Adding it needs an explicit confirmation. */
 export const memberUnconfirmed = signal<string | null>(null);
+/** The lookup ran out of pages before it could tell: the ID is still unconfirmed, but not known to be unsigned. */
+export const memberUnconfirmedPartial = signal(false);
+/** The directory is name-ordered and paged, so an exact ID can sit past the first page; look at this many. */
+const LOOKUP_PAGES = 5;
 
 type RunnerSnapshot = {
   runner: SpaceRunner | null; legacy: boolean; guardedTokenChanges: boolean; shell: SpaceShell | null;
@@ -179,6 +184,7 @@ function resetSection() {
   memberBusy.set(null);
   memberNotice.set(null);
   memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
   runnerSource.set(null);
   runnerError.set(null);
   runnerInventory.set(null);
@@ -351,6 +357,7 @@ export async function addMemberById(input: string): Promise<boolean> {
   const uid = input.trim();
   if (!api || !sid || !isSettingsOwner() || spaceSettingsSection() !== "members" || memberBusy() || uid === me()) return false;
   memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
   if (!uid) {
     memberNotice.set({ ok: false, message: "Enter a user ID or search for a person by name." });
     return false;
@@ -358,10 +365,19 @@ export async function addMemberById(input: string): Promise<boolean> {
   const live = guardPage(sid, "members");
   memberBusy.set(uid);
   memberNotice.set(null);
-  let known: string | null | undefined;
+  let known: string | null = null;
+  let partial = false;
   try {
-    const page = await readHostedAccess(api, () => api.searchDirectory(uid, null, new AbortController().signal));
-    known = page.users.find((p) => p.id === uid)?.name ?? null;
+    let cursor: string | null = null;
+    for (let n = 0; ; n++) {
+      const at: string | null = cursor;
+      const page: DirectoryPage = await readHostedAccess(api, () => api.searchDirectory(uid, at, new AbortController().signal));
+      const hit = page.users.find((p) => p.id === uid);
+      if (hit) { known = hit.name; break; }
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      if (n + 1 >= LOOKUP_PAGES) { partial = true; break; }
+      cursor = page.nextCursor;
+    }
   } catch (error) {
     if (live() && !isAborted(error)) {
       if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
@@ -373,6 +389,7 @@ export async function addMemberById(input: string): Promise<boolean> {
   }
   if (!live()) return false;
   if (known === null) {
+    memberUnconfirmedPartial.set(partial);
     memberUnconfirmed.set(uid);
     return false;
   }
