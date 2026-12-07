@@ -120,7 +120,7 @@ test("directory debounces, paginates by cursor, suppresses stale matches, and Re
   await app.waitUntil(() => calls.some(c => c.path === "/v1/directory?q=d&limit=20"));
   await app.type("id:directory-search", "a");
   await app.waitFor("id:directory-person:person-2");
-  await app.press("label:More people");
+  await app.press("label:More People");
   await app.waitFor("id:directory-person:person-3");
   expect(calls.some(c => c.path.includes("cursor=opaque%2F%2B%20cursor"))).toBe(true);
   await app.clear("id:directory-search");
@@ -246,7 +246,7 @@ test("narrow Forward handles directory throttling and distinct denials, and Esca
   await app.press("id:forward-target:people");
   await app.waitFor("id:directory-error");
   rateLimit(false);
-  await app.press("label:Retry search");
+  await app.press("label:Retry Search");
   await app.waitFor("id:directory-person:person-1");
   fail("forward_destination_not_found");
   await app.press("id:directory-person:person-1");

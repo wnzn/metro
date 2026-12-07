@@ -1,7 +1,7 @@
 # In the source, not released
 
 [Metro 0.7.5](released-0.7.5.md) is the current published release.
-The change below is in the source after it and isn't part of any release.
+The changes below are in the source after it and aren't part of any release.
 
 ## Scheduled Prompts naming
 
@@ -34,3 +34,10 @@ that sends once, right away, and keeps its name. API paths, request and
 response shapes (including the `tasks` field and Page actions'
 `schedule_revision`), status codes, the database and test IDs are
 unchanged. See [Scheduled prompts](schedules.md).
+
+## Members
+
+- **Members:** Space settings → Members can search people by name and
+  shows display names in its notices. An id that has never signed in is
+  marked "Not signed in yet" and needs **Add Anyway**
+  ([details](spaces.md#spaces-and-members)).

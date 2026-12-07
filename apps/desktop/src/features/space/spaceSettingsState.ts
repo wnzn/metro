@@ -14,6 +14,7 @@
 import { batch, cleanup, computed, effect, Picker as SystemPicker, signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { AvailableCatalog, Client, Member, RegisteredRunner, SpaceRunner } from "../../api/client";
+import type { DirectoryPage } from "../../api/directory";
 import type { FolderView } from "../../api/spaces";
 import type { ShellPolicy, SpaceShell } from "../../api/shell";
 import { AVATAR_EXTENSIONS, MAX_AVATAR_BYTES, sniffAvatar } from "../../api/profile";
@@ -34,6 +35,7 @@ import { beginSpaceRunnerObservation, isSpaceRunnerAccessDenied } from "../../sp
 import { spaceRunnerExactPending } from "../../spaceRunnerOrder";
 import { dismissRunnerOffer, installedRunnerChoice, snapshotInstalledRunner } from "../../runnersState";
 import { clearLocalToolsMessages, localToolsBusy } from "../localtools/localTools";
+import { profileName } from "../profile/profileState";
 import { noteClassifierPrefs } from "./askAgent";
 import { noteSettingsPolicySaved, settingsPolicyKey } from "../shellPolicy/settingsPolicyChanges";
 import { adoptAgent, agentList, dropAgent, ensureSpaceAgents, forgetSpaceAgents, invalidateSpaceAgents, isOptInTool, showPicture, spaceAgents } from "./agents";
@@ -66,6 +68,12 @@ export const isSettingsOwner = computed(() => settingsSpace()?.role === "owner" 
 export const rosterError = signal<string | null>(null);
 export const memberBusy = signal<string | null>(null);
 export const memberNotice = signal<{ ok: boolean; message: string } | null>(null);
+/** A typed ID the directory doesn't list: it has never signed in to this server. Adding it needs an explicit confirmation. */
+export const memberUnconfirmed = signal<string | null>(null);
+/** The lookup ran out of pages before it could tell: the ID is still unconfirmed, but not known to be unsigned. */
+export const memberUnconfirmedPartial = signal(false);
+/** The directory is name-ordered and paged, so an exact ID can sit past the first page; look at this many. */
+const LOOKUP_PAGES = 5;
 
 type RunnerSnapshot = {
   runner: SpaceRunner | null; legacy: boolean; guardedTokenChanges: boolean; shell: SpaceShell | null;
@@ -175,6 +183,8 @@ function resetSection() {
   pageGeneration++;
   memberBusy.set(null);
   memberNotice.set(null);
+  memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
   runnerSource.set(null);
   runnerError.set(null);
   runnerInventory.set(null);
@@ -335,7 +345,65 @@ export async function loadMembers(): Promise<void> {
   }
 }
 
-export async function changeMember(action: "add" | "remove", input: string): Promise<boolean> {
+/**
+ * Add a person typed by stable ID. The directory (people who have signed in)
+ * is asked for that exact ID: a listed person is added by name at once; an
+ * unlisted ID waits in `memberUnconfirmed` for `confirmUnsignedMember`. A
+ * failed lookup adds nothing.
+ */
+export async function addMemberById(input: string): Promise<boolean> {
+  const api = apiClient();
+  const sid = spaceSettingsFor();
+  const uid = input.trim();
+  if (!api || !sid || !isSettingsOwner() || spaceSettingsSection() !== "members" || memberBusy() || uid === me()) return false;
+  memberUnconfirmed.set(null);
+  memberUnconfirmedPartial.set(false);
+  if (!uid) {
+    memberNotice.set({ ok: false, message: "Enter a user ID or search for a person by name." });
+    return false;
+  }
+  const live = guardPage(sid, "members");
+  memberBusy.set(uid);
+  memberNotice.set(null);
+  let known: string | null = null;
+  let partial = false;
+  try {
+    let cursor: string | null = null;
+    for (let n = 0; ; n++) {
+      const at: string | null = cursor;
+      const page: DirectoryPage = await readHostedAccess(api, () => api.searchDirectory(uid, at, new AbortController().signal));
+      const hit = page.users.find((p) => p.id === uid);
+      if (hit) { known = hit.name; break; }
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      if (n + 1 >= LOOKUP_PAGES) { partial = true; break; }
+      cursor = page.nextCursor;
+    }
+  } catch (error) {
+    if (live() && !isAborted(error)) {
+      if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
+      else memberNotice.set({ ok: false, message: `Couldn't check whether ${uid} has signed in. Try again.` });
+    }
+    return false;
+  } finally {
+    if (live()) memberBusy.set(null);
+  }
+  if (!live()) return false;
+  if (known === null) {
+    memberUnconfirmedPartial.set(partial);
+    memberUnconfirmed.set(uid);
+    return false;
+  }
+  return changeMember("add", uid, known);
+}
+
+/** The owner confirmed adding an ID that has never signed in. */
+export function confirmUnsignedMember(): Promise<boolean> {
+  const uid = memberUnconfirmed();
+  memberUnconfirmed.set(null);
+  return uid ? changeMember("add", uid) : Promise.resolve(false);
+}
+
+export async function changeMember(action: "add" | "remove", input: string, name?: string): Promise<boolean> {
   const api = apiClient();
   const sid = spaceSettingsFor();
   const uid = input.trim();
@@ -345,6 +413,11 @@ export async function changeMember(action: "add" | "remove", input: string): Pro
     return false;
   }
   if (action === "remove" && !roster()?.some((m) => m.userId === uid && m.role === "member")) return false;
+  const label = name ?? profileName(uid) ?? uid;
+  if (action === "add" && roster()?.some((m) => m.userId === uid)) {
+    memberNotice.set({ ok: true, message: `${label} is already in this Space.` });
+    return false;
+  }
   const live = guardPage(sid, "members");
   memberRead++; // an older read must not overwrite the post-mutation roster
   memberBusy.set(uid);
@@ -353,14 +426,14 @@ export async function changeMember(action: "add" | "remove", input: string): Pro
     if (action === "add") await api.addMember(sid, uid);
     else await api.removeMember(sid, uid);
     if (!live()) return false;
-    memberNotice.set({ ok: true, message: action === "add" ? `Added ${uid}.` : `Removed ${uid}.` });
+    memberNotice.set({ ok: true, message: action === "add" ? `Added ${label}.` : `Removed ${label}.` });
     await loadMembers();
     return live();
   } catch (error) {
     if (!live() || isAborted(error)) return false;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
     else {
-      memberNotice.set({ ok: false, message: reason(error, `Couldn't ${action} ${uid}`) });
+      memberNotice.set({ ok: false, message: reason(error, `Couldn't ${action} ${label}`) });
       // A 404 could also mean a missing user, not lost access to the Space.
       await loadMembers();
     }

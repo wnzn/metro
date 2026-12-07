@@ -670,6 +670,13 @@ export function fakeServer() {
         return ok({});
       }
     }
+    if (path === "/v1/directory" && req.method === "GET") {
+      // Everyone with a token has signed in; ids not in TOKENS never did.
+      const q = (new URL(req.url).searchParams.get("q") ?? "").trim().toLowerCase();
+      const users = Object.keys(TOKENS).filter((u) => u !== user && (!q || u === q || u.startsWith(q)))
+        .map((u) => ({ id: u, display_name: u[0]!.toUpperCase() + u.slice(1), avatar_version: null }));
+      return ok({ users });
+    }
     if ((r = m(/^\/v1\/spaces\/([^/]+)(\/.*)?$/))) {
       const space = state.spaces.get(decodeURIComponent(r[1]));
       if (!space || !space.members.has(user)) return err(404, "no such space"); // outsiders get 404

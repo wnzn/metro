@@ -289,6 +289,117 @@ test("legacy room shortcut opens Members and preserves the room draft; owner add
   expect(app.texts()).toContain("# lobby");
 });
 
+async function openMembers(app: App) {
+  await app.press("id:space:acme");
+  await app.waitFor("id:manage-space");
+  await app.press("id:manage-space");
+  await app.waitFor("id:space-members");
+  await app.waitFor("id:member:alice");
+}
+const added = (w: W) => w.f.posts().filter((p) => p.path === "/v1/spaces/acme/members").map((p) => p.body);
+
+test("owner adds a person found by name; the notice shows the display name, not the ID", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:directory-search", "car");
+  await app.waitFor("id:directory-person:carol");
+  await app.press("id:directory-person:carol");
+  await app.waitFor("id:member:carol");
+  expect(added(w)).toEqual([{ user_id: "carol" }]);
+  expect(app.texts()).toContain("Added Carol.");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+});
+
+test("a typed ID the directory knows is added without confirmation, with its name", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "carol");
+  await app.press("id:add-member");
+  await app.waitFor("id:member:carol");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(app.texts()).toContain("Added Carol.");
+});
+
+test("an ID that has never signed in is marked and added only after confirmation", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  expect(app.texts()).toContain("Not signed in yet");
+  expect(added(w)).toEqual([]);
+  // Editing the ID discards the pending confirmation.
+  await app.type("id:add-member-id", "x");
+  await app.waitFor("id:add-member-unsigned", { state: "gone" });
+  expect(added(w)).toEqual([]);
+  await app.clear("id:add-member-id");
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  await app.press("id:add-member-cancel");
+  await app.waitFor("id:add-member-unsigned", { state: "gone" });
+  expect(added(w)).toEqual([]);
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-confirm");
+  await app.press("id:add-member-confirm");
+  await app.waitFor("id:member:zed");
+  expect(added(w)).toEqual([{ user_id: "zed" }]);
+  expect(app.texts()).toContain("Added zed.");
+});
+
+function pagedDirectory(w: W, pages: number, hit: boolean) {
+  const respond = w.network[`GET ${BASE}/v1/*`]!;
+  w.network[`GET ${BASE}/v1/*`] = (req) => {
+    const u = new URL(req.url);
+    if (u.pathname !== "/v1/directory" || u.searchParams.get("q") !== "al") return respond(req);
+    const page = Number(u.searchParams.get("cursor") ?? 0);
+    const users = [{ id: `al-${page}`, display_name: `Al ${page}`, avatar_version: null }];
+    if (hit && page === 1) users.push({ id: "al", display_name: "Alma", avatar_version: null });
+    return { status: 200, body: { users, ...(page + 1 < pages ? { next_cursor: String(page + 1) } : {}) } };
+  };
+}
+
+test("an exact ID on the directory's second page is found and added without confirmation", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 3, true);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:member:al");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(app.texts()).toContain("Added Alma.");
+  expect(added(w)).toEqual([{ user_id: "al" }]);
+});
+
+test("an ID not found within the page bound asks, saying it couldn't confirm", async () => {
+  const w = spaceWorld();
+  pagedDirectory(w, 50, false);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "al");
+  await app.press("id:add-member");
+  await app.waitFor("id:add-member-unsigned");
+  expect(app.texts()).toContain("Couldn't confirm");
+  expect(added(w)).toEqual([]);
+});
+
+test("when the directory can't be read nothing is added", async () => {
+  const w = spaceWorld();
+  const respond = w.network[`GET ${BASE}/v1/*`]!;
+  w.network[`GET ${BASE}/v1/*`] = (req) => new URL(req.url).pathname === "/v1/directory" ? { status: 500, body: { error: "boom" } } : respond(req);
+  const app = await signIn(w);
+  await openMembers(app);
+  await app.type("id:add-member-id", "zed");
+  await app.press("id:add-member");
+  await app.waitFor("id:manage-error");
+  expect(app.shows("id:add-member-unsigned")).toBe(false);
+  expect(added(w)).toEqual([]);
+});
+
 test("a Members page refreshes live and closes when the viewer loses access", async () => {
   const w = spaceWorld();
   const rosterPath = "/v1/spaces/acme/members";
