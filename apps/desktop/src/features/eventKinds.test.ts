@@ -21,14 +21,20 @@ test("labels kinds readably", () => {
 import { audienceText, mentionsMe, mentionText, reactionSummary } from "./eventKinds";
 import { roomTree } from "./Sidebar";
 
-test("summarizes reactions: mine, others, the agent", () => {
-  expect(reactionSummary(["user:alice", "user:bob", "agent:agent"], "alice")).toEqual({
+test("summarizes reactions by name: mine, others, agents", () => {
+  const who = {
+    person: (id: string) => ({ bob: "Bob Tan" })[id] ?? "Someone",
+    agent: (id: string) => ({ a1: "Coder" })[id] ?? "an agent",
+  };
+  expect(reactionSummary(["user:alice", "user:bob", "agent:a1"], "alice", who)).toEqual({
     count: 2,
     mine: true,
     agent: true,
-    description: "reacted by you, bob and the agent",
+    description: "reacted by you, Bob Tan and Coder",
   });
-  expect(reactionSummary(["agent:agent"], "alice")).toMatchObject({ count: 0, mine: false, agent: true });
+  // A name that can't be looked up reads neutrally, never as the stable id.
+  expect(reactionSummary(["user:mu:123", "agent:gone"], "alice", who).description).toBe("reacted by Someone and an agent");
+  expect(reactionSummary(["agent:a1"], "alice", who)).toMatchObject({ count: 0, mine: false, agent: true });
 });
 
 test("mentions and audiences read naturally", () => {

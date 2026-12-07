@@ -54,6 +54,41 @@ export function profileName(userId: string | null | undefined): string | null {
   return name ? name : null;
 }
 
+/** What a person reads when a name can't be shown (never the stable id). */
+export const UNKNOWN_PERSON = "Someone";
+
+/**
+ * Someone's display name for reading: loads their profile when nobody has
+ * asked yet, and says `fallback` until (or unless) the server shows a name
+ * to this user. Never the stable id; identity stays keyed by that id.
+ */
+export function nameOf(userId: string | null | undefined, fallback: string = UNKNOWN_PERSON): string {
+  if (!userId) return fallback;
+  untracked(() => void ensurePerson(userId));
+  return profileName(userId) ?? fallback;
+}
+
+/**
+ * Who a disclosure names ("Shared by …, who can see these requests"): the
+ * display name with the stable id as secondary text ("Bob Tan (bob)"), or the
+ * stable id alone when no name is shown to this user. A disclosure never gets
+ * vaguer than naming who is involved; `fallback` applies only with no id at all.
+ */
+export function disclosedName(userId: string | null | undefined, fallback: string): string {
+  if (!userId) return fallback;
+  const name = nameOf(userId, "");
+  return name && name !== userId ? `${name} (${userId})` : userId;
+}
+
+/**
+ * Who wrote a search hit: a person by their current display name; when no
+ * profile is shown to this user, the name stored with the event as written.
+ * The server's own actors (agent, system) are shown as named.
+ */
+export function authorLabel(hit: { actor: string; actorId?: string }): string {
+  return hit.actorId ? nameOf(hit.actorId, hit.actor) : hit.actor;
+}
+
 function setPerson(userId: string, next: PersonState) {
   const current = untracked(people)[userId];
   if (current?.avatarUrl && current.avatarUrl !== next.avatarUrl) {

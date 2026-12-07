@@ -132,7 +132,7 @@ import { SpacePostRow } from "./meta/SpacePostRow";
 import { clockFor, stampOf } from "./chatTime";
 import type { Stamp } from "./chatTime";
 import { PersonAvatar } from "./profile/PersonAvatar";
-import { profileName } from "./profile/profileState";
+import { nameOf, profileName } from "./profile/profileState";
 import { headerAudience, textNamesRecipients, transcriptRows } from "./transcriptRows";
 import type { TranscriptRow } from "./transcriptRows";
 import { stagedFor } from "./attachments/attachmentDraft";
@@ -390,8 +390,10 @@ function authorOf(e: RoomEvent, myId: string | null): Author {
     const userId = e.actorId ?? null;
     return { kind: "person", userId, name: profileName(userId) ?? (e.actor.trim() || userId || "unknown"), mine: !!userId && userId === myId };
   }
-  if (kind === "agent") {
+  if (kind === "agent" || kind === "thread") {
     // A Space agent's reply shows that agent (a thread's agent keeps the thread's name).
+    // A thread's result mirrored into its parent room is that agent's reply too:
+    // never the raw `thread` kind or the generic actor.
     const badge = mainPlace() === "space" ? e.activity?.agent ?? null : null;
     return { kind: "agent", name: e.activity?.name || badge?.name || DEFAULT_AGENT_NAME, badge };
   }
@@ -884,7 +886,12 @@ function Reactions(props: ReactionTarget) {
       <Row gap={1} wrap align="center" testID={`reactions:${props.eventId}`}>
         <Each of={emojis()} key={(e) => e}>
           {(emoji) => {
-            const summary = () => reactionSummary(byEmoji()[emoji()] ?? [], me());
+            const sid = () => activeSpace()?.id;
+            const summary = () => reactionSummary(byEmoji()[emoji()] ?? [], me(), {
+              person: (id) => nameOf(id),
+              // Personal Chat has one agent: Metro. A Space's reactor is its agent by id.
+              agent: (id) => mainPlace() === "chat" ? DEFAULT_AGENT_NAME : agentById(sid(), id)?.name ?? "an agent",
+            });
             return (
               <ReactionChip
                 testID={`reaction:${props.eventId}:${emoji()}`}

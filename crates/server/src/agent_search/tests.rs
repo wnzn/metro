@@ -457,6 +457,7 @@ async fn message_results_are_checked_again_in_this_space() {
         room_id: Some("lobby".into()),
         event_id,
         actor: "alice".into(),
+        actor_id: Some("alice".into()),
         text: "deploy".into(),
         score: 0.9,
     };

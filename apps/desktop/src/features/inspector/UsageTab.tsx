@@ -10,7 +10,7 @@ import { me, runs } from "../../store";
 import { Action, Column, DataTable, Label } from "../../ui";
 import { InspectorBody, InspectorNote, InspectorSection, MetricRow } from "../../ui/inspector";
 import { runTitle } from "../activity/runs";
-import { profileName } from "../profile/profileState";
+import { nameOf } from "../profile/profileState";
 import { formatTokens, groupDigits } from "./format";
 import type { InspectorTarget, Loaded } from "./state";
 
@@ -118,7 +118,7 @@ export function UsageTab(props: {
 /** The owner's view of who used what in the Space (the Space's total is the table's last column). */
 function SpaceMembers(props: { value: Loaded<SpaceUsage> | null }) {
   const data = () => props.value?.data;
-  const name = (id: string) => id === me() ? "You" : profileName(id) ?? id;
+  const name = (id: string) => id === me() ? "You" : nameOf(id);
   return (
     <If when={data()} else={
       <If when={props.value?.state === "error"}>

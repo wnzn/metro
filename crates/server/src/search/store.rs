@@ -118,6 +118,8 @@ pub struct EventRow {
     pub id: i64,
     pub room_id: Option<String>,
     pub actor: String,
+    /// The author's stable id, for people; null for agents and the server.
+    pub actor_id: Option<String>,
     pub text: String,
 }
 
@@ -386,7 +388,7 @@ pub fn live_event(
     match source {
         Source::Chat => conn
             .prepare_cached(&format!(
-                "SELECT id, actor, text, thread_id FROM personal_events
+                "SELECT id, actor, text, thread_id, actor_id FROM personal_events
                      WHERE user_id = ?1 AND id = ?2 AND kind IN {INDEXED_KINDS}"
             ))?
             .query_row(params![user, id], |r| {
@@ -394,13 +396,14 @@ pub fn live_event(
                     id: r.get(0)?,
                     room_id: r.get(3)?,
                     actor: r.get(1)?,
+                    actor_id: r.get(4)?,
                     text: r.get(2)?,
                 })
             })
             .optional(),
         Source::Space(sid) => conn
             .prepare_cached(&format!(
-                "SELECT e.id, e.room_id, e.actor, e.text FROM space_events e
+                "SELECT e.id, e.room_id, e.actor, e.text, e.actor_id FROM space_events e
                      WHERE e.space_id = ?1 AND e.id = ?2 AND e.kind IN {INDEXED_KINDS}
                        AND EXISTS (SELECT 1 FROM space_members m
                                    WHERE m.space_id = ?1 AND m.user_id = ?3)"
@@ -410,6 +413,7 @@ pub fn live_event(
                     id: r.get(0)?,
                     room_id: Some(r.get(1)?),
                     actor: r.get(2)?,
+                    actor_id: r.get(4)?,
                     text: r.get(3)?,
                 })
             })

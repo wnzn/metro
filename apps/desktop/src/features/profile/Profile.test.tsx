@@ -106,6 +106,27 @@ test("the transcript shows profile names, 'you', the agent, local times and day 
   expect(app.shows(`id:avatar:${s.a1.id}:image`)).toBe(false);
 });
 
+test("a mirrored thread result reads as the agent's reply; reaction chips name people, never stable ids", async () => {
+  const w = profileWorld();
+  const s = seedAcme(w);
+  const mirror = w.say("acme/lobby", { kind: "thread", actor: "agent", text: "Research finished: all green.", created_at: "2026-11-22T01:12:00.000Z" });
+  w.f.react("acme/lobby", s.bob.id, "👍", true, "user", "bob");
+  w.f.react("acme/lobby", s.bob.id, "👍", true, "user", "carol"); // not in a Space with Alice: no profile is shown
+  w.f.react("acme/lobby", s.bob.id, "👍", true, "agent", "agent");
+  const app = await signIn(w);
+  await openAcme(app);
+  await app.waitFor("text:Bob Tan");
+
+  // The mirror is the agent's, with no raw "thread" kind badge.
+  expect(app.shows(`id:author:${mirror.id}`)).toBe(true);
+  expect(app.shows(`id:kind:${mirror.id}`)).toBe(false);
+
+  // Bob reads by his display name; Carol, whose profile Alice cannot see, as "Someone"; the agent as "an agent" until its name is known. Never an id or "the agent".
+  await app.waitFor(`id:reaction:${s.bob.id}:👍`);
+  await app.waitUntil(() => app.shows("label:/👍 reacted by Bob Tan, Someone and an agent\\..*/"));
+  expect(app.shows("label:/reacted by.*(bob|carol)/")).toBe(false);
+});
+
 test("a profile that stops being visible falls back to the snapshot name and initials; 404 is never an error", async () => {
   const w = profileWorld();
   w.f.state.spaces.get("acme")!.members.add("carol");

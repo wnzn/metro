@@ -25,7 +25,7 @@ export type SearchScope = { kind: "all" } | { kind: "chat" } | { kind: "space"; 
 export type SearchRanking = "classifier" | "embeddings" | "mixed";
 
 /** One hit. `spaceId` is null for the personal Chat; `roomId` is then its Chat thread, or null for the main Chat. */
-export type SearchHit = { spaceId: string | null; roomId: string | null; eventId: number; actor: string; text: string; score: number };
+export type SearchHit = { spaceId: string | null; roomId: string | null; eventId: number; actor: string; /** A person's stable id (absent for agents and the server); the name shown comes from their profile. */ actorId?: string; text: string; score: number };
 
 export type SearchResponse = { results: SearchHit[]; ranking: SearchRanking; partial: boolean; notice: string | null };
 
@@ -216,6 +216,7 @@ function toHit(v: Record<string, unknown> & { event_id: number; actor: string; t
     roomId: v.room_id == null ? null : String(v.room_id),
     eventId: v.event_id,
     actor: v.actor,
+    ...(isId(v.actor_id) && String(v.actor_id).trim() ? { actorId: String(v.actor_id) } : {}),
     text: v.text,
     score,
   };

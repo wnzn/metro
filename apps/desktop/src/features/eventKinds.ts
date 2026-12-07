@@ -62,14 +62,22 @@ export function mentionsMe(mentions: readonly MentionLike[] | undefined, myId: s
 /**
  * Who reacted with one emoji: reactor keys are "user:<id>" or "agent:<id>".
  * `count` counts people (the agent is shown separately), `description` is for
- * screen readers.
+ * screen readers. `who` looks names up (never ids): a person reads as their
+ * display name ("Someone" when unavailable), an agent by its name ("an agent"
+ * when unknown).
  */
-export function reactionSummary(reactors: readonly string[], myId: string | null) {
+export function reactionSummary(
+  reactors: readonly string[],
+  myId: string | null,
+  who: { person: (id: string) => string; agent: (id: string) => string },
+) {
   const people = reactors.filter((r) => r.startsWith("user:")).map((r) => r.slice(5));
-  const agent = reactors.some((r) => r.startsWith("agent:"));
+  const agents = reactors.filter((r) => r.startsWith("agent:")).map((r) => r.slice(6));
+  const agent = agents.length > 0;
   const mine = !!myId && people.includes(myId);
-  const others = people.filter((p) => p !== myId);
-  const names = [...(mine ? ["you"] : []), ...others, ...(agent ? ["the agent"] : [])];
+  const others = people.filter((p) => p !== myId).map((p) => who.person(p));
+  const agentNames = [...new Set(agents.map((a) => who.agent(a)))];
+  const names = [...(mine ? ["you"] : []), ...others, ...agentNames];
   const description = names.length === 0 ? "no reactions" : `reacted by ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}`;
   return { count: people.length, mine, agent, description };
 }

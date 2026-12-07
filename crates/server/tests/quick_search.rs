@@ -325,6 +325,15 @@ async fn messages_come_from_the_callers_chat_and_spaces_rooms_and_threads_only()
     assert_eq!(thread_hit["room_id"], thread.as_str());
     assert!(thread_hit["event_id"].as_i64().unwrap() > 0);
     assert_eq!(thread_hit["actor"], "alice");
+    // A person's hit carries their stable id, so clients can show their display name.
+    assert_eq!(thread_hit["actor_id"], "alice");
+    let agent_hit = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["text"] == "kiwi from the agent")
+        .unwrap();
+    assert!(agent_hit.get("actor_id").is_none(), "{agent_hit}");
     let chat_hit = v["messages"]
         .as_array()
         .unwrap()
@@ -333,9 +342,9 @@ async fn messages_come_from_the_callers_chat_and_spaces_rooms_and_threads_only()
         .unwrap();
     assert_eq!(chat_hit["space_id"], Value::Null);
     assert_eq!(chat_hit["room_id"], Value::Null);
-    // Only the documented fields.
+    // Only the documented fields (`actor_id` is present for a person's message).
     let keys: Vec<_> = chat_hit.as_object().unwrap().keys().cloned().collect();
-    assert_eq!(keys.len(), 5, "{keys:?}");
+    assert_eq!(keys.len(), 6, "{keys:?}");
 
     // Scopes never widen.
     let chat = app

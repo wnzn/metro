@@ -596,9 +596,9 @@ unexpected dimension are refused.
 
 | Request | Result |
 | --- | --- |
-| `POST /v1/search` `{"query", "scope": "chat"\|"space"\|"all", "space_id"?, "limit"?}` | `{"results": [{"space_id", "room_id", "event_id", "actor", "text", "score"}], "ranking", "partial", "notice"?}`. `space_id` is required with `"space"` and refused otherwise. |
+| `POST /v1/search` `{"query", "scope": "chat"\|"space"\|"all", "space_id"?, "limit"?}` | `{"results": [{"space_id", "room_id", "event_id", "actor", "actor_id"?, "text", "score"}], "ranking", "partial", "notice"?}`. `space_id` is required with `"space"` and refused otherwise. |
 | `POST /v1/search/index` `{"scope", "space_id"?}` | `{"indexed", "skipped", "remaining", "done", "notice"?}`. It indexes the next bounded batch. Call it again until `done`. |
-| `POST /v1/search/quick` `{"query", "scope": "all"\|"chat"\|"personal"\|"space", "space_id"?, "mode": "all"\|"conversations"\|"library", "kind"?: "document"\|"image"\|"audio"\|"video"}` | `{"assets": [Asset], "messages": [{"space_id", "room_id", "event_id", "actor", "text"}]}`, at most 8 in total, with `Cache-Control: no-store`. A literal lookup with no model, described [above](#quick-results-as-you-type). The query is trimmed, and is 1–200 characters. The full contract is in [`crates/server/src/search/API.md`](../crates/server/src/search/API.md#post-v1searchquick). |
+| `POST /v1/search/quick` `{"query", "scope": "all"\|"chat"\|"personal"\|"space", "space_id"?, "mode": "all"\|"conversations"\|"library", "kind"?: "document"\|"image"\|"audio"\|"video"}` | `{"assets": [Asset], "messages": [{"space_id", "room_id", "event_id", "actor", "actor_id"?, "text"}]}`, at most 8 in total, with `Cache-Control: no-store`. A literal lookup with no model, described [above](#quick-results-as-you-type). The query is trimmed, and is 1–200 characters. The full contract is in [`crates/server/src/search/API.md`](../crates/server/src/search/API.md#post-v1searchquick). |
 
 A search also indexes a small batch before it ranks, so a small history
 doesn't need `/index`.

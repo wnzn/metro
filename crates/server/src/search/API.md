@@ -46,6 +46,7 @@ Response `200`:
       "room_id": null,           // null for personal Chat; room or thread id otherwise
       "event_id": 42,            // the event id to scroll to (chat events or room events)
       "actor": "alice",          // display name as written
+      "actor_id": "alice",       // the author's stable id when a person wrote it; omitted for agents and the server
       "text": "…",               // the event text, at most 1000 characters (cut on a char boundary, "…" appended)
       "score": 0.83              // 0..1; classifier score when reranked, else cosine similarity clamped to 0..1
     }
@@ -178,7 +179,7 @@ Response `200`, with `Cache-Control: no-store`:
 {
   "assets": [Asset],                 // the library's Asset shape (docs/library.md), newest first
   "messages": [
-    { "space_id": null, "room_id": null, "event_id": 42, "actor": "alice", "text": "…" }
+    { "space_id": null, "room_id": null, "event_id": 42, "actor": "alice", "actor_id": "alice", "text": "…" }
   ]                                  // newest first; null ids mean the personal Chat
 }
 ```
