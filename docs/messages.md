@@ -161,14 +161,17 @@ replies. Metro shows how many files were omitted. The comment goes first
 as a separate message. Neither message asks an agent or runs classification.
 The server rechecks source and destination access together.
 
-The Forward dialog is a small window sized to its content. It starts on the
-Space the message is in (or, for a DM, the Space you're viewing or your only
+The Forward dialog is a small window sized to its content; a long preview
+scrolls inside it, so Forward and Cancel stay in view. It starts on the Space
+the message is in (or, for a DM, the Space you're viewing or your only
 Space), so you pick just the room. Reply threads are listed as the parent
 room plus the start of the message they answer, such as
-`Workshop › "Release notes plan"`. When the copy is sent, a **Forwarded to …**
-notice stays visible at the bottom of the window with **Open** (go to the
-destination, which rechecks your access) and **Dismiss**; screen readers hear
-the same text.
+`Workshop › "Release notes plan"`; only the first 20 reply threads get that
+excerpt, the rest read `Workshop › Reply thread`. When the copy is sent,
+screen readers announce **Forwarded to …** and the same text stays visible
+under the header with **Open** (go to the destination, which rechecks your
+access) and **Dismiss**. It disappears after about 10 seconds unless keyboard
+focus is on it.
 
 ## Delete
 

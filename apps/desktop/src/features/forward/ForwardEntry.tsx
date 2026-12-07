@@ -4,13 +4,24 @@ import type { DirectoryPerson } from "../../api/directory";
 import type { ForwardDestination } from "../../api/dms";
 import { ApiError, activeSpaceId, apiClient, openExactRoom, readHostedAccess, spaces } from "../../store";
 import type { Room } from "../../store";
-import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, SegmentedControl, Toast } from "../../ui";
+import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, ScrollArea, SegmentedControl, Toast } from "../../ui";
 import { DirectorySearch } from "../dms/DirectorySearch";
 import { refreshDmList, startDm } from "../dms/state";
 import { MentionedBody } from "../mentions/MentionedBody";
 import { closeForward, forwardSelection, forwardedNotice } from "./state";
 
+/** How long the "Forwarded to …" notice stays unless it is being used. */
+const NOTICE_MS = 10_000;
+
 export function ForwardEntry() {
+  const held = signal(false);
+  effect(() => {
+    const note = forwardedNotice();
+    held.set(false);
+    if (!note) return;
+    const timer = setInterval(() => { if (!untracked(held) && forwardedNotice() === note) forwardedNotice.set(null); }, NOTICE_MS);
+    return () => clearInterval(timer);
+  });
   effect(() => {
     const selection = forwardSelection();
     if (selection && !selection.current()) forwardSelection.set(null);
@@ -25,7 +36,7 @@ export function ForwardEntry() {
       </Modal>
       <If when={forwardedNotice()}>
         {note => (
-          <Toast testID="forward-notice" message={note().text} action={<>
+          <Toast testID="forward-notice" message={note().text} onHold={held.set} action={<>
             <Action compact variant="ghost" testID="forward-notice-open" label="Open" onPress={() => { const open = note().open; forwardedNotice.set(null); open(); }} />
             <Action compact variant="ghost" testID="forward-notice-dismiss" label="Dismiss" onPress={() => forwardedNotice.set(null)} />
           </>} />
@@ -36,6 +47,11 @@ export function ForwardEntry() {
 }
 
 const THREAD_EXCERPT = 40;
+/** At most this many reply threads get an excerpt, read this many at a time. */
+const EXCERPT_THREADS = 20;
+const EXCERPT_CONCURRENCY = 3;
+/** The preview scrolls inside this height, so the destination stays in view. */
+const PREVIEW_MAX = 160;
 /** One short line of an anchor message for a thread label. */
 export function excerpt(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -108,17 +124,22 @@ function ForwardForm(props: { selection: Selection }) {
         && !(source.kind === "space" && source.space_id === sid && source.room_id === r.id)));
       if (section !== "threads") return;
       // A reply thread is named by its parent room and the start of the message it answers.
-      // The excerpt is only a label: when it can't be read the label says "Reply thread".
-      for (const thread of list) {
-        if (thread.anchorEventId === undefined || !thread.parentRoomId) continue;
-        const anchor = thread.anchorEventId;
-        void api.listEvents(sid, thread.parentRoomId, anchor - 1).then(events => {
-          const text = events.find(e => e.id === anchor)?.text;
-          if (!alive() || !text) return;
-          const quote = excerpt(text);
+      // The excerpt is only a label: past the first EXCERPT_THREADS reply threads, or when it
+      // can't be read, the label says "Reply thread". The reads are few at a time and abort
+      // with this run.
+      const queue = rooms().filter(t => t.anchorEventId !== undefined && t.parentRoomId).slice(0, EXCERPT_THREADS);
+      const next = async (): Promise<void> => {
+        const thread = queue.shift();
+        if (!thread || !alive()) return;
+        const anchor = thread.anchorEventId!;
+        try {
+          const events = await api.listEvents(sid, thread.parentRoomId!, anchor - 1, run.signal);
+          const quote = alive() ? excerpt(events.find(e => e.id === anchor)?.text ?? "") : "";
           if (quote) anchors.set(new Map(untracked(anchors)).set(thread.id, quote));
-        }).catch(() => {});
-      }
+        } catch { /* label stays "Reply thread" */ }
+        return next();
+      };
+      for (let i = 0; i < EXCERPT_CONCURRENCY; i++) void next();
     }).catch(() => { if (alive()) loadError.set(true); })
       .finally(() => { if (alive()) loading.set(false); });
     return () => run.abort();
@@ -175,10 +196,12 @@ function ForwardForm(props: { selection: Selection }) {
   const previewKey = `forward:${JSON.stringify(props.selection.source)}`;
   return <>
     <Column padX={4} padY={3}><Label variant="heading" heading>Forward message</Label></Column>
-    <Column padX={4} padY={1} gap={3}>
+    <ScrollArea fit padX={4} padY={1} gap={3} testID="forward-body">
       <If when={!sourceLost()}>
         <FormRow label="Preview">
-          <MentionedBody event={props.selection.event} pieces={[]} stateKey={previewKey} />
+          <ScrollArea fit maxHeight={PREVIEW_MAX} testID="forward-preview">
+            <MentionedBody event={props.selection.event} pieces={[]} stateKey={previewKey} />
+          </ScrollArea>
           <If when={attachments()}>
             <Label color="muted" variant="caption" testID="forward-omitted">{`${fileCount(attachments())} won't be forwarded.`}</Label>
           </If>
@@ -223,7 +246,7 @@ function ForwardForm(props: { selection: Selection }) {
       <Field testID="forward-comment" value={comment()} onChange={comment.set} placeholder="Add a comment (optional)"
         multiline disabled={busy() || sourceLost()} />
       <If when={error()}><Banner tone="warning" variant="inline" testID="forward-error" message={error()} /></If>
-    </Column>
+    </ScrollArea>
     <Column padX={4} padY={3} gap={1}>
       <If when={destination()}>{target => <Label variant="caption" color="muted" lines={1}>{`To ${target().name}`}</Label>}</If>
       <Row gap={2} wrap justify="end">
