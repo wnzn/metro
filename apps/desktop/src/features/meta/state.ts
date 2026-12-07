@@ -1,6 +1,6 @@
 import { announce, batch, computed, signal } from "nsh";
 import type { SpacesAccess } from "../../api/meta";
-import { ApiError, apiClient, chatEvents, chatUnavailable, describe, mainPlace, onSessionEnd, pendingChatTurns, readHostedAccess, refreshChatEvents, sessionGuard, spaces } from "../../store";
+import { ApiError, apiClient, chatEvents, chatUnavailable, describe, mainPlace, onSessionEnd, pendingChatTurns, readHostedAccess, refreshChatEvents, sessionGuard, spaces, steerFallbackEvents, steeredIn } from "../../store";
 
 export const spaceAccess = signal<SpacesAccess | null>(null);
 export const spaceAccessBusy = signal(false);
@@ -129,6 +129,60 @@ export const queuedChatTurns = computed(() => {
     if (waits && p.id !== running && !done.has(p.id) && events.some(e => e.id === p.eventId)) queued.set(p.eventId, p.id);
   }
   return queued;
+});
+
+/**
+ * Steer messages sent while another Chat reply runs, waiting for its next
+ * model call (not yet delivered, queued behind a later turn, or settled).
+ */
+export const steeringChatTurns = computed((): ReadonlySet<number> => {
+  const steering = new Set<number>();
+  const running = runningChatTurn();
+  if (!running) return steering;
+  const events = chatEvents();
+  const done = new Set(acknowledgedStops());
+  for (const e of events) {
+    if (e.kind === "activity" && e.activity?.id) done.add(e.activity.id);
+    if (e.kind === "error" && e.turnId) done.add(e.turnId);
+  }
+  const steered = steeredIn(events);
+  const started = events.find(e => e.kind === "activity" && e.activity?.id === running && e.activity.phase === "started")?.id;
+  if (started === undefined) return steering;
+  for (const p of pendingChatTurns()) {
+    if (p.delivery === "steer" && !!p.steerTarget && p.id !== running && started < p.eventId
+        && !done.has(p.id) && !steered.has(p.eventId) && events.some(e => e.id === p.eventId)) {
+      steering.add(p.eventId);
+    }
+  }
+  return steering;
+});
+
+/**
+ * Steer messages whose target reply finished before taking them, so they
+ * started (or are starting) as their own separate run.
+ */
+export const steerFallbackChatTurns = computed((): ReadonlySet<number> => {
+  const events = chatEvents();
+  const steered = steeredIn(events);
+  const fallback = new Set<number>();
+  for (const id of steerFallbackEvents()) {
+    if (!steered.has(id)) fallback.add(id);
+  }
+  const ended = new Set<string>();
+  const errors = new Set<string>();
+  for (const e of events) {
+    if (e.kind === "activity" && e.activity?.id && e.activity.phase && e.activity.phase !== "started") ended.add(e.activity.id);
+    if (e.kind === "error" && e.turnId) errors.add(e.turnId);
+  }
+  const queued = queuedChatTurns();
+  const stopped = acknowledgedStops();
+  for (const p of pendingChatTurns()) {
+    if (p.steerTarget && ended.has(p.steerTarget) && !steered.has(p.eventId) && !stopped.has(p.id)
+        && !errors.has(p.id) && !queued.has(p.eventId) && events.some(e => e.id === p.eventId)) {
+      fallback.add(p.eventId);
+    }
+  }
+  return fallback;
 });
 
 /** Take a queued turn out of the queue: its message stays, and it never starts. */
