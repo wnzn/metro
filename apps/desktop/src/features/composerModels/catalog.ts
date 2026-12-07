@@ -2,7 +2,7 @@ import { signal } from "nsh";
 import type { AvailableModel, TurnModelChoice } from "../../api/client";
 import type { Mark } from "../../ui";
 import { vendorOf } from "../providerGroups";
-import { nameOf } from "../profile/profileState";
+import { disclosedName } from "../profile/profileState";
 
 type Scope = string | null;
 /** The provider a target is listed under: its visible name and mark, as Model providers shows them. */
@@ -47,7 +47,7 @@ function targets(rows: AvailableModel[], names: ReadonlyMap<string, string>): Ta
     const provider = providerOf(m.providerId, names);
     // Read when shown, so the owner's name appears once their profile loads.
     const detail = (): string | undefined => m.runsOn === "owner_connection"
-      ? `${nameOf(m.ownerId, "The owner")} can see these requests and may pay for them.`
+      ? `${disclosedName(m.ownerId, "The owner")} can see these requests and may pay for them.`
       : m.runsOn === "your_own_sign_in" ? "Shared preset · uses your own sign-in." : undefined;
     const models: { id?: string; reasoningEfforts: string[]; displayName?: string }[] = m.chatModels ?? [{ id: undefined, reasoningEfforts: [] }];
     return models.map(model => {

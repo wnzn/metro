@@ -10,6 +10,7 @@ import type { App } from "nsh/test";
 import { BASE, TOKENS } from "../../../test/fakeServer";
 import { libraryWorld } from "./test/fixtures";
 import { launched } from "../../../test/launched";
+import { withProfiles } from "../profile/test/fixtures";
 
 type W = ReturnType<typeof libraryWorld>;
 
@@ -20,8 +21,10 @@ async function connect(app: App, user: string) {
   await app.press("id:connect");
 }
 
-async function signIn(w: W, user: "alice" | "bob" | "carol" = "alice"): Promise<App> {
-  const app = await open("../../../App.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1280, height: 900 });
+/** `profiles`: people who share a Space can read each other's profile, as the server answers them. */
+async function signIn(w: W, user: "alice" | "bob" | "carol" = "alice", profiles = false): Promise<App> {
+  const network = profiles ? withProfiles(w.f, w.network as any).network : w.network;
+  const app = await open("../../../App.tsx", { modules: launched(), network: network as any, platform: "linux", width: 1280, height: 900 });
   await connect(app, user);
   await app.waitFor("id:top-search");
   return app;
@@ -76,7 +79,7 @@ function seed(w: W) {
 test("Library is its own page listing only what I can access; Search's file mode lists nothing and typing sends nothing", async () => {
   const w = libraryWorld();
   const s = seed(w);
-  const app = await signIn(w);
+  const app = await signIn(w, "alice", true);
   expect(lib(w, "/v1/library/assets").length).toBe(0); // nothing listed before the Library opens
   await openLibrary(app);
   await app.waitFor(`id:library-file:${s.mine.id}`);
@@ -86,7 +89,9 @@ test("Library is its own page listing only what I can access; Search's file mode
   expect(text(app)).not.toContain("bob-private.txt");
   expect(text(app)).not.toContain("carol-secret.pdf");
   expect(text(app)).toContain("Uploaded by you · Markdown · ");
-  expect(text(app)).toContain("Uploaded by someone · PNG · 7 B");
+  // Bob's profile is visible to Alice (they share Acme): his display name, never the stable id.
+  await app.waitFor("text:/Uploaded by Bob Tan · PNG · 7 B/");
+  expect(text(app)).not.toContain("Uploaded by bob");
   expect(text(app)).toContain("Personal");
   expect(text(app)).toContain("Acme");
   expect(lib(w, "/v1/library/assets")[0]!.url).toBe(`${BASE}/v1/library/assets?scope=all`);
@@ -508,7 +513,7 @@ test("the media model settings offer only media-capable connections and disclose
   w.f.addConnection("alice", "custom-embeddings", "Text embeddings", "nomic-embed");
   const own = w.addMediaConnection("alice", "device-embeddinggemma-2", "My EG2");
   w.addMediaConnection("bob", "embeddinggemma-2", "Bob's EG2 server", { visibility: "organization", space_ids: [] });
-  const app = await open("./test/ModelHarness.tsx", { modules: launched(), network: w.network as any, platform: "linux", width: 1280, height: 900 });
+  const app = await open("./test/ModelHarness.tsx", { modules: launched(), network: withProfiles(w.f, w.network as any).network as any, platform: "linux", width: 1280, height: 900 });
   await connect(app, "alice");
   await app.waitFor("id:library-model");
   await app.waitFor(`id:library-file:${s.mine.id}`);
@@ -530,7 +535,8 @@ test("the media model settings offer only media-capable connections and disclose
   expect(text(app)).toContain("Index sends the whole original file to it, which extracts, renders or splits it there.");
   expect(text(app)).toContain("Uploading and opening files send it nothing.");
   expect(text(app)).toContain("never whole files");
-  expect(text(app)).toContain("Shared by its owner: it runs on its owner's endpoint, so whoever runs that endpoint can see the files and queries sent, and its owner may pay for it.");
+  // Name first, the stable id kept as secondary text: the disclosure names exactly who sees the files.
+  await app.waitFor("text:/Shared by Bob Tan \\(bob\\): it runs on the endpoint of Bob Tan \\(bob\\), so whoever runs that endpoint can see the files and queries sent, and Bob Tan \\(bob\\) may pay for it\\./");
   // Picking isn't saving: nothing is used yet.
   expect(lib(w, GUARDED_SELECTION, "PUT").length).toBe(0);
 

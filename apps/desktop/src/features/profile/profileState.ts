@@ -69,12 +69,24 @@ export function nameOf(userId: string | null | undefined, fallback: string = UNK
 }
 
 /**
- * Who wrote a search hit: a person by their current display name (never the
- * stable id the server stored as `actor`), the server's own actors (agent,
- * system) as they are named.
+ * Who a disclosure names ("Shared by …, who can see these requests"): the
+ * display name with the stable id as secondary text ("Bob Tan (bob)"), or the
+ * stable id alone when no name is shown to this user. A disclosure never gets
+ * vaguer than naming who is involved; `fallback` applies only with no id at all.
+ */
+export function disclosedName(userId: string | null | undefined, fallback: string): string {
+  if (!userId) return fallback;
+  const name = nameOf(userId, "");
+  return name && name !== userId ? `${name} (${userId})` : userId;
+}
+
+/**
+ * Who wrote a search hit: a person by their current display name; when no
+ * profile is shown to this user, the name stored with the event as written.
+ * The server's own actors (agent, system) are shown as named.
  */
 export function authorLabel(hit: { actor: string; actorId?: string }): string {
-  return hit.actorId ? nameOf(hit.actorId) : hit.actor;
+  return hit.actorId ? nameOf(hit.actorId, hit.actor) : hit.actor;
 }
 
 function setPerson(userId: string, next: PersonState) {

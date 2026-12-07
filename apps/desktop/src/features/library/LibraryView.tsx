@@ -15,7 +15,7 @@
 import { signal, untracked } from "nsh";
 import { desktopOnly } from "../../platform";
 import { me, onSessionEnd, openPlace, openSettings, spaces } from "../../store";
-import { nameOf } from "../profile/profileState";
+import { disclosedName, nameOf } from "../profile/profileState";
 import { ACCEPTED } from "../../api/library";
 import type { AvailableModel } from "../../api/client";
 import {
@@ -282,7 +282,7 @@ function ModelStatus() {
         {(m) => (
           <Row align="center" gap={2} wrap testID="library-model-status">
             <Label variant="caption" color="muted">
-              {`Index sends the whole file to ${m().name}${m().owned ? "" : `, shared by ${nameOf(m().ownerId, "someone")}`}; whoever runs it can see it.`}
+              {`Index sends the whole file to ${m().name}${m().owned ? "" : `, shared by ${disclosedName(m().ownerId, "its owner")}`}; whoever runs it can see it.`}
             </Label>
             <Action testID="library-open-model-settings" label="Change" variant="ghost" onPress={chooseMediaModel} />
           </Row>
@@ -414,10 +414,10 @@ function AssetRow(props: { asset: LibraryAsset }) {
 export function dataFlowText(m: AvailableModel): string {
   const common = "Index sends the whole original file to it, which extracts, renders or splits it there. Each search sends your query text to it. Uploading and opening files send it nothing.";
   if (m.runsOn === "owner_connection") {
-    const who = nameOf(m.ownerId, "its owner");
+    const who = disclosedName(m.ownerId, "its owner");
     return m.execution === "device"
-      ? `${common} Shared by ${who}: it runs on ${who}'s own device, so ${who} can see the files and queries sent and pays for it.`
-      : `${common} Shared by ${who}: it runs on ${who}'s endpoint, so whoever runs that endpoint can see the files and queries sent, and ${who} may pay for it.`;
+      ? `${common} Shared by ${who}: it runs on the device of ${who}, so ${who} can see the files and queries sent and pays for it.`
+      : `${common} Shared by ${who}: it runs on the endpoint of ${who}, so whoever runs that endpoint can see the files and queries sent, and ${who} may pay for it.`;
   }
   if (m.execution === "device") return `${common} It runs in your own metro-connector on your device; the Metro server relays the request.`;
   return `${common} The Metro server sends them to this connection's endpoint; whoever runs it can see the files and queries sent.`;
@@ -435,7 +435,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
   untracked(() => void loadModels());
   const items = (): PickerItem[] => [
     { value: "none", label: "None", detail: "Indexing and file search are off." },
-    ...mediaModels().map((m) => ({ value: m.connectionId, label: `${m.name}${m.model ? ` · ${m.model}` : ""}${m.owned ? "" : ` · shared by ${nameOf(m.ownerId, "someone")}`}` })),
+    ...mediaModels().map((m) => ({ value: m.connectionId, label: `${m.name}${m.model ? ` · ${m.model}` : ""}${m.owned ? "" : ` · shared by ${disclosedName(m.ownerId, "its owner")}`}` })),
   ];
   const missing = () => modelsLoaded() && !modelsLoading() && modelDraft() !== null && !draftModel();
   const editable = () => modelsLoaded() && !modelsLoading() && mediaSelectionPrecondition() && mediaSavePending() === null;
@@ -604,7 +604,7 @@ function LibraryFilters() {
   const disclosure = () => {
     const m = mediaActionsReady() ? savedModel() : null;
     if (!m) return null;
-    const who = m.owned ? "" : m.execution === "device" ? `, which runs on ${nameOf(m.ownerId, "its owner")}'s device` : `, shared by ${nameOf(m.ownerId, "someone")}: whoever runs it sees the query`;
+    const who = m.owned ? "" : m.execution === "device" ? `, which runs on the device of ${disclosedName(m.ownerId, "its owner")}` : `, shared by ${disclosedName(m.ownerId, "its owner")}: whoever runs it sees the query`;
     return libSearching() ? "Searching…" : `Return in the search box at the top, or More results under it, sends your query to ${m.name}${who}. While you type, Metro only looks up literal matches itself, with no model; changing a filter sends nothing. ${RERANK_NOTE}`;
   };
   return (

@@ -72,7 +72,7 @@ test("Model choices offers personal media models and discloses data flow; saving
   expect(w.f.state.log.some((r) => r.path === "/v1/models/available" && r.user === "alice")).toBe(true);
   await app.press("text:/Bob's EG2 server/");
   await app.waitFor("id:library-model-dataflow");
-  expect(text(app)).toContain("Shared by bob: it runs on bob's endpoint, so whoever runs that endpoint can see the files and queries sent, and bob may pay for it.");
+  expect(text(app)).toContain("Shared by bob: it runs on the endpoint of bob, so whoever runs that endpoint can see the files and queries sent, and bob may pay for it.");
   expect(lib(w, GUARDED_SELECTION, "PUT").length).toBe(0); // nothing saved until Save
 
   await app.press("id:library-model-picker");

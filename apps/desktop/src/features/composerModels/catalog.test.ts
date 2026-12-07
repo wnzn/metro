@@ -62,7 +62,7 @@ test("Space shares, pins and late responses cannot cross scopes or survive sign-
   const c = createComposerCatalog();
   await c.load("space-a", ok, async () => [shared]);
   const s = c.current("space-a")!;
-  expect(s.targets[0].detail).toContain("The owner can see these requests and may pay");
+  expect(s.targets[0].detail).toContain("bob can see these requests and may pay");
   c.select(s, s.targets[0].key);
   const stale = c.load("space-a", ok, async () => [shared]);
   await c.load(null, ok, async () => [shared, model()]);

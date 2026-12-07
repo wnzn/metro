@@ -889,7 +889,8 @@ function Reactions(props: ReactionTarget) {
             const sid = () => activeSpace()?.id;
             const summary = () => reactionSummary(byEmoji()[emoji()] ?? [], me(), {
               person: (id) => nameOf(id),
-              agent: (id) => agentById(sid(), id)?.name ?? "an agent",
+              // Personal Chat has one agent: Metro. A Space's reactor is its agent by id.
+              agent: (id) => mainPlace() === "chat" ? DEFAULT_AGENT_NAME : agentById(sid(), id)?.name ?? "an agent",
             });
             return (
               <ReactionChip
