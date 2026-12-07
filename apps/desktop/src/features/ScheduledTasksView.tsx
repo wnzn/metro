@@ -1,4 +1,4 @@
-// Scheduled tasks: prompts the server sends to the agent for the user, once
+// Scheduled prompts: prompts the server sends to the agent for the user, once
 // or on a recurrence, in their personal Chat or a Space room. Each counts as
 // the user asking the agent. This file is the page and its form; the list of
 // tasks, their cards and history are in ScheduledTaskList.tsx.
@@ -71,9 +71,9 @@ export function ScheduledTasksView() {
     <Surface variant="panel" grow testID="schedules-view">
       <ConnectionBanner />
       <PageLayout width="list" gap={6} testID="schedules-page">
-        <PageHeader title="Scheduled tasks" subtitle="Prompts Metro sends for you, once or on a repeat.">
+        <PageHeader title="Scheduled Prompts" subtitle="Prompts Metro sends for you, once or on a repeat.">
           <If when={!formOpen()}>
-            <Action testID="schedule-new" label="New task" variant="primary" disabled={atTaskLimit()} onPress={openNewTask} />
+            <Action testID="schedule-new" label="New Prompt" variant="primary" disabled={atTaskLimit()} onPress={openNewTask} />
           </If>
         </PageHeader>
         <Messages />
@@ -110,7 +110,7 @@ function Messages() {
 function TaskForm() {
   const editing = () => formOpen()?.mode === "edit";
   return (
-    <SettingsGroup title={editing() ? "Edit task" : "New task"} testID="schedule-form">
+    <SettingsGroup title={editing() ? "Edit Prompt" : "New Prompt"} testID="schedule-form">
       <SettingRow label="Prompt" stacked>
         <Field
           testID="schedule-prompt"
@@ -142,7 +142,7 @@ function TaskForm() {
       <SettingRow label="Name" stacked>
         <Field
           testID="schedule-name"
-          accessibilityLabel="Task name (optional)"
+          accessibilityLabel="Prompt name (optional)"
           value={formName()}
           onChange={formName.set}
           placeholder={nameFromPrompt(formPrompt()) || "Optional: the prompt's first line"}

@@ -63,7 +63,7 @@ everyone's archive, so a restored Page comes back unarchived.
   already read. Draft previews never execute actions.
 - Actions run as the person clicking. A Space page can ask a named
   agent in one of its own top-level rooms or run one of the clicker's
-  own scheduled tasks for such a room.
+  own scheduled prompts for such a room.
 - If you didn't author the action and haven't confirmed that page
   version, Metro asks for confirmation. **Approve version and run**
   grants consent for the whole page version but runs only the clicked
@@ -75,8 +75,8 @@ everyone's archive, so a restored Page comes back unarchived.
   Approval doesn't carry over to a new version.
 - Each click still checks the current page version, the clicker's
   access, and the action's destination. Running a schedule still
-  requires the clicker to own it and pass the task's checks. The desktop
-  submits the displayed task revision on schedule clicks; Metro
+  requires the clicker to own it and pass the scheduled prompt's checks.
+  The desktop submits the displayed prompt revision on schedule clicks; Metro
   requires the reviewed revision when confirming a schedule and checks
   any supplied revision even if the page version was already approved.
 
@@ -86,7 +86,8 @@ The **Daily brief** template collects an agent answer in a page block.
 **Write today's brief** requests one now. The personal template shows
 only the answer from its own page button. A Space brief follows the latest
 answer from its selected room and agent, including replies from scheduled
-prompts there. It is not limited to outputs of one particular task.
+prompts there. It is not limited to outputs of one particular scheduled
+prompt.
 An answer block explicitly linked to a Page button is different: it
 shows runs started from that button, not later scheduled room replies.
 
@@ -97,10 +98,12 @@ reports stopping a reply early, the incomplete notice shows with the
 reply. See [Messages](messages.md#markdown).
 
 For a matching Space brief, choose **Schedule brief…**, then
-**Open task form** to open a prefilled scheduled prompt. This works only
-with a top-level room and the Space's default agent. Choose the
-schedule and time zone and save the task yourself;
-opening the form schedules nothing. The task runs as its creator.
+**Open Prompt Form** (**Open task form** in 0.7.5 and earlier) to open
+a prefilled scheduled prompt. This works only with a top-level room and the Space's default agent. Choose the
+schedule and time zone and save the prompt yourself in
+[Scheduled Prompts](schedules.md#in-the-desktop-app);
+opening the form schedules nothing. The scheduled prompt runs as its
+creator.
 The schedule asks the Space's default agent at run time; a **Run agent**
 button asks the agent named in that button as the clicker. See
 [web-search permissions](web-search.md) for what each run can use.

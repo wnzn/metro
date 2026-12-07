@@ -608,7 +608,7 @@ async fn schedule_set_enabled(ctx: &Ctx, a: Value) -> R {
             let conn = db.lock();
             let task = schedules::get_task_in(&conn, &a.id)?.filter(|t| t.owner_id == grant.user);
             let Some(task) = task else {
-                return Ok(Err("no such scheduled task".to_owned()));
+                return Ok(Err("no such scheduled prompt".to_owned()));
             };
             let space = match &task.target {
                 None => match grant.on(&conn)? {
@@ -618,13 +618,13 @@ async fn schedule_set_enabled(ctx: &Ctx, a: Value) -> R {
                 Some((sid, _)) => match grant.check(&conn, sid)? {
                     Ok(s) => Some(s.name),
                     // A task in a Space Metro may not use is not visible.
-                    Err(Denied::NoSpace) => return Ok(Err("no such scheduled task".to_owned())),
+                    Err(Denied::NoSpace) => return Ok(Err("no such scheduled prompt".to_owned())),
                     Err(d) => return Ok(Err(denied(d))),
                 },
             };
             if task.revision != a.revision {
                 return Ok(Err(
-                    "the task changed since it was listed; list it again and ask the user"
+                    "the scheduled prompt changed since it was listed; list it again and ask the user"
                         .to_owned(),
                 ));
             }
@@ -907,7 +907,7 @@ const HELP: [(&str, &str); 7] = [
     ),
     (
         "schedules",
-        "Scheduled tasks in the sidebar: create, pause, edit or delete scheduled prompts.",
+        "Scheduled Prompts in the sidebar: create, pause, edit or delete scheduled prompts.",
     ),
     (
         "pages",

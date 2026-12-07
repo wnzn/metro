@@ -299,7 +299,7 @@ fn refused(e: ActionError, max: usize) -> ApiResult<Response> {
         ActionError::ScheduleChanged { revision } => Ok(reply(
             StatusCode::CONFLICT,
             json!({
-                "error": "the scheduled task changed since it was shown; review it and confirm again",
+                "error": "the scheduled prompt changed since it was shown; review it and confirm again",
                 "schedule_revision": revision,
             }),
         )),

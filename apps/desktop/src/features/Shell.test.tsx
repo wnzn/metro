@@ -281,6 +281,7 @@ test("collapsed, the navigation is an icon rail with names on hover; a narrow wi
   expect(app.shows("id:rail-space:acme >> text:A")).toBe(true); // the Space's initial
   expect(app.shows("label:Space Acme")).toBe(true);
   expect(app.shows("label:Library")).toBe(true);
+  expect(app.shows("label:Scheduled Prompts")).toBe(true);
   await app.press("id:rail-space:acme");
   await app.waitFor("text:hello from bob in acme");
   await app.press("id:rail-library");

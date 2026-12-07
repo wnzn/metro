@@ -54,7 +54,7 @@ import { sidebarMenu } from "./sidebarMenu";
 import { pageMenu } from "./pages/pageMenu";
 
 /**
- * The app's navigation: Chat, Library, Scheduled tasks, the Spaces and their
+ * The app's navigation: Chat, Library, Scheduled Prompts, the Spaces and their
  * rooms, and Settings (a modal). Search is the box at the top of the main
  * panel. Who is signed in, where, and whether the connection is up, is the
  * account menu at the bottom.
@@ -92,7 +92,7 @@ export function Sidebar(props: { mode: NavigationMode }) {
         <NavItem testID="nav-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
         <NavItem testID="nav-pages" label="Pages" icon="file" selected={selectedPages()} onPress={() => goPages()} />
         <PinnedPages />
-        <NavItem testID="nav-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+        <NavItem testID="nav-schedules" label="Scheduled Prompts" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
         <NavItem testID="nav-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
         <If when={archiveError()}>{message => <Banner tone="danger" variant="inline" message={message()}
           action={<Action compact label="Dismiss" onPress={() => archiveError.set("")} />} />}</If>
@@ -148,7 +148,7 @@ function SidebarRail() {
         dot={unreadDot(chatUnread(true).count)} onPress={openChat} />
       <RailButton testID="rail-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
       <RailButton testID="rail-pages" label="Pages" icon="file" selected={mainPlace() === "pages"} onPress={() => goPages()} />
-      <RailButton testID="rail-schedules" label="Scheduled tasks" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
+      <RailButton testID="rail-schedules" label="Scheduled Prompts" icon="clock" selected={mainPlace() === "schedules"} onPress={() => openPlace("schedules")} />
       <RailButton testID="rail-archive" label="Archive" icon="archive" selected={mainPlace() === "archive"} onPress={() => openPlace("archive")} />
       <RailButton testID="rail-messages" label="Messages" icon="chat" selected={mainPlace() === "dm"}
         dot={unreadDot(dmUnreadUnmuted())}

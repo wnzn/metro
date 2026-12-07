@@ -702,7 +702,7 @@ fn catalogue_rules() {
         ),
         (
             r#"<Button key="b" label="x" action="runSchedule" schedule="nope"/>"#,
-            "scheduled task id",
+            "scheduled prompt id",
         ),
         (
             r#"<Button key="b" label="x" action="deleteEverything"/>"#,

@@ -1,4 +1,4 @@
-// The list of the user's scheduled tasks: one card each, with when it fires
+// The list of the user's scheduled prompts: one card each, with when it fires
 // next, where it goes and its prompt on one line; Edit, and a More menu for
 // History, Pause or Resume and Delete…. A task's history says "dispatched"
 // (the agent got it) apart from work that finished, which only the
@@ -38,12 +38,12 @@ const lookup: SpaceLookup = {
 
 export function TaskList() {
   return (
-    <SettingsGroup title="Your tasks" description={`Times come from the server. Up to ${MAX_TASKS} tasks; each keeps its last 100 firings.`} testID="schedule-list">
-      <If when={tasks()} else={<SettingRow label={tasksError() ? "Couldn't load your tasks" : "Loading scheduled tasks…"} />}>
+    <SettingsGroup title="Your Prompts" description={`Times come from the server. Up to ${MAX_TASKS} scheduled prompts; each keeps its last 100 firings.`} testID="schedule-list">
+      <If when={tasks()} else={<SettingRow label={tasksError() ? "Couldn't load your prompts" : "Loading scheduled prompts…"} />}>
         {(list) => (
           <Column>
             <If when={list().length === 0}>
-              <SettingRow label="No scheduled tasks yet" description="New task sends a prompt once, or every day, on weekdays, weekly or on a cron schedule." />
+              <SettingRow label="No scheduled prompts yet" description="Use New Prompt to schedule a prompt once, daily, on weekdays, weekly, or on a cron schedule." />
             </If>
             <Each of={list()} key={(t) => t.id}>
               {(t) => <TaskCard task={t()} />}
@@ -149,7 +149,7 @@ function TaskCard(props: { task: ScheduledTask }) {
             <Action testID="schedule-cancel-delete" label="Cancel" variant="ghost" onPress={cancelDelete} />
             <Action
               testID={`schedule-confirm-delete:${t().id}`}
-              label="Delete task"
+              label="Delete Prompt"
               busyLabel="Deleting…"
               busy={busy() === `delete:${t().id}`}
               variant="danger"

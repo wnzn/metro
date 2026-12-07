@@ -228,15 +228,16 @@ test("a daily 09:00 task in Asia/Manila goes to a chosen room, shows its next fi
   const w = discoveryWorld();
   const app = await signIn(w, "alice", "UTC", NOW);
   await app.press("id:h-schedules");
-  await app.waitFor("text:No scheduled tasks yet");
+  await app.waitFor("text:No scheduled prompts yet");
+  expect(app.shows("id:schedule-new >> text:New Prompt")).toBe(true);
   await app.press("id:schedule-new");
-  await app.waitFor("id:schedule-form");
+  await app.waitFor("id:schedule-form >> text:New Prompt");
   await app.type("id:schedule-name", "Morning summary");
   await app.type("id:schedule-prompt", "Summarise yesterday in the lobby.");
   await app.press("id:schedule-destination");
   await app.press("text:Acme");
   await app.waitFor("text:To: the agent in Acme · #lobby");
-  // A new task starts as a one-time reminder; Repeats gives every day at 09:00, in the device's zone.
+  // A new prompt starts as a one-time reminder; Repeats gives every day at 09:00, in the device's zone.
   await app.press("id:schedule-when:recurring");
   expect(app.value("id:schedule-timezone")).toBe("UTC");
   await app.press("id:schedule-zone:other");
@@ -271,7 +272,7 @@ test("a daily 09:00 task in Asia/Manila goes to a chosen room, shows its next fi
 
   // A zone the server doesn't know: its own reason, and nothing saved.
   await app.press(`id:schedule-edit:${id}`);
-  await app.waitFor("id:schedule-form");
+  await app.waitFor("id:schedule-form >> text:Edit Prompt");
   await app.press("id:schedule-repeat:custom");
   await app.clear("id:schedule-cron");
   await app.type("id:schedule-cron", "30 7 1 * *");
@@ -392,6 +393,7 @@ test("pause, resume, history (dispatched is not completed) and delete with confi
   // Delete… only asks; Cancel keeps the task, and only the confirmation deletes it.
   await taskMenu(app, "st9", "delete");
   await app.waitFor("id:schedule-confirm:st9");
+  expect(app.shows("id:schedule-confirm-delete:st9 >> text:Delete Prompt")).toBe(true);
   expect(w.d.tasks.some((t) => t.id === "st9")).toBe(true);
   await app.press("id:schedule-cancel-delete");
   await app.waitFor("id:schedule-confirm:st9", { state: "gone" });

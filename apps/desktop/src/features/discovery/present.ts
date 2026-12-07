@@ -1,4 +1,4 @@
-// What scheduled tasks and search answers say, in words. Pure functions of
+// What scheduled prompts and search answers say, in words. Pure functions of
 // their inputs (plus the Spaces the user belongs to), no UI.
 
 import type { SearchRanking, ScheduleTarget, ScheduledTask } from "../../api/discovery";
@@ -12,7 +12,7 @@ export type SpaceLookup = { spaceName: (spaceId: string) => string | null; roomN
 export function destinationText(target: ScheduleTarget, lookup: SpaceLookup): { text: string; lost: boolean } {
   if (target.kind === "chat") return { text: "Your personal Chat", lost: false };
   const space = lookup.spaceName(target.spaceId);
-  if (!space) return { text: "A Space you're no longer in. Its next firing will be refused and the task paused.", lost: true };
+  if (!space) return { text: "A Space you're no longer in. The prompt will be paused when it next tries to run.", lost: true };
   const room = lookup.roomName(target.spaceId, target.roomId) ?? target.roomId;
   return { text: `${space} · #${room}`, lost: false };
 }
@@ -127,9 +127,9 @@ export function runStatus(status: string): { label: string; tone: Tone; explain:
     case "missed":
       return { label: "Missed", tone: "warning", explain: "The server wasn't running when it was due. Skipped firings aren't run late." };
     case "cancelled":
-      return { label: "Cancelled", tone: "neutral", explain: "The task was paused, edited or deleted just before it fired." };
+      return { label: "Cancelled", tone: "neutral", explain: "The scheduled prompt was paused, edited or deleted just before it fired." };
     case "revoked":
-      return { label: "Refused: no access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The task was paused and a notice went to your personal Chat." };
+      return { label: "Refused: no access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The scheduled prompt was paused and a notice went to your personal Chat." };
     case "interrupted":
       return { label: "Interrupted", tone: "warning", explain: "The server stopped during the hand-off, so the prompt may or may not have been posted. It isn't retried." };
     default:

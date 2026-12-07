@@ -90,7 +90,7 @@ Also available since 0.7.0:
 | Inspector: context | Inspector: the runner's MCP servers and skills |
 | ![The web app at 390 points wide, three phone screens: #lobby with the strip, the navigation drawer, and the inspector as a sheet](docs/screenshots/web-app-phone.png) | ![/admin in the dark theme: the Agent prompts card, with Space rooms and threads using Metro's default and its default text shown](docs/screenshots/admin-prompts.png) |
 | The web app on a phone | Agent prompts in /admin |
-| ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time task that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
+| ![Settings, Model connections: Add connection and one Chat connection to a local test endpoint, the default](docs/screenshots/settings-providers.png) | ![Scheduled prompts, shown under their earlier name Scheduled tasks: daily at 09:00 Asia/Manila to Acme #lobby, a weekday nudge in Chat, a one-time prompt that fired, and a paused Friday retro in Europe/Berlin](docs/screenshots/scheduled-tasks.png) |
 | Model connections | Scheduled prompts |
 | ![Conversations search for "deploy checklist smoke tests": 7 results marked Reranked by Decisions, with matched words highlighted](docs/screenshots/semantic-search.png) | ![Documents & media search in similarity order, with no Decisions connection chosen: the top hit is shipping-contract.pdf, page 2](docs/screenshots/library-search.png) |
 | Semantic search | Documents & media search |
