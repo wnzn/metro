@@ -17,7 +17,7 @@
 
 import { Clipboard, announce, signal } from "nsh";
 import type { JSX } from "nsh";
-import { activeRoom, activeSpaceId, isActiveRun, mainPlace, me, runBusy, runs, stopRun } from "../../store";
+import { activeRoom, activeSpaceId, canRetryRun, isActiveRun, mainPlace, me, retryRun, runActionError, runBusy, runRetryBusy, runs, stopRun } from "../../store";
 import { webSearchSettingsAction } from "../../webSearch";
 import { WEB_PROVIDERS } from "../../api/webSearch";
 import { visibleCommand } from "../../api/shell";
@@ -71,6 +71,19 @@ export function ActivityGroupRow(props: {
   const run = () => {
     const aid = g().activityId;
     return working() && aid ? runs().find((r) => r.id === aid && isActiveRun(r)) ?? null : null;
+  };
+  /** Initiator-only Retry for a failed or cancelled Space run right in the feed. */
+  const retryable = () => {
+    const aid = g().activityId;
+    if (working() || !aid) return null;
+    const r = runs().find((item) => item.id === aid);
+    return r && canRetryRun(r) ? r : null;
+  };
+  /** Inline error from Stop or Retry on this run. */
+  const actionError = () => {
+    const aid = g().activityId;
+    const err = runActionError();
+    return aid && err?.runId === aid ? err.message : null;
   };
   const label = () => groupAccessibleLabel(g(), name());
   const mark = () => (g().source === "agent" ? <AgentMark picture={props.agentAvatar} /> : undefined);
@@ -126,7 +139,32 @@ export function ActivityGroupRow(props: {
             />
           )}
         </If>
+        <If when={retryable()}>
+          {(r) => (
+            <Action
+              compact
+              testID={`activity-retry:${id()}`}
+              label="Retry"
+              busyLabel="Retrying…"
+              busy={runRetryBusy() === r().id}
+              disabled={!!runRetryBusy() && runRetryBusy() !== r().id}
+              accessibilityLabel={`Retry ${name()}`}
+              onPress={() => {
+                void retryRun(r()).then((ok) => {
+                  if (ok) announce("Retried as a new run");
+                });
+              }}
+            />
+          )}
+        </If>
       </Row>
+      <If when={actionError()}>
+        {(message) => (
+          <Label variant="caption" color="danger" testID={`activity-error:${id()}`}>
+            {message()}
+          </Label>
+        )}
+      </If>
       <If when={g().wokenBy?.length && (mainPlace() === "space" || mainPlace() === "chat")}>
         <If when={props.showWake} else={<Label variant="caption" color="muted">Woken by a background task</Label>}>
           {(show) => <InlineLink label="Woken by a background task" testID={`activity-wake:${id()}`} onPress={() => show()()} />}

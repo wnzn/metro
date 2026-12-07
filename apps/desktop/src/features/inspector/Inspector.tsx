@@ -30,7 +30,7 @@ import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import { CHAT_SCOPE } from "../../api/chatRunner";
 import type { ContextBreakdown, PersonalUsage, SpaceCapabilities, SpaceUsage, WebDevices } from "../../api/inspector";
-import { activeChatThread, activeEvents, isActiveRun, mainPlace, replyPane, rooms, settingsOpen as appSettingsOpen, switchingSpace, watchRuns } from "../../store";
+import { activeChatThread, activeEvents, isActiveRun, mainPlace, recordRoomRuns, replyPane, rooms, settingsOpen as appSettingsOpen, switchingSpace, watchRuns } from "../../store";
 import { AnchoredPopover, Checkbox, Column, inspectorExpanded, inspectorPanel, Label, Modal, modalOpen, PanelToggle, ResizeHandle, Row } from "../../ui";
 import { inspectorCoversConversation, inspectorExpandedShown, inspectorSheetOpen as sheetOpen, sidePanelFits } from "../../conversationLayout";
 import { INSPECTOR_REMAINDER, inspectorHostWidth, InspectorButton, InspectorFloat, InspectorHeader, InspectorNote, InspectorStrip, InspectorTabs, StripFact } from "../../ui/inspector";
@@ -293,7 +293,9 @@ export function Inspector(props: { place: InspectorPlace }) {
     key: () => { const r = room(); return r ? `${r.spaceId}:${r.roomId}` : null; },
     load: async (c, s) => {
       const r = untracked(room)!;
-      return (await c.listRuns({ spaceId: r.spaceId, roomId: r.roomId }, s)).filter(isActiveRun).length;
+      const list = await c.listRuns({ spaceId: r.spaceId, roomId: r.roomId }, s);
+      recordRoomRuns(r.spaceId, r.roomId, list);
+      return list.filter(isActiveRun).length;
     },
     returnMs: 30_000,
     triggers: [{ on: () => activeEvents().length, delayMs: () => 5_000 }],

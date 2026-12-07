@@ -322,8 +322,16 @@ export const chatUnavailable = signal<string | null>(null);
 export const runs = signal<Run[]>([]);
 export const runsLoaded = signal(false);
 export const runsError = signal<string | null>(null);
+/** Error from the last Stop or Retry action, keyed by run id so the feed's activity row can show it inline. */
+export const runActionError = signal<{ runId: string; message: string } | null>(null);
 export const runBusy = signal<string | null>(null);
 export const runRetryBusy = signal<string | null>(null);
+
+/** Merge a room's fetched runs into `runs()` without overwriting other rooms' entries. */
+export function recordRoomRuns(spaceId: string, roomId: string, list: readonly Run[]) {
+  const others = runs().filter((r) => !(r.spaceId === spaceId && r.roomId === roomId));
+  runs.set([...list, ...others]);
+}
 /** Where a task from the Chat goes: an explicit Space and room, never implied. */
 export const dispatchTarget = signal<{ spaceId: string; roomId: string | null } | null>(null);
 export const dispatchDraft = signal("");
@@ -2599,6 +2607,7 @@ export async function stopRun(run: Run): Promise<void> {
   batch(() => {
     runBusy.set(run.id);
     runsError.set(null);
+    runActionError.set(null);
   });
   try {
     await c.stopRun(run.id);
@@ -2608,7 +2617,14 @@ export async function stopRun(run: Run): Promise<void> {
   } catch (error) {
     if (!ok()) return;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
-    else runsError.set(describe(error, "Could not stop the run"));
+    else {
+      const msg = describe(error, "Could not stop the run");
+      batch(() => {
+        runsError.set(msg);
+        runActionError.set({ runId: run.id, message: msg });
+      });
+      announce(msg);
+    }
   } finally {
     if (ok()) runBusy.set(null);
   }
@@ -2633,6 +2649,7 @@ export async function retryRun(run: Run): Promise<boolean> {
   batch(() => {
     runRetryBusy.set(run.id);
     runsError.set(null);
+    runActionError.set(null);
   });
   try {
     await readHostedAccess(c, () => c.retryRun(run.id));
@@ -2641,7 +2658,14 @@ export async function retryRun(run: Run): Promise<boolean> {
     kick();
     return visible();
   } catch (error) {
-    if (visible() && !isAborted(error)) runsError.set(describe(error, "Could not retry the run"));
+    if (visible() && !isAborted(error)) {
+      const msg = describe(error, "Could not retry the run");
+      batch(() => {
+        runsError.set(msg);
+        runActionError.set({ runId: run.id, message: msg });
+      });
+      announce(msg);
+    }
     if (current() && isAccessDenial(error)) refreshChatEvents(true);
     return false;
   } finally {
@@ -3104,6 +3128,7 @@ export function setRunnerPaired(spaceId: string, paired: boolean | null) {
 
 function clearTransient(keepReply = false) {
   commandHint.set(null);
+  runActionError.set(null);
   if (!keepReply) clearReplyPane();
   else {
     replyOpenRequest++;
@@ -3237,6 +3262,7 @@ function endSession() {
     runs.set([]);
     runsLoaded.set(false);
     runsError.set(null);
+    runActionError.set(null);
     runBusy.set(null);
     runRetryBusy.set(null);
     dispatchTarget.set(null);
