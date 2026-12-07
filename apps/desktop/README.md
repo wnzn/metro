@@ -287,7 +287,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   that you pick explicitly. The recipient is spelled out before **Send to
   agent** ("To: agent in Acme › #lobby"). Follow up opens the same form, and
   Close folds it while keeping your draft. This is separate from
-  **Scheduled tasks › New task**, which creates a schedule.
+  **Scheduled Prompts › New Prompt**, which creates a schedule.
 - **Asking in Chat:** **Send** or **Return** asks the agent directly, even
   with only attachments. **Save note** doesn't start a run, including
   when the text mentions `@agent`. Attached files go to your Library,
@@ -427,15 +427,17 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   the Space owner, which asks first. On this page, the top search box searches
   documents and media. The media model is chosen in **Settings › Model
   Choices › Documents & Media**. See [docs/library.md](../../docs/library.md).
-- **Scheduled tasks** (sidebar): **New task** creates a schedule. Each card
-  has **Edit**, and **History**, **Pause**/**Resume** and **Delete…** in
-  its **More** menu. See [docs/schedules.md](../../docs/schedules.md).
+- **Scheduled Prompts** (sidebar; **Scheduled tasks** in 0.7.5 and
+  earlier): **New Prompt** creates a schedule. Each card has **Edit**
+  (the **Edit Prompt** form), and **History**, **Pause**/**Resume** and
+  **Delete…** (confirmed with **Delete Prompt**) in its **More** menu.
+  See [docs/schedules.md](../../docs/schedules.md).
 - **Account row** (sidebar footer): your picture, name and host, with the
   connection's status as a dot (and words only while reconnecting or
   connecting). Its menu offers **Copy server URL**, **Copy ID** and **Sign
   out**.
 - **Icon rail:** the sidebar's toggle (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>B</kbd>)
-  collapses it to a rail of icons: Chat, Library, Scheduled tasks, each Space
+  collapses it to a rail of icons: Chat, Library, Scheduled Prompts, each Space
   as its initial tile, Settings and your picture. Each name is the icon's
   tooltip and accessible name.
 - **Resizable panels** (released in 0.4.0; covered by automated tests): drag the thin handle on the inner edge of the sidebar
@@ -463,7 +465,7 @@ Installing and recovery are in [docs/install.md](../../docs/install.md#the-deskt
   **Test Runner**. Only the owner manages members and the assignment.
   See [Space settings](../../docs/released-0.5.0.md#space-settings).
 
-Chat, Search, Library and Scheduled tasks are your own pages, outside every
+Chat, Search, Library and Scheduled Prompts are your own pages, outside every
 Space, and work with or without any Space. The entries above describe the
 source after 0.2.0, released in 0.3.2. Quick results were
 checked natively at `95a3d2b` ([acceptance](../../docs/acceptance.md#staged-quick-search-as-you-type-2026-11-23-project-manager-local)). Before they
@@ -939,7 +941,7 @@ These IDs are used by the tests and screenshot steps; keep them stable:
   `search-error`, `search-open-error`, `search-open-providers`,
   `search-index-progress`, `search-index-more`, `search-index-notice`,
   `search-index-error`
-- **Scheduled tasks:** `schedules-view`, `schedule-list`, `schedule-new`,
+- **Scheduled Prompts:** `schedules-view`, `schedule-list`, `schedule-new`,
   `schedules-reload`, `schedules-error`, `schedules-notice`, `schedule-form`,
   `schedule-name`, `schedule-prompt`, `schedule-destination` (and
   `schedule-destination:…`), `schedule-room`, `schedule-rooms-state`,

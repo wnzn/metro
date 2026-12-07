@@ -399,7 +399,7 @@ test("a ChatGPT sign-in is shared only as a bring-your-own preset; a device shar
 
 // ------------------------------------------------------------------ navigation
 
-test("Search is the box at the top of every page and Scheduled tasks a sidebar destination, both with no Space", async () => {
+test("Search is at the top of every page and Scheduled Prompts is a sidebar destination, both with no Space", async () => {
   const f = world();
   const app = await signIn(f, "carol");
   expect(app.shows("id:nav-search")).toBe(false); // no second way into Search
@@ -410,7 +410,9 @@ test("Search is the box at the top of every page and Scheduled tasks a sidebar d
   expect(f.posts().some((p) => p.path === "/v1/search" || p.path === "/v1/search/index")).toBe(false);
   await app.submit("id:top-search"); // Return opens Search
   await app.waitFor("id:search-view");
+  expect(app.shows("id:nav-schedules >> text:Scheduled Prompts")).toBe(true);
   await app.press("id:nav-schedules");
+  await app.waitFor("id:schedules-page >> text:Scheduled Prompts");
   await app.waitFor("id:search-view", { state: "gone" });
   expect(app.shows("id:top-search")).toBe(true);
   expect(app.value("id:top-search")).toBe("pricing");

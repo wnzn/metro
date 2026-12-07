@@ -258,8 +258,8 @@ export function PageView(props: { route: ViewRoute }) {
           actionStatus(head.space_id ? "Agent started in the room. Waiting for the run…" : "Agent started. Waiting for a page answer…");
         } else actionError.set(str(outcome.error) || "The agent did not start.");
       } else if (outcome.run.status === "failed" || outcome.run.status === "unknown") {
-        actionError.set(str(outcome.run.detail) || "The scheduled task did not finish.");
-      } else actionStatus("Scheduled task started.");
+        actionError.set(str(outcome.run.detail) || "The scheduled prompt did not finish.");
+      } else actionStatus("Scheduled prompt started.");
       await refresh(false, true);
     } catch (e) {
       if (!valid()) return;
@@ -270,7 +270,7 @@ export function PageView(props: { route: ViewRoute }) {
         else actionError.set("Metro could not verify what this action would do. Refresh the page and try again.");
       } else if (isPageStatus(e, 409)) {
         await refresh(true, true);
-        if (valid() && page()) actionError.set("The page or scheduled task changed. Review it and click again; no action ran.");
+        if (valid() && page()) actionError.set("The page or scheduled prompt changed. Review it and click again; no action ran.");
       } else {
         const problem = pagesProblem(e);
         if (isPageStatus(e, 404) || isPageStatus(e, 403)) await refresh(true);
@@ -311,7 +311,7 @@ export function PageView(props: { route: ViewRoute }) {
       const room = rooms.find(r => r.id === chosen.roomId && !r.parentRoomId);
       if (latest.id !== head.id || latest.space_id !== sid || latest.head_version !== head.head_version) {
         await refresh(true);
-        if (valid()) actionError.set("The page changed. Review it before setting up a scheduled task.");
+        if (valid()) actionError.set("The page changed. Review it before setting up a scheduled prompt.");
       } else if (!agent || !room) {
         actionError.set(!room ? "Scheduling needs a top-level room that you can access." : "Scheduling uses the Space’s default agent. This answer follows a different agent.");
       } else schedule.set({ ...chosen, room: room.name, agentName: agent.name });
@@ -462,12 +462,12 @@ export function PageView(props: { route: ViewRoute }) {
         <ActionBar><Action label="Cancel" testID="page-action-cancel" variant="ghost" onPress={() => confirm.set(null)} />
           <Action label="Approve version and run" testID="page-action-run" variant="primary" busy={busy()} onPress={() => void run(choice().block_key, choice().action.kind, choice())} /></ActionBar>
       }>
-        <PageHeader title={`Approve version ${choice().version} and ${choice().action.kind === "runAgent" ? "run the agent?" : "run the scheduled task?"}`} />
+        <PageHeader title={`Approve version ${choice().version} and ${choice().action.kind === "runAgent" ? "run the agent?" : "run the scheduled prompt?"}`} />
         <Label variant="strong">{`Approves every agent and schedule button in version ${choice().version}. Only this button runs now.`}</Label>
         <Column gap={1}>
           <Label variant="strong">{destination(choice())}</Label>
           <Label variant="caption">Runs as you, with your model settings.</Label>
-          <If when={taskRevision(choice().action)}>{revision => <Label variant="meta">Task revision {revision()}</Label>}</If>
+          <If when={taskRevision(choice().action)}>{revision => <Label variant="meta">Prompt revision {revision()}</Label>}</If>
         </Column>
         <If when={covered()?.labels.length ? covered() : undefined}>{buttons =>
           <Column gap={1} testID="page-action-covered">
@@ -487,14 +487,14 @@ export function PageView(props: { route: ViewRoute }) {
       <Column pad={4} gap={3}>
         <Label heading variant="title">Schedule this brief?</Label>
         <Label variant="strong">{`${scopeName(page()?.space_id)} › ${task().room} · ${task().agentName} (default agent)`}</Label>
-        <Label>The task runs as you. This block shows the latest room answer from that agent, including scheduled answers. Saving the task starts the schedule; opening the form does not.</Label>
+        <Label>The scheduled prompt runs as you. This block shows the latest room answer from that agent, including scheduled answers. Saving the prompt starts the schedule; opening the form does not.</Label>
         <ActionBar><Action label="Cancel" variant="ghost" onPress={() => schedule.set(undefined)} />
-          <Action label="Open task form" variant="primary" testID="page-open-schedule-form" onPress={() => {
+          <Action label="Open Prompt Form" variant="primary" testID="page-open-schedule-form" onPress={() => {
             const chosen = task(), sid = page()?.space_id;
             schedule.set(undefined);
             if (!sid || !live()) return;
             if (prefillPageTask(sid, chosen.roomId, chosen.prompt)) openPlace("schedules");
-            else actionError.set(pageTaskPrefillIssue(sid) ?? "Could not open the scheduled task form.");
+            else actionError.set(pageTaskPrefillIssue(sid) ?? "Could not open the scheduled prompt form.");
           }} /></ActionBar>
       </Column>
     </Modal>}</If>

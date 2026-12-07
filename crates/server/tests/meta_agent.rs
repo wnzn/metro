@@ -1094,7 +1094,7 @@ async fn schedules_are_scoped_and_paused_by_revision() {
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(list["items"][0]["destination"], "chat");
     assert!(
-        replies[1].contains("no such scheduled task"),
+        replies[1].contains("no such scheduled prompt"),
         "{}",
         replies[1]
     );

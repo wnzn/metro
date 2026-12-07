@@ -382,7 +382,7 @@ test("Schedule consent sends the exact displayed version and revision, never ret
   expect(text(app)).toContain("Release reminder");
   expect(text(app)).toContain("Acme › Renamed room");
   expect(app.shows("id:page-action-confirm >> text:/Approves every agent and schedule button in version 1. Only this button runs now/")).toBe(true);
-  expect(app.shows("id:page-action-confirm >> text:Task revision 3")).toBe(true);
+  expect(app.shows("id:page-action-confirm >> text:Prompt revision 3")).toBe(true);
   expect(app.shows("id:page-action-confirm >> text:/Permission and schedule checks still apply/")).toBe(true);
   expect(text(app).indexOf("Only this button runs now")).toBeLessThan(text(app).indexOf("Send the exact release summary"));
   expect(f.state.started).toBe(0);
@@ -405,7 +405,7 @@ test("Schedule consent sends the exact displayed version and revision, never ret
   await app.waitFor("id:page-action-confirm");
   expect(text(app)).toContain("Acme › Updated destination");
   await app.press("id:page-action-run");
-  await app.waitFor("text:Scheduled task started.");
+  await app.waitFor("text:Scheduled prompt started.");
   expect(f.state.started).toBe(1);
   expect(f.calls(`/${TEAM}/actions`, "POST").slice(-2).map(r => r.body)).toEqual([
     { version: 1, block_key: "run", schedule_revision: 4 },
@@ -438,7 +438,7 @@ for (const size of [{ width: 720, height: 480 }, { width: 1280, height: 900 }]) 
     const dataReads = f.calls(`/${TEAM}/data`, "POST").length;
     await app.press("id:page-action:run");
     await app.waitFor(dialog);
-    expect(app.shows(`${dialog} >> text:Approve version 1 and run the scheduled task?`)).toBe(true);
+    expect(app.shows(`${dialog} >> text:Approve version 1 and run the scheduled prompt?`)).toBe(true);
     expect(app.shows(`${covered} >> text:/Ask for a brief/`)).toBe(true);
     expect(app.shows(`${covered} >> id:page-action:ask`)).toBe(false);
     expect(app.shows(`${covered} >> text:/Run schedule|Restricted schedule|Refresh this page|Open another page|• Action/`)).toBe(false);
@@ -448,7 +448,7 @@ for (const size of [{ width: 720, height: 480 }, { width: 1280, height: 900 }]) 
     expect(f.calls(`/${TEAM}/data`, "POST")).toHaveLength(dataReads);
 
     await app.press(`${dialog} >> id:page-action-review:footer >> label:Approve version and run`);
-    await app.waitFor("text:Scheduled task started.");
+    await app.waitFor("text:Scheduled prompt started.");
     expect(f.state.started).toBe(1);
     expect(app.shows(dialog)).toBe(false);
     expect(calls()).toEqual([
@@ -759,7 +759,8 @@ test("Scheduled refresh is offered only for a room-and-agent Space brief, not a 
   await app.waitFor("id:page-open-schedule-form");
   expect(text(app)).toContain("including scheduled answers");
   expect(text(app)).toContain("Acme › lobby · Agent (default agent)");
-  expect(text(app)).toContain("Saving the task starts the schedule; opening the form does not.");
+  expect(text(app)).toContain("Saving the prompt starts the schedule; opening the form does not.");
+  expect(app.shows("id:page-open-schedule-form >> text:Open Prompt Form")).toBe(true);
   await app.press("id:page-open-schedule-form");
   await app.waitFor("id:schedule-prompt");
   expect(app.value("id:schedule-prompt")).toBe("Summarize today");

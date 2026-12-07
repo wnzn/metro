@@ -478,8 +478,9 @@ In the desktop and web app:
   **⋯ › Archive**; the same menu offers **Rename…**, **Change icon…**
   and **Delete…** when allowed. **⋯ › Archive** on a room works the
   same way.
-- **Find them again** on the **Archive** page, below **Scheduled tasks**
-  in the sidebar (and in the rail). It groups your items under Threads,
+- **Find them again** on the **Archive** page, below **Scheduled Prompts**
+  (**Scheduled tasks** in 0.7.5 and earlier) in the sidebar (and in the
+  rail). It groups your items under Threads,
    Spaces, Pages and (since 0.7.2) Rooms. **Open** goes to the
    item without unarchiving it; a room or thread comes back to your sidebar
    once a new message or reply arrives.
@@ -535,8 +536,10 @@ clients hide them.
   where permitted (see [Runs](#runs)).
   [New task and Follow up](released-0.5.0.md#recipient-safe-dispatch-and-exact-destination-follow-up)
   send once to the generic agent in a verified room or thread. To send
-  later or repeatedly, use **Scheduled tasks › New task**
-  ([schedules.md](schedules.md)). All of these check your membership.
+  later or repeatedly, use **Scheduled Prompts › New Prompt**
+  ([schedules.md](schedules.md); **Scheduled tasks › New task** in 0.7.5
+  and earlier). That creates a schedule; Chat's **New task** stays a
+  one-time send. All of these check your membership.
   *Since 0.7.0,* these controls are in the **Runs** tab
   of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
 

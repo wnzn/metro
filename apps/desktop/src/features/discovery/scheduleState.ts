@@ -98,7 +98,7 @@ export const atTaskLimit = computed(() => (tasks()?.length ?? 0) >= MAX_TASKS);
 
 export function openNewTask() {
   if (atTaskLimit()) {
-    tasksError.set(`You have ${MAX_TASKS} scheduled tasks, the most one person can have. Delete one to add another.`);
+    tasksError.set(`You have ${MAX_TASKS} scheduled prompts, the most one person can have. Delete one to add another.`);
     return;
   }
   batch(() => {
@@ -112,8 +112,8 @@ export function openNewTask() {
  * This only opens a draft; the person still reviews and saves the task. */
 export function pageTaskPrefillIssue(spaceId: string): string | undefined {
   if (!spaces().some(s => s.id === spaceId)) return "This Space is no longer available.";
-  if (formOpen()) return "Close the open scheduled task form before setting up this brief.";
-  if (atTaskLimit()) return "Delete a scheduled task to make room for this brief.";
+  if (formOpen()) return "Close the open scheduled prompt form before setting up this brief.";
+  if (atTaskLimit()) return "Delete a scheduled prompt to make room for this brief.";
 }
 
 export function prefillPageTask(spaceId: string, roomId: string, prompt: string): boolean {
@@ -279,7 +279,7 @@ export function formInput(nowMs = Date.now()): { ok: true; input: ScheduleInput 
     const at = onceInstant(formOnceDate(), formOnceTime(), onceZoneName());
     if (!at.ok) return { ok: false, error: at.error };
     if (at.instantMs <= nowMs) return { ok: false, error: "That time has already passed. Pick a time in the future." };
-    if (at.instantMs > nowMs + MAX_ONCE_AHEAD_DAYS * 86_400_000) return { ok: false, error: `A one-time task can be at most ${MAX_ONCE_AHEAD_DAYS} days ahead.` };
+    if (at.instantMs > nowMs + MAX_ONCE_AHEAD_DAYS * 86_400_000) return { ok: false, error: `A one-time prompt can be at most ${MAX_ONCE_AHEAD_DAYS} days ahead.` };
     schedule = { kind: "once", at: at.at };
   } else {
     const zone = formTimezone().trim();
@@ -333,7 +333,7 @@ export async function loadSchedules(): Promise<void> {
     for (const sid of wanted) if (!roomsFor(sid)) void loadDestinationRooms(sid);
   } catch (error) {
     if (!ok() || mine !== listSeq) return;
-    const message = failure(error, "Couldn't load scheduled tasks");
+    const message = failure(error, "Couldn't load scheduled prompts");
     if (message) tasksError.set(message);
   }
 }
@@ -389,7 +389,7 @@ export async function saveForm(): Promise<boolean> {
       batch(() => {
         dropTask(mode.id);
         formOpen.set(null);
-        tasksError.set("That task no longer exists.");
+        tasksError.set("That scheduled prompt no longer exists.");
       });
       return false;
     }
@@ -422,7 +422,7 @@ export async function setEnabled(task: ScheduledTask, enabled: boolean): Promise
     if (!ok()) return;
     if (statusOf(error) === 404) {
       dropTask(task.id);
-      tasksError.set("That task no longer exists.");
+      tasksError.set("That scheduled prompt no longer exists.");
       return;
     }
     const message = saveError(error, enabled ? "Couldn't resume it" : "Couldn't pause it");
@@ -494,7 +494,7 @@ export async function loadHistory(id: string): Promise<void> {
     if (!ok() || historySeq.get(id) !== mine) return;
     if (statusOf(error) === 404) {
       dropTask(id);
-      tasksError.set("That task no longer exists.");
+      tasksError.set("That scheduled prompt no longer exists.");
       return;
     }
     const message = failure(error, "Couldn't load its history");

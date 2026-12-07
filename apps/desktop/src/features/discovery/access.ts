@@ -12,7 +12,7 @@ export function discovery(): DiscoveryApi | null {
   const c = apiClient() as unknown as Partial<DiscoveryApi> | null;
   if (!c) return null;
   if (METHODS.some((m) => typeof c[m] !== "function")) {
-    throw new ApiError("protocol", "This build of the app can't reach search or scheduled tasks.");
+    throw new ApiError("protocol", "This build of the app can't reach search or scheduled prompts.");
   }
   return c as DiscoveryApi;
 }
