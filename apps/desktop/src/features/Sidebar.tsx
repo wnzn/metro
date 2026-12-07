@@ -18,8 +18,6 @@ import {
   openSettings as openSettingsNow,
   rooms,
   runs,
-  roomsOf,
-  saveRoomMetadata,
   selectRoom as selectRoomNow,
   selectSpace as selectSpaceNow,
   settingsOpen,
@@ -47,7 +45,8 @@ import { ChatThreadsNav } from "./chatThreads/ChatThreads";
 import { DirectMessagesSection } from "./dms/DirectMessages";
 import { activeDm, openMessages } from "./dms/state";
 import { archiveAction, archiveError } from "./archiveState";
-import { DeleteThreadDialog, deleteThreadAction } from "./space/DeleteThreadDialog";
+import { DeleteThreadDialog } from "./space/DeleteThreadDialog";
+import { roomMenuItems } from "./space/roomMenu";
 import { chatUnread, dmUnreadUnmuted, muteItem, roomUnread, spaceUnread } from "../notifications";
 import { editSidebarItem, SidebarDialogs } from "./SidebarDialogs";
 import { sidebarMenu } from "./sidebarMenu";
@@ -391,29 +390,8 @@ export function roomTree(list: readonly Room[]): TreeRow[] {
 const roomCount = (rid: string) => roomUnread(activeSpaceId() ?? "", rid);
 const roomMuted = (rid: string) => roomCount(rid).muted;
 function roomActions(sid: string, room: Room) {
-  const kind = room.parentRoomId ? "thread" : "room";
-  const prefix = kind === "thread" ? "space-thread" : "room";
-  const id = (verb: string) => `${prefix}-${verb}:${room.id}`;
-  const owner = spaces().find(s => s.id === sid)?.role === "owner";
-  const edit = (operation: "rename" | "icon") => {
-    const grant = sessionGuard(sid);
-    const valid = () => grant() && spaces().some(s => s.id === sid && s.role === "owner")
-      && roomsOf(sid).some(r => r.id === room.id);
-    closeNavigationDrawer();
-    editSidebarItem({ operation, kind, name: room.name, icon: room.icon, valid,
-      save: patch => saveRoomMetadata(sid, room.id, patch) });
-  };
-  const archive = archiveAction({ kind, id: room.id, spaceId: sid }, id("archive"), room.archived);
-  const [remove] = deleteThreadAction(sid, room, id("delete"));
-  return {
-    menu: sidebarMenu({ kind, owner, lastRoom: !remove }, {
-      rename: { id: id("rename"), onPress: () => edit("rename") },
-      icon: { id: id("icon"), onPress: () => edit("icon") },
-      mute: muteItem(`room-mute:${room.id}`, { kind: "room", space_id: sid, room_id: room.id }, roomMuted(room.id)),
-      archive, delete: remove,
-    }),
-    quick: kind === "thread" ? [archive, ...(remove ? [remove] : [])] : undefined,
-  };
+  const prefix = room.parentRoomId ? "space-thread" : "room";
+  return roomMenuItems(sid, room, prefix, { muteId: `room-mute:${room.id}` });
 }
 
 function RoomTree() {

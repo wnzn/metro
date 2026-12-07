@@ -159,21 +159,22 @@ test("the owner chooses a Space icon and sets and clears the room icon from its 
   await app.press("id:space-settings-close");
   await app.waitFor("id:space:acme >> text:⭐");
 
-  const route = `/v1/spaces/acme/rooms/${w.f.state.rooms.get("acme")![0].id}`;
-  await app.press("id:room-icon-menu");
-  await app.press("id:edit-room-icon");
-  await app.press("id:room-icon");
-  await app.type("id:room-icon-search", "target");
+  const roomId = w.f.state.rooms.get("acme")![0].id;
+  const route = `/v1/spaces/acme/rooms/${roomId}`;
+  await app.press("id:room-header-actions");
+  await app.press(`id:room-header-icon:${roomId}`);
+  await app.press("id:sidebar-icon-picker");
+  await app.type("id:sidebar-icon-picker-search", "target");
   await app.keyboard.press("return");
-  await app.press("id:room-icon-save");
+  await app.press("id:sidebar-icon-confirm");
   await app.waitFor("id:room-header >> text:🎯");
   expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }]);
 
-  await app.press("id:room-icon-menu");
-  await app.press("id:edit-room-icon");
-  await app.press("id:room-icon");
-  await app.press("id:room-icon-pick:none");
-  await app.press("id:room-icon-save");
+  await app.press("id:room-header-actions");
+  await app.press(`id:room-header-icon:${roomId}`);
+  await app.press("id:sidebar-icon-picker");
+  await app.press("id:sidebar-icon-picker-pick:none");
+  await app.press("id:sidebar-icon-confirm");
   await app.waitFor("id:room-header >> text:🎯", { state: "gone" });
   expect(calls(w, "PATCH", route).map(r => r.body)).toEqual([{ icon: "🎯" }, { icon: null }]);
 });

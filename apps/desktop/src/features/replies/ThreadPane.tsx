@@ -1,13 +1,17 @@
 import type { JSX } from "nsh";
 import { activeSpace, replyAnchor, replyPane, rooms } from "../../store";
 import type { RoomEvent } from "../../store";
-import { ActionsMenu, Column, IconButton, IconMark, Label, Row } from "../../ui";
+import { Column, IconButton, IconMark, InlineLink, Label, MoreMenu, Row } from "../../ui";
 import { ThreadAnchor, Transcript } from "../Conversation";
-import { RoomIconMenu } from "../space/RoomIconMenu";
-import { archiveAction } from "../archiveState";
-import { deleteThreadAction } from "../space/DeleteThreadDialog";
+import { roomMenuItems } from "../space/roomMenu";
 
-export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose: () => void; composer: JSX.Element }) {
+export function ThreadPane(props: {
+  onReply: (event: RoomEvent) => void;
+  onClose: () => void;
+  onCloseToRoom?: () => void;
+  narrowRoomName?: string;
+  composer: JSX.Element;
+}) {
   const thread = () => rooms().find(r => r.id === replyPane()?.roomId);
   return (
     <Column grow testID="reply-thread">
@@ -17,14 +21,13 @@ export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose
           <Label heading variant="heading">Thread</Label>
         </Row>
         <Row gap={2} align="center">
-          <If when={activeSpace()?.role === "owner" ? thread() : undefined}>{r =>
-            <RoomIconMenu spaceId={activeSpace()?.id ?? ""} roomId={r().id} icon={r().icon} thread />
-          }</If>
-          <If when={thread()}>{r => <ActionsMenu label="Thread options" testID="reply-thread-actions"
-            items={[
-              archiveAction({ kind: "thread", id: r().id, spaceId: activeSpace()?.id }, `reply-thread-archive:${r().id}`, r().archived),
-              ...deleteThreadAction(activeSpace()?.id, r(), `reply-thread-delete:${r().id}`),
-            ]} />}</If>
+          <If when={thread()}>{r => (
+            <MoreMenu
+              testID="reply-thread-actions"
+              accessibilityLabel="Thread actions"
+              items={roomMenuItems(activeSpace()?.id ?? "", r(), "reply-thread", { rename: false }).menu}
+            />
+          )}</If>
           <IconButton icon="close" accessibilityLabel="Close thread" onPress={props.onClose} testID="close-thread" />
         </Row>
       </Row>
@@ -36,6 +39,17 @@ export function ThreadPane(props: { onReply: (event: RoomEvent) => void; onClose
           <Transcript roomId={replyPane()?.roomId} testID="thread-transcript" onReply={props.onReply}
             replyAnchor={anchor()} emptyTitle="No replies yet" emptyText="Keep this conversation together by replying here." />
           {props.composer}
+          <If when={props.narrowRoomName}>
+            {name => (
+              <Row padX={3} padY={1} align="center" justify="center" testID="narrow-room-notice">
+                <InlineLink
+                  testID="close-thread-to-post"
+                  label={`Close thread to post in #${name()}`}
+                  onPress={() => (props.onCloseToRoom ?? props.onClose)()}
+                />
+              </Row>
+            )}
+          </If>
         </>}
       </If>
     </Column>

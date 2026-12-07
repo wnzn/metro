@@ -35,6 +35,7 @@ import {
   compacting,
   deleteMessage,
   deletePending,
+  draftForScope,
   eventsInRoom,
   focusTarget,
   draft,
@@ -171,11 +172,12 @@ export const replyExcerpt = (event: RoomEvent) => event.text.trim().replace(/\s+
 
 // ------------------------------------------------------------------ the composer's field
 
-let composerInput: InputRef | null = null;
+const composerInputs = new Map<string, InputRef>();
+let lastComposerInput: InputRef | null = null;
 
-/** Puts the keyboard focus in the composer, the caret after its text. */
+/** Puts the keyboard focus in the active composer, the caret after its text. */
 export function focusComposer(caret = draft().length) {
-  const input = composerInput;
+  const input = composerInputs.get(composerScope()) ?? lastComposerInput;
   if (!input) return;
   input.focus();
   input.setSelection(caret);
@@ -965,9 +967,9 @@ function StagedChip(props: { scope: string; file: StagedFile }) {
   );
 }
 
-/** The files staged for the active place, where they go, and what a pick left out. */
-function StagedFiles() {
-  const scope = () => composerScope();
+/** The files staged for this composer's place, where they go, and what a pick left out. */
+function StagedFiles(props: { scope: string }) {
+  const scope = () => props.scope;
   const files = () => stagedFor(scope());
   const note = () => {
     const n = pickNote();
@@ -989,6 +991,12 @@ export function Composer(props: {
   /** How sending works here (Return, @mentions, what Ask agent asks): Ask agent's tooltip and spoken description. */
   agentHint: string;
   disabled?: boolean;
+  /** Explicit scope when several composers are mounted side-by-side (defaults to the active composerScope). */
+  scope?: string;
+  /** Whether this composer is the currently active destination (defaults to true). */
+  active?: boolean;
+  /** Called before editing, focusing or sending in this composer so it becomes the active destination. */
+  onActivate?: () => void;
   /** Inside the box, above the field (the recipients of a room message), and its popovers. */
   above?: JSX.Element;
   /** Tools at the bottom left of the box, after the paperclip (the @ button). */
@@ -1016,23 +1024,39 @@ export function Composer(props: {
   /** One quiet line under the box: who can read this conversation. */
   footnote?: string;
 }) {
-  const hasFiles = () => stagedFor(composerScope()).length > 0;
-  const ready = () => !props.disabled && status().phase !== "signedOut" && !sending() && !compacting();
-  const canSend = () => ready() && (draft().trim().length > 0 || hasFiles());
+  const scope = () => props.scope ?? composerScope();
+  const active = () => props.active ?? true;
+  const activate = () => props.onActivate?.();
+  const text = () => (active() ? draft() : draftForScope(scope()));
+  let inputRef: InputRef | null = null;
+  effect(() => {
+    const key = scope();
+    if (!key || !inputRef) return;
+    composerInputs.set(key, inputRef);
+    return () => { if (composerInputs.get(key) === inputRef) composerInputs.delete(key); };
+  });
+  cleanup(() => {
+    if (inputRef && lastComposerInput === inputRef) lastComposerInput = null;
+    for (const [k, v] of composerInputs) if (v === inputRef) composerInputs.delete(k);
+  });
+  const hasFiles = () => stagedFor(scope()).length > 0;
+  const ready = () => !props.disabled && status().phase !== "signedOut" && !sending() && (!active() || !compacting());
+  const canSend = () => ready() && (text().trim().length > 0 || hasFiles());
   // A Space Ask needs a typed question; Chat Send can start a turn with files alone.
-  const canAsk = () => ready() && draft().trim().length > 0;
+  const canAsk = () => ready() && text().trim().length > 0;
   const personal = () => mainPlace() === "chat";
-  const parsed = computed(() => parseCommand(draft(), composerCommandPlace()));
+  const parsed = computed(() => active() ? parseCommand(draft(), composerCommandPlace()) : null);
   const command = () => parsed() !== null;
   const focused = signal(false);
   const dismissed = signal<string | null>(null);
   const selected = signal(0);
-  const suggestions = computed(() => ready() && !hasFiles() ? commandSuggestions(draft(), composerCommandPlace()) : []);
-  const suggestionKey = () => `${composerScope()}:${draft()}`;
+  const suggestions = computed(() => active() && ready() && !hasFiles() ? commandSuggestions(draft(), composerCommandPlace()) : []);
+  const suggestionKey = () => `${scope()}:${text()}`;
   const listOpen = () => suggestions().length > 0 && dismissed() !== suggestionKey();
   const choose = (index: number) => {
     const item = suggestions()[index];
     if (!listOpen() || !item) return false;
+    activate();
     setDraft(`/${item.name} `);
     focusComposer();
     return true;
@@ -1052,6 +1076,7 @@ export function Composer(props: {
     }, { when: "always", repeat: true });
   });
   const post = (ask: boolean) => {
+    activate();
     if (!(ask && !personal() ? canAsk() : canSend())) return;
     if (!personal()) {
       void send(ask, choiceForTurn, ask ? props.askAgentId : undefined, props.replyAgentId);
@@ -1062,6 +1087,7 @@ export function Composer(props: {
     } else void send(false);
   };
   const submit = () => {
+    activate();
     if (command()) {
       if (!choose(selected()) && ready()) void runComposerCommand();
       return;
@@ -1071,10 +1097,10 @@ export function Composer(props: {
   };
   return (
     <Column padX={4} padY={3} gap={2}>
-      <ComposerFeedback />
+      <If when={active()}><ComposerFeedback /></If>
       <ComposerBox testID="composer-box">
         {props.above}
-        <StagedFiles />
+        <StagedFiles scope={scope()} />
         <If when={listOpen()}>
           <Column padX={3} padY={2}>
             <SuggestionList accessibilityLabel="Commands" testID="command-suggestions">
@@ -1089,18 +1115,23 @@ export function Composer(props: {
         </If>
         <ComposerField
           testID="composer"
-          ref={(node) => (composerInput = node)}
-          accessibilityLabel={mainPlace() === "chat" ? "Message your Chat" : "Message"}
-          value={draft()}
-          onChange={(text) => { dismissed.set(null); selected.set(0); setDraft(text); }}
+          ref={(node) => {
+            inputRef = node;
+            lastComposerInput = node;
+            const key = scope();
+            if (key) composerInputs.set(key, node);
+          }}
+          accessibilityLabel={mainPlace() === "chat" ? "Message your Chat" : props.placeholder}
+          value={text()}
+          onChange={(next) => { activate(); dismissed.set(null); selected.set(0); setDraft(next); }}
           onSubmit={submit}
-          onFocusChange={(f) => { focused.set(f); props.onFocusChange?.(f); }}
+          onFocusChange={(f) => { if (f) activate(); focused.set(f); props.onFocusChange?.(f); }}
           onCaretMove={props.onCaretMove}
           onSelectionChange={props.onSelectionChange}
           placeholder={props.placeholder}
           disabled={props.disabled}
         />
-        <DictationBar scopeKey={composerScope()} />
+        <DictationBar scopeKey={scope()} />
         <If when={command()}>
           <Column padX={3} gap={1}>
             <If when={commandHint()} else={
@@ -1118,15 +1149,15 @@ export function Composer(props: {
                 icon="attach"
                 accessibilityLabel={mainPlace() === "chat" ? "Attach files (saved to your personal Library)" : "Attach files (saved to this Space's Library)"}
                 tooltip="Attach files"
-                active={picking()}
+                active={active() && picking()}
                 disabled={props.disabled || status().phase === "signedOut" || picking()}
-                onPress={() => void pickAttachments()}
+                onPress={() => { activate(); void pickAttachments(); }}
               />
               <DictationButton
-                scopeKey={composerScope()}
+                scopeKey={scope()}
                 spaceId={mainPlace() === "space" ? activeSpace()?.id ?? null : null}
                 disabled={props.disabled || status().phase === "signedOut"}
-                insert={(text) => { setDraft(withDictated(draft(), text)); focusComposer(); }}
+                insert={(chunk) => { activate(); setDraft(withDictated(draft(), chunk)); focusComposer(); }}
               />
               {props.tools}
               <If when={!command()}><ComposerModelControls /></If>

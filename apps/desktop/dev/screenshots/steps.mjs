@@ -127,7 +127,7 @@ const scenarios = {
     T(`await app.press("id:space-settings-tab:runner"); await app.wait(900)`), shot("settings-space-runner", "dark")],
   // The room icon dialog with its pick list open.
   icon: () => [...open, ...connect(), ...enterSpace(),
-    T(`await app.press("id:room-icon-menu"); await app.press("id:edit-room-icon"); await app.waitFor("id:room-icon-dialog"); await app.press("id:room-icon"); await app.wait(700)`),
+    T(`await app.press("id:room-header-actions"); await app.press("text:Change icon…"); await app.waitFor("id:sidebar-icon-dialog"); await app.press("id:sidebar-icon-picker"); await app.wait(700)`),
     shot("icon-picker", "light")],
   // Settings: runners, model connections, profile, appearance. No secret is on screen.
   settings: () => [...open, ...connect(),

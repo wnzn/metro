@@ -148,15 +148,19 @@ const eventsByScope = signal<Record<string, readonly RoomEvent[]>>({});
 const loadedScopes = signal<Record<string, true>>({});
 type ReplyPane = { parentId: string; roomId: string; anchorId: number };
 const openedReply = signal<ReplyPane | null>(null);
+/** Which composer is active while a Space reply thread pane is open side-by-side. */
+const composerTarget = signal<"room" | "thread">("thread");
 export const replyPane = computed(() => {
   const pane = openedReply();
   return pane && basePlace() === "space" && pane.parentId === activeRoomId() &&
     rooms().some(r => r.id === pane.roomId && r.parentRoomId === pane.parentId && r.anchorEventId === pane.anchorId) ? pane : null;
 });
+/** Whether the reply thread pane's composer is the active destination. */
+export const replyComposerActive = computed(() => !!replyPane() && composerTarget() === "thread");
 export const replyAnchor = signal<RoomEvent | null>(null);
 export const openingReply = signal(false);
 const replySelections = signal<Record<string, { event: RoomEvent; muted: boolean }>>({});
-const composerRoomId = () => replyPane()?.roomId ?? activeRoomId();
+const composerRoomId = () => (replyComposerActive() ? replyPane()!.roomId : activeRoomId());
 
 /** The threads of the personal Chat, most recently active first. */
 export const chatThreads = signal<readonly ChatThread[]>([]);
@@ -240,7 +244,7 @@ export const canOpenThread = (e: RoomEvent) => canReplyTo(e) || e.kind === "dele
 export const replyTarget = computed(() => {
   const selection = replySelections()[activeScope()];
   if (selection) return selection;
-  if (!replyPane() || !replyAnchor()) return null;
+  if (!replyComposerActive() || !replyAnchor()) return null;
   const events = activeEvents();
   for (let i = events.length - 1; i >= 0; i--) {
     if (events[i]!.kind === "agent") return { event: events[i]!, muted: false };
@@ -248,8 +252,12 @@ export const replyTarget = computed(() => {
   return canReplyTo(replyAnchor()!) ? { event: replyAnchor()!, muted: false } : null;
 });
 export function chooseReplyTarget(event: RoomEvent) {
-  if (!inSpaceComposer() || !canReplyTo(event) || (!activeRoom()?.parentRoomId && !replyPane()) ||
-    (!activeEvents().includes(event) && replyAnchor() !== event)) return;
+  if (!inSpaceComposer() || !canReplyTo(event) || (!activeRoom()?.parentRoomId && !replyPane())) return;
+  const pane = replyPane();
+  if (pane && (eventsInRoom(pane.roomId).includes(event) || replyAnchor() === event)) {
+    activateComposer("thread");
+  }
+  if (!activeEvents().includes(event) && replyAnchor() !== event) return;
   replySelections.set({ ...replySelections(), [activeScope()]: { event, muted: false } });
 }
 export function muteReplyAgent() {
@@ -1357,6 +1365,7 @@ export function selectRoom(roomId: string) {
 function showRoom(room: Room | undefined, roomId: string) {
   if (room?.anchorEventId && room.parentRoomId) {
     activeRoomId.set(room.parentRoomId);
+    composerTarget.set("thread");
     openedReply.set({ parentId: room.parentRoomId, roomId, anchorId: room.anchorEventId });
   } else activeRoomId.set(roomId);
 }
@@ -1366,6 +1375,7 @@ function clearReplyPane() {
   replyOpenRequest++;
   openingReply.set(false);
   openedReply.set(null);
+  composerTarget.set("thread");
   replyAnchor.set(null);
 }
 
@@ -1386,7 +1396,10 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
   if (!c || !parent || parent.parentRoomId || !sid || !inSpaceComposer() || !canOpenThread(event) ||
     !eventsInRoom(parent.id).includes(event)) return false;
   const pane = replyPane();
-  if (pane?.anchorId === event.id) return true;
+  if (pane?.anchorId === event.id) {
+    activateComposer("thread");
+    return true;
+  }
   const ticket = ++replyOpenRequest;
   const valid = guard(sid);
   const here = () => valid() && replyOpenRequest === ticket && activeRoomId() === parent.id && inSpaceComposer();
@@ -1402,6 +1415,7 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
       const archived = rows.find(r => r.id === thread.id)?.archived;
       roomsBySpace.set({ ...roomsBySpace(), [sid]: [...rows.filter(r => r.id !== thread.id), { ...thread, archived }] });
       replyAnchor.set(event);
+      composerTarget.set("thread");
       openedReply.set({ parentId: parent.id, roomId: thread.id, anchorId: event.id });
       focusTarget.set(null);
       actionError.set(null);
@@ -1625,7 +1639,7 @@ export function composerScope(): string {
 }
 
 export function composerCommandPlace(): CommandPlace {
-  return basePlace() === "chat" ? "chat" : replyPane() || activeRoom()?.parentRoomId ? "thread" : "room";
+  return basePlace() === "chat" ? "chat" : replyComposerActive() || activeRoom()?.parentRoomId ? "thread" : "room";
 }
 
 /** Commands never enter the message path, including Save note and Ask agent. */
@@ -1638,9 +1652,10 @@ export async function runComposerCommand(confirmed = false): Promise<void> {
   const where = composerCommandPlace();
   const chat = where === "chat";
   const pane = replyPane();
+  const inReply = replyComposerActive();
   if (!c || sending() || compacting() || !scope || settingsOpen() ||
     (chat ? !!chatUnavailable() : !sid || !rid || !inSpaceComposer() ||
-      !!pane && (!replyAnchor() || !activeLoaded()))) return;
+      inReply && (!replyAnchor() || !activeLoaded()))) return;
   const parsed = parseCommand(text, where);
   if (!parsed) return;
   actionError.set(null);
@@ -1727,9 +1742,10 @@ export async function compactConversation(): Promise<string | null> {
   const where = composerCommandPlace();
   const chat = where === "chat";
   const pane = replyPane();
+  const inReply = replyComposerActive();
   if (!c || sending() || compacting() || !scope || settingsOpen() ||
     (chat ? !!chatUnavailable() : !sid || !rid || !inSpaceComposer() ||
-      !!pane && (!replyAnchor() || !activeLoaded()))) return null;
+      inReply && (!replyAnchor() || !activeLoaded()))) return null;
   const command = parseCommand("/compact", where)?.command;
   if (!command) return null;
   const to: SendDestination = chat ? chatDestination() : { kind: "room", spaceId: sid!, roomId: rid! };
@@ -2128,7 +2144,7 @@ async function sendDraft(intent: DraftSend): Promise<void> {
   const c = client;
   const scope = activeScope();
   if (!c || sending() || compacting() || !scope || (!chat && (!sid || !rid || !inSpaceComposer()))) return;
-  if (replyPane() && (!replyAnchor() || !activeLoaded())) return;
+  if (replyComposerActive() && (!replyAnchor() || !activeLoaded())) return;
   const target = chat ? null : replyTarget();
   const reply = target ? {
     eventId: target.event.id,
@@ -3113,8 +3129,32 @@ effect(() => {
     if (refs.text !== text) refDraft.set(updateRefDraft(refs, text));
   });
 });
+/**
+ * Switches the active Space composer between the parent room and the open
+ * reply thread pane, synchronously stashing/restoring the per-scope draft so
+ * an immediate edit or send operates on the chosen destination.
+ */
+export function activateComposer(target: "room" | "thread") {
+  if (!replyPane() || composerTarget() === target) return;
+  composerTarget.set(target);
+  syncActiveDraftScope();
+}
+/** Read-only view of a scope's draft text (active or stashed), for concurrent composers. */
+export function draftForScope(scope: string): string {
+  return scope === activeScope() ? draft() : stashedDrafts()[scope]?.text ?? "";
+}
+/** Read-only view of a scope's mention draft (active or stashed), for concurrent composers. */
+export function mentionDraftForScope(scope: string): MentionDraft {
+  return scope === activeScope() ? mentionDraft() : stashedDrafts()[scope]?.mention ?? EMPTY_MENTION_DRAFT;
+}
+/** Read-only view of a scope's tagged-item draft (active or stashed), for concurrent composers. */
+export function refDraftForScope(scope: string): RefDraft {
+  if (scope === activeScope()) return currentRefDraft();
+  const s = stashedDrafts()[scope];
+  return s?.refs && s.refs.text === s.text ? s.refs : EMPTY_REF_DRAFT;
+}
 let mentionScope = "";
-effect(() => {
+function syncActiveDraftScope() {
   const scope = activeScope();
   untracked(() => {
     if (scope === mentionScope) return;
@@ -3135,7 +3175,8 @@ effect(() => {
       mentionConfirmation.set(null);
     });
   });
-});
+}
+effect(syncActiveDraftScope);
 
 // ------------------------------------------------------------------ loop
 
