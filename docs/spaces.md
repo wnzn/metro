@@ -77,7 +77,7 @@ The live dev service's profile read endpoints were also checked.
   Nobody can add themselves, and the owner can't be removed. Removing a member
   also stops their running agent runs in that Space.
 - **Adding a member in the desktop and web app** (Space Settings → Members,
-  in the source, not released). The owner can search people who have signed
+  since Metro 0.7.6). The owner can search people who have signed
   in to this server by display name (the same directory as Direct Messages)
   and pick one; the page adds that person by stable id and says "Added
   <display name>." They can also type an id. Metro asks the directory for that
@@ -239,7 +239,7 @@ Open [Space Settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
 **Runner**, **Agents**, and **Your Preferences** in one window.
 
-**In the source, not released:** closing that window or switching pages with
+**Since Metro 0.7.6:** closing that window or switching pages with
 unsaved agent edits asks **Discard Unsaved Changes?**. An agent's picture is
 applied when you press save on the agent, and **Done** on a token you haven't
 copied asks before it's discarded.

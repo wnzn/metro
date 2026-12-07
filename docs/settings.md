@@ -9,7 +9,7 @@
 | **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
 
-**In the source, not released:** **Model Choices** has one **Save** and
+**Since Metro 0.7.6:** **Model Choices** has one **Save** and
 **Revert** footer for routing, conversation summaries and the media model,
 and leaving the page or closing Settings with unsaved changes asks
 **Discard Unsaved Changes?** (**Keep Editing** or **Discard Changes**). In
