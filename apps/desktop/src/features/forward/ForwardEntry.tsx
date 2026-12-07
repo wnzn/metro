@@ -2,14 +2,13 @@ import { announce, effect, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
 import type { DirectoryPerson } from "../../api/directory";
 import type { ForwardDestination } from "../../api/dms";
-import { ApiError, apiClient, readHostedAccess, spaces } from "../../store";
+import { ApiError, activeSpaceId, apiClient, openExactRoom, readHostedAccess, spaces } from "../../store";
 import type { Room } from "../../store";
-import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, ScrollArea, SegmentedControl } from "../../ui";
-import { sidePanelFits } from "../../conversationLayout";
+import { Action, Banner, Column, Field, FormRow, Label, Modal, Picker, Row, ScrollArea, SegmentedControl, Toast } from "../../ui";
 import { DirectorySearch } from "../dms/DirectorySearch";
-import { refreshDmList } from "../dms/state";
+import { refreshDmList, startDm } from "../dms/state";
 import { MentionedBody } from "../mentions/MentionedBody";
-import { closeForward, forwardSelection } from "./state";
+import { closeForward, forwardSelection, forwardedNotice } from "./state";
 
 export function ForwardEntry() {
   effect(() => {
@@ -17,13 +16,39 @@ export function ForwardEntry() {
     if (selection && !selection.current()) forwardSelection.set(null);
   });
   return (
-    <Modal testID="forward-dialog" title="Forward message" open={!!forwardSelection()?.current()}
-      onClose={closeForward} size={sidePanelFits() ? "form" : "full-height"}>
-      <If when={forwardSelection()?.current() ? forwardSelection() : null}>
-        {selection => <ForwardForm selection={selection()} />}
+    <>
+      <Modal testID="forward-dialog" title="Forward message" open={!!forwardSelection()?.current()}
+        onClose={closeForward} size="compact">
+        <If when={forwardSelection()?.current() ? forwardSelection() : null}>
+          {selection => <ForwardForm selection={selection()} />}
+        </If>
+      </Modal>
+      <If when={forwardedNotice()}>
+        {note => (
+          <Toast testID="forward-notice" message={note().text} action={<>
+            <Action compact variant="ghost" testID="forward-notice-open" label="Open" onPress={() => { const open = note().open; forwardedNotice.set(null); open(); }} />
+            <Action compact variant="ghost" testID="forward-notice-dismiss" label="Dismiss" onPress={() => forwardedNotice.set(null)} />
+          </>} />
+        )}
       </If>
-    </Modal>
+    </>
   );
+}
+
+const THREAD_EXCERPT = 40;
+/** One short line of an anchor message for a thread label. */
+export function excerpt(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > THREAD_EXCERPT ? `${chars.slice(0, THREAD_EXCERPT - 1).join("")}…` : flat;
+}
+
+/** "Parent room › anchor excerpt" for a reply thread; delegated threads keep their name. */
+export function threadLabel(room: Room, all: readonly Room[], anchors: ReadonlyMap<string, string>): string {
+  if (room.anchorEventId === undefined) return room.name;
+  const parent = all.find(r => r.id === room.parentRoomId)?.name ?? "Room";
+  const quote = anchors.get(room.id);
+  return quote ? `${parent} › “${quote}”` : `${parent} › Reply thread`;
 }
 
 type Selection = NonNullable<ReturnType<typeof forwardSelection>>;
@@ -36,10 +61,19 @@ const fileCount = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 function ForwardForm(props: { selection: Selection }) {
   const group = signal<(typeof groups)[number]["value"]>("rooms");
-  const spaceId = signal<string | null>(null);
+  // Start on the Space the message is in (or the one being viewed, or the only one).
+  const initialSpace = () => {
+    const source = props.selection.source;
+    const known = (id: string | null | undefined) => (id && spaces().some(s => s.id === id) ? id : null);
+    return known(source.kind === "space" ? source.space_id : null) ?? known(activeSpaceId())
+      ?? (spaces().length === 1 ? spaces()[0]!.id : null);
+  };
+  const spaceId = signal<string | null>(initialSpace());
   const roomId = signal<string | null>(null);
   const person = signal<DirectoryPerson | null>(null);
   const rooms = signal<Room[]>([]);
+  const everyRoom = signal<Room[]>([]);
+  const anchors = signal<ReadonlyMap<string, string>>(new Map());
   const comment = signal("");
   const busy = signal(false);
   const loading = signal(false);
@@ -55,6 +89,8 @@ function ForwardForm(props: { selection: Selection }) {
     const sid = activeSpace()?.id;
     reload();
     rooms.set([]);
+    everyRoom.set([]);
+    anchors.set(new Map());
     roomId.set(null);
     loadError.set(false);
     loading.set(false);
@@ -67,8 +103,22 @@ function ForwardForm(props: { selection: Selection }) {
     void readHostedAccess(api, () => api.listRooms(sid, section === "rooms", run.signal)).then(list => {
       if (!alive()) return;
       const source = selection.source;
+      everyRoom.set(list);
       rooms.set(list.filter(r => (section === "threads" ? !!r.parentRoomId : !r.parentRoomId)
         && !(source.kind === "space" && source.space_id === sid && source.room_id === r.id)));
+      if (section !== "threads") return;
+      // A reply thread is named by its parent room and the start of the message it answers.
+      // The excerpt is only a label: when it can't be read the label says "Reply thread".
+      for (const thread of list) {
+        if (thread.anchorEventId === undefined || !thread.parentRoomId) continue;
+        const anchor = thread.anchorEventId;
+        void api.listEvents(sid, thread.parentRoomId, anchor - 1).then(events => {
+          const text = events.find(e => e.id === anchor)?.text;
+          if (!alive() || !text) return;
+          const quote = excerpt(text);
+          if (quote) anchors.set(new Map(untracked(anchors)).set(thread.id, quote));
+        }).catch(() => {});
+      }
     }).catch(() => { if (alive()) loadError.set(true); })
       .finally(() => { if (alive()) loading.set(false); });
     return () => run.abort();
@@ -80,7 +130,7 @@ function ForwardForm(props: { selection: Selection }) {
     }
     const space = activeSpace(), room = rooms().find(r => r.id === roomId());
     return space && room ? { wire: { kind: "space", space_id: space.id, room_id: room.id },
-      name: `${space.name} › ${room.anchorEventId === undefined ? room.name : "Thread"}` } : null;
+      name: `${space.name} › ${threadLabel(room, everyRoom(), anchors())}` } : null;
   };
   const submit = async () => {
     const api = apiClient(), target = destination(), selection = props.selection;
@@ -91,8 +141,16 @@ function ForwardForm(props: { selection: Selection }) {
       const result = await readHostedAccess(api, () => api.forwardMessage(selection.source, target.wire, comment().trim() || undefined));
       if (apiClient() !== api) return;
       if (target.wire.kind === "dm") refreshDmList();
-      announce(`Forwarded to ${target.name}${result.omittedAttachments ? `. ${fileCount(result.omittedAttachments)} ${
-        result.omittedAttachments === 1 ? "wasn't" : "weren't"} forwarded.` : ""}`);
+      const text = `Forwarded to ${target.name}${result.omittedAttachments ? `. ${fileCount(result.omittedAttachments)} ${
+        result.omittedAttachments === 1 ? "wasn't" : "weren't"} forwarded.` : ""}`;
+      announce(text);
+      const wire = target.wire;
+      // Open rechecks access: the destination is reached through the same
+      // membership-checked routes as any other navigation.
+      forwardedNotice.set({ text, open: () => {
+        if (wire.kind === "dm") void startDm(wire.user_id, () => true).catch(() => {});
+        else void openExactRoom(wire.space_id, wire.room_id, () => true).catch(() => {});
+      } });
       if (current(selection)) closeForward();
     } catch (failure) {
       if (!current(selection)) return;
@@ -142,7 +200,7 @@ function ForwardForm(props: { selection: Selection }) {
             <If when={activeSpace()}>
               <Picker testID="forward-room" accessibilityLabel={group() === "threads" ? "Destination thread" : "Destination room"}
                 placeholder={group() === "threads" ? "Choose a thread" : "Choose a room"}
-                items={rooms().map(r => ({ value: r.id, label: r.anchorEventId === undefined ? r.name : `Reply thread · ${r.anchorEventId}` }))}
+                items={rooms().map(r => ({ value: r.id, label: threadLabel(r, everyRoom(), anchors()) }))}
                 value={roomId()} disabled={busy() || sourceLost() || !rooms().length}
                 onChange={value => { roomId.set(value); error.set(""); }} searchable />
               <If when={loading()}><Label color="muted" variant="caption">Loading destinations…</Label></If>

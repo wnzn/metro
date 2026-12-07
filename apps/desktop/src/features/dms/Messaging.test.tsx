@@ -16,6 +16,8 @@ async function fixture(width = 1280) {
   const f = world();
   f.addRoom("side", { id: "work", name: "Workshop" });
   f.addRoom("side", { id: "thread", name: "Design review", parent_room_id: "work" });
+  const anchor = f.post("side/work", { kind: "message", actor: "bob", text: "Release notes plan\n for the week" } as any);
+  f.addRoom("side", { id: "reply-room", name: "reply-1", parent_room_id: "work", anchor_event_id: anchor.id } as any);
   const original = f.post("acme/lobby", { kind: "message", actor: "bob", text: "**Source Markdown**",
     attachments: [{ removed: true }] } as any);
   const calls: { method: string; path: string; body: any }[] = [];
@@ -231,6 +233,31 @@ test("Forward distinguishes top-level rooms, explicit threads and people and sen
   await app.waitFor("id:dm:dm-one");
   await app.press("id:dm:dm-one");
   await app.waitFor("text:Forwarded from Bob");
+});
+
+test("Forward starts on the current Space, labels reply threads by room and excerpt, and shows a visible notice with Open", async () => {
+  const { app, calls, original } = await fixture();
+  await app.press("id:space:acme");
+  await app.press(`id:forward:${original.id}`);
+  await app.waitFor("id:forward-omitted");
+  // The message's own Space is already chosen: no Space pick is needed.
+  expect(app.shows("label:Destination Space")).toBe(true);
+  await app.waitUntil(() => calls.some(c => c.path === "/v1/spaces/acme/rooms?top_level_only=true"));
+  await app.press("id:forward-target:threads");
+  await app.press("id:forward-space");
+  await app.press("label:Side project >> nth=0");
+  await app.press("id:forward-room");
+  await app.waitFor("label:Workshop › “Release notes plan for the week”");
+  expect(app.shows("label:Reply thread · 1")).toBe(false);
+  await app.press("label:Workshop › “Release notes plan for the week”");
+  await app.press("id:forward-submit");
+  await app.waitFor("id:forward-dialog", { state: "gone" });
+  expect(calls.find(c => c.path === "/v1/forward")?.body.destination)
+    .toEqual({ kind: "space", space_id: "side", room_id: "reply-room" });
+  await app.waitFor("id:forward-notice");
+  await app.waitFor("text:/Forwarded to Side project › Workshop/");
+  await app.press("id:forward-notice-open");
+  await app.waitFor("id:forward-notice", { state: "gone" });
 });
 
 test("narrow Forward handles directory throttling and distinct denials, and Escape restores the invoking button", async () => {

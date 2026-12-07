@@ -925,6 +925,26 @@ export function Banner(
   );
 }
 
+/**
+ * A short confirmation floating at the bottom of the window, over the page:
+ * what just happened, with up to two trailing controls (Open, Dismiss). It
+ * takes no focus and no room from the layout.
+ */
+export function Toast(props: Testable & { message: string; action?: JSX.Element }) {
+  return (
+    <View class="absolute bottom-(--space-4) left-0 right-0 flex-row justify-center px-(--space-4) z-20" style={{ pointerEvents: "box-none" }}>
+      <View
+        class={cx("flex-row items-center gap-(--space-3) max-w-[560px] rounded-(--radius-lg) px-(--space-4) py-(--space-2) shadow-lg", toneSurfaceClass.success)}
+        testID={props.testID}
+        role="alert"
+      >
+        <Text class={cx(textClass.sm, "min-w-0 shrink", toneTextClass.success)} style={{ numberOfLines: 2 }}>{props.message}</Text>
+        <View class="shrink-0 flex-row items-center gap-(--space-2)">{props.action}</View>
+      </View>
+    </View>
+  );
+}
+
 type ConfirmTrigger =
   | { triggerLabel: string; open?: boolean; onOpenChange?: (open: boolean) => void; returnFocus?: () => ViewRef | null | undefined }
   | { triggerLabel?: never; open: boolean; onOpenChange: (open: boolean) => void; returnFocus: () => ViewRef | null | undefined };
