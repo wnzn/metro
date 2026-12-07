@@ -236,13 +236,19 @@ running in the same thread.
   **Cancel** takes it out of the queue (the message stays and never gets a
   reply). Deleting it does the same. **Stop** ends only the running
   reply; queued messages still run.
-- **Steer:** the message goes into the running reply. Metro adds it to
-  what the model sees at its next step (for example after a tool call)
-  and the message shows **Steered**. If the reply ends before that, the
-  message gets its own reply instead, after any queued ones.
+- **Steer:** the message goes into the running reply. While it waits for
+  the model's next step, it shows **Adding to Metro's reply…**. Metro adds
+  it to what the model sees at its next step (for example after a tool
+  call) and the message shows **Steered**. If the reply ends before that,
+  the message gets its own reply instead, after any queued ones, and notes
+  **Arrived after the reply finished; answered separately**.
 
 **Space rooms and threads.** Your message is posted to everyone at once,
-as always. If it asks an agent that is already working on your own
+as always. While a Space run is working, its activity row shows **Stop**
+(any Stop error appears inline on that row). If a run fails or is stopped,
+its initiator also gets **Retry** beside the activity row in the feed (as
+well as in the inspector's **Runs** tab), starting a fresh run with fresh
+routing. If a message asks an agent that is already working on your own
 message in the same room or thread, it steers that run instead of
 starting a second one, and shows **Steered**. The running run's model
 answers it. A message from someone else, for another agent, or with a
