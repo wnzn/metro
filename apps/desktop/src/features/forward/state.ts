@@ -16,6 +16,9 @@ export function openForward(source: ForwardSource, event: RoomEvent, opener?: Vi
   forwardSelection.set({ source, event, opener, current: () => valid() && mainPlace() === route && sourceVisible() });
 }
 
+/** The visible "Forwarded to …" confirmation, with a way to open the destination. */
+export const forwardedNotice = signal<{ text: string; open: () => void } | null>(null);
+
 export function closeForward() {
   const selection = forwardSelection();
   if (!selection) return;
@@ -26,4 +29,4 @@ export function closeForward() {
   });
 }
 
-onTransientClear(() => forwardSelection.set(null));
+onTransientClear(() => { forwardSelection.set(null); forwardedNotice.set(null); });

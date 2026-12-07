@@ -41,3 +41,10 @@ unchanged. See [Scheduled prompts](schedules.md).
   shows display names in its notices. An id that has never signed in is
   marked "Not signed in yet" and needs **Add Anyway**
   ([details](spaces.md#spaces-and-members)).
+
+## Forward
+
+- **Forward** ([messages](messages.md#forward)): the dialog is compact, starts
+  on the message's Space, lists reply threads by parent room and a short
+  excerpt of the message they answer, and confirms with a visible
+  "Forwarded to …" notice that has an Open link.

@@ -925,6 +925,29 @@ export function Banner(
   );
 }
 
+/**
+ * A short confirmation floating at the top of the window, under the header and
+ * clear of the composer: what just happened, with trailing controls (Open,
+ * Dismiss). It takes no focus and no room from the layout; `onHold` reports
+ * keyboard focus inside it so the caller can keep it up while it's in use.
+ * Announce the text separately (it is not a live region).
+ */
+export function Toast(props: Testable & { message: string; action?: JSX.Element; onHold?: (held: boolean) => void }) {
+  return (
+    <View class="absolute top-[56px] left-0 right-0 flex-row justify-center px-(--space-4) z-20" style={{ pointerEvents: "box-none" }}>
+      <View
+        class={cx("flex-row items-center gap-(--space-3) max-w-[560px] rounded-(--radius-lg) px-(--space-4) py-(--space-2) shadow-lg", toneSurfaceClass.success)}
+        testID={props.testID}
+        onFocus={() => props.onHold?.(true)}
+        onBlur={() => props.onHold?.(false)}
+      >
+        <Text class={cx(textClass.sm, "min-w-0 shrink", toneTextClass.success)} style={{ numberOfLines: 2 }}>{props.message}</Text>
+        <View class="shrink-0 flex-row items-center gap-(--space-2)">{props.action}</View>
+      </View>
+    </View>
+  );
+}
+
 type ConfirmTrigger =
   | { triggerLabel: string; open?: boolean; onOpenChange?: (open: boolean) => void; returnFocus?: () => ViewRef | null | undefined }
   | { triggerLabel?: never; open: boolean; onOpenChange: (open: boolean) => void; returnFocus: () => ViewRef | null | undefined };
@@ -1290,10 +1313,15 @@ export function ActionsMenu(
 
 // ---------------------------------------------------------------- lists
 
-/** A vertically scrolling region that takes the remaining space. */
-export function ScrollArea(props: StackProps) {
+/**
+ * A vertically scrolling region that takes the remaining space. With `fit` it
+ * is as tall as its content instead, and scrolls only when its container
+ * (a content-sized modal) runs out of room; `maxHeight` caps it earlier.
+ */
+export function ScrollArea(props: StackProps & { fit?: boolean; maxHeight?: number }) {
   return (
-    <Scroll class="flex-1 min-h-0" testID={props.testID}>
+    <Scroll class={props.fit ? "shrink min-h-0" : "flex-1 min-h-0"} testID={props.testID}
+      style={props.maxHeight ? { maxHeight: props.maxHeight } : undefined}>
       <View class={stackClass({ ...props, grow: false }, "col")}>{props.children}</View>
     </Scroll>
   );
