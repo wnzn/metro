@@ -139,9 +139,9 @@ test("the thread model picker fits like the room picker at default and narrow wi
   const pickerFits = async (scope?: string) => {
     // The chevron is after both labels, where the trigger used to clip.
     await app.press(scope ? `${scope} >> id:composer-model-chevron` : "id:composer-model-chevron");
-    await app.waitFor("text:Model for agent turns");
+    await app.waitFor("text:Model for Agent Turns");
     await app.keyboard.press("escape");
-    await app.waitFor("text:Model for agent turns", { state: "gone" });
+    await app.waitFor("text:Model for Agent Turns", { state: "gone" });
   };
   await pickerFits();
   await app.press(`id:reply:${anchor.id}`);
@@ -188,7 +188,7 @@ for (const width of [1300, 850, 440]) {
     await app.press("id:reply-thread-delete:reply-room");
     // The confirmation mounts over the thread, in either layout.
     await app.waitFor("id:delete-space-thread-confirm");
-    expect(app.shows("id:delete-space-thread >> text:Delete this thread?")).toBe(true);
+    expect(app.shows("id:delete-space-thread >> text:Delete This Thread?")).toBe(true);
     expect(app.shows("id:delete-space-thread >> text:/The message it replies to stays/")).toBe(true);
     await app.press("id:delete-space-thread-confirm");
     await app.waitFor(pane, { state: "gone" });
@@ -353,9 +353,9 @@ test("with a thread pane open, the keyboard reaches the inspector's strip after 
   await app.press(`id:reply:${anchor.id}`);
   await app.waitFor(`id:thread-aside >> id:anchor:${anchor.id}`);
   await app.waitFor("id:inspector-fact:runs >> text:No active runs");
-  // Views come in focus order: the thread's composer (its Ask agent) before the strip.
+  // Views come in focus order: the thread's composer (its Ask Agent) before the strip.
   const texts = app.texts();
-  const ask = texts.lastIndexOf("Ask agent");
+  const ask = texts.lastIndexOf("Ask Agent");
   const strip = texts.indexOf("No active runs");
   expect(ask).toBeGreaterThan(-1);
   expect(strip).toBeGreaterThan(ask);

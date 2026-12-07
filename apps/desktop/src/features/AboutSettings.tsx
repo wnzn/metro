@@ -10,7 +10,7 @@ import { Action, ActionBar, Badge, Banner, Column, compactWidth, ConfirmInline, 
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 import { readInstalledRunner } from "./installedRunner/installedRunner";
 
-const buildName = { release: "Published release", preview: "Preview build", source: "Source build" } as const;
+const buildName = { release: "Published Release", preview: "Preview Build", source: "Source Build" } as const;
 const installName = {
   "linux-installer": "Linux installer",
   "windows-script": "Windows script installation",
@@ -127,7 +127,7 @@ function ServerNotice(props: { data: ServerUpdate }) {
     <SettingRow label="Server Updates" testID="about-server-update" stacked
       description={`This server runs ${props.data.current}.${latest() ? ` ${latest()!.version} is available.` : ""} The operator updates the server.`}>
       <ActionBar>
-        <Badge label="Org admin" tone="neutral" />
+        <Badge label="Org Admin" tone="neutral" />
         <If when={releaseUrl()}>
           {url => <OfficialLink label="Server Release Notes" url={url()} testID="about-server-release" />}
         </If>
@@ -351,8 +351,8 @@ function PublishedUpdates(props: { updates: DesktopUpdates }) {
       </Column>}</Each>
       <If when={!checking() && phase() === "failed"}><Badge tone="danger" label="Failed" /></If>
       <If when={phase() === "idle" && !checking() && !error() && !ready()}>
-        <If when={offer()} else={<If when={s().result === "up_to_date"}><Badge tone="success" label="Up to date" /></If>}>
-          <Badge tone="info" label="Update available" />
+        <If when={offer()} else={<If when={s().result === "up_to_date"}><Badge tone="success" label="Up to Date" /></If>}>
+          <Badge tone="info" label="Update Available" />
         </If>
       </If>
     </SettingRow>

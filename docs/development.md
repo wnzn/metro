@@ -188,7 +188,7 @@ scratch directory first and compare.
 
 | Script | Writes | Against |
 | --- | --- | --- |
-| `capture.sh` (steps in `steps.mjs`) | the room, the inspector and its tabs, a thread, agent activity, the Chat, Space settings, the icon picker, Settings (runners, model connections, device onboarding, profile, appearance), the connect screen | the real `metro-server` and `metro-runner` |
+| `capture.sh` (steps in `steps.mjs`) | the room, the inspector and its tabs, a thread, agent activity, the Chat, Space Settings, the icon picker, Settings (runners, model connections, device onboarding, profile, appearance), the connect screen | the real `metro-server` and `metro-runner` |
 | `capture.sh` (0.7.1 scenarios) | the item picker and inline image, Notifications, and Voice settings | the same server and runner, with a drawn plan uploaded to a Space and loopback voice profiles |
 | `capture-fixtures.sh` (`fixture-shots.tsx.in`) | `runner-mcp-skills.png`, `local-workspace.png` | the test fake server and a fake launcher bridge: these screens need the desktop launcher |
 | `capture-web.sh` (`web-shots.mjs`) | `web-app.png`, `web-app-phone.png`, `admin-overview.png`, `admin-prompts.png` | the real server serving the packaged web build, in the Playwright image's Chromium |
@@ -346,7 +346,7 @@ repeatable, or `metro-connector allow`); `run` refuses to start without one.
 This optional override builds the reference `google/embeddinggemma-2`
 service and the server from this checkout. No media-service image is
 published, so it's contributor and self-build tooling, not part of the
-install path. What Documents & media does with it is in
+install path. What Documents & Media does with it is in
 [library.md](library.md).
 
 The reference service (`services/embeddinggemma2/`) runs

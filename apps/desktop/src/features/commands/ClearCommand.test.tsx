@@ -52,7 +52,7 @@ test("the main Chat: /clear asks first, keeps the draft until confirmed, then em
   await app.type("id:composer", "clear");
   await app.submit("id:composer");
   await app.waitFor("id:confirm-command");
-  await app.waitFor("text:Delete all messages in this Chat?");
+  await app.waitFor("text:Delete All Messages in This Chat?");
   // Nothing is sent, and the transcript and the draft are as they were.
   expect(clears(f)).toHaveLength(0);
   expect(app.value("id:composer")).toBe("/clear");
@@ -91,7 +91,7 @@ test("a Chat thread: /clear names the thread and leaves the main Chat and its me
   await app.waitFor("text:thread words go");
   await app.type("id:composer", "/clear");
   await app.submit("id:composer");
-  await app.waitFor("text:Delete all messages in this thread?");
+  await app.waitFor("text:Delete All Messages in This Thread?");
   await app.press("id:confirm-command-confirm");
   await app.waitFor("text:Thread cleared");
   expect(clears(f).map(p => [p.path, p.body])).toEqual([["/v1/chat/clear?thread=ct-side", {}]]);

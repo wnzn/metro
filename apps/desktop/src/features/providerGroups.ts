@@ -167,8 +167,8 @@ export function wayLabel(p: CatalogProvider, opts: { packaged?: boolean } = {}):
   const cap = CAPABILITY_WORD[p.capability];
   if (isVoiceCapability(p.capability) && !p.id.startsWith("openai")) {
     // "Custom speech to text endpoint (server)", "Speech to text on this computer".
-    if (p.execution === "server") return `Custom ${capWord(p.capability)} Endpoint (Server)`;
-    return opts.packaged ? `${cap} on This Computer` : sentence(`Your ${capWord(p.capability)} endpoint, via metro-connector`);
+    if (p.execution === "server") return sentence(`Custom ${capWord(p.capability)} endpoint (server)`);
+    return opts.packaged ? sentence(`${cap} on this computer`) : sentence(`Your ${capWord(p.capability)} endpoint, via metro-connector`);
   }
   let method = how.method;
   if (p.execution === "server") {
@@ -198,7 +198,7 @@ export function describePath(p: CatalogProvider, opts: { packaged?: boolean } = 
   }
   if (p.execution === "device" && isVoiceCapability(p.capability)) {
     return {
-      method: opts.packaged ? "On this computer" : "Your endpoint, via metro-connector",
+      method: opts.packaged ? "On This Computer" : "Your endpoint, via metro-connector",
       variant: null,
       where: p.capability === "transcription" ? "Such as a local Whisper server" : "Such as a local text to speech server",
       billing: "Your key stays on this computer",

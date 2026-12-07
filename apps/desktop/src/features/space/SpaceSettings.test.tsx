@@ -97,7 +97,7 @@ test("Tools uses server-supported groups and saves explicit Web and Pages permis
   await app.press("id:space-settings-tab:agents");
   await app.waitFor(`id:agent:${a.id}`);
   await app.press(`id:agent-tools-toggle:${a.id}:toggle`);
-  await app.waitFor(`id:agent:${a.id} >> text:Propose Page changes`);
+  await app.waitFor(`id:agent:${a.id} >> text:Propose Page Changes`);
   await app.press(`id:edit-agent:${a.id}`);
   await app.waitFor("id:agent-tool:web_fetch");
   expect(app.shows("id:agent-tools:web >> text:Read Web Pages")).toBe(true);
@@ -231,7 +231,7 @@ test("a member reads General and the agents, can't edit them, and can leave", as
   expect(app.shows("id:add-member")).toBe(false);
   expect(app.shows("id:member-menu:bob")).toBe(false);
   await app.press("id:space-settings-tab:runner");
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:space-runner-advanced:toggle")).toBe(false);
   await app.press("id:test-runner");
   await app.waitFor("text:/^Requested\\. The listing appears in # lobby/");
@@ -330,7 +330,7 @@ test("an ID that has never signed in is marked and added only after confirmation
   await app.type("id:add-member-id", "zed");
   await app.press("id:add-member");
   await app.waitFor("id:add-member-unsigned");
-  expect(app.texts()).toContain("Not signed in yet");
+  expect(app.texts()).toContain("Not Signed in Yet");
   expect(added(w)).toEqual([]);
   // Editing the ID discards the pending confirmation.
   await app.type("id:add-member-id", "x");
@@ -384,7 +384,7 @@ test("an ID not found within the page bound asks, saying it couldn't confirm", a
   await app.type("id:add-member-id", "al");
   await app.press("id:add-member");
   await app.waitFor("id:add-member-unsigned");
-  expect(app.texts()).toContain("Couldn't confirm");
+  expect(app.texts()).toContain("Couldn't Confirm");
   expect(added(w)).toEqual([]);
 });
 
@@ -510,7 +510,7 @@ test("attach and confirmed detach affect only the Space being configured", async
   expect(w.f.state.attached.get("empty")).toBe(r.id);
   await app.press("id:space-runner-detach");
   await app.press("id:space-runner-detach:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   expect(w.f.state.attached.has("empty")).toBe(false);
   expect(w.f.state.attached.get("other")).toBe(r.id);
 });
@@ -542,7 +542,7 @@ test("a concurrent dedicated pairing is never replaced, and detach confirms the 
   await app.waitFor(`id:space-runner-attach:${r.id}`);
   w.f.state.beforeEmptyAttach = (sid) => { w.f.state.spaces.get(sid)!.runnerToken = "fixture-dedicated"; };
   await app.press(`id:space-runner-attach:${r.id}`);
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:manage-error")).toBe(true);
   expect(w.f.state.attached.has("empty")).toBe(false);
   expect(w.f.state.spaces.get("empty")!.runnerToken).toBe("fixture-dedicated");
@@ -574,7 +574,7 @@ test("a concurrent dedicated pairing is never replaced, and detach confirms the 
   await app.press("id:space-runner-detach");
   expect(app.texts().join(" ")).toContain("This Space stops sending jobs to Different runner.");
   await app.press("id:space-runner-detach:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   expect(attempts()).toHaveLength(3);
   expect(attempts().at(-1)!.body.assignment_revision).not.toBe(oldRevision);
 });
@@ -634,7 +634,7 @@ test("revoke requires a fresh confirmation after a dedicated token rotates", asy
   w.f.state.beforeGuardedDetach = null;
   await app.press("id:revoke-runner-token");
   await app.press("id:revoke-runner-token:confirm");
-  await app.waitFor("id:space-runner-status >> text:No runner");
+  await app.waitFor("id:space-runner-status >> text:No Runner");
   const writes = w.f.posts().filter((p) => p.path.includes("/runner"));
   expect(writes.map((p) => [p.method, p.path])).toEqual([
     ["POST", "/v1/spaces/acme/runner/detach-if-current"],
@@ -690,7 +690,7 @@ test("a dedicated token starts masked and cannot be recovered by reopening Runne
   expect(app.texts().some((t) => t.includes(issued))).toBe(false);
   await app.press("id:space-settings-tab:members");
   await app.press("id:space-settings-tab:runner");
-  await app.waitFor("id:space-runner-status >> text:Dedicated token");
+  await app.waitFor("id:space-runner-status >> text:Dedicated Token");
   expect(app.shows("id:token-reveal")).toBe(false);
   await app.press("id:space-runner-advanced:toggle");
   await app.waitFor("id:issue-runner-token");
@@ -713,7 +713,7 @@ test("issue refuses both kinds of runner paired before the guarded request commi
     };
     await app.press("id:issue-runner-token");
     await app.waitFor("id:manage-error");
-    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated token";
+    const status = kind === "registered" ? "Attached · Racing runner" : "Dedicated Token";
     await app.waitFor(`id:space-runner-status >> text:${status}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(w.f.state.attached.get("empty")).toBe(kind === "registered" ? r.id : undefined);
@@ -751,7 +751,7 @@ test("rotate refuses a dedicated revision revoked or rotated after the confirmat
     w.f.state.beforeGuardedTokenChange = (sid) => { w.f.state.spaces.get(sid)!.runnerToken = changed; };
     await app.press("id:issue-runner-token:confirm");
     await app.waitFor("id:manage-error");
-    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No runner" : "Dedicated token"}`);
+    await app.waitFor(`id:space-runner-status >> text:${revoked ? "No Runner" : "Dedicated Token"}`);
     expect(app.shows("id:token-reveal")).toBe(false);
     expect(app.shows("id:issue-runner-token:confirm")).toBe(false);
     expect(w.f.state.spaces.get("acme")!.runnerToken === changed).toBe(true);
@@ -783,7 +783,7 @@ test("a delayed or missing token receipt never reveals a superseded token or ret
     await app.clock!.runFor(800);
     if (mode === "scope left") {
       await app.press("id:space-settings-tab:runner");
-      await app.waitFor("id:space-runner-status >> text:Dedicated token");
+      await app.waitFor("id:space-runner-status >> text:Dedicated Token");
     } else {
       await app.waitFor("id:manage-error");
       expect(app.texts().join(" ")).toContain(mode === "lost" ? "Check the current runner before deciding" : "No token was shown");

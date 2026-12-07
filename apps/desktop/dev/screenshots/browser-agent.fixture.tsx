@@ -54,7 +54,7 @@ function Fixture() {
       <Row gap={2}>
         <Action label="Check local page" testID="start-agent" disabled={!supported()} onPress={() => void run()} />
         <If when={approvals()[0]}>
-          {a => <Action label="Allow for this run" testID="approve-agent" onPress={() => decide(a().jobId, "approve")} />}
+          {a => <Action label="Allow for This Run" testID="approve-agent" onPress={() => decide(a().jobId, "approve")} />}
         </If>
         <Label>{result()}</Label>
       </Row>

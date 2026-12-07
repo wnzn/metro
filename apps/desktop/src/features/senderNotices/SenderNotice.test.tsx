@@ -150,7 +150,7 @@ async function cachedFollowUp() {
   return { w, app, arm, omitThread, lobby, thread };
 }
 
-test("classification note is under its message; Settings opens Space preferences and Ask agent only prepares or focuses", async () => {
+test("classification note is under its message; Settings opens Space preferences and Ask Agent only prepares or focuses", async () => {
   const w = fixture();
   w.reply("plan together", { addressing_note: pickup });
   const app = await launch(w);

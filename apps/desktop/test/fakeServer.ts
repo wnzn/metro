@@ -423,7 +423,7 @@ export function fakeServer() {
           };
         });
       const hasDefault = [...state.connections.values()].some((c) => c.owner === user && c.capability === "chat" && c.is_default && !!c.model);
-      const operator = state.operatorModel && !hasDefault ? { model_id: state.operatorModel, label: "Server model (operator)" } : null;
+      const operator = state.operatorModel && !hasDefault ? { model_id: state.operatorModel, label: "Server Model (Operator)" } : null;
       return ok({ models, operator_model: operator });
     }
     if (path === "/v1/model-routing") {
@@ -610,7 +610,7 @@ export function fakeServer() {
         if (state.noChatThreads) return err(404, "unknown route");
         if (path === "/v1/chat/threads" && req.method === "GET") return ok({ threads: threads.map(threadJson) });
         if (path === "/v1/chat/threads" && req.method === "POST") {
-          const t = { id: `ct-${nextId++}`, title: (body?.title ?? "New thread").trim() };
+          const t = { id: `ct-${nextId++}`, title: (body?.title ?? "New Thread").trim() };
           threads.unshift(t);
           state.events.set(`${main}:${t.id}`, []);
           return ok(threadJson(t), 201);

@@ -161,7 +161,7 @@ for (const [width, expanded] of [[900, false], [1280, false], [1280, true]] as c
       await app.waitFor("id:inspector-web");
       expect(app.shows("id:composer")).toBe(true);
     }
-    const text = "New message with the inspector open";
+    const text = "New Message with the inspector open";
     const event = postLobby(text);
     if (covered) {
       await app.waitFor("id:space:acme:unread", { timeout: 12_000 });

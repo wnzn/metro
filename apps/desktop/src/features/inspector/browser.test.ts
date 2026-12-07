@@ -314,7 +314,7 @@ test("a form action reports no destination metadata after a navigation", async (
     if (seed) return { url, title: "Ex", fields: [{ ref: `e${Number(seed[1]) + 1}` }] };
     if (script.includes("requestSubmit.call(form)")) {
       // The page navigates as the form submits; the answer was already posted.
-      setTimeout(() => navigated(tabs()[0]!.id, { url: "https://example.org/", title: "New page", loading: false, canGoBack: true, canGoForward: false }), 0);
+      setTimeout(() => navigated(tabs()[0]!.id, { url: "https://example.org/", title: "New Page", loading: false, canGoBack: true, canGoForward: false }), 0);
       return { ok: true };
     }
     return { url, title: "Ex" };
@@ -345,7 +345,7 @@ test("a same-URL reload invalidates refs and a later snapshot never reuses them"
   resetBrowser();
 });
 
-test("Take over pauses the agent until Release; jobs then go on", async () => {
+test("Take Over pauses the agent until Release; jobs then go on", async () => {
   resetBrowser();
   const { run } = autoView();
   await run(job("open", { url: "https://example.com/" }));
@@ -358,7 +358,7 @@ test("Take over pauses the agent until Release; jobs then go on", async () => {
   resetBrowser();
 });
 
-test("Take over and Release cannot make an in-flight open report a manual page", async () => {
+test("Take Over and Release cannot make an in-flight open report a manual page", async () => {
   resetBrowser();
   const { run } = autoView();
   const open = run(job("open", { url: "https://example.com/" }));
@@ -953,7 +953,7 @@ test("with Local and Private Sites on, Allow always opens localhost and network 
   resetBrowser();
 });
 
-test("Ask every time shows a card for a local site without a saved site; with the setting off it refuses unless the site is saved", async () => {
+test("Ask Every Time shows a card for a local site without a saved site; with the setting off it refuses unless the site is saved", async () => {
   resetBrowser();
   setRevealer(() => true);
   let prefs = prefsOf();

@@ -111,10 +111,10 @@ test("organization managers do not get a Decisions option", async () => {
     await app.keyboard.press("escape");
   }
   // For an organization runner, "owner" is any org admin.
-  await app.waitFor(`id:runner-shell-effective:${runner.id}:project >> text:Ask every time · Org admin approves`);
+  await app.waitFor(`id:runner-shell-effective:${runner.id}:project >> text:Ask Every Time · Org admin approves`);
   await app.press(`id:runner-shell-approver:${runner.id}`);
   await app.waitFor("text:Any Space Member");
-  expect(app.texts()).toContain("Org admin");
+  expect(app.texts()).toContain("Org Admin");
   expect(app.texts()).not.toContain("Runner owner");
   await app.keyboard.press("escape");
   expect(writes).toEqual([]);
@@ -138,11 +138,11 @@ test("a built-in runner shows the server's effective mode and downgrade", async 
   await app.press("id:nav-settings:runners");
   await app.press(`id:runner-shell:${runner.id}:toggle`);
   for (const space of ["project", "other"]) {
-    await app.waitFor(`id:runner-shell-effective:${runner.id}:${space} >> text:/Ask every time/`);
+    await app.waitFor(`id:runner-shell-effective:${runner.id}:${space} >> text:/Ask Every Time/`);
     await app.waitFor(`id:runner-shell-downgrade:${runner.id}:${space}`);
   }
   expect(app.texts()).toContain("A built-in runner allows commands only while it serves exactly one Space, so each command asks.");
-  expect(app.texts()).toContain("On a built-in runner, Allow all applies only while it serves exactly one Space.");
+  expect(app.texts()).toContain("On a built-in runner, Allow All applies only while it serves exactly one Space.");
   await app.press(`id:runner-shell-approver:${runner.id}`);
   await app.press("text:Any Space Member");
   await app.press(`id:runner-shell-save:${runner.id}`);
@@ -179,7 +179,7 @@ for (const user of ["alice", "bob"] as const) {
     await app.press("id:space-settings-open");
     await app.waitFor("id:space-settings");
     await app.press("id:space-settings-tab:runner");
-    await app.waitFor("id:space-shell-effective >> text:/Ask every time/");
+    await app.waitFor("id:space-shell-effective >> text:/Ask Every Time/");
     if (user === "alice") {
       await pick(app, "space-shell-mode", "classify");
       await app.waitFor("text:Decisions checks each command on the Space owner's connection. Flagged or unclear ones wait for an approver.");

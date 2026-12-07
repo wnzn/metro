@@ -128,8 +128,8 @@ test("task endings, wake headers and command mode changes are scoped transcript 
   expect(app.shows(`id:task-told:${ended.id}`)).toBe(false);
   expect(app.shows("text:Told @builder while it was working")).toBe(true);
   expect(app.shows(`id:steered:${live.id}`)).toBe(false);
-  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:Allow all`)).toBe(true);
-  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:/works as Ask every time/`)).toBe(true);
+  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:Allow All`)).toBe(true);
+  expect(app.shows(`id:shell-mode-changed:${mode.id} >> text:/works as Ask Every Time/`)).toBe(true);
   expect(app.shows("text:bounded output")).toBe(false);
   await app.press(`id:task-output-toggle:${ended.id}`);
   await app.waitFor("text:bounded output");
@@ -415,16 +415,16 @@ test("failed, cancelled and interrupted turns say so while collapsed; errors sta
   expect(shown(app, "text:The agent run was cancelled.")).toBe(true);
   expect(shown(app, "text:/thinking/")).toBe(false);
   // A pill only for the failure; a stop is a quiet part of the summary.
-  expect(shown(app, "id:activity-outcome:agent:bad >> text:failed")).toBe(true);
+  expect(shown(app, "id:activity-outcome:agent:bad >> text:Failed")).toBe(true);
   expect(shown(app, "id:activity-outcome:agent:stop >> text:cancelled")).toBe(true);
   expect(shown(app, "id:activity-outcome:agent:cut >> text:interrupted")).toBe(true);
-  expect(app.count("text:failed")).toBe(1);
+  expect(app.count("text:Failed")).toBe(1);
   expect(shown(app, "text:exit status 1")).toBe(false);
   await app.press("id:activity-toggle:agent:cut");
   await app.waitFor("text:The server restarted.");
 });
 
-test("Demo is Runner activity, not thinking, and never the person's name", async () => {
+test("Demo is Runner Activity, not thinking, and never the person's name", async () => {
   const f = world();
   const app = await signedIntoAcme(f);
   // Test runner, beside the runner's status in Space settings.
@@ -433,7 +433,7 @@ test("Demo is Runner activity, not thinking, and never the person's name", async
   await app.press("id:test-runner");
   await app.waitFor("text:/^Requested\\./");
   await app.press("id:space-settings-close");
-  await app.waitFor("text:/^Runner (activity|is working…)$/");
+  await app.waitFor("text:/^Runner (Activity|is working…)$/");
   expect(shown(app, "text:/thinking/")).toBe(false);
   expect(shown(app, "text:Demo: workspace.list on the Space's runner")).toBe(true); // the request stays top-level
   expect(shown(app, "text:/alice’s activity/")).toBe(false);
@@ -451,8 +451,8 @@ test("older events without metadata each stay collapsed on their own", async () 
   const app = await signedIntoAcme(f);
   await app.waitFor(`id:activity-toggle:event:${result.id}`);
   expect(shown(app, `id:activity:event:${call.id} >> text:Metro`)).toBe(true);
-  expect(shown(app, `id:activity:event:${result.id} >> text:Runner activity`)).toBe(true);
-  expect(shown(app, `id:activity:event:${human.id} >> text:Runner activity`)).toBe(true);
+  expect(shown(app, `id:activity:event:${result.id} >> text:Runner Activity`)).toBe(true);
+  expect(shown(app, `id:activity:event:${human.id} >> text:Runner Activity`)).toBe(true);
   expect(shown(app, "text:/bob’s activity|runner is thinking/i")).toBe(false);
   await app.press(`id:activity-toggle:event:${result.id}`);
   await app.waitFor("text:README.md\nsrc/");
@@ -553,9 +553,9 @@ test("long tool output in a turn folds to a few lines, shows all N on demand, an
   post(f, { kind: "activity", actor: "agent", text: "", activity: phase(a, "completed") });
   const app = await signedIntoAcme(f);
   await app.press("id:activity-toggle:agent:long");
-  await app.waitFor(`id:activity-output:${out.id}:fold >> text:Show all 24 lines`);
+  await app.waitFor(`id:activity-output:${out.id}:fold >> text:Show All 24 Lines`);
   await app.press(`id:activity-output:${out.id}:fold`);
-  await app.waitFor(`id:activity-output:${out.id}:fold >> text:Show less`);
+  await app.waitFor(`id:activity-output:${out.id}:fold >> text:Show Less`);
   await app.press(`id:activity-output:${out.id}:copy`);
   await app.waitUntil(() => app.clipboard() === lines.join("\n"));
 });
@@ -569,7 +569,7 @@ test("a failed turn: one pill on its summary, one plain sentence inside, the pro
   const end = post(f, { kind: "activity", actor: "agent", text: raw, activity: phase(a, "failed") });
   const app = await signedIntoAcme(f);
   await app.waitFor("id:activity-outcome:agent:oops");
-  expect(app.count("id:activity:agent:oops >> text:failed")).toBe(1);
+  expect(app.count("id:activity:agent:oops >> text:Failed")).toBe(1);
   expect(shown(app, "text:/ProviderError/")).toBe(false);
   await app.press("id:activity-toggle:agent:oops");
   await app.waitFor(`id:activity-failure:${end.id}`);

@@ -1,6 +1,7 @@
 // How event kinds and actors are presented: domain mapping only, no styling.
 // Unknown kinds fall back to "neutral" so new server event types still render.
 
+import { sentence } from "../ui/titleCase";
 import type { Tone } from "../ui";
 import type { TaskEnd } from "./activity/taskActivity";
 
@@ -25,7 +26,7 @@ export function toneForEvent(kind: string, actor: string, task?: TaskEnd | null)
 /** A short, readable label for a kind like "runner.result" or "agent_message". */
 export function kindLabel(kind: string): string {
   const label = kind.trim().replace(/[_]+/g, " ");
-  return label || "Event";
+  return label || sentence("event");
 }
 
 export type MentionLike = { kind: "agent"; addressedBy?: "classifier" | "schedule" | "reply" | "metro" } | { kind: "user"; id: string };

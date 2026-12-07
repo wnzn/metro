@@ -265,14 +265,14 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
         <If when={mode() === "prompt"} else={<Column gap={2}>
           <If when={!hasSpace(scope())}><Label color="warning">You no longer have access to this Space. Choose a different scope.</Label></If>
           <PagesError message={props.templatesError} onRetry={props.loadTemplates} />
-          <Picker accessibilityLabel="Page template" testID="page-template" placeholder={props.loadingTemplates ? "Loading templates…" : "Choose a template"} value={template()}
+          <Picker accessibilityLabel="Page template" testID="page-template" placeholder={props.loadingTemplates ? sentence("Loading templates…") : "Choose a Template"} value={template()}
             disabled={!!busy()} items={options().map(t => ({ value: t.id, label: t.title, detail: t.description }))} onChange={value => {
               template.set(value); room.set(null);
             }} />
           <If when={pickedTemplate()?.description}><Label variant="caption" color="muted">{pickedTemplate()?.description}</Label></If>
           <If when={needsRoom()}>
             <Picker accessibilityLabel="Template room" testID="page-template-room" disabled={!!busy() || !rooms().length} value={pickedRoom()?.id ?? null}
-              placeholder="No room available" items={rooms().map(r => ({ value: r.id, label: r.name }))} onChange={room.set} />
+              placeholder={sentence("No room available")} items={rooms().map(r => ({ value: r.id, label: r.name }))} onChange={room.set} />
             <Label variant="caption" color="muted">This template uses the selected room and the Space’s default agent.</Label>
           </If>
         </Column>}>{fields}</If>

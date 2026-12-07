@@ -475,7 +475,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
         <Column gap={2}>
           <If when={editable()}>
             <Picker testID="library-model-picker" accessibilityLabel="Media model" items={items()}
-              value={missing() ? null : modelDraft() ?? "none"} placeholder="Unavailable selection"
+              value={missing() ? null : modelDraft() ?? "none"} placeholder="Unavailable Selection"
               disabled={savingModel()} onChange={(v) => {
                 if (!editable() || savingModel()) return;
                 editMediaModel(v === "none" ? null : v);

@@ -155,7 +155,7 @@ See [Text to speech settings](screenshots/settings-text-to-speech.png).
 The mic button sits in the message box of your Chat, Space rooms and direct
 messages.
 
-1. Press the mic, review the notice, then press **Start recording**.
+1. Press the mic, review the notice, then press **Start Recording**.
    Your browser or operating system may ask for microphone access,
    depending on its permissions. ALSA on Linux has no general consent prompt.
 2. Speak. The box shows the time. **Transcribe** (or the mic again) uploads

@@ -76,7 +76,7 @@ The live dev service's profile read endpoints were also checked.
 - Only the **owner** adds or removes members, and chooses the Space's runner.
   Nobody can add themselves, and the owner can't be removed. Removing a member
   also stops their running agent runs in that Space.
-- **Adding a member in the desktop and web app** (Space settings → Members,
+- **Adding a member in the desktop and web app** (Space Settings → Members,
   in the source, not released). The owner can search people who have signed
   in to this server by display name (the same directory as Direct Messages)
   and pick one; the page adds that person by stable id and says "Added
@@ -112,7 +112,7 @@ The live dev service's profile read endpoints were also checked.
   The same transaction also permanently
   removes the Space's published Pages, their version history,
   recently deleted Pages, and Space Page drafts, including drafts that
-  had not yet created a page. [Recently deleted](pages.md#deleting-pages-and-spaces)
+  had not yet created a page. [Recently Deleted](pages.md#deleting-pages-and-spaces)
   cannot recover them after Space deletion.
 - A Space holds at most 100 members and 200 rooms, including agent-created
   threads. [Reply threads](messages.md#reply-threads) (since 0.6.0) have a
@@ -235,7 +235,7 @@ your own, or one shared with this Space or the organization. It's checked
 when you save and again on every run. The order a run's model is chosen in
 is in [settings.md](settings.md#which-model-a-run-uses).
 
-Open [Space settings](released-0.5.0.md#space-settings) from the room
+Open [Space Settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
 **Runner**, **Agents**, and **Your Preferences** in one window.
 
@@ -267,16 +267,16 @@ can [delete messages](messages.md#delete).
 | `@coder @writer draft and check this` | both agents | one run each |
 | `@agent summarize today` | the generic agent | the default agent, or the classifier's pick |
 | `@bob @agent check greet.sh` | Bob and the generic agent | as for `@agent` |
-| any text sent with **Ask agent** | the generic agent, or the agent you picked | as for `@agent`, or that agent |
+| any text sent with **Ask Agent** | the generic agent, or the agent you picked | as for `@agent`, or that agent |
 
 Explicit recipients always decide who a message is addressed to:
 
-- **People only** (`@bob`, no agent, not sent with Ask agent) never starts
+- **People only** (`@bob`, no agent, not sent with Ask Agent) never starts
   an agent and is never sent to Decisions.
-- **An agent's `@handle`** (or Ask agent with that agent chosen) starts that
+- **An agent's `@handle`** (or Ask Agent with that agent chosen) starts that
   agent, with no classification. Several agents mentioned start one run
   each; one agent mentioned twice still runs once.
-- **`@agent` or Ask agent without an agent** starts the default agent. If
+- **`@agent` or Ask Agent without an agent** starts the default agent. If
   the sender [opted in](#your-preferences-in-a-space) to classification in
   this Space (which needs a usable Decisions connection) and the Space has
   more than one agent, one Decisions Choice over the agents (with no "no
@@ -474,7 +474,7 @@ room, Space thread or Chat thread brings it back for whoever archived it. Archiv
 Spaces and Pages stay archived until you unarchive them. Leaving or
 being removed from a Space drops your archive entries for it, its
 rooms, threads and Pages. Deleting a Space, a Space room or thread, a Chat thread
-or a Page (moving it to **Recently deleted** included) drops every
+or a Page (moving it to **Recently Deleted** included) drops every
 archive entry for it;
 a restored Page comes back unarchived.
 
@@ -490,7 +490,7 @@ In the desktop and web app:
   header's **⋯** menu for **Mute**, **Archive** (and **Change icon…** or
   **Delete…**, for the owner).
 - **Archive a Space** from its **⋯** menu in the sidebar (or the Space
-  icon's menu in the rail), next to **Space settings**.
+  icon's menu in the rail), next to **Space Settings**.
 - **Archive a Page** from **Page options › Archive** on the Page. Since
   0.7.2, Page rows in the sidebar and Pages list also have
   **⋯ › Archive**; the same menu offers **Rename…**, **Change icon…**
@@ -503,7 +503,7 @@ In the desktop and web app:
    item without unarchiving it; a room or thread comes back to your sidebar
    once a new message or reply arrives.
   **Unarchive** returns it to your lists. An archived Page's
-  **Page options** offers **Unarchive** too.
+  **Page Options** offers **Unarchive** too.
 
 See [Archive in the web app](screenshots/archive.png).
 
@@ -556,7 +556,7 @@ clients hide them.
   send once to the generic agent in a verified room or thread. To send
   later or repeatedly, use **Scheduled Prompts › New Prompt**
   ([schedules.md](schedules.md); **Scheduled tasks › New task** in 0.7.5
-  and earlier). That creates a schedule; Chat's **New task** stays a
+  and earlier). That creates a schedule; Chat's **New Task** stays a
   one-time send. All of these check your membership.
   *Since 0.7.0,* these controls are in the **Runs** tab
   of the desktop app's [inspector](../apps/desktop/README.md#the-inspector).
@@ -745,7 +745,7 @@ owner or the server's operator. They can ask again once it's done.
 **Since Metro 0.7.4.** In a Space room or thread, ask the agent
 to start a command in the background, for example “Start the dev server
 in the background and tell me when it exits.” The Space needs a runner
-that reports task support and the agent needs **Background tasks** in its
+that reports task support and the agent needs **Background Tasks** in its
 tool allowlist. Starting a task uses the same [Agent commands
 policy](settings.md#agent-commands-and-background-tasks) as a foreground
 shell command. If approval is required, review the command before it runs.
@@ -754,7 +754,7 @@ use the task's own **Stop** action to stop it.
 
 - The Space inspector's **Tasks** tab shows the runner and its reported
   platform, tasks running here and elsewhere in the Space, and recently
-  ended tasks. Use **Load more** for later pages. The inspector strip can
+  ended tasks. Use **Load More** for later pages. The inspector strip can
   show a task count. A card shows the command, status and recent output
   when available. You can also ask an enabled Space agent to list tasks
   or read more retained output; older output can already be overwritten.
@@ -764,7 +764,7 @@ use the task's own **Stop** action to stop it.
   admins who aren't members have no bypass. A Stop request can show
   **Stopping…** before the runner confirms it; an accepted request is
   not proof that the process has stopped.
-- **Runner offline** and **Lost** are not proof of termination. With no
+- **Runner Offline** and **Lost** are not proof of termination. With no
   task reports for about two minutes, Metro marks the task Lost and
   records its end for delivery to the agent. There is no runner-side
   outage timeout: the command keeps running if the runner is still
@@ -804,7 +804,7 @@ In the tab, the path is a breadcrumb; the list shows each entry's type icon,
 name, size and when it changed, and sorts by name, size or modified time
 (folders first). With room (about 560 points, or **Expand** over the
 conversation), the list and the open file sit side by side; on a narrow
-panel the file replaces the list, with **Back to folder**. A refresh button
+panel the file replaces the list, with **Back to Folder**. A refresh button
 reads the folder (and a file with no unsaved edits) again. A file that
 isn't text (an image, an archive, a program) is a preview-only note with
 the reason; a file longer than 1 MiB shows its first part, read only.
@@ -814,8 +814,8 @@ from its file name, **Find** (Ctrl/Cmd+F) and a **Wrap** switch. It is read
 only until **Edit**. **Save** (or Ctrl/Cmd+S) writes it. Metro shows
 **Unsaved** while the text differs from what was opened, keeps the edits
 while you switch tabs (and marks the Files tab), and asks before you leave
-the file, open another or go up a folder: **Save**, **Discard changes** or
-**Keep editing**. A file keeps its line endings (CRLF stays CRLF). Edits
+the file, open another or go up a folder: **Save**, **Discard Changes** or
+**Keep Editing**. A file keeps its line endings (CRLF stays CRLF). Edits
 are kept in memory only, and are gone when you sign out.
 
 - `GET /v1/spaces/{sid}/files?path=` lists a directory (default the root),
@@ -893,7 +893,7 @@ called; sizes are estimates (UTF-8 bytes / 4, as compaction counts).
   decides per message), its context size and budget when known, your
   automatic compaction setting, the parts and the total.
 - The desktop app's inspector shows it on the **Context** tab, with
-  **Compact now** (`/compact` without a focus).
+  **Compact Now** (`/compact` without a focus).
 - [Automatic compaction](released-0.6.0.md#conversation-summaries) counts the same
   parts: the whole prompt, the tool schemas and the history, against the
   run's resolved model's budget.
@@ -943,7 +943,7 @@ sharing logs. A read names exactly one scope; nothing combines them.
 
 ## Runner pairing
 
-In Metro 0.5.0, use [Space settings → Runner and the guarded assignment
+In Metro 0.5.0, use [Space Settings → Runner and the guarded assignment
 API](released-0.5.0.md#guarded-runner-changes). The unguarded write
 routes below are for older clients, not a fallback for a failed guarded
 request.
@@ -975,7 +975,7 @@ name, scope and kind), never a credential.
 - Removing or replacing the assignment drops queued and claimed jobs.
   Rotation invalidates claimed work; unclaimed work can remain queued
   for the same runner.
-- Without a runner, a Space still works for chat and Ask agent; only the
+- Without a runner, a Space still works for chat and Ask Agent; only the
   workspace tools are missing. Every member can trigger the runner's tools,
   so every member can read the Space's workspace on it. Since 0.6.3,
   an agent with `workspace.write` lets every member change files
@@ -989,7 +989,7 @@ name, scope and kind), never a credential.
 **Since Metro 0.7.5.** The owner can choose the folder the
 Space's jobs run in, on a dedicated or a registered runner. What's allowed,
 and what happens when a check fails, is in [Chosen
-folders](runner.md#chosen-folders). In **Space settings → Runner**, use the
+folders](runner.md#chosen-folders). In **Space Settings → Runner**, use the
 **Folder** row's **Change Folder…** to enter a path or browse directories on
 the runner's machine. **Use Default** clears a chosen folder.
 

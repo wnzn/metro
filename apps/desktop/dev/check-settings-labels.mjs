@@ -1,6 +1,8 @@
-// Follow JSX from both Settings modals and the App's Settings registrations.
-// Walk declarations, not whole files: a shared file can also render Library,
-// Chat, or sign-in copy which intentionally keeps its own casing.
+// Two phases. First the Settings modals and the App's Settings registrations
+// are walked from their declarations (Settings layout rules apply there).
+// Then every non-test source file is walked for the same label forms (the
+// app-wide Title Case rule, `appPhase` below). Status text that reaches a
+// label prop on purpose is wrapped in sentence() from src/ui/titleCase.ts.
 // From apps/desktop: npm ci --prefix dev --ignore-scripts --no-bin-links
 // then node --experimental-strip-types dev/check-settings-labels.mjs.
 import ts from "typescript";
@@ -167,6 +169,8 @@ function walk(node) {
       if (appPhase && key === "title" && proseTitles.has(tag)) continue;
       if (key !== "label" || !proseLabels.has(tag) || appPhase && tag === "Badge") value(attributes.get(key));
     }
+    // A picker's placeholder is the text on its closed button, so it is a label.
+    if (appPhase && tag === "Picker") { currentTag = "Picker.placeholder"; value(attributes.get("placeholder")); }
     for (const key of ["items", "options", specialLists[tag]]) { currentTag = tag + "." + key; value(attributes.get(key), "list"); }
     currentTag = tag + ".override";
     for (const override of appPhase ? [] : settingsOverrides[tag] ?? []) {
@@ -198,6 +202,8 @@ function walk(node) {
       if (body && local(body) && /<[A-Z]/.test(body.getText())) walk(body);
     }
     if (nameOf(node.expression) === "choice") value(node.arguments[1]);
+    // Local menu builders such as sidebarMenu's add(action, "Label").
+    if (appPhase && nameOf(node.expression) === "add" && node.arguments.length >= 2) value(node.arguments[1]);
   } else if (ts.isPropertyAssignment(node) && ["label", "title"].includes(nameOf(node.name))) {
     // Statically declared menu and tab entries (including lists captured by
     // render callbacks). Status objects have their own sentence-case copy.
@@ -248,17 +254,19 @@ for (const source of program.getSourceFiles()) {
 // App-wide phase: every UI label in every non-test source file.
 let appFiles = 0;
 const before = checked.size;
+const settingsLayouts = layouts;
 appPhase = true;
+seen.clear();
 for (const source of program.getSourceFiles()) {
   const path = sourcePath(source);
   if (!local(source) || /\.(test|fixture)\.tsx?$/.test(path) || /(^|\/)test\//.test(path) || path.startsWith("src/ui/theme") && path.includes("fixture")) continue;
   ++appFiles;
   walk(source);
 }
-if (layouts < 18) bad.add(`found ${layouts} SettingsPageLayout pages, expected at least 18`);
+if (settingsLayouts < 18) bad.add(`found ${settingsLayouts} SettingsPageLayout pages, expected at least 18`);
 if (checked.size < 300) bad.add(`checked only ${checked.size} labels, expected at least 300`);
 if (bad.size) {
   console.error([...bad].sort().join("\n"));
   process.exit(1);
 }
-console.log(`ok: ${checked.size} labels are Title Case (${checked.size - before} beyond Settings, across ${appFiles} app files); ${layouts} pages use SettingsPageLayout`);
+console.log(`ok: ${checked.size} labels are Title Case (${checked.size - before} beyond Settings, across ${appFiles} app files); ${settingsLayouts} pages use SettingsPageLayout`);

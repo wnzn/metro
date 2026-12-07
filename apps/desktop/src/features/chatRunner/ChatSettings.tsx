@@ -200,7 +200,7 @@ function BuiltInPrompt(props: { runner: RegisteredRunner; locked: boolean }) {
   return (
     <SettingRow label="This Computer's Runner" stacked testID="chat-builtin-prompt" description={BUILTIN_ATTACH_NOTE}>
       <Row gap={2} wrap align="center">
-        <Badge label="Built-in" tone="neutral" variant="outline" />
+        <Badge label="Built-In" tone="neutral" variant="outline" />
         <Badge label={r().presence?.online ? "Online" : "Offline"} tone={r().presence?.online ? "success" : "neutral"} />
         <Action label="Attach This Computer's Runner" testID={`chat-attach:${r().id}`} variant="primary" disabled={props.locked}
           busy={busy() === `attach:${r().id}`} busyLabel="Attaching…" onPress={() => void attachRunner(r().id, false)} />
@@ -218,7 +218,7 @@ function AttachedRunner(props: { runner: NonNullable<ReturnType<typeof chatRunne
       description={runnerPlatformLabel(r().platform)}>
       <Row gap={2} wrap align="center">
         <Badge label={r().visibility === "organization" ? "Organization" : "Personal"} tone="neutral" variant="outline" testID="chat-runner-owner" />
-        <If when={r().builtIn}><Badge label="Built-in" tone="neutral" variant="outline" testID="chat-runner-builtin" /></If>
+        <If when={r().builtIn}><Badge label="Built-In" tone="neutral" variant="outline" testID="chat-runner-builtin" /></If>
         <Badge label={r().online ? "Online" : "Offline"} tone={r().online ? "success" : "neutral"} testID="chat-runner-online" />
         <Action label="Detach" testID="chat-detach" variant="secondary" compact disabled={props.locked}
           viewRef={(node) => { opener = node; }} onPress={() => confirming.set(true)} />
@@ -242,7 +242,7 @@ function Candidate(props: { runner: RegisteredRunner; replaces: boolean; locked:
       description={[runnerPlatformLabel(r().platform), org() ? "An organization runner: its operator can see what your Chat does there." : null].filter(Boolean).join(" ")}>
       <Row gap={2} wrap align="center">
         <Badge label={org() ? "Organization" : "Personal"} tone="neutral" variant="outline" />
-        <If when={r().builtIn}><Badge label="Built-in" tone="neutral" variant="outline" /></If>
+        <If when={r().builtIn}><Badge label="Built-In" tone="neutral" variant="outline" /></If>
         <Badge label={r().presence?.online ? "Online" : "Offline"} tone={r().presence?.online ? "success" : "neutral"} />
         <If when={props.replaces} else={
           <Action label="Attach" testID={id("")} variant="primary" compact disabled={props.locked}

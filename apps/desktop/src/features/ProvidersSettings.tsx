@@ -462,7 +462,7 @@ function ConnectionList() {
           <SettingsStack>
             <If when={list().length === 0 && !needsChatModel()}>
               <SettingsGroup testID="connections-empty">
-                <SettingRow label="No Connections Yet" description="Until you add one, Ask agent uses what the server operator configured, if anything." />
+                <SettingRow label="No Connections Yet" description="Until you add one, Ask Agent uses what the server operator configured, if anything." />
               </SettingsGroup>
             </If>
             <Each of={capabilityGroups(list())} key={(g) => g.capability}>

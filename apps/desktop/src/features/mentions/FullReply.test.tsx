@@ -67,8 +67,8 @@ test("an agent's 200 KB reply is shown whole, with no fold; thinking and tools s
   expect(app.shows("text:THINKING-HIDDEN")).toBe(false);
   expect(app.shows("text:TOOL-OUTPUT-HIDDEN")).toBe(false);
   // The reply has no fold, no "Show all", and no "showing part" note.
-  expect(app.shows(`id:event:${reply.id} >> label:/^Show all/`)).toBe(false);
-  expect(app.shows(`id:event:${reply.id} >> label:Show less`)).toBe(false);
+  expect(app.shows(`id:event:${reply.id} >> label:/^Show All/`)).toBe(false);
+  expect(app.shows(`id:event:${reply.id} >> label:Show Less`)).toBe(false);
   expect(app.shows("text:Showing part")).toBe(false);
   // Its views follow one another: the first, then the rest by part.
   const body = `id:message-body:${reply.id}`;
@@ -100,7 +100,7 @@ test("a thread's result in its parent room is the whole reply too", async () => 
   const text = `Thread "research" (t1) completed:\n${bigMarkdown(60 * 1024)}`;
   const mirror = f.post("acme/lobby", { kind: "thread", actor: "agent", text, activity } as any);
   await app.waitFor(`id:message-body:${mirror.id} >> text:/research/`);
-  expect(app.shows(`id:event:${mirror.id} >> label:/^Show all/`)).toBe(false);
+  expect(app.shows(`id:event:${mirror.id} >> label:/^Show All/`)).toBe(false);
   expect(app.shows("text:Showing part")).toBe(false);
 });
 
@@ -109,6 +109,6 @@ test("a person's long message keeps its fold", async () => {
   const lines = Array.from({ length: 40 }, (_, i) => `person line ${i}`).join("\n");
   const said = f.post("acme/lobby", { kind: "message", actor: "bob", text: lines } as any);
   await app.waitFor(`id:message-body:${said.id} >> text:/person line 0/`);
-  expect(app.shows(`id:event:${said.id} >> label:/^Show all/`)).toBe(true);
+  expect(app.shows(`id:event:${said.id} >> label:/^Show All/`)).toBe(true);
   expect(app.shows(`id:message-body:${said.id} >> text:/person line 39/`)).toBe(false);
 });

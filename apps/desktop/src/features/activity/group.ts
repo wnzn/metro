@@ -241,7 +241,7 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
 
 /** The group's one-line title. Only a live agent turn says it is thinking. */
 export function groupTitle(g: ActivityGroup): string {
-  if (g.source !== "agent") return "Runner activity";
+  if (g.source !== "agent") return "Runner Activity";
   if (g.outcome === "live") return `${g.name} is thinking…`;
   return `${g.name}’s activity`;
 }
@@ -457,6 +457,6 @@ export function liveTitle(g: ActivityGroup, name = g.name): string {
 export function groupAccessibleLabel(g: ActivityGroup, name = g.name): string {
   const p = summaryParts(g);
   const outcome = groupOutcomeText(g) ?? (g.outcome === "completed" ? "completed" : g.outcome === "live" ? "in progress" : null);
-  const head = g.outcome === "live" && !g.failed ? liveTitle(g, name) : g.source === "agent" ? name : "Runner activity";
+  const head = g.outcome === "live" && !g.failed ? liveTitle(g, name) : g.source === "agent" ? name : "Runner Activity";
   return [head, p.duration, p.tools, p.route, outcome].filter(Boolean).join(", ");
 }

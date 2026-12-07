@@ -484,8 +484,8 @@ function AgentsPage() {
               scope={{ kind: "space" }}
               subtitle={
                 isSettingsOwner()
-                  ? "Members address an agent with its @handle. @agent and Ask agent start the default one, or the agent a member's own classifier picks when they turned it on."
-                  : "Members address an agent with its @handle. @agent and Ask agent start the default one, or your classifier's pick when you turn it on. Only the owner can change agents."
+                  ? "Members address an agent with its @handle. @agent and Ask Agent start the default one, or the agent a member's own classifier picks when they turned it on."
+                  : "Members address an agent with its @handle. @agent and Ask Agent start the default one, or your classifier's pick when you turn it on. Only the owner can change agents."
               }
             >
               <If when={isSettingsOwner()}>
@@ -839,7 +839,7 @@ function PreferencesPage() {
                   onChange={setClassifyUnaddressed}
                 />
                 <Label variant="caption" color="muted">
-                  With this on, Decisions can also pick the agent for a generic @agent or Ask agent request. It never classifies messages to a person only or to a named agent. Never other people's messages. Personal Chat starts its agent directly, without classification.
+                  With this on, Decisions can also pick the agent for a generic @agent or Ask Agent request. It never classifies messages to a person only or to a named agent. Never other people's messages. Personal Chat starts its agent directly, without classification.
                 </Label>
               </SettingRow>
               <If when={!v().classifierAvailable}>

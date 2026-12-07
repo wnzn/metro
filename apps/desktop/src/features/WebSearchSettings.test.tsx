@@ -420,7 +420,7 @@ test("missing and old helper, unsupported server and out-of-service worker never
   w.alice.device.worker = "error";
   w.alice.device.detail = "Couldn't set up web search with Metro: This Metro server doesn't offer web search yet";
   await app.press("id:websearch-refresh");
-  await app.waitFor("id:websearch-worker >> text:Unsupported server");
+  await app.waitFor("id:websearch-worker >> text:Unsupported Server");
 });
 
 test("a helper bound to the wrong account is never read or written", async () => {

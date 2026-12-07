@@ -93,7 +93,7 @@ test("Demo is runner activity, never thinking", () => {
   ]);
   expect(shape(items)).toEqual(["demo:Demo: workspace.list on the Space's runner", "[demo:d1 1]"]);
   const g = groups(items)[0]!;
-  expect([groupTitle(g), groupOutcomeText(g)]).toEqual(["Runner activity", "running"]);
+  expect([groupTitle(g), groupOutcomeText(g)]).toEqual(["Runner Activity", "running"]);
   expect(groupAccessibleLabel(g)).not.toContain("thinking");
   expect(groupAccessibleLabel(g)).not.toContain("alice");
 });
@@ -108,8 +108,8 @@ test("uncorrelated history stays collapsed one event at a time, never attributed
   const gs = groups(items);
   expect(gs.map((g) => [g.key.startsWith("event:"), g.correlated, groupTitle(g), g.outcome])).toEqual([
     [true, false, "Metro’s activity", "ended"],
-    [true, false, "Runner activity", "ended"],
-    [true, false, "Runner activity", "ended"],
+    [true, false, "Runner Activity", "ended"],
+    [true, false, "Runner Activity", "ended"],
     [true, false, "Metro’s activity", "ended"],
   ]);
   expect(groupOutcomeText(groups(groupTranscript([ev("tool_result", "runner", "workspace.check failed\nexit 1")]))[0]!)).toBe("failed");

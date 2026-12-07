@@ -191,7 +191,7 @@ test("not saving the server keeps the confirmation for this run only", async () 
   expect(sentTo(again, LAN)).toBe(0);
 });
 
-test("Add a server asks before signing in to a plain-HTTP host, and Forget drops the confirmation", async () => {
+test("Add a Server asks before signing in to a plain-HTTP host, and Forget drops the confirmation", async () => {
   const app = await launch();
   await fill(app, BASE); // loopback: never asks
   await app.press("id:connect");

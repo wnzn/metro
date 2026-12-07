@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { BASE, world } from "../../../test/fakeServer";
 import { launched } from "../../../test/launched";
 
-const DEFAULT_LABEL = "label:Model: Default model, your normal routing · Thinking: Provider default";
+const DEFAULT_LABEL = "label:Model: Default model, your normal routing · Thinking: Provider Default";
 
 test("composer refreshes exact-scope metadata on open and drops a shared model on returning to personal Chat", async () => {
   const f = world();
@@ -40,8 +40,8 @@ test("composer refreshes exact-scope metadata on open and drops a shared model o
   // Every advertised level is on screen at once, with Provider default chosen.
   expect(app.shows("id:composer-thinking-options:")).toBe(true);
   await app.press("label:Done");
-  await app.waitFor("label:Model: b · Team · OpenAI · Thinking: Provider default");
-  await app.waitFor("text:· Provider default");
+  await app.waitFor("label:Model: b · Team · OpenAI · Thinking: Provider Default");
+  await app.waitFor("text:· Provider Default");
   await app.press("id:composer-model");
   await app.press("id:composer-thinking-options:high");
   await app.press("id:composer-model-options");
@@ -87,14 +87,14 @@ test("listing an owned profile is explicit; only refreshed catalog rows become c
   expect(app.shows("id:composer-fetch-models")).toBe(false);
   await app.press("id:composer-model-options");
   await app.press('id:composer-model-options:["own","base"]');
-  await app.waitFor("label:Fetch models from Work");
+  await app.waitFor("label:Fetch Models From Work");
   expect(calls.includes("list")).toBe(false);
   await app.press("id:composer-fetch-models");
   await app.waitFor("text:/Could not fetch models from Work/");
   expect(calls.at(-1)).toBe("list");
   fail = false;
   await app.press("id:composer-fetch-models");
-  await app.waitFor("label:Fetch models from Work");
+  await app.waitFor("label:Fetch Models From Work");
   expect(calls.slice(-2)).toEqual(["list", "catalog?space_id=acme"]);
   await app.press("id:composer-model-options");
   await app.waitFor('id:composer-model-options:["own","approved"]');
@@ -140,7 +140,7 @@ test("search finds models by provider name across connections; Default stays apa
   await app.press('id:composer-model-options:["api","gpt-x"]');
   expect(app.shows("id:composer-thinking-options")).toBe(false);
   await app.press("label:Done");
-  await app.waitFor("label:Model: gpt-x · Work key · OpenAI · Thinking: Provider default");
+  await app.waitFor("label:Model: gpt-x · Work key · OpenAI · Thinking: Provider Default");
   await app.press("id:composer-model");
   await app.waitFor("id:composer-model-options");
   await app.press("id:composer-model-options");
@@ -184,14 +184,14 @@ test("names that fail or arrive late never block choosing; they rename groups in
   const app = await open("./test/Harness.tsx", { modules: launched(), network: f.network as any });
   // The unpinned trigger reads just Default model (its label still says the default thinking), naming no routed model.
   await app.waitFor(DEFAULT_LABEL);
-  await app.waitFor("text:Default model");
+  await app.waitFor("text:Default Model");
   expect(app.shows("id:composer-model-thinking")).toBe(false);
   await app.press("id:composer-model");
   await app.waitFor("id:composer-model-options");
   await app.press("id:composer-model-options");
   // Names failed: the group falls back to the provider id and every row is still a choice.
   await app.waitFor("id:composer-model-options-group:deepseek");
-  expect(app.shows("text:Thinking: Provider default")).toBe(true);
+  expect(app.shows("text:Thinking: Provider Default")).toBe(true);
   await app.press('id:composer-model-options:["ds","r1"]');
   await app.press("id:composer-thinking-options:high");
   await app.press("label:Done");
@@ -273,11 +273,11 @@ test("rows show the model's display name with its id beneath, custom thinking le
 
   // No chat model of my own, but the operator's: Default says so and stays selectable.
   rows = [];
-  operator = { model_id: "operator-fixture", label: "Server model (operator)" };
+  operator = { model_id: "operator-fixture", label: "Server Model (Operator)" };
   await app.press("label:Personal");
   await app.press("id:composer-model");
   await app.waitFor("id:composer-operator-model");
   expect(app.shows("text:Default runs server model (operator): operator-fixture. Add your own model in Model providers.")).toBe(true);
   await app.press("id:composer-model-options");
-  await app.waitFor("text:Server model (operator): operator-fixture");
+  await app.waitFor("text:Server Model (Operator): operator-fixture");
 });

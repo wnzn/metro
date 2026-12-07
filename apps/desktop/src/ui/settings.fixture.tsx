@@ -46,7 +46,7 @@ function Fixture() {
   const rowAction = signal("none");
   const customName = signal(false);
   const progress = signal<number | undefined>(42);
-  const notice = () => update() ? "Update available" : undefined;
+  const notice = () => update() ? "Update Available" : undefined;
   const tabs = (compact: boolean) => (
     <>
       <ModalNavSection label="You" testID="fx-section-you" compact={compact} />

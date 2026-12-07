@@ -606,7 +606,7 @@ test("reconnect is offered only when allowed, explains itself, and posts only af
   await app.waitFor(`id:delete-runner:${mine.id}`);
   expect(app.shows(`id:rotate-runner:${mine.id}`)).toBe(false); // Reconnect already rotates the token.
   await app.keyboard.press("Escape");
-  expect(text(app)).toContain("Token no longer accepted");
+  expect(text(app)).toContain("Token No Longer Accepted");
   await app.press("id:installed-runner-reconnect");
   await app.waitFor("id:installed-runner-reconnect:warning");
   expect(text(app)).toContain("its old token stops working at once");
@@ -667,7 +667,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   expect(app.shows("id:runners-error")).toBe(false);
 });
 
-test("Set up on a signed-in server posts only on the press, then offers Spaces to attach", async () => {
+test("Set Up on a signed-in server posts only on the press, then offers Spaces to attach", async () => {
   const f = world();
   f.addSpace("solo", "Solo", "alice");
   const t = bridgeWithRunner(f, null, "Metro desktop on this computer (abc123)", { state: "not_set_up", requested: false });
@@ -763,7 +763,7 @@ test("parse and badge are strict and honest", () => {
   expect(parseInstalledRunner({ available: true, state: "weird" })).toBe(null);
   const fresh = parseInstalledRunner({ available: true, state: "not_set_up", can_set_up: true })!;
   expect([fresh.canSetUp, fresh.canReconnect, fresh.runner]).toEqual([true, false, null]);
-  expect(installedRunnerBadge(fresh).label).toBe("Not set up");
+  expect(installedRunnerBadge(fresh).label).toBe("Not Set Up");
   const r = parseInstalledRunner({ requested: true, available: true, state: "offline", runner: { id: "rn1", name: "PC" }, tools: ["workspace.list"], can_reconnect: false })!;
   expect(r.runner).toEqual({ id: "rn1", name: "PC" });
   expect(installedRunnerBadge(r).tone).toBe("warning");

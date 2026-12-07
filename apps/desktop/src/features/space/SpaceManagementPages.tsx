@@ -58,7 +58,7 @@ export function MembersPage() {
                   return {
                     key: uid,
                     testID: `member:${uid}`,
-                    label: uid === me() ? `${display} (you)` : display,
+                    label: uid === me() ? `${display} (You)` : display,
                     values: { role: m.role === "owner" ? "Owner" : "Member", id: uid },
                     actions: removable ? (
                       <MoreMenu testID={`member-menu:${uid}`} accessibilityLabel={`More for ${display}`} disabled={!!memberBusy()}
@@ -94,7 +94,7 @@ export function MembersPage() {
             <If when={memberUnconfirmed()}>
               {(uid) => <Column gap={2} testID="add-member-unsigned">
                 <Row gap={2} align="center">
-                  <Badge tone="warning" label={memberUnconfirmedPartial() ? "Couldn't confirm" : "Not signed in yet"} />
+                  <Badge tone="warning" label={memberUnconfirmedPartial() ? "Couldn't Confirm" : "Not Signed in Yet"} />
                   <Label variant="caption" color="muted">{uid()}</Label>
                 </Row>
                 <Label variant="caption" color="muted">
@@ -120,10 +120,10 @@ export function RunnerPage() {
   const runner = () => runnerSnapshot()?.runner;
   const badge = () => {
     const r = runner();
-    if (runnerError()) return { tone: "warning", label: "Status unknown" } as const;
+    if (runnerError()) return { tone: "warning", label: "Status Unknown" } as const;
     if (r === undefined) return { tone: "neutral", label: "Checking…" } as const;
-    if (r === null) return { tone: "neutral", label: "No runner" } as const;
-    return { tone: "runner", label: r.kind === "dedicated" ? "Dedicated token" : `Attached · ${r.name}` } as const;
+    if (r === null) return { tone: "neutral", label: "No Runner" } as const;
+    return { tone: "runner", label: r.kind === "dedicated" ? "Dedicated Token" : `Attached · ${r.name}` } as const;
   };
   const sameRoom = () => mainPlace() === "space" && activeSpaceId() === spaceSettingsFor() ? activeRoom() : null;
   const showLocalFeedback = () => isSettingsOwner() && runnerAdvanced();

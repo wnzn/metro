@@ -1,6 +1,6 @@
 // The conversation's controls, headless against the in-memory fake server:
 // the message toolbar (hover, keyboard), the reaction popover's keys, copy,
-// the composer's Send / Ask agent and focus-only hint, mention suggestions
+// the composer's Send / Ask Agent and focus-only hint, mention suggestions
 // (Return picks without sending, closing on room change), the empty room's
 // suggestions (they fill the draft, never send) and the recipient rule.
 
@@ -64,12 +64,12 @@ test("the reaction popover: focus on the first emoji, arrows move, Return picks,
   expect(app.shows(`id:palette:${ev.id}`)).toBe(false);
 });
 
-test("Send posts a plain message; Ask agent explicitly asks; how it works is Ask agent's help, not a text line", async () => {
+test("Send posts a plain message; Ask Agent explicitly asks; how it works is Ask Agent's help, not a text line", async () => {
   const f = world();
   const app = await inAcme(f);
   await app.type("id:composer", "just people");
   expect(app.shows("id:composer-hint")).toBe(false);
-  expect(app.shows("label:/^Send and ask the agent to answer. Return sends · Shift\\+Return adds a line · @agent or Ask agent asks this Space's agent; @name only notifies them.$/")).toBe(true);
+  expect(app.shows("label:/^Send and ask the agent to answer. Return sends · Shift\\+Return adds a line · @agent or Ask Agent asks this Space's agent; @name only notifies them.$/")).toBe(true);
   await app.press("id:send");
   await app.waitFor("text:just people");
   expect(messages(f).at(-1)!.body).toMatchObject({ text: "just people", invoke_agent: false });
@@ -193,14 +193,14 @@ test("recipient pills say who a message is for; only what no pill says is added"
   expect(shown("agent", [{ kind: "agent", addressedBy: "schedule" }])).toEqual([false, false]); // scheduled
   expect(shown("users", [bob])).toEqual([false, false]); // no "to people"
   expect(shown("mixed", [agent, bob])).toEqual([false, false]); // two pills, no phrase
-  expect(shown("agent", undefined)).toEqual([true, false]); // Ask agent: one small agent badge
-  expect(shown("mixed", [bob])).toEqual([true, false]); // Ask agent with @bob
+  expect(shown("agent", undefined)).toEqual([true, false]); // Ask Agent: one small agent badge
+  expect(shown("mixed", [bob])).toEqual([true, false]); // Ask Agent with @bob
   expect(shown("users", undefined)).toEqual([false, true]); // legacy event without recipients
   expect(shown("room", undefined)).toEqual([false, false]);
   expect(headerAudience("mixed", [agent, bob]).spoken).toBe("Addressed to the agent and people");
 });
 
-test("headers drop 'to people' and repeat no agent audience; Ask agent shows one agent badge", async () => {
+test("headers drop 'to people' and repeat no agent audience; Ask Agent shows one agent badge", async () => {
   const f = world();
   const toMe = f.post("acme/lobby", { kind: "message", actor: "bob", text: "@alice look", mentions: [{ kind: "user", id: "alice" }], audience: "users" });
   const both = f.post("acme/lobby", { kind: "message", actor: "bob", text: "@alice and @agent", mentions: [{ kind: "user", id: "alice" }, { kind: "agent" }], audience: "mixed" });
@@ -208,16 +208,16 @@ test("headers drop 'to people' and repeat no agent audience; Ask agent shows one
   const app = await inAcme(f);
   await app.waitFor("text:asked with the button");
   expect(app.shows("text:to people")).toBe(false);
-  expect(app.shows("text:to the agent and people")).toBe(false);
+  expect(app.shows("text:To the Agent and people")).toBe(false);
   expect(app.shows(`id:recipient:${toMe.id}:alice`)).toBe(true);
   expect(app.shows(`id:recipient:${both.id}:alice`)).toBe(true);
   expect(app.shows(`id:recipient:${both.id}:agent`)).toBe(true);
-  expect(app.count(`id:event:${both.id} >> text:to the agent`)).toBe(0);
-  expect(app.shows(`id:recipient:${asked.id}:ask-agent >> text:to the agent`)).toBe(true);
-  expect(app.shows("label:Addressed to the agent (Ask agent)")).toBe(true);
+  expect(app.count(`id:event:${both.id} >> text:To the Agent`)).toBe(0);
+  expect(app.shows(`id:recipient:${asked.id}:ask-agent >> text:To the Agent`)).toBe(true);
+  expect(app.shows("label:Addressed to the agent (Ask Agent)")).toBe(true);
 });
 
-test("disabled Send and Ask agent are muted, never a dimmed brand fill, in both themes", async () => {
+test("disabled Send and Ask Agent are muted, never a dimmed brand fill, in both themes", async () => {
   const norm = (c: string | null | undefined) => (c ?? "").toLowerCase().replace(/^#([0-9a-f]{6})ff$/, "#$1");
   for (const scheme of ["dark", "light"] as const) {
     const palette = theme.cssVars[scheme] as Record<string, string>;
@@ -231,19 +231,19 @@ test("disabled Send and Ask agent are muted, never a dimmed brand fill, in both 
     }
     await app.type("id:composer", "ready");
     expect(norm(app.viewStyle("id:send")!.backgroundColor)).toBe(palette.primary!.toLowerCase());
-    // Ask agent is the secondary button; the one blue fill is Send.
+    // Ask Agent is the secondary button; the one blue fill is Send.
     expect(norm(app.viewStyle("id:ask-agent")!.backgroundColor)).toBe(palette.secondary!.toLowerCase());
     expect(f.posts().some((p) => p.path.endsWith("/messages"))).toBe(false); // the chip asks only when pressed
   }
 });
 
-test("at 720 and 860 the composer's help stays reachable on Ask agent and the send controls work", async () => {
+test("at 720 and 860 the composer's help stays reachable on Ask Agent and the send controls work", async () => {
   for (const width of [720, 860]) {
     const f = world();
     const app = await inAcme(f);
     await app.setViewport(width, 800);
     await app.type("id:composer", "x");
-    expect(app.shows("label:/Return sends · Shift\\+Return adds a line · @agent or Ask agent asks this Space's agent; @name only notifies them./")).toBe(true);
+    expect(app.shows("label:/Return sends · Shift\\+Return adds a line · @agent or Ask Agent asks this Space's agent; @name only notifies them./")).toBe(true);
     expect(app.enabled("id:ask-agent")).toBe(true);
     expect(app.enabled("id:send")).toBe(true);
   }
@@ -337,7 +337,7 @@ test("the owner deletes any message after confirming; Cancel and Escape keep it"
   expect(app.shows(`id:delete:${ev.id}`)).toBe(true);
   await app.press(`id:delete:${ev.id}`);
   await app.waitFor(`id:confirm-delete:${ev.id}`);
-  expect(app.shows("text:Delete this message?")).toBe(true);
+  expect(app.shows("text:Delete This Message?")).toBe(true);
   expect(app.shows("text:/removed for everyone in this Space.*can't be undone/")).toBe(true);
   await app.press(`id:delete-dialog:${ev.id}:cancel`);
   await app.waitFor(`id:confirm-delete:${ev.id}`, { state: "gone" });

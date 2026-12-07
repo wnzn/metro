@@ -156,7 +156,7 @@ for (const noteOnly of [true, false]) {
   });
 }
 
-test("Ask agent with files sends the typed question; the files are saved, the model gets text", async () => {
+test("Ask Agent with files sends the typed question; the files are saved, the model gets text", async () => {
   const w = attachmentWorld();
   const app = await inAcme(w);
   app.onPick(() => [NOTE]);

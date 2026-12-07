@@ -97,7 +97,7 @@ test("a card shows a compact schedule, the next firing relative and in its own z
   expect(text(app)).toContain("Last firing Mon, Nov 23, 2099 · 01:00 UTC");
   // A failure keeps its own reason; a finished one-time task has no "next" line.
   await app.waitFor("id:schedule-last:st2");
-  expect(text(app)).toContain("Not dispatched");
+  expect(text(app)).toContain("Not Dispatched");
   expect(text(app)).toContain("No usable chat connection: the device is offline.");
   expect(app.shows("id:schedule-next:st2")).toBe(false);
   expect(text(app)).toContain("Once · Sun, Nov 22 · 18:00 UTC");
@@ -171,7 +171,7 @@ test("the time zone is one choice: this device, UTC or another IANA name, shown 
   // A one-time task on a UTC device: both choices are live, the chosen one filled.
   await app.press("id:schedule-new");
   await app.waitFor("id:schedule-once-zone:device");
-  expect(text(app)).toContain("This device (UTC)");
+  expect(text(app)).toContain("This Device (UTC)");
   await app.press("id:schedule-once-zone:utc");
   await app.press("id:schedule-once-zone:device");
 });
@@ -226,7 +226,7 @@ test("a device zone this runtime can't format falls back to UTC, says so, and sc
   await app.press("id:h-schedules");
   await app.press("id:schedule-new");
   await app.waitFor("id:schedule-once-preview");
-  expect(text(app)).toContain("This device (UTC)");
+  expect(text(app)).toContain("This Device (UTC)");
   expect(text(app)).not.toContain(zone);
   expect(text(app)).toMatch(/Fires [^|]* UTC\./);
   const at = await scheduleReminder(w, app, "UTC");
@@ -243,12 +243,12 @@ test("a simple reminder is the prompt and Schedule: the next whole hour in the d
   await app.press("id:schedule-new");
   await app.waitFor("id:schedule-once-preview");
   if (manila) {
-    expect(text(app)).toContain("This device (Asia/Manila)");
+    expect(text(app)).toContain("This Device (Asia/Manila)");
     expect(text(app)).toMatch(/Fires [^|]*Asia\/Manila/);
     const at = await scheduleReminder(w, app, "Asia/Manila");
     expect(at).toMatch(/\+08:00$/);
   } else {
-    expect(text(app)).toContain("This device (UTC)");
+    expect(text(app)).toContain("This Device (UTC)");
     expect(text(app)).not.toContain("Asia/Manila");
     expect(text(app)).toMatch(/Fires [^|]* UTC\./);
     const at = await scheduleReminder(w, app, "UTC");

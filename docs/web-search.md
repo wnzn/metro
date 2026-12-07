@@ -170,7 +170,7 @@ person's computer. Don't use it for sign-ins, security testing,
 exploitation or unattended browsing.
 
 **Who allows it.** **Browse in Web** is on by default
-for Space agents. The Space owner can turn it off in **Space settings →
+for Space agents. The Space owner can turn it off in **Space Settings →
 Agents**. **Allow the Browser in Personal Chat** is also on by default;
 you can turn it off in **Settings → Personal Chat**. Neither
 switch overrides the requester's browser policy. On upgrade, Metro adds
@@ -180,16 +180,16 @@ saved Off from the old default. Changes you make after upgrading stick.
 The upgrade does not change your browser policy or Space overrides.
 The upgrade adds **Browse in Web** to every existing agent with a readable
 tool list, even an empty one; Space owners who want it off should review
-their agents' tools in **Space settings → Agents**.
+their agents' tools in **Space Settings → Agents**.
 
 **Your policy.** Choose a default and, optionally, a different policy
 for each Space:
 
 - **Off:** No browser tools in that Chat or Space.
 - **Ask Every Time** (default): The agent asks once per site (exact scheme,
-  host and port) per run in Web. **Allow for this run** does not save the
+  host and port) per run in Web. **Allow for This Run** does not save the
   site or cover a different origin or a later run. A stored legacy
-  `allow` choice still asks. **Browser settings…** opens **Settings →
+  `allow` choice still asks. **Browser Settings…** opens **Settings →
   Agent Browser** without approving the request.
 - **Allow Always:** An enabled agent can open any public HTTPS site
   without asking, including sites a page links to. While **Local and
@@ -262,12 +262,12 @@ site, never the tab's title.
 `browser_use_tab` takes one tab for the run, and the agent's other browser
 actions then work in that tab. Taking a tab follows your policy: **Off**
 refuses it, **Ask Every Time** shows one card per tab and run with the
-tab's title and site (**Allow for this run** doesn't remember the tab for
+tab's title and site (**Allow for This Run** doesn't remember the tab for
 later runs), and **Allow Always** takes it without asking, including a
 tab you are signed in to. Approving a tab covers that tab at that site
 only: it doesn't let the agent open other pages there, and approving a
 site doesn't let the agent take your tab. The tab shows the agent's mark
-while it's lent. **Take over** pauses the agent and **Resume** lets it
+while it's lent. **Take Over** pauses the agent and **Resume** lets it
 carry on; **Release** hands the tab back at once. It also goes back when
 the run ends or if you withdraw **Allow Always**. The tab stays open in
 every case, and nothing about the lending is stored. The agent still can't
@@ -312,7 +312,7 @@ desktop or the web app to change the setting.
 - **Watching and taking over.** The agent's tab is marked and says which
   agent uses it (a tab you lent says so). Under **Allow Always**, the agent's first page opens
   the inspector's Web tab. Agent actions require the tab in the foreground.
-  **Take over** pauses the agent: its next actions wait up
+  **Take Over** pauses the agent: its next actions wait up
   to 20 seconds for **Release**, then fail. Tabs use the platform's
   private WebView sessions, not your regular browser profile. Metro
   doesn't offer to save downloads, but the WebView can still fetch and

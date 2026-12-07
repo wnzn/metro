@@ -234,7 +234,7 @@ test("Tasks strip uses Space totals, and pages put this room and ended tasks in 
   await app.waitFor("text:Linux · Ubuntu · x86_64 · /bin/sh · runs in a container · tasks have network access");
   expect(app.shows(`id:task:${tid(3)}`)).toBe(false);
   await app.press("id:tasks-ended:toggle");
-  await app.waitFor(`id:task:${tid(3)}:status >> text:Failed · exit 3`);
+  await app.waitFor(`id:task:${tid(3)}:status >> text:Failed · Exit 3`);
   expect(app.shows(`id:task:${tid(3)}:action:stop`)).toBe(false);
   await app.press("id:tasks-more");
   await app.waitFor("id:tasks-here >> text:Here on page two");
@@ -489,7 +489,7 @@ test("Tasks Load more after a failed 409 reconciliation starts from page one and
     .toEqual(["?room_id=lobby&state=all", "?room_id=lobby&state=all&cursor=new"]);
   expect(app.shows(stop)).toBe(false);
   await app.press("id:tasks-ended:toggle");
-  await app.waitFor(`id:task:${tid(1)}:status >> text:Finished · exit 0`);
+  await app.waitFor(`id:task:${tid(1)}:status >> text:Finished · Exit 0`);
 });
 
 test("Tasks Show run does not select a late destination over newer room navigation", async () => {
@@ -979,7 +979,7 @@ test("Tools: members read the state; no runner and refused MCP are explained", a
   await openTab(app, "tools");
   await app.waitFor("id:tools-read-only");
   expect(app.texts().filter(t => t === "On")).toHaveLength(2); // the server and the skill, as text
-  answer = caps({ can_manage: false, mcp: { available: false, reason: "MCP servers are off: the desktop app's built-in runner runs them only while it is attached to exactly one Space." } });
+  answer = caps({ can_manage: false, mcp: { available: false, reason: "MCP Servers are off: the desktop app's built-in runner runs them only while it is attached to exactly one Space." } });
   await openTab(app, "usage");
   await openTab(app, "tools");
   await app.waitFor("id:tools-mcp-unavailable");
@@ -1077,7 +1077,7 @@ test("Web: address, reload and new tab; the browser returns after minimizing, Se
   await openTab(app, "web");
   await app.waitFor("id:web-browser-layer");
   expect(app.value("id:web-browser-url")).toBe("http://localhost:3000/");
-  expect(app.shows("label:New tab")).toBe(true);
+  expect(app.shows("label:New Tab")).toBe(true);
 });
 
 test("Web: narrow Linux hides the browser under inspector settings and restores the same tab", async () => {
@@ -1104,7 +1104,7 @@ test("Web: narrow Linux hides the browser under inspector settings and restores 
   expect(app.count("label:Close 127.0.0.1:3000")).toBe(1);
 });
 
-test("Agent browser settings on an older server save Ask every time and Chat opt-in", async () => {
+test("Agent browser settings on an older server save Ask Every Time and Chat opt-in", async () => {
   const f = world();
   let prefs = { personal_chat: false, mode: "off", spaces: [], online: false };
   const log = standard(f, {
@@ -1159,12 +1159,12 @@ test("Web: there is no tab limit; ten tabs open and the strip stays usable", asy
     expect(app.enabled("id:browser-tab-new")).toBe(true);
     await app.press("id:browser-tab-new");
   }
-  expect(app.count("label:Close New tab")).toBe(9);
+  expect(app.count("label:Close New Tab")).toBe(9);
   expect(app.count("label:Close 127.0.0.1:3000") + app.count("label:Close localhost:3000")).toBe(1);
   // Still not full at ten.
   expect(app.enabled("id:browser-tab-new")).toBe(true);
   await app.press("id:browser-tab-new");
-  expect(app.count("label:Close New tab")).toBe(10);
+  expect(app.count("label:Close New Tab")).toBe(10);
   expect(app.shows("id:browser-tabs-scroll")).toBe(true);
 });
 
@@ -1823,7 +1823,7 @@ test("Files: a wide tab shows the list and the file side by side; a narrow one, 
   expect(app.shows("id:files-entry:lib.rs")).toBe(true);
   expect(app.shows("id:files-preview-back")).toBe(false);
   await app.press("id:files-entry:lib.rs");
-  await app.waitFor("id:files-detail-pane >> text:/Read only/");
+  await app.waitFor("id:files-detail-pane >> text:/Read Only/");
   expect(app.texts().filter(t => t === "lib.rs").length).toBeGreaterThan(1);
 });
 
@@ -1837,7 +1837,7 @@ test("Usage: this conversation, today and this month; the owner also sees the Sp
   await inAcme(app);
   await openTab(app, "usage");
   // One table: the counters as rows, the periods as columns (each row is read as one line).
-  await app.waitFor("id:usage-table >> label:/^Tokens, This conversation 4,200, Today 12,345, This month 98,765/");
+  await app.waitFor("id:usage-table >> label:/^Tokens, This conversation 4,200, Today 12,345, This Month 98,765/");
   expect(app.shows("id:usage-run:r-here >> text:Audit the build")).toBe(true);
   await app.waitFor("id:usage-table >> label:/^Tokens, .*This Space 50,000$/");
   expect(app.shows("id:usage-member:bob >> text:not reported")).toBe(true);

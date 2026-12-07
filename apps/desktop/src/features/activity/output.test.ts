@@ -11,9 +11,9 @@ test("short output neither folds nor offers a toggle", () => {
 });
 
 test("long output folds with 'Show all N lines' and opens to every line", () => {
-  expect(outputView(lines(24), false).toggleLabel).toBe("Show all 24 lines");
+  expect(outputView(lines(24), false).toggleLabel).toBe("Show All 24 Lines");
   const open = outputView(lines(24), true);
-  expect(open.toggleLabel).toBe("Show less");
+  expect(open.toggleLabel).toBe("Show Less");
   expect(open.shown).toBe(lines(24));
   expect(open.notice).toBe(null);
   // One very long line folds too.
@@ -22,7 +22,7 @@ test("long output folds with 'Show all N lines' and opens to every line", () => 
 
 test("huge output is bounded once opened, and says that Copy has it all", () => {
   const text = lines(MAX_SHOWN_LINES + 500);
-  expect(outputView(text, false).toggleLabel).toBe("Show first 2,000 lines");
+  expect(outputView(text, false).toggleLabel).toBe("Show First 2,000 Lines");
   const v = outputView(text, true);
   expect(v.bounded).toBe(true);
   expect(v.shown.split("\n")).toHaveLength(MAX_SHOWN_LINES);

@@ -75,7 +75,7 @@ test("wording never claims more than the server reported", () => {
   expect(destinationText({ kind: "room", spaceId: "acme", roomId: "lobby" }, { spaceName: () => "Acme", roomName: () => "lobby" })).toEqual({ text: "Acme · #lobby", lost: false });
   const fired: ScheduledTask = { ...task, schedule: { kind: "once", at: "2026-11-22T06:55:00Z" }, nextRunAt: null, nextRunLocal: null, lastStatus: "dispatched" };
   expect(taskState(fired)).toBe("finished");
-  expect(taskBadge(fired).label).toBe("No more firings");
+  expect(taskBadge(fired).label).toBe("No More Firings");
   // A finished one-time task has no next line; its last firing says what happened.
   expect(nextFiring(fired, "UTC", now)).toBe(null);
   // Paused before it was due stays paused; a due one-time task stays active.

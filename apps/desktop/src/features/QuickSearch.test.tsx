@@ -123,7 +123,7 @@ test("typing shows loading, then results with the file's own name and extension 
   expect(app.shows(`id:quick-asset:${photo.id} >> text:Roadmap Q3`)).toBe(true);
   expect(app.shows(`id:quick-asset:${photo.id} >> text:.jpg`)).toBe(true);
   expect(app.shows(`label:/^Roadmap Q3\\.jpg, Your personal library\\./`)).toBe(true);
-  expect(text(app)).not.toContain("Your personal library"); // one file of that name: no source drawn
+  expect(text(app)).not.toContain("Your Personal Library"); // one file of that name: no source drawn
   // The extension badge is coloured by its family (images), from the theme; the app opens dark.
   expect(app.viewStyle(`id:quick-asset:${photo.id}:ext`)?.backgroundColor).toBe(themeColor("dark", "ext-image"));
   expect(app.shows(`id:quick-message:acme:lobby:${ev.id} >> text:the roadmap review moved to Thursday`)).toBe(true);
@@ -166,7 +166,7 @@ test("a message row opens its conversation; a file row opens it in the Library v
   expect(semantic(w)).toEqual([]);
 });
 
-test("More results opens full Search with the query and runs it once; no further quick lookup", async () => {
+test("More Results opens full Search with the query and runs it once; no further quick lookup", async () => {
   const w = quickWorld();
   seedRoadmap(w);
   const app = await signIn(w);

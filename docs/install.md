@@ -221,7 +221,7 @@ the app's own local workspace and only when the installer asked for it.
   file next to the launcher (on macOS, beside `Metro.app` in its private
   install folder; the signed bundle is never changed). With it, Metro sets
   the runner up without a press after you sign in to the app's own local
-  workspace (**Use locally** / **On This Computer**). `--no-local-runner`
+  workspace (**Use Locally** / **On This Computer**). `--no-local-runner`
   (Windows `-NoLocalRunner`, MSI `LOCALRUNNER=0`) leaves that off;
   `--local-runner` turns it on. An update keeps your previous choice unless
   you pass one of them. Only launchers whose `RELEASE.json` says
@@ -238,7 +238,7 @@ example in a browser) or with an older launcher.
 - **Choose where to attach it.** You can use the
   [local runner offer](released-0.5.0.md#this-computers-runner) when
   creating a Space or choosing existing Spaces from **Settings → Runners**.
-  You can also attach it from **Space settings → Runner**. These choices
+  You can also attach it from **Space Settings → Runner**. These choices
   never replace an existing assignment. Each attached Space gets its
   own folder, with **Show Folder** and **Copy Path** under this computer's
   runner.
@@ -324,7 +324,7 @@ Available since 0.6.3.
   [allowlisted Windows variables](runner.md#windows-environment), including
   `SystemDrive` and `APPDATA` so tools like npm can resolve standard
   paths. They do not inherit Metro credentials.
-- Per-Space **Local tools** in **Use locally** stay list and read only.
+- Per-Space **Local tools** in **Use Locally** stay list and read only.
 - **Recovery is explicit.** If its token is no longer accepted, or setup was
   interrupted, the state says so and nothing is retried on its own.
   **Reconnect…** first explains what it will do, then:
@@ -455,14 +455,14 @@ A runner only connects out to the server; no port is opened or published.
   warn on plain HTTP outside recognized Tailscale hosts. Prefer HTTPS.
   The scripts still set `METRO_ALLOW_INSECURE_HTTP` on non-loopback
   HTTP for compatibility with older runner binaries.
-- The app's own local workspace (**Use locally**) runs only while Metro is
+- The app's own local workspace (**Use Locally**) runs only while Metro is
   open. For it, use [the desktop's own runner](#the-desktops-own-runner)
   instead of a standalone one.
 
 ### Then
 
 The runner serves nothing until it's attached: a Space owner picks it in
-**Space settings → Runner → Choose a Runner** ([runners.md](runners.md)). Check and MCP tools need the
+**Space Settings → Runner → Choose a Runner** ([runners.md](runners.md)). Check and MCP tools need the
 native runner with `METRO_SANDBOX=docker` ([runner.md](runner.md)).
 
 ## Test builds from GitHub Actions

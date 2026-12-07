@@ -112,7 +112,7 @@ function Unavailable(props: { text: string }) {
 function WorkerBadge(props: { state: LocalWebSearch }) {
   const label = () => {
     const s = props.state;
-    if (s.serverUnsupported) return "Unsupported server";
+    if (s.serverUnsupported) return "Unsupported Server";
     if (s.settingsError || s.keysError || s.endpointsError) return "Unavailable";
     if (!s.enabled) return "Off";
     if (s.worker === "starting") return "Starting";

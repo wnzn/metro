@@ -3,7 +3,7 @@
 > **Status: implemented, and every local gate passed. Commercial vendors
 > haven't been validated.** The current final local result is the
 > [Metro 0.2.0 local release](acceptance.md#final-metro-020-local-release-prepublication-2026-11-23-project-manager-local) (prepublication). The
-> [Documents & media gate](acceptance.md#demonstrated-final-local-gate-with-documents--media-2026-11-22-primary-workspace-local),
+> [Documents & Media gate](acceptance.md#demonstrated-final-local-gate-with-documents--media-2026-11-22-primary-workspace-local),
 > with 497 Rust tests, all seven e2e scripts and desktop `nsh test` 106/106,
 > is a historical milestone.
 > The earlier [System One milestone gate](acceptance.md#historical-final-gate-for-the-system-one-milestone-2026-11-22-independent-reviewer-local),
@@ -38,8 +38,8 @@ A server that never turns any of this on behaves as it does today:
 
 - A message to people only (`@bob`, with no agent and not sent with Ask
   agent) never starts an agent.
-- Only an agent's `@handle`, `@agent` or **Ask agent** starts agent work,
-  including in a mixed `@bob @agent` message. `@agent` and Ask agent without
+- Only an agent's `@handle`, `@agent` or **Ask Agent** starts agent work,
+  including in a mixed `@bob @agent` message. `@agent` and Ask Agent without
   a chosen agent start the Space's default agent. Text with no mention is
   ordinary conversation.
 - A run uses the default chat connection of the person who started it, or
@@ -122,9 +122,9 @@ makes separate decisions, each behind the sender's own opt-in:
 
 | Message | Starts an agent? | Agent decision | Answering model |
 | --- | --- | --- | --- |
-| People only: `@bob`, no agent, not sent with Ask agent | Never | None. It's never sent to Decisions. | None. There's no run. |
-| An agent's `@handle`, or Ask agent with that agent chosen | Yes, that agent (one run per agent mentioned) | None | See [which model a run uses](settings.md#which-model-a-run-uses) |
-| `@agent`, or Ask agent without an agent, including mixed `@bob @agent` | Yes | The default agent; with the sender's classification on in that Space, a Choice among the agents (no "no agent" option). Unsure: the default agent. Failed: an error, and nothing runs. | Same |
+| People only: `@bob`, no agent, not sent with Ask Agent | Never | None. It's never sent to Decisions. | None. There's no run. |
+| An agent's `@handle`, or Ask Agent with that agent chosen | Yes, that agent (one run per agent mentioned) | None | See [which model a run uses](settings.md#which-model-a-run-uses) |
+| `@agent`, or Ask Agent without an agent, including mixed `@bob @agent` | Yes | The default agent; with the sender's classification on in that Space, a Choice among the agents (no "no agent" option). Unsure: the default agent. Failed: an error, and nothing runs. | Same |
 | Unaddressed, with the sender's classification **off** (the default) | No | None | None. There's no run. |
 | Unaddressed Space message, with the sender's classification **on** | Only if Decisions clearly picks an agent | A Choice among the agents plus *No agent* | Same |
 
@@ -139,7 +139,7 @@ usable in that Space. It is off by default. The rules below are for
 
 **In a Space room**, it decides two things for the sender's messages:
 
-- **Unaddressed** messages (no mention, and not sent with Ask agent): one
+- **Unaddressed** messages (no mention, and not sent with Ask Agent): one
   Decisions `choice` over the Space's agents plus *No agent*. Each option
   shows the agent's name and description and is keyed internally
   (`agent_1`, `agent_2`, …), so nothing the model returns is ever used as an
@@ -147,7 +147,7 @@ usable in that Space. It is off by default. The rules below are for
   that the message is for some agent is at least `min_directedness`. *No
   agent*, an unsure, malformed or failed answer, or an option that was never
   offered starts nothing, and the message stays ordinary conversation.
-- **`@agent`, or Ask agent without an agent**, in a Space with more than
+- **`@agent`, or Ask Agent without an agent**, in a Space with more than
   one agent: the same `choice`, without *No agent*. A pick at or above
   `min_route_probability` runs that agent; a weaker one runs the default
   agent. A failed decision posts an error in the room and runs nothing for
@@ -170,7 +170,7 @@ For these decisions:
   `classified: true`, and the run shows only as the picked agent's run,
   with no label.
 - It never sees a people-only message, which never starts an agent.
-- It never sees a message to a named agent (`@coder`, or Ask agent with an
+- It never sees a message to a named agent (`@coder`, or Ask Agent with an
   agent chosen).
 - It never sees other members' messages because of someone else's opt-in.
 
@@ -370,7 +370,7 @@ opt-in from classification (`enabled`). It decides only which connection
 answers, never whether the agent is addressed.
 
 - It can run on any run that has started for that person: from an agent's
-  `@handle`, `@agent`, Ask agent (mixed messages included), or a classified
+  `@handle`, `@agent`, Ask Agent (mixed messages included), or a classified
   unaddressed message.
 - **A model the person chooses explicitly for that turn overrides routing**,
   and so do their own per-agent and per-Space models in that Space. In a
@@ -454,7 +454,7 @@ to Space transcripts. **Since 0.6.0,** [Metro in Chat](released-0.6.0.md#metro-i
 has a separate access setting and notice before it can search your
 Spaces. DMs, Chat posting receipts and compaction markers aren't
 indexed. Uploaded files are a separate corpus with its own search; see
-[Documents & media](library.md).
+[Documents & Media](library.md).
 
 **How a search runs.**
 
@@ -484,11 +484,11 @@ indexed. Uploaded files are a separate corpus with its own search; see
 the search box at the top of the window (<kbd>Ctrl</kbd>+<kbd>K</kbd>, or
 <kbd>⌘</kbd>+<kbd>K</kbd> on macOS, focuses it). While you type, [quick
 results](#quick-results-as-you-type) appear under it. Press **Return**, or
-choose **More results**, to run the full search described here. Changing a
+choose **More Results**, to run the full search described here. Changing a
 filter doesn't run it. Search opens in
 **Conversations** mode. Pick where to search with the **In** chips:
 **Everything**, **Personal Chat**, or one of your Spaces. The
-**Documents & media** mode searches your files instead
+**Documents & Media** mode searches your files instead
 ([library.md](library.md#in-the-desktop-app)).
 
 - Each result shows the author, where the message is (for example *Acme ›
@@ -498,11 +498,11 @@ filter doesn't run it. Search opens in
 - The badge above the results says how they were ordered:
   - **Reranked by Decisions** (`classifier`) appears only when your Decisions
     connection actually scored every result.
-  - **Partly reranked** (`mixed`) means Decisions scored the top results,
+  - **Partly Reranked** (`mixed`) means Decisions scored the top results,
     and the rest follow in similarity order.
-  - **Similarity order** (`embeddings`) means nothing was reranked. The
+  - **Similarity Order** (`embeddings`) means nothing was reranked. The
     notice says why.
-- When the search is partial, the app says so and offers **Index more**.
+- When the search is partial, the app says so and offers **Index More**.
 
 Earlier native GTK runs of the source after 0.2.0, before quick results
 were added, checked the full search's Return behaviour, the scope chips and
@@ -557,7 +557,7 @@ checked in native Linux GTK, in dark and light themes, at `95a3d2b`
   It never widens a page's filters.
 - **Choosing a suggestion** opens that message or file. Your access is
   checked again when it opens.
-- **More results**, always the last row, opens full Search with your query
+- **More Results**, always the last row, opens full Search with your query
   and runs it.
 - **Return** with no suggestion chosen runs the full search.
 - A query longer than 200 characters gets no quick lookup. Return still

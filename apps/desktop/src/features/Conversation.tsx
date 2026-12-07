@@ -413,7 +413,7 @@ function recipientText(m: NonNullable<RoomEvent["mentions"]>[number], myId: stri
   // An agent the classifier picked shows like any agent recipient.
   if (m.kind === "agent" && m.addressedBy && m.addressedBy !== "classifier" && (m.agentId || mainPlace() === "space")) {
     const a = recipientAgent(m.agentId);
-    const reason = { schedule: "scheduled prompt", reply: "reply", metro: "via Metro" };
+    const reason = { schedule: "Scheduled Prompt", reply: "Reply", metro: "Via Metro" };
     return `${a?.name ?? "agent"} · ${reason[m.addressedBy]}`;
   }
   if (mainPlace() === "space") {
@@ -709,7 +709,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
               slim={continued()}
               tone="agent"
               label="To the Agent"
-              accessibilityLabel={`${audience().spoken ?? "Addressed to the agent"} (Ask agent)`}
+              accessibilityLabel={`${audience().spoken ?? "Addressed to the agent"} (Ask Agent)`}
             />
           </If>
           <Each of={event().mentions ?? []} key={(m) => (m.kind === "agent" ? `agent:${m.agentId ?? ""}` : `user:${m.id}`)}>

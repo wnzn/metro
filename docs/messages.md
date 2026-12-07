@@ -120,7 +120,7 @@ opens a Chat thread (below).
 
 **Since 0.6.2.** Your personal Chat can have
 threads: separate conversations with Metro, listed under **Chat** in the
-navigation while the Chat is open. Use **New thread** and give it a title,
+navigation while the Chat is open. Use **New Thread** and give it a title,
 or choose **Reply** on a message or reply in the main Chat to open the
 thread for that message; the same message always opens the same thread,
 and the reply count under it leads back. Threads are one level deep.
@@ -286,7 +286,7 @@ shell commands require approval.
 **In Spaces, since Metro 0.7.4.** A [background task's](spaces.md#background-tasks)
 origin room or thread shows an activity row when Metro records its end
 (`task_ended`), with the outcome, exit code or signal when known, and
-who stopped it when applicable. **Show task** opens its card in the
+who stopped it when applicable. **Show Task** opens its card in the
 verified conversation's inspector while the record is still listed.
 
 For an ordinary completion, Metro delivers the notice to the run that
@@ -344,7 +344,7 @@ bypass. DMs support text, quotes, reactions and forwarding, but have no
 agents, attachments or structured mentions. They are not included in
 search, the Library or Metro in Chat.
 
-**Hide conversation** hides the current history for you only. A new
+**Hide Conversation** hides the current history for you only. A new
 message brings back the conversation, not the history you hid. Once both
 people have hidden all its messages, the conversation and history are
 purged. Hiding doesn't block a person from contacting you.
@@ -437,7 +437,7 @@ these; anyone else, and an unknown thread, gets `404`.
 | Request | Does |
 | --- | --- |
 | `GET /v1/chat/threads` | `{threads}`, most recently active first |
-| `POST /v1/chat/threads` with `{title?}` | Creates a thread (`201`); the title defaults to `New thread` |
+| `POST /v1/chat/threads` with `{title?}` | Creates a thread (`201`); the title defaults to `New Thread` |
 | `POST /v1/chat/events/{eid}/thread` with `{}` | The reply thread of main-Chat `message` or `agent` event `eid`: `201` if created, `200` if it exists; an event in a thread or of another kind gives `409` |
 | `PATCH /v1/chat/threads/{tid}` with `{title}` | Renames it |
 | `DELETE /v1/chat/threads/{tid}` | Deletes it and everything in it: `{deleted: true, events}` |

@@ -53,10 +53,10 @@ function Fixture() {
           <DataTable
             testID="fx-table"
             rowHeader="Usage"
-            columns={[{ key: "conversation", label: "This conversation", numeric: true }, { key: "today", label: "Today", numeric: true }]}
+            columns={[{ key: "conversation", label: "This Conversation", numeric: true }, { key: "today", label: "Today", numeric: true }]}
             rows={[
               { key: "tokens", label: "Tokens", values: { conversation: "1,200", today: "3,400" }, testID: "fx-table:tokens" },
-              { key: "calls", label: "Model calls", values: { conversation: "2" }, testID: "fx-table:calls" },
+              { key: "calls", label: "Model Calls", values: { conversation: "2" }, testID: "fx-table:calls" },
             ]}
           />
           <Row gap={2}><Action testID="fx-secondary" label="Fixture secondary" variant="secondary" onPress={() => {}} /><Action testID="fx-drawer-open" label="Fixture open drawer" onPress={() => drawer.set(true)} /></Row>

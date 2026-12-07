@@ -152,7 +152,7 @@ redirecting `/` to `/admin`.
   it, with no CORS, under a strict Content-Security-Policy that allows no
   inline scripts. People sign in with the same access token they use in
   the desktop app. It's kept in that browser tab until they sign out or
-  close it, or, with **Remember on this browser**, in that browser until
+  close it, or, with **Remember on This Browser**, in that browser until
   they sign out. A refused token is forgotten.
 - **Serve it over HTTPS**, through the same reverse proxy or SSH forward
   as the API ([below](#reaching-the-server-from-other-machines)). The
@@ -161,7 +161,7 @@ redirecting `/` to `/admin`.
   says the connection is not secure.
 - **Desktop-only features.** Anything that needs the person's computer is
   hidden or says it's available in the desktop app: device connections,
-  web search devices, the built-in runner, local tools, **Use locally**,
+  web search devices, the built-in runner, local tools, **Use Locally**,
   updates and saving files to Downloads. People who want those use the
   desktop app against the same server.
 - **Third-party notices.** The web build's notices (the NSH runtime, the
@@ -251,7 +251,7 @@ to your deployment; Metro's only built-in address is loopback.
 
 **One server process per database.** Run exactly one `metro-server` on a
 given `METRO_DB` file (one container, one replica). Nothing locks the
-file: the dev supervisor and the desktop's **Use locally** hand a
+file: the dev supervisor and the desktop's **Use Locally** hand a
 listening socket from one process to the next and overlap briefly while
 they do, so a lock would get in their way. Run history, Stop and the
 order of a person's Chat turns live in that one process. Since 0.6.1,
@@ -618,7 +618,7 @@ in the same or a later pull request, because only a version bump releases.
   may approve commands, or **Allow All**, decides who effectively has
   that access. A Decisions check is a model's judgement, not containment.
   See [runner.md](runner.md#shell-commands).
-- **Background tasks** (since 0.7.4): Docker foreground shell has no
+- **Background Tasks** (since 0.7.4): Docker foreground shell has no
   network, but Docker background tasks use the daemon's default network.
   A task can send data it can read to any service it can reach, including
   the runner's host or LAN. Review both file and network access before

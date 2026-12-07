@@ -55,7 +55,7 @@ test("the @ list offers the generic @agent and each named agent; a named one is 
     mentions: [{ kind: "agent", agent_id: coder.id }], spans: [{ start: 7, end: 13, index: 0 }] });
 });
 
-test("Ask agent: one agent has no chooser; with two, the default is preselected and another can be chosen", async () => {
+test("Ask Agent: one agent has no chooser; with two, the default is preselected and another can be chosen", async () => {
   const w = spaceWorld();
   const app = await inAcme(w);
   expect(app.shows("id:ask-agent-choose")).toBe(false);
@@ -90,7 +90,7 @@ test("Ask agent: one agent has no chooser; with two, the default is preselected 
   expect(messages(w2).at(-1)!.body).toEqual({ text: "status?", invoke_agent: true, agent_id: "ag-1", infer_text_mentions: false, defer_decisions: true });
 });
 
-test("Let the classifier choose is offered only with classification on; it sends no agent id", async () => {
+test("Let the Classifier Choose is offered only with classification on; it sends no agent id", async () => {
   const w = spaceWorld();
   withCoder(w);
   w.s.classifier.add("alice");
@@ -100,7 +100,7 @@ test("Let the classifier choose is offered only with classification on; it sends
   await app.press("id:ask-agent-choose");
   await app.waitFor("id:ask-agent-choose:classifier");
   await app.press("id:ask-agent-choose:classifier");
-  await app.waitFor("id:ask-agent >> text:Ask agent");
+  await app.waitFor("id:ask-agent >> text:Ask Agent");
   await app.type("id:composer", "which one?");
   await app.press("id:ask-agent");
   await app.waitUntil(() => messages(w).length > 0);

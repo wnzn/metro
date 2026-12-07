@@ -147,13 +147,13 @@ test("a verified Space room saves only the mode and reviewed revision, preservin
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await app.type("id:composer", "Don't send this");
   await app.press(CHIP);
   await app.waitFor("text:Waiting approvals stay until someone decides them.");
   await app.waitFor("text:/Approver: Any Space member/");
   await app.press(`${CHIP}:off`);
-  await app.waitFor(modeLabel("Deny all"));
+  await app.waitFor(modeLabel("Deny All"));
   expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/1" }]);
   expect(app.value("id:composer")).toBe("Don't send this");
   await app.press(CHIP);
@@ -231,10 +231,10 @@ test("built-in runner shows its effective mode and why; clearing the override ke
   const app = await signIn(f);
   await app.press("id:space:acme");
   await app.waitFor(`${CHIP}:downgraded`);
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await app.press(CHIP);
   await app.waitFor("text:/A built-in runner allows commands only/");
-  await app.waitFor("text:Use runner default (Ask every time)");
+  await app.waitFor("text:Use Runner Default (Ask Every Time)");
   await app.press(`${CHIP}:inherit`);
   await app.waitFor(`${CHIP}:downgraded`, { state: "gone" });
   await app.press(CHIP);
@@ -242,7 +242,7 @@ test("built-in runner shows its effective mode and why; clearing the override ke
   await app.waitFor("text:/Approver: Any Space member/");
   await app.press(`${CHIP}:allow`);
   await app.waitFor(`${CHIP}:downgraded`);
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   expect(f.writes).toEqual([
     { mode: "inherit", room_id: "lobby", policy_revision: "fence/1" },
     { mode: "allow", room_id: "lobby", policy_revision: "fence/2" },
@@ -269,7 +269,7 @@ test("an agent-created thread and a narrow reply pane each send their own room i
   await app.waitFor(CHIP);
   await app.press(CHIP);
   await app.press(`${CHIP}:off`);
-  await app.waitFor(modeLabel("Deny all"));
+  await app.waitFor(modeLabel("Deny All"));
   await app.press("id:room:lobby");
   await app.press(`id:reply:${f.anchor.id}`);
   await app.waitFor(`id:thread-aside >> ${CHIP}`);
@@ -288,7 +288,7 @@ test("an agent-created thread and a narrow reply pane each send their own room i
   await app.waitUntil(() => f.writes.length === 2);
   expect(f.writes[0]).toEqual({ mode: "off", room_id: "delegated", policy_revision: "fence/1" });
   expect(f.writes[1]).toEqual({ mode: "approve", room_id: "reply-room", policy_revision: "fence/2" });
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
 });
 
 test("a previously marked option still uses the reviewed revision, and a 409 never retries it", async () => {
@@ -302,11 +302,11 @@ test("a previously marked option still uses the reviewed revision, and a 409 nev
   f.outsideChange("classify");
   await app.press(`${CHIP}:approve`);
   await app.waitFor("text:The runner or its policy changed. Here's the current setting.");
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   expect(f.reads()).toBeGreaterThan(reads);
   expect(f.writes).toEqual([{ mode: "approve", room_id: "lobby", policy_revision: "fence/1" }]);
   await app.press(`${CHIP}:off`);
-  await app.waitFor(modeLabel("Deny all"));
+  await app.waitFor(modeLabel("Deny All"));
   expect(f.writes[1]).toEqual({ mode: "off", room_id: "lobby", policy_revision: "fence/2" });
 });
 
@@ -326,7 +326,7 @@ for (const failure of [403, 404, 409, 500]) {
       expect(app.shows(CHIP)).toBe(false);
     } else {
       await app.waitFor(`${CHIP}:error`);
-      await app.waitFor(modeLabel("Ask every time"));
+      await app.waitFor(modeLabel("Ask Every Time"));
       expect(app.enabled(`${CHIP}:off`)).toBe(failure !== 403);
     }
     expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/1" }]);
@@ -346,9 +346,9 @@ test("a delayed save reply does not overwrite the policy after navigating to ano
   await app.press("id:room:delegated");
   f.outsideChange("classify");
   await app.press("id:room:lobby");
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   await app.wait(2100);
-  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(app.shows(modeLabel("Decisions Checks"))).toBe(true);
   expect(f.writes).toHaveLength(1);
 });
 
@@ -367,11 +367,11 @@ test("a manager's late reply cannot replace the next account's read-only policy"
   f.outsideChange("classify");
   await connect(app, "bob");
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   await app.wait(2100);
   await app.press(CHIP);
   await app.waitFor("text:Only the Space owner (Alice) can change this.");
-  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(app.shows(modeLabel("Decisions Checks"))).toBe(true);
   expect(app.enabled(`${CHIP}:allow`)).toBe(false);
   expect(f.writes).toHaveLength(1);
 });
@@ -397,13 +397,13 @@ test("opening the menu checks changes made elsewhere before accepting a choice",
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   f.outsideChange("classify");
   await app.press(CHIP);
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   await app.waitUntil(() => app.enabled(`${CHIP}:off`));
   await app.press(`${CHIP}:off`);
-  await app.waitFor(modeLabel("Deny all"));
+  await app.waitFor(modeLabel("Deny All"));
   expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/2" }]);
 });
 
@@ -411,7 +411,7 @@ test("closing Space Settings doesn't re-read the same assignment; opening the po
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await app.press("id:manage-space");
   await app.waitFor("id:space-settings-tab:runner");
   await app.press("id:space-settings-tab:runner");
@@ -423,7 +423,7 @@ test("closing Space Settings doesn't re-read the same assignment; opening the po
   await app.wait(100);
   expect(f.reads()).toBe(reads);
   await app.press(CHIP);
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   expect(f.reads()).toBe(reads + 1);
 });
 
@@ -438,7 +438,7 @@ test("a confirmed dedicated policy save refreshes the chip when Space Settings c
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await openSpaceRunner(app);
   const reads = f.reads();
   await app.press("id:space-shell-mode");
@@ -447,7 +447,7 @@ test("a confirmed dedicated policy save refreshes the chip when Space Settings c
   await app.waitFor("id:space-shell-notice");
   expect(f.reads()).toBe(reads);
   await app.press("id:space-settings-close");
-  await app.waitFor(modeLabel("Allow all"), { timeout: 1000 });
+  await app.waitFor(modeLabel("Allow All"), { timeout: 1000 });
   expect(f.reads()).toBe(reads + 1);
 });
 
@@ -455,7 +455,7 @@ test("a failed dedicated policy save doesn't invalidate the composer on close", 
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await openSpaceRunner(app);
   const first = f.reads();
   f.fail(500);
@@ -466,7 +466,7 @@ test("a failed dedicated policy save doesn't invalidate the composer on close", 
   await app.waitUntil(() => f.reads() > first); // Settings' own recovery read.
   const reads = f.reads();
   await app.press("id:space-settings-close");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await app.wait(100);
   expect(f.reads()).toBe(reads);
 });
@@ -475,7 +475,7 @@ test("a dedicated save reply that outlives its Settings visit doesn't invalidate
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await openSpaceRunner(app);
   const reads = f.reads();
   f.holdWrite();
@@ -484,11 +484,11 @@ test("a dedicated save reply that outlives its Settings visit doesn't invalidate
   await app.press("id:space-shell-save");
   await app.waitUntil(() => !app.enabled("id:space-shell-save"));
   await app.press("id:space-settings-close");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   await app.wait(2100);
   expect(f.reads()).toBe(reads);
   await app.press(CHIP);
-  await app.waitFor(modeLabel("Allow all"));
+  await app.waitFor(modeLabel("Allow All"));
 });
 
 test("confirmed registered default and per-Space policy saves refresh the attached room", async () => {
@@ -496,7 +496,7 @@ test("confirmed registered default and per-Space policy saves refresh the attach
   const app = await signIn(f);
   const runner = f.f.state.attached.get("acme");
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   async function save(modeId: string, saveId: string, option: ShellMode, label: string) {
     await app.press(CHIP);
     await app.waitFor(`${CHIP}:footer`);
@@ -514,8 +514,8 @@ test("confirmed registered default and per-Space policy saves refresh the attach
     await app.waitFor(modeLabel(label), { timeout: 1000 });
     expect(f.reads()).toBe(reads + 1);
   }
-  await save(`id:runner-shell-mode:${runner}`, `id:runner-shell-save:${runner}`, "allow", "Allow all");
-  await save(`id:runner-shell-space-mode:${runner}:acme`, `id:runner-shell-space-save:${runner}:acme`, "off", "Deny all");
+  await save(`id:runner-shell-mode:${runner}`, `id:runner-shell-save:${runner}`, "allow", "Allow All");
+  await save(`id:runner-shell-space-mode:${runner}:acme`, `id:runner-shell-space-save:${runner}:acme`, "off", "Deny All");
 });
 
 for (const reopen of [false, true]) {
@@ -526,7 +526,7 @@ for (const reopen of [false, true]) {
     const mode = `id:runner-shell-mode:${runner}`;
     const save = `id:runner-shell-save:${runner}`;
     await app.press("id:space:acme");
-    await app.waitFor(modeLabel("Ask every time"));
+    await app.waitFor(modeLabel("Ask Every Time"));
     // Count the composer read and a separate Space Settings assignment read.
     await app.press("id:manage-space");
     await app.waitFor("id:space-settings-tab:runner");
@@ -547,14 +547,14 @@ for (const reopen of [false, true]) {
     await app.press(save);
     await app.waitUntil(() => !app.enabled(save));
     await app.press("id:settings-close");
-    await app.waitFor(modeLabel("Ask every time"));
+    await app.waitFor(modeLabel("Ask Every Time"));
     expect(f.reads()).toBe(2);
     if (reopen) await openRunners(); // Don't open the shell disclosure; that would supersede the held request.
     await app.clock!.runFor(2100);
     if (reopen) await app.press("id:settings-close");
     await app.waitFor(CHIP);
     expect(f.reads()).toBe(2);
-    expect(app.shows(modeLabel("Ask every time"))).toBe(true);
+    expect(app.shows(modeLabel("Ask Every Time"))).toBe(true);
   });
 }
 
@@ -571,9 +571,9 @@ test("a write interrupted by Space Settings cannot overwrite policy read after c
   await app.waitFor("id:space-settings-close");
   f.outsideChange("classify");
   await app.press("id:space-settings-close");
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   await app.wait(2100);
-  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(app.shows(modeLabel("Decisions Checks"))).toBe(true);
   expect(f.writes).toHaveLength(1);
 });
 
@@ -581,7 +581,7 @@ test("room activity replaces an older menu read and a delayed write acknowledgem
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   const reads = f.reads();
   f.f.post("acme/lobby", { kind: "message", actor: "bob", text: "Ordinary room message" });
   await app.waitFor("text:Ordinary room message");
@@ -591,9 +591,9 @@ test("room activity replaces an older menu read and a delayed write acknowledgem
   await app.waitUntil(() => f.reads() > reads);
   expect(app.enabled(`${CHIP}:off`)).toBe(false);
   f.outsideChange("classify", "lobby");
-  await app.waitFor(modeLabel("Decisions checks"), { timeout: 3500 });
+  await app.waitFor(modeLabel("Decisions Checks"), { timeout: 3500 });
   await app.wait(4500);
-  expect(app.shows(modeLabel("Decisions checks"))).toBe(true);
+  expect(app.shows(modeLabel("Decisions Checks"))).toBe(true);
 
   f.holdWrite(); // Ack reports Deny all, but an external write supersedes it.
   await app.press(`${CHIP}:off`);
@@ -601,8 +601,8 @@ test("room activity replaces an older menu read and a delayed write acknowledgem
   const savingReads = f.reads();
   f.outsideChange("approve", "lobby");
   await app.waitUntil(() => f.reads() > savingReads, { timeout: 1900 });
-  await app.waitFor(modeLabel("Ask every time"));
-  expect(app.shows(modeLabel("Deny all"))).toBe(false);
+  await app.waitFor(modeLabel("Ask Every Time"));
+  expect(app.shows(modeLabel("Deny All"))).toBe(false);
   expect(f.writes).toEqual([{ mode: "off", room_id: "lobby", policy_revision: "fence/2" }]);
 });
 
@@ -610,10 +610,10 @@ test("foreground polls see cross-room changes and attachment loss; no policy rea
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   f.outsideChange("classify", "delegated");
   await app.clock!.runFor(30_000);
-  await app.waitFor(modeLabel("Decisions checks"));
+  await app.waitFor(modeLabel("Decisions Checks"));
   await app.setLifecycle("background");
   const reads = f.reads();
   f.unassign();
@@ -628,7 +628,7 @@ test("an attachment change in the Space list refreshes the chip before its perio
   const f = fixture();
   const app = await signIn(f);
   await app.press("id:space:acme");
-  await app.waitFor(modeLabel("Ask every time"));
+  await app.waitFor(modeLabel("Ask Every Time"));
   f.unassign();
   await app.clock!.runFor(12_000);
   await app.waitFor(CHIP, { state: "gone", timeout: 1000 });

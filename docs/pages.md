@@ -4,11 +4,11 @@
 > [what changed in Metro 0.5.1](released-0.5.1.md).
 
 **Pages** in the sidebar holds personal dashboards and dashboards for
-Spaces you belong to. **New page** can start from a template or a prompt.
-For an existing page, use **Edit with prompt** for the whole page or
-**Select a block** to focus the change. A generated draft can be previewed
+Spaces you belong to. **New Page** can start from a template or a prompt.
+For an existing page, use **Edit with Prompt** for the whole page or
+**Select a Block** to focus the change. A generated draft can be previewed
 and compared with its base. It changes nothing until you select
-**Publish page** or **Apply changes**. Changes outside a selected block
+**Publish Page** or **Apply Changes**. Changes outside a selected block
 require additional confirmation, and a stale draft cannot overwrite a
 newer version.
 
@@ -16,7 +16,7 @@ Pages use **Page TSX**: the server validates a restricted set of
 components, data sources and actions, and Metro renders the result with
 native components. It doesn't execute JavaScript from a page or give
 the page arbitrary network, filesystem or token access. Editors can
-edit the source and check it before saving. **Page history** lets you
+edit the source and check it before saving. **Page History** lets you
 review retained versions; restoring one creates a new version.
 
 ## Icons
@@ -34,10 +34,10 @@ characters through the API, and `null` clears one.
 ## Deleting Pages and Spaces
 
 People who can manage an individual Page can restore it from
-**Recently deleted** within 30 days, subject to the live Page limit.
+**Recently Deleted** within 30 days, subject to the live Page limit.
 Deleting the entire Space is different: it permanently removes the
 Space's published Pages, their version history, any Pages already in
-**Recently deleted**, and Space Page drafts. There is no Trash or
+**Recently Deleted**, and Space Page drafts. There is no Trash or
 restore path after [deleting the Space](spaces.md#spaces-and-members).
 Personal Pages aren't deleted with the Space.
 
@@ -55,7 +55,7 @@ everyone's archive, so a restored Page comes back unarchived.
   run schedules from buttons.
 - A **Space page** is visible only to current members of that Space. The
   creator (while a member) and the Space owner can manage and edit it.
-  **Members can edit** grants members editing rights, not the right to
+  **Members Can Edit** grants members editing rights, not the right to
   delete the page or change that switch.
 - Data is resolved as the viewer with current access, not as the page's
   author. Space pages cannot read other Spaces or personal Chat; personal
@@ -65,7 +65,7 @@ everyone's archive, so a restored Page comes back unarchived.
   agent in one of its own top-level rooms or run one of the clicker's
   own scheduled prompts for such a room.
 - If you didn't author the action and haven't confirmed that page
-  version, Metro asks for confirmation. **Approve version and run**
+  version, Metro asks for confirmation. **Approve Version and Run**
   grants consent for the whole page version but runs only the clicked
   action. The confirmation shows that action's prompt, destination and
   model scope, plus up to four other available agent or schedule button
@@ -97,7 +97,7 @@ change how many items a feed loads or who can see them. If the provider
 reports stopping a reply early, the incomplete notice shows with the
 reply. See [Messages](messages.md#markdown).
 
-For a matching Space brief, choose **Schedule brief…**, then
+For a matching Space brief, choose **Schedule Brief…**, then
 **Open Prompt Form** (**Open task form** in 0.7.5 and earlier) to open
 a prefilled scheduled prompt. This works only with a top-level room and the Space's default agent. Choose the
 schedule and time zone and save the prompt yourself in
@@ -116,7 +116,7 @@ A Space owner can enable `pages_list`, `page_read` and `page_propose` on
 an individual agent; they're off by default. These tools use the
 initiator's current permissions, access only that Space, and return
 only Page data safe to use in its room. A proposal to create or edit
-a page produces a **Page draft** card in the conversation. Other members
+a page produces a **Page Draft** card in the conversation. Other members
 can see the card, not the private draft. Only the initiator can review the
 preview and diff or apply it, and they must still have the necessary
 rights when they apply. Drafts don't change the live page on their own.

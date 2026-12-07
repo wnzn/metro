@@ -211,7 +211,7 @@ test("an unsent message is never dropped without asking", async () => {
   await app.waitFor("id:space:beta");
 });
 
-test("Sign out forgets that server's token; another saved server switched away from is still one press", async () => {
+test("Sign Out forgets that server's token; another saved server switched away from is still one press", async () => {
   const s = servers();
   const app = await launch(s);
   await signIn(app, "alice", BASE, { keep: true });
@@ -260,7 +260,7 @@ test("a saved list with a bad address is read without it", async () => {
   expect(app.shows("id:saved-server:x")).toBe(false);
 });
 
-test("On this computer straight from a signed-in menu, and back to a saved server", async () => {
+test("On This Computer straight from a signed-in menu, and back to a saved server", async () => {
   const s = servers();
   const bridge = launcher();
   const app = await launch(s, { bridge });
@@ -269,7 +269,7 @@ test("On this computer straight from a signed-in menu, and back to a saved serve
   await app.waitFor("id:connect-screen");
   await signIn(app, "alice", BASE, { keep: true });
   await menuSwitch(app, "workspace-local");
-  await app.waitFor("text:On this device");
+  await app.waitFor("text:On This Device");
   await app.waitFor("id:space:solo");
   expect(bridge.opens()).toBe(2);
   // The local workspace isn't added to the saved list, and its bearer is never kept.
@@ -500,7 +500,7 @@ for (const dispatchFirst of [true, false]) {
         const get = s.b.network[`GET ${BASE}/v1/*`]!;
         let calls = 0;
         s.b.network[`GET ${BASE}/v1/*`] = req => new URL(req.url).pathname === betaRooms && ++calls === 2
-          ? { status: 503, body: { error: "Try again later" }, delay }
+          ? { status: 503, body: { error: "Try Again later" }, delay }
           : get(req);
       }
       const app = await launch(s, { storage: rememberedRemote, manualClock: true });
@@ -813,7 +813,7 @@ test("successful Create outvotes a pre-create membership omission even if its fi
   const get = s.b.network[`GET ${BASE}/v1/*`]!;
   let failRooms = true;
   s.b.network[`GET ${BASE}/v1/*`] = req => failRooms && new URL(req.url).pathname === `/v1/spaces/${createdSpace(s)?.id}/rooms`
-    ? { status: 503, body: { error: "Try again later" }, delay: 40 }
+    ? { status: 503, body: { error: "Try Again later" }, delay: 40 }
     : get(req);
   const app = await launchInEmptyBeta(s);
   await startMembershipProbe(s, app, 650);
@@ -904,7 +904,7 @@ test("an inconclusive overlap check neither publishes the Space nor retries the 
   s.b.network[`GET ${BASE}/v1/*`] = req => {
     if (!fail || new URL(req.url).pathname !== "/v1/spaces") return get(req);
     checks++;
-    return { status: 503, body: { error: "Try again later" }, delay: 80 };
+    return { status: 503, body: { error: "Try Again later" }, delay: 80 };
   };
   const app = await launchInEmptyBeta(s);
   await startCreate(app);
@@ -1166,7 +1166,7 @@ test("a room-list failure stays visible when returning to a settled empty Space"
   s.b.state.rooms.set("beta", []);
   const get = s.b.network[`GET ${BASE}/v1/*`]!;
   s.b.network[`GET ${BASE}/v1/*`] = req => new URL(req.url).pathname === acmeRooms
-    ? { status: 503, body: { error: "Try again later" }, delay: 90 }
+    ? { status: 503, body: { error: "Try Again later" }, delay: 90 }
     : get(req);
   const app = await launch(s, { storage: rememberedRemote, manualClock: true });
   await submitSavedStartup(app);

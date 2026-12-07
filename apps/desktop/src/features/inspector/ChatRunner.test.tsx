@@ -170,9 +170,9 @@ test("Chat Tasks: running and ended tasks show Metro and Chat, Stop is the owner
   await app.waitFor("id:tasks-here >> text:Dev server");
   expect(app.shows(`id:task:${tid(1)} >> text:/^Metro/`)).toBe(true);
   expect(app.shows("text:started by Alice")).toBe(false);
-  expect(app.shows("text:Running elsewhere in this Space")).toBe(false);
+  expect(app.shows("text:Running Elsewhere in This Space")).toBe(false);
   await app.press("id:tasks-ended:toggle");
-  await app.waitFor(`id:task:${tid(2)}:status >> text:Finished · exit 0`);
+  await app.waitFor(`id:task:${tid(2)}:status >> text:Finished · Exit 0`);
   expect(app.shows(`id:task:${tid(2)}:action:stop`)).toBe(false);
   await app.press(`id:task:${tid(1)}:action:stop`);
   await app.waitFor(`id:task:${tid(1)}:status >> text:Stopping…`);
@@ -209,7 +209,7 @@ test("Chat Tasks: a Chat thread lists its own conversation, with the thread's ti
   await openTab(app, "tasks");
   await app.waitFor("id:tasks-here >> text:Thread job");
   await app.waitFor("id:tasks-elsewhere >> text:Main job");
-  await app.waitFor("text:Running elsewhere in your Chat");
+  await app.waitFor("text:Running Elsewhere in Your Chat");
   expect(log.some(r => r.path === "/v1/chat/tasks" && r.search.startsWith("?conversation=ct-1"))).toBe(true);
 });
 
@@ -250,7 +250,7 @@ test("Chat Files: list, open and read a file through the Chat's routes, owner on
   const app = await signIn(f);
   await openTab(app, "files");
   await app.waitFor("id:files-entry:README.md");
-  expect(app.shows("text:Chat folder")).toBe(true);
+  expect(app.shows("text:Chat Folder")).toBe(true);
   expect(app.shows("text:/Only you can save files here/")).toBe(true);
   expect(app.shows("text:Anyone in this Space")).toBe(false);
   await app.press("id:files-entry:README.md");

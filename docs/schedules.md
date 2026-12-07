@@ -22,7 +22,7 @@ room or thread in a Space you belong to.
 > `dispatched`. (The [screenshot](screenshots/scheduled-tasks.png) was
 > retaken on 2026-11-30 from the source; see below.) Both are
 > part of the
-> [Documents & media local gate](acceptance.md#demonstrated-final-local-gate-with-documents--media-2026-11-22-primary-workspace-local),
+> [Documents & Media local gate](acceptance.md#demonstrated-final-local-gate-with-documents--media-2026-11-22-primary-workspace-local),
 > along with desktop `nsh test` 106/106. The models were local scripted stubs,
 > and no real vendor model has been used.
 
@@ -32,7 +32,7 @@ This section describes the source after 0.2.0, released in 0.3.2. In the
 source, not released, the screen, its sidebar and rail entry, and its
 buttons use the names below (**Scheduled Prompts**, **New Prompt**,
 **Edit Prompt**, **Delete Prompt**); Metro 0.7.5 and earlier releases
-say **Scheduled tasks**, **New task**, **Edit task** and **Delete task**.
+say **Scheduled tasks**, **New Task**, **Edit task** and **Delete task**.
 The cards and their **More** menu with **History** were checked in
 a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). The form's other changes are covered by automated tests. The
 [screenshot](screenshots/scheduled-tasks.png), retaken on 2026-11-30 from
@@ -40,7 +40,7 @@ the 0.7.0 source against the real server with a scripted model, still shows
 the earlier **Scheduled tasks** name. It shows four cards:
 two active daily and weekday prompts, each with its next firing in the
 prompt's own zone; a paused one (*Won't fire while paused*); and a one-time
-prompt that really fired, reading *No more firings* and *Last firing … UTC ·
+prompt that really fired, reading *No More Firings* and *Last firing … UTC ·
 Dispatched*. History is in each card's **More** menu and isn't open in the
 shot.
 
@@ -59,11 +59,11 @@ shows:
 **More** menu. Delete asks you to confirm (**Delete Prompt**) before
 anything is deleted.
 
-A one-time prompt that has fired reads **No more firings**. Its outcome
+A one-time prompt that has fired reads **No More Firings**. Its outcome
 stays in History, and you can still edit it with a new time, or delete it.
 
 **New Prompt** creates a *schedule*. It's a separate feature from
-**New task** under Chat's agent runs, which sends a task once, right away
+**New Task** under Chat's agent runs, which sends a task once, right away
 ([spaces.md](spaces.md#personal-chat)). **New Prompt** opens a form with
 these fields:
 
@@ -79,7 +79,7 @@ these fields:
   - The desktop can only read a one-time date in your device's zone or in
     UTC. To use another zone, use the API with an RFC 3339 offset.
 - **When: Repeats.**
-  - Pick *Every day*, *Weekdays* or *Weekly* (choose the day) with an
+  - Pick *Every Day*, *Weekdays* or *Weekly* (choose the day) with an
     `HH:MM` time, or *Cron* to type a five-field expression.
   - **Time zone:** choose **This device**, **UTC** or **Other**, with the
     IANA name in the field below, such as `Asia/Manila`.
@@ -89,8 +89,8 @@ these fields:
 - **Active:** turn it off to save the prompt paused.
 
 **History** lists each occurrence, with its due time, status and detail. The
-app labels the statuses in plain words: *Dispatched*, *Not dispatched* (for
-`error`), *Unknown*, *Missed*, *Cancelled*, *Refused: no access* (for
+app labels the statuses in plain words: *Dispatched*, *Not Dispatched* (for
+`error`), *Unknown*, *Missed*, *Cancelled*, *Refused: No Access* (for
 `revoked`) and *Interrupted*. It explains each status once, including that
 *Dispatched* means the agent accepted the prompt, not that it succeeded.
 

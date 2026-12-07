@@ -112,7 +112,7 @@ function SiteRow(props: { site: BrowserSite; onRemove: (origin: string) => void 
         <Action label="Remove" compact variant="ghost" testID={`browser-site-remove:${props.site.origin}`}
           accessibilityLabel={`Remove ${props.site.origin}`} onPress={() => props.onRemove(props.site.origin)} />
       }>
-        <Badge label="From environment" tone="neutral" variant="outline" testID={`browser-site-env:${props.site.origin}`} />
+        <Badge label="From Environment" tone="neutral" variant="outline" testID={`browser-site-env:${props.site.origin}`} />
       </If>
     </Row>
   );

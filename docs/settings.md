@@ -13,7 +13,7 @@
 **Revert** footer for routing, conversation summaries and the media model,
 and leaving the page or closing Settings with unsaved changes asks
 **Discard Unsaved Changes?** (**Keep Editing** or **Discard Changes**). In
-**Space settings**, closing the window (**Esc**, the backdrop or the close
+**Space Settings**, closing the window (**Esc**, the backdrop or the close
 button) or switching pages with unsaved agent edits asks the same way; an
 agent's picture is applied when you save the agent, not when you choose it;
 and **Done** on a runner token you haven't copied asks before discarding it
@@ -23,7 +23,7 @@ Open **Settings** from the sidebar. **Model Choices** also holds
 **Documents & Media**, where you choose the media model that indexes and
 searches your files ([library.md](library.md#in-the-desktop-app)). That
 choice was checked in a native Linux GTK run, in dark and light themes, of the source after 0.2.0 (before 0.3.2; not of the release files). Your account is in the sidebar's account row.
-Its menu offers **Copy server URL**, **Copy ID** and **Sign out**. The
+Its menu offers **Copy Server URL**, **Copy ID** and **Sign Out**. The
 account row was checked in the same native GTK review, and its menu items
 are covered by automated tests. Since then (released in 0.4.0; covered by automated tests only), the account card also shows the connection to the
 server (*Connecting*, *Reconnecting*, or online), and collapsing the
@@ -103,7 +103,7 @@ before it can be the default.
 - If the person has no default chat connection, the run uses the operator's
   `METRO_MODEL` environment model, as before. Pickers show it as **Server
   model (operator)**, and only to people with no default chat connection. If
-  neither exists, Ask agent reports that no model is configured.
+  neither exists, Ask Agent reports that no model is configured.
 - If the chosen connection can't be used (a device that's offline, a key
   that can't be decrypted, a revoked device token, a model that's no longer
   enabled), the run **fails with a clear error**. It never quietly switches
@@ -145,7 +145,7 @@ before it can be the default.
     `chat_models` gives each model's `id`, `display_name` and
     `reasoning_efforts`. `chat_providers` groups the usable chat
     connections by provider for pickers, and `operator_model` is the
-    **Server model (operator)** when it's what Ask agent would use for you
+    **Server Model (Operator)** when it's what Ask Agent would use for you
     (otherwise `null`).
   - Levels are offered for exact model IDs Metro knows (Sign in with
     ChatGPT, and OpenAI or Anthropic API profiles on their standard
@@ -176,7 +176,7 @@ Every connection has one fixed **capability**, set by its provider. You get
 | `system_one` | `systemone` (TypeSafe's hosted API, `https://api.typesafe.ai/v1`, your own TypeSafe key), `custom-systemone` (the Decisions wire on an operator-approved endpoint, key optional), `device-systemone` (on your own machine through `metro-connector`) | Typed decisions, such as the [search rerank](system-one.md#semantic-search) |
 | `embeddings` | `openai-embeddings` (OpenAI's `POST /v1/embeddings`, your own key), `custom-embeddings` (OpenAI-compatible embeddings on an operator-approved endpoint), `device-embeddings` (on your own machine) | [Semantic search](system-one.md#semantic-search) |
 | `transcription` | `openai-transcription` (OpenAI's `POST /v1/audio/transcriptions`, your own key, starts with `whisper-1`), `custom-transcription` (OpenAI-compatible speech to text, such as a self-hosted Whisper server, on an operator-approved endpoint, key optional), `device-transcription` (an OpenAI-compatible speech to text endpoint reached from your own computer; since 0.7.2) | [Dictation](voice.md) (since 0.7.1) |
-| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; since 0.7.2) | [Read aloud](voice.md) (since 0.7.1) |
+| `speech` | `openai-speech` (OpenAI's `POST /v1/audio/speech`, your own key, starts with `gpt-4o-mini-tts`), `custom-speech` (OpenAI-compatible text to speech on an operator-approved endpoint, key optional), `device-speech` (an OpenAI-compatible text to speech endpoint reached from your own computer; since 0.7.2) | [Read Aloud](voice.md) (since 0.7.1) |
 
 - A connection is never used for a capability it doesn't have. A Decisions
   or embeddings connection never answers a chat turn.
@@ -680,7 +680,7 @@ details page has its **Models** (switches, names, **Make Default**,
 self-hosted endpoints), and its device, key, sharing and delete controls.
 The composer and **Model Choices** use one searchable model picker, grouped
 by provider, that shows each model's name with its id, whose connection it
-is, and the **Server model (operator)** when it applies.
+is, and the **Server Model (Operator)** when it applies.
 
 ## Operator settings
 
@@ -690,7 +690,7 @@ is, and the **Server model (operator)** when it applies.
 | `METRO_PROVIDER_KEY_FILE` | The same value, read from a file. Set only one of the two. The server warns if the file is readable by others, or if it sits beside the database. |
 | `METRO_PROVIDER_ALLOWED_BASE_URLS` | JSON array of the exact custom base URLs people may use, for example `'["https://llm.internal.example/v1"]'` |
 | `METRO_ORG_ADMINS` | JSON array of stable user ids, see [below](#organization-admins) |
-| `METRO_MODEL`, `METRO_MODEL_BASE_URL`, `METRO_MODEL_API_KEY` | The model for people with no default chat connection, shown to them as **Server model (operator)**. It's never used after someone's own connection fails. |
+| `METRO_MODEL`, `METRO_MODEL_BASE_URL`, `METRO_MODEL_API_KEY` | The model for people with no default chat connection, shown to them as **Server Model (Operator)**. It's never used after someone's own connection fails. |
 
 **Without a master key**, nobody can save an API key (`409`), and keyless and
 device connections still work. **If the master key changes or is lost**, saved
@@ -721,17 +721,17 @@ their runs keep using `METRO_MODEL` until they choose a default.
 ## Agent commands and background tasks
 
 **Since Metro 0.7.4.** In a Space room or thread (including a
-reply pane), open **Agent commands** beside the model picker. The control
+reply pane), open **Agent Commands** beside the model picker. The control
 appears when a runner is assigned and the server reports a policy
 revision. It shows the effective mode for foreground shell commands and
 background task starts, on desktop and web:
 
 - **Deny all:** new commands are refused.
-- **Ask every time** (default): each command needs approval.
+- **Ask Every Time** (default): each command needs approval.
 - **Decisions checks:** Decisions checks each command; anything flagged
   or unclear needs approval. Organization runners can't use this mode.
 - **Allow all:** commands run without asking. A built-in runner serving
-  anything other than exactly one Space still uses **Ask every time**.
+  anything other than exactly one Space still uses **Ask Every Time**.
   Since Metro 0.7.5, an attached Chat also counts toward
   that limit.
 
@@ -747,8 +747,8 @@ approver stay in runner Settings; Settings saves don't post a
 conversation row. A mode change neither decides waiting approvals nor
 stops running work.
 
-The Space owner can turn **Background tasks** on or off for each agent
-under **Space settings → Agents**. The switch is on for new agents; a
+The Space owner can turn **Background Tasks** on or off for each agent
+under **Space Settings → Agents**. The switch is on for new agents; a
 one-time upgrade enables it on readable saved lists that already allow
 shell. A supporting runner is still required. In the inspector, use
 **Tasks** or enable its task count in the strip checklist.
@@ -910,7 +910,7 @@ Dark, Light and System still apply inside the theme you use.
     output in a bounded, copyable code view, the reasoning summaries, and
     any failure as one sentence with the technical text under **Details**.
 - Demo never calls a model. Its call and listing show as one collapsed
-  *Runner activity* group.
+  *Runner Activity* group.
 - People's messages, the agent's replies, errors and reactions always stay
   visible, including messages posted while a turn is running.
 

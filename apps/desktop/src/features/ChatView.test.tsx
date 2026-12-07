@@ -27,7 +27,7 @@ test("an empty Chat suggests drafts that only fill an empty message box and neve
   const f = world();
   const app = await inChat(f, 1200, "alice", false, false);
   await app.waitFor("id:chat-empty");
-  expect(app.shows("text:Ask Metro anything")).toBe(true);
+  expect(app.shows("text:Ask Metro Anything")).toBe(true);
 
   await app.press("id:chat-suggestion:0");
   await app.waitUntil(() => app.value("id:composer") !== "");
@@ -107,7 +107,7 @@ test("a leading slash is ordinary text in Dispatch", async () => {
   expect(f.posts().some(p => p.path.endsWith("/compact"))).toBe(false);
 });
 
-test("Follow up opens the folded form, aimed at the run's room", async () => {
+test("Follow Up opens the folded form, aimed at the run's room", async () => {
   const f = world();
   f.state.runs.push({ id: "run1", space_id: "acme", room_id: "lobby", status: "completed", actor: "alice", task: "Audit the build" });
   const app = await inChat(f);
@@ -124,7 +124,7 @@ function lobbyRuns(f: F) {
 }
 
 for (const width of [1200, 780]) {
-  test(`Follow up across identical lobby names asks explicitly and restores keyboard focus at ${width}px`, async () => {
+  test(`Follow Up across identical lobby names asks explicitly and restores keyboard focus at ${width}px`, async () => {
     const f = world();
     lobbyRuns(f);
     const app = await inChat(f, width);
@@ -558,7 +558,7 @@ test("a failed name lookup stays blocked when a different room's exact check fil
   ]);
 });
 
-test("Follow up resolves an uncached thread in a cached Space before asking and checks it again on consent", async () => {
+test("Follow Up resolves an uncached thread in a cached Space before asking and checks it again on consent", async () => {
   const f = world();
   lobbyRuns(f);
   const thread = "th_opaque_fixture_291", roomName = "Release review";
@@ -655,7 +655,7 @@ test("a held confirmed Follow up can't move a draft edited away and back; an omi
   expect(sentAnything(f)).toBe(false);
 });
 
-test("Follow up discards an unsubmitted move choice if its Space access is lost", async () => {
+test("Follow Up discards an unsubmitted move choice if its Space access is lost", async () => {
   const f = world();
   lobbyRuns(f);
   const app = await inChat(f, 1200, "alice", true);
@@ -704,7 +704,7 @@ test("Dispatch sends exact Unicode and whitespace to the explicit thread, never 
   }
 });
 
-test("Follow up with a missing explicit thread stays unselected and never falls back to the lobby", async () => {
+test("Follow Up with a missing explicit thread stays unselected and never falls back to the lobby", async () => {
   const f = world();
   f.state.runs.push({ id: "missing", space_id: "acme", room_id: "missing", status: "completed", actor: "alice", task: "Earlier task" });
   const app = await inChat(f);
@@ -805,7 +805,7 @@ test("no runs: a short explanation and task suggestions that only fill an empty 
   await app.type("id:dispatch-text", "my own task");
   await app.press("id:runs-suggestion:1");
   expect(app.value("id:dispatch-text")).toBe("my own task");
-  expect(app.shows("label:List open work: open the task form (your draft is kept)")).toBe(true);
+  expect(app.shows("label:List Open Work: open the task form (your draft is kept)")).toBe(true);
 
   // Folded and reopened from a suggestion: still the user's draft.
   await app.press("id:dispatch-close");
@@ -825,7 +825,7 @@ test("no runs and no Space: the suggestions are disabled and say why, and never 
   await app.waitFor("id:runs-empty");
   expect(app.shows("text:No runs yet. Join or create a Space to send its agent a task.")).toBe(true);
   for (const i of [0, 1]) expect(app.enabled(`id:runs-suggestion:${i}`)).toBe(false);
-  expect(app.shows("label:Summarize a room: unavailable, you're not in any Space yet")).toBe(true);
+  expect(app.shows("label:Summarize a Room: unavailable, you're not in any Space yet")).toBe(true);
   await app.press("id:runs-suggestion:0").catch(() => {});
   await app.wait(200);
   expect(app.shows("id:dispatch")).toBe(false);
@@ -861,7 +861,7 @@ test("Metro's long reply in the Chat is shown whole, with no fold", async () => 
   const reply = f.post("chat:alice", { kind: "agent", actor: "agent", text });
   const app = await inChat(f, 1200, "alice", false, false);
   await app.waitFor(`id:message-body:${reply.id} >> text:Heading 0`);
-  expect(app.shows(`id:event:${reply.id} >> label:/^Show all/`)).toBe(false);
+  expect(app.shows(`id:event:${reply.id} >> label:/^Show All/`)).toBe(false);
   expect(app.shows("text:Showing part")).toBe(false);
   expect(app.shows(`id:event:${reply.id} >> text:THE-LAST-LINE`)).toBe(true);
   expect(app.shows(`id:event:${reply.id} >> text:Heading 399`)).toBe(true);

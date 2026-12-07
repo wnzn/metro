@@ -7,7 +7,7 @@ import { ModelPicker } from "./modelPicker";
 import type { ModelOption } from "./modelPicker";
 import type { PickerKind } from "./pickerMemory";
 
-const DEFAULT: ModelOption = { value: "", model: "Default model", title: "Default model — normal routing" };
+const DEFAULT: ModelOption = { value: "", model: "Default Model", title: "Default Model — normal routing" };
 const OPENAI = { key: "openai", name: "OpenAI", mark: { letters: "O", tone: "agent", logo: "openai" } } as const;
 const ANTHROPIC = { key: "anthropic", name: "Anthropic", mark: { letters: "A", tone: "warning" } } as const;
 const OPTIONS: readonly ModelOption[] = [

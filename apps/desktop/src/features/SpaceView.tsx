@@ -613,8 +613,8 @@ function RoomComposer(props: { thread?: boolean }) {
       placeholder={props.thread ? "Reply in thread…" : activeRoom() ? `Message #${activeRoom()!.name}` : "Select a room"}
       agentHint={
         hasAgentChoice(activeSpaceId())
-          ? "Return sends · Shift+Return adds a line · @agent asks the default agent, @handle a named one, Ask agent the one you chose; @name only notifies them."
-          : "Return sends · Shift+Return adds a line · @agent or Ask agent asks this Space's agent; @name only notifies them."
+          ? "Return sends · Shift+Return adds a line · @agent asks the default agent, @handle a named one, Ask Agent the one you chose; @name only notifies them."
+          : "Return sends · Shift+Return adds a line · @agent or Ask Agent asks this Space's agent; @name only notifies them."
       }
       askAgentId={askAgentId(activeSpaceId())}
       replyAgentId={replyAgent()?.id}
@@ -770,7 +770,7 @@ const askedAgent = () => {
 function askLabel(): string | undefined {
   const sid = activeSpaceId();
   if (!hasAgentChoice(sid)) return undefined;
-  if (askChoice(sid) === CLASSIFIER_CHOICE) return "Ask agent";
+  if (askChoice(sid) === CLASSIFIER_CHOICE) return "Ask Agent";
   const a = askedAgent();
   return a ? `Ask ${a.name}` : undefined;
 }
@@ -816,7 +816,7 @@ function askChooser(): JSX.Element | undefined {
       heading="Which Agent to Ask"
       choices={choices()}
       disabled={!activeRoom() || status().phase === "signedOut"}
-      accessibilityLabel={`Choose which agent Ask agent asks (now ${askLabel()?.replace(/^Ask /, "") ?? "the default"})`}
+      accessibilityLabel={`Choose which agent Ask Agent asks (now ${askLabel()?.replace(/^Ask /, "") ?? "the default"})`}
     />
   );
 }

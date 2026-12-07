@@ -222,7 +222,7 @@ function ForwardForm(props: { selection: Selection }) {
             <If when={!spaces().length}><Label color="muted" variant="caption">No Spaces available</Label></If>
             <If when={activeSpace()}>
               <Picker testID="forward-room" accessibilityLabel={group() === "threads" ? "Destination thread" : "Destination room"}
-                placeholder={group() === "threads" ? "Choose a thread" : "Choose a room"}
+                placeholder={group() === "threads" ? "Choose a Thread" : "Choose a Room"}
                 items={rooms().map(r => ({ value: r.id, label: threadLabel(r, everyRoom(), anchors()) }))}
                 value={roomId()} disabled={busy() || sourceLost() || !rooms().length}
                 onChange={value => { roomId.set(value); error.set(""); }} searchable />

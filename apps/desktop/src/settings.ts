@@ -428,7 +428,7 @@ export const isDeviceConnection = (c: ProviderConnection) => (providerById(c.pro
 export const connectionCapability = (c: ProviderConnection): Capability => c.capability ?? providerById(c.providerId)?.capability ?? "chat";
 
 export const CAPABILITY_LABEL: Record<Capability, string> = { chat: "Chat", system_one: "Decisions", embeddings: "Embeddings",
-  transcription: "Speech to text", speech: "Text to speech" };
+  transcription: "Speech to Text", speech: "Text to Speech" };
 /** What a default of each capability is used for, in a sentence. */
 export const CAPABILITY_USE: Record<Capability, string> = {
   chat: "answers and tool turns of runs you start",

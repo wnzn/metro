@@ -653,7 +653,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   expect(JSON.parse(lib(w, SEARCH, "POST")[0]!.body!)).toEqual({ query: "rollback plan", scope: "all", limit: 10, selection_revision: "1" });
   expect(text(app)).toContain("5 matches for “rollback plan” · Everything you can access");
   expect(text(app)).not.toContain("carol's secret");
-  expect(text(app)).toContain("Documents reranked by Decisions");
+  expect(text(app)).toContain("Documents Reranked by Decisions");
   // No raw numbers on results.
   expect(text(app)).not.toContain("relevance 0.");
   expect(text(app)).not.toContain("similarity 0.");
@@ -710,7 +710,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   // A PDF page: the indexed text of that page, and an honest way to open the original.
   await app.press("text:Open at page 3");
   await app.waitFor("id:library-viewer-document");
-  expect(text(app)).toContain("Indexed text of page 3");
+  expect(text(app)).toContain("Indexed Text of Page 3");
   expect(text(app)).toContain("then go to page 3");
   expect(lib(w, `/v1/library/assets/${pdf.id}/content`).length).toBe(1);
   // Opening never indexes or sends a file anywhere.
@@ -736,7 +736,7 @@ test("similarity-only answers say so; without a media model Search says what's m
   await app.waitFor("text:Saved: EG2.");
   await app.press("id:settings-close");
   await searchFiles(app, "rollback");
-  expect(text(app)).toContain("Similarity order");
+  expect(text(app)).toContain("Similarity Order");
   expect(text(app)).toContain("Decisions didn't rerank these.");
   expect(text(app)).not.toContain("reranked by Decisions");
 });
@@ -822,7 +822,7 @@ test("zero-similarity matches fold under Less relevant; a folded, collapsed or l
 
   // Readable and shown counts are separate; the folded one isn't called lost.
   expect(text(app)).toContain("3 matches for “whiteboard”");
-  expect(text(app)).toContain("Less relevant (1)");
+  expect(text(app)).toContain("Less Relevant (1)");
   expect(text(app)).not.toContain("no longer in"); // carol's file is not mine to read: no lost-membership notice either
   expect(app.shows(`id:library-hit:${faintKey}`)).toBe(false);
   expect(app.shows(`id:library-hit:${s.mine.id}:text:0`)).toBe(true); // classifier 0 stays in the list
@@ -861,5 +861,5 @@ test("zero-similarity matches fold under Less relevant; a folded, collapsed or l
   await openFileSearch(app);
   await searchFiles(app, "whiteboard again");
   expect(app.shows(`id:library-hit:${faintKey}`)).toBe(false);
-  expect(text(app)).toContain("Less relevant (1)");
+  expect(text(app)).toContain("Less Relevant (1)");
 });

@@ -3,7 +3,7 @@
 
 import type { ShellApprover, ShellDowngrade, ShellMode } from "../../api/shell";
 import type { PickerItem } from "../../ui";
-import { titleCase } from "../../ui/titleCase";
+import { sentence, titleCase } from "../../ui/titleCase";
 
 export const MODE_LABEL: Record<ShellMode, string> = {
   off: "Deny All",
@@ -68,5 +68,5 @@ export function approverItems(labels: Record<ShellApprover, string>, inherit?: S
 /** "Ask every time · Runner owner approves". */
 export function effectiveText(mode: ShellMode, approver: ShellApprover, labels: Record<ShellApprover, string> = APPROVER_LABEL): string {
   if (mode === "off" || mode === "allow") return MODE_LABEL[mode];
-  return `${MODE_LABEL[mode]} · ${labels[approver]} approves`;
+  return sentence(`${MODE_LABEL[mode]} · ${labels[approver]} approves`);
 }

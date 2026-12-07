@@ -224,7 +224,7 @@ function DestinationRows() {
                     items={roomItems(d().spaceId)}
                     value={d().roomId}
                     onChange={(v) => v && setDestinationRoom(v)}
-                    placeholder="Pick a room"
+                    placeholder="Pick a Room"
                   />
                 </If>
               );
