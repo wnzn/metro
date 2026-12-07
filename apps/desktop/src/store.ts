@@ -88,9 +88,9 @@ export type Place = "chat" | "space" | "settings" | "search" | "library" | "page
 export type MainPlace = Exclude<Place, "settings">;
 /** The pages of Settings. Reachable with or without any Space. */
 export type SettingsExtension = "websearch" | "about";
-export type SettingsSection = "profile" | "runners" | "connections" | "models" | "metro-chat" | "chat" | "notifications" | "monitoring" | "appearance"
+export type SettingsSection = "profile" | "runners" | "connections" | "models" | "chat" | "browser" | "notifications" | "monitoring" | "appearance"
   | "speech-to-text" | "text-to-speech" | SettingsExtension;
-type SettingsAlias = "providers" | "routing";
+type SettingsAlias = "providers" | "routing" | "metro-chat";
 const settingsExtensions = signal<readonly SettingsExtension[]>([]);
 export const settingsExtensionAvailable = (section: SettingsExtension) => settingsExtensions().includes(section);
 /** Called by the Settings shell when a real extension page is installed. */
@@ -994,10 +994,11 @@ export async function openLocation(target: Location): Promise<boolean> {
  */
 export function openSettings(section: SettingsSection | SettingsAlias | "about-privacy" | "websearch-browser" = settingsSection()) {
   const page = section === "providers" ? "connections" : section === "routing" ? "models"
-    : section === "about-privacy" ? "about" : section === "websearch-browser" ? "websearch" : section;
+    : section === "metro-chat" ? "chat"
+    : section === "about-privacy" ? "about" : section === "websearch-browser" ? "browser" : section;
   if ((page === "about" || page === "websearch") && !settingsExtensionAvailable(page)) return;
   batch(() => {
-    settingsAnchor.set(section === "about-privacy" ? "privacy" : section === "websearch-browser" ? "agent-browser" : null);
+    settingsAnchor.set(section === "about-privacy" ? "privacy" : null);
     if (settingsOpen() && settingsSection() === page) return;
     clearTransient(true);
     settingsSection.set(page);

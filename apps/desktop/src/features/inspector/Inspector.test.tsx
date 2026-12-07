@@ -1116,11 +1116,13 @@ test("Agent browser settings on an older server save Ask every time and Chat opt
   });
   const app = await signIn(f);
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:websearch");
+  await app.press("id:nav-settings:browser");
   await app.waitFor("id:browser-mode:approve");
   expect(app.shows("id:browser-mode:allow")).toBe(false);
   expect(app.shows("id:browser-mode:public_always")).toBe(false);
   await app.press("id:browser-mode:approve");
+  await app.waitUntil(() => log.filter(r => r.method === "PUT" && r.path === "/v1/browser/prefs").length === 1);
+  await app.press("id:nav-settings:chat");
   await app.waitUntil(() => app.enabled("id:browser-chat-opt-in"));
   await app.press("id:browser-chat-opt-in");
   await app.waitUntil(() => log.filter(r => r.method === "PUT" && r.path === "/v1/browser/prefs").length === 2);
@@ -1136,7 +1138,7 @@ test("Agent browser settings explicitly save Allow always and can switch back to
   });
   const app = await signIn(f);
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:websearch");
+  await app.press("id:nav-settings:browser");
   await app.waitFor("id:browser-mode:public_always");
   expect(prefs.mode).toBe("allow");
   await app.press("id:browser-mode:public_always");
@@ -1181,21 +1183,22 @@ test("Agent browser settings: Local and Private Sites is on by default and saved
   });
   const app = await signIn(f);
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:websearch");
+  await app.press("id:nav-settings:browser");
   await app.waitFor("id:browser-local-sites");
   expect(app.texts()).toContain("Local and Private Sites");
   expect(app.texts().join(" ")).toContain("reaches routers, admin pages and dev servers on this computer’s network");
   expect(app.texts().join(" ")).toContain("list your open tabs with their titles and act in any of them, including ones you’re signed in to");
-  expect(app.texts()).toContain("Local and Private Sites in Acme");
-  expect(app.texts()).toContain("As Above (On)");
+  expect(app.shows("id:browser-space-overrides-empty")).toBe(true);
   // Off for this person.
   await app.press("id:browser-local-sites");
   await app.waitUntil(() => prefs.local_sites === false);
   expect(prefs).toMatchObject({ local_sites: false, mode: "approve", personal_chat: true });
-  await app.waitFor("text:As Above (Off)");
-  // On in one Space, whatever the default says.
+  // Add an override for Acme and turn Local Sites on there, whatever the default says.
+  await app.press("id:browser-space-add");
+  await app.press("text:Acme >> nth=0");
+  await app.waitFor("id:browser-local-space:acme");
   await app.press("id:browser-local-space:acme");
-  await app.press("text:On");
+  await app.press("text:Local Sites: Allowed");
   await app.waitUntil(() => JSON.stringify(prefs.local_sites_spaces) === JSON.stringify([{ space_id: "acme", local_sites: true }]));
   expect(log.filter(r => r.method === "PUT" && r.path === "/v1/browser/spaces/acme/local-sites").map(r => r.body)).toEqual([{ local_sites: true }]);
 });

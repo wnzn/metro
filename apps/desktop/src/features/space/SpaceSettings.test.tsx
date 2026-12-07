@@ -978,7 +978,7 @@ test("a model with thinking levels offers them under your Space and per-agent ch
   expect(calls(w, "PUT", "/v1/spaces/acme/prefs")[4]!.body.agent_models).toEqual({ [def.id]: { provider_connection_id: chat.id, model_id: "gpt-test", reasoning_effort: "low" } });
 });
 
-test("an agent's picture comes from the file picker, checked by its bytes; a new agent's is sent after it's created", async () => {
+test("an agent's picture comes from the file picker, checked by its bytes, and follows Save for both existing and new agents", async () => {
   const w = spaceWorld();
   const app = await signIn(w);
   await openSettingsFor(app);
@@ -993,13 +993,23 @@ test("an agent's picture comes from the file picker, checked by its bytes; a new
   const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   app.onPick(() => [{ name: "bot.png", type: "image/png", data: PNG }]);
   await app.press("id:agent-picture-choose");
-  await app.waitFor("text:Picture updated.");
+  await app.waitFor("id:agent-picture-pending");
+  // Staged only: nothing uploaded until Save.
+  expect(calls(w, "PUT", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(0);
+  expect(app.enabled("id:agent-save")).toBe(true);
+  await app.press("id:agent-save");
+  await app.waitUntil(() => !app.shows("id:agent-editor"));
   expect(calls(w, "PUT", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(1);
+
+  // Removing an existing picture also waits for Save.
+  await app.press(`id:edit-agent:${def.id}`);
   await app.waitFor("id:agent-picture-remove");
   await app.press("id:agent-picture-remove");
-  await app.waitFor("text:/Picture removed/");
+  await app.waitFor("id:agent-picture-pending");
+  expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(0);
+  await app.press("id:agent-save");
+  await app.waitUntil(() => !app.shows("id:agent-editor"));
   expect(calls(w, "DELETE", `/v1/spaces/acme/agents/${def.id}/avatar`).length).toBe(1);
-  await app.press("id:agent-cancel");
 
   // A new agent: the picture waits for the agent to exist.
   await app.press("id:add-agent");
@@ -1013,4 +1023,30 @@ test("an agent's picture comes from the file picker, checked by its bytes; a new
   await app.waitUntil(() => !app.shows("id:agent-editor"));
   const bot = w.s.agents.get("acme")!.find((a) => a.handle === "bot")!;
   expect(calls(w, "PUT", `/v1/spaces/acme/agents/${bot.id}/avatar`).length).toBe(1);
+});
+
+test("closing or switching tabs in Space settings asks before discarding unsaved agent instructions", async () => {
+  const w = spaceWorld();
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:agents");
+  const def = w.s.agents.get("acme")![0]!;
+  await app.waitFor(`id:edit-agent:${def.id}`);
+  await app.press(`id:edit-agent:${def.id}`);
+  await app.type("id:agent-instructions", "Always cite exact file paths.");
+
+  // Close button asks before discarding; Keep Editing preserves the draft.
+  await app.press("id:space-settings-close");
+  await app.waitFor("id:space-unsaved-guard");
+  await app.press("id:space-unsaved-keep");
+  await app.waitFor("id:space-unsaved-guard", { state: "gone" });
+  expect(app.shows("id:space-settings-dialog")).toBe(true);
+  expect(app.value("id:agent-instructions")).toContain("Always cite exact file paths.");
+
+  // Switching tabs also asks; Discard Changes leaves and drops the draft.
+  await app.press("id:space-settings-tab:general");
+  await app.waitFor("id:space-unsaved-guard");
+  await app.press("id:space-unsaved-discard");
+  await app.waitFor("id:space-unsaved-guard", { state: "gone" });
+  await app.waitFor("id:space-general");
 });

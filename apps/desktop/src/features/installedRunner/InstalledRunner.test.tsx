@@ -649,6 +649,7 @@ test("the healthy installed runner has exactly one scoped Rotate and Delete path
   await app.press(`${rotate}:confirm`);
   await app.waitFor("id:token-reveal");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:installed-runner-folder:solo");
   await app.press(menu);
   await app.press(remove);
@@ -891,6 +892,7 @@ test("adding an unrelated runner keeps Reviewed and Late unchecked through the t
   await revealUnrelatedRunner(app);
   expect(app.shows("id:runner-attach-pick:reviewed")).toBe(false);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:reviewed");
   await app.waitFor("id:runner-attach-pick:late");
   expect(app.enabled("id:runner-attach-many")).toBe(false);
@@ -932,6 +934,7 @@ test("the first verified bulk snapshot waits until the list is visible after the
   await app.clock!.runFor(11_000);
   await app.waitFor("id:space:late");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-many >> text:Attach to 2 Spaces");
   expect(f.posts().filter((p) => p.path.endsWith("/runner/attach-if-empty"))).toEqual([]);
 });
@@ -953,6 +956,7 @@ test("the receipt preserves continuous picks but drops Spaces that lose eligibil
   await app.clock!.runFor(11_000);
   await app.waitFor("id:space:returning");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:returning");
   await app.waitFor("id:runner-attach-many >> text:Attach to 1 Space");
   await app.press("id:runner-attach-many");
@@ -983,6 +987,7 @@ test("an installed runner change during the receipt clears picks even if the ori
   await app.clock!.runFor(5100);
   await app.waitFor("id:runner-offer");
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   await app.waitFor("id:runner-attach-pick:reviewed");
   expect(app.enabled("id:runner-attach-many")).toBe(false);
   expect(f.posts().filter((p) => p.path.endsWith("/runner/attach-if-empty"))).toEqual([]);

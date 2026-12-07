@@ -77,6 +77,8 @@ import {
   editing,
   generalDirty,
   generalProblem,
+  hasUnsavedAgentDraft,
+  hasUnsavedSpaceDraft,
   isSettingsOwner,
   leaveSpaceNow,
   loadDetails,
@@ -115,17 +117,64 @@ const PAGES: readonly { section: SpaceSettingsSection; label: string; icon: Icon
   { section: "preferences", label: "Your Preferences", icon: "routing" },
 ];
 
+type PendingDismiss = { kind: "close" } | { kind: "section"; section: SpaceSettingsSection } | { kind: "cancel-agent" };
+const pendingDismiss = signal<PendingDismiss | null>(null);
+
+function requestCloseSpaceSettings() {
+  if (hasUnsavedSpaceDraft()) pendingDismiss.set({ kind: "close" });
+  else {
+    pendingDismiss.set(null);
+    closeSpaceSettings();
+  }
+}
+
+function requestSpaceSection(section: SpaceSettingsSection) {
+  if (section === spaceSettingsSection()) return;
+  if (hasUnsavedSpaceDraft()) pendingDismiss.set({ kind: "section", section });
+  else showSection(section);
+}
+
+function requestCancelAgentEdit() {
+  if (hasUnsavedAgentDraft()) pendingDismiss.set({ kind: "cancel-agent" });
+  else cancelAgentEdit();
+}
+
+function confirmDiscardSpace() {
+  const next = pendingDismiss();
+  pendingDismiss.set(null);
+  if (!next) return;
+  if (next.kind === "close") closeSpaceSettings();
+  else if (next.kind === "section") {
+    if (editing()) cancelAgentEdit();
+    showSection(next.section);
+  } else cancelAgentEdit();
+}
+
 /** The Space settings modal. Mount it once (the Shell); it shows while a Space's settings are open. */
 export function SpaceSettingsModal() {
   return (
-    <Modal open={!!spaceSettingsFor()} size="form" title={`${settingsSpace()?.name ?? "Space"} Settings`} onClose={closeSpaceSettings} testID="space-settings-dialog">
-      {/* Unmounted while closed: half-typed drafts never outlive it. */}
-      <If when={spaceSettingsFor()}>
-        <If when={compactWidth()} else={<Wide />}>
-          <Compact />
+    <>
+      <Modal open={!!spaceSettingsFor()} size="form" title={`${settingsSpace()?.name ?? "Space"} Settings`}
+        guardDismiss={hasUnsavedSpaceDraft()} onClose={requestCloseSpaceSettings} testID="space-settings-dialog">
+        {/* Unmounted while closed: half-typed drafts never outlive it. */}
+        <If when={spaceSettingsFor()}>
+          <If when={compactWidth()} else={<Wide />}>
+            <Compact />
+          </If>
         </If>
-      </If>
-    </Modal>
+      </Modal>
+      <Modal open={!!spaceSettingsFor() && !!pendingDismiss()} size="compact" title="Unsaved Changes"
+        testID="space-unsaved-guard" onClose={() => pendingDismiss.set(null)}>
+        <Column pad={4} gap={3}>
+          <Label heading variant="title">Discard Unsaved Changes?</Label>
+          <Label>You have unsaved changes in Space settings. Leaving discards them.</Label>
+          <ActionBar>
+            <Action label="Keep Editing" variant="primary" testID="space-unsaved-keep" onPress={() => pendingDismiss.set(null)} />
+            <Action label="Discard Changes" variant="destructive" testID="space-unsaved-discard" onPress={confirmDiscardSpace} />
+          </ActionBar>
+        </Column>
+      </Modal>
+    </>
   );
 }
 
@@ -179,7 +228,7 @@ function Tabs(props: { compact: boolean }) {
           icon={p().icon}
           compact={props.compact}
           selected={spaceSettingsSection() === p().section}
-          onPress={() => showSection(p().section)}
+          onPress={() => requestSpaceSection(p().section)}
         />
       )}
     </Each>
@@ -187,7 +236,7 @@ function Tabs(props: { compact: boolean }) {
 }
 
 function CloseButton() {
-  return <IconButton testID="space-settings-close" icon="close" accessibilityLabel="Close Space settings" tooltip="Close (Esc)" onPress={closeSpaceSettings} />;
+  return <IconButton testID="space-settings-close" icon="close" accessibilityLabel="Close Space settings" tooltip="Close (Esc)" onPress={requestCloseSpaceSettings} />;
 }
 
 function Page() {
@@ -555,7 +604,7 @@ function EditorFooter() {
           )}
         </If>
       </Column>
-      <Action testID="agent-cancel" label="Cancel" variant="ghost" onPress={cancelAgentEdit} />
+      <Action testID="agent-cancel" label="Cancel" variant="ghost" onPress={requestCancelAgentEdit} />
       <Action
         testID="agent-save"
         label={editing()?.mode === "new" ? "Add Agent" : "Save"}
@@ -575,7 +624,18 @@ function AgentEditor() {
   const isNew = () => editing()?.mode === "new";
   const current = () => editedAgent();
   const busyPicture = () => !!agentBusy()?.startsWith("picture:");
-  const hasPicture = () => (isNew() ? !!pendingPicture() : !!current()?.avatarVersion);
+  const hasPicture = () => {
+    const pic = pendingPicture();
+    if (pic?.kind === "set") return true;
+    if (pic?.kind === "remove") return false;
+    return !isNew() && !!current()?.avatarVersion;
+  };
+  const pendingNote = () => {
+    const pic = pendingPicture();
+    if (!pic) return null;
+    if (isNew()) return "The picture is sent when you add the agent.";
+    return pic.kind === "remove" ? "The picture is removed when you save." : "The picture is updated when you save.";
+  };
   return (
     <If when={agentDraft()}>
       <Column testID="agent-editor">
@@ -584,8 +644,17 @@ function AgentEditor() {
         <SettingsGroup title="Picture" description="PNG or JPEG, up to 1 MB. Without one, the initial shows on the colour below.">
           <Row gap={4} align="center" padX={4} padY={4}>
             <If
-              when={isNew() ? null : current()}
-              else={<AgentAvatar testID="agent-editor-avatar" size="lg" initial={initialOf(d().name)} color={d().color} accessibilityLabel="Agent picture" />}
+              when={!pendingPicture() && !isNew() ? current() : null}
+              else={
+                <AgentAvatar
+                  testID="agent-editor-avatar"
+                  size="lg"
+                  initial={initialOf(d().name || current()?.name || "")}
+                  color={d().color}
+                  src={pendingPicture()?.kind === "set" ? (pendingPicture() as { kind: "set"; previewUrl: string }).previewUrl || null : null}
+                  accessibilityLabel="Agent picture"
+                />
+              }
             >
               {(a) => <SpaceAgentAvatar testID="agent-editor-avatar" size="lg" spaceId={sid()} agent={{ ...a(), color: d().color, initial: initialOf(d().name || a().name) }} accessibilityLabel="Agent picture" />}
             </If>
@@ -594,19 +663,21 @@ function AgentEditor() {
                 <Action
                   testID="agent-picture-choose"
                   label={hasPicture() ? "Change Picture…" : "Choose Picture…"}
-                  busyLabel="Uploading…"
+                  busyLabel="Choosing…"
                   busy={busyPicture()}
                   disabled={!!agentBusy()}
                   onPress={() => void chooseAgentPicture()}
                 />
                 <If when={hasPicture()}>
-                  <Action testID="agent-picture-remove" label="Remove" variant="ghost" disabled={!!agentBusy()} onPress={() => void removeAgentPicture()} />
+                  <Action testID="agent-picture-remove" label="Remove" variant="ghost" disabled={!!agentBusy()} onPress={() => removeAgentPicture()} />
                 </If>
               </Row>
-              <If when={isNew() && pendingPicture()}>
-                <Label variant="caption" color="muted" testID="agent-picture-pending">
-                  The picture is sent when you add the agent.
-                </Label>
+              <If when={pendingNote()}>
+                {(note) => (
+                  <Label variant="caption" color="muted" testID="agent-picture-pending">
+                    {note()}
+                  </Label>
+                )}
               </If>
             </Column>
           </Row>

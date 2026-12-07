@@ -71,7 +71,7 @@ async function settings(f: F, storage?: Record<string, string>): Promise<App> {
   await app.press("id:connect");
   await app.waitFor("id:chat-view");
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:websearch");
+  await app.press("id:nav-settings:browser");
   await app.waitFor("id:browser-sites");
   return app;
 }
@@ -92,7 +92,7 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   expect(claims[0]).toEqual({ host: claims[0].host, configured: true, supported: false, public_always: true, local_sites: true });
   expect(app.texts()).toContain("Ask Every Time");
   expect(app.texts()).toContain("Allow Always");
-  expect(app.texts()).toContain("On by default. The Chat agent follows your browser policy above.");
+  expect(app.shows("id:browser-space-overrides-empty")).toBe(true);
 
   await app.type("id:browser-site-input", "localhost:5173/app");
   await app.press("id:browser-site-add");
@@ -130,4 +130,50 @@ test("sites saved earlier on this device are listed with full origins", async ()
   expect(app.shows("id:browser-site:http://127.0.0.1:3000")).toBe(true);
   expect(app.shows("id:browser-sites-count")).toBe(true);
   expect(app.texts()).toContain("2 saved on this computer");
+});
+
+test("per-Space overrides are compact: only Spaces with an override are listed, plus an add control", async () => {
+  const f = world();
+  let prefs = { personal_chat: true, mode: "approve", spaces: [] as { space_id: string; mode: string }[], local_sites: true, local_sites_spaces: [] as { space_id: string; local_sites: boolean }[], online: false, public_always_supported: true, local_sites_supported: true };
+  for (const method of ["GET", "PUT"]) {
+    const key = `${method} ${BASE}/v1/*`;
+    const base = f.network[key]!;
+    f.network[key] = (req: any) => {
+      const path = new URL(req.url).pathname;
+      if (method === "GET" && path === "/v1/browser/prefs") return { status: 200, body: prefs };
+      const spaceMode = /^\/v1\/browser\/spaces\/([^/]+)\/policy$/.exec(path);
+      if (spaceMode && method === "PUT") {
+        const sid = spaceMode[1]!;
+        const { mode } = JSON.parse(req.body);
+        prefs = { ...prefs, spaces: mode === null ? prefs.spaces.filter(s => s.space_id !== sid) : [...prefs.spaces.filter(s => s.space_id !== sid), { space_id: sid, mode }] };
+        return { status: 200, body: prefs };
+      }
+      const localSpace = /^\/v1\/browser\/spaces\/([^/]+)\/local-sites$/.exec(path);
+      if (localSpace && method === "PUT") {
+        const sid = localSpace[1]!;
+        const { local_sites } = JSON.parse(req.body);
+        prefs = { ...prefs, local_sites_spaces: local_sites === null ? prefs.local_sites_spaces.filter(s => s.space_id !== sid) : [...prefs.local_sites_spaces.filter(s => s.space_id !== sid), { space_id: sid, local_sites }] };
+        return { status: 200, body: prefs };
+      }
+      return base(req);
+    };
+  }
+  const app = await settings(f);
+  await app.waitFor("id:browser-space-overrides-empty");
+  expect(app.shows("id:browser-space:acme")).toBe(false);
+  expect(app.shows("id:browser-space:side")).toBe(false);
+
+  // Add an override for Acme only; Side stays unlisted.
+  await app.press("id:browser-space-add");
+  await app.press("text:Acme >> nth=0");
+  await app.waitFor("id:browser-space:acme");
+  expect(app.shows("id:browser-space:side")).toBe(false);
+  await app.press("id:browser-space:acme");
+  await app.press("text:Policy: Off");
+  await app.waitUntil(() => prefs.spaces.some(s => s.space_id === "acme" && s.mode === "off"));
+
+  // Remove clears the override and returns to the empty state.
+  await app.press("id:browser-space-remove:acme");
+  await app.waitFor("id:browser-space-overrides-empty");
+  expect(prefs.spaces).toEqual([]);
 });

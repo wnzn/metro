@@ -573,6 +573,12 @@ test("org admins add organization runners; others see them but can't manage them
   await app.waitFor("id:token-reveal");
   await app.waitFor("id:runner-install-method:linux");
   await app.press("id:hide-runner-token");
+  // Uncopied token asks before discarding; Cancel keeps it visible, Discard Token closes it.
+  await app.waitFor("id:token-discard-confirm:confirm");
+  await app.press("id:token-discard-confirm:cancel");
+  await app.waitFor("id:token-reveal");
+  await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   const org = [...f.state.runners.values()].find((r) => r.name === "Shared CI")!;
   expect(org.visibility).toBe("organization");
   f.state.attached.set("side", org.id); // Bob attached it to his Space
@@ -586,6 +592,7 @@ test("org admins add organization runners; others see them but can't manage them
   await app.waitFor("id:runner-install-method:docker-compose");
   expect(text(app)).not.toContain(org.token);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
 
   await app.press(`id:runner-menu:${org.id}`);
   await app.press(`id:delete-runner:${org.id}`);
@@ -809,6 +816,7 @@ test("a device connection: no vendor key in Metro, a masked device token with me
   await app.waitFor(`id:listing-ok:${c.id}`);
   await app.waitFor(`id:device-status:${c.id} >> text:Connected`);
   await app.press("id:hide-runner-token");
+  await app.press("id:token-discard-confirm:confirm");
   // Its details follow, with the models it listed already there and on.
   await app.waitFor(`id:connection-details:${c.id}`);
   await app.waitFor(`id:model-row:${c.id}:fixture-local-large`);

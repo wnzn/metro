@@ -47,7 +47,7 @@ function aliceModel() {
     `await app.press("id:library-model-picker")`,
     `await app.press("text:/Capture EG2 fixture/")`,
     wait("id:library-model-dataflow"),
-    `await app.press("id:library-model-save")`,
+    `await app.press("id:routing-save")`,
     wait("text:Saved: Capture EG2 fixture."),
   ];
 }

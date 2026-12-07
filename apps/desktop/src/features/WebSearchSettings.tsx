@@ -6,13 +6,12 @@ import type { WebProvider } from "../api/webSearch";
 import type { LocalWebSearch, WebProviderRow } from "../device/webSearch";
 import { connectedTo, me } from "../store";
 import {
-  Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, Field,
+  Action, Badge, Banner, Column, ConfirmInline, ConnectionItem, Field,
   Label, LearnMore, MoreMenu, PageHeader, SettingsPageLayout, ProblemNote, ReorderButtons,
-  Row, ScopeLine, SettingRow, SettingsGroup, Toggle,
+  Row, SettingRow, SettingsGroup, Toggle,
 } from "../ui";
 import { createWebSearchSettings, providerSettings } from "../webSearch";
 import type { WebSearchSettingsModel } from "../webSearch";
-import { AgentBrowserSettings } from "./BrowserSettings";
 import { webActivityDisclosure, webDeviceSelection, webModelDisclosure, webProviderDisclosure } from "./webSearchPrivacy";
 
 const TERMS: Record<WebProvider, string> = {
@@ -21,7 +20,7 @@ const TERMS: Record<WebProvider, string> = {
   tinyfish: "https://www.tinyfish.ai/terms-of-service",
 };
 
-type Props = { onOpenAbout?: () => void; onOpenPrivacy?: () => void; focusBrowser?: boolean };
+type Props = { onOpenAbout?: () => void; onOpenPrivacy?: () => void };
 
 /** Register as the `websearch` Settings page. Unmount when it isn't shown. */
 export function WebSearchSettings(props: Props) {
@@ -39,7 +38,7 @@ export function WebSearchSettings(props: Props) {
       <If when={targets().length} else={<Banner variant="inline" tone="warning" testID="websearch-unavailable" message="Sign in to Metro to set up web search." />}>
         <Each of={targets()} key={(t) => JSON.stringify([t.server, t.account])}>
           {(t) => <WebSearchAccount server={t().server} account={t().account}
-            onOpenAbout={props.onOpenAbout} onOpenPrivacy={props.onOpenPrivacy} focusBrowser={props.focusBrowser} />}
+            onOpenAbout={props.onOpenAbout} onOpenPrivacy={props.onOpenPrivacy} />}
         </Each>
       </If>
     </SettingsPageLayout>
@@ -90,10 +89,6 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
         <Row><Action label="Refresh Web Search" testID="websearch-refresh" disabled={model.busy()} onPress={() => void model.refresh()} /></Row>
       </If>
       <If when={local()}>{(state) => <Computer model={model} state={state()} />}</If>
-      <PersonalChat model={model} server={props.server} />
-      {/* The provider list and Chat row above can move this heading as
-          they load. Reveal it after those sections have their contents. */}
-      <AgentBrowserSettings focusTitle={props.focusBrowser && model.phase() !== "loading" && model.chat().phase !== "loading"} />
       <SettingsGroup title="Privacy">
         <SettingRow label="What Providers See" description={webProviderDisclosure} />
         <SettingRow label="What Metro Relays and Keeps" description={webActivityDisclosure} />
@@ -296,30 +291,5 @@ function KeyEditor(props: { id: WebProvider; busy: boolean; onSave: (key: string
         <Action variant="ghost" label="Cancel" testID={`websearch-cancel:${props.id}`} onPress={cancel} onEscape={cancel} />
       </Row>
     </Column>
-  );
-}
-
-function PersonalChat(props: { model: WebSearchSettingsModel; server: string }) {
-  const m = props.model;
-  const setting = () => { const pref = m.chat(); return pref.phase === "ready" ? pref : null; };
-  const host = () => props.server.replace(/^https?:\/\//, "");
-  return (
-    <SettingsGroup title="Personal Chat">
-      <Row padX={4} padY={3}><ScopeLine scope={{ kind: "account", host: host() }} /></Row>
-      <SettingRow label="Allow Web Search in Personal Chat"
-        description="Off by default. Lets your Chat agent search and read pages through your online web devices. It doesn't change the computer switch or Space permissions.">
-        <If when={setting()} else={<Badge label={m.chat().phase === "loading" ? "Loading" : "Unavailable"} tone="neutral" />}>
-          {(pref) => <Toggle label="Allow Web Search in Personal Chat" testID="websearch-chat-opt-in"
-            checked={pref().enabled} disabled={m.chatBusy()} onChange={(on) => void m.setChat(on)} />}
-        </If>
-      </SettingRow>
-      <If when={m.chat().phase === "unsupported"}>
-        <ProblemNote flush tone="warning" text="This Metro server doesn't support web search in personal Chat yet." testID="websearch-chat-unsupported" />
-      </If>
-      <If when={m.chat().phase === "error"}>
-        <ProblemNote flush text={m.chatError() ?? "Couldn't load the personal Chat setting from this server."} testID="websearch-chat-error"
-          action={<Action label="Reload" testID="websearch-chat-reload" onPress={() => void m.readChat()} />} />
-      </If>
-    </SettingsGroup>
   );
 }

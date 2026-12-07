@@ -4,7 +4,7 @@
 
 | Group | Pages |
 | --- | --- |
-| **You** | [Profile](spaces.md#profiles), Model Connections, [Model Choices](system-one.md#use-case-routing), [Metro in Chat](spaces.md#personal-chat), [Notifications](messages.md#unread-and-notifications), [Runners](runners.md), [Chat](#your-chats-runner-and-tools) |
+| **You** | [Profile](spaces.md#profiles), Model Connections, [Model Choices](system-one.md#use-case-routing), [Personal Chat](#your-chats-runner-and-tools), [Agent Browser](web-search.md#the-agent-browser), [Notifications](messages.md#unread-and-notifications), [Runners](runners.md) |
 | **Voice** | [Speech to Text, Text to Speech](voice.md) |
 | **This Computer** (**This Browser** on the web) | [Web Search](web-search.md), [Appearance](#appearance) |
 | **Metro** | [Monitoring](spaces.md#monitoring-events), [About & Updates](updates.md) (**About** on the web) |
@@ -25,8 +25,10 @@ This page also covers the server settings that operators set behind them.
 
 **Since 0.6.0:**
 
-- **Settings → Metro in Chat** controls [which Spaces Metro may use in
-  Chat](released-0.6.0.md#metro-in-chat).
+- **Settings → Personal Chat** groups your personal Chat opt-ins
+  ([which Spaces Metro may use in Chat](released-0.6.0.md#metro-in-chat),
+  [Web Search](web-search.md) and [Agent Browser](web-search.md#the-agent-browser))
+  with your personal Chat workspace, runner and tools.
 - **Settings → Model Choices → Conversation Summaries** controls
   [automatic compaction](released-0.6.0.md#conversation-summaries) for runs
   you start. **Space Classification** has a
