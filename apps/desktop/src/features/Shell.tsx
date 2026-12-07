@@ -1,7 +1,7 @@
 import { cleanup, effect, keymap, untracked } from "nsh";
-import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSettings, settingsOpen, spaces } from "../store";
+import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSettings, replyPane, settingsOpen, spaces } from "../store";
 import { refreshPages } from "../pagesState";
-import { AppTopBar, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
+import { Action, AppTopBar, Banner, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
 import { ChatHeaderActions, ChatHeaderTitle, ChatView } from "./ChatView";
 import { ArchiveView } from "./ArchiveView";
 import { LibraryHome } from "./library/LibraryView";
@@ -18,8 +18,9 @@ import { ForwardEntry } from "./forward/ForwardEntry";
 import { DmHeader, DmView } from "./dms/DmView";
 import { activeDm, dmDraftPending, watchDmFocus } from "./dms/state";
 import { registerUnsentCheck } from "../savedWorkspaces";
-import { watchNotifications } from "../notifications";
-import { closeNavigationDrawer, navigationMode, navigationShown, toggleNavigation } from "./navigation";
+import { clearMuteError, muteError, muteErrorOrigin, watchNotifications } from "../notifications";
+import { archiveError, archiveErrorOrigin, clearArchiveError } from "./archiveState";
+import { closeNavigationDrawer, navigationDrawerOpen, navigationMode, navigationShown, toggleNavigation } from "./navigation";
 import { BridgeProbe } from "./inspector/BridgeProbe";
 import { UnsavedFilesGuard } from "./inspector/UnsavedGuard";
 import { unsavedCount } from "./inspector/filesState";
@@ -69,6 +70,26 @@ export function Shell() {
   const searchRoom = () => inRoom() ? 680 : inChat() || mainPlace() === "dm" ? 520 : 360;
   // Construct one Pages route owner. The owner mounts just the active slot.
   const pagesPane = <PagesView />;
+  // Errors from Mute/Archive controls whose inline host isn't on screen (rail,
+  // chat header, collapsed sidebar, or closed drawer) surface right under the top bar.
+  const sidebarPanelVisible = () => navigationMode() === "full" || navigationDrawerOpen();
+  const topMuteError = () => {
+    const msg = muteError();
+    if (!msg) return "";
+    const origin = muteErrorOrigin();
+    if (origin === "sidebar" && sidebarPanelVisible()) return "";
+    if (origin === "dm-inbox" && mainPlace() === "dm" && !activeDm()) return "";
+    return msg;
+  };
+  const topArchiveError = () => {
+    const msg = archiveError();
+    if (!msg) return "";
+    const origin = archiveErrorOrigin();
+    if (origin === "sidebar" && sidebarPanelVisible()) return "";
+    if (origin === "thread-pane" && mainPlace() === "space" && !!replyPane()) return "";
+    if (origin === "pages-home" && mainPlace() === "pages") return "";
+    return msg;
+  };
   return (
     <Surface variant="app" testID="workspace">
       <Sidebar mode={navigationMode()} />
@@ -84,6 +105,14 @@ export function Shell() {
           search={<TopSearch />}
           collapseSearchBelow={searchRoom()}
         />
+        <If when={topMuteError()}>
+          {message => <Banner testID="app-mute-error" tone="danger" message={message()}
+            action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}
+        </If>
+        <If when={topArchiveError()}>
+          {message => <Banner testID="app-archive-error" tone="danger" message={message()}
+            action={<Action compact label="Dismiss" onPress={clearArchiveError} />} />}
+        </If>
         <If when={mainPlace() === "chat"}>
           <ChatView />
         </If>

@@ -9,7 +9,7 @@ import {
 import { PersonAvatar } from "../profile/PersonAvatar";
 import { DirectorySearch } from "./DirectorySearch";
 import { activeDm, dmHiding, dmListError, dms, dmStarting, hideDm, openDm, refreshDmList, startDm } from "./state";
-import { dmMuted, muteItem } from "../../notifications";
+import { clearMuteError, dmMuted, muteError, muteErrorOrigin, muteItem } from "../../notifications";
 import { sidebarMenu } from "../sidebarMenu";
 
 const noticed = new Set<string>();
@@ -76,6 +76,10 @@ export function DirectMessagesSection(props: { visible: boolean; inbox?: boolean
         <Row><Action compact variant="ghost" label="Retry" onPress={refreshDmList} /></Row>
       </Banner>
     </If>
+    <If when={props.inbox && muteError() && muteErrorOrigin() === "dm-inbox" ? muteError() : ""}>
+      {message => <Banner testID="dm-mute-error" tone="danger" variant="inline" message={message()}
+        action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}
+    </If>
     <Each of={dms()} key={dm => dm.id}>
       {dm => <DmItem dm={dm()} inbox={props.inbox} fallback={() => addButton}
         onOpen={() => {
@@ -103,7 +107,7 @@ function DmItem(props: { dm: DirectMessage; inbox?: boolean; fallback: () => Vie
         accessibilityLabel: `More for ${name()}`, testID: `${prefix}-menu:${id()}`,
         ref: node => { menu = node; },
         items: sidebarMenu({ kind: "dm" }, {
-          mute: muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id())),
+          mute: muteItem(`${prefix}-mute:${id()}`, { kind: "dm", dm_id: id() }, dmMuted(id()), props.inbox ? "dm-inbox" : "sidebar"),
           hide: { id: `${prefix}-hide:${id()}`, onPress: () => { failure.set(""); confirming.set(true); } },
         }),
       }} />
