@@ -680,8 +680,8 @@ For a **registered** runner, which can serve several Spaces, follow
 section is about a **dedicated** runner.
 
 Get the Space's runner token from its owner. They issue it with
-`POST /v1/spaces/{sid}/runner-token`, or under **Manage → Runner → Issue
-token** in the desktop app.
+`POST /v1/spaces/{sid}/runner-token`, or under **Space settings → Runner →
+Advanced: Dedicated Token → Issue Dedicated Token** in the desktop app.
 Store it in a mode-600 file and send it over a private channel. Issuing a new
 token rotates it, and any runner still using the old one stops getting
 jobs.

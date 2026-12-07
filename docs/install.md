@@ -226,11 +226,10 @@ the app's own local workspace and only when the installer asked for it.
   `--local-runner` turns it on. An update keeps your previous choice unless
   you pass one of them. Only launchers whose `RELEASE.json` says
   `"local_runner": "installer-marker"` act on the file.
-- **Turn it off** by deleting it: the **Delete…** control under this
-  computer's runner removes the registration from the server and turns it
-  off here. The Space folders on this computer stay. **Set Up** creates a
-  new one. (Since 0.7.0, **Delete Runner…** is in the ⋯ menu on its row
-  under **Your runners**.)
+- **Turn it off** by deleting it: **Delete Runner…** in the ⋯ menu under
+  **This Computer's Runner** removes the registration from the server and
+  turns it off here. The Space folders on this computer stay. **Set Up**
+  creates a new one.
 
 **Settings → Runners → This Computer's Runner** (`57409bb`) shows its name,
 its state and its tools. It's hidden without the launcher (for
@@ -292,7 +291,7 @@ Available since 0.6.3.
     **Attach This Computer's Runner** to attach it. Your Chat uses its own
     default folder in Metro's data folder unless you choose another
     ([how](spaces.md#a-runner-for-your-chat)). It counts as an attachment:
-    with one Space and your Chat, **Always allow** asks every time and MCP
+    with one Space and your Chat, **Allow All** asks every time and MCP
     is off.
 - **Shell mode.** **Settings → Runners → Shell Commands** sets this
   runner's mode: **Deny All**, **Ask Every Time** (the default),
@@ -309,7 +308,7 @@ Available since 0.6.3.
   change anything you can, including other Spaces' folders, your files and
   the network. There's no sandbox for the built-in runner. Keep **Ask every
   time** and **Runner owner** unless you trust every member of the Space
-  with that access. **Ask when Decisions flags it** relies on a model's
+  with that access. **Decisions Checks** relies on a model's
   judgement, which can be wrong.
 - **Stopping.** A command is stopped with everything it started when it
   times out, when the run is stopped, when the runner stops (sign-out or
@@ -463,7 +462,7 @@ A runner only connects out to the server; no port is opened or published.
 ### Then
 
 The runner serves nothing until it's attached: a Space owner picks it in
-**Manage → Runner** ([runners.md](runners.md)). Check and MCP tools need the
+**Space settings → Runner → Choose a Runner** ([runners.md](runners.md)). Check and MCP tools need the
 native runner with `METRO_SANDBOX=docker` ([runner.md](runner.md)).
 
 ## Test builds from GitHub Actions

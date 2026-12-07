@@ -582,14 +582,14 @@ in the runner guidance sent to the model.
 decides whether a command asks first. In your Chat **only you approve**,
 whatever the runner's approver setting says. Neither the runner's owner nor
 an org admin can approve for you. Use **Approve** or **Deny** on the
-approval card in the Chat conversation. **Ask when Decisions flags it** uses your own
+approval card in the Chat conversation. **Decisions Checks** uses your own
 Decisions connection; organization runners can't use it. On an organization
 runner, commands, background tasks and MCP also follow the [organization-runner rule](runner.md#chat-on-an-organization-runner).
 
 **Built-in runner and MCP.** Your Chat counts as one attachment. If your
 Chat is the runner's only attachment, configured, enabled MCP servers
 can work there. With any additional attachment, built-in MCP is off and
-**Always allow** falls back to asking every time.
+**Allow All** falls back to asking every time.
 
 **Who sees what.** The runner's operator can see the folder and everything
 run there. The model that answers your Chat gets what the tools return.

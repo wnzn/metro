@@ -340,7 +340,7 @@ was visible to another member 1–2 ms after the POST, against about
 
 ## Shell command checks
 
-When a runner's shell mode is **Ask when Decisions flags it**
+When a runner's shell mode is **Decisions Checks**
 (`classify`), each `workspace.shell` command gets one Decisions Choice
 before it runs. See [Shell policy](runner.md#shell-policy).
 The [0.6.4 agent tool migration](released-0.6.4.md) doesn't change

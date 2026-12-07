@@ -36,24 +36,26 @@ This page also covers the server settings that operators set behind them.
 
 ## Adding a connection in Settings → Model Connections
 
-As seen in the 0.2.0 Linux candidate:
+In the current source:
 
 - **Your connections** comes first, with each one's capability, whether
   it's your default, whether it's shared, and whether it runs on this
   device or uses a saved key.
-- **Add a connection** then asks:
-  - **For:** All, Chat, Decisions or Embeddings, which narrows the list.
-  - **Provider:** one dropdown of what this server supports, grouped by
-    vendor and searchable (**Search providers**). Each vendor is one row
-    showing how many ways it can be connected and its capabilities. For
-    example, OpenAI is one row with three ways to connect, covering Chat
-    and Embeddings. Vendor marks are bundled with the app (monochrome SVGs
-    from `@lobehub/icons-static-svg`, MIT) and never fetched over the
-    network.
-  - **Connect <vendor>:** the ways to connect that vendor, each with its
-    capability and a **Choose** button. Ways on your device (your own
-    sign-in or key stays on your computer) are preferred. Ways stored on the
-    server use a key encrypted there.
+- **Add Connection** opens one panel:
+  - **Search providers** narrows the list as you type.
+  - A segmented capability filter with six choices: **All**, **Chat**,
+    **Decisions**, **Embeddings**, **Speech to Text** and **Text to Speech**.
+    A capability the server offers no way for is disabled.
+  - **Providers:** one list, grouped by vendor. Pressing a vendor's heading
+    shows only that vendor; **All Providers** brings the rest back. Under
+    each heading is one row for each way to connect it, with a capability
+    badge and a line on where it runs and who pays. For example, OpenAI has
+    three ways to connect, covering Chat and Embeddings. Vendor marks are
+    bundled with the app (monochrome SVGs from `@lobehub/icons-static-svg`,
+    MIT) and never fetched over the network.
+  - Press a row to choose that way; the form for it follows. Ways on your
+    device (your own sign-in or key stays on your computer) are preferred.
+    Ways stored on the server use a key encrypted there.
 
 The ways map to the provider ids below: the `device-*` kinds run on your
 device, and the others are [server-stored API profiles](#server-stored-api-profiles).
@@ -274,7 +276,8 @@ key. The server relays each request to your machine and the answer back.
 > desktop app includes a device bridge that serves device connections while
 > it's open, so there's no separate program or terminal. A packaged smoke of
 > that bridge with the bundled server passed. In the packaged app you pair
-> with **Connect This Device**, and later use **Manage connection**.
+> with **Connect This Device**, and later open the connection's
+> **This Computer…** button.
 > Verified in a packaged Linux build against a local test endpoint
 > ([acceptance](acceptance.md)): you consent before pairing, you never see
 > or enter a device token, only the models you approve are offered, and
@@ -311,7 +314,9 @@ connection's owner can create, replace or revoke it. Creating it again
 replaces the old one, and revoking it or deleting the connection fails that
 connection's pending jobs.
 
-Once paired, the button becomes **Manage connection**. Earlier development
+On a connection that's paired but not served from this computer, the
+button on its row is **Set Up Here**; once this computer serves it, the
+button becomes **This Computer…**. Earlier development
 builds showed a **Set up metro-connector** guide instead. The
 [screenshot](screenshots/settings-device-onboarding.png), retaken on
 2026-11-30 from the source, shows a development build without the launcher right after it
@@ -797,7 +802,7 @@ again at each call. `GET /v1/chat/runner/tools` gives the reason:
 **Approvals.** Chat uses the runner's default mode; there's no separate mode
 for your Chat. You're the only one who can approve. An approval expires
 after 10 minutes, and stopping the turn or changing the runner or folder
-cancels it. **Always allow** on the built-in runner works only while it has
+cancels it. **Allow All** on the built-in runner works only while it has
 exactly one attachment, and your Chat counts as one.
 
 **Network in the Docker sandbox.** Foreground commands have no network.
