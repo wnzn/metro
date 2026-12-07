@@ -65,7 +65,7 @@ export function DirectorySearch(props: {
       onSubmit={() => { if (!busy()) pick(users().find(p => p.id === term()) ?? users()[0]); }} onCancel={props.onCancel} />
     <If when={problem()}>
       <Label color="warning" variant="caption" testID="directory-error">{problem()}</Label>
-      <Row><Action compact label="Retry search" variant="ghost" disabled={props.disabled} onPress={() => retry.set(untracked(retry) + 1)} /></Row>
+      <Row><Action compact label="Retry Search" variant="ghost" disabled={props.disabled} onPress={() => retry.set(untracked(retry) + 1)} /></Row>
     </If>
     <Each of={users()} key={person => person.id}>
       {person => <NavItem testID={`directory-person:${person().id}`}
@@ -79,7 +79,7 @@ export function DirectorySearch(props: {
       <Label variant="caption" color="muted">No people match</Label>
     </If>
     <If when={!busy() && !problem() && next()}>
-      <Row><Action compact label="More people" variant="ghost" disabled={props.disabled}
+      <Row><Action compact label="More People" variant="ghost" disabled={props.disabled}
         onPress={() => { if (controller && next() && !busy()) void load(controller, term(), next()); }} /></Row>
     </If>
   </Column>;
