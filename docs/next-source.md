@@ -70,3 +70,18 @@ keeps the stable id for identity.
   server) so the app can look the name up.
 - A thread's result mirrored into its parent room reads as that agent's
   reply, with the agent's name, instead of "agent" with a raw "thread" badge.
+
+## Settings and Space settings
+
+- **Settings** ([settings](settings.md)): **Model Choices** has one **Save**
+  and **Revert** footer for routing, conversation summaries and the media
+  model, and leaving the page or closing Settings with unsaved changes asks
+  **Discard Unsaved Changes?** (**Keep Editing** or **Discard Changes**).
+  **Personal Chat** groups personal Chat opt-ins with its workspace, runner
+  and tools, and **Agent Browser** has its own page under **You**.
+- **Space settings** ([spaces](spaces.md#spaces-and-members)): closing the
+  window (**Esc**, the backdrop or the close button) or switching pages with
+  unsaved agent edits asks **Discard Unsaved Changes?**. An agent's picture
+  is applied when you save the agent, not when you choose it, and **Done**
+  on a runner token you haven't copied asks before discarding it
+  (**Discard Token**).

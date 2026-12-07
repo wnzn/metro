@@ -211,7 +211,7 @@ export function deviceStatusText(connectionId: string): string {
     const here = localConnections()[connectionId];
     if (!st) return "Checking whether its device is online…";
     if ("error" in st) return `Couldn't check its device: ${st.error}`;
-    if (!st.paired) return "No computer is paired yet. Press Set up on this computer.";
+    if (!st.paired) return "No computer is paired yet. Press Set Up Here.";
     const seen = st.lastSeenSecs === null ? "" : ` Last seen ${ago(st.lastSeenSecs)}.`;
     if (here) return st.online ? `This computer serves it (${localBadge(here).label.toLowerCase()}).${seen}` : `Paired with this computer, which isn't serving it now (${localBadge(here).label.toLowerCase()}).${seen}`;
     return st.online ? `Another computer serves it.${seen}` : `Paired with another computer, which isn't serving it now.${seen}`;

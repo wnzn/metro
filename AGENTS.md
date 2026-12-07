@@ -91,6 +91,13 @@ The rules describe the current source. For the published changes, see
   Sidebar and Pages list rows share a permission-filtered menu model:
   Rename… and Change icon…, Mute / Unmute, Archive / Unarchive, then
   any item-specific actions and separated Delete… or Leave Space….
+  Each Space room and each Space thread (agent-made or reply) also has
+  one ⋯ menu in its header, built by `roomMenuItems` from that same model
+  as the sidebar rows, so permissions and order are identical. A room
+  header offers Rename…, Change icon…, Mute / Unmute, Archive /
+  Unarchive and Delete… (owner only, never the last top-level room); a
+  thread header leaves out Rename… and offers Change icon…, Mute / Unmute, Archive / Unarchive
+  and Delete… (owner only).
   The More button is keyboard reachable; optional quick actions only
   show with a fine pointer and aren't focus stops on touch.
 - **Deleting a Space** is permanent, owner-only and needs the Space's exact
@@ -236,6 +243,11 @@ The rules describe the current source. For the published changes, see
   and writes a `steered` marker (never a message, history or indexed).
   Anything not delivered when the run ends starts as it would have.
   Inboxes are memory only.
+- **Stop and Retry in the feed.** A Space run's activity row shows Stop
+  while it works; a Stop or Retry error appears inline on that row. Only
+  the run's initiator sees Retry, on a failed or cancelled room run with a
+  retryable trigger message (never a task-wake run); it starts a fresh run
+  with fresh routing, like Retry in the inspector's Runs tab.
 - **Agent replies** are stored whole in Space rooms and threads, personal
   Chat and Chat threads, and Page conversations. A thread's result is
   mirrored whole into its parent room. Don't apply `max_event_text` to
@@ -429,7 +441,7 @@ The rules describe the current source. For the published changes, see
   Space's default. A stale or unusable choice fails visibly and never falls
   back. Chat jobs require `folders_v1` even with no choice. A dedicated
   runner refuses every Chat job.
-  Settings → Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
+  Settings → Personal Chat controls `workspace.list`, `.read`, `.write`, `.shell`,
   MCP, `skill.read` and `workspace.tasks` (on by default), and individual MCP
   servers and skills. Switches never grant unsupported tools and persist
   across detaching. Chat has no `workspace.check` or agent-thread management
@@ -457,7 +469,9 @@ The rules describe the current source. For the published changes, see
   anchor stays as a tombstone while its thread exists. Scheduled prompts
   target the main Chat only.
 - **Metro in Chat** can read and act as the user in their eligible Spaces.
-  The per-account switch is on by default but gated on showing the notice,
+  Its switch and per-Space exclusions are the Spaces in Chat groups of
+  Settings → Personal Chat (the old Metro in Chat page; `metro-chat` opens
+  it). The per-account switch is on by default but gated on showing the notice,
   with per-Space exclusions and live access checks. Space content read goes
   to the model answering Chat, visible to a shared connection's owner.
   Posts go directly as the user, marked `via Metro`, only to a Space named
@@ -673,7 +687,8 @@ The rules describe the current source. For the published changes, see
   - A result with no text excerpt is never labelled reranked by Decisions,
     because Decisions is text only. Files are opened only through an
     authenticated request that runs the access check again.
-- **Scheduled prompts** run once or on a recurrence, in the creator's
+- **Scheduled prompts** (the Scheduled Prompts page; Scheduled tasks
+  until 0.7.5) run once or on a recurrence, in the creator's
   personal Chat or in a Space room, dispatched by the server in an IANA
   time zone. Each occurrence is dispatched at most once, across restarts
   too. On every trigger the server rechecks the creator's membership and
@@ -775,7 +790,7 @@ The rules describe the current source. For the published changes, see
   `browser_approval_resolved` run activity (never messages, history or
   indexed), answered in the app's Web tab as a relayed job within 10
   minutes; pending ones expire at restart. **Browser settings…** on the
-  card opens Settings → Web Search → Agent Browser without answering it.
+  card opens Settings → Agent Browser without answering it.
 - Addresses: public HTTPS, or HTTP(S) on an allowed private address
   (recognized IPs and hostnames, no DNS); public HTTP, other schemes and
   userinfo are refused. The address field and `browser_open` accept bare
@@ -1120,8 +1135,10 @@ The rules describe the current source. For the published changes, see
     conversation, then context after new messages (at most every 10 s) and
     run ends, usage after run ends, and the runner or web device on return
     to the app. A room reads `/v1/runs?space_id=&room_id=` for its
-    active-run count on open, after event changes (at most every 5 s) and
-    on return; it polls the full runs list only while its Runs tab is open.
+    active-run count on open, after event changes (at most every 5 s), on
+    return and shortly (250 ms) after any run ends, so a feed's Retry
+    appears at once; each such read also updates the run list the feed
+    uses. It polls the full runs list only while its Runs tab is open.
     Nothing refreshes while the app isn't in use (`lifecycle()`).
   - Escape closes the checklist, then a thread pane, then the inspector.
     Compact now is the `/compact` command without a focus and never touches
@@ -1177,6 +1194,21 @@ The rules describe the current source. For the published changes, see
   descriptions, help and status use sentence case. CI runs
   `apps/desktop/dev/check-settings-labels.mjs`; maintain its coverage
   when adding pages or label forms.
+  - Settings → You holds Profile, Model Connections, Model Choices,
+    Personal Chat (`chat`; the old `metro-chat` alias opens it: Spaces in
+    Chat, Allow Web Search in Personal Chat, Allow the Browser in Personal
+    Chat and the Chat runner and tools), Agent Browser (`browser`; the old
+    `websearch-browser` alias opens it: policy, Local and Private Sites,
+    saved sites and per-Space overrides, listed only for Spaces that have
+    one, plus Add Space Override), Notifications and Runners. This Computer
+    (This Browser on the web) holds only Web Search and Appearance.
+  - Model Choices has one footer Save and Revert for routing, summaries
+    and the media model (changing or clearing an indexed media model asks
+    first). Leaving Model Choices or closing Settings with unsaved changes
+    asks Discard Unsaved Changes?; Space settings asks the same on Esc, the
+    backdrop, a page switch or Cancel with unsaved agent edits. An agent's
+    picture is sent when the agent is saved, never on choosing it, and Done
+    on a runner token not yet copied asks before discarding it.
 - **Themes and code.** Settings → Appearance → Theme starts with Metro’s
   built-in theme. JSON themes are versioned, allow only keys from
   `theme/theme.json` in their groups, and layer over Metro's defaults.

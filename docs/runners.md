@@ -295,6 +295,20 @@ workspaces live in a named Docker volume.
 > ([deploy.md](deploy.md#release-files-and-images)). Contributors can build
 > the same image themselves ([development.md](development.md#images-and-binaries)).
 
+The desktop app shows the same steps after you add a runner: a selector
+with **Linux**, **Docker Run** and **Docker Compose** (a fourth choice,
+**Cloud · Coming Soon**, is disabled), then numbered, copyable steps that never
+contain the credential. Docker Run: **1. Create the Environment File**
+(`install -m 600 /dev/null runner.env`), **2. Add the Runner Token** (open the
+file in an editor and replace the placeholder), **3. Start the Runner**,
+**4. Attach the Runner**. Docker Compose has **3. Save the Compose File**,
+**4. Start the Runner** and **5. Attach the Runner**. The Linux choice
+downloads the release archive, creates a `runner.token` file the same way,
+starts the runner, then attaches it. The manual steps below reach the same
+result with a prompt instead of an editor
+(`apps/desktop/src/ui/runnerInstall.tsx`). The app's last step says Space
+owners attach it from **Space settings › Runner**.
+
 You need Docker, `bash`, and Linux ≥ 5.6 (the kernel inside Docker Desktop's
 VM also counts), because the runner confines file access with `openat2`. It
 checks this at startup and refuses to run on an older kernel.
@@ -390,14 +404,13 @@ source, so it's contributor tooling
 ### 5. Attach it to a Space
 
 [Settings → Runners](screenshots/settings-runners.png) lists the runners you
-can see. A Space's [Manage view](screenshots/settings-space-runner.png) shows
-which runner that Space uses, and its folder on the runner. (Both
-screenshots show Metro 0.7.0, where the Manage view is
-**Space settings → Runner**, and the screenshot shows a Space with a
-dedicated runner.)
+can see. A Space's [Runner page](screenshots/settings-space-runner.png) (**Space
+settings → Runner**) shows which runner that Space uses, and its folder on the
+runner. (Both screenshots show Metro 0.7.0, and the second shows a Space with
+a dedicated runner.)
 
-As the Space's owner, open the Space's **Manage** view and click **Attach**
-next to the registered runner, or call `PUT /v1/spaces/{sid}/runner` with
+As the Space's owner, open **Space settings → Runner**, and under **Choose a
+Runner** click **Attach** next to the registered runner, or call `PUT /v1/spaces/{sid}/runner` with
 `{"runner_id"}`. Attaching replaces any other registered runner. A Space with a dedicated token must revoke it
 first, because a Space uses at most one runner.
 

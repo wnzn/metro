@@ -512,7 +512,7 @@ export async function createConnection(body: NewProviderConnection, opts: { fetc
     if (device && packaged()) {
       // In-app setup: nothing is issued until the user agrees to pair this computer.
       if (onProvidersPage()) reveal({ kind: "device", reason: "created", connectionId: created.id, connectionName: created.name, providerId: created.providerId, token: null });
-      else providerNotice.set(`“${created.name}” was added. Open it and press Set up on this computer.`);
+      else providerNotice.set(`“${created.name}” was added. Open it and press Set Up Here.`);
       void loadDeviceStatus(created.id);
     } else if (device) {
       try {

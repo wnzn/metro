@@ -239,6 +239,11 @@ Open [Space settings](released-0.5.0.md#space-settings) from the room
 header or sidebar menu. Metro 0.5.0 groups **General**, **Members**,
 **Runner**, **Agents**, and **Your Preferences** in one window.
 
+**In the source, not released:** closing that window or switching pages with
+unsaved agent edits asks **Discard Unsaved Changes?**. An agent's picture is
+applied when you press save on the agent, and **Done** on a token you haven't
+copied asks before it's discarded.
+
 ## Messages and addressing
 
 See [desktop mentions](released-0.5.0.md#mentions-in-rooms-and-threads),
@@ -560,7 +565,7 @@ clients hide them.
 
 **Since Metro 0.7.5.** Attach one supporting runner to
 your Chat and its agent can work in its own default folder. Do it in
-[Settings → Chat](settings.md#your-chats-runner-and-tools), or use the API
+[Settings → Personal Chat](settings.md#your-chats-runner-and-tools), or use the API
 below.
 
 - **Which runner.** Your own personal runner (the built-in one included) or
@@ -598,14 +603,14 @@ in the runner guidance sent to the model.
 decides whether a command asks first. In your Chat **only you approve**,
 whatever the runner's approver setting says. Neither the runner's owner nor
 an org admin can approve for you. Use **Approve** or **Deny** on the
-approval card in the Chat conversation. **Ask when Decisions flags it** uses your own
+approval card in the Chat conversation. **Decisions Checks** uses your own
 Decisions connection; organization runners can't use it. On an organization
 runner, commands, background tasks and MCP also follow the [organization-runner rule](runner.md#chat-on-an-organization-runner).
 
 **Built-in runner and MCP.** Your Chat counts as one attachment. If your
 Chat is the runner's only attachment, configured, enabled MCP servers
 can work there. With any additional attachment, built-in MCP is off and
-**Always allow** falls back to asking every time.
+**Allow All** falls back to asking every time.
 
 **Who sees what.** The runner's operator can see the folder and everything
 run there. The model that answers your Chat gets what the tools return.
