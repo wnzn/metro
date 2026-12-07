@@ -153,9 +153,9 @@ test("a revoked Documents & media model is shown as unavailable until explicitly
   expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
   await app.press("id:library-model-clear");
   expect(w.l.settings.get("alice")).toBe(revoked);
-  await app.press("id:library-model-save");
-  await app.waitFor("id:library-model-save:warning >> text:/removes your Documents & media index/");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.waitFor("id:routing-save:warning >> text:/removes your Documents & media index/");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-notice");
   const writes = lib(w, GUARDED_SELECTION, "PUT");
   expect(writes).toHaveLength(1);
@@ -176,11 +176,11 @@ test("cancelling a replacement or clear sends no PUT and preserves the person's 
   for (const choice of [replacement, "none"]) {
     await app.press("id:library-model-picker");
     await app.press(`id:library-model-picker:${choice}`);
-    await app.press("id:library-model-save");
-    await app.waitFor("id:library-model-save:warning >> text:/not your files or anyone else's index/");
+    await app.press("id:routing-save");
+    await app.waitFor("id:routing-save:warning >> text:/not your files or anyone else's index/");
     expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
-    await app.press("id:library-model-save:cancel");
-    await app.waitFor("id:library-model-save:panel", { state: "gone" });
+    await app.press("id:routing-save:cancel");
+    await app.waitFor("id:routing-save:panel", { state: "gone" });
     expect(lib(w, GUARDED_SELECTION, "PUT")).toHaveLength(0);
     expect(lib(w, LEGACY_SELECTION, "PUT")).toHaveLength(0);
     expect(w.l.settings.get("alice")).toBe(current);
@@ -189,8 +189,8 @@ test("cancelling a replacement or clear sends no PUT and preserves the person's 
   // Confirming a replacement explicitly clears the index, with no new work sent.
   await app.press("id:library-model-picker");
   await app.press(`id:library-model-picker:${replacement}`);
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-notice");
   expect(w.l.settings.get("alice")).toBe(replacement);
   expect(w.l.index.has("alice")).toBe(false);
@@ -263,7 +263,7 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   const b = await signIn(w);
   await openModelChoices(b);
   await chooseModel(b, beta);
-  await b.press("id:library-model-save");
+  await b.press("id:routing-save");
   await b.waitFor("id:library-model-notice");
   await b.press("id:settings-close");
   await openLibrary(b);
@@ -276,10 +276,10 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   };
   await indexFromB();
 
-  await a.press("id:library-model-save");
+  await a.press("id:routing-save");
   await a.waitFor("id:library-model-conflict >> text:/changed elsewhere/");
   await a.waitFor("text:Saved: Beta model.");
-  expect(a.shows("id:library-model-save")).toBe(false); // draft was discarded, not retried
+  expect(a.enabled("id:routing-save")).toBe(false); // draft was discarded, not retried
   expect(w.l.selectionConflicts).toBe(1);
   expect(w.l.settings.get("alice")).toBe(beta);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -291,20 +291,20 @@ test("two windows: a stale first save and a stale confirmed clear preserve the o
   // A opens a clear confirmation for Beta, but B replaces the model and
   // indexes before A confirms. That confirmation isn't consent for Alpha.
   await chooseModel(a, "none");
-  await a.press("id:library-model-save");
-  await a.waitFor("id:library-model-save:confirm");
+  await a.press("id:routing-save");
+  await a.waitFor("id:routing-save:confirm");
   await openModelChoices(b);
   await chooseModel(b, alpha);
-  await b.press("id:library-model-save");
-  await b.press("id:library-model-save:confirm");
+  await b.press("id:routing-save");
+  await b.press("id:routing-save:confirm");
   await b.waitFor("id:library-model-notice");
   await b.press("id:settings-close");
   await indexFromB();
-  await a.press("id:library-model-save:confirm");
+  await a.press("id:routing-save:confirm");
   await a.waitFor("id:library-model-conflict >> text:/draft was discarded/");
   await a.waitFor("text:Saved: Alpha model.");
-  expect(a.shows("id:library-model-save:panel")).toBe(false);
-  expect(a.shows("id:library-model-save")).toBe(false);
+  expect(a.shows("id:routing-save:panel")).toBe(false);
+  expect(a.enabled("id:routing-save")).toBe(false);
   expect(w.l.selectionConflicts).toBe(2);
   expect(w.l.settings.get("alice")).toBe(alpha);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -340,8 +340,8 @@ test("an older server or a missing guarded route never falls back to a legacy me
   await app.press("id:settings-close");
   await openModelChoices(app);
   await chooseModel(app, next);
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-error >> text:/couldn't confirm/");
   expect(w.l.settings.get("alice")).toBe(old);
   expect(w.l.index.get("alice")?.has(file.id)).toBe(true);
@@ -407,11 +407,12 @@ test("an unchanged reload after a lost save acknowledgement keeps Index and Sear
   await openModelChoices(app);
   await chooseModel(app, beta);
   w.l.loseSelectionAck = true;
-  await app.press("id:library-model-save");
-  await app.press("id:library-model-save:confirm");
+  await app.press("id:routing-save");
+  await app.press("id:routing-save:confirm");
   await app.waitFor("id:library-model-error >> text:/couldn't confirm/");
   expect(w.l.settings.get("alice")).toBe(alpha);
   await app.press("id:settings-close");
+  if (app.shows("id:settings-unsaved-guard")) await app.press("id:settings-unsaved-discard");
   await openLibrary(app);
   await app.waitFor("id:library-media-paused");
   await app.press(`id:library-actions:${file.id}`);

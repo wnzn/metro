@@ -442,3 +442,26 @@ test("in the narrowest window routing consent, Save and the runner controls stay
   expect(app.shows("id:add-runner")).toBe(true);
   expect(app.shows("text:You'll get its token once, with the steps to start it.")).toBe(true);
 });
+
+test("switching tabs or closing Settings asks before discarding an unsaved Model Choices draft", async () => {
+  const { f } = routingWorld();
+  const app = await signIn(f, "alice");
+  await settings(app, "routing");
+  await app.waitFor("id:routing-enabled");
+  await app.press("id:routing-enabled");
+  await app.waitFor("id:routing-unsaved");
+
+  // Switching to another Settings tab asks first; Keep Editing preserves the draft.
+  await app.press("id:nav-settings:profile");
+  await app.waitFor("id:settings-unsaved-guard");
+  await app.press("id:settings-unsaved-keep");
+  await app.waitFor("id:settings-unsaved-guard", { state: "gone" });
+  expect(app.shows("id:routing-settings")).toBe(true);
+  expect(app.shows("id:routing-unsaved")).toBe(true);
+
+  // Closing Settings also asks; Discard Changes leaves and drops the draft.
+  await app.press("id:settings-close");
+  await app.waitFor("id:settings-unsaved-guard");
+  await app.press("id:settings-unsaved-discard");
+  await app.waitFor("id:settings-dialog", { state: "gone" });
+});

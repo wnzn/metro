@@ -77,7 +77,7 @@ test("Model choices offers personal media models and discloses data flow; saving
 
   await app.press("id:library-model-picker");
   await app.press("text:My EG2 · google/embeddinggemma-2"); // the option, not the connection's row
-  await app.press("id:library-model-save");
+  await app.press("id:routing-save");
   await app.waitUntil(() => lib(w, GUARDED_SELECTION, "PUT").length === 1);
   expect(lib(w, GUARDED_SELECTION, "PUT")[0]!.body).toBe(JSON.stringify({
     embedding_id: own, expected_embedding_id: null, expected_selection_revision: String(selectionRevision),

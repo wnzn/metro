@@ -539,6 +539,12 @@ function MediaSaveStatus() {
     action={<Action label="Reload Media Model" disabled={savingModel() || modelsLoading()} onPress={() => void loadModels()} />} />;
 }
 
+export async function saveMediaModelFromSettings(confirmed?: { previous: string; next: string | null }): Promise<boolean> {
+  const saved = await saveModel(confirmed);
+  if (saved && savedModelId()) mediaModelAsked.set(false);
+  return saved;
+}
+
 export function MediaModelSaveBar(props: { separate?: boolean }) {
   const dirty = () => modelDraft() !== savedModelId();
   const disabled = () => !dirty() || !mediaActionsReady() || (modelDraft() !== null && !draftModel());
