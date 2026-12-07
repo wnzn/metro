@@ -95,10 +95,14 @@ for Metro in Chat, like writing its name.
 
 In a top-level Space room, **Reply** opens a thread anchored to that
 message. The same message always opens the same thread. Use the reply
-count under the message to return to it. In a thread, **Reply** quotes a
-message there without creating another thread. Anchored reply threads
-inherit membership and the runner from the Space and don't post results
-back to the parent room. They are separate from agent-created threads.
+count under the message to return to it. On wide windows the thread pane
+sits beside the room and the room's own composer stays usable alongside
+it, each keeping its own draft; on narrow windows where the thread covers
+the room, the thread offers **Close thread to post in #room**. In a
+thread, **Reply** quotes a message there without creating another thread.
+Anchored reply threads inherit membership and the runner from the Space
+and don't post results back to the parent room. They are separate from
+agent-created threads.
 
 A text reply to an agent's message explicitly asks that agent even if
 classification is off. Remove the **Replying to** recipient chip to keep
