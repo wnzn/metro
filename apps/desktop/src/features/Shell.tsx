@@ -1,5 +1,5 @@
-import { cleanup, effect, keymap, untracked } from "nsh";
-import { activeChatThreadId, activeRoomId, activeSpaceId, mainPlace, me, openSettings, replyPane, settingsOpen, spaces } from "../store";
+import { announce, cleanup, effect, keymap, untracked } from "nsh";
+import { actionError, activeChatThreadId, activeRoom, activeRoomId, activeSpaceId, mainPlace, me, notice, openSettings, replyPane, settingsOpen, spaces, status } from "../store";
 import { refreshPages } from "../pagesState";
 import { Action, AppTopBar, Banner, Column, compactWidth, modalOpen, PanelToggle, Surface } from "../ui";
 import { ChatHeaderActions, ChatHeaderTitle, ChatView } from "./ChatView";
@@ -90,6 +90,17 @@ export function Shell() {
     if (origin === "pages-home" && mainPlace() === "pages") return "";
     return msg;
   };
+  // Screens without a composer (Library, Pages, Archive, Scheduled tasks, DM,
+  // Search, and a Space with no active room) surface actionError/notice here.
+  const composerVisible = () => mainPlace() === "chat" || (mainPlace() === "space" && !!activeRoom());
+  const topActionError = () => !composerVisible() && mainPlace() !== "space" && status().phase !== "retrying" ? actionError() : null;
+  const topNotice = () => !composerVisible() && !topActionError() ? notice() : null;
+  let lastAnnounced = "";
+  effect(() => {
+    const msg = topActionError() ?? topNotice() ?? "";
+    if (msg && msg !== lastAnnounced) announce(msg);
+    lastAnnounced = msg;
+  });
   return (
     <Surface variant="app" testID="workspace">
       <Sidebar mode={navigationMode()} />
@@ -105,6 +116,14 @@ export function Shell() {
           search={<TopSearch />}
           collapseSearchBelow={searchRoom()}
         />
+        <If when={topActionError()}>
+          {message => <Banner testID="action-error" tone="danger" message={message()}
+            action={<Action compact label="Dismiss" onPress={() => actionError.set(null)} />} />}
+        </If>
+        <If when={topNotice()}>
+          {message => <Banner testID="notice" tone="system" message={message()}
+            action={<Action compact label="Dismiss" onPress={() => notice.set(null)} />} />}
+        </If>
         <If when={topMuteError()}>
           {message => <Banner testID="app-mute-error" tone="danger" message={message()}
             action={<Action compact label="Dismiss" onPress={clearMuteError} />} />}

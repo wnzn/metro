@@ -1078,11 +1078,12 @@ function publishCreatedSpace(space: Space, request: number): boolean {
 }
 
 type CreateSpaceOptions = {
-  formIsCurrent: () => boolean;
-  attachRunner: (space: Space, scope: {
+  formIsCurrent?: () => boolean;
+  attachRunner?: (space: Space, scope: {
     mayAttach: () => boolean;
     mayShowOutcome: () => boolean;
   }) => Promise<void>;
+  onError?: (message: string) => void;
 };
 
 // Also catches a modal opened and closed while creating or checking the runner.
@@ -1094,7 +1095,9 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
   const c = client;
   if (!c || creatingSpace()) return false;
   if (!name) {
-    actionError.set("Space name can't be empty.");
+    const message = "Space name can't be empty.";
+    if (options?.onError) options.onError(message);
+    else actionError.set(message);
     return false;
   }
   const ok = guard();
@@ -1107,7 +1110,7 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
   const captureForm = () => {
     // Publishing the first Space can unmount onboarding. Check the actual
     // submitting form before that expected transition, not after the read.
-    fromOriginalForm = stillHere() && source === createSpaceContext && !!options?.formIsCurrent();
+    fromOriginalForm = stillHere() && source === createSpaceContext && !!options?.formIsCurrent?.();
   };
   batch(() => {
     creatingSpace.set(true);
@@ -1148,7 +1151,7 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
     // Returning to the same Space can show a missing attachment, but cannot
     // revive consent invalidated by a move or dialog.
     const mayShowOutcome = () => spaceOK() && basePlace() === "space" && view() === "room" && activeSpaceId() === space.id;
-    if (options && mayShowOutcome()) {
+    if (options?.attachRunner && mayShowOutcome()) {
       await options.attachRunner(confirmed, {
         mayAttach: () => fromOriginalForm && navigation === navigationGeneration && createSpaceContext === expectedContext &&
           mayShowOutcome() && !newerSpaceDenial(space.id, verifiedSpaceRequest(space.id)),
@@ -1160,7 +1163,10 @@ export async function createSpace(nameInput: string, options?: CreateSpaceOption
     if (!ok()) return false;
     if (error instanceof ApiError && error.kind === "auth") disconnect(error.message);
     else if (created) return true; // a follow-up failure doesn't undo the POST
-    else if (stillHere()) handleActionError(error, "Could not create the Space");
+    else if (stillHere()) {
+      if (options?.onError) options.onError(describe(error, "Could not create the Space"));
+      else handleActionError(error, "Could not create the Space");
+    }
     return false;
   } finally {
     if (ok()) creatingSpace.set(false);
@@ -1451,13 +1457,15 @@ export async function openReplyThread(event: RoomEvent): Promise<boolean> {
   }
 }
 
-export async function createRoom(nameInput: string): Promise<boolean> {
+export async function createRoom(nameInput: string, options?: { onError?: (message: string) => void }): Promise<boolean> {
   const name = nameInput.trim();
   const c = client;
   const sid = activeSpaceId();
   if (!c || !sid || creatingRoom()) return false;
   if (!name) {
-    actionError.set("Room name can't be empty.");
+    const message = "Room name can't be empty.";
+    if (options?.onError) options.onError(message);
+    else actionError.set(message);
     return false;
   }
   const ok = guard(sid);
@@ -1480,7 +1488,13 @@ export async function createRoom(nameInput: string): Promise<boolean> {
     kick();
     return true;
   } catch (error) {
-    if (ok()) handleActionError(error, "Could not create the room", sid);
+    if (ok()) {
+      if (options?.onError && !(error instanceof ApiError && error.kind === "auth") && !isAccessDenial(error)) {
+        options.onError(describe(error, "Could not create the room"));
+      } else {
+        handleActionError(error, "Could not create the room", sid);
+      }
+    }
     return false;
   } finally {
     if (ok()) creatingRoom.set(false);

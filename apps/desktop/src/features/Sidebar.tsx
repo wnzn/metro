@@ -422,9 +422,17 @@ function roomActions(sid: string, room: Room) {
 function RoomTree() {
   const adding = signal(false);
   const name = signal("");
+  const formError = signal("");
   const submit = async () => {
-    if (await createRoom(name())) {
+    if (!name().trim()) {
+      formError.set("Room name can't be empty.");
+      announce("Room name can't be empty.");
+      return;
+    }
+    formError.set("");
+    if (await createRoom(name(), { onError: (msg) => { formError.set(msg); announce(msg); } })) {
       name.set("");
+      formError.set("");
       adding.set(false);
     }
   };
@@ -460,10 +468,15 @@ function RoomTree() {
         }
       >
         <Column padX={2} padY={1} gap={2}>
-          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()} onChange={name.set} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <Field testID="new-room-name" accessibilityLabel="New room name" value={name()}
+            onChange={(next) => { formError.set(""); name.set(next); }} placeholder="Room name" autoFocus maxLength={80} onSubmit={() => void submit()} />
+          <If when={formError()}>
+            {(message) => <Label variant="caption" color="danger" testID="new-room-error">{message()}</Label>}
+          </If>
           <Row gap={2}>
-            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()} variant="primary" onPress={() => void submit()} />
-            <Action label="Cancel" variant="ghost" onPress={() => adding.set(false)} />
+            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()}
+              disabled={!name().trim()} variant="primary" onPress={() => void submit()} />
+            <Action label="Cancel" variant="ghost" onPress={() => { formError.set(""); adding.set(false); }} />
           </Row>
         </Column>
       </If>
