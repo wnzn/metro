@@ -92,7 +92,7 @@ test("Space access settings save switches and exclusions, but never acknowledge 
   const app = await launch(f, 780);
   expect(app.shows("id:chat-spaces-notice")).toBe(false);
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:metro-chat");
+  await app.press("id:nav-settings:chat");
   await app.waitFor("id:metro-chat-space:acme");
   expect(app.enabled("id:metro-chat-space:acme")).toBe(false);
   expect(f.saves).toHaveLength(0);
@@ -132,7 +132,7 @@ test("a refused exclusion does not replay or keep stale Space access in Settings
   const f = setup({ notice_shown: true });
   const app = await launch(f, 780, true);
   await app.press("id:nav-settings");
-  await app.press("id:nav-settings:metro-chat");
+  await app.press("id:nav-settings:chat");
   await app.waitUntil(() => app.enabled("id:metro-chat-space:side"));
   f.state.spaces.get("side")!.members.delete("alice");
   await app.press("id:metro-chat-space:side");

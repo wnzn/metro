@@ -217,7 +217,7 @@ function ApprovalCard(props: { request: ApprovalRequest }) {
         </ActionBar>
         <Row>
           <Action label="Browser settings…" variant="ghost" compact edgeAligned testID={`browser-approval-settings:${id()}`}
-            onPress={() => openSettings("websearch-browser")} />
+            onPress={() => openSettings("browser")} />
         </Row>
       </Column>
     </Banner>

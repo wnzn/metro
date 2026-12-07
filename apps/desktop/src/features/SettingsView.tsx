@@ -8,20 +8,21 @@
 // Each page owns its scroll area and loads its data when opened
 // (src/settings.ts, src/routing.ts).
 
+import { signal } from "nsh";
 import type { JSX } from "nsh";
 import { isWebApp } from "../platform";
 import { closeSettings, enableSettingsExtension, openSettings, settingsExtensionAvailable, settingsOpen, settingsSection } from "../store";
 import type { SettingsExtension, SettingsSection } from "../store";
-import { Column, compactWidth, Divider, IconButton, Label, Modal, ModalNav, ModalNavSection, ModalTab, ModalTabRow, PanelToggle, RailButton, Row, settingsPanel, Spacer, Surface } from "../ui";
+import { Action, ActionBar, Column, compactWidth, Divider, IconButton, Label, Modal, ModalNav, ModalNavSection, ModalTab, ModalTabRow, PanelToggle, RailButton, Row, settingsPanel, Spacer, Surface } from "../ui";
 import type { IconName } from "../ui";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { AgentBrowserPage } from "./BrowserSettings";
 import { ConnectionBanner } from "./Conversation";
 import { MonitoringSettings } from "./MonitoringSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { ProfileSettings } from "./profile/ProfileSettings";
 import { ProvidersSettings } from "./ProvidersSettings";
-import { ModelChoicesSettings } from "./ModelChoicesSettings";
-import { MetaSettings } from "./meta/MetaSettings";
+import { modelChoicesDirty, ModelChoicesSettings } from "./ModelChoicesSettings";
 import { RunnersSettings } from "./RunnersSettings";
 import { ChatSettings } from "./chatRunner/ChatSettings";
 import { SpeechToTextSettings, TextToSpeechSettings } from "./voice/VoiceSettings";
@@ -40,10 +41,10 @@ const GROUPS: readonly { id: string; label: string; pages: readonly Page[] }[] =
     { section: "profile", label: "Profile", icon: "person" },
     { section: "connections", label: "Model Connections", icon: "providers", hook: "providers" },
     { section: "models", label: "Model Choices", icon: "routing", hook: "routing" },
-    { section: "metro-chat", label: "Metro in Chat", icon: "chat" },
+    { section: "chat", label: "Personal Chat", icon: "chat" },
+    { section: "browser", label: "Agent Browser", icon: "globe" },
     { section: "notifications", label: "Notifications", icon: "bell" },
     { section: "runners", label: "Runners", icon: "runner" },
-    { section: "chat", label: "Chat", icon: "file" },
   ] },
   { id: "voice", label: "Voice", pages: [
     { section: "speech-to-text", label: "Speech to Text", icon: "mic" },
@@ -68,15 +69,53 @@ const visible = (pages: readonly Page[]) => pages.filter((p) => !isExtension(p.s
 export const settingsPageDot = (section: SettingsSection) => isExtension(section) ? extensions[section]?.dot?.() : undefined;
 const tabHook = (page: Page) => page.hook ?? page.section; // keep existing automation hooks
 
+type PendingLeave = { kind: "close" } | { kind: "section"; section: SettingsSection };
+const pendingLeave = signal<PendingLeave | null>(null);
+const hasUnsavedDraft = () => settingsSection() === "models" && modelChoicesDirty();
+
+function requestSection(section: SettingsSection) {
+  if (section === settingsSection()) return;
+  if (hasUnsavedDraft()) pendingLeave.set({ kind: "section", section });
+  else openSettings(section);
+}
+
+function requestClose() {
+  if (hasUnsavedDraft()) pendingLeave.set({ kind: "close" });
+  else {
+    pendingLeave.set(null);
+    closeSettings();
+  }
+}
+
+function confirmDiscard() {
+  const next = pendingLeave();
+  pendingLeave.set(null);
+  if (!next) return;
+  if (next.kind === "close") closeSettings();
+  else openSettings(next.section);
+}
+
 /** The Settings modal. Mounted once by the Shell; shown while Settings is open. */
 export function SettingsModal() {
   return (
-    <Modal open={settingsOpen()} size="form" title="Settings" onClose={closeSettings} testID="settings-dialog">
-      {/* Unmounted while closed: a typed key or a half-filled form never outlives the modal. */}
-      <If when={settingsOpen()}>
-        <SettingsContent />
-      </If>
-    </Modal>
+    <>
+      <Modal open={settingsOpen()} size="form" title="Settings" guardDismiss={hasUnsavedDraft()} onClose={requestClose} testID="settings-dialog">
+        {/* Unmounted while closed: a typed key or a half-filled form never outlives the modal. */}
+        <If when={settingsOpen()}>
+          <SettingsContent />
+        </If>
+      </Modal>
+      <Modal open={settingsOpen() && !!pendingLeave()} size="compact" title="Unsaved Changes" testID="settings-unsaved-guard" onClose={() => pendingLeave.set(null)}>
+        <Column pad={4} gap={3}>
+          <Label heading variant="title">Discard Unsaved Changes?</Label>
+          <Label>You have unsaved changes in Model Choices. Leaving this page discards them.</Label>
+          <ActionBar>
+            <Action label="Keep Editing" variant="primary" testID="settings-unsaved-keep" onPress={() => pendingLeave.set(null)} />
+            <Action label="Discard Changes" variant="destructive" testID="settings-unsaved-discard" onPress={confirmDiscard} />
+          </ActionBar>
+        </Column>
+      </Modal>
+    </>
   );
 }
 
@@ -124,7 +163,7 @@ function WideSections() {
                       dot={settingsPageDot(p().section)}
                       dotTestID={`rail-settings:${tabHook(p())}:dot`}
                       selected={settingsSection() === p().section}
-                      onPress={() => openSettings(p().section)}
+                      onPress={() => requestSection(p().section)}
                     />
                   )}
                 </Each>
@@ -164,7 +203,7 @@ function Tabs(props: { compact: boolean }) {
                 dot={settingsPageDot(p().section)}
                 compact={props.compact}
                 selected={settingsSection() === p().section}
-                onPress={() => openSettings(p().section)}
+                onPress={() => requestSection(p().section)}
               />
             )}
           </Each>
@@ -175,7 +214,7 @@ function Tabs(props: { compact: boolean }) {
 }
 
 function CloseButton() {
-  return <IconButton testID="settings-close" icon="close" accessibilityLabel="Close Settings" tooltip="Close (Esc)" onPress={closeSettings} />;
+  return <IconButton testID="settings-close" icon="close" accessibilityLabel="Close Settings" tooltip="Close (Esc)" onPress={requestClose} />;
 }
 
 function SettingsPage() {
@@ -193,14 +232,14 @@ function SettingsPage() {
       <If when={settingsSection() === "chat"}>
         <ChatSettings />
       </If>
+      <If when={settingsSection() === "browser"}>
+        <AgentBrowserPage />
+      </If>
       <If when={settingsSection() === "connections"}>
         <ProvidersSettings />
       </If>
       <If when={settingsSection() === "models"}>
-        <ModelChoicesSettings />
-      </If>
-      <If when={settingsSection() === "metro-chat"}>
-        <MetaSettings />
+        <ModelChoicesSettings onNavigate={requestSection} />
       </If>
       <If when={settingsSection() === "notifications"}>
         <NotificationSettings />

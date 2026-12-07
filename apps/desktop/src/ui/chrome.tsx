@@ -22,6 +22,7 @@ import bellIcon from "./icons/bell.svg";
 import bellOffIcon from "./icons/bell-off.svg";
 import chatIcon from "./icons/chat.svg";
 import fileIcon from "./icons/file.svg";
+import globeIcon from "./icons/inspector/globe.svg";
 import libraryIcon from "./icons/library.svg";
 import metroIcon from "./icons/metro.svg";
 import metroHorizontal from "./icons/metro-horizontal.svg";
@@ -122,6 +123,7 @@ const ICONS = {
   pencil: pencilIcon,
   device: deviceIcon,
   file: fileIcon,
+  globe: globeIcon,
   hash: hashIcon,
   library: libraryIcon,
   logout: logoutIcon,
