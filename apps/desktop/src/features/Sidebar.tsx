@@ -1,4 +1,5 @@
 import { announce, cleanup, Clipboard, signal } from "nsh";
+import { sentence } from "../ui/titleCase";
 import { webNotSecure } from "../platform";
 import { onLocalWorkspace } from "../localWorkspace";
 import {
@@ -115,7 +116,7 @@ export function Sidebar(props: { mode: NavigationMode }) {
           {panel()}
         </Surface>
       }>
-        <Drawer testID="navigation-drawer" title="Workspace navigation" open={navigationDrawerOpen()} onClose={closeNavigationDrawer}>
+        <Drawer testID="navigation-drawer" title="Workspace Navigation" open={navigationDrawerOpen()} onClose={closeNavigationDrawer}>
           <Column grow testID="sidebar">{panel()}</Column>
         </Drawer>
       </If>
@@ -145,7 +146,7 @@ function SidebarRail() {
       <RailBrand>
         <MetroMark symbolOnly size="sm" />
       </RailBrand>
-      <RailButton testID="rail-chat" label={runs() ? `Chat, ${runs()} running` : "Chat"} icon="chat" selected={mainPlace() === "chat"}
+      <RailButton testID="rail-chat" label={runs() ? sentence(`Chat, ${runs()} running`) : "Chat"} icon="chat" selected={mainPlace() === "chat"}
         dot={unreadDot(chatUnread(true).count)} onPress={openChat} />
       <RailButton testID="rail-library" label="Library" icon="library" selected={mainPlace() === "library"} onPress={() => openPlace("library")} />
       <RailButton testID="rail-pages" label="Pages" icon="file" selected={mainPlace() === "pages"} onPress={() => goPages()} />
@@ -236,7 +237,7 @@ function spaceMenu(space: Space, prefix: "space" | "rail-space") {
     settings: { id: id("settings"), onPress: settings },
     extra: [...(prefix === "space" ? [
       { id: id("agents"), label: "Agents", onPress: () => openSpaceSettings(sid, "agents") },
-      { id: id("prefs"), label: "Your preferences", onPress: () => openSpaceSettings(sid, "preferences") },
+      { id: id("prefs"), label: "Your Preferences", onPress: () => openSpaceSettings(sid, "preferences") },
     ] : []), { id: prefix === "space" ? id("menu-pages") : id("pages"), label: "Pages", onPress: () => goPages({ kind: "home", spaceId: sid }) }],
     delete: { id: id("delete"), onPress: () => danger("delete") },
     leave: { id: id("leave"), onPress: () => danger("leave") },
@@ -255,7 +256,7 @@ function SpacesSection(props: { visible: boolean }) {
         label="Spaces"
         action={{
           icon: adding() ? "close" : "plus",
-          label: adding() ? "Cancel new Space" : "New Space",
+          label: adding() ? "Cancel New Space" : "New Space",
           tooltip: adding() ? "Cancel" : "New Space",
           testID: "new-space-toggle",
           shown: adding() || spaces().length === 0,
@@ -269,7 +270,7 @@ function SpacesSection(props: { visible: boolean }) {
             <Row gap={1} wrap>
               <Action compact testID="runner-offer-choose" label="Choose Spaces…" variant="ghost"
                 onPress={() => { if (!creatingSpace() && runnerOfferCount()) openSettings("runners"); }} />
-              <Action compact testID="runner-offer-dismiss" label="Not now" variant="ghost"
+              <Action compact testID="runner-offer-dismiss" label="Not Now" variant="ghost"
                 onPress={() => { if (!creatingSpace() && runnerOfferCount()) dismissRunnerOffer(); }} />
             </Row>
           </Banner>
@@ -442,7 +443,7 @@ function RoomTree() {
         when={adding()}
         else={
           // In line with the rooms: the plus where their # is.
-          <NavItem testID="new-room-toggle" label="New room" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />
+          <NavItem testID="new-room-toggle" label="New Room" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />
         }
       >
         <Column padX={2} padY={1} gap={2}>
@@ -452,7 +453,7 @@ function RoomTree() {
             {(message) => <Label variant="caption" color="danger" testID="new-room-error">{message()}</Label>}
           </If>
           <Row gap={2}>
-            <Action testID="create-room" label="Create room" busyLabel="Creating…" busy={creatingRoom()}
+            <Action testID="create-room" label="Create Room" busyLabel="Creating…" busy={creatingRoom()}
               disabled={!name().trim()} variant="primary" onPress={() => void submit()} />
             <Action label="Cancel" variant="ghost" onPress={() => { formError.set(""); adding.set(false); }} />
           </Row>
@@ -469,8 +470,8 @@ function RoomTree() {
  * computer. Every other session shows the host and URL it connected to.
  */
 export function serverPlace(url: string | null, hosted: boolean): { local: boolean; title: string; detail: string } {
-  if (!url) return { local: false, title: "Not connected", detail: "" };
-  if (hosted) return { local: true, title: "On this device", detail: url };
+  if (!url) return { local: false, title: "Not Connected", detail: "" };
+  if (hosted) return { local: true, title: "On This Device", detail: url };
   try {
     return { local: false, title: new URL(url).host, detail: url };
   } catch {
@@ -516,10 +517,10 @@ function AccountFooter(props: { compact?: boolean }) {
   // out ends this session and forgets its server's token in memory.
   const items = (): readonly AccountMenuItem[] => [
     ...workspaceItems(),
-    ...(settingsPageDot("about") ? [{ id: "account-update", label: "Update available", onPress: () => openSettings("about") }] : []),
-    { id: "copy-server-url", label: "Copy server URL", icon: "copy", onPress: () => copy(connectedTo(), "Server URL copied") },
+    ...(settingsPageDot("about") ? [{ id: "account-update", label: "Update Available", onPress: () => openSettings("about") }] : []),
+    { id: "copy-server-url", label: "Copy Server URL", icon: "copy", onPress: () => copy(connectedTo(), "Server URL copied") },
     { id: "copy-id", label: "Copy ID", icon: "copy", onPress: () => copy(me(), "ID copied") },
-    { id: "disconnect", label: "Sign out", icon: "logout", destructive: true, onPress: () => signOut() },
+    { id: "disconnect", label: "Sign Out", icon: "logout", destructive: true, onPress: () => signOut() },
   ];
   const where = () => (server().local ? "on this device" : `connected to ${server().title}`);
   // The accessible name ends with "<where>. Account menu": screen readers and

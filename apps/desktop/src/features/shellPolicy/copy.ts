@@ -6,10 +6,10 @@ import type { PickerItem } from "../../ui";
 import { titleCase } from "../../ui/titleCase";
 
 export const MODE_LABEL: Record<ShellMode, string> = {
-  off: "Deny all",
-  approve: "Ask every time",
-  classify: "Decisions checks",
-  allow: "Allow all",
+  off: "Deny All",
+  approve: "Ask Every Time",
+  classify: "Decisions Checks",
+  allow: "Allow All",
 };
 
 const classifyHelp = (owner: string) =>

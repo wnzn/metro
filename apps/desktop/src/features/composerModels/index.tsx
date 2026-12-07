@@ -42,7 +42,7 @@ function refresh(fresh = false) {
   }, () => namesFor(client));
 }
 
-const PROVIDER_DEFAULT = "Provider default";
+const PROVIDER_DEFAULT = "Provider Default";
 const levelsText = (t: Target) => t.levels.join(" · ");
 function option(t: Target, chosen: boolean, effort: string | undefined): ModelOption {
   return {
@@ -98,7 +98,7 @@ export function ComposerModelControls() {
     const s = current(), chosen = selected()?.key, effort = s?.pin?.reasoningEffort;
     const op = operatorModel();
     const detail = op ? `${op.label}: ${op.modelId}` : "Your normal routing";
-    return [{ value: "", model: "Default model", title: `Default model — ${detail} — Thinking ${PROVIDER_DEFAULT}`,
+    return [{ value: "", model: "Default Model", title: `Default Model — ${detail} — Thinking ${PROVIDER_DEFAULT}`,
       detail, thinking: `Thinking: ${PROVIDER_DEFAULT}` },
       ...(s?.targets ?? []).map(t => option(t, t.key === chosen, effort))];
   };
@@ -118,14 +118,14 @@ export function ComposerModelControls() {
         thinking={current()?.pin?.reasoningEffort ?? PROVIDER_DEFAULT}
         mark={selected()?.provider.mark ?? null} accessibilityLabel={triggerLabel()}
         onPress={() => { refresh(true); open.set(true); }} />
-      <Modal size="compact" open={open()} title="Model for agent turns" onClose={close}>
+      <Modal size="compact" open={open()} title="Model for Agent Turns" onClose={close}>
         <Column pad={3} gap={2}>
-          <Label variant="strong">Model for agent turns</Label>
+          <Label variant="strong">Model for Agent Turns</Label>
           <Label variant="caption">Default uses your normal routing.</Label>
            <If when={current()?.phase !== "ready"}>
              <Label>{current()?.phase === "failed" ? "Could not load available models." : "Loading available models…"}</Label>
              <If when={current()?.phase === "failed"}>
-                <Action compact label="Try again" testID="composer-retry-catalog" onPress={() => refresh(true)} />
+                <Action compact label="Try Again" testID="composer-retry-catalog" onPress={() => refresh(true)} />
              </If>
            </If>
            <If when={current()?.phase === "ready"}>
@@ -134,7 +134,7 @@ export function ComposerModelControls() {
              </If>
              <If when={current()?.targets.length === 0 && !operatorModel()}>
                <Label variant="caption">No chat models are ready here. Connect a provider or check its approved models.</Label>
-               <Action compact label="Model providers" testID="composer-open-providers" onPress={() => { close(); openSettings("providers"); }} />
+               <Action compact label="Model Providers" testID="composer-open-providers" onPress={() => { close(); openSettings("providers"); }} />
              </If>
              <If when={!!current()?.targets.length || !!current()?.pin || !!operatorModel()}>
                <ModelOptionPicker testID="composer-model-options" rememberAs="composer" context={composerScope()}
@@ -143,13 +143,13 @@ export function ComposerModelControls() {
              </If>
             <If when={selected()?.detail}>{d => <Label variant="caption">{d()}</Label>}</If>
             <If when={selected()?.fetchFrom}>{name =>
-              <Action compact variant="ghost" testID="composer-fetch-models" label={`Fetch models from ${name()}`}
-                busy={fetching()} busyLabel="Fetching models…" onPress={() => void fetchModels()} />
+              <Action compact variant="ghost" testID="composer-fetch-models" label={`Fetch Models From ${name()}`}
+                busy={fetching()} busyLabel="Fetching Models…" onPress={() => void fetchModels()} />
             }</If>
             <If when={fetchError()}>{message => <Label color="warning">{message()}</Label>}</If>
             <If when={choiceForTurn().error}>{e => <Label color="warning">{e()}</Label>}</If>
             <If when={selected()?.levels.length}>
-              <Label variant="strong">Thinking level</Label>
+              <Label variant="strong">Thinking Level</Label>
               <ThinkingChoice testID="composer-thinking-options"
                 options={[{ value: "", label: PROVIDER_DEFAULT }, ...(selected()?.levels ?? []).map(l => ({ value: l, label: l }))]}
                 value={current()?.pin?.reasoningEffort ?? ""}

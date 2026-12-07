@@ -354,7 +354,7 @@ export function ExactOrigin(props: Testable & { origin: string; copy?: boolean }
         </Each>
       </View>
       <If when={props.copy !== false}>
-        <InspectorButton glyph="copy" accessibilityLabel={`Copy ${props.origin}`} tooltip="Copy the exact address"
+        <InspectorButton glyph="copy" accessibilityLabel={`Copy ${props.origin}`} tooltip="Copy the Exact Address"
           testID={props.testID ? `${props.testID}-copy` : undefined}
           onPress={() => {
             void Clipboard.writeText(props.origin).then(() => announce("Copied."), () => announce("Couldn't copy."));
@@ -629,7 +629,7 @@ export function BrowserTabStrip(props: Testable & {
           </Each>
         </View>
       </Scroll>
-      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New tab" tooltip="New tab" onPress={props.onNew} />
+      <InspectorButton glyph="plus" testID="browser-tab-new" accessibilityLabel="New Tab" tooltip="New Tab" onPress={props.onNew} />
     </View>
   );
 }
@@ -750,8 +750,8 @@ export function BackgroundTaskCard(props: Testable & {
   const more = signal(false);
   const tailOpen = signal<boolean | null>(null);
   const L = () => ({
-    showCommand: "Show full command", hideCommand: "Hide full command", showMore: "Show more", showLess: "Show less",
-    showOutput: "Show output", hideOutput: "Hide output", ...props.labels,
+    showCommand: "Show Full Command", hideCommand: "Hide Full Command", showMore: "Show More", showLess: "Show Less",
+    showOutput: "Show Output", hideOutput: "Hide Output", ...props.labels,
   });
   const tailShown = () => tailOpen() ?? !props.tail?.folded;
   const id = (part: string) => props.testID ? `${props.testID}:${part}` : undefined;

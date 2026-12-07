@@ -87,13 +87,13 @@ export function ChatThreadsNav() {
         </Each>
         <If
           when={adding()}
-          else={<NavItem testID="new-chat-thread" label="New thread" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />}
+          else={<NavItem testID="new-chat-thread" label="New Thread" icon="plus" depth={1} selected={false} onPress={() => adding.set(true)} />}
         >
           <Column padX={2} padY={1} gap={2}>
             <Field testID="new-chat-thread-title" accessibilityLabel="New thread title" value={title()} onChange={title.set}
               placeholder="Thread title" autoFocus maxLength={MAX_THREAD_TITLE} onSubmit={() => void submit()} onCancel={() => adding.set(false)} />
             <Row gap={2}>
-              <Action testID="create-chat-thread" label="Create thread" busyLabel="Creating…" busy={chatThreadBusy()}
+              <Action testID="create-chat-thread" label="Create Thread" busyLabel="Creating…" busy={chatThreadBusy()}
                 disabled={!title().trim()} variant="primary" onPress={() => void submit()} />
               <Action label="Cancel" variant="ghost" onPress={() => adding.set(false)} />
             </Row>
@@ -115,9 +115,9 @@ export function ChatThreadDialogs() {
             if (await renameChatThread(t().id, title())) renaming.set(null);
           };
           return (
-            <Modal open size="compact" title="Rename thread" testID="rename-chat-thread" onClose={() => renaming.set(null)}>
+            <Modal open size="compact" title="Rename Thread" testID="rename-chat-thread" onClose={() => renaming.set(null)}>
               <Column pad={4} gap={3}>
-                <Label heading variant="title">Rename thread</Label>
+                <Label heading variant="title">Rename Thread</Label>
                 <Field testID="rename-chat-thread-title" accessibilityLabel="Thread title" value={title()} onChange={title.set}
                   autoFocus maxLength={MAX_THREAD_TITLE} onSubmit={() => void save()} />
                 <ActionBar>
@@ -132,13 +132,13 @@ export function ChatThreadDialogs() {
       </If>
       <If when={deleting()}>
         {(t) => (
-          <Modal open size="compact" title="Delete thread" testID="delete-chat-thread" onClose={() => deleting.set(null)}>
+          <Modal open size="compact" title="Delete Thread" testID="delete-chat-thread" onClose={() => deleting.set(null)}>
             <Column pad={4} gap={3}>
               <Label heading variant="title">{`Delete "${t().title}"?`}</Label>
               <Label>Its messages, replies and summaries are removed, and Metro won't see them again. This can't be undone.</Label>
               <ActionBar>
                 <Action label="Cancel" testID="delete-chat-thread-cancel" onPress={() => deleting.set(null)} />
-                <Action label="Delete thread" testID="delete-chat-thread-confirm" variant="destructive" busy={chatThreadBusy()} busyLabel="Deleting…"
+                <Action label="Delete Thread" testID="delete-chat-thread-confirm" variant="destructive" busy={chatThreadBusy()} busyLabel="Deleting…"
                   onPress={() => void deleteChatThread(t().id).then(done => { if (done) deleting.set(null); })} />
               </ActionBar>
             </Column>

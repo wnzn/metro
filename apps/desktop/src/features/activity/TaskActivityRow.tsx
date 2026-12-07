@@ -22,7 +22,7 @@ export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; space
               <Label variant="strong">{t().label}</Label>
               <Label variant="caption" color={toneForEvent("task_ended", "system", t())}>{taskEndSummary(t())}</Label>
               <If when={navigation()}>
-                {registration => <InlineLink label="Show task" accessibilityLabel={`Show background task ${t().label}`}
+                {registration => <InlineLink label="Show Task" accessibilityLabel={`Show background task ${t().label}`}
                   testID={`show-task:${props.event.id}`}
                   onPress={() => {
                     const current = navigation();
@@ -37,7 +37,7 @@ export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; space
             </If>
             <If when={t().tail}>
               {(tail) => <>
-                <Row><DisclosureToggle label={isOpen(key()) ? "Hide output" : "Show output"} expanded={isOpen(key())}
+                <Row><DisclosureToggle label={isOpen(key()) ? "Hide Output" : "Show Output"} expanded={isOpen(key())}
                   onPress={() => toggle(key())} testID={`task-output-toggle:${props.event.id}`} /></Row>
                 <If when={isOpen(key())}><CommandBlock text={tail()} testID={`task-output:${props.event.id}`} /></If>
               </>}

@@ -74,7 +74,7 @@ export function workspaceItems(): AccountMenuItem[] {
   const items: AccountMenuItem[] = [];
   const url = connectedTo();
   if (localAvailability() === "available" || onLocalWorkspace()) {
-    items.push({ id: "workspace-local", group, label: "On this computer", detail: "Private, no account", icon: "device", checked: onLocalWorkspace(), onPress: () => request({ kind: "local" }) });
+    items.push({ id: "workspace-local", group, label: "On This Computer", detail: "Private, no account", icon: "device", checked: onLocalWorkspace(), onPress: () => request({ kind: "local" }) });
   }
   for (const s of savedServers()) {
     items.push({
@@ -90,15 +90,15 @@ export function workspaceItems(): AccountMenuItem[] {
   const unsavedRemote = !!url && !onLocalWorkspace() && !activeSaved();
   if (unsavedRemote) {
     items.push({ id: "workspace-current", group, label: defaultName(url!), detail: "Not saved", icon: "server", checked: true, onPress: () => {} });
-    items.push({ id: "save-server", group, label: "Save this server…", icon: "plus", onPress: () => dialog.set({ kind: "save" }) });
+    items.push({ id: "save-server", group, label: "Save This Server…", icon: "plus", onPress: () => dialog.set({ kind: "save" }) });
   }
-  items.push({ id: "add-server", group, label: "Add a server…", icon: "plus", onPress: () => dialog.set({ kind: "add" }) });
+  items.push({ id: "add-server", group, label: "Add a Server…", icon: "plus", onPress: () => dialog.set({ kind: "add" }) });
   const startupName = savedServers().find((s) => s.id === startupServerId())?.name ?? "On this computer";
-  items.push({ id: "startup-server", group, label: "Startup server…", detail: startupName, icon: "settings", onPress: () => {
+  items.push({ id: "startup-server", group, label: "Startup Server…", detail: startupName, icon: "settings", onPress: () => {
     startupError.set(null);
     dialog.set({ kind: "startup" });
   } });
-  if (savedServers().length > 0) items.push({ id: "manage-servers", group, label: "Manage saved servers…", icon: "settings", onPress: () => dialog.set({ kind: "manage" }) });
+  if (savedServers().length > 0) items.push({ id: "manage-servers", group, label: "Manage Saved Servers…", icon: "settings", onPress: () => dialog.set({ kind: "manage" }) });
   return items;
 }
 
@@ -167,19 +167,19 @@ export function WorkspaceDialogs() {
 function titleOf(d: Dialog | null): string {
   switch (d?.kind) {
     case "checking":
-      return "Switch workspace";
+      return "Switch Workspace";
     case "startup":
-      return "Startup server";
+      return "Startup Server";
     case "draft":
-      return "Leave your unsent message?";
+      return "Leave Your Unsent Message?";
     case "token":
       return `Sign in to ${d.server.name}`;
     case "add":
-      return "Add a server";
+      return "Add a Server";
     case "save":
-      return "Save this server";
+      return "Save This Server";
     case "manage":
-      return "Saved servers";
+      return "Saved Servers";
     default:
       return "Workspaces";
   }
@@ -202,8 +202,8 @@ function DraftQuestion(props: { target: WorkspaceTarget; onCancel: () => void })
     <Column gap={4}>
       <Label color="muted">{`You have a message you haven't sent. Switching to ${targetName(props.target)} discards it.`}</Label>
       <Row gap={2} justify="end">
-        <Action testID="workspace-keep-draft" label="Keep writing" variant="secondary" onPress={props.onCancel} />
-        <Action testID="workspace-discard-switch" label="Discard and switch" variant="danger" onPress={() => request(props.target, true)} />
+        <Action testID="workspace-keep-draft" label="Keep Writing" variant="secondary" onPress={props.onCancel} />
+        <Action testID="workspace-discard-switch" label="Discard and Switch" variant="danger" onPress={() => request(props.target, true)} />
       </Row>
     </Column>
   );
@@ -238,7 +238,7 @@ function StartupPicker(props: { onDone: () => void }) {
   );
 }
 
-const KEEP_LABEL = "Stay signed in until Metro quits";
+const KEEP_LABEL = "Stay Signed in Until Metro Quits";
 
 function TokenForm(props: { server: SavedServer; onCancel: () => void }) {
   const token = signal("");
@@ -268,7 +268,7 @@ function TokenForm(props: { server: SavedServer; onCancel: () => void }) {
       <Label variant="mono" color="muted">
         {addressLabel(props.server.baseUrl)}
       </Label>
-      <FormRow label="Access token" hint="Used only here. Never saved to disk.">
+      <FormRow label="Access Token" hint="Used only here. Never saved to disk.">
         <Field testID="workspace-token" accessibilityLabel={`Access token for ${props.server.name}`} value={token()} onChange={token.set} placeholder="Paste your bearer token" masked autoFocus onSubmit={() => void submit()} />
       </FormRow>
       <Toggle testID="workspace-keep" label={KEEP_LABEL} showLabel checked={keep()} onChange={keep.set} />
@@ -346,8 +346,8 @@ function AddForm(props: { onCancel: () => void }) {
       <If when={confirm()}>
         <Label color="muted">Signing in discards your unsent message and attachments.</Label>
         <Row gap={2} justify="end">
-          <Action testID="workspace-keep-draft" label="Keep writing" variant="secondary" onPress={props.onCancel} />
-          <Action testID="workspace-discard-switch" label="Discard and switch" variant="danger" onPress={() => void submit(true)} />
+          <Action testID="workspace-keep-draft" label="Keep Writing" variant="secondary" onPress={props.onCancel} />
+          <Action testID="workspace-discard-switch" label="Discard and Switch" variant="danger" onPress={() => void submit(true)} />
         </Row>
       </If>
       <If when={!confirm()}>
@@ -357,7 +357,7 @@ function AddForm(props: { onCancel: () => void }) {
         <FormRow label="Server URL" hint={SERVER_URL_HINT}>
           <Field testID="add-server-url" accessibilityLabel="Server URL" value={url()} onChange={(next) => { consent.set(null); url.set(next); }} placeholder="https://metro.example.org" autoFocus />
         </FormRow>
-        <FormRow label="Access token" hint="Never saved to disk.">
+        <FormRow label="Access Token" hint="Never saved to disk.">
           <Field testID="add-server-token" accessibilityLabel="Access token" value={token()} onChange={token.set} placeholder="Paste your bearer token" masked onSubmit={() => void submit()} />
         </FormRow>
         <Toggle testID="add-server-keep" label={KEEP_LABEL} showLabel checked={keep()} onChange={keep.set} />
@@ -382,7 +382,7 @@ function AddForm(props: { onCancel: () => void }) {
         <If when={!consent()}>
           <Row gap={2} justify="end">
             <Action label="Cancel" variant="secondary" onPress={props.onCancel} />
-            <Action testID="add-server-submit" label="Save and sign in" busyLabel="Checking…" busy={busy()} variant="primary" onPress={() => void submit()} />
+            <Action testID="add-server-submit" label="Save and Sign in" busyLabel="Checking…" busy={busy()} variant="primary" onPress={() => void submit()} />
           </Row>
         </If>
       </If>

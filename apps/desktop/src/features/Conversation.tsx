@@ -20,6 +20,7 @@
 // the composer has separate Ask agent and Send actions; explicit recipients
 // still decide who a Space message reaches.
 
+import { sentence } from "../ui/titleCase";
 import { Clipboard, announce, cleanup, computed, effect, keymap, localeSettings, signal } from "nsh";
 import type { CaretEvent, InputRef, JSX, ViewRef } from "nsh";
 import {
@@ -271,7 +272,7 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
           <EmptyConversation
             testID="transcript-empty"
             glyph={glyph()}
-            title={props.emptyTitle ?? (chat() ? "Your Chat with the agent" : "Start the conversation")}
+            title={props.emptyTitle ?? (chat() ? "Your Chat with the Agent" : "Start the Conversation")}
             text={props.emptyText}
           >
             <Each of={ideas()} key={(idea) => idea.id}>
@@ -408,7 +409,7 @@ function recipientAgent(id: string | undefined) {
 }
 
 function recipientText(m: NonNullable<RoomEvent["mentions"]>[number], myId: string | null, lastKnown?: string): string {
-  if (m.kind === "agent" && !m.addressedBy && mainPlace() === "chat") return "to the agent";
+  if (m.kind === "agent" && !m.addressedBy && mainPlace() === "chat") return "To the Agent";
   // An agent the classifier picked shows like any agent recipient.
   if (m.kind === "agent" && m.addressedBy && m.addressedBy !== "classifier" && (m.agentId || mainPlace() === "space")) {
     const a = recipientAgent(m.agentId);
@@ -417,7 +418,7 @@ function recipientText(m: NonNullable<RoomEvent["mentions"]>[number], myId: stri
   }
   if (mainPlace() === "space") {
     const sid = activeSpace()?.id;
-    const fallback = lastKnown ?? (m.kind === "user" ? "Person unavailable" : m.agentId ? "Agent unavailable" : "@agent");
+    const fallback = lastKnown ?? (m.kind === "user" ? "Person Unavailable" : m.agentId ? "Agent Unavailable" : "@agent");
     return sid ? sentMentionLabel(sid, m, fallback) : fallback;
   }
   if (m.kind === "user" && m.id !== myId) {
@@ -605,7 +606,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
                 testID={`react:${event().id}`}
                 icon="reaction"
                 accessibilityLabel={palette() ? "Close the reaction choices" : "Add a reaction"}
-                tooltip="Add a reaction"
+                tooltip="Add a Reaction"
                 active={palette()}
                 ref={(node) => (reactButton = node)}
                 onPress={() => palette.set(!palette())}
@@ -627,7 +628,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
                 testID={`copy:${event().id}`}
                 icon={copied() ? "check" : "copy"}
                 accessibilityLabel={copied() ? "Copied" : "Copy the message text"}
-                tooltip={copied() ? "Copied" : "Copy text"}
+                tooltip={copied() ? "Copied" : "Copy Text"}
                 onPress={copy}
               />
             </If>
@@ -648,7 +649,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
           <If when={confirming() && deletable()}>
             <AnchoredPopover anchor={deleteButton} onClose={closeConfirm} placement="top" align="end" role="dialog"
               testID={`confirm-delete:${event().id}`} accessibilityLabel="Delete this message?">
-              <DeleteConfirmation testID={`delete-dialog:${event().id}`} title="Delete this message?" detail={deleteDetail()}
+              <DeleteConfirmation testID={`delete-dialog:${event().id}`} title="Delete This Message?" detail={deleteDetail()}
                 busy={deleting()} onConfirm={() => void confirmDelete()} onCancel={closeConfirm} />
             </AnchoredPopover>
           </If>
@@ -689,10 +690,10 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
               accessibilityLabel={author().kind === "agent" ? `${author().name}, agent` : undefined}
             />
             <If when={person()?.mine}>
-              <AuthorTag testID={`you:${event().id}`} label="you" tone="neutral" />
+              <AuthorTag testID={`you:${event().id}`} label="You" tone="neutral" />
             </If>
             <If when={event().via === "metro"}>
-              <AuthorTag testID={`via-metro:${event().id}`} label="via Metro" tooltip={`Sent from ${author().name}'s Chat by Metro`} />
+              <AuthorTag testID={`via-metro:${event().id}`} label="Via Metro" tooltip={`Sent from ${author().name}'s Chat by Metro`} />
             </If>
             <If when={server()}>{(a) => <Badge tone={a().tone} label={a().label} testID={`kind:${event().id}`} />}</If>
             <If when={props.row().stamp}>
@@ -707,7 +708,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
               testID={`recipient:${event().id}:ask-agent`}
               slim={continued()}
               tone="agent"
-              label="to the agent"
+              label="To the Agent"
               accessibilityLabel={`${audience().spoken ?? "Addressed to the agent"} (Ask agent)`}
             />
           </If>
@@ -734,7 +735,7 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
         {f => <Row gap={1} align="center" wrap testID={`forwarded:${event().id}`}>
           <If when={f().sameSpace && sourceRoom() && spaceId() && !props.actions.readOnly}
             else={<Label variant="caption" color="muted">Forwarded from {f().authorName}</Label>}>
-            <InlineLink label={`Forwarded from ${f().authorName} in ${sourceRoom()?.anchorEventId ? "Thread" : `#${sourceRoom()?.name}`}`}
+            <InlineLink label={sentence(`Forwarded from ${f().authorName} in ${sourceRoom()?.anchorEventId ? "Thread" : `#${sourceRoom()?.name}`}`)}
               onPress={() => { const s = f().sameSpace; if (s) void openLocation({ spaceId: spaceId()!, roomId: s.roomId, eventId: s.eventId }); }} />
           </If>
           <If when={forwardedTime()}>
@@ -1165,7 +1166,7 @@ export function Composer(props: {
                 testID="attach"
                 icon="attach"
                 accessibilityLabel={mainPlace() === "chat" ? "Attach files (saved to your personal Library)" : "Attach files (saved to this Space's Library)"}
-                tooltip="Attach files"
+                tooltip="Attach Files"
                 active={active() && picking()}
                 disabled={props.disabled || status().phase === "signedOut" || picking()}
                 onPress={() => { activate(); void pickAttachments(); }}
@@ -1186,7 +1187,7 @@ export function Composer(props: {
               <>
                 <AskAgentButton
                   testID="ask-agent"
-                  label={props.askLabel ?? "Ask agent"}
+                  label={props.askLabel ?? "Ask Agent"}
                   picture={props.askPicture}
                   chooser={props.askChooser}
                   busyLabel="Asking…"
@@ -1210,7 +1211,7 @@ export function Composer(props: {
                 testID="save-note"
                 note
                 accessibilityLabel="Save note without asking the agent"
-                tooltip="Save note without asking the agent"
+                tooltip="Save Note Without Asking the Agent"
                 busy={sending() === "message"}
                 disabled={!canSend()}
                 onPress={() => void saveChatNote()}
@@ -1219,13 +1220,13 @@ export function Composer(props: {
               <SendButton
                 testID="send"
                 accessibilityLabel={hasFiles() ? "Send to your agent. The agent cannot read attached files." : "Send to your agent"}
-                tooltip="Send to your agent (Return)"
+                tooltip="Send to Your Agent (Return)"
                 busy={sending() === "agent"}
                 disabled={!canSend()}
                 onPress={() => post(true)}
               />
             </If>}>
-              <Action compact variant="primary" testID="run-command" label="Run command" busyLabel="Running…"
+              <Action compact variant="primary" testID="run-command" label="Run Command" busyLabel="Running…"
                 busy={compacting()} disabled={!ready()} onPress={submit} />
             </If>
           }

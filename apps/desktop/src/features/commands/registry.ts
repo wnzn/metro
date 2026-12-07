@@ -43,12 +43,12 @@ const registry: readonly Command[] = [{
   validate: args => args ? "Type /clear on its own." : null,
   confirm: scope => scope.kind === "chat" && scope.thread
     ? {
-      title: "Delete all messages in this thread?",
+      title: "Delete All Messages in This Thread?",
       message: "Every message, reply and summary in this thread is permanently deleted, and Metro won’t see them again. Your main Chat and other threads aren’t touched. Files in your Library stay. This can’t be undone.",
       action: "Delete messages",
     }
     : {
-      title: "Delete all messages in this Chat?",
+      title: "Delete All Messages in This Chat?",
       message: "Every message, reply and summary in your Chat is permanently deleted, and Metro won’t see them again. Your Chat threads keep their own messages. Files in your Library stay. This can’t be undone.",
       action: "Delete messages",
     },

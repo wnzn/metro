@@ -131,7 +131,7 @@ export function refPicker(opts: { spaceId: () => string | null; enabled: () => b
     intercept,
   };
   const buttonView = (disabled?: boolean): JSX.Element => (
-    <ToolbarIconButton testID="tag" icon="hash" tooltip="Tag an item (#)"
+    <ToolbarIconButton testID="tag" icon="hash" tooltip="Tag an Item (#)"
       accessibilityLabel={opts.spaceId() ? "Tag a file, Page, room or thread" : "Tag a Space, file, Page or room"}
       active={open()} disabled={disabled || !opts.enabled()} ref={node => (button = node)} onPress={toggle} />
   );

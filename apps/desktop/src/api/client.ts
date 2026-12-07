@@ -589,7 +589,7 @@ export function createClient(options: ClientOptions) {
     return {
       models: out,
       chatProviders: Array.isArray(data.chat_providers) ? data.chat_providers.flatMap(toPickerProvider) : null,
-      operatorModel: op ? { modelId: String(op.model_id), label: typeof op.label === "string" && op.label ? op.label : "Server model (operator)" } : null,
+      operatorModel: op ? { modelId: String(op.model_id), label: typeof op.label === "string" && op.label ? op.label : "Server Model (Operator)" } : null,
     };
   }
 

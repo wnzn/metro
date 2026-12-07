@@ -17,7 +17,7 @@ import {
 } from "./state";
 
 export function DmHeader() {
-  return <If when={activeDm()} else={<Label variant="strong">Direct messages</Label>}>
+  return <If when={activeDm()} else={<Label variant="strong">Direct Messages</Label>}>
     {dm => <PeerCard peer={dm().peer} />}
   </If>;
 }
@@ -72,7 +72,7 @@ export function DmView() {
     }>
       {dm => <>
         <Row padX={4} padY={1} gap={2} align="center" wrap>
-          <Action compact variant="ghost" label="All messages" testID="dm-inbox" onPress={openMessages} />
+          <Action compact variant="ghost" label="All Messages" testID="dm-inbox" onPress={openMessages} />
           <If when={compactWidth()}><PeerCard peer={dm().peer} /></If>
         </Row>
         <Transcript testID="dm-transcript" emptyTitle="Start the conversation"
@@ -92,7 +92,7 @@ export function DmView() {
                 <Column grow>
                   <Label variant="caption" color="muted" lines={2}>{`Reply to ${messageAuthorName(event())} · ${replyExcerpt(event())}`}</Label>
                 </Column>
-                <Action compact variant="ghost" label="Cancel reply" onPress={() => {
+                <Action compact variant="ghost" label="Cancel Reply" onPress={() => {
                   dmReply.set(null);
                   if (replyOpener) replyOpener.focus();
                   else focusInput();

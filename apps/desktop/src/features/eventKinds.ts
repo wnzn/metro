@@ -25,7 +25,7 @@ export function toneForEvent(kind: string, actor: string, task?: TaskEnd | null)
 /** A short, readable label for a kind like "runner.result" or "agent_message". */
 export function kindLabel(kind: string): string {
   const label = kind.trim().replace(/[_]+/g, " ");
-  return label || "event";
+  return label || "Event";
 }
 
 export type MentionLike = { kind: "agent"; addressedBy?: "classifier" | "schedule" | "reply" | "metro" } | { kind: "user"; id: string };
@@ -34,9 +34,9 @@ export type MentionLike = { kind: "agent"; addressedBy?: "classifier" | "schedul
 export function mentionText(m: MentionLike, myId: string | null): string {
   // Not typed by the sender, so never shown as an "@agent" they wrote. An
   // agent the classifier picked shows like any agent recipient.
-  if (m.kind === "agent" && m.addressedBy === "schedule") return "agent · scheduled prompt";
-  if (m.kind === "agent" && m.addressedBy === "reply") return "agent · reply";
-  if (m.kind === "agent" && m.addressedBy === "metro") return "agent · via Metro";
+  if (m.kind === "agent" && m.addressedBy === "schedule") return "Agent · Scheduled Prompt";
+  if (m.kind === "agent" && m.addressedBy === "reply") return "Agent · Reply";
+  if (m.kind === "agent" && m.addressedBy === "metro") return "Agent · Via Metro";
   if (m.kind === "agent") return "@agent";
   return m.id === myId ? "@you" : `@${m.id}`;
 }

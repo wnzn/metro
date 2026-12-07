@@ -11,6 +11,7 @@
 // not known, so each one stays its own collapsed group: nothing is guessed
 // across runs. Domain mapping only, no UI.
 
+import { sentence } from "../../ui/titleCase";
 import type { ActivityPhase, ActivityRoute, EventAgent, RoomEvent } from "../../api/client";
 import { activityOf, toolName } from "./classify";
 import type { Activity } from "./classify";
@@ -384,7 +385,7 @@ export function splitCall(details: string): { tool: string; args: string } {
 /** What a live turn is doing now, in a few words ("Reading README.md…"). */
 export function currentStep(g: ActivityGroup): string {
   const last = g.steps[g.steps.length - 1]?.activity;
-  if (g.source !== "agent") return "Runner is working…";
+  if (g.source !== "agent") return sentence("Runner is working…");
   if (last?.kind === "tool_call") {
     if (last.web) return `Using ${last.summary}…`;
     if (last.meta) return `${last.summary}…`;
@@ -392,24 +393,24 @@ export function currentStep(g: ActivityGroup): string {
     const what = shortArgs(args);
     switch (tool.replace(/^workspace_/, "workspace.")) {
       case "workspace.read":
-        return what ? `Reading ${what}…` : "Reading a file…";
+        return what ? `Reading ${what}…` : sentence("Reading a file…");
       case "workspace.list":
-        return !what || what === "." ? "Listing the workspace…" : `Listing ${what}…`;
+        return !what || what === "." ? sentence("Listing the workspace…") : `Listing ${what}…`;
       case "workspace.write":
-        return what ? `Writing ${what}…` : "Writing a file…";
+        return what ? `Writing ${what}…` : sentence("Writing a file…");
       case "workspace.shell":
-        return "Command requested…";
+        return sentence("Command requested…");
       case "workspace.check":
-        return "Running a check…";
+        return sentence("Running a check…");
       case "workspace.mcp_list":
-        return "Listing MCP tools…";
+        return sentence("Listing MCP tools…");
       case "workspace.mcp":
-        return "Calling an MCP tool…";
+        return sentence("Calling an MCP tool…");
       default:
         return `Using ${toolName(tool)}…`;
     }
   }
-  return `${g.name} is thinking…`;
+  return sentence(`${g.name} is thinking…`);
 }
 
 /** A turn's steps as a timeline: each tool call with its result, thoughts and notes in order. */
@@ -447,7 +448,7 @@ export function timeline(g: ActivityGroup): TimelineItem[] {
 
 /** A live turn's one line: "Scout is thinking…", "Metro · Reading README.md…", "Runner is working…". */
 export function liveTitle(g: ActivityGroup, name = g.name): string {
-  if (g.source !== "agent") return "Runner is working…";
+  if (g.source !== "agent") return sentence("Runner is working…");
   const step = currentStep({ ...g, name });
   return step === `${name} is thinking…` ? step : `${name} · ${step}`;
 }

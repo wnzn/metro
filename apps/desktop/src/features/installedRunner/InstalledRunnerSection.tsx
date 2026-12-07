@@ -52,17 +52,17 @@ export function installedRunnerBadge(r: InstalledRunner): { tone: Tone; label: s
     case "offline":
       return { tone: "warning", label: "Disconnected" };
     case "revoked":
-      return { tone: "danger", label: "Token no longer accepted" };
+      return { tone: "danger", label: "Token No Longer Accepted" };
     case "deleted":
       return { tone: "danger", label: "Deleted" };
     case "interrupted":
-      return { tone: "warning", label: "Setup interrupted" };
+      return { tone: "warning", label: "Setup Interrupted" };
     case "failed":
       return { tone: "danger", label: "Failed" };
     case "idle":
-      return { tone: "neutral", label: "Not started" };
+      return { tone: "neutral", label: "Not Started" };
     case "not_set_up":
-      return { tone: "neutral", label: "Not set up" };
+      return { tone: "neutral", label: "Not Set Up" };
     default:
       return { tone: "neutral", label: "Stopped" };
   }

@@ -12,7 +12,8 @@ const roots = {
   "src/features/SettingsView.tsx": "SettingsModal",
   "src/features/space/SpaceSettings.tsx": "SpaceSettingsModal",
 };
-const program = ts.createProgram([app, ...Object.keys(roots)], {
+const allSources = ts.sys.readDirectory("src", [".ts", ".tsx"]).filter((f) => !f.endsWith(".d.ts"));
+const program = ts.createProgram([app, ...Object.keys(roots), ...allSources], {
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   jsx: ts.JsxEmit.Preserve,
@@ -27,8 +28,16 @@ let layouts = 0;
 
 // In particular, a new wrapper that forwards a label or a menu's options
 // doesn't need to be registered here to have its call sites checked.
-const labelProps = ["label", "title", "triggerLabel", "confirmLabel", "cancelLabel", "busyLabel"];
+const labelProps = ["label", "title", "triggerLabel", "confirmLabel", "cancelLabel", "busyLabel", "heading", "tooltip"];
 const proseLabels = new Set(["Badge", "Chip", "ProgressLine", "CopyBlock", "ReorderButtons"]);
+// App-wide phase (`--app`, below) also checks Badge labels.
+let appPhase = false;
+let currentTag = "";
+// Status, empty-state and notice components carry sentence-case prose in their
+// title; everything else with a label or title is a control or heading.
+const proseTitles = new Set(["InspectorNote", "Banner", "PlaceTitle"]);
+// A status fact or message rendered through a label prop opts out by
+// wrapping the text in `sentence("...")` (src/ui/titleCase.ts).
 const specialLists = { Each: "of", FactList: "facts" };
 // These shared components have sentence-case defaults for non-Settings pages.
 const settingsOverrides = { ConnectionBanner: ["retryLabel"], ModelOnboarding: ["title", "methodTitle"] };
@@ -59,7 +68,7 @@ function check(node, text) {
   if (!text.trim() || wireNames.has(text) || checked.has(node)) return;
   checked.add(node);
   const replacement = titleCase(text);
-  if (replacement !== text) bad.add(`${location(node)}: ${JSON.stringify(text)} -> ${JSON.stringify(replacement)}`);
+  if (replacement !== text) bad.add(`${location(node)}: [${currentTag}] ${JSON.stringify(text)} -> ${JSON.stringify(replacement)}`);
 }
 
 // Static alternatives feeding a label. Dynamic names, descriptions and wire
@@ -106,7 +115,7 @@ function value(node, mode = "label", visited = new Set()) {
   } else if (ts.isElementAccessExpression(node) && mode === "label") {
     next(node.expression, "dict");
   } else if (ts.isCallExpression(node)) {
-    if (nameOf(node.expression) === "titleCase") return;
+    if (["titleCase", "sentence"].includes(nameOf(node.expression))) return;
     if (mode === "list" && nameOf(node.expression) === "choice") next(node.arguments[1], "label");
     else if (mode === "list" && ts.isPropertyAccessExpression(node.expression)
         && ["map", "flatMap", "filter", "concat"].includes(node.expression.name.text)) {
@@ -150,12 +159,17 @@ function walk(node) {
     const targets = declarations(node.tagName);
     const tag = nameOf(targets[0]?.name) || node.tagName.getText();
     const attributes = new Map(node.attributes.properties.filter(ts.isJsxAttribute).map((a) => [a.name.getText(), a.initializer]));
+    currentTag = tag;
     for (const key of labelProps) {
-      if (key !== "label" || !proseLabels.has(tag)) value(attributes.get(key));
+      currentTag = tag + "." + key;
+      // A tooltip names its button; on other components it is hover help.
+      if (key === "tooltip" && !/Button$|^InspectorStrip$/.test(tag)) continue;
+      if (appPhase && key === "title" && proseTitles.has(tag)) continue;
+      if (key !== "label" || !proseLabels.has(tag) || appPhase && tag === "Badge") value(attributes.get(key));
     }
-    if (tag === "IconButton") value(attributes.get("tooltip"));
-    for (const key of ["items", "options", specialLists[tag]]) value(attributes.get(key), "list");
-    for (const override of settingsOverrides[tag] ?? []) {
+    for (const key of ["items", "options", specialLists[tag]]) { currentTag = tag + "." + key; value(attributes.get(key), "list"); }
+    currentTag = tag + ".override";
+    for (const override of appPhase ? [] : settingsOverrides[tag] ?? []) {
       if (!attributes.has(override)) bad.add(`${location(node)}: ${tag} requires a Settings ${override}`);
       else value(attributes.get(override));
     }
@@ -164,13 +178,14 @@ function walk(node) {
       for (const key of ["pad", "padX", "padY", "gap", "inset", "width", "wide"]) {
         if (attributes.has(key)) bad.add(`${location(node)}: SettingsPageLayout overrides ${key}`);
       }
-    } else if (tag === "PageLayout" && sourcePath(node) !== "src/ui/settings.tsx") {
+    } else if (!appPhase && tag === "PageLayout" && sourcePath(node) !== "src/ui/settings.tsx") {
       bad.add(`${location(node)}: Settings pages use SettingsPageLayout, not PageLayout`);
     }
     const variant = attributes.get("variant");
     if (ts.isJsxOpeningElement(node) && (textControls.has(tag) || tag === "Label" &&
         (attributes.has("heading") || variant && ts.isStringLiteralLike(variant)
           && ["heading", "title", "strong"].includes(variant.text) && !attributes.has("color")))) {
+      currentTag = tag + "(children)";
       for (const child of node.parent.children) textLabel(child);
     }
     // Include names passed by reference as JSX components, including imports
@@ -187,7 +202,12 @@ function walk(node) {
     // Statically declared menu and tab entries (including lists captured by
     // render callbacks). Status objects have their own sentence-case copy.
     const names = new Set(node.parent.properties.map((p) => nameOf(p.name)));
-    if (!names.has("tone") && !names.has("variant") && (names.has("value") || names.has("section")
+    // App-wide, any string stored under a `label` or `title` key is a label
+    // (tables of tool names, kinds, options), unless it is wrapped in sentence().
+    if (appPhase) value(node.initializer);
+    // App-wide, a status pill's label (`{ tone, label }`) is a badge label too.
+    if ((appPhase && node.parent.properties.length <= 6 && names.has("tone") && nameOf(node.name) === "label"
+        || !names.has("tone") && !names.has("variant")) && (names.has("value") || names.has("tone") || names.has("section")
         || names.has("onPress") || names.has("onSelect") || names.has("run"))) value(node.initializer);
   } else if (ts.isIdentifier(node) && (node.parent.tagName === node || ts.isJsxExpression(node.parent))) {
     for (const d of declarations(node)) {
@@ -225,10 +245,20 @@ for (const source of program.getSourceFiles()) {
   }
   if (names.size) registeredPage(source, names);
 }
+// App-wide phase: every UI label in every non-test source file.
+let appFiles = 0;
+const before = checked.size;
+appPhase = true;
+for (const source of program.getSourceFiles()) {
+  const path = sourcePath(source);
+  if (!local(source) || /\.(test|fixture)\.tsx?$/.test(path) || /(^|\/)test\//.test(path) || path.startsWith("src/ui/theme") && path.includes("fixture")) continue;
+  ++appFiles;
+  walk(source);
+}
 if (layouts < 18) bad.add(`found ${layouts} SettingsPageLayout pages, expected at least 18`);
 if (checked.size < 300) bad.add(`checked only ${checked.size} labels, expected at least 300`);
 if (bad.size) {
   console.error([...bad].sort().join("\n"));
   process.exit(1);
 }
-console.log(`ok: ${checked.size} labels are Title Case; ${layouts} pages use SettingsPageLayout`);
+console.log(`ok: ${checked.size} labels are Title Case (${checked.size - before} beyond Settings, across ${appFiles} app files); ${layouts} pages use SettingsPageLayout`);

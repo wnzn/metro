@@ -62,8 +62,8 @@ export function DirectMessagesSection(props: { visible: boolean; inbox?: boolean
     if (!opened) queueMicrotask(() => addButton?.focus());
   };
   return <Column gap={1} padY={2} testID={props.inbox ? "dm-inbox-list" : "dm-section"}>
-    <SectionHeader label="Direct messages" action={{
-      icon: adding() ? "close" : "plus", label: adding() ? "Cancel new message" : "New message",
+    <SectionHeader label="Direct Messages" action={{
+      icon: adding() ? "close" : "plus", label: adding() ? "Cancel New Message" : "New Message",
       testID: props.inbox ? "inbox-new-dm" : "new-dm", shown: true,
       ref: node => { addButton = node; },
       onPress: () => adding() ? finish() : adding.set(true),
@@ -113,7 +113,7 @@ function DmItem(props: { dm: DirectMessage; inbox?: boolean; fallback: () => Vie
       }} />
     <If when={confirming()}>
       <ConfirmInline open={confirming()} onOpenChange={confirming.set} testID={`${prefix}-confirm-hide:${id()}`}
-        returnFocus={() => menu} scopeKey={id()} confirmLabel="Hide conversation" title="Hide this conversation?"
+        returnFocus={() => menu} scopeKey={id()} confirmLabel="Hide Conversation" title="Hide This Conversation?"
         message={`${name()} keeps their copy. It comes back if either of you sends a message.`}
         busy={busy()} busyLabel="Hiding…" disabled={!!dmHiding() && !busy()}
         onConfirm={() => {

@@ -26,6 +26,7 @@
 // device again only as the app comes back into use. Nothing refreshes while
 // the app isn't in use.
 
+import { sentence } from "../../ui/titleCase";
 import { cleanup, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 import { CHAT_SCOPE } from "../../api/chatRunner";
@@ -328,30 +329,30 @@ export function Inspector(props: { place: InspectorPlace }) {
     if (f.context) {
       const c = context.value()?.data;
       const p = c ? contextPercent(c) : null;
-      out.push({ key: "context", text: p === null ? "Context –" : `Context ${p}%`, label: p === null ? "context not known" : `context ${p}% used` });
+      out.push({ key: "context", text: p === null ? "Context –" : `Context ${p}%`, label: p === null ? sentence("context not known") : sentence(`context ${p}% used`) });
     }
     if (f.runs) {
       const n = activeRuns();
-      out.push({ key: "runs", text: n ? `${n} running` : narrow ? "No runs" : "No active runs", attention: n > 0, label: n ? `${n} active ${n === 1 ? "run" : "runs"}` : "no active runs" });
+      out.push({ key: "runs", text: n ? `${n} running` : narrow ? "No runs" : "No active runs", attention: n > 0, label: n ? sentence(`${n} active ${n === 1 ? "run" : "runs"}`) : sentence("no active runs") });
     }
     const taskCount = (room() || chat() && chatHasRunner()) && f.tasks ? tasks.count()?.running : undefined;
     if (taskCount !== undefined) {
       out.push({ key: "tasks", text: taskCount === 0 ? "No tasks" : `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`,
-        label: taskCount === 0 ? "no background tasks running" : `${taskCount} background ${taskCount === 1 ? "task" : "tasks"} running` });
+        label: taskCount === 0 ? sentence("no background tasks running") : sentence(`${taskCount} background ${taskCount === 1 ? "task" : "tasks"} running`) });
     }
     if (f.tokens) {
       const today = usage.value()?.data?.today;
-      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens${narrow ? "" : " today"}` : narrow ? "Tokens –" : "Tokens today –", label: today ? `${tokensText(today)} tokens today` : "tokens today not known" });
+      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens${narrow ? "" : " today"}` : narrow ? "Tokens –" : "Tokens today –", label: today ? sentence(`${tokensText(today)} tokens today`) : sentence("tokens today not known") });
     }
     if (f.presence) {
       if (room()) {
         const k = caps.value()?.data;
         if (k) out.push(k.runner
-          ? { key: "presence", text: k.runner.online ? "Runner online" : "Runner offline", dot: k.runner.online ? "success" : "neutral", label: `runner ${k.runner.online ? "online" : "offline"}` }
-          : { key: "presence", text: "No runner", dot: "neutral", label: "no runner" });
+          ? { key: "presence", text: k.runner.online ? "Runner online" : "Runner offline", dot: k.runner.online ? "success" : "neutral", label: sentence(`runner ${k.runner.online ? "online" : "offline"}`) }
+          : { key: "presence", text: "No runner", dot: "neutral", label: sentence("no runner") });
       } else {
         const d = devices.value()?.data;
-        if (d?.paired) out.push({ key: "presence", text: d.online ? "Web online" : "Web offline", dot: d.online ? "success" : "neutral", label: `web search computer ${d.online ? "online" : "offline"}` });
+        if (d?.paired) out.push({ key: "presence", text: d.online ? "Web online" : "Web offline", dot: d.online ? "success" : "neutral", label: sentence(`web search computer ${d.online ? "online" : "offline"}`) });
       }
     }
     return out;
@@ -369,7 +370,7 @@ export function Inspector(props: { place: InspectorPlace }) {
   return (
     <>
       <If when={panel()} else={
-        <InspectorStrip testID="inspector-strip" onPress={toggleInspector} tooltip="Show the inspector"
+        <InspectorStrip testID="inspector-strip" onPress={toggleInspector} tooltip={sentence("Show the inspector")}
           accessibilityLabel={`Show the inspector${stripFacts().length ? `: ${stripFacts().map(f => f.label).join(", ")}` : ""}`}>
           <If when={stripFacts().length > 0} else={<Label variant="caption">Inspector</Label>}>
             <Each of={stripFacts()} key={f => f.key}>
@@ -450,7 +451,7 @@ function InspectorContent(props: {
       <InspectorHeader>
         <InspectorTabs accessibilityLabel="Inspector tabs" testID="inspector-tabs" tabs={tabs()} value={props.tab} onChange={choose} />
         <InspectorButton glyph="settings" testID="inspector-settings-open" accessibilityLabel="Choose what the inspector shows"
-          tooltip="Choose tabs" expanded={settingsOpen()} viewRef={n => { settingsButton = n; }} onPress={() => settingsOpen.set(!settingsOpen())} />
+          tooltip={sentence("Choose tabs")} expanded={settingsOpen()} viewRef={n => { settingsButton = n; }} onPress={() => settingsOpen.set(!settingsOpen())} />
         <InspectorButton glyph={props.closeGlyph} testID={props.closeGlyph === "close" ? "inspector-sheet-close" : "inspector-minimize"}
           accessibilityLabel={props.closeGlyph === "close" ? "Close the inspector" : "Minimize the inspector"}
           tooltip={props.closeGlyph === "close" ? "Close" : "Minimize (Escape)"} onPress={props.onClose} />
@@ -515,7 +516,7 @@ function InspectorSettings(props: { place: InspectorPlace }) {
         </Each>
       </Column>
       <Column gap={1}>
-        <Label variant="strong" heading>When minimized, show</Label>
+        <Label variant="strong" heading>{sentence("When minimized, show")}</Label>
         <Each of={STRIP_FACTS.filter(f => f.places.includes(props.place) && (f.value !== "tasks" || tabOffered("tasks", props.place)))} key={f => f.value}>
           {f => <Checkbox testID={`inspector-fact-toggle:${f().value}`} label={f().label} checked={config().facts[f().value]}
             onChange={on => setFactShown(f().value, on)} />}

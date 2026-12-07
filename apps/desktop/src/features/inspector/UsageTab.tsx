@@ -37,7 +37,7 @@ function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
   const periods = () => [
     ...(props.usage.conversation ? [{ key: "conversation", label: "Here", spoken: "This conversation", totals: props.usage.conversation.total }] : []),
     { key: "today", label: "Today", spoken: undefined, totals: props.usage.today },
-    { key: "month", label: "This month", spoken: undefined, totals: props.usage.month },
+    { key: "month", label: "This Month", spoken: undefined, totals: props.usage.month },
     ...(props.space ? [{ key: "space", label: "This Space", spoken: undefined, totals: props.space }] : []),
   ];
   const any = (field: Field) => periods().some(p => p.totals.modelCalls > 0 && p.totals[field] !== null);
@@ -47,9 +47,9 @@ function UsageTable(props: { usage: PersonalUsage; space?: UsageTotals }) {
       { key: "input", label: "Input", field: "inputTokens" },
       { key: "output", label: "Output", field: "outputTokens" },
     ];
-    if (any("cachedInputTokens")) out.push({ key: "cached", label: "Cached input", field: "cachedInputTokens" });
+    if (any("cachedInputTokens")) out.push({ key: "cached", label: "Cached Input", field: "cachedInputTokens" });
     if (any("reasoningTokens")) out.push({ key: "reasoning", label: "Reasoning", field: "reasoningTokens" });
-    out.push({ key: "calls", label: "Model calls", field: "modelCalls" });
+    out.push({ key: "calls", label: "Model Calls", field: "modelCalls" });
     return out.map(r => ({
       key: r.key, label: r.label, testID: `usage-row:${r.key}`,
       values: Object.fromEntries(periods().map(p => [p.key, cell(p.totals, r.field) ?? "—"])),
@@ -73,7 +73,7 @@ export function UsageTab(props: {
   const space = () => owner() ? props.spaceUsage?.data : undefined;
   const runTask = (id: string) => runs().find(r => r.id === id);
   // Manual /compact records under `compact:<id>`: a summary, not a run.
-  const runLabel = (id: string) => id.startsWith("compact:") ? "Compaction" : runTask(id) ? runTitle(runTask(id)!.task) : "Earlier run";
+  const runLabel = (id: string) => id.startsWith("compact:") ? "Compaction" : runTask(id) ? runTitle(runTask(id)!.task) : "Earlier Run";
   return (
     <InspectorBody testID="inspector-usage">
       <If when={data()} else={
@@ -82,7 +82,7 @@ export function UsageTab(props: {
             <InspectorNote testID="usage-error" tone={p().status === 404 ? "muted" : "danger"}
               title={p().status === 404 ? "Not available here" : "Couldn't load usage"}
               text={p().status === 404 ? "This server doesn't record token usage, or this conversation is gone." : "Try again in a moment."}>
-              <Action compact testID="usage-retry" label="Try again" onPress={props.onRetry} />
+              <Action compact testID="usage-retry" label="Try Again" onPress={props.onRetry} />
             </InspectorNote>
           )}
         </If>
@@ -97,7 +97,7 @@ export function UsageTab(props: {
             </InspectorSection>
             <If when={u().conversation?.runs.length ? u().conversation!.runs : null}>
               {runsHere => (
-                <InspectorSection title="Latest runs here" testID="usage-runs">
+                <InspectorSection title="Latest Runs Here" testID="usage-runs">
                   <Each of={runsHere().slice(0, 5)} key={r => r.runId}>
                     {r => <MetricRow testID={`usage-run:${r().runId}`} label={runLabel(r().runId)} value={tokensText(r().usage)} />}
                   </Each>
@@ -127,7 +127,7 @@ function SpaceMembers(props: { value: Loaded<SpaceUsage> | null }) {
     }>
       {s => (
         <If when={s().members.length > 0}>
-          <InspectorSection title="By member" testID="usage-members">
+          <InspectorSection title="By Member" testID="usage-members">
             <Each of={s().members} key={m => m.userId}>
               {m => <MetricRow testID={`usage-member:${m().userId}`} label={name(m().userId)} value={tokensText(m().usage)}
                 hint={`${m().usage.modelCalls} model ${m().usage.modelCalls === 1 ? "call" : "calls"}`} />}

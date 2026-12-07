@@ -21,7 +21,7 @@ import type { LocalToolsDisableTarget, LocalToolsSpace } from "./localTools";
 
 export function localToolsBadge(e: LocalToolsSpace | null): { tone: Tone; label: string } {
   if (!e) return { tone: "neutral", label: "Off" };
-  if (e.state === "revoked" || e.worker === "revoked") return { tone: "danger", label: "Pairing revoked" };
+  if (e.state === "revoked" || e.worker === "revoked") return { tone: "danger", label: "Pairing Revoked" };
   switch (e.worker) {
     case "online":
       return { tone: "success", label: "On" };
@@ -30,7 +30,7 @@ export function localToolsBadge(e: LocalToolsSpace | null): { tone: Tone; label:
     case "starting":
       return { tone: "neutral", label: "Starting…" };
     case "failed":
-      return { tone: "danger", label: "Not working" };
+      return { tone: "danger", label: "Not Working" };
     default:
       return { tone: "neutral", label: "Paused" };
   }

@@ -113,7 +113,7 @@ export function CreateSpaceForm(props: {
       </If>
       <If when={runnerId()}>
         <Checkbox testID={props.onboarding ? "onboarding-space-use-runner" : "new-space-use-runner"}
-          label="Use this computer's runner" hint="Agents in this Space can list and read files in its own folder on this computer."
+          label="Use This Computer's Runner" hint="Agents in this Space can list and read files in its own folder on this computer."
           checked={checked()} onChange={(next) => { revision++; checked.set(next); }} />
       </If>
       <If when={choiceMissing()}>

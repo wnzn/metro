@@ -227,7 +227,7 @@ export function DraftView(props: { route: DraftRoute }) {
     ...(draft()?.changes?.changed ?? []).map(key => [key, "Changed"] as const),
   ]);
   const readable = () => available() && applyAccess() !== "checking";
-  const title = () => (readable() && draft()?.spec?.title) || "Page draft";
+  const title = () => (readable() && draft()?.spec?.title) || "Page Draft";
   const changeSummary = () => {
     const c = draft()?.changes;
     if (!c) return "";
@@ -242,11 +242,11 @@ export function DraftView(props: { route: DraftRoute }) {
       <ActionBar justify="between">
         <Action compact label="Discard…" testID="page-discard" variant="destructive" disabled={busy() || confirmOutside()} onPress={() => discard.set(true)} />
         <If when={confirmOutside()} else={
-          <Action testID="page-apply" label={review.page_id ? "Apply changes" : "Publish page"} variant="primary"
+          <Action testID="page-apply" label={review.page_id ? "Apply Changes" : "Publish Page"} variant="primary"
             disabled={applyAccess() !== "allowed" || stale() || review.status !== "ready"} busy={busy()} onPress={() => void apply()} />
         }>
           <ActionBar><Action label="Cancel" variant="ghost" onPress={() => confirmOutside.set(false)} />
-            <Action testID="page-apply-outside" label="Apply all changes" variant="primary" disabled={stale()} onPress={() => void apply(true)} /></ActionBar>
+            <Action testID="page-apply-outside" label="Apply All Changes" variant="primary" disabled={stale()} onPress={() => void apply(true)} /></ActionBar>
         </If>
       </ActionBar>
     </Column>
@@ -254,15 +254,15 @@ export function DraftView(props: { route: DraftRoute }) {
     <Column gap={2}>
       <Label variant="caption">Discard this draft? The published page won’t change.</Label>
       <ActionBar><Action label="Cancel" variant="ghost" disabled={busy()} onPress={() => discard.set(false)} />
-        <Action testID="page-discard-now" label="Discard draft" variant="danger" busy={busy()} onPress={() => void remove()} /></ActionBar>
+        <Action testID="page-discard-now" label="Discard Draft" variant="danger" busy={busy()} onPress={() => void remove()} /></ActionBar>
     </Column>
   </If>;
   return <PageLayout inset={6} gap={4} testID="page-draft-view" footer={readable() && draft() ? footer(draft()!) : undefined}>
     <Column gap={2}>
       <Row gap={2} wrap>
-        <Action compact testID="page-draft-back" label={route.returnChat ? "‹ Back to Chat" : route.returnRoom ? "‹ Back to room" : route.returnPage ? "‹ Back to page" : "‹ Back to pages"}
+        <Action compact testID="page-draft-back" label={route.returnChat ? "‹ Back to Chat" : route.returnRoom ? "‹ Back to Room" : route.returnPage ? "‹ Back to Page" : "‹ Back to Pages"}
           variant="ghost" disabled={busy()} onPress={back} />
-        <If when={route.returnChat || route.returnRoom || route.returnPage}><Action compact variant="ghost" label="All pages" onPress={() => goPages()} /></If>
+        <If when={route.returnChat || route.returnRoom || route.returnPage}><Action compact variant="ghost" label="All Pages" onPress={() => goPages()} /></If>
       </Row>
       <PageHeader title={title()} eyebrow="Draft · not published" subtitle={readable() && draft()
         ? `After publishing: ${scopeAudience(route.spaceId)}` : undefined} focusTitle testID="page-draft-heading" />
@@ -280,7 +280,7 @@ export function DraftView(props: { route: DraftRoute }) {
       <If when={review().status === "generating"}><Label testID="page-draft-generating">Building draft… You can leave and resume under Pages → Drafts.</Label></If>
       <If when={review().status === "failed"}>
         <Banner tone="danger" variant="inline" message={review().error || "Couldn’t build this draft."}
-          action={applyAccess() === "allowed" ? <Action compact testID="page-retry-failed" label={retry() ? "Close prompt" : "Edit prompt and retry"} disabled={busy()}
+          action={applyAccess() === "allowed" ? <Action compact testID="page-retry-failed" label={retry() ? "Close Prompt" : "Edit Prompt and Retry"} disabled={busy()}
             viewRef={node => { retryControl = node; }} onPress={() => { if (retry()) closeRetry(); else retry.set(true); }} /> : undefined} />
       </If>
       <If when={review().status !== "generating"}>
@@ -297,15 +297,15 @@ export function DraftView(props: { route: DraftRoute }) {
           <SegmentedControl testID="page-draft-tab" accessibilityLabel="Draft review tab" value={tab()} onChange={tab.set}
             options={[{ value: "preview", label: "Preview" }, { value: "changes", label: "Changes" }, { value: "source", label: "Source" }]} />
           <If when={review().status === "ready"}>
-            <Action compact testID="page-draft-retry" label={retry() ? "Close prompt" : "Edit prompt and retry"} variant="ghost" disabled={busy() || applyAccess() === "denied"}
+            <Action compact testID="page-draft-retry" label={retry() ? "Close Prompt" : "Edit Prompt and Retry"} variant="ghost" disabled={busy() || applyAccess() === "denied"}
               viewRef={node => { retryControl = node; }} onPress={() => { if (retry()) closeRetry(); else retry.set(true); }} />
           </If>
         </Row>
         <If when={retry() && applyAccess() === "allowed"}>
           <Column gap={2}>
-            <Label variant="strong">{review().block_key ? "Retry the edit to the selected block" : "Edit prompt and retry"}</Label>
+            <Label variant="strong">{review().block_key ? "Retry the Edit to the Selected Block" : "Edit Prompt and Retry"}</Label>
             <DraftPrompt spaceId={review().space_id} initial={review().prompt} initialModel={pageDraftModel(review().id)}
-              label="Revise the prompt" busy={busy()} focus onCancel={closeRetry} onSubmit={(prompt, choice) => void regenerate(prompt, choice)} />
+              label="Revise the Prompt" busy={busy()} focus onCancel={closeRetry} onSubmit={(prompt, choice) => void regenerate(prompt, choice)} />
           </Column>
         </If>
         <If when={tab() === "preview"}>

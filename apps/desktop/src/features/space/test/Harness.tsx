@@ -17,7 +17,7 @@ function Harness() {
       <Surface variant="app">
         <Surface variant="panel" grow>
           <Row gap={1}>
-            <Action testID="h-space-settings" label="Space settings" onPress={() => activeSpaceId() && openSpaceSettings(activeSpaceId()!)} />
+            <Action testID="h-space-settings" label="Space Settings" onPress={() => activeSpaceId() && openSpaceSettings(activeSpaceId()!)} />
           </Row>
           <Shell />
         </Surface>

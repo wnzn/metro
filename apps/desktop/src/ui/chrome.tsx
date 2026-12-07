@@ -1187,7 +1187,7 @@ export function SearchBox(
     </View>
     <If when={opened()}>
       <IconButton icon="close" testID={props.testID ? `${props.testID}-close` : undefined} accessibilityLabel="Close search"
-        tooltip="Close search (Escape)" onPress={closeCollapsed} />
+        tooltip="Close Search (Escape)" onPress={closeCollapsed} />
     </If>
     </View>
     </If>

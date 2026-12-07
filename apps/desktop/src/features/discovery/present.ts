@@ -69,7 +69,7 @@ export function taskState(task: ScheduledTask): TaskState {
 
 export function taskBadge(task: ScheduledTask): { label: string; tone: Tone } {
   const state = taskState(task);
-  if (state === "finished") return { label: "No more firings", tone: "neutral" };
+  if (state === "finished") return { label: "No More Firings", tone: "neutral" };
   return state === "paused" ? { label: "Paused", tone: "neutral" } : { label: "Active", tone: "success" };
 }
 
@@ -121,7 +121,7 @@ export function runStatus(status: string): { label: string; tone: Tone; explain:
     case "dispatched":
       return { label: "Dispatched", tone: "agent", explain: "The agent accepted the prompt. This doesn't mean it succeeded: its answer, or a model or tool error, is in the conversation." };
     case "error":
-      return { label: "Not dispatched", tone: "danger", explain: "Refused before it reached the agent, for example because your model connection can't be used or your device is offline." };
+      return { label: "Not Dispatched", tone: "danger", explain: "Refused before it reached the agent, for example because your model connection can't be used or your device is offline." };
     case "unknown":
       return { label: "Unknown", tone: "warning", explain: "The hand-off didn't answer within 60 seconds. It may still be running and this status may change. It isn't retried." };
     case "missed":
@@ -129,7 +129,7 @@ export function runStatus(status: string): { label: string; tone: Tone; explain:
     case "cancelled":
       return { label: "Cancelled", tone: "neutral", explain: "The scheduled prompt was paused, edited or deleted just before it fired." };
     case "revoked":
-      return { label: "Refused: no access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The scheduled prompt was paused and a notice went to your personal Chat." };
+      return { label: "Refused: No Access", tone: "danger", explain: "You'd left the Space or the room was gone, so it didn't run. The scheduled prompt was paused and a notice went to your personal Chat." };
     case "interrupted":
       return { label: "Interrupted", tone: "warning", explain: "The server stopped during the hand-off, so the prompt may or may not have been posted. It isn't retried." };
     default:
@@ -171,9 +171,9 @@ export function rankingText(ranking: SearchRanking): { label: string; tone: Tone
     case "classifier":
       return { label: "Reranked by Decisions", tone: "success", explain: "Every result was scored by your Decisions connection." };
     case "mixed":
-      return { label: "Partly reranked", tone: "warning", explain: "Decisions scored the top results; the rest follow in similarity order." };
+      return { label: "Partly Reranked", tone: "warning", explain: "Decisions scored the top results; the rest follow in similarity order." };
     case "embeddings":
-      return { label: "Similarity order", tone: "neutral", explain: "Ordered by embedding similarity only. Decisions didn't rerank these." };
+      return { label: "Similarity Order", tone: "neutral", explain: "Ordered by embedding similarity only. Decisions didn't rerank these." };
   }
 }
 

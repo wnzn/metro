@@ -27,5 +27,5 @@ export function runTone(status: string): Tone {
 
 /** The status as the badge says it: "in_progress" reads "in progress". */
 export function runStatusLabel(status: string): string {
-  return status.trim().replace(/_/g, " ") || "unknown";
+  return status.trim().replace(/_/g, " ") || "Unknown";
 }

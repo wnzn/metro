@@ -68,7 +68,7 @@ export function WebSignIn() {
             <Banner variant="inline" tone="warning" testID="web-not-secure" title="Not secure" message={WEB_NOT_SECURE.replace(/^Not secure: /, "")} />
           </If>
 
-          <FormRow label="Access token" hint={remember() ? WEB_TOKEN_HINT_REMEMBERED : WEB_TOKEN_HINT}>
+          <FormRow label="Access Token" hint={remember() ? WEB_TOKEN_HINT_REMEMBERED : WEB_TOKEN_HINT}>
             <Field
               testID="access-token"
               accessibilityLabel="Access token"
@@ -82,18 +82,18 @@ export function WebSignIn() {
             />
           </FormRow>
 
-          <Toggle testID="web-remember" label="Remember on this browser" showLabel checked={remember()} onChange={remember.set} disabled={busy()} />
+          <Toggle testID="web-remember" label="Remember on This Browser" showLabel checked={remember()} onChange={remember.set} disabled={busy()} />
 
           <If when={connectError()}>
             {(message) => (
               <Banner variant="inline" tone="danger" testID="connect-error" message={message()}
-                action={retryable() ? <Action label="Try again" variant="secondary" compact
+                action={retryable() ? <Action label="Try Again" variant="secondary" compact
                   onPress={() => { const k = readWebToken(); if (k) void signIn(k.token, k.remember); }} /> : undefined} />
             )}
           </If>
 
           <Row justify="end">
-            <Action testID="connect" label="Sign in" busyLabel="Signing in…" busy={busy()} variant="primary"
+            <Action testID="connect" label="Sign in" busyLabel="Signing In…" busy={busy()} variant="primary"
               disabled={!origin} onPress={() => void signIn(token(), remember())} />
           </Row>
         </Surface>

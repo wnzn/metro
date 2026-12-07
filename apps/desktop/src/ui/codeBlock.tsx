@@ -6,7 +6,7 @@
 import type { TextViewCodeAction } from "nsh/base";
 import { Icon } from "./chrome";
 
-const COPY: TextViewCodeAction = { id: "copy", label: "Copy code" };
+const COPY: TextViewCodeAction = { id: "copy", label: "Copy Code" };
 
 export const codeBlockProps = {
   codeBlockActions: [COPY],

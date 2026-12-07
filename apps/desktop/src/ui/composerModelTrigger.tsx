@@ -29,7 +29,7 @@ export function ComposerModelTrigger(props: {
       testID="composer-model" accessibilityLabel={props.accessibilityLabel} onPress={props.onPress}>
       <If when={props.mark}>{m => <BrandMark mark={m()} />}</If>
       <Text class={cx("shrink text-(length:--text-xs)", props.model ? "text-foreground" : "text-muted-foreground")} style={{ numberOfLines: 1 }}
-        testID="composer-model-name">{props.model ?? "Default model"}</Text>
+        testID="composer-model-name">{props.model ?? "Default Model"}</Text>
       <If when={props.model ? props.thinking : null}>
         {t => <Text class="shrink-0 text-(length:--text-xs) text-muted-foreground" style={{ numberOfLines: 1 }} testID="composer-model-thinking">· {t()}</Text>}
       </If>

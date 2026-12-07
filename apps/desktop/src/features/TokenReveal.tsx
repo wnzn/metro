@@ -200,9 +200,9 @@ export function ListingResult(props: { connectionId: string }) {
 export function deviceState(connectionId: string): { tone: Tone; label: string } {
   const st = deviceStatuses()[connectionId];
   if (!st) return { tone: "neutral", label: "Checking…" };
-  if ("error" in st) return { tone: "warning", label: "Status unknown" };
-  if (!st.paired) return { tone: "neutral", label: "Not paired" };
-  return st.online ? { tone: "success", label: "Connected" } : { tone: "warning", label: "Paired · disconnected" };
+  if ("error" in st) return { tone: "warning", label: "Status Unknown" };
+  if (!st.paired) return { tone: "neutral", label: "Not Paired" };
+  return st.online ? { tone: "success", label: "Connected" } : { tone: "warning", label: "Paired · Disconnected" };
 }
 
 export function deviceStatusText(connectionId: string): string {

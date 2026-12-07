@@ -57,7 +57,7 @@ export function DeleteThreadDialog() {
         return <Modal open size="compact" title={`Delete ${kind()}`} testID={id()} onClose={close}>
           <Column pad={4} gap={3}>
             {/* A reply thread's name is generated; the message it replies to names it better. */}
-            <Label heading variant="title">{t().reply ? "Delete this thread?" : `Delete "${t().name}"?`}</Label>
+            <Label heading variant="title">{t().reply ? "Delete This Thread?" : `Delete "${t().name}"?`}</Label>
             {/* What the parent room already holds stays, so this never claims agents can't see it again. */}
             <Label>{t().thread
               ? `Its messages, replies and summaries are removed for everyone in this Space, and its agent work stops. ${t().reply ? "The message it replies to stays" : "What it already reported in its room stays"}, and so do Library files. This can't be undone.`

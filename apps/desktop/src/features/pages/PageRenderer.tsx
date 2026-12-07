@@ -143,7 +143,7 @@ function BlockBody(props: { node: PlanBlock; interactions: Interactions }) {
           </If>
           <If when={item().error}>{t => <Label color="warning">{t()}</Label>}</If>
         </>}</If>
-        <If when={scheduling() === "available"}><Row><Action compact variant="ghost" label="Schedule brief…"
+        <If when={scheduling() === "available"}><Row><Action compact variant="ghost" label="Schedule Brief…"
           accessibilityLabel="Schedule a brief for this room answer" testID={`page-schedule:${n().key}`}
           disabled={props.interactions.busy} onPress={() => { if (n().key) props.interactions.onSchedule?.(n().key!); }} /></Row></If>
         <If when={scheduling() === "no-prompt"}><Label variant="caption" color="muted">Scheduling needs one matching agent button with a prompt.</Label></If>
@@ -172,7 +172,7 @@ function BlockBody(props: { node: PlanBlock; interactions: Interactions }) {
                 </Column>
                 <If when={status().label && status().label !== "—"}><Badge tone={status().tone ?? "neutral"} label={status().label} /></If>
                 <If when={!props.interactions.readOnly && props.interactions.onFile ? item().fileId : undefined}>{id =>
-                  <Action compact variant="ghost" label="Open file" accessibilityLabel={`Open file: ${item().title || "Untitled"}`} onPress={() => props.interactions.onFile?.(id())} />
+                  <Action compact variant="ghost" label="Open File" accessibilityLabel={`Open file: ${item().title || "Untitled"}`} onPress={() => props.interactions.onFile?.(id())} />
                 }</If>
               </Row>
             </Column>;

@@ -1,4 +1,5 @@
 import { announce, cleanup, computed, effect, lifecycle, openUrl, signal, untracked } from "nsh";
+import { sentence } from "../../ui/titleCase";
 import type { InputRef, ViewRef } from "nsh";
 import type { ActionKind, Confirmation, Page, PageData, PageDiagnostic } from "../../api/pages";
 import { isPageStatus, pageFailure } from "../../api/pages";
@@ -353,7 +354,7 @@ export function PageView(props: { route: ViewRoute }) {
   return <PageLayout width="list" gap={4} testID="page-view">
     <Column gap={2}>
       <Row gap={2} wrap>
-        <Action compact label={unavailableSpace() ? "‹ All pages" : "‹ Pages"} testID="page-back" variant="ghost" onPress={() => {
+        <Action compact label={unavailableSpace() ? "‹ All Pages" : "‹ Pages"} testID="page-back" variant="ghost" onPress={() => {
           const sid = verifiedSpace() ?? undefined;
           goPages({ kind: "home", spaceId: !unavailableSpace() && hasSpace(sid) ? sid : undefined });
         }} />
@@ -371,19 +372,19 @@ export function PageView(props: { route: ViewRoute }) {
           refreshing() ? "Refreshing data…" : data() ? `Data updated ${cell(data()?.resolved_at, "relative").label.toLowerCase()}` : "Data not loaded"}`}</Label>
         <Row gap={2} align="center" wrap>
           <If when={head().can_edit || editing()}>
-            <Action compact label={editing() ? "Close edit prompt" : "Edit with prompt"} testID="page-edit" disabled={busy()}
+            <Action compact label={editing() ? "Close Edit Prompt" : "Edit with Prompt"} testID="page-edit" disabled={busy()}
               viewRef={node => { editControl = node; }} onPress={() => {
                 if (!editing()) openPrompt();
                 else closePrompt();
               }} />
           </If>
           <If when={head().can_edit}>
-            <Action compact label={select() ? "Stop selecting" : "Select a block"} testID="page-select-block" variant="ghost" onPress={() => {
+            <Action compact label={select() ? "Stop Selecting" : "Select a Block"} testID="page-select-block" variant="ghost" onPress={() => {
               select.set(!select()); if (select()) openPrompt();
             }} />
           </If>
-          <Action compact label="Refresh data" testID="page-refresh" variant="ghost" disabled={refreshing() || busy()} onPress={() => void refresh(true)} />
-          <ActionsMenu testID="page-menu" label="Page options" disabled={busy()} items={pageMenu(head(), "", {
+          <Action compact label="Refresh Data" testID="page-refresh" variant="ghost" disabled={refreshing() || busy()} onPress={() => void refresh(true)} />
+          <ActionsMenu testID="page-menu" label="Page Options" disabled={busy()} items={pageMenu(head(), "", {
             remove: () => sheet.set("delete"),
             archive: () => {
               const current = head();
@@ -404,9 +405,9 @@ export function PageView(props: { route: ViewRoute }) {
                 if (valid()) void refreshPages();
               }, e => { if (valid()) error.set(pagesProblem(e)); }).finally(() => { if (valid()) busy.set(false); });
             } },
-            ...(head().can_edit ? [{ id: "page-source", label: "Edit source", onPress: () => sheet.set("source") }] : []),
+            ...(head().can_edit ? [{ id: "page-source", label: "Edit Source", onPress: () => sheet.set("source") }] : []),
             { id: "page-history", label: "History", onPress: () => sheet.set("history") },
-            ...(head().can_edit || head().can_manage ? [{ id: "page-settings", label: "Page settings", onPress: () => sheet.set("settings") }] : []),
+            ...(head().can_edit || head().can_manage ? [{ id: "page-settings", label: "Page Settings", onPress: () => sheet.set("settings") }] : []),
             ],
           })} />
         </Row>
@@ -414,8 +415,8 @@ export function PageView(props: { route: ViewRoute }) {
       <If when={editing()}>
         <PageEditPanel testID="page-edit-prompt">
           <Row gap={2} align="center" wrap>
-            <Label heading variant="strong">{block() ? `Editing ${blockName()}` : "Edit page with a prompt"}</Label>
-            <If when={block() && !reselect()}><Action compact label="Edit whole page" variant="ghost" onPress={() => {
+            <Label heading variant="strong">{block() ? `Editing ${blockName()}` : "Edit Page with a Prompt"}</Label>
+            <If when={block() && !reselect()}><Action compact label="Edit Whole Page" variant="ghost" onPress={() => {
               editTicket++; block.set(undefined); promptField?.focus();
             }} /></If>
           </Row>
@@ -426,7 +427,7 @@ export function PageView(props: { route: ViewRoute }) {
               : `Your prompt is still here. The next draft will use version ${head().head_version}.`} />
           </If>
           <If when={!head().can_edit}><Label color="warning">You can no longer edit this page. You can still copy your prompt.</Label></If>
-          <DraftPrompt spaceId={head().space_id} label={block() ? `Describe what to change in ${blockName()}` : "Describe what to change"} busy={busy()} blocked={reselect() || !head().can_edit}
+          <DraftPrompt spaceId={head().space_id} label={block() ? `Describe What to Change in ${blockName()}` : "Describe What to Change"} busy={busy()} blocked={reselect() || !head().can_edit}
             compact focus inputRef={node => { promptField = node; }} onCancel={closePrompt} prepareSubmit={prepareGenerate} />
           <Diagnostics items={diagnostics()} />
         </PageEditPanel>
@@ -448,22 +449,22 @@ export function PageView(props: { route: ViewRoute }) {
       <If when={sheet() === "source"}><SourceEditor {...toolProps(head())} /></If>
       <If when={sheet() === "history"}><PageHistory {...toolProps(head())} /></If>
       <If when={sheet() === "settings"}><PageSettings {...toolProps(head())} /></If>
-      <If when={sheet() === "delete"}><Modal open size="compact" title="Delete page" testID="page-delete-confirm" onClose={() => { if (!busy()) sheet.set(null); }}>
+      <If when={sheet() === "delete"}><Modal open size="compact" title="Delete Page" testID="page-delete-confirm" onClose={() => { if (!busy()) sheet.set(null); }}>
         <Column pad={4} gap={3}>
           <Label heading variant="title">Delete {head().title}?</Label>
           <Label>{head().space_id ? "This removes the page for everyone in this Space." : "This removes the page from your list."} You can restore it for 30 days.</Label>
           <ActionBar><Action label="Cancel" variant="ghost" disabled={busy()} onPress={() => sheet.set(null)} />
-            <Action testID="page-delete-now" label="Delete page" variant="danger" busy={busy()} onPress={() => void remove()} /></ActionBar>
+            <Action testID="page-delete-now" label="Delete Page" variant="danger" busy={busy()} onPress={() => void remove()} /></ActionBar>
         </Column>
       </Modal></If>
     </>}</If>
-    <If when={confirm()}>{choice => <Modal open title="Approve page version" testID="page-action-confirm" onClose={() => confirm.set(null)}>
+    <If when={confirm()}>{choice => <Modal open title="Approve Page Version" testID="page-action-confirm" onClose={() => confirm.set(null)}>
       <PageLayout gap={compactWidth() ? 2 : 4} inset={compactWidth() ? 4 : 6} testID="page-action-review" footer={
         <ActionBar><Action label="Cancel" testID="page-action-cancel" variant="ghost" onPress={() => confirm.set(null)} />
-          <Action label="Approve version and run" testID="page-action-run" variant="primary" busy={busy()} onPress={() => void run(choice().block_key, choice().action.kind, choice())} /></ActionBar>
+          <Action label="Approve Version and Run" testID="page-action-run" variant="primary" busy={busy()} onPress={() => void run(choice().block_key, choice().action.kind, choice())} /></ActionBar>
       }>
-        <PageHeader title={`Approve version ${choice().version} and ${choice().action.kind === "runAgent" ? "run the agent?" : "run the scheduled prompt?"}`} />
-        <Label variant="strong">{`Approves every agent and schedule button in version ${choice().version}. Only this button runs now.`}</Label>
+        <PageHeader title={`Approve Version ${choice().version} and ${choice().action.kind === "runAgent" ? "run the agent?" : "run the scheduled prompt?"}`} />
+        <Label variant="strong">{sentence(`Approves every agent and schedule button in version ${choice().version}. Only this button runs now.`)}</Label>
         <Column gap={1}>
           <Label variant="strong">{destination(choice())}</Label>
           <Label variant="caption">Runs as you, with your model settings.</Label>
@@ -483,10 +484,10 @@ export function PageView(props: { route: ViewRoute }) {
         <Column selectable><Label>{choice().action.prompt}</Label></Column>
       </PageLayout>
     </Modal>}</If>
-    <If when={schedule()}>{task => <Modal open size="compact" title="Schedule brief" onClose={() => schedule.set(undefined)}>
+    <If when={schedule()}>{task => <Modal open size="compact" title="Schedule Brief" onClose={() => schedule.set(undefined)}>
       <Column pad={4} gap={3}>
-        <Label heading variant="title">Schedule this brief?</Label>
-        <Label variant="strong">{`${scopeName(page()?.space_id)} › ${task().room} · ${task().agentName} (default agent)`}</Label>
+        <Label heading variant="title">Schedule This Brief?</Label>
+        <Label variant="strong">{sentence(`${scopeName(page()?.space_id)} › ${task().room} · ${task().agentName} (default agent)`)}</Label>
         <Label>The scheduled prompt runs as you. This block shows the latest room answer from that agent, including scheduled answers. Saving the prompt starts the schedule; opening the form does not.</Label>
         <ActionBar><Action label="Cancel" variant="ghost" onPress={() => schedule.set(undefined)} />
           <Action label="Open Prompt Form" variant="primary" testID="page-open-schedule-form" onPress={() => {
@@ -498,12 +499,12 @@ export function PageView(props: { route: ViewRoute }) {
           }} /></ActionBar>
       </Column>
     </Modal>}</If>
-    <If when={external()}>{url => <Modal open size="compact" title="Open external link" onClose={() => external.set(null)}>
+    <If when={external()}>{url => <Modal open size="compact" title="Open External Link" onClose={() => external.set(null)}>
       <Column pad={4} gap={3}>
-        <Label heading variant="title">Open in your browser?</Label>
+        <Label heading variant="title">Open in Your Browser?</Label>
         <Label>{url()}</Label>
         <ActionBar><Action label="Cancel" variant="ghost" onPress={() => external.set(null)} />
-          <Action label="Open link" variant="primary" onPress={() => {
+          <Action label="Open Link" variant="primary" onPress={() => {
             const safe = httpsLink(url());
             external.set(null);
             if (live() && safe) void openUrl(safe).then(result => {
@@ -530,8 +531,8 @@ function hasPageBlock(blocks: unknown, key: string) {
 
 function destination(confirmation: Confirmation) {
   const action = confirmation.action;
-  if (action.kind === "runSchedule") return `${action.schedule} · Space default agent in ${scopeName(action.space_id)} › ${action.room}`;
-  if (action.chat) return "Your private page agent · answer stays on this page";
+  if (action.kind === "runSchedule") return sentence(`${action.schedule} · Space default agent in ${scopeName(action.space_id)} › ${action.room}`);
+  if (action.chat) return sentence("Your private page agent · answer stays on this page");
   const handle = action.agent ? `@${action.agent}` : "Agent";
   const name = str(action.agent_name);
   return `${name ? `${name} (${handle})` : handle} in ${scopeName(action.space_id)} › ${action.room ?? "Room"}`;

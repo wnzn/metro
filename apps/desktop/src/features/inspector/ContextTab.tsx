@@ -15,14 +15,14 @@ import { formatTokens, groupDigits, percent } from "./format";
 import type { InspectorTarget, Loaded } from "./state";
 
 export const SEGMENT_LABELS: Record<ContextLabel, { label: string; hint: string; series: number }> = {
-  core: { label: "Metro's rules", hint: "Who's speaking, safety and honesty. Always first; can't be edited.", series: 0 },
-  base: { label: "Base prompt", hint: "How Metro behaves here. Org admins can change it.", series: 1 },
+  core: { label: "Metro's Rules", hint: "Who's speaking, safety and honesty. Always first; can't be edited.", series: 0 },
+  base: { label: "Base Prompt", hint: "How Metro behaves here. Org admins can change it.", series: 1 },
   agent: { label: "Agent", hint: "The agent's name, description and instructions.", series: 2 },
-  space_context: { label: "Space and room", hint: "Names, description, members and agents.", series: 3 },
+  space_context: { label: "Space and Room", hint: "Names, description, members and agents.", series: 3 },
   tools: { label: "Tools", hint: "What the offered tools do, skills and MCP servers.", series: 4 },
-  summary: { label: "Earlier summary", hint: "Older messages, compacted.", series: 5 },
+  summary: { label: "Earlier Summary", hint: "Older messages, compacted.", series: 5 },
   history: { label: "Messages", hint: "The recent conversation, word for word.", series: 6 },
-  turn: { label: "This turn", hint: "The time and the turn's key.", series: 7 },
+  turn: { label: "This Turn", hint: "The time and the turn's key.", series: 7 },
 };
 
 /** How much of the compaction budget the context would use (whole percent). */
@@ -71,7 +71,7 @@ export function ContextTab(props: {
               : "Automatic summaries are off. You can still compact now."}
           </Label>
           <Row gap={2} align="center" wrap>
-            <Action compact testID="context-compact" label="Compact now" busy={compacting()} busyLabel="Summarizing…"
+            <Action compact testID="context-compact" label="Compact Now" busy={compacting()} busyLabel="Summarizing…"
               accessibilityLabel="Compact now: summarize earlier messages of this conversation" onPress={() => void compact()} />
           </Row>
           <Label variant="caption" color="muted">
@@ -96,7 +96,7 @@ function ContextProblem(props: { context: Loaded<ContextBreakdown> | null; onRet
         <InspectorNote testID="context-error" tone={p().status === 404 ? "muted" : "danger"}
           title={p().status === 404 ? "Not available here" : "Couldn't estimate the context"}
           text={p().status === 404 ? "This server doesn't report context sizes, or this conversation is gone." : p().offline ? "Metro didn't answer. Check your connection." : "Try again in a moment."}>
-          <Action compact testID="context-retry" label="Try again" onPress={props.onRetry} />
+          <Action compact testID="context-retry" label="Try Again" onPress={props.onRetry} />
         </InspectorNote>
       )}
     </If>
@@ -128,7 +128,7 @@ function Breakdown(props: { context: ContextBreakdown; target: InspectorTarget; 
             : "No fixed model: routing picks one per message, or none is set up yet."}
         </Label>
       </InspectorSection>
-      <InspectorSection title="What's in it" testID="context-segments">
+      <InspectorSection title="What's in It" testID="context-segments">
         <Each of={shown()} key={s => s.label}>
           {s => <MetricRow testID={`context-segment:${s().label}`} series={SEGMENT_LABELS[s().label].series}
             label={SEGMENT_LABELS[s().label].label} hint={SEGMENT_LABELS[s().label].hint} value={groupDigits(s().tokens)} />}

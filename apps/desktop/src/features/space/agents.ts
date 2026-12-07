@@ -19,23 +19,23 @@ import { apiClient, describe, disconnect, isAborted, onSessionEnd, sessionGuard 
 export const AGENTS_RECHECK_MS = 60_000;
 
 export const TOOL_LABELS: Readonly<Record<string, { label: string; description: string; group: "workspace" | "search" | "web" | "pages" }>> = {
-  "workspace.list": { label: "List files", description: "List files in this Space's folder.", group: "workspace" },
-  "workspace.read": { label: "Read files", description: "Read files in this Space's folder.", group: "workspace" },
-  "workspace.write": { label: "Write files", description: "Create or replace files in this Space's folder.", group: "workspace" },
-  "workspace.shell": { label: "Run shell commands", description: "Run commands in this Space's folder, as the runner's shell policy allows.", group: "workspace" },
-  "workspace.tasks": { label: "Background tasks", description: "Start shell commands that keep running after the run, such as dev servers. Uses the runner's shell approval rules. Anyone in the Space can stop them.", group: "workspace" },
-  "workspace.check": { label: "Run checks", description: "Run checks defined by the runner operator.", group: "workspace" },
-  "workspace.mcp_list": { label: "List MCP tools", description: "See the operator's MCP tools.", group: "workspace" },
-  "workspace.mcp": { label: "Use MCP tools", description: "Call the operator's MCP tools.", group: "workspace" },
-  "skill.read": { label: "Read skills", description: "Read enabled skills from the runner's skills folder. On by default.", group: "workspace" },
+  "workspace.list": { label: "List Files", description: "List files in this Space's folder.", group: "workspace" },
+  "workspace.read": { label: "Read Files", description: "Read files in this Space's folder.", group: "workspace" },
+  "workspace.write": { label: "Write Files", description: "Create or replace files in this Space's folder.", group: "workspace" },
+  "workspace.shell": { label: "Run Shell Commands", description: "Run commands in this Space's folder, as the runner's shell policy allows.", group: "workspace" },
+  "workspace.tasks": { label: "Background Tasks", description: "Start shell commands that keep running after the run, such as dev servers. Uses the runner's shell approval rules. Anyone in the Space can stop them.", group: "workspace" },
+  "workspace.check": { label: "Run Checks", description: "Run checks defined by the runner operator.", group: "workspace" },
+  "workspace.mcp_list": { label: "List MCP Tools", description: "See the operator's MCP tools.", group: "workspace" },
+  "workspace.mcp": { label: "Use MCP Tools", description: "Call the operator's MCP tools.", group: "workspace" },
+  "skill.read": { label: "Read Skills", description: "Read enabled skills from the runner's skills folder. On by default.", group: "workspace" },
   threads: { label: "Threads", description: "Start and reply in threads in this Space.", group: "workspace" },
-  space_search: { label: "Search this Space", description: "Find this Space's files and messages by meaning, with the starter's access and search index. On by default.", group: "search" },
-  web_search: { label: "Search the web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
-  web_fetch: { label: "Read web pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
+  space_search: { label: "Search This Space", description: "Find this Space's files and messages by meaning, with the starter's access and search index. On by default.", group: "search" },
+  web_search: { label: "Search the Web", description: "Send search queries to the starter's web search providers. On by default.", group: "web" },
+  web_fetch: { label: "Read Web Pages", description: "Send addresses shared by people or returned by a search in the same run to those providers. On by default.", group: "web" },
   browser: { label: "Browse in Web", description: "Browse in the requester’s desktop app under their browser policy. On by default.", group: "web" },
   pages_list: { label: "List Pages", description: "List Pages the starter can see in this Space. Off by default.", group: "pages" },
-  page_read: { label: "Read Page data", description: "Read room-safe data the starter can access. Off by default.", group: "pages" },
-  page_propose: { label: "Propose Page changes", description: "Draft a new Page or an edit; nothing changes until the starter applies it with edit rights. Off by default.", group: "pages" },
+  page_read: { label: "Read Page Data", description: "Read room-safe data the starter can access. Off by default.", group: "pages" },
+  page_propose: { label: "Propose Page Changes", description: "Draft a new Page or an edit; nothing changes until the starter applies it with edit rights. Off by default.", group: "pages" },
 };
 
 export function toolInfo(id: string) {

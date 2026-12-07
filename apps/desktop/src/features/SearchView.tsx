@@ -13,6 +13,7 @@
 // query on to the searcher's connections; changing a mode or a filter sends
 // nothing.
 
+import { sentence } from "../ui/titleCase";
 import { openSettings, roomsOf, spaces } from "../store";
 import { Action, Badge, Banner, Chip, Column, Disclosure, Label, MarkedText, PageHeader, ResultCard, Row, ScrollArea, SegmentedControl, SettingRow, SettingsGroup, Surface } from "../ui";
 import { ConnectionBanner } from "./Conversation";
@@ -53,7 +54,7 @@ function scopeFrom(value: string | null): SearchScope {
 
 const MODES = [
   { value: "conversations", label: "Conversations", description: "Messages in your personal Chat and your Spaces" },
-  { value: "library", label: "Documents & media", description: "Files people uploaded" },
+  { value: "library", label: "Documents & Media", description: "Files people uploaded" },
 ] as const;
 
 export function SearchView() {
@@ -133,7 +134,7 @@ function Messages() {
               <Label color="danger">{e().message}</Label>
             </Column>
             <If when={e().needsEmbeddings}>
-              <Action testID="search-open-providers" label="Open Model choices" onPress={() => openSettings("models")} />
+              <Action testID="search-open-providers" label="Open Model Choices" onPress={() => openSettings("models")} />
             </If>
           </Banner>
         )}
@@ -193,7 +194,7 @@ function Results() {
                 </Label>
                 <IndexProgressLine />
               </Column>
-              <Action testID="search-index-more" label="Index more" busyLabel="Indexing…" busy={indexing()} disabled={indexProgress()?.done === true} onPress={() => void indexMore()} />
+              <Action testID="search-index-more" label="Index More" busyLabel="Indexing…" busy={indexing()} disabled={indexProgress()?.done === true} onPress={() => void indexMore()} />
             </Banner>
           </If>
           <If when={hiddenHits() > 0}>
@@ -204,7 +205,7 @@ function Results() {
           <If when={visibleHits().length === 0}>
             <SettingsGroup testID="search-empty">
               <SettingRow
-                label={answer().partial ? "No matches in what's indexed so far" : "No matches"}
+                label={answer().partial ? sentence("No matches in what's indexed so far") : sentence("No matches")}
                 description={answer().partial ? "Index more and search again, or try other words." : "Try other words, or search everything you can read."}
               />
             </SettingsGroup>
@@ -215,7 +216,7 @@ function Results() {
           <If when={lessRelevantHits().length > 0}>
             <Disclosure
               testID="search-less-relevant"
-              title={`Less relevant (${lessRelevantHits().length})`}
+              title={`Less Relevant (${lessRelevantHits().length})`}
               summary="No measurable similarity to your query"
               accessibilityLabel={`Less relevant: ${lessRelevantHits().length} ${lessRelevantHits().length === 1 ? "result" : "results"} with no measurable similarity to your query`}
               open={lessRelevantOpen()}

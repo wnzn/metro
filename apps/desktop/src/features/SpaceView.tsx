@@ -16,6 +16,7 @@
 // Ask agent: with several agents, a chooser joined to it picks which agent it
 // asks (./space/askAgent).
 
+import { sentence } from "../ui/titleCase";
 import { announce, cleanup, computed, effect, keymap, signal, untracked } from "nsh";
 import type { JSX } from "nsh";
 import type { Bounds, ViewRef } from "nsh";
@@ -124,17 +125,17 @@ import { ComposerShellControl } from "./shellPolicy/ComposerShellControl";
 
 /** Suggestions of an empty room: they fill the draft (and its recipients), never send. */
 const ROOM_IDEAS: DraftIdea[] = [
-  { id: "hello", label: "Say hello", apply: () => fillDraft("Hello everyone! ") },
+  { id: "hello", label: "Say Hello", apply: () => fillDraft("Hello everyone! ") },
   {
     id: "ask-agent",
-    label: "Ask the agent",
+    label: "Ask the Agent",
     apply: () => {
       setDraft("");
       addMention({ kind: "agent" });
       fillDraft(`${draft()}what can you help with in this room?`);
     },
   },
-  { id: "mention", label: "Mention someone", apply: () => fillDraft("@") },
+  { id: "mention", label: "Mention Someone", apply: () => fillDraft("@") },
 ];
 
 const roomsPending = () => switchingSpace() && !roomsLoaded();
@@ -319,7 +320,7 @@ export function RoomHeaderActions() {
         testID="space-settings-open"
         icon="settings"
         accessibilityLabel={`Open settings for ${activeSpace()?.name ?? "this Space"}`}
-        tooltip="Space settings"
+        tooltip="Space Settings"
         disabled={!activeSpace()}
         onPress={() => {
           const sid = activeSpaceId();
@@ -361,10 +362,10 @@ export function mentionOptions(
     out.push({
       key: "generic",
       mention: { kind: "agent" },
-      title: "agent",
+      title: sentence("agent"),
       detail: classifier ? `${def?.name ?? "default"} or your classifier's pick` : def && several ? `${def.name} · default` : "starts agent work",
       testID: "pick:agent",
-      label: `Mention @agent: starts ${classifier ? `${who}, or the agent your classifier picks` : who}`,
+      label: sentence(`Mention @agent: starts ${classifier ? `${who}, or the agent your classifier picks` : who}`),
       agent: def ?? undefined,
     });
   }
@@ -391,7 +392,7 @@ export function mentionOptions(
       detail: `@${m.userId}`,
       note: owner ? "owner" : undefined,
       testID: `pick:${m.userId}`,
-      label: `Mention ${name && name !== m.userId ? `${name} (@${m.userId})` : `@${m.userId}`}${owner ? ", owner" : ""}: notifies them only`,
+      label: sentence(`Mention ${name && name !== m.userId ? `${name} (@${m.userId})` : `@${m.userId}`}${owner ? ", owner" : ""}: notifies them only`),
     });
   }
   return out;
@@ -631,7 +632,7 @@ function RoomComposer(props: { thread?: boolean }) {
           testID="mention"
           icon="at"
           accessibilityLabel="Mention the agent or a member"
-          tooltip="Mention someone (@)"
+          tooltip="Mention Someone (@)"
           active={open()}
           disabled={!activeRoom() || commandDraft()}
           ref={(node) => (atButton = node)}
@@ -798,7 +799,7 @@ function askChooser(): JSX.Element | undefined {
     if (classifierOffered(sid)) {
       out.push({
         id: CLASSIFIER_CHOICE,
-        title: "Let the classifier choose",
+        title: "Let the Classifier Choose",
         detail: "Your Decisions connection picks per question",
         leading: <AuthorGlyph kind="agent" tone="agent" size="sm" />,
         checked: current === CLASSIFIER_CHOICE,
@@ -812,7 +813,7 @@ function askChooser(): JSX.Element | undefined {
   return (
     <AskAgentChooser
       testID="ask-agent-choose"
-      heading="Which agent to ask"
+      heading="Which Agent to Ask"
       choices={choices()}
       disabled={!activeRoom() || status().phase === "signedOut"}
       accessibilityLabel={`Choose which agent Ask agent asks (now ${askLabel()?.replace(/^Ask /, "") ?? "the default"})`}

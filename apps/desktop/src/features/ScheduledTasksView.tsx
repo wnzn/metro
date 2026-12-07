@@ -163,7 +163,7 @@ function TaskForm() {
         <Action testID="schedule-cancel" label="Cancel" variant="ghost" onPress={closeForm} />
         <Action
           testID="schedule-save"
-          label={editing() ? "Save changes" : "Schedule"}
+          label={editing() ? "Save Changes" : "Schedule"}
           busyLabel="Saving…"
           busy={scheduleBusy() === "save"}
           variant="primary"
@@ -175,7 +175,7 @@ function TaskForm() {
 }
 
 function DestinationRows() {
-  const items = (): PickerItem[] => [{ value: "chat", label: "Your personal Chat" }, ...spaces().map((s) => ({ value: `space:${s.id}`, label: s.name, group: "A room in a Space you're in" }))];
+  const items = (): PickerItem[] => [{ value: "chat", label: "Your Personal Chat" }, ...spaces().map((s) => ({ value: `space:${s.id}`, label: s.name, group: "A room in a Space you're in" }))];
   const value = () => {
     const d = formDestination();
     return d.kind === "chat" ? "chat" : `space:${d.spaceId}`;
@@ -249,20 +249,20 @@ function OnceRows() {
   };
   return (
     <Column>
-      <SettingRow label="Date and time" stacked>
+      <SettingRow label="Date and Time" stacked>
         <Row gap={2} align="center">
           <Field testID="schedule-once-date" accessibilityLabel={`Date, YYYY-MM-DD, at most ${MAX_ONCE_AHEAD_DAYS} days ahead`} value={formOnceDate()} onChange={formOnceDate.set} placeholder="YYYY-MM-DD" maxLength={10} />
           <Field testID="schedule-once-time" accessibilityLabel="Time, HH:MM, 24-hour" value={formOnceTime()} onChange={formOnceTime.set} placeholder="HH:MM" maxLength={5} />
         </Row>
       </SettingRow>
-      <SettingRow label="Time zone">
+      <SettingRow label="Time Zone">
         <SegmentedControl
           testID="schedule-once-zone"
           accessibilityLabel="Time zone of the date and time"
           value={formOnceZone()}
           onChange={formOnceZone.set}
           options={[
-            { value: "device", label: `This device (${deviceZone()})` },
+            { value: "device", label: `This Device (${deviceZone()})` },
             { value: "utc", label: "UTC" },
           ]}
         />
@@ -288,7 +288,7 @@ function RecurringRows() {
           value={formRecurrence()}
           onChange={formRecurrence.set}
           options={[
-            { value: "daily", label: "Every day" },
+            { value: "daily", label: "Every Day" },
             { value: "weekdays", label: "Weekdays" },
             { value: "weekly", label: "Weekly" },
             { value: "custom", label: "Cron" },
@@ -309,14 +309,14 @@ function RecurringRows() {
         }
       >
         <SettingRow
-          label="Cron expression"
+          label="Cron Expression"
           description="Minute hour day month weekday: 30 8 * * 1-5 is 08:30 on weekdays. At most every 15 minutes."
           stacked
         >
           <Field testID="schedule-cron" accessibilityLabel="Cron expression" value={formCron()} onChange={formCron.set} placeholder="0 9 * * 1-5" maxLength={100} />
         </SettingRow>
       </If>
-      <SettingRow label="Time zone" stacked>
+      <SettingRow label="Time Zone" stacked>
         <Column gap={2}>
           <SegmentedControl<ZoneChoice>
             testID="schedule-zone"
@@ -324,7 +324,7 @@ function RecurringRows() {
             value={formZoneChoice()}
             onChange={chooseZone}
             options={[
-              { value: "device", label: `This device (${deviceZone()})` },
+              { value: "device", label: `This Device (${deviceZone()})` },
               { value: "utc", label: "UTC" },
               { value: "other", label: "Other" },
             ]}

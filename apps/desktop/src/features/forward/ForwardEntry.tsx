@@ -28,7 +28,7 @@ export function ForwardEntry() {
   });
   return (
     <>
-      <Modal testID="forward-dialog" title="Forward message" open={!!forwardSelection()?.current()}
+      <Modal testID="forward-dialog" title="Forward Message" open={!!forwardSelection()?.current()}
         onClose={closeForward} size="compact">
         <If when={forwardSelection()?.current() ? forwardSelection() : null}>
           {selection => <ForwardForm selection={selection()} />}
@@ -64,7 +64,7 @@ export function threadLabel(room: Room, all: readonly Room[], anchors: ReadonlyM
   if (room.anchorEventId === undefined) return room.name;
   const parent = all.find(r => r.id === room.parentRoomId)?.name ?? "Room";
   const quote = anchors.get(room.id);
-  return quote ? `${parent} › “${quote}”` : `${parent} › Reply thread`;
+  return quote ? `${parent} › “${quote}”` : `${parent} › Reply Thread`;
 }
 
 type Selection = NonNullable<ReturnType<typeof forwardSelection>>;
@@ -195,7 +195,7 @@ function ForwardForm(props: { selection: Selection }) {
   const attachments = () => props.selection.event.attachments?.length ?? 0;
   const previewKey = `forward:${JSON.stringify(props.selection.source)}`;
   return <>
-    <Column padX={4} padY={3}><Label variant="heading" heading>Forward message</Label></Column>
+    <Column padX={4} padY={3}><Label variant="heading" heading>Forward Message</Label></Column>
     <ScrollArea fit padX={4} padY={1} gap={3} testID="forward-body">
       <If when={!sourceLost()}>
         <FormRow label="Preview">
@@ -229,7 +229,7 @@ function ForwardForm(props: { selection: Selection }) {
               <If when={loading()}><Label color="muted" variant="caption">Loading destinations…</Label></If>
               <If when={loadError()}>
                 <Label color="warning" variant="caption">Couldn't load destinations.</Label>
-                <Row><Action compact variant="ghost" label="Retry rooms" onPress={() => reload.set(untracked(reload) + 1)} /></Row>
+                <Row><Action compact variant="ghost" label="Retry Rooms" onPress={() => reload.set(untracked(reload) + 1)} /></Row>
               </If>
               <If when={!rooms().length && !loading() && !loadError()}>
                 <Label color="muted" variant="caption">{group() === "threads" ? "No other threads" : "No other rooms"}</Label>

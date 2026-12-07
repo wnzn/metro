@@ -154,7 +154,7 @@ function Row(props: { row: QuickRow; index: number; id: string }) {
   const selected = () => quickSelected() === props.index;
   const open = () => quickActivate(props.row);
   const row = props.row;
-  if (row.kind === "more") return <SearchMoreRow testID={props.id} label="More results" accessibilityLabel="More results in full Search" selected={selected()} onPress={open} />;
+  if (row.kind === "more") return <SearchMoreRow testID={props.id} label="More Results" accessibilityLabel="More results in full Search" selected={selected()} onPress={open} />;
   // A heading before the first of each kind, only when both kinds are listed. Not a row: Up and Down skip it.
   const first = () => {
     const rows = quickRows();

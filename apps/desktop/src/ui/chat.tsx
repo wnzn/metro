@@ -62,13 +62,13 @@ export function MessageBody(props: {
       )}
     </Each>
     <If when={external()}>{link =>
-      <Modal open size="compact" title="Open external link" onClose={close}>
+      <Modal open size="compact" title="Open External Link" onClose={close}>
         <Column pad={4} gap={3}>
-          <Label heading variant="title">Open in your browser?</Label>
+          <Label heading variant="title">Open in Your Browser?</Label>
           <Label>{link().url}</Label>
           <ActionBar>
             <Action label="Cancel" variant="ghost" onPress={close} />
-            <Action label="Open link" variant="primary" onPress={() => {
+            <Action label="Open Link" variant="primary" onPress={() => {
               const url = external()?.url;
               const safe = url && httpsLink(url);
               close();

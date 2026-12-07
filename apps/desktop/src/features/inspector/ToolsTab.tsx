@@ -3,6 +3,7 @@
 // members see the state). In the Chat: what Metro can use there (web search
 // on your computer, your Spaces), with a way to each setting.
 
+import { sentence } from "../../ui/titleCase";
 import { signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
 import type { McpServer, SpaceCapabilities, WebDevices } from "../../api/inspector";
@@ -17,9 +18,9 @@ import type { InspectorTarget, Loaded } from "./state";
 
 const MCP_STATUS: Record<McpServer["status"], { label: string; tone: "success" | "neutral" | "danger" | "warning" }> = {
   ok: { label: "Ready", tone: "success" },
-  configured: { label: "Not started yet", tone: "neutral" },
+  configured: { label: "Not Started Yet", tone: "neutral" },
   error: { label: "Error", tone: "danger" },
-  disabled: { label: "Off on this runner", tone: "warning" },
+  disabled: { label: "Off on This Runner", tone: "warning" },
 };
 
 export function SpaceToolsTab(props: {
@@ -80,7 +81,7 @@ export function SpaceToolsTab(props: {
               )}
             </If>
             <If when={k().runner && k().reportedAt}>
-              <InspectorSection title="MCP servers" testID="tools-mcp">
+              <InspectorSection title="MCP Servers" testID="tools-mcp">
                 <If when={!k().mcp.available && k().mcp.reason}>
                   {reason => <Label variant="caption" color="muted" testID="tools-mcp-unavailable">{reason()}</Label>}
                 </If>
@@ -96,7 +97,7 @@ export function SpaceToolsTab(props: {
                           {`${countLabel(s().toolCount, "tool")}${s().reason ? ` · ${s().reason}` : ""}`}
                         </Label>
                       </Column>
-                      <Switch caps={k()} label={`Use ${s().name} in this Space`} checked={s().enabled}
+                      <Switch caps={k()} label={`Use ${s().name} in This Space`} checked={s().enabled}
                         testID={`tools-mcp-toggle:${s().name}`} busy={busy() !== null}
                         onChange={on => void change("mcp_servers", s().name, on)} />
                     </Row>
@@ -114,7 +115,7 @@ export function SpaceToolsTab(props: {
                         <Label variant="strong" lines={1}>{s().name}</Label>
                         <Label variant="caption" color="muted" lines={3}>{s().description}</Label>
                       </Column>
-                      <Switch caps={k()} label={`Use the ${s().name} skill in this Space`} checked={s().enabled}
+                      <Switch caps={k()} label={`Use the ${s().name} Skill in This Space`} checked={s().enabled}
                         testID={`tools-skill-toggle:${s().name}`} busy={busy() !== null}
                         onChange={on => void change("skills", s().name, on)} />
                     </Row>
@@ -153,7 +154,7 @@ function RunnerLine(props: { caps: SpaceCapabilities; spaceId: string }) {
       <InspectorNote testID="tools-no-runner" title="No runner"
         text="Workspace tools, MCP servers and skills need a runner. The Space owner can attach one.">
         <If when={props.caps.canManage}>
-          <Action compact testID="tools-attach-runner" label="Runner settings" onPress={() => openSpaceSettings(props.spaceId, "runner")} />
+          <Action compact testID="tools-attach-runner" label="Runner Settings" onPress={() => openSpaceSettings(props.spaceId, "runner")} />
         </If>
       </InspectorNote>
     }>
@@ -181,7 +182,7 @@ function CapsProblem(props: { caps: Loaded<SpaceCapabilities> | null; onRetry: (
         <InspectorNote testID="tools-error-state" tone={p().status === 404 ? "muted" : "danger"}
           title={p().status === 404 ? "Not available here" : "Couldn't load the tools"}
           text={p().status === 404 ? "This server doesn't report runner tools yet." : "Try again in a moment."}>
-          <Action compact testID="tools-retry" label="Try again" onPress={props.onRetry} />
+          <Action compact testID="tools-retry" label="Try Again" onPress={props.onRetry} />
         </InspectorNote>
       )}
     </If>
@@ -200,28 +201,28 @@ export function ChatToolsTab(props: { webChat: Loaded<boolean | null> | null; de
   const access = () => spaceAccess();
   return (
     <InspectorBody testID="inspector-tools">
-      <InspectorSection title="Web search and pages" testID="tools-chat-web">
+      <InspectorSection title="Web Search and Pages" testID="tools-chat-web">
         <Row align="center" gap={2}>
           <PresenceDot tone={web() && devices()?.online ? "success" : "neutral"} />
           <Column grow>
             <Label variant="strong" testID="tools-chat-web-state">
-              {web() === true ? "On in your Chat" : web() === false ? "Off in your Chat" : props.webChat?.state === "error" ? "Not available on this server" : "Checking…"}
+              {web() === true ? sentence("On in your Chat") : web() === false ? sentence("Off in your Chat") : props.webChat?.state === "error" ? sentence("Not available on this server") : "Checking…"}
             </Label>
             <Label variant="caption" color="muted">{deviceText()}</Label>
           </Column>
         </Row>
         <If when={settingsExtensionAvailable("websearch")}>
-          <Action compact variant="ghost" edgeAligned testID="tools-chat-web-settings" label="Web search settings" onPress={() => openSettings("websearch")} />
+          <Action compact variant="ghost" edgeAligned testID="tools-chat-web-settings" label="Web Search Settings" onPress={() => openSettings("websearch")} />
         </If>
       </InspectorSection>
       <InspectorSection title="Your Spaces" testID="tools-chat-spaces">
         <Label variant="strong" testID="tools-chat-spaces-state">
-          {!access() ? "Metro in Chat" : access()!.enabled ? "Metro can read and post in your Spaces when you ask" : "Off: Metro doesn't use your Spaces here"}
+          {!access() ? "Metro in Chat" : access()!.enabled ? sentence("Metro can read and post in your Spaces when you ask") : sentence("Off: Metro doesn't use your Spaces here")}
         </Label>
         <If when={access()?.enabled && access()!.excluded_space_ids.length > 0}>
           <Label variant="caption" color="muted">{`${countLabel(access()!.excluded_space_ids.length, "Space")} excluded.`}</Label>
         </If>
-        <Action compact variant="ghost" edgeAligned testID="tools-chat-spaces-settings" label="Metro in Chat settings" onPress={() => openSettings("metro-chat")} />
+        <Action compact variant="ghost" edgeAligned testID="tools-chat-spaces-settings" label="Metro in Chat Settings" onPress={() => openSettings("metro-chat")} />
       </InspectorSection>
       <Label variant="caption" color="muted">Your Chat has no runner, workspace or Space agent tools.</Label>
     </InspectorBody>

@@ -13,7 +13,7 @@
 
 import { DESKTOP_ONLY } from "../platform";
 import type { Capability, CatalogProvider } from "../settings";
-import { hasBrandLogo } from "../ui";
+import { hasBrandLogo, sentence } from "../ui";
 import type { Mark, Tone } from "../ui";
 
 export type VendorGroup = {
@@ -167,8 +167,8 @@ export function wayLabel(p: CatalogProvider, opts: { packaged?: boolean } = {}):
   const cap = CAPABILITY_WORD[p.capability];
   if (isVoiceCapability(p.capability) && !p.id.startsWith("openai")) {
     // "Custom speech to text endpoint (server)", "Speech to text on this computer".
-    if (p.execution === "server") return `Custom ${capWord(p.capability)} endpoint (server)`;
-    return opts.packaged ? `${cap} on this computer` : `Your ${capWord(p.capability)} endpoint, via metro-connector`;
+    if (p.execution === "server") return `Custom ${capWord(p.capability)} Endpoint (Server)`;
+    return opts.packaged ? `${cap} on This Computer` : sentence(`Your ${capWord(p.capability)} endpoint, via metro-connector`);
   }
   let method = how.method;
   if (p.execution === "server") {

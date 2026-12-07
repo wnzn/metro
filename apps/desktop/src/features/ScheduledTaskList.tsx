@@ -4,6 +4,7 @@
 // (the agent got it) apart from work that finished, which only the
 // conversation shows, and explains each status once.
 
+import { sentence } from "../ui/titleCase";
 import { spaces } from "../store";
 import { Action, ActionsMenu, Badge, Banner, Column, Divider, Icon, Label, Row, SettingRow, SettingsGroup, Surface } from "../ui";
 import type { ActionsMenuItem } from "../ui";
@@ -39,11 +40,11 @@ const lookup: SpaceLookup = {
 export function TaskList() {
   return (
     <SettingsGroup title="Your Prompts" description={`Times come from the server. Up to ${MAX_TASKS} scheduled prompts; each keeps its last 100 firings.`} testID="schedule-list">
-      <If when={tasks()} else={<SettingRow label={tasksError() ? "Couldn't load your prompts" : "Loading scheduled prompts…"} />}>
+      <If when={tasks()} else={<SettingRow label={tasksError() ? sentence("Couldn't load your prompts") : sentence("Loading scheduled prompts…")} />}>
         {(list) => (
           <Column>
             <If when={list().length === 0}>
-              <SettingRow label="No scheduled prompts yet" description="Use New Prompt to schedule a prompt once, daily, on weekdays, weekly, or on a cron schedule." />
+              <SettingRow label={sentence("No scheduled prompts yet")} description="Use New Prompt to schedule a prompt once, daily, on weekdays, weekly, or on a cron schedule." />
             </If>
             <Each of={list()} key={(t) => t.id}>
               {(t) => <TaskCard task={t()} />}
@@ -70,7 +71,7 @@ function TaskCard(props: { task: ScheduledTask }) {
   const menu = (): ActionsMenuItem[] => {
     const task = t();
     const id = task.id;
-    const items: ActionsMenuItem[] = [{ id: `schedule-history:${id}`, label: open() ? "Hide history" : "History", onPress: () => void toggleHistory(id) }];
+    const items: ActionsMenuItem[] = [{ id: `schedule-history:${id}`, label: open() ? "Hide History" : "History", onPress: () => void toggleHistory(id) }];
     const state = taskState(task);
     if (state === "active") items.push({ id: `schedule-pause:${id}`, label: "Pause", disabled: !!busy(), onPress: () => void setEnabled(task, false) });
     if (state === "paused") items.push({ id: `schedule-resume:${id}`, label: "Resume", disabled: !!busy(), onPress: () => void setEnabled(task, true) });
@@ -162,7 +163,7 @@ function TaskCard(props: { task: ScheduledTask }) {
         <Column padX={4} padY={2} gap={3}>
           <If when={next() && next()!.exact.length > 0}>
             <Column gap={1} testID={`schedule-exact:${t().id}`}>
-              <Label variant="strong">Next firing, exactly</Label>
+              <Label variant="strong">Next Firing, Exactly</Label>
               <Each of={next()!.exact} key={(line) => line}>
                 {(line) => (
                   <Label variant="caption" color="muted">

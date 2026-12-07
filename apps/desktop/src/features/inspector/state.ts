@@ -42,11 +42,11 @@ export const TABS: readonly { value: InspectorTab; label: string; places: readon
 ];
 
 export const STRIP_FACTS: readonly { value: StripFactKey; label: string; places: readonly InspectorPlace[] }[] = [
-  { value: "context", label: "Context used", places: ["chat", "space"] },
-  { value: "runs", label: "Active runs", places: ["chat", "space"] },
-  { value: "tasks", label: "Running tasks", places: ["chat", "space"] },
-  { value: "tokens", label: "Tokens today", places: ["chat", "space"] },
-  { value: "presence", label: "Runner or web device online", places: ["chat", "space"] },
+  { value: "context", label: "Context Used", places: ["chat", "space"] },
+  { value: "runs", label: "Active Runs", places: ["chat", "space"] },
+  { value: "tasks", label: "Running Tasks", places: ["chat", "space"] },
+  { value: "tokens", label: "Tokens Today", places: ["chat", "space"] },
+  { value: "presence", label: "Runner or Web Device Online", places: ["chat", "space"] },
 ];
 
 export type InspectorConfig = {

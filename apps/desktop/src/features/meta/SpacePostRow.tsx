@@ -1,4 +1,5 @@
 import { announce, cleanup, signal } from "nsh";
+import { sentence } from "../../ui/titleCase";
 import type { RoomEvent } from "../../api/client";
 import { ApiError, apiClient, describe, mainPlace, openExactRoom, readHostedAccess, sessionGuard, settingsOpen, spaces } from "../../store";
 import { Action, Column, Disclosure, Label, MessageBody, Row } from "../../ui";
@@ -7,7 +8,7 @@ import { disclosureKey, disclosureScope, isOpen, setOpen } from "../activity/dis
 export function SpacePostRow(props: { event: RoomEvent }) {
   const post = () => props.event.activity!.spacePost!;
   const key = () => disclosureKey(disclosureScope(), props.event.id, "space-post");
-  const title = () => `Metro sent a message to ${post().spaceName}`;
+  const title = () => sentence(`Metro sent a message to ${post().spaceName}`);
   const noAccess = signal(false);
   const pending = signal(false);
   const error = signal("");

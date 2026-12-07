@@ -1,4 +1,5 @@
 import type { JSX } from "nsh";
+import { sentence } from "../../ui/titleCase";
 import { activeSpace, replyAnchor, replyPane, rooms } from "../../store";
 import type { RoomEvent } from "../../store";
 import { Action, Banner, Column, IconButton, IconMark, InlineLink, Label, MoreMenu, Row } from "../../ui";
@@ -57,7 +58,7 @@ export function ThreadPane(props: {
               <Row padX={3} padY={1} align="center" justify="center" testID="narrow-room-notice">
                 <InlineLink
                   testID="close-thread-to-post"
-                  label={`Close thread to post in #${name()}`}
+                  label={sentence(`Close thread to post in #${name()}`)}
                   onPress={() => (props.onCloseToRoom ?? props.onClose)()}
                 />
               </Row>
