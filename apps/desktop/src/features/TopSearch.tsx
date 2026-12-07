@@ -18,6 +18,7 @@
 
 import { computed } from "nsh";
 import { mainPlace } from "../store";
+import { authorLabel } from "./profile/profileState";
 import { SearchBox, SearchFileRow, SearchGroupHeader, SearchMoreRow, SearchResultGlyph, SearchResultRow, SearchResultStatus } from "../ui";
 import { MAX_QUERY_CHARS, searchQuery, spaceName } from "./discovery/searchState";
 import { previewLabel, QuickPreviewDetail, QuickPreviewTile, useQuickPreview } from "./library/QuickAssetPreview";
@@ -192,13 +193,14 @@ function FileResult(props: { asset: LibraryAsset; id: string; selected: boolean;
 /** One message: a glyph of its place, one line of its text, then who and where. */
 function MessageResult(props: { message: QuickMessage; id: string; selected: boolean; onPress: () => void }) {
   const m = props.message;
+  const author = () => authorLabel(m);
   return (
     <SearchResultRow
       testID={props.id}
-      accessibilityLabel={`${m.text}. By ${m.actor} in ${messageSourceFull(m)}`}
+      accessibilityLabel={`${m.text}. By ${author()} in ${messageSourceFull(m)}`}
       preview={<SearchResultGlyph icon={m.spaceId === null ? "chat" : "hash"} />}
       label={m.text}
-      meta={`${m.actor} · ${messageSource(m)}`}
+      meta={`${author()} · ${messageSource(m)}`}
       selected={props.selected}
       onPress={props.onPress}
     />

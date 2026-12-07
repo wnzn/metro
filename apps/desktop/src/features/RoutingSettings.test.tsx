@@ -117,8 +117,8 @@ test("pickers offer only models of their capability that I can use, mine and sha
   await app.type("id:case-description:0", "Reviewing a diff or a pull request");
   await app.press("id:case-model:0");
   await app.waitFor(`id:case-model:0:${shared.id}`);
-  // A shared one says whose it is and that they see the requests.
-  expect(app.shows(`id:case-model:0:${shared.id} >> text:Bob's Qwen · Shared by bob, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
+  // A shared one says whose it is (a name, never the stable id; "someone" when no profile is visible) and that they see the requests.
+  expect(app.shows(`id:case-model:0:${shared.id} >> text:Bob's Qwen · Shared by someone, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
   expect(f.state.log.some((r) => r.path === "/v1/models/available?scope=any" && r.user === "alice")).toBe(true);
   expect(app.shows(`id:case-model:0:${hidden.id}`)).toBe(false);
   expect(app.shows(`id:case-model:0:${s1.id}`)).toBe(false); // not offered: not a chat model
@@ -351,7 +351,7 @@ test("the owner shares a connection with chosen Spaces, others can use it withou
   await app.press("id:routing-add-case");
   await app.press("id:case-model:0");
   await app.waitFor(`id:case-model:0:${chat.id}`);
-  expect(app.shows(`id:case-model:0:${chat.id} >> text:gpt-fixture-2 · Shared by alice, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
+  expect(app.shows(`id:case-model:0:${chat.id} >> text:gpt-fixture-2 · Shared by someone, who can see these requests · Shared Spaces only, not personal Chat`)).toBe(true);
   expect(text(app)).not.toContain("sk-fixture-not-real");
   await signOut(app);
   await signIn(f, "carol", app);

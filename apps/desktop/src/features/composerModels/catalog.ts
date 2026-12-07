@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import type { AvailableModel, TurnModelChoice } from "../../api/client";
 import type { Mark } from "../../ui";
 import { vendorOf } from "../providerGroups";
+import { nameOf } from "../profile/profileState";
 
 type Scope = string | null;
 /** The provider a target is listed under: its visible name and mark, as Model providers shows them. */
@@ -44,14 +45,15 @@ function providerOf(providerId: string, names: ReadonlyMap<string, string>): Tar
 function targets(rows: AvailableModel[], names: ReadonlyMap<string, string>): Target[] {
   const list = rows.filter(m => m.capability === "chat").flatMap(m => {
     const provider = providerOf(m.providerId, names);
-    const detail = m.runsOn === "owner_connection"
-      ? `${m.ownerId ?? "The owner"} can see these requests and may pay for them.`
+    // Read when shown, so the owner's name appears once their profile loads.
+    const detail = (): string | undefined => m.runsOn === "owner_connection"
+      ? `${nameOf(m.ownerId, "The owner")} can see these requests and may pay for them.`
       : m.runsOn === "your_own_sign_in" ? "Shared preset · uses your own sign-in." : undefined;
     const models: { id?: string; reasoningEfforts: string[]; displayName?: string }[] = m.chatModels ?? [{ id: undefined, reasoningEfforts: [] }];
     return models.map(model => {
       const choice = model.id === undefined ? { connectionId: m.connectionId } : { connectionId: m.connectionId, modelId: model.id };
       return {
-        key: keyFor(choice), choice, detail, levels: model.reasoningEfforts,
+        key: keyFor(choice), choice, get detail() { return detail(); }, levels: model.reasoningEfforts,
         fetchFrom: m.owned && m.execution === "server" && m.runsOn === "your_connection" ? m.name || m.providerId : undefined,
         label: [model.displayName && model.displayName !== model.id ? model.displayName : null, model.id ?? m.model, m.name, provider.name].filter(Boolean).join(" · "),
         model: model.displayName ?? model.id ?? m.model ?? m.name, modelId: model.id ?? m.model ?? undefined, connection: m.name, provider,

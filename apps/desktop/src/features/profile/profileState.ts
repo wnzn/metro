@@ -54,6 +54,29 @@ export function profileName(userId: string | null | undefined): string | null {
   return name ? name : null;
 }
 
+/** What a person reads when a name can't be shown (never the stable id). */
+export const UNKNOWN_PERSON = "Someone";
+
+/**
+ * Someone's display name for reading: loads their profile when nobody has
+ * asked yet, and says `fallback` until (or unless) the server shows a name
+ * to this user. Never the stable id; identity stays keyed by that id.
+ */
+export function nameOf(userId: string | null | undefined, fallback: string = UNKNOWN_PERSON): string {
+  if (!userId) return fallback;
+  untracked(() => void ensurePerson(userId));
+  return profileName(userId) ?? fallback;
+}
+
+/**
+ * Who wrote a search hit: a person by their current display name (never the
+ * stable id the server stored as `actor`), the server's own actors (agent,
+ * system) as they are named.
+ */
+export function authorLabel(hit: { actor: string; actorId?: string }): string {
+  return hit.actorId ? nameOf(hit.actorId) : hit.actor;
+}
+
 function setPerson(userId: string, next: PersonState) {
   const current = untracked(people)[userId];
   if (current?.avatarUrl && current.avatarUrl !== next.avatarUrl) {

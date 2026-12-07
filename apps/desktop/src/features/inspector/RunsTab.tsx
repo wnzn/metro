@@ -41,6 +41,7 @@ import { Action, ActionBar, Badge, Chip, Column, Field, Icon, Label, Modal, Row,
 import { InspectorBody, InspectorSection } from "../../ui/inspector";
 import { runStatusLabel, runTitle, runTone } from "../activity/runs";
 import { roomTree } from "../Sidebar";
+import { nameOf } from "../profile/profileState";
 import { formatTokens } from "./format";
 import { inspectorTarget } from "./state";
 import type { InspectorTarget } from "./state";
@@ -312,7 +313,7 @@ function RunCard(props: { run: () => Run; chat: boolean; onFollow: (run: Run, op
         {runTitle(run().task)}
       </Label>
       <Label variant="caption" color="muted">
-        {`Started by ${run().actor === me() ? "you" : run().actor}`}
+        {`Started by ${run().actor === me() ? "you" : nameOf(run().actor)}`}
       </Label>
       <If when={runUsageText(run())}>
         {text => <Label variant="meta" testID={`run-usage:${run().id}`}>{text()}</Label>}

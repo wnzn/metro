@@ -9,6 +9,7 @@ import type { AvailableCatalog } from "../../api/client";
 import type { ModelSelection } from "../../api/spaces";
 import type { ModelOption } from "../../ui";
 import { vendorOf } from "../providerGroups";
+import { nameOf } from "../profile/profileState";
 import { titleCase } from "../../ui/titleCase";
 
 /** "No preference": the next rule decides (the Space default, routing, or the default chat connection). */
@@ -31,7 +32,7 @@ export function selectionOf(value: string | null): ModelSelection | null {
 function whose(owned: boolean, runsOn: string, ownerId: string | null): string {
   if (owned) return "Your connection";
   if (runsOn === "your_own_sign_in") return "Shared preset: runs on your own sign-in";
-  return `Shared by ${ownerId ?? "its owner"}: they can see these requests and may pay for them`;
+  return `Shared by ${nameOf(ownerId, "its owner")}: they can see these requests and may pay for them`;
 }
 
 /**

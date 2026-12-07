@@ -19,6 +19,7 @@ import { ConnectionBanner } from "./Conversation";
 import { LibrarySearch } from "./library/LibraryView";
 import { searchSurface } from "./library/libraryState";
 import { rankingText } from "./discovery/present";
+import { authorLabel } from "./profile/profileState";
 import {
   hiddenHits,
   indexError,
@@ -272,11 +273,11 @@ function MessageResult(props: { hit: SearchHit; query: string }) {
     <Column testID={`search-result:${hitKey(hit())}`}>
       <ResultCard
         testID={`search-open:${hitKey(hit())}`}
-        accessibilityLabel={`Open conversation: ${hit().actor} in ${whereText(hit())}`}
+        accessibilityLabel={`Open conversation: ${authorLabel(hit())} in ${whereText(hit())}`}
         onPress={() => void openHit(hit())}
       >
         <Row align="center" gap={2} wrap>
-          <Label variant="strong">{hit().actor}</Label>
+          <Label variant="strong">{authorLabel(hit())}</Label>
           <Badge tone={hit().spaceId === null ? "agent" : "neutral"} label={whereText(hit())} />
         </Row>
         <MarkedText parts={markTerms(hit().text, props.query)} lines={4} />

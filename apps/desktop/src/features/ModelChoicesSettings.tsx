@@ -38,6 +38,7 @@ import type { AvailableModel, DraftCase, RoutingDraft } from "../routing";
 import { providerById, settingsAccountScope } from "../settings";
 import type { Capability } from "../settings";
 import { openSettings, settingsExtensionAvailable } from "../store";
+import { nameOf } from "./profile/profileState";
 import { Action, ActionBar, Badge, Banner, Column, compactWidth, FactList, Field, Label, LearnMore, ModelPicker, PageHeader, SettingsPageLayout, SettingsStack, PercentField, ProblemNote, Row, SettingRow, SettingsGroup, Toggle } from "../ui";
 import type { Fact, ModelOption } from "../ui";
 import { vendorOf } from "./providerGroups";
@@ -162,8 +163,8 @@ function modelDetail(m: AvailableModel): string {
   const whose = m.owned
     ? "Yours"
     : m.runsOn === "your_own_sign_in"
-      ? `Preset from ${m.ownerId ?? "someone"} · runs on your own sign-in`
-      : `Shared by ${m.ownerId ?? "someone"}, who can see these requests`;
+      ? `Preset from ${nameOf(m.ownerId, "someone")} · runs on your own sign-in`
+      : `Shared by ${nameOf(m.ownerId, "someone")}, who can see these requests`;
   const scope = !m.owned && m.visibility === "spaces" ? " · Shared Spaces only, not personal Chat" : "";
   const model = defaultModelOf(m);
   const notReady = !m.model ? " · Add a model to it first"
@@ -185,7 +186,7 @@ function optionsFor(capability: Capability, none?: string): ModelOption[] {
       value: m.connectionId,
       model: m.name,
       detail: modelDetail(m),
-      title: [m.name, defaultModelOf(m), m.model, v.name, m.owned ? "yours" : m.ownerId].filter(Boolean).join(" · "),
+      title: [m.name, defaultModelOf(m), m.model, v.name, m.owned ? "yours" : nameOf(m.ownerId, "")].filter(Boolean).join(" · "),
       provider: v,
       disabled: !modelChoiceUsable(m, capability),
     };
@@ -435,7 +436,7 @@ function SearchGroup(props: { draft: RoutingDraft }) {
 export function endpointFacts(m: AvailableModel | null, to = "To"): Fact[] {
   if (!m) return [{ label: to, value: "Nobody (none chosen)" }];
   const name = providerById(m.providerId)?.name ?? m.providerId;
-  const owner = m.ownerId ?? "its owner";
+  const owner = nameOf(m.ownerId, "its owner");
   const facts: Fact[] = [{ label: to, value: `“${m.name}” (${name})` }];
   if (m.runsOn === "your_own_sign_in") {
     facts.push({ label: "Runs on", value: `Your own sign-in. ${owner} shared only the preset` }, { label: "Who Sees It", value: `Not ${owner}: they see none of it` });

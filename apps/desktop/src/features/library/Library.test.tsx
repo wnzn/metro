@@ -86,7 +86,7 @@ test("Library is its own page listing only what I can access; Search's file mode
   expect(text(app)).not.toContain("bob-private.txt");
   expect(text(app)).not.toContain("carol-secret.pdf");
   expect(text(app)).toContain("Uploaded by you · Markdown · ");
-  expect(text(app)).toContain("Uploaded by bob · PNG · 7 B");
+  expect(text(app)).toContain("Uploaded by someone · PNG · 7 B");
   expect(text(app)).toContain("Personal");
   expect(text(app)).toContain("Acme");
   expect(lib(w, "/v1/library/assets")[0]!.url).toBe(`${BASE}/v1/library/assets?scope=all`);
@@ -530,7 +530,7 @@ test("the media model settings offer only media-capable connections and disclose
   expect(text(app)).toContain("Index sends the whole original file to it, which extracts, renders or splits it there.");
   expect(text(app)).toContain("Uploading and opening files send it nothing.");
   expect(text(app)).toContain("never whole files");
-  expect(text(app)).toContain("Shared by bob: it runs on bob's endpoint, so whoever runs that endpoint can see the files and queries sent, and bob may pay for it.");
+  expect(text(app)).toContain("Shared by its owner: it runs on its owner's endpoint, so whoever runs that endpoint can see the files and queries sent, and its owner may pay for it.");
   // Picking isn't saving: nothing is used yet.
   expect(lib(w, GUARDED_SELECTION, "PUT").length).toBe(0);
 
