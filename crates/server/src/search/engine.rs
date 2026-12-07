@@ -185,6 +185,7 @@ struct Candidate {
 struct Found {
     candidate: Candidate,
     actor: String,
+    actor_id: Option<String>,
     text: String,
     classifier: Option<f64>,
 }
@@ -673,6 +674,7 @@ impl<'a> Engine<'a> {
                 let row = current.get(&(c.source.clone(), c.event_id))?;
                 Some(Found {
                     actor: row.actor.clone(),
+                    actor_id: row.actor_id.clone(),
                     text: row.text.clone(),
                     candidate: c,
                     classifier: None,
@@ -888,6 +890,7 @@ impl<'a> Engine<'a> {
                 room_id: f.candidate.room_id,
                 event_id: f.candidate.event_id,
                 actor: f.actor,
+                actor_id: f.actor_id,
                 text: clip(&f.text, MAX_RESULT_CHARS, "…"),
                 score: f.classifier.unwrap_or(f.candidate.cosine.clamp(0.0, 1.0)),
             })

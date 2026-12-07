@@ -138,6 +138,10 @@ pub struct QuickMessage {
     pub room_id: Option<String>,
     pub event_id: i64,
     pub actor: String,
+    /// A person's stable id, so clients can show their current display name;
+    /// absent for agents and the server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor_id: Option<String>,
     pub text: String,
     /// Unix milliseconds; orders Chat and Space messages together.
     #[serde(skip)]
@@ -245,8 +249,8 @@ fn chat_messages(
     limit: usize,
 ) -> anyhow::Result<Vec<QuickMessage>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, actor, text, created_at, thread_id FROM (
-             SELECT id, actor, text, created_at, thread_id FROM personal_events
+        "SELECT id, actor, text, created_at, thread_id, actor_id FROM (
+             SELECT id, actor, text, created_at, thread_id, actor_id FROM personal_events
              WHERE user_id = :user AND kind IN ('message', 'agent')
              ORDER BY id DESC LIMIT :window)
          WHERE text LIKE :pattern ESCAPE '\\'
@@ -268,6 +272,7 @@ fn chat_messages(
                 room_id: r.get(4)?,
                 event_id: r.get(0)?,
                 actor: r.get(1)?,
+                actor_id: r.get(5)?,
                 text: r.get(2)?,
                 created_at: r.get(3)?,
             })
@@ -312,8 +317,8 @@ fn room_messages(
     limit: usize,
 ) -> anyhow::Result<Vec<QuickMessage>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, actor, text, created_at FROM (
-             SELECT id, actor, text, created_at FROM space_events
+        "SELECT id, actor, text, created_at, actor_id FROM (
+             SELECT id, actor, text, created_at, actor_id FROM space_events
              WHERE space_id = :space AND room_id = :room AND kind IN ('message', 'agent')
              ORDER BY id DESC LIMIT :window)
          WHERE text LIKE :pattern ESCAPE '\\'
@@ -337,6 +342,7 @@ fn room_messages(
                 room_id: Some(room.to_owned()),
                 event_id: r.get(0)?,
                 actor: r.get(1)?,
+                actor_id: r.get(4)?,
                 text: r.get(2)?,
                 created_at: r.get(3)?,
             })
