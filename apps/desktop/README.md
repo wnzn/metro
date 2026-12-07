@@ -878,7 +878,8 @@ These IDs are used by the tests and screenshot steps; keep them stable:
   `activity-pick-text:<key>` (opened), and `activity-step:<event id>` for each step
 - **Manage:** `manage-space`, `close-manage`, `members-card`,
   `members-list`, `member:<user>`, `remove-member:<user>`, `add-member-id`,
-  `add-member`, `runner-card`, `runner-paired`, `attached-runner`,
+  `add-member`, `add-member-unsigned`, `add-member-confirm`,
+  `add-member-cancel`, `runner-card`, `runner-paired`, `attached-runner`,
   `detach-runner`, `confirm-detach`, `dedicated-runner`,
   `issue-runner-token`, `revoke-runner-token`, `confirm-revoke`,
   `attach-runner-list`, `attachable:<runner>`, `attach-runner:<runner>`,

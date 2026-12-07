@@ -76,6 +76,17 @@ The live dev service's profile read endpoints were also checked.
 - Only the **owner** adds or removes members, and chooses the Space's runner.
   Nobody can add themselves, and the owner can't be removed. Removing a member
   also stops their running agent runs in that Space.
+- **Adding a member in the desktop and web app** (Space settings → Members,
+  in the source, not released). The owner can search people who have signed
+  in to this server by display name (the same directory as Direct Messages)
+  and pick one; the page adds that person by stable id and says "Added
+  <display name>." They can also type an id. Metro asks the directory for that
+  exact id first: a listed person is added at once; an id nobody has signed in
+  with is marked **Not signed in yet** and added only after **Add Anyway**,
+  because a mistyped id would otherwise create a member nobody can use. Adding
+  by id before first sign-in still works (an OIDC `sub` is known only to the
+  person), and a failed directory lookup adds nobody. The server API and its
+  rules are unchanged: members are identified by stable id, never display name.
 - Only the owner renames the Space and edits its **description** (optional,
   at most 500 characters). Every member sees both.
 - **Icons** (since 0.7.0). Only the owner sets the icon of
