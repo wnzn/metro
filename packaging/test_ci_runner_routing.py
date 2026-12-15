@@ -1,9 +1,9 @@
-"""CI routes trusted events to Metro's self-hosted runners and everything else to GitHub's.
+"""CI routes trusted events to Metro's self-hosted macOS runner and everything else to GitHub's.
 
 The `workflows` job's selector decides once per run (self_hosted=true|false);
-the Linux jobs that gain from a warm cache and the macOS build follow it,
-everything else is always GitHub-hosted, and nothing that signs or publishes
-ever runs on a self-hosted label.
+only the macOS build follows it, every Linux and Windows job is always
+GitHub-hosted, and nothing that signs or publishes ever runs on a self-hosted
+label.
 """
 
 from copy import deepcopy
@@ -20,10 +20,8 @@ from test_release_workflow import WF, load, yaml
 METRO = 1467654868
 HOSTED = "false"
 LOCAL = "true"
-LINUX = "${{ needs.workflows.outputs.self_hosted == 'true' && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}"
-RELEASE_LINUX = "${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}"
 RELEASE_MAC = "${{ inputs.self_hosted && 'metro-ci-macos-arm64' || 'macos-15' }}"
-SELF_HOSTED = {"metro-ci-linux-docker", "metro-ci-macos-arm64"}
+SELF_HOSTED = {"metro-ci-macos-arm64"}
 AUTHOR = {"type": "User", "login": "alice", "id": 176448921}
 FAKE_TOKEN = "synthetic-test-only"
 
@@ -254,18 +252,15 @@ class RunnerMapTests(unittest.TestCase):
     def test_the_runner_map(self):
         got = {(file, name): job.get("runs-on", job.get("uses"))
                for file, wf in self.workflows.items() for name, job in wf["jobs"].items()}
-        # Self-hosted only where a warm cache pays and the job is in the single Linux queue:
-        # rust and containers, the two Linux release builds and the Mac. Short or
-        # cache-insensitive jobs are always GitHub-hosted, so they never wait in that queue.
-        # (An official-build change only touches the RELEASE_* expressions of
-        # runner-linux, desktop-linux and desktop-macos.)
-        want_ci = {"rust": LINUX, "desktop": "ubuntu-24.04", "containers": LINUX,
+        # Only the macOS release build uses the self-hosted runner; every Linux
+        # and Windows job runs on GitHub-hosted runners.
+        want_ci = {"rust": "ubuntu-24.04", "desktop": "ubuntu-24.04", "containers": "ubuntu-24.04",
                    "containers-arm64": "ubuntu-24.04-arm", "packaging": "ubuntu-24.04",
                    "workflows": "ubuntu-24.04", "release-policy": "ubuntu-24.04",
                    "package-smoke": "./.github/workflows/release.yml",
                    "release": "./.github/workflows/release.yml", "publish": "./.github/workflows/release-publish.yml"}
-        want_release = {"meta": "ubuntu-24.04", "runner-linux": RELEASE_LINUX, "ui": "ubuntu-24.04",
-                        "desktop-linux": RELEASE_LINUX, "assets": "ubuntu-24.04", "desktop-macos": RELEASE_MAC,
+        want_release = {"meta": "ubuntu-24.04", "runner-linux": "ubuntu-24.04", "ui": "ubuntu-24.04",
+                        "desktop-linux": "ubuntu-24.04", "assets": "ubuntu-24.04", "desktop-macos": RELEASE_MAC,
                         "windows-tests": "windows-2025", "desktop-windows": "windows-2025",
                         "windows-update-builds": "windows-2025",
                         "windows-distribution": "./.github/workflows/windows-distribution.yml"}
@@ -273,10 +268,11 @@ class RunnerMapTests(unittest.TestCase):
         self.assertEqual({n: r for (f, n), r in got.items() if f == "release.yml"}, want_release)
         self.assertNotIn("self-hosted-ci.yml", self.workflows)  # the manual duplicate of `desktop` is gone
         # Nothing that signs, publishes or holds an OIDC token reaches a self-hosted label, and no
-        # workflow still names the retired metro-ci-linux-x64 runner.
+        # workflow still names the retired Linux self-hosted runners.
         for (file, name), runner in got.items():
             text = json.dumps(self.workflows[file]["jobs"][name])
             self.assertNotIn("metro-ci-linux-x64", text, (file, name))
+            self.assertNotIn("metro-ci-linux-docker", text, (file, name))
             if file in ("ci.yml", "release.yml"):
                 continue
             with self.subTest(file=file, job=name):
@@ -297,7 +293,7 @@ class RunnerMapTests(unittest.TestCase):
             for name, job in self.workflows[file]["jobs"].items():
                 runner = str(job.get("runs-on", ""))
                 if "${{" in runner:
-                    self.assertIn(runner, (LINUX, RELEASE_LINUX, RELEASE_MAC), (file, name))
+                    self.assertIn(runner, (RELEASE_MAC,), (file, name))
 
     def test_every_self_hosted_job_rechecks_the_event_before_checkout(self):
         guards = []
@@ -315,7 +311,7 @@ class RunnerMapTests(unittest.TestCase):
                     self.assertEqual(first["env"], {"WANT_OS": "macOS" if mac else "Linux",
                                                     "WANT_ARCH": "ARM64" if mac else "X64"})
                     guards.append(first["run"])
-        self.assertEqual(len(guards), 5)  # rust, containers, runner-linux, desktop-linux, desktop-macos
+        self.assertEqual(len(guards), 1)  # desktop-macos
         self.assertEqual(len(set(guards)), 1)  # one script, everywhere
         self.check_guard(guards[0])
         # Always-hosted jobs carry no dead self-hosted step.

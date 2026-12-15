@@ -813,7 +813,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("apt-get install -y --no-install-recommends libasound2-dev", linux)
         rust = self.ci["jobs"]["rust"]["steps"]
         alsa, = [s for s in rust if "libasound2-dev" in str(s.get("run", ""))]
-        self.assertEqual(alsa["if"], "runner.environment != 'self-hosted'")
+        self.assertNotIn("if", alsa)
         clippy = [i for i, s in enumerate(rust) if "cargo clippy" in str(s.get("run", ""))][0]
         self.assertLess(rust.index(alsa), clippy)
         host = (ROOT / "ops/ci-hosts/linux/host-setup.sh").read_text()

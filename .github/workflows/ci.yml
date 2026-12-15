@@ -35,58 +35,32 @@ concurrency:
 # (`desktop` and `package-smoke`, as before, do not).
 #
 # Runners: `workflows` decides (its first step) whether this event may use
-# Metro's self-hosted runners: a protected push to main, or a pull request
-# into main from a branch of this repository by a verified writer. Then the
-# Linux jobs that gain from a warm cache (`rust`, `containers`, and
-# release.yml's `runner-linux` and `desktop-linux`) run on the single
-# `metro-ci-linux-docker` runner, one after another, and the macOS build on
-# `metro-ci-macos-arm64`; anything else, including forks, any doubt and a
-# failed `workflows`, gets GitHub-hosted runners. A chosen self-hosted label
-# is a queue, never a fallback: if the runner is offline the job waits.
-# Everything else is always GitHub-hosted, so it never waits in that queue:
-# `desktop`, `containers-arm64` (GitHub's arm64 runner), `packaging`,
-# `workflows`, `release-policy`, release.yml's `meta`,
-# `ui` and `assets`, the native Windows jobs, and everything that signs or
-# publishes (release-publish.yml).
+# Metro's self-hosted macOS runner: a protected push to main, or a pull request
+# into main from a branch of this repository by a verified writer. Only the
+# macOS build (`release.yml`'s `desktop-macos`) runs on `metro-ci-macos-arm64`;
+# anything else, including forks, any doubt and a failed `workflows`, gets
+# GitHub-hosted runners. A chosen self-hosted label is a queue, never a
+# fallback: if the runner is offline the job waits. Every Linux job (`rust`,
+# `desktop`, `containers`, `containers-arm64`, `packaging`, `workflows`,
+# `release-policy`, release.yml's `meta`, `runner-linux`, `ui`, `desktop-linux`,
+# `assets`), the native Windows jobs, and everything that signs or publishes
+# (release-publish.yml) are always GitHub-hosted.
 jobs:
   rust:
     needs: [workflows, release-policy]
     if: >-
       ${{ !cancelled() && (needs.workflows.outputs.rust != 'false'
       || needs.release-policy.outputs.release == 'true') }}
-    runs-on: ${{ needs.workflows.outputs.self_hosted == 'true' && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     env:
       RUSTUP_TOOLCHAIN: 1.98.1
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
-      # metro-desktop records the microphone through cpal, which needs the ALSA
-      # headers. Self-hosted hosts have them from ops/ci-hosts/linux/host-setup.sh.
-      - name: ALSA headers (GitHub-hosted only)
-        if: runner.environment != 'self-hosted'
+      # metro-desktop records the microphone through cpal, which needs the ALSA headers.
+      - name: ALSA headers
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libasound2-dev
@@ -221,49 +195,8 @@ jobs:
     if: >-
       ${{ !cancelled() && (needs.workflows.outputs.containers != 'false'
       || needs.release-policy.outputs.release == 'true') }}
-    runs-on: ${{ needs.workflows.outputs.self_hosted == 'true' && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
-      # The embeddinggemma2 decoder sandbox fails closed without Landlock, and
-      # containers share the host kernel. Say so before building anything.
-      - name: Self-hosted runner kernel has Landlock enabled
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PY'
-          import ctypes, os, sys
-          libc = ctypes.CDLL(None, use_errno=True)
-          # landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION), x86_64
-          abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint(1))
-          if abi < 3:
-              why = os.strerror(ctypes.get_errno()) if abi < 0 else f"ABI {abi}"
-              print(f"::error::Landlock is unavailable on runner {os.environ.get('RUNNER_NAME', '?')} ({why}). "
-                    "Add landlock to the host kernel's lsm= boot parameter (for an LXC guest, the "
-                    "hypervisor's); see ops/ci-hosts/README.md.")
-              sys.exit(1)
-          print(f"Landlock ABI {abi}")
-          PY
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
