@@ -8,13 +8,11 @@ name: Release artifacts
 # tested unsigned Windows build (unsigned). No job in this tree can sign with
 # credentials or publish.
 #
-# Runners (inputs.self_hosted, from ci.yml's `workflows` selector): the two
-# Linux builds (`runner-linux`, `desktop-linux`) on `metro-ci-linux-docker`
-# and the Mac on `metro-ci-macos-arm64` when true; GitHub-hosted ubuntu-24.04
-# and macos-15 otherwise (forks, any doubt). Each of those three jobs has one
-# runs-on expression. `meta`, `ui`, `assets` and the native Windows jobs are
-# always GitHub-hosted. There is no Intel Mac build and no Developer ID
-# signing or notarization.
+# Runners (inputs.self_hosted, from ci.yml's `workflows` selector): the Mac
+# build (`desktop-macos`) runs on `metro-ci-macos-arm64` when true; GitHub-hosted
+# macos-15 otherwise (forks, any doubt). `meta`, `runner-linux`, `ui`,
+# `desktop-linux`, `assets` and the native Windows jobs are always GitHub-hosted.
+# There is no Intel Mac build and no Developer ID signing or notarization.
 
 on:
   workflow_call:
@@ -28,7 +26,7 @@ on:
         type: string
         default: ''
       self_hosted:
-        description: "Use Metro's self-hosted Linux and macOS runners (ci.yml decides: trusted events only)."
+        description: "Use Metro's self-hosted macOS runner (ci.yml decides: trusted events only)."
         type: boolean
         default: false
       update_tests:
@@ -87,30 +85,9 @@ jobs:
   # build: confinement uses Linux openat2.
   runner-linux:
     needs: meta
-    runs-on: ${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -821,30 +798,9 @@ jobs:
   # and installer checks, all blocking. There is no GUI launch here.
   desktop-linux:
     needs: [meta, ui]
-    runs-on: ${{ inputs.self_hosted && 'metro-ci-linux-docker' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # Recheck the repository, event and ref on the self-hosted runner before
-      # any checkout. Hosted runners skip this step.
-      - name: Self-hosted runner only for this repository's main push or same-repository PR to main
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        env:
-          WANT_OS: Linux
-          WANT_ARCH: X64
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REPOSITORY" = wnzn/metro
-          test "$GITHUB_REPOSITORY_ID" = 1467654868
-          case "$GITHUB_EVENT_NAME" in
-            push) test "$GITHUB_REF" = refs/heads/main ;;
-            pull_request)
-              test "$GITHUB_BASE_REF" = main
-              python3 -I -c 'import json, sys; pr = json.load(open(sys.argv[1]))["pull_request"]; sys.exit(not (pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == 1467654868))' "$GITHUB_EVENT_PATH" ;;
-            *) exit 1 ;;
-          esac
-          test "$RUNNER_OS" = "$WANT_OS"
-          test "$RUNNER_ARCH" = "$WANT_ARCH"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
