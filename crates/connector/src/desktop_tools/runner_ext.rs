@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use metro_runner_ext::file::{self as cfgfile, McpServer, RunnerFile};
 use metro_runner_ext::mcp::{self as proto, Incoming, MAX_INTERLEAVED, ToolPages};
+use metro_runner_ext::project;
 use metro_runner_ext::report::{self, Report, ServerReport, Status};
 use metro_runner_ext::skills::{self, SKILL_FILE, valid_skill_name};
 use serde::Deserialize;
@@ -54,7 +55,12 @@ const SKILLS_KEY: &str = "skills folder";
 const STDERR_TAIL: usize = 4096;
 
 /// The tools this runner adds for skills and MCP.
-pub const TOOLS: [&str; 3] = ["workspace.mcp_list", "workspace.mcp", "skill.read"];
+pub const TOOLS: [&str; 4] = [
+    "workspace.mcp_list",
+    "workspace.mcp",
+    "skill.read",
+    project::CONTEXT_JOB,
+];
 
 // ---------------------------------------------------------------------------
 // The config file
@@ -173,6 +179,29 @@ struct SkillArgs {
     name: String,
     #[serde(default)]
     path: Option<String>,
+    /// `"runner"` (default) or `"project"` ([`project_skill_read`]).
+    #[serde(default)]
+    source: Option<String>,
+}
+
+fn skill_args(args: &Value) -> Result<SkillArgs, String> {
+    let a: SkillArgs = args
+        .as_object()
+        .ok_or_else(|| "arguments must be a JSON object".to_string())
+        .and_then(|m| {
+            serde_json::from_value(Value::Object(Map::clone(m)))
+                .map_err(|e| format!("invalid arguments: {e}"))
+        })?;
+    if !valid_skill_name(&a.name) {
+        return Err("invalid arguments: `name` is not a skill name".into());
+    }
+    Ok(a)
+}
+
+/// Whether a `skill.read` job asks for a project skill (`project_v1`):
+/// those run in the job's folder, after its checks, like file jobs.
+pub fn is_project_skill(args: &Value) -> bool {
+    args.get("source").and_then(Value::as_str) == Some(project::SOURCE_PROJECT)
 }
 
 /// `skill.read {name, path?}`: SKILL.md, another file, or a folder listing.
@@ -182,21 +211,20 @@ pub fn skill_read(
     limits: &Limits<'_>,
     others: &[(String, PathBuf)],
 ) -> (bool, String) {
-    let a: SkillArgs = match args
-        .as_object()
-        .ok_or_else(|| "arguments must be a JSON object".to_string())
-        .and_then(|m| {
-            serde_json::from_value(Value::Object(Map::clone(m)))
-                .map_err(|e| format!("invalid arguments: {e}"))
-        }) {
+    let a = match skill_args(args) {
         Ok(a) => a,
         Err(e) => return (false, e),
     };
-    if !valid_skill_name(&a.name) {
-        return (
-            false,
-            "invalid arguments: `name` is not a skill name".into(),
-        );
+    match project::Source::parse(a.source.as_deref()) {
+        Ok(project::Source::Runner) => {}
+        // Routed to [`project_skill_read`] before this; never read here.
+        Ok(project::Source::Project) => {
+            return (
+                false,
+                "skill.read: a project skill is read in the job's folder".into(),
+            );
+        }
+        Err(e) => return (false, e),
     }
     let f = match file {
         Ok(f) => f,
@@ -206,12 +234,50 @@ pub fn skill_read(
         Ok(d) => d,
         Err(e) => return (false, format!("skill.read: {e}")),
     };
+    let opened = folder::open_dir_path(&dir).and_then(|h| folder::open_subdir(&h, &a.name));
+    read_in_skill(opened, &a)
+}
+
+/// `skill.read {name, path?, source: "project"}` in the job's folder
+/// (already checked, held open): `.agents/skills/<name>/`, every name
+/// opened without following a link, then the same rules as a runner skill.
+pub fn project_skill_read(job_folder: &Folder, args: &Value) -> (bool, String) {
+    let a = match skill_args(args) {
+        Ok(a) => a,
+        Err(e) => return (false, e),
+    };
+    if let Err(e) = project::Source::parse(a.source.as_deref()) {
+        return (false, e);
+    }
+    let opened = job_folder
+        .handle()
+        .try_clone()
+        .map_err(FolderError::Io)
+        .and_then(|h| folder::open_subdir(&h, project::AGENTS_DIR))
+        .and_then(|h| folder::open_subdir(&h, project::SKILLS_DIR))
+        .and_then(|h| folder::open_subdir(&h, &a.name));
+    if let Err(FolderError::NotFound) = opened {
+        return (
+            false,
+            format!(
+                "skill.read: no project skill named {} in {}",
+                a.name,
+                project::SKILLS_PATH
+            ),
+        );
+    }
+    read_in_skill(opened, &a)
+}
+
+/// SKILL.md (or `path`) of the opened skill folder, or a listing.
+fn read_in_skill(opened: Result<File, FolderError>, a: &SkillArgs) -> (bool, String) {
     let rel = a
         .path
+        .clone()
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| SKILL_FILE.into());
     let fail = |e: FolderError| (false, format!("skill.read {}/{rel}: {e}", a.name));
-    let root = match folder::open_dir_path(&dir).and_then(|h| folder::open_subdir(&h, &a.name)) {
+    let root = match opened {
         Ok(h) => Folder::from_handle(h),
         Err(e) => return fail(e),
     };
@@ -237,6 +303,106 @@ pub fn skill_read(
             Err(e) => fail(e),
         },
         Err(e) => fail(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// project.context
+// ---------------------------------------------------------------------------
+
+/// A directory of the job's folder for [`project::context`]: every child is
+/// opened relative to this handle without following a link (and a handle
+/// that turns out to be a reparse point is refused, [`folder`]).
+#[derive(Debug)]
+pub struct ProjectFolder(File);
+
+impl ProjectFolder {
+    pub fn of(f: &Folder) -> Result<Self, String> {
+        f.handle().try_clone().map(ProjectFolder).map_err(|e| {
+            format!(
+                "{}: the folder can't be read ({:?})",
+                project::CONTEXT_JOB,
+                e.kind()
+            )
+        })
+    }
+
+    /// The kind of `name` itself, not followed, to tell a link from a
+    /// plain mismatch where the open alone can't.
+    fn is_link(&self, name: &str) -> bool {
+        cap_primitives::fs::stat(
+            &self.0,
+            Path::new(name),
+            cap_primitives::fs::FollowSymlinks::No,
+        )
+        .is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    fn map(&self, name: &str, e: FolderError) -> project::FsError {
+        use project::FsError as E;
+        match e {
+            FolderError::NotFound => E::Missing,
+            FolderError::Link => E::Link,
+            FolderError::NotADirectory | FolderError::NotAFile if self.is_link(name) => E::Link,
+            FolderError::NotADirectory => E::NotDir,
+            FolderError::NotAFile => E::NotFile,
+            _ => E::Unreadable,
+        }
+    }
+}
+
+impl project::ProjectDir for ProjectFolder {
+    fn open_dir(&self, name: &str) -> Result<Self, project::FsError> {
+        folder::open_subdir(&self.0, name)
+            .map(ProjectFolder)
+            .map_err(|e| self.map(name, e))
+    }
+
+    fn read_prefix(&self, name: &str, max: usize) -> Result<(Vec<u8>, u64), project::FsError> {
+        use std::io::Read;
+        let f = folder::open_file(&self.0, name).map_err(|e| self.map(name, e))?;
+        let size = f
+            .metadata()
+            .map_err(|_| project::FsError::Unreadable)?
+            .len();
+        let mut buf = Vec::with_capacity((size as usize).min(max));
+        f.take(max as u64)
+            .read_to_end(&mut buf)
+            .map_err(|_| project::FsError::Unreadable)?;
+        Ok((buf, size))
+    }
+
+    fn entries(&self) -> Result<Vec<(String, project::EntryKind)>, project::FsError> {
+        use project::EntryKind as K;
+        let unreadable = |_| project::FsError::Unreadable;
+        let dir = cap_std::fs::Dir::from_std_file(self.0.try_clone().map_err(unreadable)?);
+        let mut out = Vec::new();
+        for ent in dir.entries().map_err(unreadable)? {
+            if out.len() >= folder::MAX_LIST_ENTRIES {
+                break;
+            }
+            let ent = ent.map_err(unreadable)?;
+            // A name that isn't Unicode can't be a skill: left out.
+            let Ok(name) = ent.file_name().into_string() else {
+                continue;
+            };
+            let kind = match ent.file_type() {
+                Ok(t) if t.is_symlink() => K::Link,
+                Ok(t) if t.is_dir() => K::Dir,
+                Ok(t) if t.is_file() => K::File,
+                _ => K::Other,
+            };
+            out.push((name, kind));
+        }
+        Ok(out)
+    }
+}
+
+/// `project.context` in the job's folder (already checked, held open).
+pub fn project_context(job_folder: &Folder) -> (bool, String) {
+    match ProjectFolder::of(job_folder) {
+        Ok(root) => (true, project::context(&root).to_json()),
+        Err(e) => (false, e),
     }
 }
 
@@ -890,5 +1056,55 @@ mod tests {
         let r = report(&f, &live, &limits(work.path()), &[]);
         assert_eq!(r.mcp_servers[1].tool_count, Some(4));
         assert!(job("workspace.mcp", json!({"server": "zz", "name": "x"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    use metro_runner_ext::project::{FsError, ProjectDir};
+
+    fn root(p: &Path) -> ProjectFolder {
+        ProjectFolder(folder::open_dir_path(p).unwrap())
+    }
+
+    #[test]
+    fn the_folder_handle_refuses_links_and_maps_kinds() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        std::fs::create_dir(p.join("dir")).unwrap();
+        std::fs::write(p.join("file"), "hello").unwrap();
+        let r = root(p);
+        assert_eq!(r.read_prefix("file", 3).unwrap(), (b"hel".to_vec(), 5));
+        assert_eq!(r.read_prefix("dir", 3).unwrap_err(), FsError::NotFile);
+        assert_eq!(r.read_prefix("none", 3).unwrap_err(), FsError::Missing);
+        assert_eq!(r.open_dir("file").unwrap_err(), FsError::NotDir);
+        assert!(r.open_dir("dir").is_ok());
+        for bad in ["..", ".", "", "a/b", "C:x"] {
+            assert!(r.open_dir(bad).is_err(), "{bad}");
+            assert!(r.read_prefix(bad, 1).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            use metro_runner_ext::project::EntryKind;
+            let o = tempfile::tempdir().unwrap();
+            std::fs::write(o.path().join("f"), "x").unwrap();
+            std::os::unix::fs::symlink(o.path().join("f"), p.join("flink")).unwrap();
+            std::os::unix::fs::symlink(o.path(), p.join("dlink")).unwrap();
+            let r = root(p);
+            assert_eq!(r.read_prefix("flink", 9).unwrap_err(), FsError::Link);
+            assert_eq!(r.open_dir("dlink").unwrap_err(), FsError::Link);
+            let mut e = r.entries().unwrap();
+            e.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(
+                e,
+                [
+                    ("dir".to_string(), EntryKind::Dir),
+                    ("dlink".to_string(), EntryKind::Link),
+                    ("file".to_string(), EntryKind::File),
+                    ("flink".to_string(), EntryKind::Link),
+                ]
+            );
+        }
     }
 }

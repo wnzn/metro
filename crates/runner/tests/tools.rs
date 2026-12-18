@@ -42,6 +42,7 @@ fn registry_names() {
     assert_eq!(
         r.names(),
         vec![
+            "project.context",
             "skill.read",
             "workspace.check",
             "workspace.list",
@@ -511,4 +512,91 @@ fn skills_are_listed_and_read_without_following_links() {
     let r = registry(ws.path(), &[]);
     let out = r.dispatch("skill.read", &json!({"name": "pdf-forms"}));
     assert!(!out.ok && out.output.contains("no skills folder"));
+}
+
+#[test]
+fn project_context_and_project_skills_stay_in_the_job_folder() {
+    use std::os::unix::fs::symlink;
+    let ws = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(ws.path()).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let o = outside.path();
+    std::fs::write(o.join("secret.txt"), "SECRET-OUTSIDE").unwrap();
+    std::fs::create_dir_all(o.join("evil")).unwrap();
+    std::fs::write(
+        o.join("evil/SKILL.md"),
+        "---\nname: evil\ndescription: E\n---\nSECRET-OUTSIDE",
+    )
+    .unwrap();
+    std::fs::write(root.join("AGENTS.md"), "Use tabs.").unwrap();
+    std::fs::write(root.join("CLAUDE.md"), "ignored").unwrap();
+    let skills = root.join(".agents/skills");
+    std::fs::create_dir_all(skills.join("review/notes")).unwrap();
+    std::fs::write(
+        skills.join("review/SKILL.md"),
+        "---\nname: review\ndescription: Review a change.\n---\n# Steps",
+    )
+    .unwrap();
+    std::fs::write(skills.join("review/notes/a.md"), "note a").unwrap();
+    symlink(o.join("secret.txt"), skills.join("review/leak.txt")).unwrap();
+    symlink(o.join("evil"), skills.join("evil")).unwrap();
+    let r = registry(&root, &[]);
+
+    let out = r.dispatch("project.context", &json!({}));
+    assert!(out.ok, "{}", out.output);
+    let v: Value = serde_json::from_str(&out.output).unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "instructions": {"file": "AGENTS.md", "text": "Use tabs.", "bytes": 9, "truncated": false},
+            "skills": [{"name": "review", "description": "Review a change."}],
+            "skipped": [{"name": "evil", "reason": "link"}],
+        })
+    );
+    assert!(!out.output.contains(&*root.to_string_lossy()));
+    assert!(!r.dispatch("project.context", &json!({"path": "/"})).ok);
+
+    let read = |args: Value| r.dispatch("skill.read", &args);
+    let out = read(json!({"name": "review", "source": "project"}));
+    assert!(out.ok && out.output.ends_with("# Steps"), "{}", out.output);
+    let out = read(json!({"name": "review", "source": "project", "path": "notes/a.md"}));
+    assert_eq!((out.ok, out.output.as_str()), (true, "note a"));
+    let out = read(json!({"name": "review", "source": "project", "path": "notes"}));
+    assert!(out.ok && out.output.contains("a.md"), "{}", out.output);
+    for bad in [
+        json!({"name": "evil", "source": "project"}),
+        json!({"name": "review", "source": "project", "path": "leak.txt"}),
+        json!({"name": "review", "source": "project", "path": "../../../AGENTS.md"}),
+        json!({"name": "review", "source": "project", "path": "/etc/passwd"}),
+        json!({"name": "../../x", "source": "project"}),
+        json!({"name": "missing", "source": "project"}),
+        json!({"name": "review", "source": "elsewhere"}),
+    ] {
+        let out = read(bad.clone());
+        assert!(!out.ok, "{bad}: {}", out.output);
+        assert!(!out.output.contains("SECRET"), "{bad}: {}", out.output);
+    }
+    // Without `source` it is still the runner's own skills folder.
+    let out = read(json!({"name": "review"}));
+    assert!(
+        !out.ok && out.output.contains("no skills folder"),
+        "{}",
+        out.output
+    );
+    // `.agents` itself a link: no project skill can be read through it.
+    let ws2 = tempfile::tempdir().unwrap();
+    let root2 = std::fs::canonicalize(ws2.path()).unwrap();
+    symlink(root.join(".agents"), root2.join(".agents")).unwrap();
+    let r2 = registry(&root2, &[]);
+    let out = r2.dispatch(
+        "skill.read",
+        &json!({"name": "review", "source": "project"}),
+    );
+    assert!(!out.ok, "{}", out.output);
+    let out = r2.dispatch("project.context", &json!({}));
+    assert!(
+        out.ok && out.output.contains(r#"{"name":".agents","reason":"link"}"#),
+        "{}",
+        out.output
+    );
 }

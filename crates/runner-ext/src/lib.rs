@@ -8,6 +8,9 @@
 //!   write conflict check).
 //! - [`skills`]: Agent Skills (`<skills>/<name>/SKILL.md` with YAML front
 //!   matter `name` and `description`).
+//! - [`project`]: project instructions (`AGENTS.md` / `CLAUDE.md`) and
+//!   project skills (`.agents/skills`) of an assignment's folder
+//!   (`project_v1`), behind each runner's own link-refusing jail.
 //! - [`report`]: what a runner tells the server about its MCP servers and
 //!   skills (bounded, validated again by the server). Never argv or env.
 //! - [`mcp`]: a sans-IO MCP (JSON-RPC 2.0 over newline-delimited stdio)
@@ -21,6 +24,7 @@ pub mod chosen;
 pub mod file;
 pub mod files;
 pub mod mcp;
+pub mod project;
 pub mod report;
 pub mod skills;
 pub mod tasks;

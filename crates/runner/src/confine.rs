@@ -189,6 +189,32 @@ impl Workspace {
         Self::read_fd(fd)
     }
 
+    /// At most `max` bytes from the start of the regular file `rel`, and its
+    /// whole size, with no symlink followed anywhere in the path. The bytes
+    /// may be any encoding (project instructions and skills check UTF-8
+    /// themselves).
+    pub fn read_prefix_strict(
+        &self,
+        rel: &str,
+        max: usize,
+    ) -> Result<(Vec<u8>, u64), ConfineError> {
+        if rel.is_empty() {
+            return Err(ConfineError::InvalidPath("path is required".into()));
+        }
+        let fd = self.open_strict(rel, libc::O_RDONLY | libc::O_NONBLOCK)?;
+        let st = fstat(&fd)?;
+        if st.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Err(ConfineError::NotAFile);
+        }
+        let size = st.st_size.max(0) as u64;
+        let mut buf = Vec::with_capacity((size as usize).min(max));
+        File::from(fd)
+            .take(max as u64)
+            .read_to_end(&mut buf)
+            .map_err(ConfineError::Io)?;
+        Ok((buf, size))
+    }
+
     /// A directory below the root, opened without following any symlink,
     /// as a root of its own.
     pub fn open_dir_strict(&self, rel: &str) -> Result<Workspace, ConfineError> {
