@@ -23,6 +23,24 @@ use crate::client::Job;
 use crate::config::{Config, Credential};
 use crate::confine::Workspace;
 
+/// The docker sockets as protected paths: resolved, or with only their
+/// folder resolved when the socket doesn't exist (yet).
+fn docker_sockets(get: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    crate::config::docker_socket_candidates(get)
+        .into_iter()
+        .map(|sock| {
+            std::fs::canonicalize(&sock)
+                .ok()
+                .or_else(|| {
+                    let name = sock.file_name()?;
+                    let dir = std::fs::canonicalize(sock.parent()?).ok()?;
+                    Some(dir.join(name))
+                })
+                .unwrap_or(sock)
+        })
+        .collect()
+}
+
 pub struct FolderPolicy {
     home: Option<PathBuf>,
     /// The folder of this program, the first protected path.
@@ -52,8 +70,15 @@ impl FolderPolicy {
         protected.extend(cfg.caps.skills_dir.iter().cloned());
         // Best effort: when no state folder can be named, background tasks
         // are off and there is nothing to protect.
-        if let Ok(dir) = crate::tasks::state_dir(cfg, get) {
+        if let Ok(dir) = crate::tasks::state_dir(cfg, &get) {
             protected.push(std::fs::canonicalize(&dir).unwrap_or(dir));
+        }
+        // With docker, a chosen folder is bind-mounted into containers: one
+        // that holds the daemon's socket would hand the daemon to them. The
+        // same sockets the workspace base is checked against are refused
+        // (compared resolved, so `/var/run` → `/run` is caught).
+        if matches!(cfg.sandbox, crate::config::Sandbox::Docker(_)) {
+            protected.extend(docker_sockets(&get));
         }
         let mut policy = FolderPolicy {
             home: Limits::home_from_env(),
@@ -67,6 +92,11 @@ impl FolderPolicy {
             policy.roots = Some(canon);
         }
         Ok(policy)
+    }
+
+    #[cfg(test)]
+    fn protected(&self) -> &[PathBuf] {
+        &self.protected
     }
 
     fn limits(&self) -> Limits<'_> {
@@ -211,6 +241,82 @@ mod tests {
         );
         j.others = vec![("s-b".into(), ok.to_string_lossy().into_owned())];
         assert!(p.open(&j).unwrap().is_ok());
+    }
+
+    #[test]
+    fn with_docker_a_chosen_folder_holding_the_daemon_socket_is_refused() {
+        let (_d, base) = tree();
+        std::fs::create_dir_all(base.join("run/user")).unwrap();
+        std::fs::create_dir_all(base.join("xdg")).unwrap();
+        // Not a real socket: only its path matters.
+        std::fs::write(base.join("run/docker.sock"), "").unwrap();
+        let host = format!("unix://{}", base.join("run/docker.sock").display());
+        let xdg = base.join("xdg").to_string_lossy().into_owned();
+        let ws = base.join("ws").to_string_lossy().into_owned();
+        let env = |docker: bool| {
+            let (host, xdg, ws) = (host.clone(), xdg.clone(), ws.clone());
+            move |k: &str| -> Option<String> {
+                match k {
+                    "METRO_RUNNER_TOKEN" => Some("metro_rt_v2_test-credential".into()),
+                    "METRO_WORKSPACE" => Some(ws.clone()),
+                    "METRO_SANDBOX" if docker => Some("docker".into()),
+                    "METRO_SANDBOX_IMAGE" if docker => Some(
+                        "img@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                            .into(),
+                    ),
+                    "DOCKER_HOST" => Some(host.clone()),
+                    "XDG_RUNTIME_DIR" => Some(xdg.clone()),
+                    _ => None,
+                }
+            }
+        };
+        let cfg = Config::from_lookup(env(true)).unwrap();
+        let p = FolderPolicy::for_config(&cfg, env(true)).unwrap();
+        // Around `DOCKER_HOST`'s socket, and around the rootless one even
+        // before it exists.
+        for bad in [base.join("run"), base.join("xdg")] {
+            let err = p
+                .open(&job("workspace.list", json!({}), Some(&bad), false))
+                .unwrap()
+                .unwrap_err();
+            assert!(err.contains("can't be used"), "{bad:?}: {err}");
+            let check = job(
+                chosen::CHECK_JOB,
+                json!({"scope": "s-a", "folder": bad.to_str().unwrap()}),
+                None,
+                false,
+            );
+            let (ok, out) = p.control(&check).unwrap();
+            assert!(!ok, "{bad:?}: {out}");
+        }
+        // A sibling of the socket's folder is fine.
+        assert!(
+            p.open(&job(
+                "workspace.list",
+                json!({}),
+                Some(&base.join("run/user")),
+                false
+            ))
+            .unwrap()
+            .is_ok()
+        );
+        assert!(
+            p.protected()
+                .contains(&base.join("xdg").join("docker.sock"))
+        );
+        // Without docker nothing is mounted: the socket isn't protected.
+        let cfg = Config::from_lookup(env(false)).unwrap();
+        let p = FolderPolicy::for_config(&cfg, env(false)).unwrap();
+        assert!(
+            p.open(&job(
+                "workspace.list",
+                json!({}),
+                Some(&base.join("run")),
+                false
+            ))
+            .unwrap()
+            .is_ok()
+        );
     }
 
     #[test]

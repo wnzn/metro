@@ -531,7 +531,8 @@ pub struct ImportBody {
 /// the folders it kept in `folders.json` before the server held them. An
 /// entry is applied only for a Space this runner serves now and that has no
 /// folder yet; it is not treated as verified (the runner checks it before
-/// every job) and moves no fence.
+/// every job) and moves no fence. That the runner still serves the Space is
+/// checked again inside the write.
 async fn post_import(
     State(state): State<AppState>,
     runner: Runner,
@@ -546,60 +547,12 @@ async fn post_import(
     let served: std::collections::HashSet<String> =
         runner.spaces.iter().map(|(s, _)| s.clone()).collect();
     let (applied, skipped) = db(&state, move |db| {
-        let mut conn = db.lock();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(registered) = db_runner(&tx, &runner_id)? else {
-            return Ok((Vec::new(), Vec::new()));
-        };
-        if !registered.built_in {
-            return Ok((
-                Vec::new(),
-                body.folders
-                    .keys()
-                    .map(|k| (k.clone(), "not_built_in"))
-                    .collect(),
-            ));
-        }
-        let key = format!("runner:{runner_id}");
-        let (mut applied, mut skipped) = (Vec::new(), Vec::new());
-        for (sid, folder) in &body.folders {
-            let reason = if !matches!(
-                crate::scope::Scope::parse(sid),
-                Some(crate::scope::Scope::Space(_))
-            ) || !served.contains(sid)
-            {
-                Some("not_served")
-            } else if folder.is_empty()
-                || folder.len() > MAX_PATH_BYTES
-                || folder.chars().any(char::is_control)
-            {
-                Some("invalid")
-            } else {
-                // A row for another runner is neither "unset" nor "set":
-                // the entry stays with the runner, and the owner chooses.
-                match crate::scope::folder_state_in(&tx, sid)? {
-                    crate::scope::FolderState::Chosen(_) => Some("already_set"),
-                    crate::scope::FolderState::Stale => Some("stale"),
-                    crate::scope::FolderState::None => None,
-                }
-            };
-            match reason {
-                Some(r) => skipped.push((sid.clone(), r)),
-                None => {
-                    crate::scope::set_folder_in(
-                        &tx,
-                        sid,
-                        &key,
-                        folder,
-                        &registered.owner_id,
-                        true,
-                    )?;
-                    applied.push(sid.clone());
-                }
-            }
-        }
-        tx.commit()?;
-        Ok((applied, skipped))
+        Ok(import_in(
+            &mut db.lock(),
+            &runner_id,
+            &served,
+            &body.folders,
+        )?)
     })
     .await?;
     Ok(no_store(
@@ -612,6 +565,66 @@ async fn post_import(
                 .collect::<Vec<_>>(),
         }),
     ))
+}
+
+type Imported = (Vec<String>, Vec<(String, &'static str)>);
+
+/// [`post_import`]'s write: one transaction, applied and skipped entries.
+fn import_in(
+    conn: &mut rusqlite::Connection,
+    runner_id: &str,
+    served: &std::collections::HashSet<String>,
+    folders: &std::collections::BTreeMap<String, String>,
+) -> rusqlite::Result<Imported> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let Some(registered) = db_runner(&tx, runner_id)? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    if !registered.built_in {
+        return Ok((
+            Vec::new(),
+            folders
+                .keys()
+                .map(|k| (k.clone(), "not_built_in"))
+                .collect(),
+        ));
+    }
+    let key = format!("runner:{runner_id}");
+    let (mut applied, mut skipped) = (Vec::new(), Vec::new());
+    for (sid, folder) in folders {
+        // Served at sign-in, and still attached now, in this transaction:
+        // a runner detached or replaced meanwhile writes nothing.
+        let reason = if !matches!(
+            crate::scope::Scope::parse(sid),
+            Some(crate::scope::Scope::Space(_))
+        ) || !served.contains(sid)
+            || crate::scope::assignment_in(&tx, sid)?.is_none_or(|(k, _)| k != key)
+        {
+            Some("not_served")
+        } else if folder.is_empty()
+            || folder.len() > MAX_PATH_BYTES
+            || folder.chars().any(char::is_control)
+        {
+            Some("invalid")
+        } else {
+            // A row for another runner is neither "unset" nor "set":
+            // the entry stays with the runner, and the owner chooses.
+            match crate::scope::folder_state_in(&tx, sid)? {
+                crate::scope::FolderState::Chosen(_) => Some("already_set"),
+                crate::scope::FolderState::Stale => Some("stale"),
+                crate::scope::FolderState::None => None,
+            }
+        };
+        match reason {
+            Some(r) => skipped.push((sid.clone(), r)),
+            None => {
+                crate::scope::set_folder_in(&tx, sid, &key, folder, &registered.owner_id, true)?;
+                applied.push(sid.clone());
+            }
+        }
+    }
+    tx.commit()?;
+    Ok((applied, skipped))
 }
 
 fn db_runner(
@@ -640,6 +653,56 @@ mod tests {
         assert_eq!(e.message(), "The runner can't use that folder.");
         let e = refusal("boom");
         assert_eq!(e.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn an_import_writes_nothing_for_a_space_the_runner_no_longer_serves() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let sid = db.create_space("alice", "Web", 10).unwrap().id;
+        let mut conn = db.lock();
+        for id in ["rn-old", "rn-new"] {
+            conn.execute(
+                "INSERT INTO runners (id, name, visibility, owner_id, token_hash, created_at,
+                     built_in)
+                 VALUES (?1, ?1, 'personal', 'alice', ?1, 0, 1)",
+                [id],
+            )
+            .unwrap();
+        }
+        let attach = |conn: &rusqlite::Connection, runner: &str| {
+            conn.execute(
+                "INSERT INTO space_runners (space_id, runner_id, attached_by, attached_at)
+                 VALUES (?1, ?2, 'alice', 0)
+                 ON CONFLICT (space_id) DO UPDATE SET runner_id = excluded.runner_id",
+                [sid.as_str(), runner],
+            )
+            .unwrap();
+        };
+        // `rn-old` served the Space when it signed in, then was replaced.
+        attach(&conn, "rn-new");
+        let served: std::collections::HashSet<String> = [sid.clone()].into();
+        let folders: std::collections::BTreeMap<String, String> =
+            [(sid.clone(), "/home/alice/p".to_owned())].into();
+        let (applied, skipped) = import_in(&mut conn, "rn-old", &served, &folders).unwrap();
+        assert!(applied.is_empty());
+        assert_eq!(skipped, vec![(sid.clone(), "not_served")]);
+        assert!(matches!(
+            crate::scope::folder_state_in(&conn, &sid).unwrap(),
+            crate::scope::FolderState::None
+        ));
+        // Detached altogether: the same.
+        conn.execute("DELETE FROM space_runners WHERE space_id = ?1", [&sid])
+            .unwrap();
+        let (applied, _) = import_in(&mut conn, "rn-old", &served, &folders).unwrap();
+        assert!(applied.is_empty());
+        // Still attached: applied.
+        attach(&conn, "rn-old");
+        let (applied, _) = import_in(&mut conn, "rn-old", &served, &folders).unwrap();
+        assert_eq!(applied, vec![sid.clone()]);
+        assert!(matches!(
+            crate::scope::folder_state_in(&conn, &sid).unwrap(),
+            crate::scope::FolderState::Chosen(_)
+        ));
     }
 
     #[test]

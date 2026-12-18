@@ -723,15 +723,22 @@ fn job_folder(spec: &Spec, sid: &str, choice: &Choice<'_>) -> Result<(File, Path
             protected: &protected,
             roots: roots.as_deref(),
         };
-        chosen::recheck(p, sid, &limits, &others).map_err(|r| {
+        let unusable = |why: &str| {
             format!(
-                "the folder chosen for this {what} on this computer can't be used: {} Choose \
-                 another one, or go back to the default, in its settings.",
-                r.message
+                "the folder chosen for this {what} on this computer can't be used: {why} Choose \
+                 another one, or go back to the default, in its settings."
             )
-        })?;
+        };
+        chosen::recheck(p, sid, &limits, &others).map_err(|r| unusable(&r.message))?;
+        // Then opened, checked by path again and compared: the handle the
+        // job uses is the folder that passed the check, even if a part of
+        // its path was swapped for a link in between.
         let f = folder::open_dir_path(p)
             .map_err(|e| format!("the folder chosen for this {what} on this computer: {e}"))?;
+        chosen::recheck(p, sid, &limits, &others).map_err(|r| unusable(&r.message))?;
+        if !folder::is_same_dir(&f, p).unwrap_or(false) {
+            return Err(unusable("It changed while Metro was opening it."));
+        }
         return Ok((f, p.to_path_buf()));
     }
     // A Space or a Chat that chose nothing works in its own default folder
@@ -2644,6 +2651,22 @@ mod tests {
         assert!(!ok);
         assert!(out.contains("folder chosen for this Space"), "{out}");
         assert!(!default.join("c.txt").exists());
+        // A path that could rewrite a sandbox mount: refused here too.
+        let comma = chosen::canonical(t.path())
+            .unwrap()
+            .join("p,source=")
+            .join("x");
+        std::fs::create_dir_all(&comma).unwrap();
+        let (ok, out) = call_in(
+            &s,
+            "workspace.write",
+            json!({"path": "c.txt", "content": "c"}),
+            Some(&comma),
+            false,
+        )
+        .await;
+        assert!(!ok && out.contains("comma"), "{out}");
+        assert!(!comma.join("c.txt").exists() && !default.join("c.txt").exists());
         // No folder in the job: the default again.
         let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
         assert!(ok && out.contains("a.md"), "{out}");

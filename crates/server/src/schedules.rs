@@ -545,6 +545,20 @@ fn require_access(
     }
 }
 
+/// [`require_access`] on the caller's transaction, so the check and the write
+/// see the same membership.
+fn require_access_in(
+    conn: &Connection,
+    owner: &str,
+    target: &Option<(String, String)>,
+) -> Result<(), ScheduleError> {
+    match access_in(conn, owner, target)? {
+        Access::Ok => Ok(()),
+        Access::NoSpace => Err(ScheduleError::NotFound("no such Space")),
+        Access::NoRoom => Err(ScheduleError::NotFound("no such room")),
+    }
+}
+
 fn valid_task_id(id: &str) -> bool {
     id.len() == 4 + 32
         && id.starts_with("sch_")
@@ -658,7 +672,6 @@ pub fn create_task(
     let prompt = check_prompt(&body.prompt, max_prompt_chars)?;
     let schedule = parse_schedule(&body.schedule, now)?;
     let target = check_target(body.space_id, body.room_id)?;
-    require_access(db, owner, &target)?;
     let next = if body.enabled {
         schedule.next_after(now)
     } else {
@@ -668,6 +681,8 @@ pub fn create_task(
     let (kind, at, expression, timezone) = schedule_columns(&schedule);
     let mut conn = db.lock();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // In the insert's transaction: a member removed meanwhile stores nothing.
+    require_access_in(&tx, owner, &target)?;
     let count: i64 = tx.query_row(
         "SELECT COUNT(*) FROM schedules WHERE owner_id = ?1",
         [owner],
@@ -778,6 +793,11 @@ pub fn update_task(
     };
     let mut conn = db.lock();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if enabled {
+        // Again in the write's transaction (the check above gives the early
+        // answer): a member removed meanwhile stores nothing.
+        require_access_in(&tx, owner, &target)?;
+    }
     let changed = tx.execute(
         "UPDATE schedules SET name = ?3, prompt = ?4, space_id = ?5, room_id = ?6, kind = ?7, \
          at_ms = ?8, expression = ?9, timezone = ?10, enabled = ?11, next_run_at = ?12, \
