@@ -229,32 +229,32 @@ runner's own skills folder, the folder a Space or Chat works in (its
 - **Project instructions:** the folder's root `AGENTS.md`. If there is no
   usable `AGENTS.md` (missing, a link, not a regular file, not UTF-8 or
   unreadable), its root `CLAUDE.md` is used instead. At most 32 KiB of the
-  text is sent to the model; a longer file is cut on a character boundary
+  text is sent to the model; longer text is cut on a character boundary
   and the model is told how much it got.
 - **Project skills:** `.agents/skills/<name>/SKILL.md` in the folder, with
   the same layout, front matter, name rules and limits as the runner's
   skills above. At most 64 are listed.
 
 > **Anyone who can write to the folder can change these.** Unlike the
-> runner's skills folder, which must sit outside every folder agents can
-> write, project files are inside the working folder. Space members can
-> edit them through [Files](spaces.md#files), and agents through
+> runner's skills folder, which must sit outside every writable working
+> folder, these live inside the working folder. Space members can
+> edit them from the inspector, and runs through
 > `workspace.write`, shell commands and background tasks. Whatever they
 > write is what later runs are told. Turn them off per Space or Chat if
 > that isn't what you want (below).
 
 **How it's read.** The server asks the conversation's own runner with the
 job `project.context`, under the same folder checks as every other job.
-No link is followed anywhere in the path, and only regular files are
-read. The answer lists the instructions (file name, text, size, whether
+No link is followed anywhere in the path, and only regular entries are
+read. The answer lists the instructions (its name, text, size, whether
 it was cut), the skills (name and description) and anything skipped, as
 a name relative to the folder and one of Metro's fixed reasons (`link`,
 `not_dir`, `not_file`, `not_utf8`, `unreadable`, `invalid_name`,
 `missing_skill_file`, `invalid_front_matter`, `name_mismatch`,
-`too_large`, `too_many`). It never carries file contents of skipped
+`too_large`, `too_many`). It never carries the contents of skipped
 entries, absolute paths or system error text. A missing `.agents` folder
 just means no project skills. `skill.read` with `"source": "project"`
-reads a project skill's files with the same rules as a runner skill.
+reads from a project skill with the same rules as a runner skill.
 
 **When it's read.** Only from the conversation's own runner, while it's
 online and has announced `project_v1` and `folders_v1`; never from
@@ -269,7 +269,7 @@ turn off the project instructions and each project skill for that Space;
 members can read the state. Your own Chat's switches are yours, in
 [Settings → Personal Chat](settings.md#your-chats-runner-and-tools).
 Switches are kept by name. See [Project instructions and
-skills](spaces.md#project-instructions-and-skills) for what agents get
+skills](spaces.md#project-instructions-and-skills) for what runs get
 and [skill commands](messages.md#skill-commands) for `/name`.
 
 ## Chosen folders
