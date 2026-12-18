@@ -43,7 +43,7 @@ function Notice(props: { onRender: () => void; onDismiss: () => void }) {
     <If when={spaceAccessError()}>
       <Label variant="caption" color="danger">{spaceAccessError()}</Label>
       <If when={!spaceAccess()?.notice_shown}>
-        <Row><Action compact label="Retry" disabled={spaceAccessBusy()} onPress={() => void saveSpaceAccess({ notice_shown: true })} /></Row>
+        <Row><Action compact label="Try Again" disabled={spaceAccessBusy()} onPress={() => void saveSpaceAccess({ notice_shown: true })} /></Row>
       </If>
     </If>
   </Banner>;

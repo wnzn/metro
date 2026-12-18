@@ -314,7 +314,7 @@ export function PageView(props: { route: ViewRoute }) {
         await refresh(true);
         if (valid()) actionError.set("The page changed. Review it before setting up a scheduled prompt.");
       } else if (!agent || !room) {
-        actionError.set(!room ? "Scheduling needs a top-level room that you can access." : "Scheduling uses the Space’s default agent. This answer follows a different agent.");
+        actionError.set(!room ? "Scheduling needs a top-level room that you can access." : "Scheduling uses the Space's default agent. This answer follows a different agent.");
       } else schedule.set({ ...chosen, room: room.name, agentName: agent.name });
     } catch (e) { if (valid()) actionError.set(pagesProblem(e)); }
     finally { if (valid()) busy.set(false); }
@@ -354,7 +354,7 @@ export function PageView(props: { route: ViewRoute }) {
   return <PageLayout width="list" gap={4} testID="page-view">
     <Column gap={2}>
       <Row gap={2} wrap>
-        <Action compact label={unavailableSpace() ? "‹ All Pages" : "‹ Pages"} testID="page-back" variant="ghost" onPress={() => {
+        <Action compact label={unavailableSpace() ? "All Pages" : "Pages"} leadingIcon="chevron-left" testID="page-back" variant="ghost" onPress={() => {
           const sid = verifiedSpace() ?? undefined;
           goPages({ kind: "home", spaceId: !unavailableSpace() && hasSpace(sid) ? sid : undefined });
         }} />

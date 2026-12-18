@@ -243,7 +243,7 @@ export function groupTranscript(events: readonly RoomEvent[]): TranscriptItem[] 
 export function groupTitle(g: ActivityGroup): string {
   if (g.source !== "agent") return "Runner Activity";
   if (g.outcome === "live") return `${g.name} is thinking…`;
-  return `${g.name}’s activity`;
+  return `${g.name}'s activity`;
 }
 
 /** A short outcome for the badge and screen readers; null when it just finished normally. */

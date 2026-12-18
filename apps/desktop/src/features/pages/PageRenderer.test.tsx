@@ -11,7 +11,7 @@ test("PageSpec fixture draws native blocks, tables, repeated conditions and deni
   await app.waitFor("text:Release dashboard");
   const text = () => app.texts().join(" | ");
   for (const phrase of ["Active runs", "Coverage", "Release bot", "Build release", "Work in progress", "Nothing else to show",
-    "Durations", "Everything looks good.", "Ready to ship.", "Release reminder", "changelog.md", "1 KiB", "You don’t have access to this source."]) {
+    "Durations", "Everything looks good.", "Ready to ship.", "Release reminder", "changelog.md", "1 KiB", "You don't have access to this source."]) {
     expect(text()).toContain(phrase);
   }
   expect(app.shows("id:page-table")).toBe(true);

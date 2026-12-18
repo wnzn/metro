@@ -315,7 +315,7 @@ function GeneralPage() {
         </Column>
       }
     >
-      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member sees this Space’s name, description and icon." : "Only the owner can change this."} />
+      <PageHeader title="General" scope={{ kind: "space" }} subtitle={isSettingsOwner() ? "Every member sees this Space's name, description and icon." : "Only the owner can change this."} />
       <If when={detailsError()}>
         {(m) => (
           <Banner variant="inline" tone="danger" testID="space-details-error" message={m()} action={<Action label="Try Again" onPress={() => void loadDetails()} />} />
@@ -410,7 +410,7 @@ function DangerZone() {
       >
         <SettingRow
           label="Delete This Space"
-          description="Permanently deletes its rooms, threads, messages, library files, scheduled prompts and Space Pages, including page history and drafts. It detaches its runner. You can’t recover this Space from Trash."
+          description="Permanently deletes its rooms, threads, messages, library files, scheduled prompts and Space Pages, including page history and drafts. It detaches its runner. You can't recover this Space from Trash."
           stacked={dangerOpen() === "delete"}
         >
           <If
@@ -759,7 +759,7 @@ function AgentToolGroups() {
   return (
     <Column gap={3} testID="agent-tool-groups">
       <Label variant="heading" heading>Tools</Label>
-      <Label variant="caption" color="muted">These permissions limit what the agent can use. They don’t add tools to a run.</Label>
+      <Label variant="caption" color="muted">These permissions limit what the agent can use. They don't add tools to a run.</Label>
       <Each of={TOOL_GROUPS} key={(g) => g.key}>
         {(group) => {
           const ids = () => tools().filter((id) => (toolInfo(id)?.group ?? "other") === group().key);

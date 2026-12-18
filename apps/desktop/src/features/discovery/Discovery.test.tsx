@@ -200,7 +200,7 @@ test("search without an embedding model points to Model choices; nothing is cach
   w.d.fail = { status: 409, error: "choose an embedding model in Settings to use search" };
   await searchAgain(app);
   await app.waitFor("id:search-error");
-  expect(text(app)).toContain("Choose one in Settings › Model choices.");
+  expect(text(app)).toContain("Choose one in Settings › Model Choices.");
   await app.press("id:search-open-providers");
   await app.waitFor("id:routing-settings >> text:Model Choices");
   await app.press("id:settings-close");

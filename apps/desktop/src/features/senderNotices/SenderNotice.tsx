@@ -59,7 +59,7 @@ function NoticeCard(props: { notice: Notice; focusComposer: (caret: number) => v
           {(note) => (
             <Column gap={1} testID={`routing-note:${id()}`}>
               <If when={props.notice.destination.kind === "room"}>
-                <Label variant="strong">{sentence("One agent turn couldn’t start")}</Label>
+                <Label variant="strong">{sentence("One agent turn couldn't start")}</Label>
               </If>
               <Label variant="caption">{routingText(note(), props.notice.destination.kind === "room")}</Label>
               <Row>

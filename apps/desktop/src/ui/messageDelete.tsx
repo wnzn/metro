@@ -2,16 +2,14 @@
 // what remains of a deleted message that anchors a thread. Feature code
 // passes only semantic props; classes live here and in theme/theme.json.
 
-import { Image, Text, View, token } from "nsh";
+import { Text, View } from "nsh";
 import type { ViewRef } from "nsh";
-import { Button } from "nsh/base";
-import trashIcon from "./icons/trash.svg";
-import { cx } from "./tokens";
+import { ToolbarIconButton } from "./chatControls";
 import { Action } from "./primitives";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
-/** The message toolbar's Delete button; it looks like the toolbar's other icon buttons. */
+/** The message toolbar's Delete button: the toolbar's icon button, in the danger ink while its confirmation is up. */
 export function DeleteMessageButton(props: Testable & {
   accessibilityLabel: string;
   tooltip?: string;
@@ -21,22 +19,8 @@ export function DeleteMessageButton(props: Testable & {
   ref?: (node: ViewRef) => void;
 }) {
   return (
-    <Button
-      class={cx("items-center justify-center size-[28px] rounded-[5px] hover:bg-muted active:bg-muted disabled:opacity-50",
-        "focus-visible:ring-2 focus-visible:ring-ring", props.active && "bg-muted")}
-      ref={props.ref}
-      selected={props.active}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel}
-      tooltip={props.tooltip
-        ? <Text class="rounded-(--radius-sm) bg-popover border border-border px-(--space-2) py-[3px] text-(length:--text-xs) text-popover-foreground">{props.tooltip}</Text>
-        : undefined}
-    >
-      <Image src={trashIcon} fadeDuration={0} accessibilityElementsHidden
-        style={{ width: 16, height: 16, tintColor: token(props.active ? "tone-danger-foreground" : "muted-foreground") }} />
-    </Button>
+    <ToolbarIconButton icon="trash" activeTone="danger" ref={props.ref} active={props.active} disabled={props.disabled}
+      onPress={props.onPress} testID={props.testID} accessibilityLabel={props.accessibilityLabel} tooltip={props.tooltip} />
   );
 }
 

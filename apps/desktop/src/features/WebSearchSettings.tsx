@@ -50,7 +50,7 @@ function WebSearchAccount(props: Props & { server: string; account: string }) {
   const local = () => model.phase() === "ready" ? model.local() : null;
   const unavailable = () => ({
     unavailable: "Web search needs Metro's installer build; this copy runs without it.",
-    secondary: "Another Metro window serves web search on this computer. Open Web search in that window.",
+    secondary: "Another Metro window serves web search on this computer. Open Settings › Web Search in that window.",
     unbound: "Metro's helper isn't serving this account on this server. Reopen Metro or sign out and sign in again to reconnect it.",
     offline: model.canRefresh() ? "Metro's helper on this computer isn't answering. Refresh or reopen the desktop app."
       : "Metro's helper on this computer isn't answering. Reopen the desktop app or sign out and sign in again to reconnect it.",
@@ -242,7 +242,7 @@ function ProviderRow(props: {
               { id: `websearch-clear:${id}`, label: "Try Again Now",
                 disabled: m.busy() || props.state.endpointsError || !p().cooldown && !p().keyRejected && props.state.settingsError !== "pauses",
                 onPress: () => void m.clear(id) },
-              { id: `websearch-terms:${id}`, label: "Vendor’s Terms",
+              { id: `websearch-terms:${id}`, label: "Vendor's Terms",
                 onPress: () => void openUrl(TERMS[id]).catch(() => announce("Couldn't open the vendor's terms.")) },
               ...(p().keySaved ? [{ id: `websearch-remove:${id}`, label: "Remove Key…", destructive: true,
                 disabled: props.blocked || props.state.keysError, onPress: () => props.setRemoval(true) }] : []),

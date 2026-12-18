@@ -35,7 +35,7 @@ export function setStartupServer(id: string): Promise<boolean> {
       batch(() => { startupServerId.set(id); startupError.set(null); });
       return true;
     } catch {
-      startupError.set("Couldn’t save the startup server on this computer. Try again.");
+      startupError.set("Couldn't save the startup server on this computer. Try again.");
       return false;
     }
   });

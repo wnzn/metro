@@ -129,7 +129,7 @@ test("one origin rule for the environment, the device list and approvals: exact,
   expect(siteFromInput("Dev.Example.com")).toEqual({ ok: true, origin: "https://dev.example.com" });
   expect(siteFromInput("https://dev.example.com:443/")).toEqual({ ok: true, origin: "https://dev.example.com" });
   expect(siteFromInput("http://example.com").ok).toBe(false);
-  expect(siteFromInput("localhost:3000/app")).toEqual({ ok: false, error: "Enter only the site’s origin: no path, query or #fragment." });
+  expect(siteFromInput("localhost:3000/app")).toEqual({ ok: false, error: "Enter only the site's origin: no path, query or #fragment." });
   expect(siteFromInput("localhost:3000?x=1").ok).toBe(false);
   expect(siteFromInput("localhost:3000#top").ok).toBe(false);
   // An explicit port is kept with the scheme it ends up with; a path that
@@ -180,7 +180,7 @@ test("device sites: serialized saves and reload beyond 32 without dropping origi
   expect(await sites.add("http://localhost:3000")).toBe(null);
   expect(await sites.add("https://env.example.com")).toBe(null);
   expect(sites.deviceCount()).toBe(2);
-  expect(await sites.add("http://localhost:3000/path")).toBe("Enter only the site’s origin: no path, query or #fragment.");
+  expect(await sites.add("http://localhost:3000/path")).toBe("Enter only the site's origin: no path, query or #fragment.");
   // Environment sites can't be removed here.
   await sites.remove("https://env.example.com");
   expect(sites.has("https://env.example.com")).toBe(true);

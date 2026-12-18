@@ -115,6 +115,7 @@ const ICONS = {
   chat: chatIcon,
   check: checkIcon,
   "chevron-down": chevronDownIcon,
+  "chevron-left": chevronRightIcon,
   "chevron-up": chevronDownIcon,
   "chevron-right": chevronRightIcon,
   clock: clockIcon,
@@ -172,7 +173,7 @@ export function Icon(props: { name: IconName; color?: IconColor; size?: 12 | 14 
         width: size(),
         height: size(),
         tintColor: token(props.tile ? "space-tile-foreground" : ICON_TOKEN[props.color ?? "muted"]),
-        transform: props.name === "chevron-up" ? [{ rotate: "180deg" }] : undefined,
+        transform: props.name === "chevron-up" || props.name === "chevron-left" ? [{ rotate: "180deg" }] : undefined,
       }}
       accessibilityElementsHidden
     />
@@ -582,7 +583,7 @@ export function SavedServerChoice(props: Testable & { name: string; address: str
 export const compactWidth = () => windowSize().width < 900;
 
 /** The scrim under a modal layer: darker in dark (55%) than in light (35%), where the canvas is already bright. */
-export const scrimClass = () => (colorScheme() === "light" ? "bg-black/35" : "bg-black/55");
+export const scrimClass = () => (colorScheme() === "light" ? "bg-scrim/35" : "bg-scrim/55");
 
 // ---------------------------------------------------------------- top bar
 
@@ -658,28 +659,41 @@ export const headerMinimal = () => barWidth() > 0 && barWidth() < 560;
 
 /**
  * A place's title in the header row: `parent` (a Space: its `lead` tile
- * and name, muted) › the place itself (`icon`, `title`, a heading). The
- * parent truncates long before the place does, so the room name stays
- * readable in a narrow row; `minimal` leaves the parent out. `after` sits
- * at the end (a thread's link back to its parent room).
+ * and name, muted) › the place itself (`icon`, `title`, a heading). Both
+ * shrink on one line: the parent keeps at least 72 points and takes at most
+ * 40% of the row, the place the rest, so neither turns into a bare "…".
+ * `tight` (a tight header) keeps only the parent's tile, its name in the
+ * tile's tooltip and accessible label; `minimal` leaves the parent out.
+ * `after` sits at the end (a thread's link back to its parent room).
  */
 export function PlaceTitle(props: Testable & {
   lead?: JSX.Element; parent?: string; parentTooltip?: string;
   icon?: JSX.Element; title: string; titleTestID?: string; titleTooltip?: string;
-  after?: JSX.Element; minimal?: boolean;
+  after?: JSX.Element; minimal?: boolean; tight?: boolean;
 }) {
   const tip = (t?: string) => (t ? <Text class={tooltipClass}>{t}</Text> : undefined);
+  // Tight with a tile: the tile alone stands for the parent. Without a tile, the name stays.
+  const tileOnly = () => !!props.tight && !!props.lead;
   return (
     <View class="flex-1 min-w-0 flex-row items-center gap-(--space-2)" testID={props.testID}>
       <If when={!props.minimal && props.parent !== undefined}>
-        <If when={props.lead}><View class="shrink-0">{props.lead}</View></If>
-        <Text class={cx(textClass.md, "min-w-[24px] text-muted-foreground")} style={{ numberOfLines: 1, flexShrink: 1 }} tooltip={tip(props.parentTooltip)}>
-          {props.parent}
-        </Text>
+        <If when={props.lead}>
+          <View class="shrink-0" testID={props.testID ? `${props.testID}:parent-tile` : undefined}
+            accessibilityLabel={tileOnly() ? props.parent : undefined}
+            tooltip={tileOnly() ? tip(props.parentTooltip ? `${props.parent} · ${props.parentTooltip}` : props.parent) : undefined}>
+            {props.lead}
+          </View>
+        </If>
+        <If when={!tileOnly()}>
+          <Text class={cx(textClass.md, "min-w-[72px] max-w-[40%] text-muted-foreground")} style={{ numberOfLines: 1, flexShrink: 1 }}
+            tooltip={tip(props.parentTooltip)} testID={props.testID ? `${props.testID}:parent` : undefined}>
+            {props.parent}
+          </Text>
+        </If>
         <Text class={cx(textClass.md, "shrink-0 text-muted-foreground")} accessibilityElementsHidden>›</Text>
       </If>
       <If when={props.icon}><View class="shrink-0">{props.icon}</View></If>
-      <Text class={cx(textClass.md, "min-w-[48px] font-semibold text-foreground")} style={{ numberOfLines: 1, flexShrink: 0.15 }}
+      <Text class={cx(textClass.md, "min-w-[48px] font-semibold text-foreground")} style={{ numberOfLines: 1, flexShrink: 1 }}
         role="header" testID={props.titleTestID} tooltip={tip(props.titleTooltip)}>
         {props.title}
       </Text>

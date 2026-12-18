@@ -301,7 +301,7 @@ export function ComposerShellControl(props: { thread?: boolean }) {
         busyLabel="Saving…"
         error={problem()}
         footerAction={canEditApprover() ? {
-          label: sentence(`Approver: ${approverText(policy())} · change in ${policy().source === "dedicated" ? "Space settings → Runner" : "Settings → Runners"}`),
+          label: sentence(`Approver: ${approverText(policy())} · change in ${policy().source === "dedicated" ? "Space Settings › Runner" : "Settings › Runners"}`),
           onPress: editApprover,
         } : undefined}
         footer={[

@@ -252,7 +252,7 @@ export function DraftView(props: { route: DraftRoute }) {
     </Column>
   }>
     <Column gap={2}>
-      <Label variant="caption">Discard this draft? The published page won’t change.</Label>
+      <Label variant="caption">Discard this draft? The published page won't change.</Label>
       <ActionBar><Action label="Cancel" variant="ghost" disabled={busy()} onPress={() => discard.set(false)} />
         <Action testID="page-discard-now" label="Discard Draft" variant="danger" busy={busy()} onPress={() => void remove()} /></ActionBar>
     </Column>
@@ -260,8 +260,8 @@ export function DraftView(props: { route: DraftRoute }) {
   return <PageLayout inset={6} gap={4} testID="page-draft-view" footer={readable() && draft() ? footer(draft()!) : undefined}>
     <Column gap={2}>
       <Row gap={2} wrap>
-        <Action compact testID="page-draft-back" label={route.returnChat ? "‹ Back to Chat" : route.returnRoom ? "‹ Back to Room" : route.returnPage ? "‹ Back to Page" : "‹ Back to Pages"}
-          variant="ghost" disabled={busy()} onPress={back} />
+        <Action compact testID="page-draft-back" label={route.returnChat ? "Back to Chat" : route.returnRoom ? "Back to Room" : route.returnPage ? "Back to Page" : "Back to Pages"}
+          leadingIcon="chevron-left" variant="ghost" disabled={busy()} onPress={back} />
         <If when={route.returnChat || route.returnRoom || route.returnPage}><Action compact variant="ghost" label="All Pages" onPress={() => goPages()} /></If>
       </Row>
       <PageHeader title={title()} eyebrow="Draft · not published" subtitle={readable() && draft()
@@ -279,7 +279,7 @@ export function DraftView(props: { route: DraftRoute }) {
       </If>
       <If when={review().status === "generating"}><Label testID="page-draft-generating">Building draft… You can leave and resume under Pages → Drafts.</Label></If>
       <If when={review().status === "failed"}>
-        <Banner tone="danger" variant="inline" message={review().error || "Couldn’t build this draft."}
+        <Banner tone="danger" variant="inline" message={review().error || "Couldn't build this draft."}
           action={applyAccess() === "allowed" ? <Action compact testID="page-retry-failed" label={retry() ? "Close Prompt" : "Edit Prompt and Retry"} disabled={busy()}
             viewRef={node => { retryControl = node; }} onPress={() => { if (retry()) closeRetry(); else retry.set(true); }} /> : undefined} />
       </If>
@@ -310,7 +310,7 @@ export function DraftView(props: { route: DraftRoute }) {
         </If>
         <If when={tab() === "preview"}>
           <Column gap={2}>
-            <PagesError message={previewError()} retryLabel="Retry preview" onRetry={() => void preview(review())} />
+            <PagesError message={previewError()} retryLabel="Try Again" onRetry={() => void preview(review())} />
             <If when={review().spec} else={<Label color="muted">No preview is available. Review the diagnostics or edit the prompt and retry.</Label>}>
               {spec => <PageRenderer spec={spec()} data={data()} pending={previewing()} highlights={highlights()} readOnly />}
             </If>

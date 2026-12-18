@@ -28,18 +28,18 @@ test("status: Ready without saved sites, but not on the web app, an unsupported 
   const base = { webApp: false, supported: true, host: "serving" as const, prefs: { mode: "approve" as const, spaces: {} } };
   expect(agentBrowserStatus(base).state).toBe("ready");
   expect(agentBrowserStatus({ ...base, webApp: true })).toEqual({ state: "off", reason: "The agent browser runs only in the Metro desktop app." });
-  expect(agentBrowserStatus({ ...base, supported: false })).toEqual({ state: "off", reason: "This computer’s browser can’t run agent actions yet." });
+  expect(agentBrowserStatus({ ...base, supported: false })).toEqual({ state: "off", reason: "This computer's browser can't run agent actions yet." });
   expect(agentBrowserStatus({ ...base, host: "refused" }).state).toBe("off");
   expect(agentBrowserStatus({ ...base, prefs: { mode: "off", spaces: {} } }).state).toBe("off");
   const some = agentBrowserStatus({ ...base, prefs: { mode: "off", spaces: { s1: "approve" } } });
   expect(some.state).toBe("ready");
-  expect(some.reason).toContain("in Spaces where it’s enabled");
+  expect(some.reason).toContain("in Spaces where it's enabled");
   // Not known yet: never Ready.
   expect(agentBrowserStatus({ ...base, supported: null }).state).toBe("checking");
   expect(agentBrowserStatus({ ...base, host: "starting" }).state).toBe("checking");
   // Never Ready before the server's settings load, or when they couldn't.
   expect(agentBrowserStatus({ ...base, prefs: null }).state).toBe("checking");
-  expect(agentBrowserStatus({ ...base, prefs: null, prefsFailed: true })).toEqual({ state: "off", reason: "Couldn’t load your browser settings from this server." });
+  expect(agentBrowserStatus({ ...base, prefs: null, prefsFailed: true })).toEqual({ state: "off", reason: "Couldn't load your browser settings from this server." });
 });
 
 /** Logs every claim's body; claims answer "no job" at once (the host paces them). */
@@ -83,7 +83,7 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   // The headless host's web view runs no page scripts, so the device check's
   // about:blank probe never answers the bridge handshake (up to 8 s): Off,
   // with why, and still claiming.
-  await app.waitUntil(() => app.texts().includes("This computer’s browser can’t run agent actions yet."), { timeout: 15_000 });
+  await app.waitUntil(() => app.texts().includes("This computer's browser can't run agent actions yet."), { timeout: 15_000 });
   expect(app.shows("id:browser-status")).toBe(true);
   expect(app.texts()).toContain("Off");
   expect(app.shows("id:browser-sites-empty")).toBe(true);
@@ -98,7 +98,7 @@ test("sites: add an exact origin, refuse a path, remove it; saved only on this d
   await app.press("id:browser-site-add");
   await app.waitFor("id:browser-site-error");
   expect(app.shows("id:browser-site-error")).toBe(true);
-  expect(app.texts()).toContain("Enter only the site’s origin: no path, query or #fragment.");
+  expect(app.texts()).toContain("Enter only the site's origin: no path, query or #fragment.");
   await app.clear("id:browser-site-input");
   await app.type("id:browser-site-input", "localhost:5173");
   await app.press("id:browser-site-add");

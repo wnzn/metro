@@ -18,6 +18,7 @@ import { desktopOnly } from "../../platform";
 import { me, onSessionEnd, openPlace, openSettings, spaces } from "../../store";
 import { disclosedName, nameOf } from "../profile/profileState";
 import { ACCEPTED } from "../../api/library";
+import { loadErrorText } from "../../api/client";
 import type { AvailableModel } from "../../api/client";
 import {
   Action,
@@ -171,7 +172,7 @@ export function LibraryHome() {
       <ConnectionBanner />
       <PageLayout width="list" gap={6} testID="library-page">
         <If when={open()} else={<LibraryFiles />}>
-          {(target) => <Viewer target={target()} backLabel="‹ Back to files" />}
+          {(target) => <Viewer target={target()} backLabel="Back to Files" />}
         </If>
       </PageLayout>
     </Surface>
@@ -192,7 +193,7 @@ function LibraryFiles() {
 }
 
 /**
- * Upload ▾: each destination with who will see the files, chosen at the
+ * Upload with a chevron: each destination with who will see the files, chosen at the
  * moment of picking. Choosing one sets the upload target (apart from the
  * list's scope) and opens the system's file picker; nothing else is sent.
  */
@@ -220,19 +221,17 @@ function UploadButton() {
 
 function UploadOutcomes() {
   return (
-    <Column gap={2} testID="library-upload">
-      <If when={uploadOutcomes().length > 0}>
-        <Column gap={1} testID="library-upload-outcomes">
-          <Each of={uploadOutcomes()} key={(o) => o.key}>
-            {(o) => (
-              <Label variant="caption" color={o().ok ? "success" : "danger"} testID={`library-upload-outcome:${o().name}`}>
-                {`${o().name}: ${o().message}`}
-              </Label>
-            )}
-          </Each>
-        </Column>
-      </If>
-    </Column>
+    <If when={uploadOutcomes().length > 0}>
+      <Column gap={1} testID="library-upload-outcomes">
+        <Each of={uploadOutcomes()} key={(o) => o.key}>
+          {(o) => (
+            <Label variant="caption" color={o().ok ? "success" : "danger"} testID={`library-upload-outcome:${o().name}`}>
+              {`${o().name}: ${o().message}`}
+            </Label>
+          )}
+        </Each>
+      </Column>
+    </If>
   );
 }
 
@@ -272,11 +271,7 @@ function ModelStatus() {
       </If>
       <If when={mediaSavePending() === null && !savingModel() ? modelError() : null}>
         {(e) => (
-          <Banner tone="warning" testID="library-model-status">
-            <Label variant="caption" color="warning">
-              {e()}
-            </Label>
-          </Banner>
+          <Banner tone="warning" testID="library-model-status" message={e()} />
         )}
       </If>
       <If when={mediaActionsReady() ? savedModel() : null}>
@@ -310,9 +305,9 @@ function FilesSection() {
       </Row>
       <If when={assetsError()}>
         {(e) => (
-          <Banner tone="warning" testID="library-files-error">
-            <Label color="warning">{e()}</Label>
-          </Banner>
+          <Banner variant="inline" tone="danger" testID="library-files-error" title={sentence("Couldn't load files")}
+            message={loadErrorText(e(), "Documents & Media")}
+            action={<Action compact testID="library-files-retry" label="Try Again" busy={loadingAssets()} busyLabel="Loading…" onPress={() => void loadAssets(false)} />} />
         )}
       </If>
       <If when={fileNotice()}>
@@ -325,11 +320,13 @@ function FilesSection() {
       <If
         when={assetsLoaded() && visibleAssets().length === 0}
         else={
-          <FileList testID="library-file-list" accessibilityLabel="Files">
-            <Each of={visibleAssets()} key={(a) => a.id}>
-              {(a) => <AssetRow asset={a()} />}
-            </Each>
-          </FileList>
+          <If when={visibleAssets().length > 0}>
+            <FileList testID="library-file-list" accessibilityLabel="Files">
+              <Each of={visibleAssets()} key={(a) => a.id}>
+                {(a) => <AssetRow asset={a()} />}
+              </Each>
+            </FileList>
+          </If>
         }
       >
         <SettingsGroup testID="library-file-list">
@@ -467,7 +464,7 @@ export function MediaModelSettings(props: { separate?: boolean; canReveal?: bool
             ? `Saved: ${savedModel()!.name}.`
               : savedModelId() ? "The saved selection is unavailable in personal scope; no other model takes its place."
               : mediaModels().length === 0
-                ? "No media models yet. Add EmbeddingGemma 2 in Model connections, or ask for an organization share."
+                ? "No media models yet. Add EmbeddingGemma 2 in Settings › Model Connections, or ask for an organization share."
                 : "Nothing is chosen, so nothing can be indexed or searched."
         }
         stacked
@@ -592,7 +589,7 @@ export function LibrarySearch() {
   const open = () => (viewing()?.from === "search" ? viewing() : null);
   return (
     <If when={open()} else={<LibrarySearchPage />}>
-      {(target) => <Viewer target={target()} backLabel="‹ Back to results" />}
+      {(target) => <Viewer target={target()} backLabel="Back to Results" />}
     </If>
   );
 }
@@ -652,14 +649,9 @@ function LibraryFilters() {
         when={disclosure()}
         else={
           <If when={mediaActionsReady() && !savedModelId()}>
-            <Banner tone="warning" testID="library-search-no-model">
-              <Column grow>
-                <Label variant="caption" color="warning">
-                  Choose a media model in Settings › Model choices to search your files. Nothing is sent anywhere until you do and search.
-                </Label>
-              </Column>
-              <Action testID="library-open-model-settings" label="Choose a Media Model" variant="ghost" onPress={openMediaChoices} />
-            </Banner>
+            <Banner tone="warning" testID="library-search-no-model"
+              message="Choose a media model in Settings › Model Choices to search your files. Nothing is sent anywhere until you do and search."
+              action={<Action testID="library-open-model-settings" label="Choose a Media Model" variant="ghost" onPress={openMediaChoices} />} />
           </If>
         }
       >
@@ -671,14 +663,8 @@ function LibraryFilters() {
       </If>
       <If when={libSearchError()}>
         {(e) => (
-          <Banner tone="danger" testID="library-search-error">
-            <Column grow>
-              <Label color="danger">{e().message}</Label>
-            </Column>
-            <If when={e().needsModel}>
-              <Action testID="library-search-open-providers" label="Open Model Choices" variant="ghost" onPress={openMediaChoices} />
-            </If>
-          </Banner>
+          <Banner tone="danger" testID="library-search-error" message={e().message}
+            action={e().needsModel ? <Action testID="library-search-open-providers" label="Open Model Choices" variant="ghost" onPress={openMediaChoices} /> : undefined} />
         )}
       </If>
     </Column>
@@ -729,11 +715,8 @@ function Results() {
             {libraryRankingText(answer().ranking, visibleHits()).explain}
           </Label>
           <If when={answer().partial || answer().notice}>
-            <Banner tone="warning" testID="library-partial">
-              <Label variant="caption" color="warning">
-                {answer().notice ?? "Incomplete: not every file is indexed. Index more files, then search again."}
-              </Label>
-            </Banner>
+            <Banner tone="warning" testID="library-partial"
+              message={answer().notice ?? "Incomplete: not every file is indexed. Index more files, then search again."} />
           </If>
           <If when={hiddenHits() > 0}>
             <Label variant="caption" color="muted" testID="library-hidden">
@@ -812,7 +795,7 @@ function Viewer(props: { target: ViewTarget; backLabel: string }) {
   return (
     <Column gap={4} testID="library-viewer">
       <Row align="center" gap={2} wrap>
-        <Action testID="library-viewer-back" label={props.backLabel} variant="ghost" onPress={closeViewer} />
+        <Action compact testID="library-viewer-back" label={props.backLabel} leadingIcon="chevron-left" variant="ghost" onPress={closeViewer} />
       </Row>
       <Row align="center" gap={2} wrap>
         <FileIcon kind={fileKindOf(t().kind, t().mimeType)} name={t().name} mimeType={t().mimeType} />
@@ -861,9 +844,7 @@ function ViewerBody(props: { target: ViewTarget }) {
       </If>
       <If when={c()?.status === "error" ? (c() as { message: string }) : null}>
         {(e) => (
-          <Banner tone="danger" testID="library-viewer-error">
-            <Label color="danger">{e().message}</Label>
-          </Banner>
+          <Banner tone="danger" testID="library-viewer-error" message={e().message} />
         )}
       </If>
       <If when={c()?.status === "text" ? (c() as Extract<NonNullable<ReturnType<typeof viewContent>>, { status: "text" }>) : null}>
@@ -913,11 +894,8 @@ function ViewerBody(props: { target: ViewTarget }) {
       <If when={c()?.status === "document" ? (c() as { sizeBytes: number }) : null}>
         {(d) => (
           <Column gap={2} testID="library-viewer-document">
-            <Banner tone="neutral">
-              <Label variant="caption">
-                {`${TYPE_LABEL[t().kind ?? ""] ?? "This"} files can't be drawn inside the app yet. The file (${formatSize(d().sizeBytes)}) was read through your session; save a copy and open it in your ${t().kind === "pdf" ? "PDF viewer" : "word processor"}${t().locator?.kind === "page" ? `, then go to page ${(t().locator as { page: number }).page}` : ""}.`}
-              </Label>
-            </Banner>
+            <Banner tone="neutral"
+              message={`${TYPE_LABEL[t().kind ?? ""] ?? "This"} files can't be drawn inside the app yet. The file (${formatSize(d().sizeBytes)}) was read through your session; save a copy and open it in your ${t().kind === "pdf" ? "PDF viewer" : "word processor"}${t().locator?.kind === "page" ? `, then go to page ${(t().locator as { page: number }).page}` : ""}.`} />
             <If when={t().excerpt}>
               {(x) => (
                 <Column gap={1}>

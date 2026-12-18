@@ -117,11 +117,11 @@ test("an unacknowledged notice stays visible after a write refusal", async () =>
   f.control.refuseNotice = true;
   const app = await launch(f);
   await app.waitFor("id:chat-spaces-notice");
-  await app.waitFor("id:chat-spaces-notice >> text:Retry");
+  await app.waitFor("id:chat-spaces-notice >> text:Try Again");
   expect(app.enabled("id:chat-spaces-dismiss")).toBe(false);
   expect(f.saves).toEqual([{ notice_shown: true }]);
   f.control.refuseNotice = false;
-  await app.press("id:chat-spaces-notice >> label:Retry");
+  await app.press("id:chat-spaces-notice >> label:Try Again");
   await app.waitUntil(() => app.enabled("id:chat-spaces-dismiss"));
   await app.press("id:chat-spaces-settings");
   await app.waitFor("id:metro-chat-settings");
@@ -255,7 +255,7 @@ test("meta tool results are concise, alongside legacy tool events and Chat draft
   await app.waitFor("text:legacy output");
   await app.press(`id:review-page-draft:${draft.id}`);
   await app.waitFor("id:page-draft-view");
-  await app.waitFor("text:‹ Back to Chat");
+  await app.waitFor("text:Back to Chat");
   await app.waitFor("id:page-discard");
   await app.press("id:page-draft-back");
   await app.waitFor("id:chat-view");

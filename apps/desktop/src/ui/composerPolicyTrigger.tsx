@@ -103,7 +103,7 @@ export function ComposerPolicyTrigger(props: {
           disabled={props.disabled}
           testID={props.testID}
           accessibilityLabel={spoken()}
-          tooltip={<Text class={tooltipClass}>{props.tooltip ?? "Agent commands"}</Text>}
+          tooltip={<Text class={tooltipClass}>{props.tooltip ?? "Agent Commands"}</Text>}
         >
           <Icon name="server" size={14} color="muted" />
           <Text class={cx("shrink text-(length:--text-xs)", warn() ? "text-tone-warning-foreground" : "text-foreground")} style={{ numberOfLines: 1 }}

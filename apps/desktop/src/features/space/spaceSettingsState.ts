@@ -594,7 +594,7 @@ effect(() => {
   if (revealed()?.kind === "dedicated" && !dedicatedRevealIsCurrent()) untracked(dismissReveal);
 });
 
-const tokenUnconfirmed = "Metro couldn’t confirm the token change. Check the current runner before deciding what to do next. An issued token can’t be recovered here.";
+const tokenUnconfirmed = "Metro couldn't confirm the token change. Check the current runner before deciding what to do next. An issued token can't be recovered here.";
 
 export async function changeRunner(action: RunnerAction): Promise<void> {
   const api = apiClient();
@@ -1290,7 +1290,7 @@ async function putPrefs(next: SpacePrefs, busy: string, what: string): Promise<b
   } catch (error) {
     if (!live() || lost(error, sid)) return false;
     if (busy === "classify" && error instanceof ApiError && error.status === 409) {
-      spaceNotice.set({ ok: false, message: "You don't have a Decisions connection you can use in this Space. Add one in Settings › Model connections first." });
+      spaceNotice.set({ ok: false, message: "You don't have a Decisions connection you can use in this Space. Add one in Settings › Model Connections first." });
       const p = prefs();
       if (p) prefs.set({ ...p, classifierAvailable: false });
     } else {

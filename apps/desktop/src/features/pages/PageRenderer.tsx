@@ -35,7 +35,7 @@ export function PageRenderer(props: Interactions & { spec: PageSpec; pending?: b
     <Each of={plan().blocks} key={b => b.instance}>
       {block => <Block node={block()} interactions={props} />}
     </Each>
-    <If when={plan().truncated}><Label color="warning" testID="page-render-limit">This page reached Metro’s display limit.</Label></If>
+    <If when={plan().truncated}><Label color="warning" testID="page-render-limit">This page reached Metro's display limit.</Label></If>
   </Column>;
 }
 

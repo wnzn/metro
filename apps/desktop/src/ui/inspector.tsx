@@ -128,12 +128,52 @@ export function InspectorFloat(props: Testable & { width: number | "fill"; handl
   );
 }
 
+/** The top room the minimized strip takes: its --space-2 inset, its 28-point pill and --space-2 below it. */
+export const INSPECTOR_STRIP_CLEARANCE = 8 + 28 + 8;
+/** The conversation's reading column (theme `content-width`). */
+const CONTENT_WIDTH = 720;
+/** The strip's width until it has been laid out. */
+const STRIP_WIDTH_GUESS = 280;
+
+/** The minimized strip's width (points) while one is mounted, else null (the open panel shows instead). */
+export const inspectorStripWidth = signal<number | null>(null);
+let stripOwner: object | null = null;
+
+/**
+ * Whether content anchored at the host's top needs room under the strip: a
+ * strip shows and the host is narrower than the reading column plus the
+ * strip, so the strip may sit over that content.
+ */
+export function stripClearanceNeeded(hostWidth: number | null, stripWidth: number | null): boolean {
+  if (stripWidth === null || hostWidth === null) return false;
+  return hostWidth < CONTENT_WIDTH + (stripWidth > 0 ? stripWidth : STRIP_WIDTH_GUESS);
+}
+
+/**
+ * Room under the minimized strip for content anchored at the conversation's
+ * top (an empty Chat's onboarding, a thread's anchor). Renders only while the
+ * strip shows on a host too narrow to keep it clear; bottom-anchored
+ * transcripts need none.
+ */
+export function StripClearance(props: { testID?: string }) {
+  return (
+    <If when={stripClearanceNeeded(inspectorHostWidth(), inspectorStripWidth())}>
+      <View class="shrink-0" style={{ height: INSPECTOR_STRIP_CLEARANCE }} accessibilityElementsHidden testID={props.testID ?? "strip-clearance"} />
+    </If>
+  );
+}
+
 /** The minimized inspector: one small pill at the host's top right; pressing it opens the inspector. */
 export function InspectorStrip(props: Testable & { onPress: () => void; tooltip?: string; children?: JSX.Element }) {
+  const me = {};
+  stripOwner = me;
+  inspectorStripWidth.set(0); // shown, not yet laid out
+  cleanup(() => { if (stripOwner === me) { stripOwner = null; inspectorStripWidth.set(null); } });
   return (
     // As wide as its facts, never wider than the host: on a narrow window the last facts shorten.
     <View class="absolute top-(--space-2) left-(--space-3) right-(--space-3) z-20 flex-row justify-end" style={{ pointerEvents: "box-none" }}>
       <View
+        onLayout={e => { if (stripOwner === me) inspectorStripWidth.set(e.bounds.size.width); }}
         role="button"
         focusable
         class={cx("flex-row items-center gap-(--space-2) min-w-0 max-w-full overflow-hidden min-h-[28px] rounded-full border border-border bg-popover px-(--space-3) shadow-lg hover:bg-muted", transitionClass, focusRingClass)}
@@ -266,7 +306,7 @@ export function InspectorTabs<T extends string>(props: {
               <Button
                 class={cx("relative shrink-0 items-center justify-center min-h-[26px] w-[28px] rounded-(--radius-sm) hover:bg-secondary-hover aria-expanded:bg-secondary-hover", transitionClass, focusRingClass)}
                 accessibilityLabel={hidden().some(t => t.attention) ? "More tabs, one needs attention" : "More tabs"}
-                tooltip={<Text class={tooltipClass}>More tabs</Text>}
+                tooltip={<Text class={tooltipClass}>More Tabs</Text>}
                 testID={props.testID ? `${props.testID}-more` : undefined}
               >
                 <Glyph name="more" />
@@ -411,10 +451,10 @@ export function InspectorNote(props: Testable & { title: string; text?: string; 
   );
 }
 
-/** The eight colors a bar's series take, in order. */
+/** The nine colors a bar's series take, in order. */
 const SERIES = [
   "bg-space-tile-1", "bg-space-tile-2", "bg-space-tile-3", "bg-space-tile-4",
-  "bg-space-tile-5", "bg-space-tile-6", "bg-primary", "bg-muted-foreground",
+  "bg-space-tile-5", "bg-space-tile-6", "bg-primary", "bg-muted-foreground", "bg-tone-warning-foreground",
 ] as const;
 const series = (i: number) => SERIES[((i % SERIES.length) + SERIES.length) % SERIES.length];
 

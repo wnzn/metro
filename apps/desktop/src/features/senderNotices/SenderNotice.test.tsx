@@ -209,7 +209,7 @@ test("both notices can coexist; generic failure does not claim named agents did 
   });
   expect(app.shows("text:/No agent ran for @agent.*asked on their own/")).toBe(true);
   expect(app.texts().join(" ")).not.toContain("Nothing was started");
-  expect(app.shows(`id:routing-note:${id} >> text:One agent turn couldn’t start`)).toBe(true);
+  expect(app.shows(`id:routing-note:${id} >> text:One agent turn couldn't start`)).toBe(true);
   expect(app.shows("text:/No other model was used for this turn\\./")).toBe(true);
   expect(app.shows(`id:addressing-note-ask:${id}`)).toBe(false);
   const error = w.f.state.events.get("acme/lobby")!.at(-1)!;

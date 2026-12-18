@@ -2,7 +2,8 @@ import { announce, signal } from "nsh";
 import type { ArchiveTarget } from "../api/archive";
 import { archiveKey } from "../api/archive";
 import { applyPageArchiveFlag } from "../pagesState";
-import { apiClient, applyArchiveFlag, ApiError, describe, onSessionEnd, readHostedAccess, sessionGuard } from "../store";
+import { loadErrorText } from "../api/client";
+import { apiClient, applyArchiveFlag, ApiError, onSessionEnd, readHostedAccess, sessionGuard } from "../store";
 import type { NavQuickAction } from "../ui/primitives";
 
 export type ArchiveErrorOrigin = "sidebar" | "rail" | "chat-header" | "thread-pane" | "pages-home";
@@ -14,9 +15,10 @@ export const archiveBusy = (target: ArchiveTarget) => pending().has(archiveKey(t
 
 onSessionEnd(() => { pending.set(new Set()); archiveError.set(""); });
 
+/** Why archiving or unarchiving one item failed; the Archive list's own load errors use loadErrorText. */
 export function archiveProblem(error: unknown) {
-  if (error instanceof ApiError && error.status === 404) return "This item or Archive isn't available on this server.";
-  return describe(error, "Couldn't update Archive.");
+  if (error instanceof ApiError && error.status === 404) return "This item isn't available anymore.";
+  return loadErrorText(error, "Archive");
 }
 
 /** Preserve the open conversation or Page: archive changes its list entry, not its access. */

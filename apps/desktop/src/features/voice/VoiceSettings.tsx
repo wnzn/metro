@@ -98,7 +98,7 @@ function AddWays(props: { kind: Kind; testID: string }) {
   return (
     <If when={any()}>
       <SettingsGroup title={stt ? "Add a Speech to Text Connection" : "Add a Text to Speech Connection"}
-        description="It's yours alone until you share it in Model connections." testID={`${props.testID}-ways`}>
+        description="It's yours alone until you share it in Settings › Model Connections." testID={`${props.testID}-ways`}>
         <If when={offered(ways().openai)}>
           <SettingRow label="OpenAI" description={`Your OpenAI API key, stored encrypted on the server. OpenAI receives the ${what}.`}>
             <Action testID={`${props.testID}-add-openai`} label="Add…" compact onPress={() => addWay(ways().openai)} />
@@ -131,7 +131,7 @@ function ConnectionChoice(props: { kind: Kind; testID: string }) {
   const effective = () => choice()?.effective ?? null;
   return (
     <>
-      <SettingRow label="Connection" description="Add one below or in Model connections; a connection someone shared with you works too." stacked>
+      <SettingRow label="Connection" description="Add one below or in Settings › Model Connections; a connection someone shared with you works too." stacked>
         <Row gap={2} align="center" wrap>
           <Picker testID={`${props.testID}-connection`} accessibilityLabel="Connection" items={choiceItems(props.kind)}
             value={choice()?.connectionId ?? ""} disabled={voiceSaving() || !settings()}

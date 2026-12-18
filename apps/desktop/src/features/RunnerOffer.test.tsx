@@ -191,7 +191,7 @@ for (const exactFails of [false, true]) {
     expect(app.shows("id:runner-attach-pick:solo")).toBe(false);
     expect(app.shows("id:runner-state >> text:No runner")).toBe(false);
     if (exactFails) {
-      await app.waitFor("text:Some runner assignments haven’t been confirmed yet.");
+      await app.waitFor("text:Some runner assignments haven't been confirmed yet.");
       expect(app.shows("text:Every Space you own has a runner.")).toBe(false);
     }
   });

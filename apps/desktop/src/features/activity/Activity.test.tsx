@@ -436,7 +436,7 @@ test("Demo is Runner Activity, not thinking, and never the person's name", async
   await app.waitFor("text:/^Runner (Activity|is working…)$/");
   expect(shown(app, "text:/thinking/")).toBe(false);
   expect(shown(app, "text:Demo: workspace.list on the Space's runner")).toBe(true); // the request stays top-level
-  expect(shown(app, "text:/alice’s activity/")).toBe(false);
+  expect(shown(app, "text:/alice's activity/")).toBe(false);
   expect(shown(app, "text:README.md\nsrc/")).toBe(false);
   const g = f.state.events.get("acme/lobby")!.find((e) => e.kind === "demo")!;
   await app.press(`id:activity-toggle:demo:${(g as any).activity.id}`);
@@ -453,7 +453,7 @@ test("older events without metadata each stay collapsed on their own", async () 
   expect(shown(app, `id:activity:event:${call.id} >> text:Metro`)).toBe(true);
   expect(shown(app, `id:activity:event:${result.id} >> text:Runner Activity`)).toBe(true);
   expect(shown(app, `id:activity:event:${human.id} >> text:Runner Activity`)).toBe(true);
-  expect(shown(app, "text:/bob’s activity|runner is thinking/i")).toBe(false);
+  expect(shown(app, "text:/bob's activity|runner is thinking/i")).toBe(false);
   await app.press(`id:activity-toggle:event:${result.id}`);
   await app.waitFor("text:README.md\nsrc/");
   expect(shown(app, `id:activity-details:event:${call.id}`)).toBe(false);

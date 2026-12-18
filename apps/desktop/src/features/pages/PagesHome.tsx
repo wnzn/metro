@@ -56,7 +56,7 @@ export function PagesHome(props: { route: Home }) {
   });
   return <PageLayout testID="pages-home" width="list" gap={4}>
     <Column gap={2}>
-      <If when={inSpace()}><Row><Action compact variant="ghost" label="‹ All Pages" onPress={() => goPages()} /></Row></If>
+      <If when={inSpace()}><Row><Action compact variant="ghost" label="All Pages" leadingIcon="chevron-left" onPress={() => goPages()} /></Row></If>
       <PageHeader title={inSpace() ? `${scopeName(scopeId())} Pages` : "Pages"}
         mark={spaces().find(s => s.id === scopeId())?.icon}
         subtitle={inSpace() ? scopeAudience(scopeId()) : "Private and shared dashboards or briefs."}>
@@ -71,7 +71,7 @@ export function PagesHome(props: { route: Home }) {
           options={[{ value: "pages", label: "Pages" }, { value: "deleted", label: "Recently Deleted", testID: "pages-deleted" }]}
           onChange={(view) => deleted.set(view === "deleted")} />
         <If when={!deleted()}>
-          <Action compact testID="pages-reload" label="Refresh Pages" variant="ghost" onPress={() => {
+          <Action compact testID="pages-reload" label="Refresh" variant="ghost" onPress={() => {
             void refreshPages(); void refreshPageDrafts(valid);
           }} />
         </If>
@@ -83,7 +83,7 @@ export function PagesHome(props: { route: Home }) {
     </If>
     <If when={deleted()}><DeletedPages route={props.route} /></If>
     <If when={!deleted()}>
-    <PagesError message={pagesError()} onRetry={() => void refreshPages()} />
+    <PagesError message={pagesError()} title={sentence("Couldn't load pages")} feature="Pages" onRetry={() => void refreshPages()} />
     <If when={pagesLoading() && !pages().length}><Label color="muted">Loading pages…</Label></If>
     <If when={empty()}>
       <Column gap={3} testID="pages-empty">
@@ -96,7 +96,7 @@ export function PagesHome(props: { route: Home }) {
           <Action testID="pages-start-prompt" label="Describe a Page" variant="ghost" onPress={() => creating.set("prompt")} />
         </Row>
         <If when={loadingTemplates()}><Label variant="meta">Loading templates…</Label></If>
-        <PagesError message={templateError()} onRetry={() => void templatesLoad()} />
+        <PagesError message={templateError()} title={sentence("Couldn't load templates")} feature="Page templates" onRetry={() => void templatesLoad()} />
         <If when={templates().some(t => !inSpace() || t.scopes.includes("space"))}>
           <SettingsGroup flat title="Templates">
             <Each of={templates().filter(t => !inSpace() || t.scopes.includes("space"))} key={t => t.id}>
@@ -140,7 +140,7 @@ function DraftGroup(props: { route: Home }) {
   }
   const title = (draft: DraftMeta) => draft.page_title ?? "New page";
   return <Column gap={2}>
-    <PagesError message={pageDraftsError()} onRetry={() => void refreshPageDrafts(valid)} />
+    <PagesError message={pageDraftsError()} title={sentence("Couldn't load drafts")} feature="Page drafts" onRetry={() => void refreshPageDrafts(valid)} />
     <PagesError message={error()} />
     <If when={rows().length}>
       <SettingsGroup flat title="Drafts" description="Only you can review or apply your drafts.">
@@ -158,7 +158,7 @@ function DraftGroup(props: { route: Home }) {
     <If when={selected() && rows().some(d => d.id === selected()?.id)}>
       <Modal open title="Discard Draft?" onClose={() => { if (!busy()) selected.set(null); }}>
         <Column pad={4} gap={3}>
-          <Label>The published page won’t change.</Label>
+          <Label>The published page won't change.</Label>
           <ActionBar>
             <Action label="Cancel" variant="ghost" disabled={busy()} onPress={() => selected.set(null)} />
             <Action label="Discard Draft" testID="discard-listed-draft-confirm" variant="danger" busy={busy()} onPress={() => {
@@ -264,7 +264,7 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
         }} />
         <If when={mode() === "prompt"} else={<Column gap={2}>
           <If when={!hasSpace(scope())}><Label color="warning">You no longer have access to this Space. Choose a different scope.</Label></If>
-          <PagesError message={props.templatesError} onRetry={props.loadTemplates} />
+          <PagesError message={props.templatesError} title={sentence("Couldn't load templates")} feature="Page templates" onRetry={props.loadTemplates} />
           <Picker accessibilityLabel="Page template" testID="page-template" placeholder={props.loadingTemplates ? sentence("Loading templates…") : "Choose a Template"} value={template()}
             disabled={!!busy()} items={options().map(t => ({ value: t.id, label: t.title, detail: t.description }))} onChange={value => {
               template.set(value); room.set(null);
@@ -273,7 +273,7 @@ function NewPageSheet(props: { route: Home; initialMode: StartMode; close: () =>
           <If when={needsRoom()}>
             <Picker accessibilityLabel="Template room" testID="page-template-room" disabled={!!busy() || !rooms().length} value={pickedRoom()?.id ?? null}
               placeholder={sentence("No room available")} items={rooms().map(r => ({ value: r.id, label: r.name }))} onChange={room.set} />
-            <Label variant="caption" color="muted">This template uses the selected room and the Space’s default agent.</Label>
+            <Label variant="caption" color="muted">This template uses the selected room and the Space's default agent.</Label>
           </If>
         </Column>}>{fields}</If>
         <Diagnostics items={diagnostics() ?? []} />
@@ -327,7 +327,7 @@ function DeletedPages(props: { route: Home }) {
   return <Column gap={3} testID="pages-recently-deleted" accessibilityLabel="Recently deleted pages">
     <Row gap={2} align="center" justify="between" wrap>
       <Label color="muted">You can restore pages you manage for 30 days after deletion.</Label>
-      <Action compact variant="ghost" label="Refresh Pages" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
+      <Action compact variant="ghost" label="Refresh" testID="deleted-pages-refresh" disabled={loading() || !!busy()} onPress={() => void load()} />
     </Row>
     <PagesError message={error()} onRetry={() => void load()} />
     <If when={loading()}><Label color="muted">Loading deleted pages…</Label></If>

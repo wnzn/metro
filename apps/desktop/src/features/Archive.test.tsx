@@ -245,3 +245,36 @@ test("Mute failures show next to the sidebar control and remain visible when col
   await app.press("id:app-archive-error >> text:Dismiss");
   await app.waitFor("id:app-archive-error", { state: "gone" });
 });
+
+test("Archive's own load error and a gone item read plainly, never as an HTTP line", async () => {
+  const f = fixture();
+  let listMissing = true, itemGone = false;
+  for (const [route, handler] of Object.entries(f.network)) {
+    f.network[route] = (req: Request) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/archive" && listMissing) return { status: 404, body: "not found" };
+      if (url.pathname.startsWith("/v1/archive/") && req.method === "DELETE" && itemGone) return { status: 404 };
+      return handler(req);
+    };
+  }
+  const app = await start(f);
+  await app.press("id:nav-archive");
+  await app.waitFor("id:archive-load-error");
+  expect(app.shows("text:Couldn't load Archive")).toBe(true);
+  expect(app.shows("text:This server doesn't support Archive yet.")).toBe(true);
+  expect(app.shows("text:/failed with HTTP/")).toBe(false);
+  listMissing = false;
+  await app.press("id:archive-load-error >> text:Try Again");
+  await app.waitFor("id:archive-empty");
+  expect(app.shows("id:archive-load-error")).toBe(false);
+
+  await app.press("id:space:acme");
+  await app.press("id:room-menu:design");
+  await app.press("id:room-archive:design");
+  await app.waitFor("id:room:design", { state: "gone" });
+  await app.press("id:nav-archive");
+  itemGone = true;
+  await app.press("id:archive-restore:room:acme:design");
+  await app.waitFor("text:This item isn't available anymore.");
+  expect(app.shows("text:/failed with HTTP/")).toBe(false);
+});

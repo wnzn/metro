@@ -41,7 +41,7 @@ function statusReason(value: unknown): string | null {
 }
 
 export function parseRunnerConfig(value: unknown): RunnerConfig {
-  const bad = () => new BridgeError("protocol", "Metro’s helper sent runner configuration this app doesn’t understand.");
+  const bad = () => new BridgeError("protocol", "Metro's helper sent runner configuration this app doesn't understand.");
   if (!obj(value) || !Array.isArray(value.mcp_servers) || !Array.isArray(value.skills) || !strings(value.skill_issues)) throw bad();
   const defaultTimeout = count(value.default_timeout_secs), maxTimeout = count(value.max_timeout_secs);
   if (!defaultTimeout || !maxTimeout || defaultTimeout > maxTimeout) throw bad();

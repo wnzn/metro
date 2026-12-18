@@ -183,8 +183,8 @@ export function planPage(spec: unknown, data: PageValues | null, pending: boolea
         if (!sources.has(name)) return {};
         const src = own(data?.data, name) as SourceResult | undefined;
         if (own(src, "ok") === true) return { value: own(src, "value") };
-        if (own(src, "ok") === false) return { issue: own(src, "error") === "no_access" ? "You don’t have access to this source." : displayString(own(src, "message")) || "This source isn’t available." };
-        return { issue: pending ? "Loading data…" : "This source isn’t available." };
+        if (own(src, "ok") === false) return { issue: own(src, "error") === "no_access" ? "You don't have access to this source." : displayString(own(src, "message")) || "This source isn't available." };
+        return { issue: pending ? "Loading data…" : "This source isn't available." };
       };
       const p: Record<string, unknown> = Object.create(null);
       const node: PlanBlock = { type, instance, key, text: "", p, children: [] };

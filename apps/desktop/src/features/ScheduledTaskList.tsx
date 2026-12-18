@@ -40,7 +40,8 @@ const lookup: SpaceLookup = {
 export function TaskList() {
   return (
     <SettingsGroup title="Your Prompts" description={`Times come from the server. Up to ${MAX_TASKS} scheduled prompts; each keeps its last 100 firings.`} testID="schedule-list">
-      <If when={tasks()} else={<SettingRow label={tasksError() ? sentence("Couldn't load your prompts") : sentence("Loading scheduled prompts…")} />}>
+      {/* A failed load says so once, in the banner above the list. */}
+      <If when={tasks()} else={<If when={!tasksError()}><SettingRow label={sentence("Loading scheduled prompts…")} /></If>}>
         {(list) => (
           <Column>
             <If when={list().length === 0}>

@@ -123,7 +123,7 @@ const ORIGIN_ERRORS = {
   address: "That isn't a web address.",
   scheme: "Use https, or http only for a private address such as localhost or 192.168.x.x.",
   credentials: "Leave out the user name and password.",
-  exact: "Enter only the site’s origin: no path, query or #fragment.",
+  exact: "Enter only the site's origin: no path, query or #fragment.",
 } as const;
 
 /**

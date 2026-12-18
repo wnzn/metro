@@ -51,7 +51,7 @@ export function ThreadPane(props: {
         {anchor => <>
           <Column padX={3} padY={2}><ThreadAnchor event={anchor()} /></Column>
           <Transcript roomId={replyPane()?.roomId} testID="thread-transcript" onReply={props.onReply}
-            replyAnchor={anchor()} emptyTitle="No replies yet" emptyText="Keep this conversation together by replying here." />
+            replyAnchor={anchor()} emptyTitle={sentence("No replies yet")} emptyText="Keep this conversation together by replying here." />
           {props.composer}
           <If when={props.narrowRoomName}>
             {name => (

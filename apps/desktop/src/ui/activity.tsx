@@ -1,6 +1,5 @@
 // Primitives for agent activity and the Chat: the live thinking indicator, a
-// step's phase icon, the chevron disclosure, bounded code output, an empty
-// state and suggested drafts. (Run actions use the shared `Action`: compact,
+// step's phase icon, the chevron disclosure, bounded code output. (Run actions use the shared `Action`: compact,
 // `destructive` for Stop.) Like ./primitives, feature code passes only
 // semantic props; every class, color and motion decision lives here.
 //
@@ -239,46 +238,5 @@ export function CommandBlock(props: { text: string; testID?: string; accessibili
     <View class="flex-col overflow-hidden rounded-(--radius-sm) border border-border bg-muted/50 px-(--space-3) py-(--space-2)" selectable testID={props.testID}>
       <Text class="text-(length:--text-sm) font-mono text-foreground" accessibilityLabel={props.accessibilityLabel}>{props.text}</Text>
     </View>
-  );
-}
-
-// ---------------------------------------------------------------- empty state
-
-/**
- * A centred empty state: a title (16/600), one short line (13, muted), then
- * at most one action. No glyph in a coloured circle; `glyph` adds an
- * optional 20-point muted line icon above the title.
- */
-export function EmptyState(props: { title: string; text?: string; testID?: string; glyph?: "chat"; children?: JSX.Element }) {
-  return (
-    <View class="flex-1 flex-col items-center justify-center gap-(--space-3) px-(--space-6) py-(--space-6)" testID={props.testID}>
-      <If when={props.glyph}>
-        <View accessibilityElementsHidden><Glyph src={chatIcon} tint="muted-foreground" size={20} /></View>
-      </If>
-      <View class="flex-col items-center gap-(--space-1) max-w-[420px]">
-        <Text class="text-(length:--text-lg) leading-(--leading-lg) font-semibold text-foreground" role="header">
-          {props.title}
-        </Text>
-        <If when={props.text}>
-          <Text class="text-(length:--text-sm) text-muted-foreground text-center">{props.text}</Text>
-        </If>
-      </View>
-      {props.children}
-    </View>
-  );
-}
-
-/** A suggested draft: pressing it only fills the composer, never sends. */
-export function SuggestionChip(props: { label: string; onPress: () => void; disabled?: boolean; testID?: string; accessibilityLabel?: string }) {
-  return (
-    <Button
-      class={cx("rounded-(--radius-sm) bg-secondary px-(--space-3) py-[6px] hover:bg-secondary-hover active:bg-secondary-hover active:scale-[.985] transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50", focusRing)}
-      disabled={props.disabled}
-      onPress={props.onPress}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
-      testID={props.testID}
-    >
-      <Text class="text-(length:--text-sm) text-secondary-foreground">{props.label}</Text>
-    </Button>
   );
 }

@@ -229,7 +229,7 @@ function ForwardForm(props: { selection: Selection }) {
               <If when={loading()}><Label color="muted" variant="caption">Loading destinations…</Label></If>
               <If when={loadError()}>
                 <Label color="warning" variant="caption">Couldn't load destinations.</Label>
-                <Row><Action compact variant="ghost" label="Retry Rooms" onPress={() => reload.set(untracked(reload) + 1)} /></Row>
+                <Row><Action compact variant="ghost" label="Try Again" onPress={() => reload.set(untracked(reload) + 1)} /></Row>
               </If>
               <If when={!rooms().length && !loading() && !loadError()}>
                 <Label color="muted" variant="caption">{group() === "threads" ? "No other threads" : "No other rooms"}</Label>

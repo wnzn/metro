@@ -157,9 +157,7 @@ export function ConnectScreen() {
               </If>
               <If when={localError()}>
                 {(message) => (
-                  <Banner tone="danger" testID="local-error">
-                    <Label color="danger">{message()}</Label>
-                  </Banner>
+                  <Banner tone="danger" testID="local-error" message={message()} />
                 )}
               </If>
               <Row justify="start">
@@ -247,9 +245,7 @@ export function ConnectScreen() {
 
               <If when={connectError() || savedError()}>
                 {(message) => (
-                  <Banner tone="danger" testID="connect-error">
-                    <Label color="danger">{message()}</Label>
-                  </Banner>
+                  <Banner tone="danger" testID="connect-error" message={message()} />
                 )}
               </If>
 

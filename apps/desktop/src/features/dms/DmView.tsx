@@ -60,7 +60,7 @@ export function DmView() {
     <ConnectionBanner />
     <If when={dmProblem()}><Banner tone="warning" message={dmProblem()} testID="dm-error">
       <If when={activeDm() && !dmLoaded()}>
-        <Row><Action compact label="Retry" onPress={refreshDmList} /></Row>
+        <Row><Action compact label="Try Again" onPress={refreshDmList} /></Row>
       </If>
     </Banner></If>
     <If when={activeDm()} else={
@@ -75,7 +75,7 @@ export function DmView() {
           <Action compact variant="ghost" label="All Messages" testID="dm-inbox" onPress={openMessages} />
           <If when={compactWidth()}><PeerCard peer={dm().peer} /></If>
         </Row>
-        <Transcript testID="dm-transcript" emptyTitle="Start the conversation"
+        <Transcript testID="dm-transcript" emptyTitle="Start the Conversation"
           emptyText={`This is the start of your conversation with ${dm().peer.name}.`}
           direct={{ id: dm().id, events: dmEvents, loaded: dmLoaded, reactions: dmReactions, pending: dmReactionPending, react: reactDm,
             deleting: dmDeleting, remove: deleteDmMessage }}

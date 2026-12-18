@@ -94,9 +94,9 @@ export function InstalledRunnerSection(props: { management?: JSX.Element; picks:
       </If>
       <If when={installedFolderRefreshExhausted()}>
         <Banner variant="inline" tone="warning" testID="installed-runner-folders-unavailable"
-          title="Couldn’t Refresh This Computer’s Runner Folders"
-          message="Automatic checks stopped. If the runner isn’t registered, use Reconnect if available, then retry."
-          action={<Action testID="installed-runner-folders-retry" label="Retry" onPress={retryInstalledFolderRefresh} />} />
+          title="Couldn't Refresh This Computer's Runner Folders"
+          message="Automatic checks stopped. If the runner isn't registered, use Reconnect if available, then try again."
+          action={<Action testID="installed-runner-folders-retry" label="Try Again" onPress={retryInstalledFolderRefresh} />} />
       </If>
     </>
   );
@@ -192,7 +192,7 @@ function Section(props: { r: InstalledRunner; management?: JSX.Element; picks: A
       <SettingRow
         label="Folders on This Computer"
         description={runnerSpaces().length ? "Each Space uses its own folder here unless you choose one. The Metro server keeps the choice. Changing it moves no files, fails jobs in flight and ends live background tasks. A personal Chat on this runner counts like a Space for its one-assignment rules."
-          : installedFolderRefreshExhausted() ? "Couldn’t verify attached Spaces." : "Attached Spaces will appear here."}
+          : installedFolderRefreshExhausted() ? "Couldn't verify attached Spaces." : "Attached Spaces will appear here."}
         stacked
       >
         <If when={runnerSpaces().length > 0}>
@@ -485,7 +485,7 @@ function AttachPicks(props: { picks: AttachSelection }) {
     if (ownedInstalledRunner()?.attachIfEmpty === false) return "This server doesn't support attaching only to Spaces without a runner.";
     if (!installedRunnerChoice()) return "This computer's runner isn't available to attach for this account.";
     if (eligibleSpaces().length === 0) return spaces().some((s) => s.role === "owner" && s.runnerPaired === null)
-      ? "Some runner assignments haven’t been confirmed yet." : "Every Space you own has a runner.";
+      ? "Some runner assignments haven't been confirmed yet." : "Every Space you own has a runner.";
     return "Agents in the Spaces you choose work in their own folders on this computer.";
   };
   return (

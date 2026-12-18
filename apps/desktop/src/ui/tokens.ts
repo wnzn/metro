@@ -117,8 +117,9 @@ export const textClass = {
   "2xl": "text-(length:--text-2xl) leading-(--leading-2xl)",
 } as const;
 
-/** Radii, one family: 6 chips, badges and compact controls; 8 controls, rows and fields; 12 cards, popovers and the inspector; 16 dialogs. */
+/** Radii, one family: 4 the smallest marks (a checkbox, a 16-point avatar); 6 chips, badges and compact controls; 8 controls, rows and fields; 12 cards, popovers and the inspector; 16 dialogs. */
 export const radiusClass = {
+  xs: "rounded-(--radius-xs)",
   chip: "rounded-(--radius-sm)",
   control: "rounded-(--radius-md)",
   card: "rounded-(--radius-lg)",

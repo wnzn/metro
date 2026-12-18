@@ -14,7 +14,7 @@
 //   and JPEG, checked by its bytes before it is sent.
 
 import { batch, effect, Picker as SystemPicker, signal, untracked } from "nsh";
-import { ApiError } from "../../api/client";
+import { ApiError, loadErrorText } from "../../api/client";
 import { AVATAR_EXTENSIONS, MAX_AVATAR_BYTES, MAX_BIO, MAX_DISPLAY_NAME, sniffAvatar } from "../../api/profile";
 import type { AvatarMime, Profile } from "../../api/profile";
 import { activeSpaceId, apiClient, describe, disconnect, isAborted, me, members, mentionProfileEvidence, onSessionEnd, sessionGuard, spaces } from "../../store";
@@ -292,7 +292,7 @@ export async function loadMyProfile(): Promise<void> {
   } catch (error) {
     if (!live() || isAborted(error)) return;
     if (error instanceof ApiError && error.kind === "auth") return disconnect(error.message);
-    myProfileError.set(error instanceof ApiError && error.kind === "not_found" ? "This server doesn't support profiles yet." : describe(error, "Couldn't load your profile"));
+    myProfileError.set(loadErrorText(error, "profiles"));
   } finally {
     if (live()) myProfileLoading.set(false);
   }

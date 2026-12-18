@@ -73,7 +73,7 @@ export function DirectMessagesSection(props: { visible: boolean; inbox?: boolean
     </If>
     <If when={dmListError() && props.inbox}>
       <Banner tone="warning" variant="inline" message={dmListError()}>
-        <Row><Action compact variant="ghost" label="Retry" onPress={refreshDmList} /></Row>
+        <Row><Action compact variant="ghost" label="Try Again" onPress={refreshDmList} /></Row>
       </Banner>
     </If>
     <If when={props.inbox && muteError() && muteErrorOrigin() === "dm-inbox" ? muteError() : ""}>

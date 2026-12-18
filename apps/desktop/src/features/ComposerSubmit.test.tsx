@@ -53,7 +53,7 @@ test("Chat Return sends directly with the picked model, even with @text; Save no
   expect(posts()[0]!.body).toEqual({ text: "Please review", invoke_agent: true, ...chosen });
   await app.type("id:composer", "@agent remember tomorrow");
   expect(app.enabled("id:save-note")).toBe(true);
-  await app.press("text:Save note");
+  await app.press("text:Save Note");
   await app.waitUntil(() => posts().length === 2);
   expect(posts()[1]!.body).toEqual({ text: "@agent remember tomorrow", save_note: true });
   expect(f.state.events.get("chat:alice")!.at(-1)).toMatchObject({ kind: "message", audience: "room" });

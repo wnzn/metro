@@ -26,6 +26,7 @@ import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, Disclosure,
 import { pinnedRunnerImage, requestRunnerUpdate, runnerAttachBusy, runnerAttachFeedback, runnerSessionKey, runnerUpdateBusy, runnerUpdateErrors, runnerUpdateTarget, selfUpdateTarget, watchInstalledRunner } from "../runnersState";
 import { runnerPlatformLabel } from "./runnerPlatformLabel";
 import { TokenReveal } from "./TokenReveal";
+import { sentence } from "../ui/titleCase";
 import { createAttachSelection, InstalledRunnerSection } from "./installedRunner/InstalledRunnerSection";
 import { installedBusy, installedRunner, ownedInstalledRunner, refreshAfterInstalledRunnerDeletion } from "./installedRunner/installedRunner";
 import { relativeTime } from "./discovery/time";
@@ -158,7 +159,7 @@ function RunnerList(props: { visibility: RunnerVisibility }) {
         {(list) => (
           <Column>
             <If when={group(list()).length === 0}>
-              <SettingRow label={personal() ? "No Other Personal Runners" : "No Organization Runners"} />
+              <SettingRow label={sentence(personal() ? "No personal runners yet" : "No organization runners")} />
             </If>
             <Each of={group(list())} key={(r) => r.id}>
               {(r) => <RunnerRow runner={r()} />}
@@ -277,7 +278,7 @@ function RunnerManagement(props: { runner: RegisteredRunner; installed?: boolean
         disabled={busy() || (confirming() === "delete" && !deleteReady())}
         onConfirm={() => void remove()} />
       <If when={retryImpact()}>
-        <Action testID={`delete-runner:${r().id}:retry-impact`} label="Retry Impact Check" variant="ghost"
+        <Action testID={`delete-runner:${r().id}:retry-impact`} label="Try Again" accessibilityLabel="Try the impact check again" variant="ghost"
           disabled={busy()} onPress={() => { if (retryImpact()) void confirmRunnerAction("delete", r().id, scope); }} />
       </If>
     </Column>
@@ -297,7 +298,7 @@ function RunnerUpdateControls(props: { runner: RegisteredRunner; scope: string }
   const checkingTasks = signal(false);
   const observedTasks = signal<number | null>(null);
   const taskWarning = () => {
-    if (checkingTasks()) return "Checking this runner’s background tasks…";
+    if (checkingTasks()) return "Checking this runner's background tasks…";
     const count = observedTasks();
     return count === null ? "Any background tasks on this runner will stop."
       : count === 0 ? "No background tasks were reported at the last check."
@@ -472,8 +473,8 @@ function impactText(action: "rotate" | "delete", r: RegisteredRunner, scope: str
   let where: string;
   if (!known || known.spaces === null) where = "Checking which of your Spaces use it…";
   else if (known.failed || (action === "delete" && !runnerDeleteReady(r.id, scope))) where = action === "delete"
-    ? "Metro couldn’t verify which of your Spaces use it. Retry the check before deleting."
-    : "Metro couldn’t verify which of your Spaces use it.";
+    ? "Metro couldn't verify which of your Spaces use it. Retry the check before deleting."
+    : "Metro couldn't verify which of your Spaces use it.";
   else if (known.spaces.length === 0) where = known.partial ? "None of the Spaces you belong to use it, but other Spaces in the organization may." : "None of your Spaces use it.";
   else where = `Spaces you belong to that use it: ${known.spaces.join(", ")}.${known.partial ? " Other Spaces in the organization may use it too." : ""}`;
   return action === "rotate"

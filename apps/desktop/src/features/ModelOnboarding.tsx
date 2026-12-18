@@ -84,7 +84,7 @@ function choices(providers: readonly CatalogProvider[]): Choice[] {
  * renders; it shows only while `needsChatModel()`. Choosing a way opens
  * Settings › Model providers on that way's form.
  */
-export function ModelOnboarding({ testID, title = "Add a model to start chatting", methodTitle = (name) => name }: {
+export function ModelOnboarding({ testID, title = "Add a Model to Start Chatting", methodTitle = (name) => name }: {
   testID?: string;
   title?: string;
   methodTitle?: (name: string) => string;

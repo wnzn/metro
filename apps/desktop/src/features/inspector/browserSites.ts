@@ -54,13 +54,13 @@ export function createBrowserSites(storage: SiteStorage, env: string | undefined
   const has = (origin: string) => environment.includes(origin) || untracked(device).includes(origin);
   const change = (edit: (list: string[]) => string[], adding: boolean) => {
     const result = writes.then(async () => {
-      if (!readable) return "Couldn’t load the saved sites.";
+      if (!readable) return "Couldn't load the saved sites.";
       const current = untracked(device);
       const next = edit(current);
       if (next === current) return null;
       const text = JSON.stringify(next);
       if (adding && new TextEncoder().encode(text).length > MAX_SAVED_SITE_BYTES) return FULL;
-      try { await storage.setItem(SITES_KEY, text); } catch { return "Couldn’t save the site list."; }
+      try { await storage.setItem(SITES_KEY, text); } catch { return "Couldn't save the site list."; }
       device.set(next);
       return null;
     });

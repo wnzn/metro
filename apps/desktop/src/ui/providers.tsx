@@ -10,7 +10,7 @@ import { Button, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { BrandMark, Icon } from "./chrome";
 import type { Mark } from "./chrome";
 import { Badge, StatusDot } from "./primitives";
-import { cx, disabledClass, focusRingClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, popoverMotion, textClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
+import { cx, disabledClass, focusRingClass, popoverClass, popoverDangerLabelClass, popoverItemClass, popoverLabelClass, popoverMotion, radiusClass, textClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 /** A provider's mark: BrandMark (its colour mark where it has one, else its one-colour mark or lettermark). */
@@ -20,7 +20,7 @@ export const ProviderMark = BrandMark;
 export function PickerPanel(props: { testID?: string; accessibilityLabel: string; children?: JSX.Element }) {
   return (
     <View
-      class="flex-col gap-(--space-3) rounded-(--radius) border border-border bg-card p-(--space-3)"
+      class={cx("flex-col gap-(--space-3) border border-border bg-card p-(--space-3)", radiusClass.card)}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
     >

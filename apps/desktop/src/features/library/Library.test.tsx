@@ -602,7 +602,7 @@ test("a file opened from the Library reads its bytes with auth, and leaving the 
   await openLibrary(app);
   await app.press(`id:library-open:${s.mine.id}`);
   await app.waitFor("id:library-viewer-text");
-  expect(text(app)).toContain("‹ Back to files");
+  expect(text(app)).toContain("Back to Files");
   const reads = lib(w, `/v1/library/assets/${s.mine.id}/content`);
   expect(reads.length).toBe(1);
   expect(reads[0]!.headers["authorization"]).toBe(`Bearer ${TOKENS.alice}`);
@@ -675,7 +675,7 @@ test("file search: chips filter, Return runs it, results carry no raw scores, on
   await app.waitFor("id:library-viewer-text");
   await app.waitFor("text:/The rollback plan/");
   expect(text(app)).toContain("The matching section is marked");
-  expect(text(app)).toContain("‹ Back to results");
+  expect(text(app)).toContain("Back to Results");
   const reads = lib(w, `/v1/library/assets/${s.mine.id}/content`);
   expect(reads.length).toBe(1);
   expect(reads[0]!.headers["authorization"]).toBe(`Bearer ${TOKENS.alice}`);
