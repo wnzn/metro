@@ -3,6 +3,70 @@
 What has been demonstrated, and how to reproduce it. Anything not listed here
 hasn't been demonstrated.
 
+## Source only: Metro 0.7.7 release preparation
+
+These are local source checks from 2026-12-18, not a publication record.
+They cover the [draft notes](released-0.7.7.md): project instructions and
+project skills, skill commands, the security fixes, the desktop and web app
+look changes and CI on GitHub-hosted Linux runners.
+
+### Local gate (2026-12-18, local)
+
+- With Rust 1.98.1, `cargo fmt --all -- --check` passed, and
+  `cargo clippy -D warnings` passed on `metro-server`, `metro-runner`,
+  `metro-runner-ext` and `metro-connector`. `metro-desktop` wasn't built
+  locally (`libasound2-dev` isn't installed here); CI builds it.
+- `cargo test` on `metro-server`, `metro-runner`, `metro-runner-ext` and
+  `metro-connector` passed 1,820 tests (0 failed, 3 ignored) before the
+  last server review fixes; after them, `metro-server` alone passed 1,170.
+- Desktop: `nsh test` passed 1,503 of 1,503. The Title Case label guard
+  (`node --experimental-strip-types dev/check-settings-labels.mjs`)
+  checked 1,946 labels.
+- E2e: `smoke`, `threads`, `shell`, `folders`, `chat_runner`,
+  `messaging`, `meta_agent`, `tasks` and `web_search` passed. No other
+  e2e scripts were run for this record.
+- Two reviews passed after fixes: Opus 5.5 first, then Gemini 4 Neon in
+  place of Astra 6.2, because OpenAI models were unreachable (the
+  owner's choice).
+- Not verified: the Windows build of the connector's `cfg(windows)` code
+  for the built-in runner's folder identity check (no MinGW toolchain
+  here; it wasn't compiled), and the real-Docker gate
+  ([`docker_gate.py`](../tests/e2e/docker_gate.py)) with folder paths
+  containing commas.
+
+### Release candidate
+
+- The 0.7.7 workspace and NSH manifest versions agree.
+  `cargo update -w --offline` changed only the ten workspace crate
+  versions in `Cargo.lock`; `python3 -B packaging/release_policy.py
+  version` passed (`version=0.7.7`, `prerelease=false`).
+- A locked debug build of `metro-server`, `metro-runner`,
+  `metro-connector` and `metro-tui` succeeded.
+- `packaging/package.py` no longer lists `src/ui/messageDelete.tsx` as an
+  icon module: its Delete button now uses the toolbar's icon button, whose
+  `trash.svg` import in `chatControls.tsx` keeps the glyph in the bundle
+  and its notice. `shellcheck -s sh packaging/*.sh` and the packaging
+  tests passed (`python3 -B -m unittest discover` in `packaging`,
+  `packaging/release-signatures` and `packaging/windows-signing`; the
+  PowerShell tests skipped without `pwsh`).
+- The NSH 0.6.1 web build (`nsh package App.tsx --target web`) and
+  `packaging/package.py web-notices` succeeded.
+- The web app browser test (`tests/e2e/webapp.browser-test.mjs`, with the
+  local debug `metro-server` and `metro-runner` and that web build) ran in
+  `mcr.microsoft.com/playwright:v1.58.2-noble`, because this host's
+  Chromium hangs headless: 9 of 12 checks passed. Three failed: the Tasks
+  inspector check (timed out waiting for a real background task), **Remember
+  on This Browser** (token not remembered) and the refused-token check (a
+  page script error). The same three failed with a web build of the
+  unchanged `2807511` app against the same binaries and test, so this
+  local run gives no result for them; CI runs this test against the
+  server image.
+- `cargo test --locked -p metro-server --lib metro_docs` failed 1 of 22:
+  with the 0.7.7 draft notes bundled instead of the 0.7.6 notes,
+  "agent can't see my files" no longer ranks
+  `library#agents-search-as-the-person-who-asked` in the top 8. With the
+  0.7.6 notes still bundled, all 22 passed. This is open.
+
 ## Source only: Metro 0.7.6 release preparation
 
 These are local source checks from 2026-12-07, not a publication record.

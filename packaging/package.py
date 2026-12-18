@@ -77,7 +77,7 @@ WINDOWS_EXECUTABLES = {"Metro.exe", "ui/Metro.exe", "metro-server.exe", TUI_NAME
 # Production modules in apps/desktop/src/ui that import bundled SVG icons. Only
 # these approve renderer assets: a test or fixture module never does.
 ICON_MODULES = (
-    "chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx", "messageDelete.tsx",
+    "chrome.tsx", "activity.tsx", "chatControls.tsx", "library.tsx",
     "inspector.tsx", "brandColor.ts", "fileTypes.ts",
 )
 LUCIDE_NOTICE = Path("src/ui/icons/LICENSE-lucide.txt")
