@@ -136,7 +136,10 @@ or which limits apply.
 Metro checks URL provenance: the normalized HTTP or HTTPS URL must
 come from a person's message available to the run or from a structured
 search result earlier in that same run. Links in fetched page text don't
-qualify on their own. The server and device reject embedded usernames
+qualify on their own. *In the source, not released:* a message Metro in
+Chat posted for you (marked **Via Metro**) doesn't count as a person's
+message for this check, whether it's in the history or steered into the
+run. The server and device reject embedded usernames
 or passwords, IP literals in ranges Metro blocks (such as private or
 loopback addresses), and recognized local hostnames such as `localhost`,
 single-label names and names ending in `.local` or `.internal`.

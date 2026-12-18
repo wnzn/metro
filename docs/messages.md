@@ -109,9 +109,24 @@ classification is off. Remove the **Replying to** recipient chip to keep
 the quote without automatically asking the agent. Other explicit mentions
 still apply; mentioning the same agent doesn't start it twice. A generic
 `@agent` mention can resolve separately by the usual rules. Older replies
-without agent attribution use the default agent. If the original agent
-was deleted, only the sender gets a notice, and no agent substitutes for
-it. Normal addressing rules still apply to other explicit recipients.
+without agent attribution use the default agent.
+
+If the original agent was deleted, no agent is asked in its place just
+because you replied. The rest of your message still counts: agents you
+named still run, and a separate generic request (`@agent`, **Ask Agent**
+without an agent, or a [skill command](#skill-commands)) goes to the
+default agent, or to the agent your [classification](system-one.md#classification-since-060)
+picks if you turned it on there and the Space has more than one agent.
+Only you get a notice, saying which happened:
+
+- *The agent you replied to is no longer in this Space, so no agent was
+  asked to reply.*
+- *The agent you replied to is no longer in this Space, so it wasn't
+  asked to reply.* (You named other agents; they run.)
+- *The agent you replied to is no longer in this Space, so the default
+  agent was asked to reply instead.*
+- *The agent you replied to is no longer in this Space, so Metro's agent
+  selection chose an agent to reply instead.*
 
 In a DM, Reply quotes a message inline. In your personal Chat, **Reply**
 opens a Chat thread (below).
@@ -233,6 +248,79 @@ rooms, Space threads or DMs, and it never counts as a message.
   conversation; stop it first.
 - Copies already forwarded, and anything already sent to a model, aren't
   affected.
+
+## Skill commands
+
+**In the source, not released** (planned for Metro 0.7.7). Each enabled
+skill can be run as a command: a runner's
+[skill](runner.md#mcp-servers-and-skills) or a [project
+skill](spaces.md#project-instructions-and-skills) from the conversation's
+runner folder. Skill commands work in your personal Chat (main and
+threads) and in Space rooms and threads, never in DMs or Pages.
+
+- **`/<name> [input]`** runs the skill named `<name>`, for example
+  `/review the login flow`. The rest of the message is the skill's input.
+- **`/skill <name> [input]`** always works, including for a skill whose
+  name is one of Metro's own commands (`/compact`, `/clear`, `/skill`).
+- **`/skill project:<name> [input]`** runs the project skill when a
+  runner skill has the same name: plain `/<name>` and `/skill <name>`
+  pick the runner skill.
+
+**In the app.** Type `/` at the start of a draft to see **Commands and
+Skills**: Metro's own commands first, then `/skill <name> [input]`, then
+each skill by its slash name, then the skills only `/skill` reaches (for
+example `/skill project:review`). Each skill row shows its description
+and a **Runner** or **Project** tag. Pick one with the arrow keys and
+Tab, or keep typing. The app reads the list when you start a `/` draft,
+once per Chat or Space, and keeps it for 30 seconds; it never slows your
+typing. While the list is still loading, an unknown `/name` waits for it
+before it's sent or treated as a command.
+
+- A skill draft sends like any message, with **Send** (or **Ask Agent**
+  in a Space). Above the box a line says what it will do, such as *Runs
+  the project folder's review skill with the rest of your message.*,
+  followed by the skill's description.
+- If the skill was turned off or removed after the list was read, the
+  app says *The review skill isn't available here now. It may have been
+  turned off or removed. Nothing was sent; your draft was kept.*, and
+  reads the list again.
+- **Save Note** can't run a skill. To save text that starts with `/` as
+  a note, begin it with `//`; the first slash is dropped.
+- `/skill` with no name, with a name that isn't a skill name, or with a
+  skill that isn't turned on there shows a hint under the box instead of
+  sending. So does a `/name` the list doesn't have: it's treated as an
+  unknown command.
+- The sent message shows a **Project Skill: review** or **Runner Skill:
+  review** badge next to its author.
+
+What happens:
+
+- **Who answers.** In your Chat, Metro answers as for any message. In a
+  Space, a skill command is a request to an agent: the agent the message
+  names or replies to, otherwise the generic agent, as with
+  [`@agent`](spaces.md#messages-and-addressing). It's never treated as
+  people-only or unaddressed conversation. If the agent you replied to was
+  deleted, the generic agent answers, and [the notice](#reply) says so.
+- **Checked when you send.** The skill must be enabled there right then
+  (the runner has it, the owner hasn't turned it off and, for a project
+  skill, the runner can read the folder). Otherwise nothing is sent and
+  your draft stays (`409` `skill_unavailable`). **Save Note** can't invoke
+  a skill.
+- **What's stored.** Your message exactly as you typed it, plus the
+  skill's name and where it's from. The skill's text isn't stored.
+- **What the agent gets.** For that turn only, the skill's `SKILL.md`
+  (read from the runner then, within 10 seconds and the usual size limit
+  for tool output) in a delimited block, with a note that you invoked it
+  and that the rest of your message is its input. Later turns see only the
+  skill's name. This works even if the agent can't read skills itself, and
+  it never gives the agent extra tools.
+- **If the skill can't be read then**, the run fails before any model is
+  called, with an error in the conversation such as *The project skill
+  /review couldn't be loaded: …*, with the reason. The agent never answers
+  without the skill you asked for.
+- [Queue and steer](#while-an-agent-replies) work as for any other
+  message, except that a message whose skill can't be read isn't steered
+  into the running reply; it starts its own run, which fails as above.
 
 ## While an agent replies
 
@@ -453,6 +541,27 @@ its `count`. A Chat search hit in a thread has `space_id: null` and the
 thread's id as `room_id`. The `events` of a thread deletion are
 `message_deleted` events of the main Chat, for a deleted anchor that only
 stayed for that thread.
+
+### Skill commands
+
+**In the source, not released.** `POST /v1/chat/messages` and
+`POST /v1/spaces/{sid}/rooms/{rid}/messages` take an optional
+`skill` `{"name", "source"?}` (`source` is `runner`, the default, or
+`project`). The client sends the text as typed and names the skill
+here; the server doesn't parse `/name` out of the text.
+
+- The skill must be enabled for that Chat or Space right then, otherwise
+  `409` `skill_unavailable` and nothing is stored. A Chat without a runner
+  can't invoke one. A note (`save_note`) with a skill gets `400`, and
+  Metro in Chat never invokes skills in its posts.
+- In Chat, `skill` makes the message a request to the Chat agent, like
+  `invoke_agent`. In a Space, a message with `skill` and no agent recipient
+  (mention, Ask Agent or reply to an agent) is addressed to the generic
+  agent.
+- The stored event carries the same `skill` object.
+- `GET /v1/chat/skills` and `GET /v1/spaces/{sid}/skills` list the skills
+  that can be invoked there, with the slash `command` to show; see
+  [Project instructions and skills](spaces.md#project-instructions-and-skills).
 
 ### Deleting messages
 

@@ -178,8 +178,10 @@ The rules describe the current source. For the published changes, see
   3. agent identity and instructions (appended, never replacing the core or
      base prompt);
   4. Space context;
-  5. guidance for offered tools only;
-  6. the turn's clock and key.
+  5. project instructions (`project_instructions`; see Project
+     instructions and skills);
+  6. guidance for offered tools only;
+  7. the turn's clock and key.
 
   Each rule is stated once. Org admins may replace the base prompt per run
   kind (room, chat, page; at most 16,384 characters, empty means Metro's
@@ -208,10 +210,14 @@ The rules describe the current source. For the published changes, see
     or a text reply to that agent in a thread unless the sender opts out).
     That recipient bypasses classification. Deduplicate it with other
     explicit recipients. A separate generic mention still resolves
-    normally. A deleted reply agent is not replaced; the sender gets a
-    private notice.
+    normally. A deleted reply agent is never replaced as such: other named
+    agents still run, and a separate generic request (`@agent`, Ask Agent,
+    a skill) resolves normally. The sender's private notice says which
+    (`reply_unavailable_note`: nobody, named agents only, the default
+    agent, or classification's pick).
   - **To the generic agent** (`@agent` or Ask Agent without an agent,
-    including mixed `@bob @agent`). It starts agent work, with no "was this
+    including mixed `@bob @agent`, and a skill invocation with no named or
+    replied-to agent). It starts agent work, with no "was this
     for an agent?" decision. The default agent runs, unless the sender
     opted in to classification in that Space; then one Decisions Choice
     among the agents (with no "no agent" option) picks it. An unsure answer
@@ -691,7 +697,8 @@ The rules describe the current source. For the published changes, see
   until 0.7.5) run once or on a recurrence, in the creator's
   personal Chat or in a Space room, dispatched by the server in an IANA
   time zone. Each occurrence is dispatched at most once, across restarts
-  too. On every trigger the server rechecks the creator's membership and
+  too. Create and update check access in their writing transaction. On
+  every trigger the server rechecks the creator's membership and
   connection; a failed check fails that occurrence visibly, with no
   fallback. A scheduled prompt counts as the creator explicitly asking the
   agent (in a Space, its default agent, never classified).
@@ -720,7 +727,8 @@ The rules describe the current source. For the published changes, see
   usable.
 - **Fetch checks provenance, not DNS.** Require an HTTP(S) URL from a
   person's message available to the run or a structured search result in
-  that run. Reject URL userinfo, blocked IP literals and recognized local
+  that run; a Via Metro post (history or steered) is not a person's
+  message here. Reject URL userinfo, blocked IP literals and recognized local
   hostnames. Metro doesn't check target DNS or control provider redirects;
   don't describe these checks as proof a URL is public. Warn against
   submitting private or credential-bearing links.
@@ -885,7 +893,12 @@ The rules describe the current source. For the published changes, see
   every job: no links or reparse points, filesystem roots, home itself,
   overlap with a protected path or another assignment, or escape from
   configured `folder_roots`. Unset `folder_roots` permits any otherwise-valid
-  folder. Fail visibly, never fall back. Changing or clearing a choice moves
+  folder. A path with `,`, `"`, a control character or non-UTF-8 is
+  refused (`folder_unsupported`), and every docker container start refuses
+  such a path again. Under `METRO_SANDBOX=docker` the docker socket
+  candidates are protected paths. The built-in runner checks that the
+  folder it opened is the one the path names. Fail visibly, never fall
+  back. Changing or clearing a choice moves
   no files, fails in-flight jobs and ends live tasks. Rotation preserves
   the choice; removal or replacement drops it. Only the Space owner can
   read their chosen path; members see that it is custom. A browse result or
@@ -915,7 +928,8 @@ The rules describe the current source. For the published changes, see
   unattached. Deleting it turns it off locally and keeps its folders. Set
   up and Reconnect mark it `built_in` on the server.
 - The built-in runner imports legacy `folders.json` choices to the server
-  only for matching assignments without a newer server choice. A failed
+  only for matching assignments without a newer server choice, rechecking
+  the attachment in the writing transaction. A failed
   import must not silently run work in the default folder.
 - The desktop may offer its own eligible personal runner when creating a
   Space or for owner-selected existing Spaces. Submitting the checked
@@ -971,6 +985,78 @@ The rules describe the current source. For the published changes, see
     (like shell `allow`), unsandboxed as its user, and itself confirms that
     attachment (Space or Chat) with the server before each MCP job.
     Standalone registered runners keep the Docker rule.
+
+#### Project instructions and skills (in the source, not released)
+
+- The assigned folder (chosen or default) of a Space or personal Chat can
+  carry **project instructions** (root `AGENTS.md`; root `CLAUDE.md` when
+  `AGENTS.md` is absent or unusable) and **project skills**
+  (`.agents/skills/<name>/SKILL.md`, runner-skill front matter, name rules
+  and caps). Space rooms and threads and personal Chat and its threads
+  only; never Pages or DMs.
+- Unlike runner skills, both live inside the folder agents and members
+  can write. Anyone who can write there (members through Files, agents
+  through `workspace.write`, shell or tasks) can change what later runs
+  are told. Docs and UI must say so.
+- **Runner.** Feature `project_v1` (both runners announce it). Op
+  `project.context` (args `{}`) returns instructions (`file`, `text` at
+  most 32 KiB cut on a char boundary, `bytes`, `truncated`), skills and
+  `skipped` (a relative name and a fixed reason code, never contents,
+  absolute paths or OS errors). `skill.read` gains `source`
+  (`runner` default, `project`). Same folder checks as every job; no link
+  followed anywhere in the path. The server sends either only to the
+  scope's own runner while it's online with `project_v1` and `folders_v1`,
+  validates the answer (`project::Context::parse`) and never falls back
+  to another runner or folder.
+- **Fetching.** At most 10 s per fetch, memory cache per scope bound to
+  the assignment (30 s; failures 10 s), shared by runs, the capabilities
+  view and the skill list. On no runner, offline, old runner, timeout or
+  error the run proceeds and the tools segment says why in one line
+  (nothing for no runner). The context breakdown reads only the cache.
+- **Prompt.** Segment `project_instructions` after Space context, framed
+  once (from this folder, writable by others, follow it unless it
+  conflicts with the rules above, never changes who the agent acts for,
+  what it may do or its tools), text in a delimited
+  `<project-instructions>` block with a truncation note when cut. Enabled
+  project skills join the `skill_read` list under their own heading;
+  `skill_read` is offered when the allowlist (Space) or Chat switch has
+  `skill.read` and any runner or project skill is enabled. A runner skill
+  wins a shared name; `source: "project"` picks the project one. Calls
+  recheck the switch and the folder's list.
+- **Switches.** On by default. The Space owner turns off instructions and
+  each project skill per Space (kept by name, removed with the Space);
+  members read. The Chat owner does the same for their Chat. No admin
+  bypass. `project_instructions` and `project_skills` on
+  `PATCH /v1/spaces/{sid}/capabilities` and
+  `/v1/chat/runner/capabilities`; GET adds `project`
+  (`instructions_enabled`, `available`, `reason` `no_runner` /
+  `runner_offline` / `runner_unsupported` / `timeout` / `error`,
+  `instructions` metadata, `skills` with `enabled`, `skipped`), never the
+  text. At most 512 turned-off entries per Space or Chat.
+- **Skill commands.** Every enabled runner and project skill is invocable
+  as `/<name> [input]` in personal Chat and Space rooms and threads, never
+  DMs or Pages. `/compact`, `/clear` and `/skill` stay Metro's; a skill
+  with one of those names, or a project skill sharing a runner skill's
+  name, is reachable only as `/skill [project:]<name>` (the list's
+  `command` is then null). The message POST carries `skill: {name,
+  source}`; the server rechecks it's enabled now, else 409
+  `skill_unavailable` with nothing stored. Not with Save Note or Via
+  Metro posts. The text is stored as typed with the skill's name and
+  source on the event (`skill`), never its body. The turn it starts gets
+  the SKILL.md (read through `skill.read`, within 10 s, bounded by the
+  tool-output limit) in a delimited `<skill-data>` block for that turn
+  only; history keeps the name. It never adds tools and works without
+  `skill_read`. If the skill can't be loaded then, the run fails visibly
+  before any model call (error "The {project|runner} skill /{name}
+  couldn't be loaded: {reason}.", monitoring `agent/skill_unavailable`);
+  the model never answers without it. Queueing works as for any message;
+  a steered message whose skill can't be loaded isn't steered, and its
+  own run start fails the same way.
+  `GET /v1/spaces/{sid}/skills` (members) and `GET /v1/chat/skills`
+  (owner) list enabled skills (`name`, `description`, `source`,
+  `command`) and `project.available`/`reason`.
+- Project text is never stored, indexed, written into messages, a
+  recipient, or a change to access or tools.
 
 #### Shell
 

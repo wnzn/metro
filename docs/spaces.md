@@ -268,6 +268,7 @@ can [delete messages](messages.md#delete).
 | `@agent summarize today` | the generic agent | the default agent, or the classifier's pick |
 | `@bob @agent check greet.sh` | Bob and the generic agent | as for `@agent` |
 | any text sent with **Ask Agent** | the generic agent, or the agent you picked | as for `@agent`, or that agent |
+| `/review the login flow` (a [skill command](messages.md#skill-commands); in the source, not released) | the generic agent, or the agent the message names or replies to | as for `@agent`, or that agent |
 
 Explicit recipients always decide who a message is addressed to:
 
@@ -309,6 +310,11 @@ author and recipients, so it can tell a question for Bob from one for itself.
   `reasoning_effort` to choose the model and thinking level for that turn,
   and `asset_ids` to attach Library files. See
   [settings.md](settings.md#which-model-a-run-uses).
+  *In the source, not released:* `skill` `{"name", "source"?}` invokes a
+  [skill](messages.md#skill-commands) (`source` is `runner`, the default,
+  or `project`). It must be enabled for the Space at that moment, or the
+  answer is `409` `skill_unavailable` and nothing is stored. The event
+  carries the same `skill` object.
 - `GET /v1/spaces/{sid}/rooms/{rid}/events?after=<id>` returns
   `{"events": [...]}`. Message events carry `mentions` and an `audience`:
   `room`, `agent`, `users` or `mixed`. A `reasoning_summary` event holds the
@@ -624,7 +630,7 @@ run there. The model that answers your Chat gets what the tools return.
 | `POST /v1/chat/runner/folder/clear` `{"assignment_revision"}` | Back to the default folder, with the new `assignment_revision`; `409` `folder_not_set` if already default |
 | `POST /v1/chat/runner/folders/browse` `{"path"?}` | Folders on the runner's machine, never files |
 | `GET` / `PATCH /v1/chat/runner/tools` `{"tools": {"workspace.shell": false}}` | The switches, and why a tool is off |
-| `GET` / `PATCH /v1/chat/runner/capabilities` `{"mcp_servers"?, "skills"?}` | MCP server and skill switches, by name |
+| `GET` / `PATCH /v1/chat/runner/capabilities` `{"mcp_servers"?, "skills"?}` | MCP server and skill switches, by name. *In the source, not released:* also `project_instructions` and `project_skills` ([Project instructions and skills](#project-instructions-and-skills)) |
 | `GET /v1/chat/shell-approvals` | Commands waiting for you |
 | `POST /v1/chat/shell-approvals/{id}` `{"decision": "approve" \| "deny"}` | As for a Space; anyone else gets `404` |
 
@@ -886,6 +892,10 @@ model context would be for a run they started now, by part: Metro's core
 rules, the base prompt, the agent's instructions, Space context, tools
 (guidance and schemas), the summary, history and the turn. No model is
 called; sizes are estimates (UTF-8 bytes / 4, as compaction counts).
+*In the source, not released:* a `project_instructions` part counts the
+folder's [project instructions](#project-instructions-and-skills) as last
+read; the breakdown never asks the runner, so the part is missing until a
+run or view has read them in the last 30 seconds.
 
 - `GET /v1/spaces/{sid}/rooms/{rid}/context?agent_id=` (default: the
   Space's default agent) and `GET /v1/chat/context?thread=`.
@@ -1003,6 +1013,94 @@ the runner's machine. **Use Default** clears a chosen folder.
 Errors: `409` `assignment_changed` (old revision, nothing changed), `409`
 `runner_update_required`, `409` `runner_not_configured`, `422` with the
 runner's reason, `504` when the runner didn't answer in time.
+
+## Project instructions and skills
+
+**In the source, not released** (planned for Metro 0.7.7). A Space's or
+your Chat's runner folder can carry its own working conventions, kept
+the way many projects already keep them:
+
+- **`AGENTS.md`** at the top of the folder (or **`CLAUDE.md`** when there
+  is no usable `AGENTS.md`) becomes the run's **project instructions**.
+  Every run in that folder gets them: Space rooms and threads, and your
+  main Chat and its threads. Pages and DMs never do.
+- **`.agents/skills/<name>/SKILL.md`** folders are **project skills**. They
+  join the runner's own [skills](runner.md#mcp-servers-and-skills): the
+  model gets them in its skill list and can read them with `skill_read`,
+  and people can [invoke them](messages.md#skill-commands) as `/<name>`.
+
+How the runner reads them, and what it skips, is in [Project
+instructions and skills](runner.md#project-instructions-and-skills). The
+runner needs `project_v1` (Metro 0.7.7 or later) and must be online.
+Otherwise runs go ahead without them, with a one-line note saying why.
+
+> **Anyone who can write to the folder can change what runs are told.**
+> Members can edit them from the inspector; runs can with
+> `workspace.write`, shell commands and background tasks. The next run
+> follows whatever is there. Read changes to them like changes to the
+> instructions you give in Space Settings, and turn them off if you don't
+> want that.
+
+**What a run gets.** The instructions come after Metro's rules, the base
+prompt, the instructions set in Space Settings and the Space context, in a
+delimited block named after its source, with one note: it comes from this
+conversation's runner folder, anyone who can write there can change it,
+and it applies to work in that folder unless it conflicts with the rules
+before it. It never changes who the run acts for, what it may do or which
+tools it has. At most 32 KiB is included; a longer text is cut, and the
+model is told so. The text isn't
+stored by Metro, isn't indexed and never becomes a message. The
+[Context](#context) breakdown counts it as its own part.
+
+Project skills are listed for `skill_read` under their own heading, after
+the runner's skills. `skill_read` needs `skill.read` in the tool
+allowlist (in Chat, the **Read Skills** switch). When a runner skill and a
+project skill share a name, the runner's is used unless the call says
+`"source": "project"`.
+
+**Switches.** Everything starts on.
+
+- In a Space, only the owner turns off the project instructions or a
+  project skill, for that Space; members can read the state. Switches are kept
+  by name, so a skill that is removed and added again keeps its switch,
+  and they go when the Space is deleted.
+- For your Chat, only you do, in [Settings → Personal
+  Chat](settings.md#your-chats-runner-and-tools). There is no admin
+  bypass.
+
+**In the app.** Space Settings → Runner has a **Project Instructions and
+Skills** group, and the inspector's **Tools** tab has a **Project**
+section. Both show:
+
+- **Project Instructions**: which file was found (`AGENTS.md` or
+  `CLAUDE.md`), its size and whether runs get it cut, with its switch;
+- one row per project skill with its description and its switch;
+- why the folder can't be read right now (no runner, runner offline, a
+  runner older than 0.7.7, no answer in time), and a warning line for
+  each skipped entry, such as *CLAUDE.md was skipped: it's a link, and
+  links aren't followed.*
+
+Members see each switch's state as **On** or **Off**, with the note *Only
+the Space owner can turn these on or off.* The instructions' text is
+never sent to the app. Your Chat's group of the same name is in
+[Settings → Personal Chat](settings.md#your-chats-runner-and-tools). The
+inspector's **Context** tab shows the instructions as **Project
+Instructions**.
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `GET /v1/spaces/{sid}/capabilities` | members | Adds `project`: `instructions_enabled`, `available`, `reason` (when unavailable), `instructions` (`{"file", "bytes", "truncated"}` or `null`, never the text), `skills` (`{"name", "description", "enabled"}`) and `skipped` (`{"name", "reason"}`) |
+| `PATCH /v1/spaces/{sid}/capabilities` `{"project_instructions"?: bool, "project_skills"?: {"<name>": bool}}` | owner | The same view after the change. At most 64 changes of each kind per request, at most 512 turned-off entries per Space (`409`) |
+| `GET` / `PATCH /v1/chat/runner/capabilities` | you | The same fields for your Chat |
+| `GET /v1/spaces/{sid}/skills` | members | `{"skills": [{"name", "description", "source", "command"}], "project": {"available", "reason"}}`: the enabled skills a message can invoke |
+| `GET /v1/chat/skills` | you | The same for your Chat |
+
+`reason` is one of `no_runner`, `runner_offline`, `runner_unsupported`
+(no `project_v1` or `folders_v1`, or the runner hasn't connected since it
+was attached), `timeout` or `error`. `source` is `runner` or `project`.
+`command` is the slash name (`review` for `/review`), or `null` when the
+skill can only be invoked as `/skill [project:]<name>`. These reads ask the
+runner at most once per 30 seconds and wait at most 10 seconds.
 
 ## Keeping secrets out of screenshots and logs
 

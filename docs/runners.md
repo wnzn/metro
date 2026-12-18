@@ -161,7 +161,9 @@ the folder before every job and never falls back to the default on failure.
 **Use Default** goes back without moving any files. Chosen folders can't
 overlap `METRO_WORKSPACE` on a registered runner, so they can't overlap a
 default folder. They can't overlap each other either. A runner in a
-container sees only the folders you mount into it.
+container sees only the folders you mount into it. *In the source, not
+released:* a folder whose path has a comma, a double quote or a control
+character can't be chosen.
 See [Chosen folders](runner.md#chosen-folders) and the
 [routes](spaces.md#choose-the-folder).
 
@@ -194,6 +196,12 @@ runner reports names, statuses and descriptions to the server, never argv,
 env values or paths, because every attached Space reads the report. Each
 Space's owner turns each server and skill on or off for that Space. See
 [MCP servers and skills](runner.md#mcp-servers-and-skills).
+
+*In the source, not released:* a runner with `project_v1` also reads each
+assignment's own `AGENTS.md` (or `CLAUDE.md`) and `.agents/skills/` from
+its default or chosen folder. Unlike the runner's skills folder, that
+folder is writable by the Space. See [Project instructions and
+skills](runner.md#project-instructions-and-skills).
 
 ### Shell on a registered runner
 
