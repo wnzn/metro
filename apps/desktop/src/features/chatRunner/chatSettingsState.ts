@@ -7,13 +7,14 @@
 
 import { batch, signal } from "nsh";
 import { ApiError } from "../../api/client";
+import { capabilitiesLoadError } from "../project/ProjectSettings";
 import type { RegisteredRunner } from "../../api/client";
 import { parseCapabilities } from "../../api/inspector";
 import type { SpaceCapabilities } from "../../api/inspector";
 import type { ChatRunnerView, ChatTool, ChatWorkspace } from "../../api/chatRunner";
 import type { FolderView } from "../../api/spaces";
 import { loadRunners, runners } from "../../settings";
-import { apiClient, onSessionEnd, sessionGuard } from "../../store";
+import { apiClient, invalidateComposerSkills, onSessionEnd, sessionGuard } from "../../store";
 import { chatRunnerFailure, chatRunnerLoaded, chatRunnerView, loadChatRunner, setChatRunnerView } from "./state";
 
 /** What each tool is called on the page, by id (the server's own casing isn't trusted). */
@@ -136,8 +137,8 @@ export async function loadChatSettings(): Promise<void> {
       if (!same()) return;
       const parsed = parseCapabilities(raw);
       batch(() => { caps.set(parsed); capsError.set(parsed ? null : "Metro sent a tools list this app can't read."); });
-    } catch {
-      if (same()) batch(() => { caps.set(null); capsError.set("Couldn't read the runner's MCP servers and skills."); });
+    } catch (error) {
+      if (same()) batch(() => { caps.set(null); capsError.set(capabilitiesLoadError(error, "chat", "runner MCP servers and skills in Chat")); });
     }
   } finally {
     if (same()) loading.set(false);
@@ -156,6 +157,8 @@ async function act(key: string, run: () => Promise<void>, failed: string): Promi
     if (!same()) return;
     problem.set(changeText(error, failed));
   }
+  // Switches, the runner and its folder decide which skills / offers in the Chat.
+  if (same()) invalidateComposerSkills({ chat: true });
   try { await loadChatSettings(); } finally { if (same()) busy.set(null); }
 }
 
@@ -190,8 +193,22 @@ export function setCapability(kind: "mcp_servers" | "skills", name: string, on: 
   }, "Couldn't save that switch.");
 }
 
+/** The Chat's project instructions switch (the folder's AGENTS.md or CLAUDE.md). */
+export function setProjectInstructions(on: boolean): Promise<void> {
+  const c = apiClient();
+  if (!c) return Promise.resolve();
+  return act("project:instructions", async () => { await c.setChatRunnerCapabilities({ project_instructions: on }); }, "Couldn't save that switch.");
+}
+
+/** One project skill's switch (`.agents/skills/<name>` in the Chat's folder). */
+export function setProjectSkill(name: string, on: boolean): Promise<void> {
+  const c = apiClient();
+  if (!c) return Promise.resolve();
+  return act(`project-skill:${name}`, async () => { await c.setChatRunnerCapabilities({ project_skills: { [name]: on } }); }, "Couldn't save that switch.");
+}
+
 /** Called after the folder dialog changed the folder: read everything again. */
-export const folderChanged = () => loadChatSettings();
+export const folderChanged = () => { invalidateComposerSkills({ chat: true }); return loadChatSettings(); };
 
 /** Leaves nothing of a signed-out session on the page. */
 export function resetChatSettings() {

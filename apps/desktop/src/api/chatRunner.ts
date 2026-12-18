@@ -11,8 +11,8 @@
 // - GET /v1/chat/files, GET|PUT /v1/chat/files/content
 // - GET /v1/chat/shell-approvals, POST /v1/chat/shell-approvals/{id}
 
-import { parseListing, parsePreview, parseSaved } from "./inspector";
-import type { FileListing, FilePreview, FileSaved } from "./inspector";
+import { CAPABILITIES_DEADLINE_MS, parseListing, parsePreview, parseSaved } from "./inspector";
+import type { CapabilityChange, FileListing, FilePreview, FileSaved } from "./inspector";
 import { ApiError } from "./client";
 import type { RequestFn } from "./client";
 import { folderRoutes } from "./spaces";
@@ -209,10 +209,10 @@ export function chatRunnerApi(request: RequestFn) {
     },
     /** Raw: the per-server and per-skill switches (the Settings page reads them). */
     async getChatRunnerCapabilities(signal?: AbortSignal): Promise<unknown> {
-      return request("GET", "/v1/chat/runner/capabilities", undefined, signal);
+      return request("GET", "/v1/chat/runner/capabilities", undefined, signal, CAPABILITIES_DEADLINE_MS);
     },
-    async setChatRunnerCapabilities(change: { mcp_servers?: Record<string, boolean>; skills?: Record<string, boolean> }): Promise<unknown> {
-      return request("PATCH", "/v1/chat/runner/capabilities", change);
+    async setChatRunnerCapabilities(change: CapabilityChange): Promise<unknown> {
+      return request("PATCH", "/v1/chat/runner/capabilities", change, undefined, CAPABILITIES_DEADLINE_MS);
     },
 
     // Background tasks: `conversation` is `main` or a Chat thread id.

@@ -10,6 +10,7 @@
 import { computed, effect, signal } from "nsh";
 import type { ViewRef } from "nsh";
 import type { BrowserPrefs } from "../../api/browser";
+import { loadErrorText } from "../../api/client";
 import type { RegisteredRunner } from "../../api/client";
 import { DESKTOP_ONLY, isWebApp } from "../../platform";
 import { settingsAccountScope } from "../../settings";
@@ -23,10 +24,12 @@ import { FolderDialog } from "../space/FolderDialog";
 import { createFolderController, folderRowModel } from "../space/folderState";
 import {
   BACKGROUND_TASKS_NOTE, BUILTIN_ATTACH_NOTE, DEFAULT_FOLDER_NOTE, DOCKER_NOTE, RISK_NOTE, USE_DEFAULT_EFFECT, attachRunner, busy, caps, capsError, chatRunnerError, chatRunnerKnown,
-  detachRunner, folderChanged, folderViewOf, loadChatSettings, orderedTools, problem, runnerCandidates, setCapability, setTool,
+  detachRunner, folderChanged, folderViewOf, loadChatSettings, orderedTools, problem, runnerCandidates, setCapability, setProjectInstructions, setProjectSkill, setTool,
   shellModeText, toolAbout, toolLabel, toolReason, workspace,
 } from "./chatSettingsState";
 import { chatRunnerView } from "./state";
+import { ProjectSettingsGroup } from "../project/ProjectSettings";
+import { sentence } from "../../ui/titleCase";
 
 /** A line under a row, wrapping inside the group (a long reason never clips). */
 function Note(props: { text: string; tone?: "warning" | "muted"; testID?: string }) {
@@ -63,6 +66,7 @@ export function ChatSettings() {
               <WorkspaceGroup folder={folder} />
               <ToolsGroup />
               <CapabilitiesGroup />
+              <ProjectGroup />
             </>
           )}
         </If>
@@ -82,7 +86,7 @@ function ChatWebBrowserOptIns(props: { server: string; account: string }) {
     if (!c) return;
     browserError.set(null);
     try { browserPrefs.set(await c.browserPrefs()); }
-    catch { browserError.set("Couldn't load your browser settings from this server."); }
+    catch (e) { browserError.set(loadErrorText(e, "the agent browser")); }
   };
   const setBrowserChat = async (personalChat: boolean) => {
     const c = apiClient();
@@ -110,8 +114,12 @@ function ChatWebBrowserOptIns(props: { server: string; account: string }) {
         <ProblemNote flush tone="warning" text="This Metro server doesn't support web search in personal Chat yet." testID="websearch-chat-unsupported" />
       </If>
       <If when={web.chat().phase === "error"}>
-        <ProblemNote flush text={web.chatError() ?? "Couldn't load the personal Chat setting from this server."} testID="websearch-chat-error"
-          action={<Action label="Reload" testID="websearch-chat-reload" onPress={() => void web.readChat()} />} />
+        <Column padX={4} padY={2}>
+          <Banner variant="inline" tone="danger" testID="websearch-chat-error"
+            title={web.chatError() ? undefined : sentence("Couldn't load the web search setting")}
+            message={web.chatError() ?? "Metro couldn't read this setting from the server."}
+            action={<Action compact label="Try Again" testID="websearch-chat-reload" onPress={() => void web.readChat()} />} />
+        </Column>
       </If>
       <SettingRow label="Allow the Browser in Personal Chat"
         description="On by default. The Chat agent follows your Agent Browser policy.">
@@ -125,8 +133,11 @@ function ChatWebBrowserOptIns(props: { server: string; account: string }) {
         </If>
       </SettingRow>
       <If when={browserError()}>
-        {(m) => <ProblemNote flush text={m()} testID="browser-chat-error"
-          action={<Action label="Reload" onPress={() => void loadBrowser()} />} />}
+        {(m) => <Column padX={4} padY={2}>
+          <Banner variant="inline" tone="danger" testID="browser-chat-error"
+            title={browserPrefs() ? undefined : sentence("Couldn't load browser settings")} message={m()}
+            action={<Action compact label="Try Again" onPress={() => void loadBrowser()} />} />
+        </Column>}
       </If>
       <Row padX={4} padY={2} gap={2} wrap>
         <If when={settingsExtensionAvailable("websearch")}>
@@ -141,8 +152,9 @@ function ChatWebBrowserOptIns(props: { server: string; account: string }) {
 function Loading() {
   return (
     <If when={chatRunnerKnown() ? null : chatRunnerError()} else={<Badge label="Loading" tone="neutral" testID="chat-loading" />}>
-      {(text) => <ProblemNote flush text={`Couldn't read your Chat's workspace. ${text()}`} testID="chat-load-error"
-        action={<Action label="Try Again" testID="chat-reload" onPress={() => void loadChatSettings()} />} />}
+      {(text) => <Banner variant="inline" tone="danger" testID="chat-load-error" title={sentence("Couldn't load your Chat's workspace")}
+        message={loadErrorText(text(), "Chat runners")}
+        action={<Action compact label="Try Again" testID="chat-reload" onPress={() => void loadChatSettings()} />} />}
     </If>
   );
 }
@@ -362,6 +374,19 @@ function ToolsGroup() {
   );
 }
 
+// ---------------------------------------------------------------- project instructions and skills
+
+function ProjectGroup() {
+  return (
+    <If when={chatRunnerView()?.runner ?? null}>
+      <ProjectSettingsGroup where="chat" canManage busy={!!busy()}
+        project={caps() ? caps()!.project : undefined}
+        loadError={capsError()} onRetry={() => void loadChatSettings()}
+        onInstructions={(on) => void setProjectInstructions(on)} onSkill={(name, on) => void setProjectSkill(name, on)} />
+    </If>
+  );
+}
+
 // ---------------------------------------------------------------- MCP servers and skills
 
 function CapabilitiesGroup() {
@@ -371,7 +396,10 @@ function CapabilitiesGroup() {
         description="What the runner offers your Chat. Each is on unless you turn it off here; the runner's own setup decides what exists.">
         <If when={caps()} else={
           <If when={capsError()} else={<SettingRow label="Reading the Runner" description="Loading its MCP servers and skills." />}>
-            {(text) => <ProblemNote flush text={text()} testID="chat-caps-error" action={<Action label="Try Again" onPress={() => void loadChatSettings()} />} />}
+            {(text) => <Column padX={4} padY={2}>
+              <Banner variant="inline" tone="danger" testID="chat-caps-error" title={sentence("Couldn't load MCP servers and skills")} message={text()}
+                action={<Action compact label="Try Again" onPress={() => void loadChatSettings()} />} />
+            </Column>}
           </If>
         }>
           {(k) => (
