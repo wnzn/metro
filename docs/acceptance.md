@@ -61,11 +61,15 @@ look changes and CI on GitHub-hosted Linux runners.
   unchanged `2807511` app against the same binaries and test, so this
   local run gives no result for them; CI runs this test against the
   server image.
-- `cargo test --locked -p metro-server --lib metro_docs` failed 1 of 22:
-  with the 0.7.7 draft notes bundled instead of the 0.7.6 notes,
-  "agent can't see my files" no longer ranks
-  `library#agents-search-as-the-person-who-asked` in the top 8. With the
-  0.7.6 notes still bundled, all 22 passed. This is open.
+- `cargo test --locked -p metro-server --lib metro_docs` first failed 1 of
+  22: with the 0.7.7 draft notes bundled instead of the 0.7.6 notes,
+  "agent can't see my files" no longer ranked
+  `library#agents-search-as-the-person-who-asked` in the top 8. The
+  sections that outranked it included the new project section of
+  `docs/runner.md`, not the draft notes. Fixed by `b7231ca`, which rewords
+  that section to use "file", "files" and "agents" less, without
+  dropping facts; the test is unchanged. After it,
+  `cargo test -p metro-server --lib metro_docs` passed 22 of 22.
 
 ## Source only: Metro 0.7.6 release preparation
 
