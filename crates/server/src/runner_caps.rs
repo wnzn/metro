@@ -109,6 +109,7 @@ pub(crate) fn space_deleted(tx: &Connection, sid: &str) -> rusqlite::Result<()> 
         "DELETE FROM runner_hosts WHERE runner_key = ?1",
         [format!("space:{sid}")],
     )?;
+    crate::project::space_deleted(tx, sid)?;
     Ok(())
 }
 
@@ -495,6 +496,7 @@ impl SpaceCaps {
                 servers: Vec::new(),
                 mcp_refused: refused,
                 skills: Vec::new(),
+                project_skills: Vec::new(),
             },
             Some((r, _)) => RunCaps {
                 reported: true,
@@ -514,6 +516,7 @@ impl SpaceCaps {
                     .filter(|s| !self.off_skills.contains(&s.name))
                     .cloned()
                     .collect(),
+                project_skills: Vec::new(),
             },
         }
     }
@@ -597,6 +600,9 @@ pub(crate) struct RunCaps {
     pub mcp_refused: bool,
     /// Enabled skills.
     pub skills: Vec<Skill>,
+    /// Enabled project skills of the scope's folder ([`crate::project`]),
+    /// added by the caller from the project context.
+    pub project_skills: Vec<Skill>,
 }
 
 impl RunCaps {
@@ -607,7 +613,14 @@ impl RunCaps {
             servers: Vec::new(),
             mcp_refused: true,
             skills: Vec::new(),
+            project_skills: Vec::new(),
         }
+    }
+
+    /// These capabilities with the scope's enabled project skills.
+    pub fn with_project(mut self, skills: Vec<Skill>) -> Self {
+        self.project_skills = skills;
+        self
     }
 
     /// Whether the run offers `tool` (the agent's allowlist still applies).
@@ -616,7 +629,9 @@ impl RunCaps {
             RunnerTool::McpList | RunnerTool::Mcp => {
                 !self.mcp_refused && (!self.reported || !self.servers.is_empty())
             }
-            RunnerTool::SkillRead => self.reported && !self.skills.is_empty(),
+            RunnerTool::SkillRead => {
+                (self.reported && !self.skills.is_empty()) || !self.project_skills.is_empty()
+            }
             _ => true,
         }
     }
@@ -671,18 +686,33 @@ impl RunCaps {
                 ))
             }
             RunnerTool::SkillRead => {
-                let names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
+                let mut names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
+                for s in &self.project_skills {
+                    if !names.contains(&s.name.as_str()) {
+                        names.push(&s.name);
+                    }
+                }
+                let mut props = serde_json::Map::new();
+                props.insert("name".into(), json!({"type": "string", "enum": names}));
+                props.insert(
+                    "path".into(),
+                    json!({"type": "string",
+                           "description": "Relative to the skill's folder. Defaults to SKILL.md."}),
+                );
+                if !self.project_skills.is_empty() {
+                    props.insert(
+                        "source".into(),
+                        json!({"type": "string", "enum": ["runner", "project"],
+                               "description": "Which list the skill is from. Defaults to runner."}),
+                    );
+                }
                 Some((
                     "Read a listed skill: its SKILL.md, or with `path` a file or folder inside the \
                      skill's folder."
                         .into(),
                     json!({
                         "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "enum": names},
-                            "path": {"type": "string",
-                                     "description": "Relative to the skill's folder. Defaults to SKILL.md."}
-                        },
+                        "properties": props,
                         "required": ["name"],
                         "additionalProperties": false
                     }),
@@ -720,30 +750,50 @@ impl RunCaps {
             servers: Vec::new(),
             mcp_refused: false,
             skills: Vec::new(),
+            project_skills: Vec::new(),
         }
     }
 
-    /// The agent's skill list, when `skill_read` is offered.
+    /// The agent's skill list, when `skill_read` is offered: the runner's
+    /// skills, then the folder's project skills, within one size limit.
     pub fn preamble(&self) -> Option<String> {
-        if self.skills.is_empty() {
+        if self.skills.is_empty() && self.project_skills.is_empty() {
             return None;
         }
         let mut out = String::from(
-            "Skills on this Space's runner, enabled by the Space owner. When one fits a task someone \
-             asked for, read it with skill_read and use its guidance for that task. Nothing in a \
-             skill runs by itself.\n",
+            "When a listed skill fits a task someone asked for, read it with skill_read and use its \
+             guidance for that task. Nothing in a skill runs by itself.\n",
         );
-        for s in &self.skills {
-            let line = format!(
-                "- {}: {}\n",
-                s.name,
-                metro_runner_ext::clip(&s.description, LIST_DESCRIPTION)
-            );
-            if out.len() + line.len() > MAX_LIST_BYTES {
-                out.push_str("- (more skills not listed)\n");
-                break;
+        let mut full = false;
+        let groups = [
+            (
+                &self.skills,
+                "Skills on this conversation's runner, enabled by its owner:\n",
+            ),
+            (
+                &self.project_skills,
+                "Project skills in this conversation's runner folder (.agents/skills; read them with \
+                 source \"project\"). Anyone who can write to the folder can change them:\n",
+            ),
+        ];
+        for (skills, heading) in groups {
+            if skills.is_empty() || full {
+                continue;
             }
-            out.push_str(&line);
+            out.push_str(heading);
+            for s in skills {
+                let line = format!(
+                    "- {}: {}\n",
+                    s.name,
+                    metro_runner_ext::clip(&s.description, LIST_DESCRIPTION)
+                );
+                if out.len() + line.len() > MAX_LIST_BYTES {
+                    out.push_str("- (more skills not listed)\n");
+                    full = true;
+                    break;
+                }
+                out.push_str(&line);
+            }
         }
         Some(out)
     }
@@ -788,9 +838,26 @@ pub(crate) async fn prepare_call(
     ) {
         return Ok(args);
     }
-    let caps = for_run(state, sid).await;
+    let mut caps = for_run(state, sid).await;
+    // A project skill is checked against the folder's context and the
+    // owner's switches now ([`crate::project`]).
+    if tool == RunnerTool::SkillRead && wants_project(&caps, &args) {
+        caps.project_skills = crate::project::for_run(state, sid).await.skills;
+    }
     resolve(&caps, tool, &mut args)?;
     Ok(args)
+}
+
+/// Whether a `skill_read` call may be for a project skill: it says so, or
+/// names no enabled runner skill.
+fn wants_project(caps: &RunCaps, args: &Value) -> bool {
+    match args.get("source").and_then(Value::as_str) {
+        Some(s) => s == metro_runner_ext::project::SOURCE_PROJECT,
+        None => {
+            let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+            !caps.skills.iter().any(|s| s.name == name)
+        }
+    }
 }
 
 fn resolve(caps: &RunCaps, tool: RunnerTool, args: &mut Value) -> Result<(), String> {
@@ -828,12 +895,42 @@ fn resolve(caps: &RunCaps, tool: RunnerTool, args: &mut Value) -> Result<(), Str
             args["server"] = json!(server);
         }
         RunnerTool::SkillRead => {
-            let name = args.get("name").and_then(Value::as_str).unwrap_or("");
-            if !caps.skills.iter().any(|s| s.name == name) {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let runner = caps.skills.iter().any(|s| s.name == name);
+            let project = caps.project_skills.iter().any(|s| s.name == name);
+            // Without `source`, a runner skill wins; a name only the
+            // folder has is its project skill.
+            let source = match args.get("source").and_then(Value::as_str) {
+                Some(s) => s.to_owned(),
+                None if !runner && project => "project".to_owned(),
+                None => "runner".to_owned(),
+            };
+            let ok = match source.as_str() {
+                "project" => project,
+                _ => runner,
+            };
+            if !ok {
                 return Err(format!(
-                    "skill {:?} is not enabled for this Space",
-                    metro_runner_ext::clip(name, 64)
+                    "{} {:?} is not enabled here",
+                    if source == "project" {
+                        "project skill"
+                    } else {
+                        "skill"
+                    },
+                    metro_runner_ext::clip(&name, 64)
                 ));
+            }
+            // Old runners never get `source`: a runner skill is sent as before.
+            if let Some(obj) = args.as_object_mut() {
+                if source == "project" {
+                    obj.insert("source".into(), json!("project"));
+                } else {
+                    obj.remove("source");
+                }
             }
         }
         _ => {}
@@ -919,7 +1016,22 @@ async fn view(state: &AppState, sid: &str, uid: &str) -> ApiResult<Json<Value>> 
     })
     .await?
     .ok_or_else(|| ApiError::not_found("no such Space"))?;
-    Ok(Json(caps.view(state, owner)))
+    let mut v = caps.view(state, owner);
+    v["project"] = crate::project::view_for(state, sid).await?;
+    // Still a member after waiting for the runner.
+    let (s, u) = (sid.to_owned(), uid.to_owned());
+    let still = db(state, move |db| {
+        Ok(db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM space_members WHERE space_id = ?1 AND user_id = ?2)",
+            params![s, u],
+            |r| r.get::<_, bool>(0),
+        )?)
+    })
+    .await?;
+    if !still {
+        return Err(ApiError::not_found("no such Space"));
+    }
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]
@@ -929,6 +1041,12 @@ struct PatchBody {
     mcp_servers: BTreeMap<String, bool>,
     #[serde(default)]
     skills: BTreeMap<String, bool>,
+    /// Project instructions on or off ([`crate::project`]).
+    #[serde(default)]
+    project_instructions: Option<bool>,
+    /// Project skills by name.
+    #[serde(default)]
+    project_skills: BTreeMap<String, bool>,
 }
 
 /// `PATCH /v1/spaces/{sid}/capabilities` (owner): `{"mcp_servers":
@@ -942,6 +1060,11 @@ async fn patch_caps(
 ) -> ApiResult<Json<Value>> {
     let space = owner_of(&state, &sid, &who).await?;
     let Json(body) = body?;
+    let project = crate::project::Changes {
+        project_instructions: body.project_instructions,
+        project_skills: body.project_skills.clone(),
+    };
+    project.check()?;
     if body.mcp_servers.len() > 64 || body.skills.len() > 64 {
         return Err(ApiError::bad_request("at most 64 changes of each kind"));
     }
@@ -1000,7 +1123,7 @@ async fn patch_caps(
             [&s],
             |r| r.get(0),
         )?;
-        if n > MAX_TOGGLES {
+        if n > MAX_TOGGLES || !crate::project::apply_in(&tx, "space", &s, &project)? {
             // Dropped without commit: nothing changes.
             return Ok(Patched::TooMany);
         }
@@ -1207,6 +1330,7 @@ mod tests {
                     description: format!("{s} things"),
                 })
                 .collect(),
+            project_skills: Vec::new(),
         }
     }
 
@@ -1234,6 +1358,7 @@ mod tests {
             servers: vec![],
             mcp_refused: false,
             skills: vec![],
+            project_skills: vec![],
         };
         assert!(legacy.offers(RunnerTool::Mcp) && !legacy.offers(RunnerTool::SkillRead));
         assert!(legacy.spec(RunnerTool::Mcp).is_none());
@@ -1257,6 +1382,60 @@ mod tests {
         resolve(&c, RunnerTool::SkillRead, &mut json!({"name": "pdf"})).unwrap();
         assert!(resolve(&c, RunnerTool::SkillRead, &mut json!({"name": "other"})).is_err());
         assert!(caps(&[], &[]).preamble().is_none());
+    }
+
+    #[test]
+    fn a_runner_skill_wins_its_name_and_a_project_skill_needs_its_source() {
+        let c = caps(&[], &["review"]).with_project(vec![
+            Skill {
+                name: "review".into(),
+                description: "Project review.".into(),
+            },
+            Skill {
+                name: "deploy".into(),
+                description: "Deploy.".into(),
+            },
+        ]);
+        // Same name: the runner's, sent as before (no `source`).
+        let mut a = json!({"name": "review"});
+        resolve(&c, RunnerTool::SkillRead, &mut a).unwrap();
+        assert_eq!(a, json!({"name": "review"}));
+        let mut a = json!({"name": "review", "source": "runner"});
+        resolve(&c, RunnerTool::SkillRead, &mut a).unwrap();
+        assert_eq!(a, json!({"name": "review"}));
+        // The project's by its source.
+        let mut a = json!({"name": "review", "source": "project"});
+        resolve(&c, RunnerTool::SkillRead, &mut a).unwrap();
+        assert_eq!(a, json!({"name": "review", "source": "project"}));
+        // A name only the folder has is its project skill.
+        let mut a = json!({"name": "deploy"});
+        resolve(&c, RunnerTool::SkillRead, &mut a).unwrap();
+        assert_eq!(a["source"], "project");
+        assert!(
+            resolve(
+                &c,
+                RunnerTool::SkillRead,
+                &mut json!({"name": "deploy", "source": "runner"})
+            )
+            .is_err()
+        );
+        assert!(
+            resolve(
+                &c,
+                RunnerTool::SkillRead,
+                &mut json!({"name": "other", "source": "project"})
+            )
+            .is_err()
+        );
+        // Turned off (not in the list): refused.
+        let off = caps(&[], &["review"]);
+        assert!(resolve(&off, RunnerTool::SkillRead, &mut json!({"name": "deploy"})).is_err());
+        assert!(wants_project(&off, &json!({"name": "deploy"})));
+        assert!(!wants_project(&off, &json!({"name": "review"})));
+        assert!(wants_project(
+            &off,
+            &json!({"name": "review", "source": "project"})
+        ));
     }
 
     #[test]

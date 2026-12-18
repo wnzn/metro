@@ -175,6 +175,7 @@ codes! {
     AgentInvalidToolCall => ("agent", "invalid_tool_call", "The model asked for a tool it may not use."),
     AgentHistoryUnavailable => ("agent", "history_unavailable", "An agent run could not read the room history."),
     AgentBusy => ("agent", "busy", "An agent run was refused because the agent was busy."),
+    AgentSkillUnavailable => ("agent", "skill_unavailable", "The skill a person invoked could not be loaded."),
     // Space: the model connection a run used.
     ProviderUnavailable => ("provider", "unavailable", "The model connection for an agent run could not be used."),
     ProviderUnreachable => ("provider", "unreachable", "The model service could not be reached or did not answer in time."),

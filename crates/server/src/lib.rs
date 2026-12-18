@@ -45,6 +45,7 @@ pub mod notifications;
 pub mod orchestration;
 pub mod pages;
 pub mod profiles;
+pub mod project;
 pub mod prompt;
 pub mod providers;
 pub mod quick_search;
@@ -139,6 +140,8 @@ pub struct AppState {
     /// Background tasks: live output tails, report times and read orders
     /// (memory only), and the runner host cache.
     pub tasks: Arc<crate::tasks::Tasks>,
+    /// Each scope's project instructions and skills, briefly (memory only).
+    pub project: Arc<crate::project::Cache>,
     /// The web app's packaged files (`METRO_WEB_DIR`), served at `/`.
     pub web_app: Option<Arc<crate::web_app::WebApp>>,
 }
@@ -191,6 +194,7 @@ impl AppState {
             shell: Arc::default(),
             browser: crate::browser::Hosts::default(),
             tasks: Arc::new(crate::tasks::Tasks::new()),
+            project: Arc::default(),
             web_app: None,
             meta_waits: Arc::new(Semaphore::new((limits.max_agent_runs / 2).max(1))),
             managed,
@@ -397,6 +401,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::providers::router())
         .merge(crate::voice::router())
         .merge(crate::runner_caps::router())
+        .merge(crate::project::router())
         // Personal device connector routes (`/v1/device/*` and
         // `POST /v1/providers/{id}/device-token`), with full paths.
         .merge(crate::device_relay::router())

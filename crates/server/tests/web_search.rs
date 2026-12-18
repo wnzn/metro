@@ -1958,6 +1958,7 @@ async fn context_breakdowns_are_for_readers_and_need_no_model() {
             "base",
             "agent",
             "space_context",
+            "project_instructions",
             "tools",
             "summary",
             "history",

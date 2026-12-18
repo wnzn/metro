@@ -218,6 +218,8 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             } else {
                 (crate::runner_caps::TasksSupport::NoRunner, None)
             };
+            // Project instructions as last read: never a runner call here.
+            let project = cached_project(state, &space_id).await;
             prompt::room(prompt::RoomInput {
                 base: &base,
                 agent: &agent,
@@ -237,6 +239,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
                 pages: crate::pages::agent_tools::allowed(&agent),
                 search: agent.allows(crate::agent_search::SPACE_SEARCH),
                 reaction: true,
+                project: prompt::ProjectPrompt::of(&project),
             })
         }
         PromptInput::Chat {
@@ -260,8 +263,15 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
             } else {
                 Web::Off
             };
+            let project = match &runner {
+                crate::chat_tools::Access::Ready(offer) => {
+                    cached_project(state, &offer.scope).await
+                }
+                _ => crate::project::Project::default(),
+            };
             prompt::chat(prompt::ChatInput {
                 base: &base,
+                project: prompt::ProjectPrompt::of(&project),
                 spaces,
                 web,
                 browser,
@@ -282,6 +292,7 @@ async fn answer(state: &AppState, user: &str, loaded: Loaded) -> Value {
         Label::Base,
         Label::Agent,
         Label::SpaceContext,
+        Label::ProjectInstructions,
         Label::Tools,
         Label::Summary,
     ];
@@ -464,4 +475,21 @@ pub async fn chat_context(
     })
     .await?;
     Ok(Json(answer(&state, &who.id, loaded).await))
+}
+
+/// The scope's project context from the cache only, switches applied:
+/// nothing when it isn't cached (the breakdown never asks a runner).
+async fn cached_project(state: &AppState, scope: &str) -> crate::project::Project {
+    let Some(fetched) = crate::project::cached(state, scope).await else {
+        return crate::project::Project::default();
+    };
+    let s = scope.to_owned();
+    match state
+        .db
+        .call(move |db| Ok(crate::project::toggles_in(&db.lock(), &s)?))
+        .await
+    {
+        Ok(t) => crate::project::combine(&fetched, &t),
+        Err(_) => crate::project::Project::default(),
+    }
 }
