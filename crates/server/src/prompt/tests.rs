@@ -45,6 +45,7 @@ fn everything(agent: &SpaceAgent) -> Prompt {
         pages: crate::pages::agent_tools::NAMES.to_vec(),
         search: true,
         reaction: true,
+        project: ProjectPrompt::default(),
     });
     p.finish(true, 0, "abcdefabcdef");
     p
@@ -66,6 +67,7 @@ fn bare(agent: &SpaceAgent, place: Place, web: Web) -> String {
         pages: Vec::new(),
         search: false,
         reaction: false,
+        project: ProjectPrompt::default(),
     });
     p.finish(false, 0, "abcdefabcdef");
     p.text()
@@ -124,6 +126,7 @@ fn each_run_kind_has_one_identity() {
     let room = everything(&a).text();
     let mut chat = chat(ChatInput {
         base: "",
+        project: ProjectPrompt::default(),
         spaces: true,
         web: Web::Off,
         browser: crate::browser::Availability::Off,
@@ -197,6 +200,7 @@ fn only_offered_tools_are_named() {
         pages: vec![crate::pages::agent_tools::NAMES[1]],
         search: false,
         reaction: false,
+        project: ProjectPrompt::default(),
     });
     p.finish(false, 0, "abcdefabcdef");
     let read_only = p.text();
@@ -215,6 +219,7 @@ fn unavailable_web_tools_say_why() {
     assert!(bare(&a, Place::Room, Web::Unknown).contains("couldn't check"));
     let mut chat = chat(ChatInput {
         base: "",
+        project: ProjectPrompt::default(),
         spaces: false,
         web: Web::Off,
         browser: crate::browser::Availability::Off,
@@ -250,6 +255,7 @@ fn search_guidance_is_one_line_per_offered_search_tool() {
     assert!(!without.contains("space_search"));
     let mut chat = chat(ChatInput {
         base: "",
+        project: ProjectPrompt::default(),
         spaces: true,
         web: Web::Off,
         browser: crate::browser::Availability::Off,
@@ -277,6 +283,7 @@ fn room_with_search(a: &SpaceAgent, search: bool) -> Prompt {
         pages: Vec::new(),
         search,
         reaction: false,
+        project: ProjectPrompt::default(),
     })
 }
 
@@ -298,6 +305,7 @@ fn an_admin_base_replaces_only_the_default_behaviour() {
         pages: Vec::new(),
         search: false,
         reaction: false,
+        project: ProjectPrompt::default(),
     });
     p.finish(false, 0, "abcdefabcdef");
     let text = p.text();
@@ -358,6 +366,7 @@ fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
             name: "pdf".into(),
             description: "Fill PDF forms.".into(),
         }],
+        project_skills: Vec::new(),
     };
     let with = |tools: Vec<RunnerTool>| {
         let p = room(RoomInput {
@@ -375,6 +384,7 @@ fn skills_and_mcp_servers_are_listed_once_and_only_when_offered() {
             pages: Vec::new(),
             search: false,
             reaction: false,
+            project: ProjectPrompt::default(),
         });
         (p.text(), p.tool_bytes())
     };
@@ -413,6 +423,7 @@ fn tool_results_are_data_but_can_be_used() {
             name: "pdf".into(),
             description: "Fill PDF forms.".into(),
         }],
+        project_skills: Vec::new(),
     };
     let list = caps.preamble().unwrap();
     assert!(
@@ -427,6 +438,7 @@ fn the_browser_is_explained_only_when_allowed_and_says_why_it_is_missing() {
     let text = |browser| {
         let mut p = chat(ChatInput {
             base: "",
+            project: ProjectPrompt::default(),
             spaces: false,
             web: Web::Off,
             browser,
@@ -520,12 +532,14 @@ fn metro_docs_are_offered_in_room_and_chat_but_never_inlined() {
         pages: Vec::new(),
         search: false,
         reaction: false,
+        project: ProjectPrompt::default(),
     });
     // The docs tools are the only schemas of a run offered nothing else.
     assert_eq!(bare_room.tool_bytes(), schema);
     bare_room.finish(false, 0, "abcdefabcdef");
     let mut bare_chat = chat(ChatInput {
         base: "",
+        project: ProjectPrompt::default(),
         spaces: false,
         web: Web::Off,
         browser: crate::browser::Availability::Off,
@@ -577,6 +591,7 @@ fn with_tasks(tools: Vec<RunnerTool>, tasks: Tasks, platform: Option<&Platform>)
         pages: Vec::new(),
         search: false,
         reaction: false,
+        project: ProjectPrompt::default(),
     });
     p.finish(false, 0, "abcdefabcdef");
     p
@@ -735,4 +750,210 @@ fn the_runner_host_sentence_uses_only_validated_fields() {
     // Shown in the tools segment only when the platform is known.
     let p = with_tasks(RunnerTool::DEFAULT.to_vec(), Tasks::Off, None).text();
     assert!(!p.contains("This Space's runner is"));
+}
+
+fn instructions(text: &str, truncated: bool) -> metro_runner_ext::project::Instructions {
+    metro_runner_ext::project::Instructions {
+        file: "AGENTS.md".into(),
+        text: text.into(),
+        bytes: if truncated { 40_000 } else { text.len() as u64 },
+        truncated,
+    }
+}
+
+fn project_room(project: ProjectPrompt<'_>) -> Prompt {
+    let a = agent("Owner says hi.");
+    let mut p = room(RoomInput {
+        base: "",
+        agent: &a,
+        context: "Space context:\n{}",
+        place: Place::Thread,
+        runner: Runner::Paired(RunnerTool::DEFAULT.to_vec()),
+        caps: &RunCaps::legacy(),
+        tasks: Tasks::Off,
+        platform: None,
+        threads: false,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        pages: Vec::new(),
+        search: false,
+        reaction: false,
+        project,
+    });
+    p.finish(false, 0, "abcdefabcdef");
+    p
+}
+
+#[test]
+fn project_instructions_follow_the_space_context_framed_once_in_a_block() {
+    let i = instructions("Run `make test` before you say it works.", false);
+    let p = project_room(ProjectPrompt {
+        instructions: Some(&i),
+        unavailable: None,
+    });
+    let labels: Vec<Label> = p.segments().iter().map(|s| s.label).collect();
+    let mut sorted = labels.clone();
+    sorted.sort_by_key(|l| *l as u8);
+    assert_eq!(labels, sorted, "segments stay in their fixed order");
+    let at = labels
+        .iter()
+        .position(|l| *l == Label::ProjectInstructions)
+        .expect("a project segment");
+    assert_eq!(labels[at - 1], Label::SpaceContext, "{labels:?}");
+    assert_eq!(labels[at + 1], Label::Tools, "{labels:?}");
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|l| **l == Label::ProjectInstructions)
+            .count(),
+        1
+    );
+    let seg = &p.segments()[at].text;
+    assert!(seg.starts_with(PROJECT_FRAMING), "{seg}");
+    // Stated once in the whole prompt.
+    assert_eq!(
+        p.text()
+            .matches("People and agents who can write to that folder")
+            .count(),
+        1
+    );
+    assert!(seg.contains("file=\"AGENTS.md\">\nRun `make test` before you say it works.\n</project-instructions id=\""));
+    let open = seg.find("<project-instructions id=\"").unwrap();
+    let id = &seg[open + 26..open + 38];
+    assert!(
+        seg.ends_with(&format!("</project-instructions id=\"{id}\">")),
+        "{seg}"
+    );
+    // After the agent's instructions, before every tool note.
+    let text = p.text();
+    assert!(text.find("Owner says hi.").unwrap() < text.find("make test").unwrap());
+    assert!(text.find("make test").unwrap() < text.find("workspace_* tools").unwrap());
+    assert!(!text.contains("are unavailable in this run"));
+}
+
+#[test]
+fn a_cut_file_says_so_and_no_instructions_means_no_segment() {
+    let i = instructions("Short head", true);
+    let p = project_room(ProjectPrompt {
+        instructions: Some(&i),
+        unavailable: None,
+    });
+    assert!(
+        p.text()
+            .contains("(Only the first 10 of its 40000 bytes are included.)")
+    );
+    // Switched off or absent: nothing at all.
+    let p = project_room(ProjectPrompt::default());
+    assert!(
+        p.segments()
+            .iter()
+            .all(|s| s.label != Label::ProjectInstructions)
+    );
+    assert!(!p.text().contains("Project instructions"));
+}
+
+#[test]
+fn an_unavailable_project_context_is_one_tools_line_except_without_a_runner() {
+    use crate::project::Unavailable;
+    for (u, says) in [
+        (Unavailable::RunnerOffline, "its runner is offline"),
+        (Unavailable::Timeout, "didn't answer in time"),
+        (Unavailable::RunnerUnsupported, "Metro 0.7.7 or later"),
+        (Unavailable::Error, "couldn't read the folder"),
+    ] {
+        let p = project_room(ProjectPrompt {
+            instructions: None,
+            unavailable: Some(u),
+        });
+        let notes: Vec<&Segment> = p
+            .segments()
+            .iter()
+            .filter(|s| s.text.contains("are unavailable in this run"))
+            .collect();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].label, Label::Tools);
+        assert!(notes[0].text.contains(says), "{}", notes[0].text);
+        assert!(!notes[0].text.contains('\n'));
+    }
+    let p = project_room(ProjectPrompt {
+        instructions: None,
+        unavailable: Some(Unavailable::NoRunner),
+    });
+    assert!(!p.text().contains("are unavailable in this run"));
+}
+
+#[test]
+fn chat_gets_project_instructions_where_space_context_would_be() {
+    let i = instructions("Prefer small commits.", false);
+    let mut c = chat(ChatInput {
+        base: "",
+        project: ProjectPrompt {
+            instructions: Some(&i),
+            unavailable: None,
+        },
+        spaces: true,
+        web: Web::Off,
+        browser: crate::browser::Availability::Off,
+        reaction: true,
+        runner: ChatRunner::None,
+        woken_for: None,
+    });
+    c.finish(false, 0, "abcdefabcdef");
+    let labels: Vec<Label> = c.segments().iter().map(|s| s.label).collect();
+    assert_eq!(
+        &labels[..3],
+        [Label::Core, Label::Base, Label::ProjectInstructions]
+    );
+    assert_eq!(labels[3], Label::Tools);
+    assert!(c.text().contains("Prefer small commits."));
+    // Pages never get one.
+    assert!(!page("").text().contains("Project instructions"));
+}
+
+#[test]
+fn project_skills_join_the_skill_list_and_skill_read_names_their_source() {
+    let skill = |n: &str, d: &str| metro_runner_ext::skills::Skill {
+        name: n.into(),
+        description: d.into(),
+    };
+    let caps = RunCaps {
+        reported: true,
+        servers: Vec::new(),
+        mcp_refused: false,
+        skills: vec![skill("review", "Runner review.")],
+        project_skills: vec![
+            skill("review", "Project review."),
+            skill("deploy", "Deploy it."),
+        ],
+    };
+    assert!(caps.offers(RunnerTool::SkillRead));
+    let list = caps.preamble().unwrap();
+    let runner = list.find("- review: Runner review.").unwrap();
+    let project = list
+        .find("Project skills in this conversation's runner folder")
+        .unwrap();
+    assert!(runner < project, "{list}");
+    assert!(list.contains("- review: Project review.\n- deploy: Deploy it.\n"));
+    let (_, params) = caps.spec(RunnerTool::SkillRead).unwrap();
+    assert_eq!(
+        params["properties"]["name"]["enum"],
+        serde_json::json!(["review", "deploy"])
+    );
+    assert_eq!(
+        params["properties"]["source"]["enum"],
+        serde_json::json!(["runner", "project"])
+    );
+    // Only project skills: still offered.
+    let only = RunCaps {
+        skills: Vec::new(),
+        ..caps.clone()
+    };
+    assert!(only.offers(RunnerTool::SkillRead));
+    // No project skills: the schema is as before.
+    let none = RunCaps {
+        project_skills: Vec::new(),
+        ..caps
+    };
+    let (_, params) = none.spec(RunnerTool::SkillRead).unwrap();
+    assert!(params["properties"].get("source").is_none());
 }

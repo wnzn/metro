@@ -687,6 +687,9 @@ pub struct PostMessage {
     /// Items of this Space tagged with `#` ([`crate::refs`]).
     #[serde(default)]
     refs: Vec<crate::refs::Ref>,
+    /// A skill invoked with this message (`/name`): `{name, source}`.
+    #[serde(default)]
+    skill: Option<crate::project::SkillRef>,
 }
 
 fn default_true() -> bool {
@@ -804,6 +807,7 @@ pub async fn post_message(
             reply_to_agent: body.reply_to_agent,
             defer_decisions: body.defer_decisions,
             refs: body.refs,
+            skill: body.skill,
             ..crate::messages::Outgoing::new(body.text)
         },
     )
@@ -1055,6 +1059,9 @@ pub struct ChatMessage {
     /// `text` ([`crate::refs`]). Never recipients.
     #[serde(default)]
     refs: Vec<crate::refs::Ref>,
+    /// A skill invoked with this message (`/name`): `{name, source}`.
+    #[serde(default)]
+    skill: Option<crate::project::SkillRef>,
 }
 
 /// How a Chat message sent while a turn runs is handled.
@@ -1077,7 +1084,7 @@ impl ChatMessage {
     fn recipients(&self, text: &str) -> ApiResult<Vec<Mention>> {
         if self.save_note {
             Ok(Vec::new())
-        } else if self.invoke_agent {
+        } else if self.invoke_agent || self.skill.is_some() {
             Ok(vec![Mention::Agent])
         } else {
             mentions::resolve(text, &[], false, &[]).map_err(ApiError::bad_request)
@@ -1094,6 +1101,28 @@ pub async fn chat_message(
     let Query(query) = query?;
     let Json(body) = body?;
     let thread = crate::chat_threads::checked(&state, &who, query.thread).await?;
+    // An invoked skill must be enabled for this Chat now; otherwise nothing
+    // is stored and the sender keeps the draft.
+    if let Some(skill) = &body.skill {
+        skill.check()?;
+        if body.save_note {
+            return Err(ApiError::bad_request("a note cannot invoke a skill"));
+        }
+        let uid = who.id.clone();
+        let scope = db(&state, move |db| {
+            Ok(crate::scope::chat_scope_of_user_in(&db.lock(), &uid)?
+                .filter(|c| c.runner_id.is_some())
+                .map(|c| c.scope_id))
+        })
+        .await?;
+        let ok = match &scope {
+            Some(scope) => crate::project::enabled(&state, scope, skill).await.is_ok(),
+            None => false,
+        };
+        if !ok {
+            return Err(crate::project::unavailable_error());
+        }
+    }
     let text = check_message(&state, &who.id, None, &body.text, &body.asset_ids).await?;
     let refs = crate::refs::checked(
         &state,
@@ -1161,6 +1190,7 @@ pub async fn chat_message(
     let (ids, delivery) = (body.asset_ids, body.delivery);
     let meta = MessageMeta {
         refs,
+        skill: body.skill,
         ..MessageMeta::default()
     };
     let place = Place::Personal {

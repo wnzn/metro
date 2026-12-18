@@ -9,7 +9,9 @@
 // nothing is scheduled until Schedule is pressed.
 
 import { cleanup, effect, untracked } from "nsh";
+import { loadErrorText } from "../api/client";
 import { spaces } from "../store";
+import { sentence } from "../ui/titleCase";
 import { Action, Banner, Column, Field, Label, PageHeader, PageLayout, Picker, Row, SegmentedControl, SettingRow, SettingsGroup, Surface, Toggle } from "../ui";
 import type { PickerItem } from "../ui";
 import { ConnectionBanner } from "./Conversation";
@@ -51,6 +53,7 @@ import {
   setDestinationChat,
   setDestinationRoom,
   setDestinationSpace,
+  tasks,
   tasksError,
   tickNow,
   typeZone,
@@ -95,8 +98,10 @@ function Messages() {
             tone="danger"
             variant="inline"
             testID="schedules-error"
-            message={message()}
-            action={<Action testID="schedules-reload" label="Reload" variant="secondary" compact onPress={() => void loadSchedules()} />}
+            /* The list never loaded: a load error. Otherwise an action failed and the list may be stale. */
+            title={tasks() === null ? sentence("Couldn't load scheduled prompts") : undefined}
+            message={tasks() === null ? loadErrorText(message(), "Scheduled Prompts") : message()}
+            action={<Action testID="schedules-reload" label={tasks() === null ? "Try Again" : "Refresh"} variant="secondary" compact onPress={() => void loadSchedules()} />}
           />
         )}
       </If>

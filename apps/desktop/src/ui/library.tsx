@@ -14,8 +14,9 @@ import fileVideoIcon from "./icons/file-video.svg";
 import pauseIcon from "./icons/pause.svg";
 import playIcon from "./icons/play.svg";
 import uploadIcon from "./icons/upload.svg";
+import { Icon } from "./chrome";
 import { fileTypeIcon } from "./fileTypes";
-import { cx, disabledTextClass, popoverClass, popoverItemClass } from "./tokens";
+import { actionDisabledClass, controlHeightClass, cx, disabledTextClass, focusRingClass, popoverClass, popoverItemClass, pressClass, radiusClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
@@ -82,7 +83,7 @@ export function GlyphAction(
 /** A list on one card; its rows draw the lines between them. */
 export function FileList(props: Testable & { children?: JSX.Element }) {
   return (
-    <View class="overflow-hidden rounded-(--radius) border border-border bg-card" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
+    <View class={cx("overflow-hidden border border-border bg-card", radiusClass.card)} testID={props.testID} accessibilityLabel={props.accessibilityLabel}>
       <View class="-mt-px flex-col">{props.children}</View>
     </View>
   );
@@ -128,7 +129,7 @@ export function RowDetail(props: { children?: JSX.Element }) {
 export function ResultCard(props: Testable & { accessibilityLabel: string; onPress: () => void; leading?: JSX.Element; children?: JSX.Element }) {
   return (
     <Button
-      class={cx("flex-row items-start gap-(--space-3) rounded-(--radius) border border-border bg-card px-(--space-4) py-(--space-3) hover:bg-muted/60 active:bg-muted", focusRing)}
+      class={cx("flex-row items-start gap-(--space-3) border border-border bg-card px-(--space-4) py-(--space-3) hover:bg-muted/60 active:bg-muted", radiusClass.card, focusRing)}
       onPress={props.onPress}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
@@ -190,14 +191,14 @@ export function UploadMenu(
       popupClass={cx(popoverClass, "min-w-[260px] max-w-[360px]")}
       trigger={
         <Button
-          class={cx("group flex-row items-center gap-(--space-2) min-h-[32px] rounded-(--radius-sm) px-(--space-3) py-(--space-2)", props.busy ? "bg-muted" : "bg-primary hover:bg-primary-hover active:bg-primary-hover", focusRing)}
+          class={cx("group flex-row items-center justify-center gap-(--space-2) px-(--space-3)", controlHeightClass.default, radiusClass.control, "bg-primary hover:bg-primary-hover active:bg-primary-hover", focusRingClass, pressClass, actionDisabledClass)}
           disabled={props.busy}
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? props.label}
         >
           <MediaGlyphIcon name="upload" tone={props.busy ? "muted" : "primary-foreground"} />
           <Text class={cx("text-(length:--text-sm) font-medium text-primary-foreground", disabledTextClass)}>{props.busy ? props.busyLabel ?? props.label : props.label}</Text>
-          <Text class={cx("text-(length:--text-xs) text-primary-foreground", disabledTextClass)}>▾</Text>
+          <Icon name="chevron-down" size={12} color={props.busy ? "muted" : "on-primary"} />
         </Button>
       }
     >

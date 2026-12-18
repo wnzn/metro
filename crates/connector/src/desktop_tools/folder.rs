@@ -278,6 +278,41 @@ pub fn open_dir_path(path: &Path) -> Result<File, FolderError> {
     Ok(f)
 }
 
+/// Whether the open directory `held` is the one `path` names now (same
+/// device or volume and same inode or file index; `path`'s last component
+/// not followed). Checked after a path was opened, so a folder swapped for
+/// another between a check by path and the open is noticed.
+pub fn is_same_dir(held: &File, path: &Path) -> Result<bool, FolderError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let h = held.metadata().map_err(map_open_err)?;
+        let named = std::fs::symlink_metadata(path).map_err(map_open_err)?;
+        Ok(named.is_dir() && (h.dev(), h.ino()) == (named.dev(), named.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        fn id(f: &File) -> Result<(u32, u32, u32), FolderError> {
+            // SAFETY: a valid open handle and a zeroed out-struct.
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            if unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } == 0 {
+                return Err(map_open_err(io::Error::last_os_error()));
+            }
+            Ok((
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            ))
+        }
+        let named = open_dir_path(path)?;
+        Ok(id(held)? == id(&named)?)
+    }
+}
+
 /// What [`Folder::write`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
@@ -956,6 +991,26 @@ mod tests {
             open_dir_path(&t.path().join("missing")),
             Err(FolderError::NotFound)
         ));
+    }
+
+    #[test]
+    fn an_opened_folder_is_compared_with_what_its_path_names_now() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        std::fs::create_dir(&a).unwrap();
+        let held = open_dir_path(&a).unwrap();
+        assert!(is_same_dir(&held, &a).unwrap());
+        // Swapped for another folder of the same name.
+        std::fs::rename(&a, t.path().join("a-old")).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        assert!(!is_same_dir(&held, &a).unwrap());
+        // Swapped for a link back to the very folder held: still refused.
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir(&a).unwrap();
+            std::os::unix::fs::symlink(t.path().join("a-old"), &a).unwrap();
+            assert!(!is_same_dir(&held, &a).unwrap_or(false));
+        }
     }
 
     #[test]

@@ -485,7 +485,7 @@ test("Settings work without any Space; a personal runner's setup tabs never incl
   await signIn(app, "carol");
   await app.waitFor("id:onboarding");
   await openSettings(app, "runners");
-  await app.waitFor("text:No Other Personal Runners");
+  await app.waitFor("text:No personal runners yet");
   await app.press("id:runner-add-toggle");
   // Not an org admin: organization runners can't be chosen.
   expect(app.enabled("id:runner-visibility:organization")).toBe(false);
@@ -1104,8 +1104,8 @@ test("a late settings answer never lands after sign-out or in the next user's se
   await app.waitFor("id:connect");
   await signIn(app, "bob");
   await openSettings(app, "runners");
-  const noPersonal = "id:runner-list >> text:No Other Personal Runners";
-  const noOrganization = "id:organization-runner-list >> text:No Organization Runners";
+  const noPersonal = "id:runner-list >> text:No personal runners yet";
+  const noOrganization = "id:organization-runner-list >> text:No organization runners";
   await app.waitFor(noPersonal, { timeout: 500 });
   expect(app.shows(noOrganization)).toBe(true);
   expect(rosterReads()).toEqual(["alice", "bob"]);

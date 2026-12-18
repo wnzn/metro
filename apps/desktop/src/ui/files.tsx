@@ -60,7 +60,7 @@ export function FileRow(props: Testable & {
   const icon = () => props.kind === "dir" ? folderIcon : props.kind === "file" ? workspaceFileIcon(props.name) : fileIcon;
   const body = (
     <>
-      <Image src={icon()} fadeDuration={0} accessibilityElementsHidden style={{ width: 18, height: 18, marginTop: 1 }} />
+      <Image src={icon()} fadeDuration={0} accessibilityElementsHidden style={{ width: 16, height: 16 }} />
       <View class="flex-1 min-w-0 flex-col">
         <View class="flex-row items-center gap-(--space-1) min-w-0">
           <Text class={cx(textClass.sm, "min-w-0 shrink", props.kind === "file" || props.kind === "dir" ? "text-foreground" : "text-muted-foreground")}
@@ -75,10 +75,10 @@ export function FileRow(props: Testable & {
   );
   return (
     <If when={props.onPress} else={
-      <View class="flex-row items-start gap-(--space-2) px-(--space-2) py-(--space-1) min-h-[36px]" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>{body}</View>
+      <View class="flex-row items-center gap-(--space-2) px-(--space-2) py-(--space-1) min-h-[36px]" testID={props.testID} accessibilityLabel={props.accessibilityLabel}>{body}</View>
     }>
       <Button
-        class={cx("flex-row items-start gap-(--space-2) rounded-(--radius-md) px-(--space-2) py-(--space-1) min-h-[36px] hover:bg-muted active:bg-muted",
+        class={cx("flex-row items-center gap-(--space-2) rounded-(--radius-md) px-(--space-2) py-(--space-1) min-h-[36px] hover:bg-muted active:bg-muted",
           props.selected && "bg-muted", transitionClass, focusRingClass)}
         onPress={() => props.onPress?.()} testID={props.testID}
         accessibilityLabel={`${props.accessibilityLabel ?? props.name}${props.selected ? ", open" : ""}`}>

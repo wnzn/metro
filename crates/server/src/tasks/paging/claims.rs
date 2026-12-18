@@ -101,6 +101,23 @@ pub(crate) async fn claim(
             );
             job = None;
         }
+        // Project files go only to a claim that says it reads them
+        // (`project_v1`): a runner that restarted older never gets one.
+        if let Some(claimed) = &job
+            && crate::project::is_project_job(&claimed.tool, &claimed.arguments)
+            && !presence.features.project_v1
+        {
+            let _ = jobs.complete_at(
+                &claimer,
+                &spaces,
+                &claimed.id,
+                JobOutcome {
+                    ok: false,
+                    output: "refused at claim: this runner can't read project files".to_owned(),
+                },
+            );
+            job = None;
+        }
         if let Some(job) = &job
             && job.tool == wire::START_JOB
         {

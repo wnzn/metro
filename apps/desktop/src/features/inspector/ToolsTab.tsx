@@ -6,8 +6,9 @@
 import { sentence } from "../../ui/titleCase";
 import { signal, untracked } from "nsh";
 import { ApiError } from "../../api/client";
-import type { McpServer, SpaceCapabilities, WebDevices } from "../../api/inspector";
-import { apiClient, openSettings, sessionGuard, settingsExtensionAvailable } from "../../store";
+import type { CapabilityChange, McpServer, SpaceCapabilities, WebDevices } from "../../api/inspector";
+import { instructionsText, PROJECT_WRITERS, projectReasonText, skippedText } from "../project/ProjectSettings";
+import { apiClient, invalidateComposerSkills, openSettings, sessionGuard, settingsExtensionAvailable } from "../../store";
 import { Action, Badge, Column, Label, Row, Toggle } from "../../ui";
 import { InspectorBody, InspectorNote, InspectorSection, PresenceDot } from "../../ui/inspector";
 import { spaceAccess } from "../meta/state";
@@ -32,20 +33,23 @@ export function SpaceToolsTab(props: {
   const busy = signal<string | null>(null);
   const error = signal<string | null>(null);
   const caps = () => props.caps?.data;
-  const change = async (kind: "mcp_servers" | "skills", name: string, on: boolean) => {
+  const change = (kind: "mcp_servers" | "skills" | "project_skills", name: string, on: boolean) => save(`${kind}:${name}`, { [kind]: { [name]: on } });
+  const save = async (key: string, body: CapabilityChange) => {
     const c = apiClient();
     if (!c || untracked(busy)) return;
     const same = sessionGuard(props.target.spaceId);
     const sid = props.target.spaceId;
-    busy.set(`${kind}:${name}`);
+    busy.set(key);
     error.set(null);
     try {
-      const next = await c.setSpaceCapabilities(sid, { [kind]: { [name]: on } });
+      const next = await c.setSpaceCapabilities(sid, body);
+      // The / list offers only enabled skills: read it again next time.
+      if (same()) invalidateComposerSkills({ spaceId: sid });
       if (same() && props.target.spaceId === sid) props.onSaved(next);
     } catch (e) {
       if (!same()) return;
       error.set(e instanceof ApiError && e.status === 403 ? "Only the Space owner can change this."
-        : e instanceof ApiError && e.status === 409 ? "This Space has too many tools turned off. Turn some back on first."
+        : e instanceof ApiError && e.status === 409 ? "This Space has too many switches turned off. Turn some back on first."
         : "Couldn't save the change. Try again.");
       props.onRetry();
     } finally {
@@ -130,6 +134,44 @@ export function SpaceToolsTab(props: {
                   </Label>
                 </If>
               </InspectorSection>
+            </If>
+            <If when={k().runner ? k().project : null}>
+              {p => (
+                <InspectorSection title="Project" testID="tools-project">
+                  <Label variant="caption" color="muted">{PROJECT_WRITERS.space}</Label>
+                  <If when={p().available ? null : p().reason}>
+                    {why => <Label variant="caption" color="muted" testID="tools-project-unavailable">{projectReasonText(why(), "space")}</Label>}
+                  </If>
+                  <Row align="start" gap={2} testID="tools-project-instructions">
+                    <Column grow gap={1}>
+                      <Label variant="strong" lines={1}>Project Instructions</Label>
+                      <Label variant="caption" color="muted">{instructionsText(p())}</Label>
+                    </Column>
+                    <Switch caps={k()} label="Use Project Instructions in This Space" checked={p().instructionsEnabled}
+                      testID="tools-project-instructions-toggle" busy={busy() !== null}
+                      onChange={on => void save("project_instructions", { project_instructions: on })} />
+                  </Row>
+                  <Each of={p().skills} key={s => s.name}>
+                    {s => (
+                      <Row align="start" gap={2} testID={`tools-project-skill:${s().name}`}>
+                        <Column grow gap={1}>
+                          <Row align="center" gap={2} wrap>
+                            <Label variant="strong" lines={1}>{s().name}</Label>
+                            <Badge tone="neutral" label="Project" />
+                          </Row>
+                          <Label variant="caption" color="muted" lines={3}>{s().description}</Label>
+                        </Column>
+                        <Switch caps={k()} label={`Use the ${s().name} Project Skill in This Space`} checked={s().enabled}
+                          testID={`tools-project-skill-toggle:${s().name}`} busy={busy() !== null}
+                          onChange={on => void change("project_skills", s().name, on)} />
+                      </Row>
+                    )}
+                  </Each>
+                  <Each of={p().skipped} key={s => `${s.name}:${s.reason}`}>
+                    {s => <Label variant="caption" color="warning" testID={`tools-project-skipped:${s().name}`}>{skippedText(s())}</Label>}
+                  </Each>
+                </InspectorSection>
+              )}
             </If>
           </Column>
         )}

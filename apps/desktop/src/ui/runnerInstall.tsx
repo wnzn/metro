@@ -69,7 +69,7 @@ export function RunnerInstall(props: RunnerInstallProps) {
     ? "The workspace is this Space's folder."
     : "Each attached Space has its own folder under spaces/<space id>/ in the workspace.";
   const afterStart = () => props.dedicated ? "Return to this Space's Runner settings to test it."
-    : "Space owners can attach it from Space settings › Runner.";
+    : "Space owners can attach it from Space Settings › Runner.";
   return (
     <Column gap={4}>
       <SegmentedControl testID="runner-install-method" accessibilityLabel="Runner installation method"

@@ -322,6 +322,8 @@ async fn space_scope_requires_membership_and_room_in_that_space() {
         create(&st, "bob", target(&a, LOBBY), t(NOW)),
         Err(ScheduleError::NotFound("no such Space"))
     ));
+    // Checked in the insert's own transaction: nothing was stored.
+    assert!(list_tasks(&st.db, "bob").unwrap().is_empty());
     // A room id that exists, but in another Space.
     assert!(matches!(
         create(&st, "alice", target(&a, &thread), t(NOW)),

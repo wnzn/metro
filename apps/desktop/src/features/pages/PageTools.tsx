@@ -238,12 +238,12 @@ export function PageHistory(props: PageToolProps) {
         }</Each>
       </ScrollArea>}>{v => <>
         <Row gap={2} wrap align="center">
-          <Action compact label="‹ All Versions" variant="ghost" disabled={busy()} onPress={() => { confirm.set(false); version.set(null); }} />
+          <Action compact label="All Versions" leadingIcon="chevron-left" variant="ghost" disabled={busy()} onPress={() => { confirm.set(false); version.set(null); }} />
           <SegmentedControl testID="page-history-tab" accessibilityLabel="Review version" value={tab()} onChange={tab.set}
             options={[{ value: "preview", label: "Preview" }, { value: "changes", label: "Changes" }, { value: "source", label: "Source" }]} />
         </Row>
         <If when={tab() === "preview"}><ScrollArea gap={2}>
-          <Label variant="caption" color="muted">Historical layout only. Live data and actions aren’t available in this preview.</Label>
+          <Label variant="caption" color="muted">Historical layout only. Live data and actions aren't available in this preview.</Label>
           <PageRenderer spec={v().spec} data={null} readOnly />
         </ScrollArea></If>
         <If when={tab() === "changes"}>
@@ -317,7 +317,7 @@ export function PageSettings(props: PageToolProps) {
       <If when={base.can_manage}>
         <If when={base.space_id}>
           <Toggle label="Members Can Edit" checked={members()} onChange={members.set} testID="page-members-edit" disabled={busy()} />
-          <Label variant="caption" color="muted">Editing doesn’t grant permission to delete or manage the page. When off, only the creator and Space owner can edit.</Label>
+          <Label variant="caption" color="muted">Editing doesn't grant permission to delete or manage the page. When off, only the creator and Space owner can edit.</Label>
         </If>
       </If>
       <PagesError message={error()} />

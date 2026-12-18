@@ -19,6 +19,7 @@ export const SEGMENT_LABELS: Record<ContextLabel, { label: string; hint: string;
   base: { label: "Base Prompt", hint: "How Metro behaves here. Org admins can change it.", series: 1 },
   agent: { label: "Agent", hint: "The agent's name, description and instructions.", series: 2 },
   space_context: { label: "Space and Room", hint: "Names, description, members and agents.", series: 3 },
+  project_instructions: { label: "Project Instructions", hint: "AGENTS.md or CLAUDE.md from the runner folder. Anyone who can write there can change it.", series: 8 },
   tools: { label: "Tools", hint: "What the offered tools do, skills and MCP servers.", series: 4 },
   summary: { label: "Earlier Summary", hint: "Older messages, compacted.", series: 5 },
   history: { label: "Messages", hint: "The recent conversation, word for word.", series: 6 },

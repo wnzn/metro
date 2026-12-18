@@ -220,6 +220,58 @@ The switches are in the inspector's **Tools** tab
 ([screenshot](screenshots/inspector-tools.png), a dedicated runner with one
 MCP server that hasn't started yet and two skills).
 
+## Project instructions and skills
+
+**In the source, not released** (planned for Metro 0.7.7). Besides the
+runner's own skills folder, the folder a Space or Chat works in (its
+[chosen folder](#chosen-folders) or default folder) can hold:
+
+- **Project instructions:** the folder's root `AGENTS.md`. If there is no
+  usable `AGENTS.md` (missing, a link, not a regular file, not UTF-8 or
+  unreadable), its root `CLAUDE.md` is used instead. At most 32 KiB of the
+  text is sent to the model; longer text is cut on a character boundary
+  and the model is told how much it got.
+- **Project skills:** `.agents/skills/<name>/SKILL.md` in the folder, with
+  the same layout, front matter, name rules and limits as the runner's
+  skills above. At most 64 are listed.
+
+> **Anyone who can write to the folder can change these.** Unlike the
+> runner's skills folder, which must sit outside every writable working
+> folder, these live inside the working folder. Space members can
+> edit them from the inspector, and runs through
+> `workspace.write`, shell commands and background tasks. Whatever they
+> write is what later runs are told. Turn them off per Space or Chat if
+> that isn't what you want (below).
+
+**How it's read.** The server asks the conversation's own runner with the
+job `project.context`, under the same folder checks as every other job.
+No link is followed anywhere in the path, and only regular entries are
+read. The answer lists the instructions (its name, text, size, whether
+it was cut), the skills (name and description) and anything skipped, as
+a name relative to the folder and one of Metro's fixed reasons (`link`,
+`not_dir`, `not_file`, `not_utf8`, `unreadable`, `invalid_name`,
+`missing_skill_file`, `invalid_front_matter`, `name_mismatch`,
+`too_large`, `too_many`). It never carries the contents of skipped
+entries, absolute paths or system error text. A missing `.agents` folder
+just means no project skills. `skill.read` with `"source": "project"`
+reads from a project skill with the same rules as a runner skill.
+
+**When it's read.** Only from the conversation's own runner, while it's
+online and has announced `project_v1` and `folders_v1`; never from
+another runner or folder. Each read waits at most 10 seconds, and the
+server keeps the result in memory for 30 seconds (10 seconds after a
+failure) for that runner assignment. If the runner is offline, too old,
+slow or can't read the folder, the run goes ahead without project
+instructions and skills, and the model is told why in one line.
+
+**Per Space and per Chat.** Everything starts on. The Space owner can
+turn off the project instructions and each project skill for that Space;
+members can read the state. Your own Chat's switches are yours, in
+[Settings → Personal Chat](settings.md#your-chats-runner-and-tools).
+Switches are kept by name. See [Project instructions and
+skills](spaces.md#project-instructions-and-skills) for what runs get
+and [skill commands](messages.md#skill-commands) for `/name`.
+
 ## Chosen folders
 
 **Since Metro 0.7.5.** A runner serves *assignments*. An
@@ -260,7 +312,14 @@ A folder is allowed only if it:
 - doesn't equal, contain or sit inside a protected folder (below);
 - doesn't equal, contain or sit inside the folder of another assignment on
   the same runner;
-- is inside `folder_roots`, if the operator set it.
+- is inside `folder_roots`, if the operator set it;
+- *in the source, not released:* has a full path without a comma, a double
+  quote or a control character (such as a line break), and is valid
+  UTF-8. Otherwise the refusal is `folder_unsupported`, and folder
+  browsing marks such folders as not choosable. With
+  `METRO_SANDBOX=docker` the runner also refuses to start any container
+  for such a path, so a folder chosen earlier can't be used either.
+  Rename the folder or choose another.
 
 A standalone runner protects the folder its program is in, its config file,
 its skills folder and its [task state
@@ -270,6 +329,13 @@ its workspace is allowed. The desktop's built-in runner protects Metro's
 data folder and its skills folder. A Chat's default lives under the
 protected base, separate from every Space's folder. No assignment can
 choose that default folder, a folder containing it, or a folder within it.
+*In the source, not released:* with `METRO_SANDBOX=docker`, a standalone
+runner also protects the docker daemon's socket locations (from
+`DOCKER_HOST`, `XDG_RUNTIME_DIR` and the usual system paths), so no
+chosen folder can contain the socket and expose it to containers. The
+built-in runner, after opening the folder for a job, checks that what it
+opened is still the folder the path names, and refuses the job if the
+folder was swapped in between.
 
 A folder check refusal has a code and a short message. The overlap refusal
 doesn't name the other assignment or its path.
@@ -321,9 +387,11 @@ A runner says what it can do in each claim: `POST /v1/runner/claim` with
 | `files_v1` | Reports file times and checks a save against changes ([Files](spaces.md#files)) |
 | `folders_v1` | Serves chosen folders and Chats |
 | `chat_unsandboxed_shell` | The operator set the [waiver](#chat-on-an-organization-runner) below |
+| `project_v1` | Reads [project instructions and skills](#project-instructions-and-skills): the `project.context` job and `skill.read` with `source` (in the source, not released) |
 
 `files_v1`, `folders_v1` and `chat_unsandboxed_shell` are available since
-Metro 0.7.5.
+Metro 0.7.5. A runner without `project_v1` gets no project job, and its
+Spaces and Chats run without project instructions and skills.
 
 - **Without `folders_v1`**, a claim gets no job of a Chat or of a Space with
   a chosen folder, and no folder check. Those jobs wait and then fail as

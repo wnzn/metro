@@ -8,11 +8,11 @@ export function MetaSettingsGroups() {
   return (
     <Column gap={3} testID="metro-chat-settings">
       <If when={spaceAccessUnsupported()}>
-        <Label color="muted">This feature needs a newer Metro Server.</Label>
+        <Banner variant="inline" tone="system" message="This feature needs a newer Metro server." />
       </If>
       <If when={spaceAccessError()}>
         <Banner title={spaceAccessError()} tone="danger">
-          <Row><Action compact label="Reload Settings" disabled={spaceAccessBusy()} onPress={() => void loadSpaceAccess()} /></Row>
+          <Row><Action compact label="Try Again" disabled={spaceAccessBusy()} onPress={() => void loadSpaceAccess()} /></Row>
         </Banner>
       </If>
       <If when={spaceAccess()} else={<If when={spaceAccessBusy()}><Label color="muted">Loading…</Label></If>}>

@@ -58,6 +58,9 @@ pub const FEATURE_FILES_V1: &str = "files_v1";
 /// assignment (and Chat scopes): jobs carrying a folder, and the
 /// `folder.check` / `folder.list` jobs.
 pub const FEATURE_FOLDERS_V1: &str = "folders_v1";
+/// The feature name a runner sends when it answers `project.context` and
+/// `skill.read` with `source: "project"` ([`crate::project`]).
+pub const FEATURE_PROJECT_V1: &str = "project_v1";
 /// The runner's operator allows a personal Chat's shell commands and
 /// background tasks on this runner without a Docker sandbox (the runner
 /// config says `chat_unsandboxed_shell: true`). Meaningful for an
@@ -460,6 +463,7 @@ pub struct Features {
     pub tasks_v1: bool,
     pub files_v1: bool,
     pub folders_v1: bool,
+    pub project_v1: bool,
     pub chat_unsandboxed_shell: bool,
 }
 
@@ -469,6 +473,7 @@ impl Features {
         tasks_v1: true,
         files_v1: false,
         folders_v1: false,
+        project_v1: false,
         chat_unsandboxed_shell: false,
     };
     /// What a runner that serves chosen folders sends.
@@ -476,6 +481,15 @@ impl Features {
         tasks_v1: false,
         files_v1: false,
         folders_v1: true,
+        project_v1: false,
+        chat_unsandboxed_shell: false,
+    };
+    /// What a runner that reads project instructions and skills sends.
+    pub const PROJECT: Features = Features {
+        tasks_v1: false,
+        files_v1: false,
+        folders_v1: false,
+        project_v1: true,
         chat_unsandboxed_shell: false,
     };
     /// What a runner whose operator waived the Chat sandbox rule sends.
@@ -483,6 +497,7 @@ impl Features {
         tasks_v1: false,
         files_v1: false,
         folders_v1: false,
+        project_v1: false,
         chat_unsandboxed_shell: true,
     };
 
@@ -493,6 +508,7 @@ impl Features {
         tasks_v1: true,
         files_v1: true,
         folders_v1: true,
+        project_v1: true,
         chat_unsandboxed_shell: false,
     };
 
@@ -502,6 +518,7 @@ impl Features {
             tasks_v1: self.tasks_v1 || other.tasks_v1,
             files_v1: self.files_v1 || other.files_v1,
             folders_v1: self.folders_v1 || other.folders_v1,
+            project_v1: self.project_v1 || other.project_v1,
             chat_unsandboxed_shell: self.chat_unsandboxed_shell || other.chat_unsandboxed_shell,
         }
     }
@@ -516,6 +533,7 @@ impl Features {
                     FEATURE_TASKS_V1 => f.tasks_v1 = true,
                     FEATURE_FILES_V1 => f.files_v1 = true,
                     FEATURE_FOLDERS_V1 => f.folders_v1 = true,
+                    FEATURE_PROJECT_V1 => f.project_v1 = true,
                     FEATURE_CHAT_UNSANDBOXED_SHELL => f.chat_unsandboxed_shell = true,
                     _ => {}
                 }
@@ -534,6 +552,9 @@ impl Features {
         }
         if self.folders_v1 {
             v.push(FEATURE_FOLDERS_V1);
+        }
+        if self.project_v1 {
+            v.push(FEATURE_PROJECT_V1);
         }
         if self.chat_unsandboxed_shell {
             v.push(FEATURE_CHAT_UNSANDBOXED_SHELL);
@@ -1990,7 +2011,11 @@ mod tests {
         assert_eq!(Features::TASKS.to_value(), json!(["tasks_v1"]));
         assert_eq!(
             Features::CURRENT.to_value(),
-            json!(["tasks_v1", "files_v1", "folders_v1"])
+            json!(["tasks_v1", "files_v1", "folders_v1", "project_v1"])
+        );
+        assert_eq!(
+            Features::sanitize(&json!(["project_v1"])),
+            Features::PROJECT
         );
         assert_eq!(
             Features::sanitize(&Features::CURRENT.to_value()),
@@ -2010,6 +2035,7 @@ mod tests {
                 "tasks_v1",
                 "files_v1",
                 "folders_v1",
+                "project_v1",
                 "chat_unsandboxed_shell"
             ])
         );

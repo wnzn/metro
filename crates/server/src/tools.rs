@@ -200,7 +200,7 @@ impl RunnerTool {
             RunnerTool::Check => &[],
             RunnerTool::McpList => &["server"],
             RunnerTool::Mcp => &["server", "name", "arguments"],
-            RunnerTool::SkillRead => &["name", "path"],
+            RunnerTool::SkillRead => &["name", "path", "source"],
         };
         // Which servers a Space allows is checked in
         // [`crate::runner_caps::prepare_call`]; this is the shape only.
@@ -278,10 +278,20 @@ impl RunnerTool {
                     None | Some(Value::Null) => None,
                     Some(v) => Some(check_path(v)?),
                 };
-                Ok(match path {
-                    Some(p) => json!({"name": name, "path": p}),
-                    None => json!({"name": name}),
-                })
+                let mut out = json!({"name": name});
+                if let Some(p) = path {
+                    out["path"] = json!(p);
+                }
+                // Which list ([`crate::project`]); checked against what the
+                // scope enables in [`crate::runner_caps::prepare_call`].
+                match obj.get("source") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s == "runner" || s == "project" => {
+                        out["source"] = json!(s);
+                    }
+                    Some(_) => return Err("`source` must be \"runner\" or \"project\"".into()),
+                }
+                Ok(out)
             }
             RunnerTool::Mcp => {
                 let name = obj
@@ -618,12 +628,19 @@ mod tests {
             json!({}),
             json!({"name": "../x"}),
             json!({"name": "a", "x": 1}),
+            json!({"name": "a", "source": "elsewhere"}),
         ] {
             assert!(
                 RunnerTool::SkillRead.runner_arguments(&bad).is_err(),
                 "{bad}"
             );
         }
+        assert_eq!(
+            RunnerTool::SkillRead
+                .runner_arguments(&json!({"name": "pdf", "source": "project"}))
+                .unwrap(),
+            json!({"name": "pdf", "source": "project"})
+        );
         assert_eq!(RunnerTool::SkillRead.model_name(), "skill_read");
         assert!(RunnerTool::DEFAULT.contains(&RunnerTool::SkillRead));
     }

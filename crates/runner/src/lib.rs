@@ -10,6 +10,8 @@
 //! - [`exec`]: subprocess execution on the host or inside an opt-in docker sandbox.
 //! - [`mcp`]: stdio MCP sessions (initialize, tools/list, tools/call).
 //! - [`caps`]: named MCP servers and skills, and their report to the server.
+//! - [`project`]: project instructions and skills (`project_v1`) of a
+//!   job's folder, read without following links.
 //! - [`tools`]: tool trait, registry and the built-in adapters.
 //! - [`spaces`]: per-Space roots under the base for reusable credentials.
 //! - [`runner`]: the claim/execute/report loop with backoff.
@@ -24,6 +26,7 @@ pub mod confine;
 pub mod exec;
 pub mod folders;
 pub mod mcp;
+pub mod project;
 pub mod runner;
 pub mod spaces;
 pub mod tasks;

@@ -294,7 +294,7 @@ test("narrow Forward handles directory throttling and distinct denials, and Esca
   await app.press("id:forward-target:people");
   await app.waitFor("id:directory-error");
   rateLimit(false);
-  await app.press("label:Retry Search");
+  await app.press("label:Try Again");
   await app.waitFor("id:directory-person:person-1");
   fail("forward_destination_not_found");
   await app.press("id:directory-person:person-1");

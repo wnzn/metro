@@ -112,7 +112,7 @@ test("Chat: Save note with files posts only note intent, even with a literal @ag
 });
 
 for (const noteOnly of [true, false]) {
-  const action = noteOnly ? "Save note" : "Send";
+  const action = noteOnly ? "Save Note" : "Send";
   const button = noteOnly ? "id:save-note" : "id:send";
   test(`Chat: a failed upload tells you to retry ${action} and reuses the uploaded file`, async () => {
     const w = attachmentWorld();

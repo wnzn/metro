@@ -36,7 +36,7 @@ export function NotificationSettings() {
     <SettingsPageLayout testID="notification-settings">
       <PageHeader title="Notifications" subtitle="Choose what Metro tells you about, and how." scope={settingsAccountScope()} />
       <If when={notifyUnsupported()}>
-        <Label color="muted">This feature needs a newer Metro Server.</Label>
+        <Banner variant="inline" tone="system" message="This feature needs a newer Metro server." />
       </If>
       <If when={!notifyUnsupported()}>
         <SettingsGroup title="How">

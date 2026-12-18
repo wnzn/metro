@@ -30,6 +30,20 @@ export function MediaImage(props: Testable & { src: string; onError?: (message: 
   );
 }
 
+/** A player nobody sees: it plays `src` at once (read aloud) and reports its end or failure. */
+export function HiddenPlayer(props: { src: string; onEnd?: () => void; onError?: (message: string) => void }) {
+  return (
+    <Video
+      src={props.src}
+      paused={false}
+      class="absolute h-px w-px opacity-0"
+      accessibilityElementsHidden
+      onEnd={() => props.onEnd?.()}
+      onError={(e: { message?: string }) => props.onError?.(e?.message ?? "")}
+    />
+  );
+}
+
 /** A tagged image inside a message: bounded, its whole picture fitted; pressing it opens it. */
 export function InlineImage(props: Testable & { src: string; onPress: () => void; onError?: () => void }) {
   return (

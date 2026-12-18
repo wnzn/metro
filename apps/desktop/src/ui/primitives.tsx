@@ -24,6 +24,7 @@ import {
   padYClass,
   popoverClass,
   pressClass,
+  radiusClass,
   popoverDangerLabelClass,
   popoverItemClass,
   popoverLabelClass,
@@ -37,6 +38,7 @@ import {
   transitionClass,
 } from "./tokens";
 import type { Space, Tone } from "./tokens";
+import { sentence } from "./titleCase";
 
 type Children = { children?: JSX.Element };
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -337,6 +339,15 @@ const actionIconColor: Record<ActionVariant, IconColor | null> = {
   danger: null,
 };
 
+// A leading icon takes its label's ink.
+const leadingIconColor: Record<ActionVariant, IconColor> = {
+  primary: "on-primary",
+  secondary: "default",
+  ghost: "default",
+  destructive: "danger",
+  danger: "on-primary",
+};
+
 export function Action(
   props: Testable & {
     label: string;
@@ -358,6 +369,8 @@ export function Action(
     edgeAligned?: boolean;
     /** An icon of the app's family before the label (secondary, ghost and destructive only). */
     icon?: IconName;
+    /** A 14-point icon before the label, in the label's own ink (a back link's chevron). Any variant. */
+    leadingIcon?: IconName;
     /** For focus handoffs to this action, such as returning from an inline confirmation. */
     viewRef?: (node: ViewRef) => void;
     /** Consume Escape while this action is focused (e.g. inside an inline confirmation). */
@@ -393,6 +406,9 @@ export function Action(
       </If>
       <If when={props.expanded === undefined && props.icon ? iconColor() : null}>
         {(color) => <Icon name={props.icon!} color={color()} size={props.compact ? 14 : 16} />}
+      </If>
+      <If when={props.leadingIcon}>
+        {(name) => <Icon name={name()} color={leadingIconColor[variant()]} size={14} />}
       </If>
       <Text class={cx(textClass.sm, "font-medium", actionTextClass[variant()], disabledTextClass)}>
         {props.busy ? props.busyLabel ?? props.label : props.label}
@@ -723,7 +739,7 @@ export function ReactionChip(
         <Text class={cx(textClass.xs, "tabular-nums", props.mine ? "font-semibold text-accent-foreground" : "text-muted-foreground")}>{String(props.count)}</Text>
       </If>
       <If when={props.agent}>
-        <Text class={cx(textClass.xs, "font-medium text-tone-agent-foreground")}>agent</Text>
+        <Text class={cx(textClass.xs, "font-medium text-tone-agent-foreground")}>{sentence("agent")}</Text>
       </If>
     </Button>
   );
@@ -1502,7 +1518,7 @@ export function Checkbox(props: Testable & {
   return (
     <BaseCheckbox
       class={cx("self-start max-w-full flex-row items-start gap-(--space-2) rounded-(--radius-sm) py-(--space-1)", controlHeightClass.compact, focusRing, disabledClass)}
-      indicatorClass={cx("size-[18px] shrink-0 items-center justify-center rounded-[4px] border bg-background checked:bg-primary checked:border-primary", controlEdgeClass)}
+      indicatorClass={cx("size-[18px] shrink-0 items-center justify-center border bg-background checked:bg-primary checked:border-primary", radiusClass.xs, controlEdgeClass)}
       indicator={<If when={props.checked}><Icon name="check" color="on-primary" size={14} /></If>}
       checked={props.checked}
       disabled={props.disabled}
@@ -1878,5 +1894,51 @@ export function Drawer(props: Testable & { open: boolean; title: string; onClose
     >
       {props.children}
     </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------- empty state
+
+/**
+ * A centred empty state for a conversation or a list: an optional 44-point
+ * glyph in a muted circle, a title (16/600), one short line (13, muted, at
+ * most 420 wide) and, below, suggestions in a centred row that wraps
+ * (`SuggestionChip`s; they only fill a draft).
+ */
+export function EmptyState(props: { title: string; text?: string; testID?: string; glyph?: IconName; children?: JSX.Element }) {
+  return (
+    <View class="flex-1 flex-col items-center justify-center gap-(--space-3) p-(--space-6)" testID={props.testID}>
+      <If when={props.glyph}>
+        {(name) => (
+          <View class="size-[44px] items-center justify-center rounded-full bg-muted" accessibilityElementsHidden>
+            <Icon name={name()} color="muted" size={20} />
+          </View>
+        )}
+      </If>
+      <View class="flex-col items-center gap-(--space-1) max-w-[420px]">
+        <Text class={cx(textClass.lg, "font-semibold text-foreground")} role="header">
+          {props.title}
+        </Text>
+        <If when={props.text}>
+          <Text class={cx(textClass.sm, "text-muted-foreground text-center")}>{props.text}</Text>
+        </If>
+      </View>
+      <View class="flex-row flex-wrap justify-center gap-(--space-2)">{props.children}</View>
+    </View>
+  );
+}
+
+/** A suggested draft: an outlined pill; pressing it only fills the composer, never sends. */
+export function SuggestionChip(props: Testable & { label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Button
+      class={cx("rounded-full border border-border bg-background px-(--space-3) hover:bg-muted active:bg-muted disabled:opacity-50", controlHeightClass.compact, "items-center justify-center", focusRingClass, pressClass)}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      accessibilityLabel={props.accessibilityLabel ?? `${props.label} (fills the message box)`}
+      testID={props.testID}
+    >
+      <Text class={cx(textClass.sm, "text-foreground")}>{props.label}</Text>
+    </Button>
   );
 }

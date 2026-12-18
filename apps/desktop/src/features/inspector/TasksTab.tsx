@@ -201,7 +201,7 @@ export function TasksTab(props: {
         <If when={stop()?.problem}>
           {p => (
             <Row align="center" wrap gap={2} testID={`task-stop-error:${id()}`}>
-              <Label color="danger" variant="caption">{p().offline ? "Metro didn’t answer the stop request." : "Couldn’t stop this task."}</Label>
+              <Label color="danger" variant="caption">{p().offline ? "Metro didn't answer the stop request." : "Couldn't stop this task."}</Label>
               <Action compact label="Try Again" disabled={!appInUse()} testID={`task-stop-retry:${id()}`} onPress={() => void store.stop(id())} />
             </Row>
           )}
@@ -231,8 +231,8 @@ export function TasksTab(props: {
       <InspectorBody testID="tasks-list">
         <If when={store.problem()}>
           {p => (
-            <InspectorNote testID="tasks-error" title="Couldn’t load background tasks" tone="danger"
-              text={p().status === 403 || p().status === 404 ? `Background tasks aren’t available in this ${where()}.` : p().message}>
+            <InspectorNote testID="tasks-error" title="Couldn't load background tasks" tone="danger"
+              text={p().status === 403 || p().status === 404 ? `Background tasks aren't available in this ${where()}.` : p().message}>
               <Action compact label="Try Again" disabled={store.busy() || !appInUse()} onPress={store.refresh} />
             </InspectorNote>
           )}
@@ -242,7 +242,7 @@ export function TasksTab(props: {
           <InspectorNote title="Looking for that task…" testID="tasks-seeking" />
         </If>
         <If when={store.reveal()?.state === "missing"}>
-          <InspectorNote title="That task isn’t in the list." text="It may no longer be retained." testID="tasks-target-missing" />
+          <InspectorNote title="That task isn't in the list." text="It may no longer be retained." testID="tasks-target-missing" />
         </If>
         <If when={!page() && !store.problem() && !store.reveal()}><InspectorNote title="Loading background tasks…" /></If>
         <If when={page()}>

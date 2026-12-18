@@ -33,11 +33,12 @@ import serverIcon from "./icons/server.svg";
 import settingsIcon from "./icons/settings.svg";
 import stopIcon from "./icons/stop.svg";
 import threadIcon from "./icons/thread.svg";
+import trashIcon from "./icons/trash.svg";
 import volumeIcon from "./icons/volume.svg";
 import moreIcon from "./icons/more.svg";
 import { MediaGlyphIcon } from "./library";
 import type { FileKind } from "./library";
-import { cx, focusRingClass, popoverClass, popoverItemClass, popoverMotion, pressClass, toneSurfaceClass, toneTextClass, transitionClass } from "./tokens";
+import { cx, focusRingClass, popoverClass, popoverItemClass, popoverMotion, pressClass, radiusClass, toneSurfaceClass, toneTextClass, tooltipClass, transitionClass } from "./tokens";
 import type { Tone } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
@@ -68,6 +69,7 @@ const GLYPHS = {
   settings: settingsIcon,
   stop: stopIcon,
   thread: threadIcon,
+  trash: trashIcon,
   volume: volumeIcon,
 } as const;
 
@@ -212,6 +214,8 @@ export function ToolbarIconButton(
     disabled?: boolean;
     /** The popover it opens is up. */
     active?: boolean;
+    /** The ink of the icon while `active`: danger for a control that removes something. */
+    activeTone?: "danger";
     ref?: (node: ViewRef) => void;
   },
 ) {
@@ -227,13 +231,13 @@ export function ToolbarIconButton(
       accessibilityLabel={props.accessibilityLabel}
       tooltip={props.tooltip ? <TooltipText text={props.tooltip} /> : undefined}
     >
-      <ChatGlyph name={props.icon} color={props.active ? "default" : "muted"} />
+      <ChatGlyph name={props.icon} color={props.active ? (props.activeTone ?? "default") : "muted"} />
     </Button>
   );
 }
 
 function TooltipText(props: { text: string }) {
-  return <Text class="rounded-(--radius-sm) bg-popover border border-border px-(--space-2) py-[3px] text-(length:--text-xs) text-popover-foreground">{props.text}</Text>;
+  return <Text class={tooltipClass}>{props.text}</Text>;
 }
 
 // ---------------------------------------------------------------- popovers
@@ -267,7 +271,7 @@ export function AnchoredPopover(
       onCancel={props.onClose}
     >
       <View
-        class="min-h-0 rounded-(--radius) border border-border bg-popover p-[4px] shadow-lg"
+        class={cx(popoverClass, "min-h-0")}
         style={props.bounded ? { maxHeight: Math.min(248, available()) } : undefined}
         role={props.role ?? "dialog"}
         testID={props.testID}
@@ -616,7 +620,7 @@ export function AskAgentChooser(props: Testable & { choices: readonly AskAgentCh
           disabled={props.disabled}
           testID={props.testID}
           accessibilityLabel={props.accessibilityLabel ?? "Choose which agent to ask"}
-          tooltip={<TooltipText text="Choose the agent" />}
+          tooltip={<TooltipText text="Choose the Agent" />}
         >
           <Icon name="chevron-down" size={14} color={props.disabled ? "muted" : props.primary ? "on-primary" : "default"} />
         </Button>
@@ -678,7 +682,7 @@ export function SendButton(props: Testable & { note?: boolean; busy: boolean; di
       tooltip={props.tooltip ? <TooltipText text={props.tooltip} /> : undefined}
     >
       <If when={props.note} else={<ChatGlyph name="send" color={inactive() ? "muted" : "on-primary"} />}>
-        <Text class={cx("text-(length:--text-sm) font-medium", inactive() ? "text-muted-foreground" : "text-secondary-foreground")}>Save note</Text>
+        <Text class={cx("text-(length:--text-sm) font-medium", inactive() ? "text-muted-foreground" : "text-secondary-foreground")}>Save Note</Text>
       </If>
     </Button>
   );
@@ -717,7 +721,7 @@ export function AttachmentNote(props: Testable & { text: string }) {
 
 function FileThumb(props: { kind: FileKind; src?: string | null }) {
   return (
-    <View class="size-[28px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-muted" accessibilityElementsHidden>
+    <View class={cx("size-[28px] shrink-0 items-center justify-center overflow-hidden bg-muted", radiusClass.chip)} accessibilityElementsHidden>
       <If when={props.src} else={<MediaGlyphIcon name={props.kind} size={16} />}>
         {(src) => <Image src={src()} class="w-full h-full" style={{ objectFit: "cover" }} fadeDuration={0} />}
       </If>
@@ -745,7 +749,7 @@ export function StagedFileChip(
         </Text>
       </View>
       <Button
-        class={cx("items-center justify-center size-[24px] rounded-[5px] hover:bg-muted active:bg-muted disabled:opacity-50", focusRing)}
+        class={cx("items-center justify-center size-[24px] hover:bg-muted active:bg-muted disabled:opacity-50", radiusClass.chip, focusRing)}
         disabled={props.busy}
         onPress={props.onRemove}
         testID={props.testID ? `${props.testID}:remove` : undefined}
@@ -771,7 +775,8 @@ export function MessageFileCard(props: Testable & { name: string; detail: string
   return (
     <Button
       class={cx(
-        "flex-row items-center gap-(--space-2) min-w-[180px] max-w-[320px] rounded-(--radius) border border-border bg-card px-(--space-2) py-(--space-1) hover:bg-muted active:bg-muted",
+        "flex-row items-center gap-(--space-2) min-w-[180px] max-w-[320px] border border-border bg-card px-(--space-2) py-(--space-1) hover:bg-muted active:bg-muted",
+        radiusClass.control,
         focusRing,
       )}
       onPress={props.onOpen}
@@ -796,7 +801,7 @@ export function MessageFileCard(props: Testable & { name: string; detail: string
 export function RemovedFileCard(props: Testable) {
   return (
     <View
-      class="flex-row items-center gap-(--space-2) min-w-[180px] rounded-(--radius) border border-dashed border-border px-(--space-2) py-(--space-1)"
+      class={cx("flex-row items-center gap-(--space-2) min-w-[180px] border border-dashed border-border px-(--space-2) py-(--space-1)", radiusClass.control)}
       testID={props.testID}
       accessibilityLabel="File removed"
     >
@@ -806,47 +811,13 @@ export function RemovedFileCard(props: Testable) {
   );
 }
 
-// ---------------------------------------------------------------- empty transcript
-
-/** A conversation with nothing in it yet: a glyph, a line or two, and suggestions that fill the draft. */
-export function EmptyConversation(props: Testable & { glyph: ChatGlyphName; title: string; text?: string; children?: JSX.Element }) {
-  return (
-    <View class="flex-1 flex-col items-center justify-center gap-(--space-3) p-(--space-6)" testID={props.testID}>
-      <View class="size-[44px] items-center justify-center rounded-full bg-muted">
-        <ChatGlyph name={props.glyph} color="muted" size={20} />
-      </View>
-      <Text class="text-(length:--text-md) font-semibold text-foreground" role="header">
-        {props.title}
-      </Text>
-      <If when={props.text}>
-        <Text class="max-w-[420px] text-center text-(length:--text-sm) text-muted-foreground">{props.text}</Text>
-      </If>
-      <View class="flex-row flex-wrap justify-center gap-(--space-2)">{props.children}</View>
-    </View>
-  );
-}
-
-/** A suggestion of the empty conversation: fills the draft, never sends. */
-export function DraftSuggestion(props: Testable & { label: string; onPress: () => void }) {
-  return (
-    <Button
-      class={cx("rounded-full border border-border bg-background px-(--space-3) py-[5px] hover:bg-muted active:bg-muted", focusRing)}
-      onPress={props.onPress}
-      testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel ?? `${props.label} (fills the message box)`}
-    >
-      <Text class="text-(length:--text-sm) text-foreground">{props.label}</Text>
-    </Button>
-  );
-}
-
 // ---------------------------------------------------------------- header
 
 /** A link-sized button that sits on a caption's baseline ("Thread from # lobby"). */
 export function InlineLink(props: Testable & { label: string; onPress: () => void; ref?: (node: ViewRef) => void; leading?: JSX.Element }) {
   return (
     <Button
-      class={cx("flex-row self-start items-center gap-(--space-1) rounded-[3px] px-[2px] hover:bg-muted", focusRing)}
+      class={cx("flex-row self-start items-center gap-(--space-1) px-[2px] hover:bg-muted", radiusClass.chip, focusRing)}
       ref={props.ref}
       onPress={props.onPress}
       testID={props.testID}

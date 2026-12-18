@@ -1,5 +1,6 @@
 import { cleanup, effect, lifecycle, signal, untracked } from "nsh";
 import type { ArchiveKind, ArchivedItem } from "../api/archive";
+import { loadErrorText } from "../api/client";
 import { archiveKey } from "../api/archive";
 import { goPages, spaceGrants } from "../pagesState";
 import { apiClient, mainPlace, openExactChatThread, openExactRoom, openVerifiedSpace, readHostedAccess, sessionGuard, spaces, startupReadGuard } from "../store";
@@ -7,6 +8,7 @@ import { Action, Banner, Label, PageHeader, PageLayout, Row, SettingsGroup, Sett
 import { archiveBusy, archiveProblem, changeArchive } from "./archiveState";
 import { ConnectionBanner } from "./Conversation";
 import { visiblePolling } from "./pages/refresh";
+import { sentence } from "../ui/titleCase";
 
 const groups: { title: string; kinds: readonly ArchiveKind[] }[] = [
   { title: "Threads", kinds: ["thread", "chat_thread"] },
@@ -51,7 +53,7 @@ export function ArchiveView() {
     } catch (error) {
       if (valid()) {
         entries.set([]);
-        listError.set(archiveProblem(error));
+        listError.set(loadErrorText(error, "Archive"));
       }
     } finally {
       if (valid()) {
@@ -111,8 +113,8 @@ export function ArchiveView() {
     <ConnectionBanner />
     <PageLayout width="list" gap={6} testID="archive-page">
       <PageHeader title="Archive" subtitle="Items hidden from your lists. New messages bring archived rooms and threads back." />
-      <If when={listError()}>{message => <Banner tone="danger" variant="inline" message={message()}
-        action={<Action compact label="Retry" onPress={() => void refresh(true)} />} />}</If>
+      <If when={listError()}>{message => <Banner tone="danger" variant="inline" testID="archive-load-error" title={sentence("Couldn't load Archive")} message={message()}
+        action={<Action compact label="Try Again" onPress={() => void refresh(true)} />} />}</If>
       <If when={actionError()}>{message => <Banner tone="danger" variant="inline" message={message()} />}</If>
       <If when={loading()}><Label color="muted">Loading Archive…</Label></If>
       <If when={!loading() && !listError() && !list().length}><Label color="muted" testID="archive-empty">Nothing archived.</Label></If>

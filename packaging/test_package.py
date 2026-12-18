@@ -22,9 +22,8 @@ import package
 MODULE_ICONS = {
     "chrome.tsx": ["check.svg"],
     "activity.tsx": ["check.svg"],
-    "chatControls.tsx": ["send.svg"],
+    "chatControls.tsx": ["send.svg", "trash.svg"],
     "library.tsx": ["play.svg"],
-    "messageDelete.tsx": ["trash.svg"],
     "inspector.tsx": ["inspector/refresh.svg"],
     "brandColor.ts": ["brand-example-color.svg"],
     "fileTypes.ts": ["filetype/pdf.svg"],

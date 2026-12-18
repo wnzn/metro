@@ -191,7 +191,7 @@ test("deleting needs the exact name typed, says what goes, and forgets the Space
   expect(words).toContain("scheduled prompts");
   expect(words).toContain("Space Pages, including page history and drafts");
   expect(words).toContain("detaches its runner");
-  expect(words).toContain("You can’t recover this Space from Trash.");
+  expect(words).toContain("You can't recover this Space from Trash.");
   expect(app.enabled("id:delete-confirm")).toBe(false);
   await app.type("id:delete-space-name", "acme");
   expect(app.enabled("id:delete-confirm")).toBe(false);
@@ -1050,4 +1050,129 @@ test("closing or switching tabs in Space settings asks before discarding unsaved
   await app.press("id:space-unsaved-discard");
   await app.waitFor("id:space-unsaved-guard", { state: "gone" });
   await app.waitFor("id:space-general");
+});
+
+// ---------------------------------------------------------------- project instructions and skills (0.7.7)
+
+const projectCaps = (canManage: boolean, project: Record<string, unknown>) => ({
+  runner: { kind: "dedicated", name: "Laptop", built_in: false, online: true }, reported_at: null,
+  mcp: { available: true, reason: null }, mcp_servers: [], skills: [], skill_issues: [], can_manage: canManage,
+  project: {
+    instructions_enabled: true, available: true, reason: null,
+    instructions: { file: "AGENTS.md", bytes: 40 * 1024, truncated: true },
+    skills: [{ name: "lint", description: "Lint the project.", enabled: true }],
+    skipped: [{ name: "broken", reason: "missing_skill_file" }], ...project,
+  },
+});
+
+test("Space Settings → Runner: the owner switches project instructions and skills; the copy says who can change them", async () => {
+  const w = spaceWorld();
+  let current = projectCaps(true, {});
+  const patches: unknown[] = [];
+  w.network = {
+    [`GET ${BASE}/v1/spaces/acme/capabilities`]: () => ({ status: 200, body: current }),
+    [`PATCH ${BASE}/v1/spaces/acme/capabilities`]: (req: any) => {
+      const body = JSON.parse(req.body);
+      patches.push(body);
+      const p = current.project;
+      current = projectCaps(true, {
+        instructions_enabled: body.project_instructions ?? p.instructions_enabled,
+        skills: p.skills.map((s) => ({ ...s, enabled: body.project_skills?.[s.name] ?? s.enabled })),
+      });
+      return { status: 200, body: current };
+    },
+    ...w.network,
+  };
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-instructions >> text:AGENTS.md at the folder's root · 40 KB · Truncated: runs get the first 32 KB");
+  expect(app.texts().join(" ")).toContain("members through Files, agents through their tools");
+  await app.waitFor("id:space-project-skipped:broken >> text:broken was skipped: it has no SKILL.md.");
+  expect(app.shows("id:space-project-read-only")).toBe(false);
+  await app.press("id:space-project-instructions-toggle");
+  await app.waitUntil(() => patches.length === 1);
+  await app.waitUntil(() => app.enabled("id:space-project-skill-toggle:lint"));
+  await app.press("id:space-project-skill-toggle:lint");
+  await app.waitUntil(() => patches.length === 2);
+  expect(patches).toEqual([{ project_instructions: false }, { project_skills: { lint: false } }]);
+});
+
+test("Space Settings → Runner: members read the project switches; an unavailable folder says why", async () => {
+  const w = spaceWorld();
+  w.network = {
+    [`GET ${BASE}/v1/spaces/acme/capabilities`]: () => ({ status: 200, body: projectCaps(false, {
+      available: false, reason: "runner_offline", instructions: null, skills: [{ name: "lint", description: "", enabled: false }], skipped: [],
+    }) }),
+    ...w.network,
+  };
+  const app = await signIn(w, "bob");
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-unavailable >> text:The runner is offline, so the project folder can't be read right now.");
+  await app.waitFor("id:space-project-read-only");
+  await app.waitFor("id:space-project-instructions-toggle >> text:On");
+  await app.waitFor("id:space-project-skill-toggle:lint >> text:Off");
+  expect(app.shows("text:Not read right now.")).toBe(true);
+});
+
+test("Space Settings → Runner: a 404 on the capabilities read means the Space is gone, not an older server", async () => {
+  const w = spaceWorld();
+  w.network = {
+    [`GET ${BASE}/v1/spaces/acme/capabilities`]: () => ({ status: 404, body: { error: "no such space" } }),
+    ...w.network,
+  };
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-error");
+  expect(app.texts().join(" ")).toContain("This Space isn't available to you anymore.");
+  expect(app.texts().join(" ")).not.toContain("doesn't support");
+});
+
+test("Space Settings → Runner: a capabilities read the server holds for its 10 s runner wait still lands (15 s deadline)", async () => {
+  const w = spaceWorld();
+  w.network = {
+    [`GET ${BASE}/v1/spaces/acme/capabilities`]: () => ({ status: 200, delay: 11_000, body: projectCaps(true, { available: false, reason: "timeout", instructions: null, skills: [], skipped: [] }) }),
+    ...w.network,
+  };
+  const app = await signIn(w, "alice", true);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-loading");
+  await app.clock!.runFor(11_100);
+  await app.waitFor("id:space-project-unavailable >> text:The runner didn't answer in time. Try again in a moment.");
+  expect(app.shows("id:space-project-error")).toBe(false);
+});
+
+test("Space Settings → Runner: a new folder on the same runner reads the project again", async () => {
+  const w = spaceWorld();
+  let revision = "1";
+  let reads = 0;
+  const base = w.network[`GET ${BASE}/v1/*`]!;
+  w.network = {
+    [`GET ${BASE}/v1/spaces/acme/capabilities`]: () => {
+      reads++;
+      return { status: 200, body: projectCaps(true, { instructions: { file: revision === "1" ? "AGENTS.md" : "CLAUDE.md", bytes: 10, truncated: false } }) };
+    },
+    ...w.network,
+    [`GET ${BASE}/v1/*`]: (req: any) => {
+      const answer = base(req) as any;
+      if (new URL(req.url).pathname === "/v1/spaces/acme/runner" && answer?.body?.runner) {
+        return { ...answer, body: { ...answer.body, runner: { ...answer.body.runner, assignment_revision: revision }, assignment_revision: revision } };
+      }
+      return answer;
+    },
+  };
+  const app = await signIn(w);
+  await openSettingsFor(app);
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-instructions >> text:/^AGENTS\\.md/");
+  const before = reads;
+  // The folder (and so the assignment revision) changes; the Runner page reads its assignment again.
+  revision = "2";
+  await app.press("id:space-settings-tab:general");
+  await app.press("id:space-settings-tab:runner");
+  await app.waitFor("id:space-project-instructions >> text:/^CLAUDE\\.md/");
+  expect(reads).toBeGreaterThan(before);
 });

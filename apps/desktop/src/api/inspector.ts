@@ -18,8 +18,8 @@ const enc = encodeURIComponent;
 // ---------------------------------------------------------------- context
 
 /** What one part of the prompt is, as the server labels it. */
-export type ContextLabel = "core" | "base" | "agent" | "space_context" | "tools" | "summary" | "history" | "turn";
-const CONTEXT_LABELS: readonly ContextLabel[] = ["core", "base", "agent", "space_context", "tools", "summary", "history", "turn"];
+export type ContextLabel = "core" | "base" | "agent" | "space_context" | "project_instructions" | "tools" | "summary" | "history" | "turn";
+const CONTEXT_LABELS: readonly ContextLabel[] = ["core", "base", "agent", "space_context", "project_instructions", "tools", "summary", "history", "turn"];
 
 export type ContextBreakdown = {
   /** The model a run started now would use; null when routing picks per message, or nothing can answer. */
@@ -55,6 +55,50 @@ export function parseContext(v: unknown): ContextBreakdown | null {
 export type McpStatus = "configured" | "ok" | "error" | "disabled";
 export type McpServer = { name: string; enabled: boolean; status: McpStatus; toolCount: number; reason: string | null };
 export type Skill = { name: string; description: string; enabled: boolean };
+/** Why the assigned folder's project instructions and skills can't be read now (Metro 0.7.7). */
+export type ProjectReason = "no_runner" | "runner_offline" | "runner_unsupported" | "timeout" | "error";
+const PROJECT_REASONS: readonly ProjectReason[] = ["no_runner", "runner_offline", "runner_unsupported", "timeout", "error"];
+/**
+ * What the runner found in the assigned folder: the root AGENTS.md (or
+ * CLAUDE.md) and `.agents/skills/*`, each on unless the owner turned it off.
+ * Never the instructions' text: only which file, its size and whether it's cut.
+ */
+export type ProjectState = {
+  instructionsEnabled: boolean;
+  available: boolean;
+  reason: ProjectReason | null;
+  instructions: { file: "AGENTS.md" | "CLAUDE.md"; bytes: number; truncated: boolean } | null;
+  skills: Skill[];
+  /** Entries left out, each with one of the runner's fixed reason codes. */
+  skipped: { name: string; reason: string }[];
+};
+
+export function parseProject(v: unknown): ProjectState | null {
+  if (!isRecord(v)) return null;
+  const i = isRecord(v.instructions) ? v.instructions : null;
+  return {
+    instructionsEnabled: v.instructions_enabled !== false,
+    available: v.available === true,
+    reason: PROJECT_REASONS.includes(v.reason as ProjectReason) ? v.reason as ProjectReason : v.available === true ? null : "error",
+    instructions: i && (i.file === "AGENTS.md" || i.file === "CLAUDE.md")
+      ? { file: i.file, bytes: count(i.bytes) ?? 0, truncated: i.truncated === true } : null,
+    skills: Array.isArray(v.skills) ? v.skills.flatMap(s => isRecord(s) && typeof s.name === "string" && s.name ? [{
+      name: s.name.slice(0, 64), description: text(s.description, 600) ?? "", enabled: s.enabled !== false,
+    }] : []) : [],
+    skipped: Array.isArray(v.skipped) ? v.skipped.flatMap(s => isRecord(s) && typeof s.name === "string" && s.name ? [{
+      name: s.name.slice(0, 64), reason: typeof s.reason === "string" ? s.reason.slice(0, 40) : "unreadable",
+    }] : []).slice(0, 100) : [],
+  };
+}
+
+/** The switches a capabilities PATCH takes (Space owner, or the Chat's owner). */
+export type CapabilityChange = {
+  mcp_servers?: Record<string, boolean>;
+  skills?: Record<string, boolean>;
+  project_instructions?: boolean;
+  project_skills?: Record<string, boolean>;
+};
+
 export type SpaceCapabilities = {
   runner: {
     kind: "registered" | "dedicated"; name: string; builtIn: boolean; online: boolean; platform: RunnerPlatform | null; tasks: TaskSupport;
@@ -70,6 +114,8 @@ export type SpaceCapabilities = {
   /** Why the runner's config file can't be used (its servers and skills are off); null when it can. */
   configError: string | null;
   canManage: boolean;
+  /** The assigned folder's instructions and skills; null from a server older than 0.7.7. */
+  project: ProjectState | null;
 };
 
 const MCP_STATUSES: readonly McpStatus[] = ["configured", "ok", "error", "disabled"];
@@ -97,6 +143,7 @@ export function parseCapabilities(v: unknown): SpaceCapabilities | null {
     skillIssues: Array.isArray(v.skill_issues) ? v.skill_issues.length : 0,
     configError: text(v.config_error, 400)?.split(/\r?\n/, 1)[0] || null,
     canManage: v.can_manage === true,
+    project: parseProject(v.project),
   };
 }
 
@@ -233,6 +280,8 @@ export function parseWebDevices(v: unknown): WebDevices | null {
   return { paired: v.devices.length > 0, online: v.devices.some(d => isRecord(d) && d.online === true) };
 }
 
+/** The capabilities view may wait up to 10 seconds for the runner's project folder on the server. */
+export const CAPABILITIES_DEADLINE_MS = 15_000;
 /** The files reads wait up to 12 seconds for the runner on the server. */
 const RUNNER_DEADLINE_MS = 20_000;
 
@@ -253,11 +302,11 @@ export function inspectorApi(request: RequestFn) {
       return parsed(parseContext, await request("GET", `/v1/chat/context${q}`, undefined, signal), "a context breakdown");
     },
     async spaceCapabilities(spaceId: string, signal?: AbortSignal): Promise<SpaceCapabilities> {
-      return parsed(parseCapabilities, await request("GET", `/v1/spaces/${enc(spaceId)}/capabilities`, undefined, signal), "capabilities");
+      return parsed(parseCapabilities, await request("GET", `/v1/spaces/${enc(spaceId)}/capabilities`, undefined, signal, CAPABILITIES_DEADLINE_MS), "capabilities");
     },
-    /** Owner only: turns MCP servers and skills on or off for this Space. */
-    async setSpaceCapabilities(spaceId: string, change: { mcp_servers?: Record<string, boolean>; skills?: Record<string, boolean> }): Promise<SpaceCapabilities> {
-      return parsed(parseCapabilities, await request("PATCH", `/v1/spaces/${enc(spaceId)}/capabilities`, change), "capabilities");
+    /** Owner only: turns MCP servers, skills and the project's instructions and skills on or off for this Space. */
+    async setSpaceCapabilities(spaceId: string, change: CapabilityChange): Promise<SpaceCapabilities> {
+      return parsed(parseCapabilities, await request("PATCH", `/v1/spaces/${enc(spaceId)}/capabilities`, change, undefined, CAPABILITIES_DEADLINE_MS), "capabilities");
     },
     async spaceFiles(spaceId: string, path: string, signal?: AbortSignal): Promise<FileListing> {
       return parsed(parseListing, await request("GET", `/v1/spaces/${enc(spaceId)}/files?path=${enc(path)}`, undefined, signal, RUNNER_DEADLINE_MS), "a folder listing");

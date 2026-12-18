@@ -609,9 +609,9 @@ fn parse_docker(
     let docker_bin = get(env::DOCKER_BIN).unwrap_or_else(|| "docker".into());
 
     let ws = workspace.to_string_lossy();
-    if ws.contains(',') || ws.contains('\n') || workspace.to_str().is_none() {
+    if !metro_runner_ext::chosen::mount_safe(workspace) {
         return err(format!(
-            "{}: workspace path {ws:?} cannot be passed safely to docker --mount (comma/newline/non-UTF-8)",
+            "{}: workspace path {ws:?} cannot be passed safely to docker --mount (comma/quote/control character/non-UTF-8)",
             env::WORKSPACE
         ));
     }
@@ -640,7 +640,11 @@ fn parse_docker(
     })
 }
 
-fn docker_socket_candidates(get: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+/// The docker daemon sockets this runner knows of: the usual system paths,
+/// `DOCKER_HOST` when it names a unix socket, and the rootless socket under
+/// `XDG_RUNTIME_DIR`. Neither the workspace base nor a chosen folder may
+/// contain one.
+pub(crate) fn docker_socket_candidates(get: &impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let mut v = vec![
         PathBuf::from("/var/run/docker.sock"),
         PathBuf::from("/run/docker.sock"),

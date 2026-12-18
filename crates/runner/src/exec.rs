@@ -166,7 +166,7 @@ pub fn prepare_with_env(
             c.env_clear().envs(filtered_env(DOCKER_CLI_ENV_ALLOWLIST));
             // The docker CLI's cwd is irrelevant to the container; use "/".
             c.current_dir("/");
-            let mut a = docker_run_args(d, &name, workspace, exe, args, interactive);
+            let mut a = docker_run_args(d, &name, workspace, exe, args, interactive)?;
             if !extra.is_empty() {
                 // Before `--entrypoint exe image args…`.
                 let at = a
@@ -265,7 +265,7 @@ fn prepare_sh(
                     env: &["TERM=dumb", "METRO_SPACE_ROOT=/workspace"],
                     labels,
                 },
-            );
+            )?;
             if network {
                 // Only tasks use the daemon's default network. They create
                 // first and wait for a second durable release before start.
@@ -306,7 +306,8 @@ pub struct Mount<'a> {
     pub labels: &'a [String],
 }
 
-/// The exact `docker run` argument list. Public for tests/docs.
+/// The exact `docker run` argument list. Public for tests/docs. Fails when
+/// `workspace` can't be one `--mount` value (see [`docker_args`]).
 pub fn docker_run_args(
     d: &DockerSandbox,
     name: &str,
@@ -314,7 +315,7 @@ pub fn docker_run_args(
     exe: &str,
     args: &[String],
     interactive: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, ExecError> {
     docker_args(
         d,
         name,
@@ -331,6 +332,10 @@ pub fn docker_run_args(
     )
 }
 
+/// `docker run` arguments mounting only `workspace`. Fails closed when the
+/// path isn't UTF-8 or holds `,`, `"` or a control character: inside the
+/// comma-separated `--mount` value such a path could add options, a second
+/// `source=` among them, and mount another folder.
 pub fn docker_args(
     d: &DockerSandbox,
     name: &str,
@@ -338,7 +343,14 @@ pub fn docker_args(
     exe: &str,
     args: &[String],
     mount: Mount<'_>,
-) -> Vec<String> {
+) -> Result<Vec<String>, ExecError> {
+    if !metro_runner_ext::chosen::mount_safe(workspace) {
+        return Err(ExecError::Spawn(
+            "the folder's path can't be passed safely to the docker sandbox (comma, quote, \
+             control character or non-UTF-8)"
+                .into(),
+        ));
+    }
     let interactive = mount.interactive;
     let mut v: Vec<String> = vec!["run".into(), "--rm".into()];
     if interactive {
@@ -403,7 +415,7 @@ pub fn docker_args(
     }
     v.extend(["--entrypoint".into(), exe.to_owned(), d.image.clone()]);
     v.extend(args.iter().cloned());
-    v
+    Ok(v)
 }
 
 /// Owns a spawned child; kills it (and its container) on drop unless reaped.
@@ -990,7 +1002,8 @@ mod tests {
             user: "65534:65534".into(),
             tmpfs_size: "64m".into(),
         };
-        let a = docker_run_args(&d, "n", Path::new("/w"), "cargo", &["check".into()], false);
+        let a =
+            docker_run_args(&d, "n", Path::new("/w"), "cargo", &["check".into()], false).unwrap();
         let j = a.join(" ");
         for must in [
             "--rm",
@@ -1016,8 +1029,57 @@ mod tests {
         let img_pos = a.iter().position(|s| s == &d.image).unwrap();
         assert_eq!(&a[img_pos + 1..], &["check".to_string()]);
         assert!(
-            docker_run_args(&d, "n", Path::new("/w"), "x", &[], true).contains(&"-i".to_string())
+            docker_run_args(&d, "n", Path::new("/w"), "x", &[], true)
+                .unwrap()
+                .contains(&"-i".to_string())
         );
+    }
+
+    #[test]
+    fn a_path_that_could_change_the_mount_is_refused_for_every_container() {
+        let d = DockerSandbox {
+            docker_bin: "docker".into(),
+            image: "img@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                .into(),
+            memory: "512m".into(),
+            cpus: "1".into(),
+            pids: 64,
+            user: "65534:65534".into(),
+            tmpfs_size: "64m".into(),
+        };
+        let sandbox = Sandbox::Docker(d.clone());
+        for bad in [
+            "/srv/a/p,source=/srv/metro/spaces/victim",
+            "/srv/a/q\"x",
+            "/srv/a/n\nl",
+            "/srv/a/c\rr",
+        ] {
+            let w = Path::new(bad);
+            assert!(
+                matches!(
+                    docker_run_args(&d, "n", w, "x", &[], false),
+                    Err(ExecError::Spawn(_))
+                ),
+                "{bad:?}"
+            );
+            assert!(
+                prepare(&["x".into()], w, &sandbox, true).is_err(),
+                "{bad:?}"
+            );
+            assert!(prepare_shell("id", w, &sandbox).is_err(), "{bad:?}");
+            assert!(
+                prepare_task("id", w, &sandbox, "t", "i").is_err(),
+                "{bad:?}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let w = Path::new(std::ffi::OsStr::from_bytes(b"/srv/\xff"));
+            assert!(docker_run_args(&d, "n", w, "x", &[], false).is_err());
+        }
+        // Without docker there is no mount to change.
+        assert!(prepare_shell("id", Path::new("/srv/a,b"), &Sandbox::None).is_ok());
     }
 
     #[test]
@@ -1057,7 +1119,9 @@ mod tests {
             &[d.image.clone(), "-c".into(), "echo hi".into()]
         );
         // Check and MCP stay read-only.
-        let ro = docker_run_args(&d, "n", Path::new("/w"), "x", &[], false).join(" ");
+        let ro = docker_run_args(&d, "n", Path::new("/w"), "x", &[], false)
+            .unwrap()
+            .join(" ");
         assert!(ro.contains("target=/workspace,readonly"));
     }
 

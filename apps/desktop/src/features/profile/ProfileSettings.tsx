@@ -9,6 +9,7 @@ import { Clipboard, effect, signal, untracked } from "nsh";
 import { Action, ActionBar, Banner, Column, compactWidth, Field, Label, PageHeader, SettingsPageLayout, SettingsStack, Row, SettingRow, SettingsGroup } from "../../ui";
 import { MAX_AVATAR_BYTES, MAX_BIO, MAX_DISPLAY_NAME } from "../../api/profile";
 import { me } from "../../store";
+import { sentence } from "../../ui/titleCase";
 import { settingsAccountScope } from "../../settings";
 import { PersonAvatar } from "./PersonAvatar";
 import {
@@ -155,8 +156,9 @@ function Status() {
             variant="inline"
             testID="profile-error"
             tone="danger"
+            title={sentence("Couldn't load your profile")}
             message={message()}
-            action={<Action testID="profile-retry" label="Try Again" onPress={() => void loadMyProfile()} />}
+            action={<Action compact testID="profile-retry" label="Try Again" onPress={() => void loadMyProfile()} />}
           />
         )}
       </If>

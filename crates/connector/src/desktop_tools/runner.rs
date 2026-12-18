@@ -723,15 +723,22 @@ fn job_folder(spec: &Spec, sid: &str, choice: &Choice<'_>) -> Result<(File, Path
             protected: &protected,
             roots: roots.as_deref(),
         };
-        chosen::recheck(p, sid, &limits, &others).map_err(|r| {
+        let unusable = |why: &str| {
             format!(
-                "the folder chosen for this {what} on this computer can't be used: {} Choose \
-                 another one, or go back to the default, in its settings.",
-                r.message
+                "the folder chosen for this {what} on this computer can't be used: {why} Choose \
+                 another one, or go back to the default, in its settings."
             )
-        })?;
+        };
+        chosen::recheck(p, sid, &limits, &others).map_err(|r| unusable(&r.message))?;
+        // Then opened, checked by path again and compared: the handle the
+        // job uses is the folder that passed the check, even if a part of
+        // its path was swapped for a link in between.
         let f = folder::open_dir_path(p)
             .map_err(|e| format!("the folder chosen for this {what} on this computer: {e}"))?;
+        chosen::recheck(p, sid, &limits, &others).map_err(|r| unusable(&r.message))?;
+        if !folder::is_same_dir(&f, p).unwrap_or(false) {
+            return Err(unusable("It changed while Metro was opening it."));
+        }
         return Ok((f, p.to_path_buf()));
     }
     // A Space or a Chat that chose nothing works in its own default folder
@@ -2063,7 +2070,15 @@ enum Call {
     Shell(shell::Request),
     Mcp(String),
     TaskStart(metro_runner_ext::tasks::StartArgs),
+    /// `project.context` (`project_v1`).
+    Project,
+    /// `skill.read` with `source: "project"`.
+    ProjectSkill,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
 
 async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, String) {
     // Protocol 2: every job names its Space. No Space, or one that can't be
@@ -2092,6 +2107,12 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
             Some(m) => metro_runner_ext::tasks::StartArgs::parse(m).map(Call::TaskStart),
             None => Err("arguments must be a JSON object".into()),
         },
+        metro_runner_ext::project::CONTEXT_JOB => {
+            args::<NoArgs>(&job.arguments).map(|_| Call::Project)
+        }
+        // A project skill lives in the job's folder: checked and opened
+        // below, like a file job.
+        "skill.read" if runner_ext::is_project_skill(&job.arguments) => Ok(Call::ProjectSkill),
         "skill.read" => {
             let s = spec.clone();
             let a = job.arguments.clone();
@@ -2167,6 +2188,11 @@ async fn execute(spec: &Spec, job: &Job, stop: watch::Receiver<bool>) -> (bool, 
             in_folder(dir, move |ws| super::worker::run_tool(ws, &tool, p)).await
         }
         Call::Write(a) => in_folder(dir, move |ws| write_tool(ws, &a)).await,
+        Call::Project => in_folder(dir, runner_ext::project_context).await,
+        Call::ProjectSkill => {
+            let a = job.arguments.clone();
+            in_folder(dir, move |ws| runner_ext::project_skill_read(ws, &a)).await
+        }
         Call::Mcp(tool) => {
             let s = spec.clone();
             let file = tokio::task::spawn_blocking(move || ext_inputs(&s).0)
@@ -2644,6 +2670,22 @@ mod tests {
         assert!(!ok);
         assert!(out.contains("folder chosen for this Space"), "{out}");
         assert!(!default.join("c.txt").exists());
+        // A path that could rewrite a sandbox mount: refused here too.
+        let comma = chosen::canonical(t.path())
+            .unwrap()
+            .join("p,source=")
+            .join("x");
+        std::fs::create_dir_all(&comma).unwrap();
+        let (ok, out) = call_in(
+            &s,
+            "workspace.write",
+            json!({"path": "c.txt", "content": "c"}),
+            Some(&comma),
+            false,
+        )
+        .await;
+        assert!(!ok && out.contains("comma"), "{out}");
+        assert!(!comma.join("c.txt").exists() && !default.join("c.txt").exists());
         // No folder in the job: the default again.
         let (ok, out) = call(&s, "workspace.list", json!({"path": "notes"})).await;
         assert!(ok && out.contains("a.md"), "{out}");
@@ -3025,6 +3067,106 @@ mod tests {
         assert!(!ok && out.contains(CONFLICT_MARKER), "{out}");
         let (_, out) = call(&s, "workspace.read", json!({"path": "f.txt"})).await;
         assert_eq!(out, "mine");
+    }
+
+    #[tokio::test]
+    async fn project_context_and_project_skills_run_in_the_job_folder_only() {
+        let t = tempfile::tempdir().unwrap();
+        let s = spec(t.path());
+        let default = spaces_path(&s.root_path, "http://127.0.0.1:9", "alice").join("s-a");
+        // The default folder exists once a job ran in it.
+        let (ok, out) = call(
+            &s,
+            "workspace.write",
+            json!({"path": "AGENTS.md", "content": "default rules"}),
+        )
+        .await;
+        assert!(ok, "{out}");
+        assert!(default.join("AGENTS.md").is_file());
+        let chosen = chosen::canonical(t.path()).unwrap().join("project");
+        let skill = chosen.join(".agents/skills/review");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(chosen.join("CLAUDE.md"), "chosen rules").unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: review\ndescription: Review it.\n---\n# Review steps",
+        )
+        .unwrap();
+        // A file outside the job's folder, next to it.
+        std::fs::write(t.path().join("outside.md"), "SECRET-OUTSIDE").unwrap();
+
+        let (ok, out) = call(&s, "project.context", json!({})).await;
+        assert!(ok, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["instructions"]["text"], "default rules");
+        assert_eq!(v["skills"], json!([]));
+
+        let (ok, out) = call_in(&s, "project.context", json!({}), Some(&chosen), false).await;
+        assert!(ok, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "instructions": {"file": "CLAUDE.md", "text": "chosen rules", "bytes": 12, "truncated": false},
+                "skills": [{"name": "review", "description": "Review it."}],
+                "skipped": [],
+            })
+        );
+        assert!(!out.contains(&*chosen.to_string_lossy()));
+        let (ok, _) = call_in(&s, "project.context", json!({"x": 1}), Some(&chosen), false).await;
+        assert!(!ok);
+
+        let read = |args: Value, folder: Option<PathBuf>| {
+            let s = &s;
+            async move { call_in(s, "skill.read", args, folder.as_deref(), false).await }
+        };
+        let (ok, out) = read(
+            json!({"name": "review", "source": "project"}),
+            Some(chosen.clone()),
+        )
+        .await;
+        assert!(ok && out.ends_with("# Review steps"), "{out}");
+        // Not in the default folder.
+        let (ok, out) = read(json!({"name": "review", "source": "project"}), None).await;
+        assert!(!ok && out.contains("no project skill"), "{out}");
+        for bad in [
+            json!({"name": "review", "source": "project", "path": "../../../../outside.md"}),
+            json!({"name": "review", "source": "project", "path": "/etc/passwd"}),
+            json!({"name": "..", "source": "project"}),
+            json!({"name": "review", "source": "other"}),
+        ] {
+            let (ok, out) = read(bad.clone(), Some(chosen.clone())).await;
+            assert!(!ok && !out.contains("SECRET"), "{bad}: {out}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(t.path().join("outside.md"), skill.join("leak.md")).unwrap();
+            let (ok, out) = read(
+                json!({"name": "review", "source": "project", "path": "leak.md"}),
+                Some(chosen.clone()),
+            )
+            .await;
+            assert!(!ok && !out.contains("SECRET"), "{out}");
+            std::fs::remove_file(chosen.join("CLAUDE.md")).unwrap();
+            std::os::unix::fs::symlink(t.path().join("outside.md"), chosen.join("AGENTS.md"))
+                .unwrap();
+            std::os::unix::fs::symlink(&skill, chosen.join(".agents/skills/alias")).unwrap();
+            let (ok, out) = call_in(&s, "project.context", json!({}), Some(&chosen), false).await;
+            assert!(ok, "{out}");
+            assert!(!out.contains("SECRET"), "{out}");
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["instructions"], Value::Null);
+            assert_eq!(
+                v["skipped"],
+                json!([{"name": "AGENTS.md", "reason": "link"}, {"name": "alias", "reason": "link"}])
+            );
+            let (ok, out) = read(
+                json!({"name": "alias", "source": "project"}),
+                Some(chosen.clone()),
+            )
+            .await;
+            assert!(!ok, "{out}");
+        }
     }
 
     #[tokio::test]

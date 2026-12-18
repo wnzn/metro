@@ -687,10 +687,10 @@ test("Transient draft data failure retries only the preview", async () => {
   await app.press("id:new-page");
   await app.type("id:page-prompt", "Build a page");
   await app.press("id:page-generate");
-  await app.waitFor("label:Retry preview");
+  await app.waitFor("label:Try Again");
   f.state.previewError = "";
   f.state.answer = "Recovered preview data";
-  await app.press("label:Retry preview");
+  await app.press("label:Try Again");
   await app.waitFor("text:Recovered preview data");
   expect(f.calls("/drafts", "POST")).toHaveLength(1);
   expect(f.calls("/drafts/pgd_1/data", "POST")).toHaveLength(2);
@@ -1176,7 +1176,7 @@ test("Settings rename, history restore, delete and undelete preserve version che
   await jump(app);
   await menu(app, "page-settings");
   expect(text(app)).toContain("Everyone in Acme can view.");
-  expect(text(app)).toContain("Editing doesn’t grant permission to delete or manage");
+  expect(text(app)).toContain("Editing doesn't grant permission to delete or manage");
   await app.clear("id:page-setting-title");
   await app.type("id:page-setting-title", "Renamed dashboard");
   await app.press("id:page-members-edit");

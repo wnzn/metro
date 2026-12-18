@@ -321,6 +321,7 @@ export function Inspector(props: { place: InspectorPlace }) {
     return untracked(watchRuns);
   });
 
+  const unsupported = (v: { state: string; problem?: { status: number | null } } | null | undefined) => v?.state === "error" && v.problem?.status === 404;
   const stripFacts = () => {
     const f = facts();
     // A phone-width window keeps the strip on one line with shorter words; the spoken label stays whole.
@@ -329,7 +330,9 @@ export function Inspector(props: { place: InspectorPlace }) {
     if (f.context) {
       const c = context.value()?.data;
       const p = c ? contextPercent(c) : null;
-      out.push({ key: "context", text: p === null ? "Context –" : `Context ${p}%`, label: p === null ? sentence("context not known") : sentence(`context ${p}% used`) });
+      // While it loads (or after another failure) the fact is omitted; only a server without it says N/A.
+      if (p !== null) out.push({ key: "context", text: `Context ${p}%`, label: sentence(`context ${p}% used`) });
+      else if (unsupported(context.value())) out.push({ key: "context", text: "Context N/A", label: sentence("context not available on this server") });
     }
     if (f.runs) {
       const n = activeRuns();
@@ -342,7 +345,8 @@ export function Inspector(props: { place: InspectorPlace }) {
     }
     if (f.tokens) {
       const today = usage.value()?.data?.today;
-      out.push({ key: "tokens", text: today ? `${tokensText(today)} tokens${narrow ? "" : " today"}` : narrow ? "Tokens –" : "Tokens today –", label: today ? sentence(`${tokensText(today)} tokens today`) : sentence("tokens today not known") });
+      if (today) out.push({ key: "tokens", text: `${tokensText(today)} tokens${narrow ? "" : " today"}`, label: sentence(`${tokensText(today)} tokens today`) });
+      else if (unsupported(usage.value())) out.push({ key: "tokens", text: narrow ? "Tokens N/A" : "Tokens today N/A", label: sentence("tokens today not available on this server") });
     }
     if (f.presence) {
       if (room()) {

@@ -1,8 +1,8 @@
-import { effect, signal, untracked } from "nsh";
+import { computed, effect, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
 import type { RegisteredRunner, SpaceRunner } from "../../api/client";
 import { runnerPlatformLabel } from "../runnerPlatformLabel";
-import { activeRoom, activeSpaceId, apiClient, mainPlace, me, openSettings } from "../../store";
+import { activeRoom, activeSpaceId, apiClient, invalidateComposerSkills, mainPlace, me, openSettings } from "../../store";
 import { Action, Badge, Banner, Column, compactWidth, ConfirmInline, ConnectionItem, DataTable, Disclosure, Field, Label, MoreMenu, PageHeader, SettingsPageLayout, Row, SettingRow, SettingsGroup } from "../../ui";
 import { DirectorySearch } from "../dms/DirectorySearch";
 import { LocalToolsCard } from "../localtools/LocalToolsCard";
@@ -11,6 +11,7 @@ import { localToolsBusy, localToolsError, localToolsNotice } from "../localtools
 import { profileName } from "../profile/profileState";
 import { TokenReveal } from "../TokenReveal";
 import { SpaceShellSection } from "../shellPolicy/ShellPolicySettings";
+import { SpaceProjectGroup } from "../project/ProjectSettings";
 import { RunnerFolderRow } from "./FolderRow";
 import { createFolderController } from "./folderState";
 import { TEST_RUNNER_DESCRIPTION, TEST_RUNNER_LABEL, TestRunnerAction } from "./TestRunner";
@@ -128,6 +129,20 @@ export function RunnerPage() {
   const sameRoom = () => mainPlace() === "space" && activeSpaceId() === spaceSettingsFor() ? activeRoom() : null;
   const showLocalFeedback = () => isSettingsOwner() && runnerAdvanced();
   const reveal = dedicatedRevealIsCurrent;
+  // Which runner, assignment and folder serve the Space: a change re-reads its project and its / skills.
+  const assignmentKey = computed(() => {
+    const r = runner();
+    if (r === undefined) return null;
+    return JSON.stringify([r?.kind ?? null, r?.kind === "registered" ? r.id : r?.name ?? null, r?.assignmentRevision ?? null, runnerSnapshot()?.folderView ?? null]);
+  });
+  let lastAssignment: string | null = null;
+  effect(() => {
+    const key = assignmentKey();
+    const sid = spaceSettingsFor();
+    if (key === null || !sid) return;
+    if (lastAssignment !== null && lastAssignment !== key) untracked(() => invalidateComposerSkills({ spaceId: sid }));
+    lastAssignment = key;
+  });
   return (
     <SettingsPageLayout testID="space-runner" footer={
       !reveal() && (runnerError() || runnerInventoryError() || runnerNotice() || (showLocalFeedback() && (localToolsError() || localToolsNotice()))) ? <Column gap={2}>
@@ -173,6 +188,12 @@ export function RunnerPage() {
             </If>
           </SettingsGroup>
           <SpaceShellSection />
+          {/* Read again for another Space, runner, assignment or folder. */}
+          <If when={runner() ? spaceSettingsFor() : null}>
+            {(sid) => <Each of={[{ sid: sid(), assignment: assignmentKey() }]} key={(k) => `${k.sid}\u0001${k.assignment}`}>
+              {(k) => <SpaceProjectGroup spaceId={k().sid} />}
+            </Each>}
+          </If>
           <ChooseRunner />
           <If when={isSettingsOwner()}>
             <Disclosure title={desktopOnly.builtInRunner() ? "Advanced: Dedicated Token and Local Tools" : "Advanced: Dedicated Token"} testID="space-runner-advanced" open={runnerAdvanced()} onToggle={setRunnerAdvanced}>

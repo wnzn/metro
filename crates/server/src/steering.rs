@@ -150,13 +150,20 @@ impl Drop for Inbox {
 /// Renders a delivered message as the run's user turn.
 pub type Render = Arc<dyn Fn(&Event) -> Message + Send + Sync>;
 
+/// [`Render`] for steered messages, which may need a runner first (a skill
+/// the person invoked, [`crate::project`]). `None`: it can't be delivered
+/// (its skill couldn't be loaded); it is handed back before its marker is
+/// written, and its own run start says why.
+pub type SteerRender =
+    Arc<dyn Fn(Event) -> futures::future::BoxFuture<'static, Option<Message>> + Send + Sync>;
+
 /// The hook that delivers a turn's steering.
 pub struct Steer {
     state: AppState,
     inbox: Arc<Inbox>,
     /// The running turn, as its `steered` markers name it.
     turn: Activity,
-    render: Render,
+    render: SteerRender,
     /// The run's fetch provenance: a delivered message's URLs join it.
     provenance: Option<Arc<crate::web_tools::Provenance>>,
     /// Delivered so far: where in the model's history each goes, and what.
@@ -168,7 +175,7 @@ impl Steer {
         state: &AppState,
         inbox: Arc<Inbox>,
         turn: &Activity,
-        render: Render,
+        render: SteerRender,
         provenance: Option<Arc<crate::web_tools::Provenance>>,
     ) -> Self {
         Self {
@@ -208,7 +215,7 @@ impl Steer {
         let event = accepted?;
         let _ = offer.taken.send(());
         if let Some(p) = &self.provenance {
-            p.add_text(&event.text);
+            p.add_message(&event);
         }
         Some(event)
     }
@@ -290,6 +297,28 @@ fn deliver(
     }
 }
 
+/// The message `id` at `place` as it is now, read without any check or
+/// marker: [`deliver`] checks it again when it is taken. Messages are never
+/// edited, so what was rendered is what is taken.
+fn peek(db: &crate::db::Db, place: &Place, id: i64) -> anyhow::Result<Option<Event>> {
+    use rusqlite::OptionalExtension;
+    let conn = db.lock();
+    match place {
+        Place::Chat { user, thread } => Ok(conn
+            .prepare(
+                "SELECT id, kind, actor, actor_id, text, mentions, audience, activity, created_at
+                 FROM personal_events
+                 WHERE id = ?1 AND user_id = ?2 AND thread_id IS ?3 AND kind = 'message'",
+            )?
+            .query_row(rusqlite::params![id, user, thread], crate::db::row_event)
+            .optional()?),
+        Place::Room { space, room, .. } => {
+            Ok(crate::replies::event_in(&conn, space, room, id)?
+                .filter(|e| e.kind == kind::MESSAGE))
+        }
+    }
+}
+
 /// `history` with each delivered message at its place: `delivered` in the
 /// order delivered, each position counted in the history without them.
 fn with_delivered(
@@ -323,8 +352,26 @@ impl AgentHook for Steer {
             let mut delivered = self.delivered.lock().await;
             let at = request.chat_history.len();
             for offer in self.inbox.take() {
-                if let Some(message) = self.accept(offer).await {
-                    delivered.push((at, Arc::new((self.render)(&message))));
+                // Rendered before it is taken: one that can't be (its skill
+                // didn't load) is handed back with no marker written.
+                let (place, id) = (self.inbox.place.clone(), offer.event_id);
+                let peeked = self
+                    .state
+                    .db
+                    .call(move |db| peek(db, &place, id))
+                    .await
+                    .unwrap_or_else(|e| {
+                        crate::db::log_append_error(&e, "reading a steered message");
+                        None
+                    });
+                let Some(peeked) = peeked else {
+                    continue;
+                };
+                let Some(message) = (self.render)(peeked).await else {
+                    continue;
+                };
+                if self.accept(offer).await.is_some() {
+                    delivered.push((at, Arc::new(message)));
                 }
             }
             if delivered.is_empty() {

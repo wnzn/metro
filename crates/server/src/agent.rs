@@ -381,6 +381,51 @@ impl TurnKey {
 
 /// `e` as a user turn: Metro's context part, then the untrusted text.
 fn user_turn(e: &Event, key: &TurnKey) -> Message {
+    user_turn_with(e, key, None)
+}
+
+/// A skill the person invoked with the message a turn answers
+/// ([`crate::project::SkillRef`]), with its SKILL.md for that turn only.
+pub(crate) struct Invoked {
+    skill: crate::project::SkillRef,
+    body: Result<String, crate::project::SkillFailure>,
+}
+
+/// The skill `e` invoked, read from the scope's runner now (still enabled,
+/// within the bound). `None` when it invoked none.
+async fn invoked_skill(state: &AppState, scope: Option<&str>, e: &Event) -> Option<Invoked> {
+    if e.kind != kind::MESSAGE {
+        return None;
+    }
+    let skill = e.meta.skill.clone()?;
+    let max = state.config.limits.max_tool_output_to_model;
+    let body = match scope {
+        Some(scope) => crate::project::load_skill(state, scope, &skill, max).await,
+        None => Err(crate::project::SkillFailure::NoRunner),
+    };
+    Some(Invoked { skill, body })
+}
+
+impl Invoked {
+    /// Why the run fails when the skill couldn't be loaded: shown in the
+    /// conversation, naming the skill and the reason. The model never
+    /// answers without the skill the person asked for.
+    fn failure(&self) -> Option<String> {
+        let why = self.body.as_ref().err()?.text();
+        Some(truncate(
+            &format!(
+                "The {} skill /{} couldn't be loaded: {why}.",
+                self.skill.source.as_str(),
+                self.skill.name
+            ),
+            2_000,
+        ))
+    }
+}
+
+/// [`user_turn`], with an invoked skill's SKILL.md as a delimited, labelled
+/// part after the text. History keeps only the skill's name.
+fn user_turn_with(e: &Event, key: &TurnKey, invoked: Option<&Invoked>) -> Message {
     let mut meta = json!({
         "turn_key": key.0,
         "event_id": e.id,
@@ -395,12 +440,36 @@ fn user_turn(e: &Event, key: &TurnKey) -> Message {
     if let Some(r) = e.meta.refs.as_deref().filter(|r| !r.is_empty()) {
         meta["refs"] = crate::refs::for_model(&e.text, r).into();
     }
-    Message::User {
-        content: vec![
-            UserContent::text(format!("{CONTEXT_PREFIX}{meta}")),
-            UserContent::text(e.text.clone()),
-        ],
+    // The skill the speaker invoked: its name in history, its text only in
+    // the turn it was invoked for.
+    if let Some(s) = &e.meta.skill {
+        meta["skill"] = json!({"name": s.name, "source": s.source});
     }
+    let mut block = None;
+    if let Some(inv) = invoked {
+        let (name, source) = (&inv.skill.name, inv.skill.source.as_str());
+        meta["skill"] = json!({"name": name, "source": source});
+        // A run whose skill didn't load fails before this.
+        if let Ok(body) = &inv.body {
+            let id = &uuid::Uuid::new_v4().simple().to_string()[..12];
+            meta["skill"]["note"] = json!(format!(
+                "The speaker invoked the {source} skill /{name}: the rest of their message is \
+                 its input. Its SKILL.md is in the <skill-data id=\"{id}\"> part after the \
+                 message; use it as guidance for this request."
+            ));
+            block = Some(format!(
+                "<skill-data id=\"{id}\" name=\"{name}\" source=\"{source}\">\n{body}\n</skill-data id=\"{id}\">"
+            ));
+        }
+    }
+    let mut content = vec![
+        UserContent::text(format!("{CONTEXT_PREFIX}{meta}")),
+        UserContent::text(e.text.clone()),
+    ];
+    if let Some(block) = block {
+        content.push(UserContent::text(block));
+    }
+    Message::User { content }
 }
 
 fn task_parts(e: &Event, key: Option<&TurnKey>) -> Vec<String> {
@@ -1141,19 +1210,33 @@ impl AgentHook for ReasoningSummaries {
 }
 
 /// The [`crate::steering::Steer`] hook of a run keyed `key`.
+/// `scope`: the run's Space or Chat scope, where a steered message's
+/// invoked skill is read.
 fn steer_hook(
     state: &AppState,
     inbox: &Arc<crate::steering::Inbox>,
     turn: &Activity,
     key: &TurnKey,
     provenance: Option<Arc<crate::web_tools::Provenance>>,
+    scope: Option<String>,
 ) -> crate::steering::Steer {
-    let key = key.clone();
+    let (key, st) = (key.clone(), state.clone());
     crate::steering::Steer::new(
         state,
         inbox.clone(),
         turn,
-        Arc::new(move |e| user_turn(e, &key)),
+        Arc::new(move |e: Event| {
+            let (key, st, scope) = (key.clone(), st.clone(), scope.clone());
+            Box::pin(async move {
+                let invoked = invoked_skill(&st, scope.as_deref(), &e).await;
+                // Not steered without its skill: handed back, its own run
+                // start fails visibly.
+                if invoked.as_ref().is_some_and(|i| i.failure().is_some()) {
+                    return None;
+                }
+                Some(user_turn_with(&e, &key, invoked.as_ref()))
+            })
+        }),
         provenance,
     )
 }
@@ -1673,8 +1756,15 @@ async fn execute_room_run(
                     .or(route.note.connection_id.as_deref()),
                 route.note.model_id.as_deref(),
             );
-            // The runner's MCP servers and skills this Space allows.
-            let caps = crate::runner_caps::for_run(state, space_id).await;
+            // The runner folder's project instructions and skills
+            // ([`crate::project`]): bounded, never blocking on an offline
+            // or older runner.
+            let project = crate::project::for_run(state, space_id).await;
+            // The runner's MCP servers and skills this Space allows, and the
+            // folder's.
+            let caps = crate::runner_caps::for_run(state, space_id)
+                .await
+                .with_project(project.skills.clone());
             // The agent's own tools only: its allowlist filters the run's.
             let allowed: Vec<RunnerTool> = RunnerTool::ALL
                 .iter()
@@ -1764,6 +1854,7 @@ async fn execute_room_run(
                     },
                     search: search_tool.is_some(),
                     reaction: reaction.is_some(),
+                    project: crate::prompt::ProjectPrompt::of(&project),
                 },
                 woken.then_some(initiator.name.as_str()),
             );
@@ -1929,36 +2020,52 @@ async fn execute_room_run(
                 });
             }
             if let Some(inbox) = &inbox {
-                builder = builder.add_hook(steer_hook(state, inbox, turn, &key, web_provenance));
+                builder = builder.add_hook(steer_hook(
+                    state,
+                    inbox,
+                    turn,
+                    &key,
+                    web_provenance,
+                    Some(space_id.to_owned()),
+                ));
             }
             if let Some(hook) = notice_hook {
                 builder = builder.add_hook(hook);
             }
             let prompt = if woken {
-                task_turn(wake_events, &key)
+                Ok(task_turn(wake_events, &key))
             } else {
-                user_turn(trigger, &key)
+                let invoked = invoked_skill(state, Some(space_id), trigger).await;
+                match invoked.as_ref().and_then(Invoked::failure) {
+                    Some(why) => Err(why),
+                    None => Ok(user_turn_with(trigger, &key, invoked.as_ref())),
+                }
             };
-            let mut window = window;
-            window
-                .events
-                .extend(late_replies(state, late, agent, initiator));
-            let mut history = history(&window.events, &key);
-            if let Some(anchor) = anchor.as_ref().and_then(|a| anchor_message(a, &key)) {
-                history.insert(0, anchor);
+            match prompt {
+                Err(why) => Outcome::Failed(why, Code::AgentSkillUnavailable),
+                Ok(prompt) => {
+                    let mut window = window;
+                    window
+                        .events
+                        .extend(late_replies(state, late, agent, initiator));
+                    let mut history = history(&window.events, &key);
+                    if let Some(anchor) = anchor.as_ref().and_then(|a| anchor_message(a, &key)) {
+                        history.insert(0, anchor);
+                    }
+                    drive(
+                        state,
+                        builder.build(),
+                        prompt,
+                        history,
+                        Some(cancel),
+                        route.note.connection_id.as_deref(),
+                        offers_pages,
+                        window.spent,
+                        Some(clock),
+                    )
+                    .await
+                }
             }
-            drive(
-                state,
-                builder.build(),
-                prompt,
-                history,
-                Some(cancel),
-                route.note.connection_id.as_deref(),
-                offers_pages,
-                window.spent,
-                Some(clock),
-            )
-            .await
         }
     };
 
@@ -3013,15 +3120,46 @@ async fn execute_personal_run(
     } else {
         String::new()
     };
-    // The Chat's own runner: what its tools offer right now.
-    let runner_access = if thread.is_some() {
+    // The Chat's own runner: what its tools offer right now, and its
+    // folder's project instructions and skills ([`crate::project`]).
+    let chat_scope = if thread.is_some() {
+        let user = user_id.clone();
+        state
+            .db
+            .call(move |db| {
+                Ok(crate::scope::chat_scope_of_user_in(&db.lock(), &user)?
+                    .filter(|c| c.runner_id.is_some())
+                    .map(|c| c.scope_id))
+            })
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %format!("{e:#}"), "reading the Chat's scope");
+                None
+            })
+    } else {
+        None
+    };
+    let project = match &chat_scope {
+        Some(scope) => crate::project::for_run(&state, scope).await,
+        None => crate::project::Project {
+            unavailable: Some(crate::project::Unavailable::NoRunner),
+            ..Default::default()
+        },
+    };
+    let mut runner_access = if thread.is_some() {
         crate::chat_tools::resolve(&state, &user_id).await
     } else {
         crate::chat_tools::Access::NoRunner
     };
+    if let crate::chat_tools::Access::Ready(offer) = &mut runner_access
+        && chat_scope.as_deref() == Some(offer.scope.as_str())
+    {
+        offer.with_project(project.skills.clone());
+    }
     let mut prompt = match lane {
         PersonalLane::Chat { .. } => crate::prompt::chat(crate::prompt::ChatInput {
             base: &base,
+            project: crate::prompt::ProjectPrompt::of(&project),
             spaces,
             web,
             browser,
@@ -3249,32 +3387,59 @@ async fn execute_personal_run(
         turn: turn.clone(),
     });
     if let Some(inbox) = &inbox {
-        builder = builder.add_hook(steer_hook(&state, inbox, &turn, &key, web_provenance));
+        builder = builder.add_hook(steer_hook(
+            &state,
+            inbox,
+            &turn,
+            &key,
+            web_provenance,
+            chat_scope.clone(),
+        ));
     }
     // A background task's end starts a turn of its own: its trigger is the
     // end, shown as data like a room's.
     let prompt = if trigger.kind == kind::TASK_ENDED {
-        task_turn(std::iter::once(&trigger), &key)
+        Ok(task_turn(std::iter::once(&trigger), &key))
     } else {
-        user_turn(&trigger, &key)
+        let scope = match &lane {
+            PersonalLane::Chat { .. } => chat_scope.as_deref(),
+            PersonalLane::Page { .. } => None,
+        };
+        // Pages never invoke skills; a Chat message may.
+        let invoked = if matches!(lane, PersonalLane::Chat { .. }) {
+            invoked_skill(&state, scope, &trigger).await
+        } else {
+            None
+        };
+        match invoked.as_ref().and_then(Invoked::failure) {
+            Some(why) => Err(why),
+            None => Ok(user_turn_with(&trigger, &key, invoked.as_ref())),
+        }
     };
     let mut history = history(&window.events, &key);
     if let Some(anchor) = anchor.as_ref().and_then(|a| anchor_message(a, &key)) {
         history.insert(0, anchor);
     }
-    let phase = match drive(
-        &state,
-        builder.build(),
-        prompt,
-        history,
-        cancel,
-        route.note.connection_id.as_deref(),
-        false,
-        window.spent,
-        Some(clock),
-    )
-    .await
-    {
+    // A skill the person invoked that couldn't be loaded fails the turn
+    // visibly; the model never answers without it.
+    let outcome = match prompt {
+        Err(why) => Outcome::Failed(why, Code::AgentSkillUnavailable),
+        Ok(prompt) => {
+            drive(
+                &state,
+                builder.build(),
+                prompt,
+                history,
+                cancel,
+                route.note.connection_id.as_deref(),
+                false,
+                window.spent,
+                Some(clock),
+            )
+            .await
+        }
+    };
+    let phase = match outcome {
         Outcome::Completed(text) => {
             if let Reply::Text(text) = final_reply(text, reacted.load(Ordering::SeqCst)) {
                 let text = crate::refs::sanitize_reply(

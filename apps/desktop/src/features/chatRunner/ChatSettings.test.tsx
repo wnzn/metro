@@ -46,12 +46,13 @@ const caps = (over: Record<string, unknown> = {}) => ({
   skills: [{ name: "deploy", description: "Ship it.", enabled: true }], skill_issues: [], can_manage: true, ...over,
 });
 
-type State = { view: any; tools: any; caps: any; runners: any[]; browse?: any; fail?: Record<string, { status: number; body: unknown }> };
+type State = { view: any; tools: any; caps: any; runners: any[]; browse?: any; fail?: Record<string, { status: number; body: unknown }>; skills?: unknown; skillReads?: number };
 
 function serve(f: F, st: State): Log {
   const log: Log = [];
   const routes: Record<string, (body: any) => { status: number; body?: unknown }> = {
     "GET /v1/runners": () => ok({ runners: st.runners }),
+    "GET /v1/chat/skills": () => { st.skillReads = (st.skillReads ?? 0) + 1; return ok(st.skills ?? { skills: [], project: { available: true, reason: null } }); },
     "GET /v1/chat/runner": () => ok(st.view),
     "GET /v1/chat/runner/tools": () => ok(st.tools ?? st.view.workspace),
     "PATCH /v1/chat/runner/tools": (b) => {
@@ -525,4 +526,49 @@ test("a failed read shows a Try Again, and reading again works", async () => {
   delete st.fail!["GET /v1/chat/runner"];
   await app.press("id:chat-reload");
   await app.waitFor("id:chat-runner");
+});
+
+// ---------------------------------------------------------------- project instructions and skills (0.7.7)
+
+test("Personal Chat: project instructions and skills switch by name, with the writers note", async () => {
+  const project = {
+    instructions_enabled: true, available: true, reason: null, instructions: { file: "CLAUDE.md", bytes: 900, truncated: false },
+    skills: [{ name: "lint", description: "Lint it.", enabled: true }], skipped: [{ name: "AGENTS.md", reason: "not_utf8" }],
+  };
+  const st = attached({ caps: caps({ project }) });
+  const { app, log } = await page(st);
+  await app.waitFor("id:chat-project-instructions >> text:CLAUDE.md at the folder's root · 900 B");
+  expect(text(app)).toContain("including your agent through its tools, can change what later runs are told");
+  expect(text(app)).toContain("AGENTS.md was skipped: it isn't UTF-8 text.");
+  expect(app.shows("id:chat-project-read-only")).toBe(false);
+  await app.press("id:chat-project-instructions-toggle");
+  await app.waitUntil(() => writes(log).some((r) => r.path === "/v1/chat/runner/capabilities"));
+  await app.waitUntil(() => app.enabled("id:chat-project-skill-toggle:lint"));
+  await app.press("id:chat-project-skill-toggle:lint");
+  await app.waitUntil(() => writes(log).filter((r) => r.path === "/v1/chat/runner/capabilities").length === 2);
+  expect(writes(log).filter((r) => r.path === "/v1/chat/runner/capabilities").map((r) => r.body))
+    .toEqual([{ project_instructions: false }, { project_skills: { lint: false } }]);
+});
+
+test("Personal Chat: saving a project skill switch drops the Chat's kept / list", async () => {
+  const project = { instructions_enabled: true, available: true, reason: null, instructions: null, skills: [{ name: "lint", description: "Lint it.", enabled: false }], skipped: [] };
+  const st = attached({ caps: caps({ project }) });
+  const { app } = await page(st);
+  await app.keyboard.press("escape");
+  await app.waitFor("id:settings-dialog", { state: "gone" });
+  await app.type("id:composer", "/");
+  await app.waitUntil(() => st.skillReads === 1);
+  await app.clear("id:composer");
+  st.skills = { skills: [{ name: "lint", description: "Lint it.", source: "project", command: "lint" }], project: { available: true, reason: null } };
+  await app.press("id:nav-settings");
+  await app.waitFor("id:settings-dialog");
+  if (!app.shows("id:chat-settings")) await app.press("id:nav-settings:chat");
+  await app.waitFor("id:chat-project-skill-toggle:lint");
+  await app.press("id:chat-project-skill-toggle:lint");
+  await app.waitUntil(() => app.enabled("id:chat-project-skill-toggle:lint"));
+  await app.keyboard.press("escape");
+  await app.waitFor("id:settings-dialog", { state: "gone" });
+  await app.type("id:composer", "/");
+  await app.waitFor("id:command-option:skill:project:lint");
+  expect(st.skillReads).toBe(2);
 });

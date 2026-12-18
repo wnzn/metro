@@ -36,7 +36,7 @@ export function PageBlockFrame(props: {
           "pointer-coarse:size-[32px]", focusRingClass,
           "pointer-fine:opacity-0 pointer-fine:group-hover/page-block:opacity-100 pointer-fine:group-focus-within/page-block:opacity-100 pointer-fine:focus-visible:opacity-100")}
           accessibilityLabel={`Edit block: ${props.blockLabel || "Untitled block"}`}
-          tooltip={<Text class={tooltipClass}>Edit block</Text>}
+          tooltip={<Text class={tooltipClass}>Edit Block</Text>}
           testID={`page-edit-block:${props.blockKey}`} onPress={() => props.onEdit?.()}>
           <Icon name="pencil" size={14} />
         </Button>

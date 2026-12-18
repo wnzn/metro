@@ -1,5 +1,6 @@
 import { cleanup, signal } from "nsh";
 import type { InputRef, JSX } from "nsh";
+import { loadErrorText } from "../../api/client";
 import type { TurnModelChoice } from "../../api/client";
 import type { Draft, PageDiagnostic } from "../../api/pages";
 import { hasSpace, goPages, refreshPages, rememberPageDraftModel, watchPageScope } from "../../pagesState";
@@ -26,9 +27,11 @@ export function showDraft(draft: Draft, choice?: TurnModelChoice) {
   goPages({ kind: "draft", id: draft.id, spaceId: draft.space_id ?? undefined, returnPage: draft.page_id ?? undefined });
 }
 
-export function PagesError(props: { message: string; onRetry?: () => void; retryLabel?: string; testID?: string }) {
+/** A failed Pages request; a failed load passes `title` ("Couldn't load …") and the `feature`, so the cause reads friendly. */
+export function PagesError(props: { message: string; onRetry?: () => void; retryLabel?: string; testID?: string; title?: string; feature?: string }) {
   return <If when={props.message}>
-    <Banner testID={props.testID ?? "pages-error"} variant="inline" tone="danger" message={props.message}
+    <Banner testID={props.testID ?? "pages-error"} variant="inline" tone="danger" title={props.title}
+      message={props.feature ? loadErrorText(props.message, props.feature) : props.message}
       action={props.onRetry ? <Action compact label={props.retryLabel ?? "Try Again"} onPress={() => props.onRetry?.()} /> : undefined} />
   </If>;
 }

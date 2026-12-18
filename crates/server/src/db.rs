@@ -120,6 +120,10 @@ pub struct MessageMeta {
     /// stored text. Only on a person's message in a Space or their Chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<Vec<crate::refs::Ref>>,
+    /// The skill its author invoked with it (`/name`): name and source only,
+    /// never the skill's text ([`crate::project`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<crate::project::SkillRef>,
 }
 
 impl MessageMeta {
@@ -143,6 +147,7 @@ impl MessageMeta {
             compaction: key(m, "compaction"),
             turn_id: key(m, "turn_id"),
             refs: key(m, "refs"),
+            skill: key(m, "skill"),
         }
     }
 }
@@ -734,6 +739,7 @@ impl Db {
         add_runner_queue_floor(&conn)?;
         crate::shell::init(&conn)?;
         crate::runner_caps::init(&conn)?;
+        crate::project::init(&conn)?;
         crate::tasks::init(&conn)?;
         let epoch = format!("epoch_{}", uuid::Uuid::new_v4().simple());
         crate::task_wakes::init(&conn, &epoch)?;
@@ -3407,6 +3413,10 @@ mod tests {
                 start: 0,
                 end: 6,
             }]),
+            skill: Some(crate::project::SkillRef {
+                name: "review".into(),
+                source: crate::project::Source::Project,
+            }),
         };
         let addressed = Addressed {
             spans: Some(Vec::new()),
@@ -3426,6 +3436,10 @@ mod tests {
         assert_eq!(wire["via"], "metro");
         assert_eq!(wire["forwarded"]["author_kind"], "agent");
         assert_eq!(wire["forwarded"]["same_space"]["event_id"], 3);
+        assert_eq!(
+            wire["skill"],
+            serde_json::json!({"name": "review", "source": "project"})
+        );
         // An unreadable key is dropped on its own; spans survive.
         db.lock()
             .execute(

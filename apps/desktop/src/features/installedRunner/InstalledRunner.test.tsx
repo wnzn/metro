@@ -1480,7 +1480,7 @@ test("runner update refresh discards a cancelled dialog's reply and never falls 
   await app.press(button);
   await app.waitUntil(() => cancelled.arrived() === 1);
   expect(app.enabled(`${button}:confirm`)).toBe(false);
-  expect(text(app)).toContain("Checking this runner’s background tasks…");
+  expect(text(app)).toContain("Checking this runner's background tasks…");
   expect(text(app)).not.toContain("99 background tasks");
   await app.press(`${button}:cancel`);
 

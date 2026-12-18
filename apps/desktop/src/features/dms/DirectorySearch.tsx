@@ -65,7 +65,7 @@ export function DirectorySearch(props: {
       onSubmit={() => { if (!busy()) pick(users().find(p => p.id === term()) ?? users()[0]); }} onCancel={props.onCancel} />
     <If when={problem()}>
       <Label color="warning" variant="caption" testID="directory-error">{problem()}</Label>
-      <Row><Action compact label="Retry Search" variant="ghost" disabled={props.disabled} onPress={() => retry.set(untracked(retry) + 1)} /></Row>
+      <Row><Action compact label="Try Again" variant="ghost" disabled={props.disabled} onPress={() => retry.set(untracked(retry) + 1)} /></Row>
     </If>
     <Each of={users()} key={person => person.id}>
       {person => <NavItem testID={`directory-person:${person().id}`}

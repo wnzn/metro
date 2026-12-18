@@ -23,9 +23,8 @@ import {
   spaces,
   chatDelivery,
 } from "../store";
-import { Action, Banner, Column, Label, MoreMenu, Row, SegmentedControl, Surface } from "../ui";
-import { EmptyState, SuggestionChip } from "../ui/activity";
-import { InspectorHost } from "../ui/inspector";
+import { Action, Banner, Column, EmptyState, Label, MoreMenu, SegmentedControl, Surface, SuggestionChip } from "../ui";
+import { InspectorHost, StripClearance } from "../ui/inspector";
 import { Composer, ConnectionBanner, focusComposer, ThreadAnchor, Transcript } from "./Conversation";
 import { ChatThreadDialogs, threadMenuItems } from "./chatThreads/ChatThreads";
 import { ConfirmCommand } from "./commands/ConfirmCommand";
@@ -107,7 +106,7 @@ export function ChatView() {
             else={
               <Column grow>
                 <If when={threadAnchor()}>
-                  {(anchor) => <Column padX={4} padY={2} testID="chat-thread-anchor"><ThreadAnchor event={anchor()} /></Column>}
+                  {(anchor) => <><StripClearance /><Column padX={4} padY={2} testID="chat-thread-anchor"><ThreadAnchor event={anchor()} /></Column></>}
                 </If>
                 <If when={activeLoaded() && activeEvents().length === 0} else={
                   <Transcript emptyText="No messages yet."
@@ -145,12 +144,13 @@ function ChatEmpty() {
   const typed = () => draft().trim().length > 0;
   return (
     <Column grow>
+      {/* Clear of the minimized inspector on a narrow window; a thread's anchor above already made that room. */}
+      <If when={!threadAnchor()}><StripClearance /></If>
       {/* Shows only while nothing can answer yet (no model of mine, none shared, no operator model). */}
       <Column padX={6} padY={needsChatModel() ? 4 : 0}>
         <ModelOnboarding testID="chat-onboarding" />
       </Column>
-      <EmptyState testID="chat-empty" title="Ask Metro Anything" text="Ask about your Spaces or plan something. A suggestion only fills the message box.">
-      <Row gap={2} wrap justify="center">
+      <EmptyState testID="chat-empty" glyph="chat" title="Ask Metro Anything" text="Ask about your Spaces or plan something. A suggestion only fills the message box.">
         <Each of={[...CHAT_SUGGESTIONS]} key={(s) => s.label}>
           {(s) => (
             <SuggestionChip
@@ -165,7 +165,6 @@ function ChatEmpty() {
             />
           )}
         </Each>
-      </Row>
       </EmptyState>
     </Column>
   );

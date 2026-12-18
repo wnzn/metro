@@ -292,11 +292,19 @@ impl Provenance {
     pub fn from_messages<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
         let p = Provenance::default();
         for e in events {
-            if e.kind == kind::MESSAGE && e.actor_id.is_some() {
-                p.add_text(&e.text);
-            }
+            p.add_message(e);
         }
         p
+    }
+
+    /// Remember the URLs of `e` when a person wrote it: a `message` with an
+    /// author and no `via`. A post the Chat agent made as the person (`Via
+    /// Metro`) is another run's text, so its URLs never count, even when it
+    /// is steered into a running turn.
+    pub fn add_message(&self, e: &Event) {
+        if e.kind == kind::MESSAGE && e.actor_id.is_some() && e.meta.via.is_none() {
+            self.add_text(&e.text);
+        }
     }
 
     /// Remember every URL in `text`.

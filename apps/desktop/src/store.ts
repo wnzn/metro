@@ -43,6 +43,9 @@ import { webOrigin } from "./platform";
 import { inspectorCoversConversation } from "./conversationLayout";
 import { commandError, isCommandDraft, parseCommand } from "./features/commands/registry";
 import type { CommandConfirmation, CommandPlace } from "./features/commands/registry";
+import { resolveSkillDraft } from "./features/commands/skillCommands";
+import type { SkillListState } from "./features/commands/skillCommands";
+import type { SkillInvocation, SkillList } from "./api/skills";
 import { isRoomCompactionMiss } from "./features/activity/group";
 import { acceptSpaceRunnerSummary, clearSpaceRunnerOrder } from "./spaceRunnerOrder";
 import {
@@ -685,6 +688,103 @@ function guard(spaceId?: string) {
   const epoch = spaceId ? epochOf(spaceId) : 0;
   return () => sess === session && (!spaceId || epochOf(spaceId) === epoch);
 }
+
+// ------------------------------------------------------------------ skill commands
+
+/**
+ * The skills the composer offers with /, per conversation's runner scope:
+ * the Chat (its threads share its runner) or a Space (its rooms and threads
+ * share it). Read when the person starts a / draft, kept 30 s (a failure
+ * 10 s), never on a timer and never blocking typing.
+ */
+type SkillListEntry = { state: "loading" } | { state: "ready"; list: SkillList; at: number } | { state: "error"; at: number };
+const skillLists = signal<Readonly<Record<string, SkillListEntry>>>({});
+const SKILL_LIST_TTL_MS = 30_000;
+const SKILL_LIST_RETRY_MS = 10_000;
+
+function skillListKey(): string | null {
+  if (basePlace() === "chat") return "chat";
+  const sid = activeSpaceId();
+  return sid ? `space:${sid}` : null;
+}
+
+function setSkillList(key: string, entry: SkillListEntry | null) {
+  const { [key]: _old, ...rest } = untracked(skillLists);
+  skillLists.set(entry ? { ...rest, [key]: entry } : rest);
+}
+
+/** The active composer's skill list as the composer sees it. */
+export function composerSkillList(): SkillListState {
+  const key = skillListKey();
+  const entry = key ? skillLists()[key] : undefined;
+  if (!entry) return null;
+  return entry.state === "ready" ? { state: "ready", list: entry.list } : { state: entry.state };
+}
+
+const skillReads = new Map<string, Promise<void>>();
+/** Bumped when a list is invalidated: a read started before it never stores its answer. */
+const skillListGenerations = new Map<string, number>();
+
+/**
+ * Forgets the skill list of the Chat or a Space, so the next / reads it
+ * again: after its skill or project switches are saved, or its runner,
+ * folder or assignment changed.
+ */
+export function invalidateComposerSkills(scope: { chat: true } | { spaceId: string }) {
+  const key = "chat" in scope ? "chat" : `space:${scope.spaceId}`;
+  skillListGenerations.set(key, (skillListGenerations.get(key) ?? 0) + 1);
+  skillReads.delete(key);
+  if (untracked(skillLists)[key]) setSkillList(key, null);
+}
+
+/**
+ * Reads the active conversation's skills unless a fresh read is kept; `force`
+ * reads again. Resolves when the read running for it (if any) ends.
+ */
+export function loadComposerSkills(force = false): Promise<void> {
+  const c = client;
+  const key = skillListKey();
+  if (!c || !key) return Promise.resolve();
+  const running = skillReads.get(key);
+  if (running) return running;
+  const old = untracked(skillLists)[key];
+  if (!force && old && old.state !== "loading" && Date.now() - old.at < (old.state === "ready" ? SKILL_LIST_TTL_MS : SKILL_LIST_RETRY_MS)) return Promise.resolve();
+  const sid = key === "chat" ? undefined : key.slice("space:".length);
+  const generation = skillListGenerations.get(key) ?? 0;
+  const same = guard(sid);
+  const ok = () => same() && (skillListGenerations.get(key) ?? 0) === generation;
+  if (old?.state !== "ready") setSkillList(key, { state: "loading" });
+  let read: Promise<void> | undefined;
+  read = (async () => {
+    try {
+      const list = sid ? await c.spaceSkills(sid) : await c.chatSkills();
+      if (ok()) setSkillList(key, { state: "ready", list, at: Date.now() });
+    } catch (error) {
+      if (!ok()) return;
+      if (error instanceof ApiError && error.kind === "auth") { disconnect(error.message); return; }
+      // A server older than 0.7.7 has no skill commands (or the place is gone): nothing to offer.
+      if (error instanceof ApiError && error.status === 404) {
+        setSkillList(key, { state: "ready", list: { skills: [], project: { available: false, reason: null } }, at: Date.now() });
+        return;
+      }
+      // A kept list stays usable; the server rechecks every skill on send anyway.
+      setSkillList(key, old?.state === "ready" ? { ...old, at: Date.now() - SKILL_LIST_TTL_MS + SKILL_LIST_RETRY_MS } : { state: "error", at: Date.now() });
+    } finally {
+      if (skillReads.get(key) === read) skillReads.delete(key);
+    }
+  })();
+  skillReads.set(key, read);
+  return read;
+}
+
+/** The skill the active draft invokes, when it's one that can be sent. */
+export function composerSkillDraft() {
+  const text = draft();
+  return isCommandDraft(text) ? resolveSkillDraft(text, composerCommandPlace(), composerSkillList()) : null;
+}
+
+onSessionEnd(() => { skillReads.clear(); skillLists.set({}); });
+onSpacePurged((spaceId) => setSkillList(`space:${spaceId}`, null));
 
 /** Loads the remembered server URL (never the token). */
 export async function restorePreferences(mayRestore: () => boolean = () => true) {
@@ -1672,7 +1772,7 @@ export function prepareSenderNoticeDraft(note: SenderNotice): number | null {
  */
 export type AttachmentHook = {
   pending(scope: string): boolean;
-  upload(scope: string, to: SendDestination, retryAction: "Send" | "Save note", ok: () => boolean): Promise<{ ids: string[]; keys: string[] } | { error: string }>;
+  upload(scope: string, to: SendDestination, retryAction: "Send" | "Save Note", ok: () => boolean): Promise<{ ids: string[]; keys: string[] } | { error: string }>;
   sent(scope: string, keys: string[], to: SendDestination): void;
 };
 let attachments: AttachmentHook | null = null;
@@ -1706,7 +1806,10 @@ export async function runComposerCommand(confirmed = false): Promise<void> {
   if (!parsed) return;
   actionError.set(null);
   notice.set(null);
-  const hint = attachments?.pending(scope) ? "Commands can't include files."
+  const skillDraft = parsed.command ? null : resolveSkillDraft(text, where, composerSkillList());
+  if (skillDraft?.kind === "problem" && !composerSkillList()) void loadComposerSkills();
+  const hint = attachments?.pending(scope) && skillDraft?.kind !== "problem" ? "Commands can't include files."
+    : skillDraft?.kind === "problem" ? skillDraft.hint
     : !parsed.command ? (parsed.name ? `Unknown command /${parsed.name.slice(0, 48)}. To send text that starts with /, begin with //.`
       : "Choose a command, or begin with // to send a literal slash.")
     : parsed.command.validate(parsed.args);
@@ -2182,10 +2285,24 @@ async function sendDraft(intent: DraftSend): Promise<void> {
   const chat = basePlace() === "chat";
   const saveNote = intent.kind === "chat-note";
   if (saveNote && !chat) return;
-  const retryAction = saveNote ? "Save note" : "Send";
+  const retryAction = saveNote ? "Save Note" : "Send";
   const { invokeAgent, choice: pickModel, agentId } = saveNote ? { invokeAgent: false } : intent;
-  const submittedText = draft();
-  if (isCommandDraft(submittedText)) return runComposerCommand();
+  let submittedText = draft();
+  // A / draft that may name a skill waits for the skill list (read once per conversation, bounded).
+  if (isCommandDraft(submittedText) && !composerSkillList()?.state.startsWith("ready") && !parseCommand(submittedText, composerCommandPlace())?.command) {
+    const scope = activeScope();
+    await loadComposerSkills();
+    if (activeScope() !== scope || draft() !== submittedText) return;
+    submittedText = draft();
+  }
+  // A skill command is a message (sent as typed, with its skill); every other / draft is a command.
+  const skillDraft = composerSkillDraft();
+  if (isCommandDraft(submittedText) && skillDraft?.kind !== "skill") return runComposerCommand();
+  const skill: SkillInvocation | undefined = skillDraft?.kind === "skill" ? skillDraft.skill : undefined;
+  if (skill && saveNote) {
+    batch(() => { actionError.set("Save Note can't run a skill. Send it to your agent, or begin with // to save the text as a note."); notice.set(null); });
+    return;
+  }
   const escaped = submittedText.startsWith("//");
   const unescaped = escaped ? submittedText.slice(1) : submittedText;
   const text = unescaped.trim();
@@ -2253,14 +2370,14 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     actionError.set(TAG_CHANGED);
     return;
   }
-  const willAsk = invokeAgent || reply?.askAgent || address?.mentions?.some(m => m.kind === "agent");
+  const willAsk = invokeAgent || !!skill || reply?.askAgent || address?.mentions?.some(m => m.kind === "agent");
   const selected = typeof pickModel === "function" ? (willAsk ? pickModel() : {}) : { choice: pickModel };
   if (selected.error) {
     actionError.set(selected.error);
     return;
   }
   batch(() => {
-    sending.set(invokeAgent ? "agent" : "message");
+    sending.set(invokeAgent || skill ? "agent" : "message");
     actionError.set(null);
     notice.set(null);
   });
@@ -2288,7 +2405,7 @@ async function sendDraft(intent: DraftSend): Promise<void> {
       } else {
         const delivery = chatDelivery();
         const steerTarget = delivery === "steer" ? activeChatTurnId() ?? undefined : undefined;
-        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread, chatRefs);
+        const sent = await c.sendChatMessage(text, ids, selected.choice, delivery, thread, chatRefs, skill);
         origin.acknowledge(sent.notes);
         if (sent.turn && sameSession()) {
           const turn = { ...sent.turn, delivery, ...(steerTarget && steerTarget !== sent.turn.id ? { steerTarget } : {}) };
@@ -2332,7 +2449,7 @@ async function sendDraft(intent: DraftSend): Promise<void> {
         if (here()) actionError.set(TAG_CHANGED);
         return;
       }
-      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply, spaceRefs);
+      const sent = await c.sendMessage(sid!, rid!, outgoing, ids, selected.choice, reply, spaceRefs, skill);
       origin.acknowledge(sent.notes);
       // Shown already; System One's sender-only notes follow without holding the composer.
       if (sent.decisionsPending !== null) void collectDecisions(c, origin, sid!, rid!, sent.decisionsPending, outgoing, reply);
@@ -2371,6 +2488,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     handleActionError(error, saveNote ? "Could not save the note" : invokeAgent ? (chat ? "Could not ask your agent" : "Could not ask the agent") : "Could not send the message", origin || chat ? undefined : sid!);
     // The server refused a tag: it changed since it was picked. Never retargeted; the draft stays.
     if (error instanceof ApiError && error.status === 409 && /item you tagged/.test(error.message)) actionError.set(TAG_REFUSED);
+    // The skill was turned off or removed since the list was read: nothing was stored, the draft stays.
+    if (skill && error instanceof ApiError && error.status === 409 && skillUnavailable(error)) {
+      actionError.set(`The ${skill.name} skill isn't available here now. It may have been turned off or removed. Nothing was sent; your draft was kept.`);
+      void loadComposerSkills(true);
+    }
     const shown = actionError();
     if (files && shown) actionError.set(chat
       ? `${shown} Its files are already in the Library; ${retryAction} again won't upload them twice.`
@@ -2379,6 +2501,11 @@ async function sendDraft(intent: DraftSend): Promise<void> {
     if (sameSession()) sending.set(null);
   }
 }
+
+const skillUnavailable = (error: ApiError) => {
+  const d = error.details;
+  return d !== null && typeof d === "object" && (d as { code?: unknown }).code === "skill_unavailable";
+};
 
 // ------------------------------------------------------------------ runs and dispatch (Chat meta controls)
 

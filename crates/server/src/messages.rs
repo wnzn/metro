@@ -57,6 +57,9 @@ pub struct Outgoing {
     pub defer_decisions: bool,
     /// Items of this Space tagged with `#` ([`crate::refs`]).
     pub refs: Vec<crate::refs::Ref>,
+    /// A skill invoked with the message (`/name`, [`crate::project`]): a
+    /// request to the generic agent unless the message names an agent.
+    pub skill: Option<crate::project::SkillRef>,
 }
 
 impl Outgoing {
@@ -77,6 +80,7 @@ impl Outgoing {
             via: None,
             defer_decisions: false,
             refs: Vec::new(),
+            skill: None,
         }
     }
 }
@@ -127,6 +131,22 @@ pub async fn post_room_message(
 ) -> ApiResult<Posted> {
     let space = member_of(state, sid, who).await?;
     let room = room_of(state, &space, rid).await?;
+    // An invoked skill must be enabled here now; otherwise nothing is
+    // stored and the sender keeps the draft.
+    if let Some(skill) = &msg.skill {
+        skill.check()?;
+        if msg.via.is_some() {
+            return Err(ApiError::bad_request(
+                "skills are invoked from the composer",
+            ));
+        }
+        if crate::project::enabled(state, &space.id, skill)
+            .await
+            .is_err()
+        {
+            return Err(crate::project::unavailable_error());
+        }
+    }
     let spans = ValidatedSpans::new(&msg.text, msg.mentions.len(), msg.spans)
         .map_err(ApiError::bad_request)?;
     let text = check_message(state, &who.id, Some(&space.id), &msg.text, &msg.asset_ids).await?;
@@ -162,7 +182,7 @@ pub async fn post_room_message(
         .iter()
         .map(|a| (a.id.clone(), a.handle.clone()))
         .collect();
-    let (resolved, spans) = mentions::resolve_with_spans(
+    let (mut resolved, spans) = mentions::resolve_with_spans(
         msg.infer_text_mentions.then_some(text.as_str()),
         &msg.mentions,
         msg.invoke_agent,
@@ -195,10 +215,7 @@ pub async fn post_room_message(
                 ReplyAgent::Agent(a) => Some(a.clone()),
                 ReplyAgent::Unavailable => {
                     reply_note = Some(SenderNote::Reply(ReplyNote::ReplyAgentUnavailable {
-                        message:
-                            "The agent you replied to is no longer in this Space, so no agent \
-                              was asked to reply."
-                                .to_owned(),
+                        message: reply_unavailable_note(StandIn::Nobody).to_owned(),
                     }));
                     None
                 }
@@ -207,6 +224,17 @@ pub async fn post_room_message(
         }
         _ => None,
     };
+    // A skill is a request to an agent: the one the message names (or
+    // replies to), else the generic agent, as `@agent` would be. Never
+    // people-only, never classified as unaddressed.
+    if msg.skill.is_some()
+        && reply_agent.is_none()
+        && !resolved
+            .iter()
+            .any(|m| matches!(m, Mention::Agent | Mention::AgentId { .. }))
+    {
+        resolved.push(Mention::Agent);
+    }
     let addressing = match Addressing::of(&resolved) {
         _ if reply_agent.is_some() => Addressing::Agent,
         // The reply was meant for an agent that's gone: nothing else is
@@ -249,6 +277,28 @@ pub async fn post_room_message(
                 .map_err(ApiError::internal)?,
         )
     };
+    // The replied-to agent is gone: say truthfully who, if anyone, is
+    // asked instead (agents the sender named, or the generic agent through
+    // `@agent`, Ask Agent or a skill).
+    if reply_note.is_some() {
+        let stand_in = if resolved
+            .iter()
+            .any(|m| matches!(m, Mention::AgentId { .. }))
+        {
+            StandIn::Named
+        } else if resolved.contains(&Mention::Agent) {
+            if prefs.classify_unaddressed && settings.classifier_id.is_some() && agents.len() >= 2 {
+                StandIn::Selection
+            } else {
+                StandIn::Default
+            }
+        } else {
+            StandIn::Nobody
+        };
+        reply_note = Some(SenderNote::Reply(ReplyNote::ReplyAgentUnavailable {
+            message: reply_unavailable_note(stand_in).to_owned(),
+        }));
+    }
     let deferred = msg.defer_decisions
         && needs_system_one(
             addressing, &text, &resolved, &settings, &prefs, &agents, &chosen,
@@ -288,6 +338,7 @@ pub async fn post_room_message(
         reply_to: msg.reply_to,
         via: msg.via,
         refs,
+        skill: msg.skill,
         ..MessageMeta::default()
     };
     let (writer, ids, stored_text) = (author.clone(), msg.asset_ids, text.clone());
@@ -413,6 +464,39 @@ pub async fn post_room_message(
         decisions_pending: false,
         classified: started.classified,
     })
+}
+
+/// Who is asked when the agent a message replies to is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StandIn {
+    /// Nobody: no agent was named or mentioned.
+    Nobody,
+    /// Only the agents the sender named (with or without `@agent`).
+    Named,
+    /// The generic agent: the Space's default agent.
+    Default,
+    /// The generic agent, picked by the sender's classification.
+    Selection,
+}
+
+/// The sender's private notice when the agent they replied to is gone.
+fn reply_unavailable_note(stand_in: StandIn) -> &'static str {
+    match stand_in {
+        StandIn::Nobody => {
+            "The agent you replied to is no longer in this Space, so no agent was asked to reply."
+        }
+        StandIn::Named => {
+            "The agent you replied to is no longer in this Space, so it wasn't asked to reply."
+        }
+        StandIn::Default => {
+            "The agent you replied to is no longer in this Space, so the default agent was asked \
+             to reply instead."
+        }
+        StandIn::Selection => {
+            "The agent you replied to is no longer in this Space, so Metro's agent selection \
+             chose an agent to reply instead."
+        }
+    }
 }
 
 /// Whether a message would wait on a System One call before its runs
@@ -1144,5 +1228,29 @@ fn stored(resolved: &[Mention], reply: Option<&SpaceAgent>, via: Option<Via>) ->
         mentions: mentions::stored(&all, &tagged),
         audience: mentions::audience(&all).to_owned(),
         spans: None,
+    }
+}
+
+#[cfg(test)]
+mod reply_unavailable_note_tests {
+    use super::{StandIn, reply_unavailable_note};
+
+    #[test]
+    fn a_gone_reply_agent_note_says_who_was_asked_instead() {
+        let gone = "The agent you replied to is no longer in this Space, so ";
+        for (stand_in, rest) in [
+            (StandIn::Nobody, "no agent was asked to reply."),
+            (StandIn::Named, "it wasn't asked to reply."),
+            (
+                StandIn::Default,
+                "the default agent was asked to reply instead.",
+            ),
+            (
+                StandIn::Selection,
+                "Metro's agent selection chose an agent to reply instead.",
+            ),
+        ] {
+            assert_eq!(reply_unavailable_note(stand_in), format!("{gone}{rest}"));
+        }
     }
 }

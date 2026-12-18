@@ -52,7 +52,7 @@ export function TaskEndedRow(props: { event: RoomEvent; delivery?: string; space
 export function ShellModeChangedRow(props: { event: RoomEvent }) {
   const change = () => readShellModeChange(props.event.text);
   const reason = (code: unknown) => code === "built_in_multiple_spaces" ? "the built-in runner serves more than one Space"
-    : code === "classify_unavailable" ? "organization runners can’t use Decisions checks" : null;
+    : code === "classify_unavailable" ? "organization runners can't use Decisions checks" : null;
   return (
     <Row gap={1} align="center" wrap testID={`shell-mode-changed:${props.event.id}`}>
       <Icon name="server" size={14} color="muted" />

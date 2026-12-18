@@ -9,7 +9,7 @@
 
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { cx, focusRingClass, transitionClass } from "./tokens";
+import { cx, focusRingClass, radiusClass, transitionClass } from "./tokens";
 
 type Testable = { testID?: string; accessibilityLabel?: string };
 
@@ -35,8 +35,8 @@ export const AGENT_PALETTE = [
 const paletteEntry = (color: string) => AGENT_PALETTE.find((c) => c.value === color.toLowerCase()) ?? AGENT_PALETTE[1];
 
 const box: Record<AgentAvatarSize, string> = {
-  xs: "size-[16px] rounded-[4px]",
-  sm: "size-[20px] rounded-[5px]",
+  xs: `size-[16px] ${radiusClass.xs}`,
+  sm: `size-[20px] ${radiusClass.chip}`,
   md: "size-[32px] rounded-(--radius-md)",
   lg: "size-[72px] rounded-(--radius-lg)",
 };

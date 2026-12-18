@@ -30,7 +30,7 @@ let layouts = 0;
 
 // In particular, a new wrapper that forwards a label or a menu's options
 // doesn't need to be registered here to have its call sites checked.
-const labelProps = ["label", "title", "triggerLabel", "confirmLabel", "cancelLabel", "busyLabel", "heading", "tooltip"];
+const labelProps = ["label", "title", "triggerLabel", "confirmLabel", "cancelLabel", "busyLabel", "heading", "tooltip", "emptyTitle", "backLabel"];
 const proseLabels = new Set(["Badge", "Chip", "ProgressLine", "CopyBlock", "ReorderButtons"]);
 // App-wide phase (`--app`, below) also checks Badge labels.
 let appPhase = false;
@@ -42,7 +42,7 @@ const proseTitles = new Set(["InspectorNote", "Banner", "PlaceTitle"]);
 // wrapping the text in `sentence("...")` (src/ui/titleCase.ts).
 const specialLists = { Each: "of", FactList: "facts" };
 // These shared components have sentence-case defaults for non-Settings pages.
-const settingsOverrides = { ConnectionBanner: ["retryLabel"], ModelOnboarding: ["title", "methodTitle"] };
+const settingsOverrides = { ConnectionBanner: ["retryLabel"] };
 // Literal wire spellings in the model thinking-format picker, not labels we author.
 const wireNames = new Set(["reasoning_effort", "reasoning.effort"]);
 const textControls = new Set(["Action", "Button", "Link", "Tab", "Disclosure", "ModalNavSection"]);
@@ -89,6 +89,9 @@ function value(node, mode = "label", visited = new Set()) {
     check(node, text);
   } else if (ts.isJsxExpression(node)) {
     next(node.expression);
+  } else if (ts.isJsxElement(node) && ["Text", "Label"].includes(node.openingElement.tagName.getText())) {
+    // A tooltip drawn by hand: tooltip={<Text>literal</Text>}.
+    for (const child of node.children) next(child);
   } else if (ts.isConditionalExpression(node)) {
     next(node.whenTrue);
     next(node.whenFalse);
@@ -154,6 +157,19 @@ function textLabel(node) {
   } else value(node);
 }
 
+// Every Text or Label literal inside a control's JSX, however deep (inside
+// If, Each or a fragment): the visible words of a hand-made button in src/ui.
+function deepText(node) {
+  if (ts.isJsxElement(node) && ["Text", "Label"].includes(node.openingElement.tagName.getText())) {
+    for (const child of node.children) if (ts.isJsxText(child)) value(child);
+  } else if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+    for (const child of node.children) deepText(child);
+  } else if (ts.isJsxExpression(node) && node.expression) {
+    const visit = (n) => { if (ts.isJsxElement(n) || ts.isJsxFragment(n)) deepText(n); else if (!ts.isFunctionLike(n) || ts.isArrowFunction(n)) ts.forEachChild(n, visit); };
+    visit(node.expression);
+  }
+}
+
 function walk(node) {
   if (!node || seen.has(node) || !local(node)) return;
   seen.add(node);
@@ -168,6 +184,13 @@ function walk(node) {
       if (key === "tooltip" && !/Button$|^InspectorStrip$/.test(tag)) continue;
       if (appPhase && key === "title" && proseTitles.has(tag)) continue;
       if (key !== "label" || !proseLabels.has(tag) || appPhase && tag === "Badge") value(attributes.get(key));
+    }
+    // Hand-made tooltips and buttons in src/ui: TooltipText's text, and the
+    // literal words nested inside a Button's children (an If's Text, say).
+    if (appPhase && tag === "TooltipText") { currentTag = "TooltipText.text"; value(attributes.get("text")); }
+    if (appPhase && tag === "Button" && ts.isJsxOpeningElement(node) && sourcePath(node).startsWith("src/ui/")) {
+      currentTag = "Button(children)";
+      for (const child of node.parent.children) deepText(child);
     }
     // A picker's placeholder is the text on its closed button, so it is a label.
     if (appPhase && tag === "Picker") { currentTag = "Picker.placeholder"; value(attributes.get("placeholder")); }

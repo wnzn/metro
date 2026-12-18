@@ -527,3 +527,57 @@ fn folder_roots_limit_every_job_and_a_bad_root_stops_the_runner_from_starting() 
     .unwrap_err();
     assert!(e.to_string().contains("empty"), "{e}");
 }
+
+#[test]
+fn project_context_runs_in_the_chosen_folder_only() {
+    let w = world();
+    std::fs::write(w.home.join("a/AGENTS.md"), "folder a rules").unwrap();
+    std::fs::write(w.base.join("ws/spaces/s-a/AGENTS.md"), "default rules").unwrap();
+    std::fs::create_dir_all(w.home.join("b/.agents/skills/only-b")).unwrap();
+    std::fs::write(
+        w.home.join("b/.agents/skills/only-b/SKILL.md"),
+        "---\nname: only-b\ndescription: B.\n---\nbody of b",
+    )
+    .unwrap();
+    let a = w.home.join("a");
+    let b = w.home.join("b");
+    let srv = scripted(vec![
+        with_folder(
+            job("1", "project.context", json!({}), "s-a"),
+            &a,
+            &[("s-b", &b)],
+        ),
+        job("2", "project.context", json!({}), "s-a"),
+        with_folder(
+            job(
+                "3",
+                "skill.read",
+                json!({"name": "only-b", "source": "project"}),
+                "s-a",
+            ),
+            &a,
+            &[("s-b", &b)],
+        ),
+        with_folder(
+            job(
+                "4",
+                "skill.read",
+                json!({"name": "only-b", "source": "project"}),
+                "s-b",
+            ),
+            &b,
+            &[("s-a", &a)],
+        ),
+    ]);
+    let mut r = runner(&srv.url, &w, V2, &[]);
+    run_all(&mut r, 4);
+    let res = results(&srv);
+    let ctx = |i: usize| -> Value { serde_json::from_str(out(&res[i])).unwrap() };
+    assert!(ok(&res[0]) && ok(&res[1]));
+    assert_eq!(ctx(0)["instructions"]["text"], "folder a rules");
+    assert_eq!(ctx(0)["skills"], json!([]));
+    assert_eq!(ctx(1)["instructions"]["text"], "default rules");
+    // Space a can't reach b's project skill; b can.
+    assert!(!ok(&res[2]), "{}", out(&res[2]));
+    assert!(ok(&res[3]) && out(&res[3]).contains("body of b"));
+}

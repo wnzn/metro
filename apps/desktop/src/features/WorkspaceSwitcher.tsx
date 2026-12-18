@@ -189,9 +189,7 @@ function ErrorLine() {
   return (
     <If when={savedError()}>
       {(m) => (
-        <Banner tone="danger" testID="workspace-error">
-          <Label color="danger">{m()}</Label>
-        </Banner>
+        <Banner tone="danger" testID="workspace-error" message={m()} />
       )}
     </If>
   );
@@ -362,7 +360,7 @@ function AddForm(props: { onCancel: () => void }) {
         </FormRow>
         <Toggle testID="add-server-keep" label={KEEP_LABEL} showLabel checked={keep()} onChange={keep.set} />
         <Label variant="caption" color="muted">
-          Only the verified server’s name and address are saved.
+          Only the verified server's name and address are saved.
         </Label>
         <ErrorLine />
         <If when={consent()}>

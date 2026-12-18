@@ -129,21 +129,13 @@ function Messages() {
     <Column gap={2}>
       <If when={searchError()}>
         {(e) => (
-          <Banner tone="danger" testID="search-error">
-            <Column grow gap={1}>
-              <Label color="danger">{e().message}</Label>
-            </Column>
-            <If when={e().needsEmbeddings}>
-              <Action testID="search-open-providers" label="Open Model Choices" onPress={() => openSettings("models")} />
-            </If>
-          </Banner>
+          <Banner tone="danger" testID="search-error" message={e().message}
+            action={e().needsEmbeddings ? <Action testID="search-open-providers" label="Open Model Choices" onPress={() => openSettings("models")} /> : undefined} />
         )}
       </If>
       <If when={openError()}>
         {(message) => (
-          <Banner tone="warning" testID="search-open-error">
-            <Label color="warning">{message()}</Label>
-          </Banner>
+          <Banner tone="warning" testID="search-open-error" message={message()} />
         )}
       </If>
     </Column>

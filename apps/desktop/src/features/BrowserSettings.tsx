@@ -15,15 +15,17 @@
 
 import { signal } from "nsh";
 import { BROWSER_MODES } from "../api/browser";
+import { loadErrorText } from "../api/client";
 import type { BrowserMode, BrowserPrefs } from "../api/browser";
 import { DESKTOP_ONLY, isWebApp } from "../platform";
 import { settingsAccountScope } from "../settings";
 import { apiClient, openSettings, spaces } from "../store";
-import { Action, Badge, Column, Field, Label, PageHeader, Picker, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, SettingsPageLayout, SettingsStack, Toggle } from "../ui";
+import { Action, Badge, Banner, Column, Field, Label, PageHeader, Picker, ProblemNote, Row, SegmentedControl, SettingRow, SettingsGroup, SettingsPageLayout, SettingsStack, Toggle } from "../ui";
 import { browserHostStatus, browserPolicyChanging, browserSupported } from "./inspector/browserHost";
 import type { HostStatus } from "./inspector/browserHost";
 import { addBrowserSite, browserDeviceSiteCount, browserSites, removeBrowserSite } from "./inspector/browserSites";
 import type { BrowserSite } from "./inspector/browserSites";
+import { sentence } from "../ui/titleCase";
 
 const LABELS: Record<BrowserMode, string> = { off: "Off", approve: "Ask Every Time", allow: "Ask Every Time", public_always: "Allow Always" };
 const modes = (p: BrowserPrefs) => BROWSER_MODES.filter(m => m !== "allow" && (m !== "public_always" || p.publicAlwaysSupported));
@@ -45,19 +47,19 @@ export function agentBrowserStatus(input: {
   prefsFailed?: boolean;
 }): BrowserStatus {
   if (input.webApp) return { state: "off", reason: "The agent browser runs only in the Metro desktop app." };
-  if (input.supported === false) return { state: "off", reason: "This computer’s browser can’t run agent actions yet." };
-  if (input.host === "refused") return { state: "off", reason: "This server didn’t accept the browser from this app." };
+  if (input.supported === false) return { state: "off", reason: "This computer's browser can't run agent actions yet." };
+  if (input.host === "refused") return { state: "off", reason: "This server didn't accept the browser from this app." };
   const p = input.prefs;
   if (!p) {
     return input.prefsFailed
-      ? { state: "off", reason: "Couldn’t load your browser settings from this server." }
+      ? { state: "off", reason: "Couldn't load your browser settings from this server." }
       : { state: "checking", reason: "Loading your browser settings." };
   }
   if (p.mode === "off" && !Object.values(p.spaces).some(m => m !== "off")) {
     return { state: "off", reason: "“When an agent wants your browser” is Off." };
   }
-  if (input.host !== "serving" || input.supported !== true) return { state: "checking", reason: "Checking this computer’s web view." };
-  const some = p.mode === "off" ? " in Spaces where it’s enabled" : "";
+  if (input.host !== "serving" || input.supported !== true) return { state: "checking", reason: "Checking this computer's web view." };
+  const some = p.mode === "off" ? " in Spaces where it's enabled" : "";
   const local = p.localSites ? " and sites on this computer or your network" : "";
   return { state: "ready", reason: `Agents you allow can browse public HTTPS sites${local}${some}, under your policy below.` };
 }
@@ -82,7 +84,7 @@ function SiteList() {
   };
   return (
     <SettingRow stacked testID="browser-sites" label="Saved Sites"
-      description="Sites don’t need to be saved. With Local and Private Sites off, an agent can still ask to open a site you save here by its exact address. This list stays on this computer; saving a site does not approve it.">
+      description="Sites don't need to be saved. With Local and Private Sites off, an agent can still ask to open a site you save here by its exact address. This list stays on this computer; saving a site does not approve it.">
       <If when={browserSites().length} else={
         <Label variant="caption" color="muted" testID="browser-sites-empty">No saved sites.</Label>
       }>
@@ -130,7 +132,7 @@ export function AgentBrowserPage() {
     if (!c) return;
     error.set(null);
     loadFailed.set(false);
-    try { prefs.set(await c.browserPrefs()); } catch { loadFailed.set(true); error.set("Couldn't load your browser settings from this server."); }
+    try { prefs.set(await c.browserPrefs()); } catch (e) { loadFailed.set(true); error.set(loadErrorText(e, "the agent browser")); }
   };
   const save = async (change: (c: NonNullable<ReturnType<typeof apiClient>>) => Promise<BrowserPrefs>) => {
     const c = apiClient();
@@ -179,21 +181,22 @@ export function AgentBrowserPage() {
           </If>
           <If when={prefs()} else={
             <If when={error()} else={<SettingRow label="Browser Policy" description="Loading your browser settings…"><Badge label="Loading" tone="neutral" /></SettingRow>}>
-              {m => <ProblemNote flush text={m()} testID="browser-settings-error" action={<Action label="Reload" onPress={() => void load()} />} />}
+              {m => <Column padX={4} padY={2}><Banner variant="inline" tone="danger" testID="browser-settings-error" title={sentence("Couldn't load browser settings")} message={m()}
+                action={<Action compact label="Try Again" onPress={() => void load()} />} /></Column>}
             </If>
           }>
             {p => (
               <>
                 <SettingRow stacked label="When an Agent Wants Your Browser"
                   description={p().publicAlwaysSupported
-                    ? "Ask every time: approve each site once per run, and each open tab an agent wants to use (until you do, an agent sees your tabs’ numbers and sites, not their titles). Allow always: agents can open any public HTTPS site, and local and private sites while Local and Private Sites is on, without asking, including sites a page links to. They can also list your open tabs with their titles and act in any of them, including ones you’re signed in to. What agents type or open can send parts of your conversation to those sites. The tab list, and what an agent reads in a tab, goes to the model answering the run, so whoever owns a shared model connection can see it. Off: agents get no browser."
+                    ? "Ask every time: approve each site once per run, and each open tab an agent wants to use (until you do, an agent sees your tabs' numbers and sites, not their titles). Allow always: agents can open any public HTTPS site, and local and private sites while Local and Private Sites is on, without asking, including sites a page links to. They can also list your open tabs with their titles and act in any of them, including ones you're signed in to. What agents type or open can send parts of your conversation to those sites. The tab list, and what an agent reads in a tab, goes to the model answering the run, so whoever owns a shared model connection can see it. Off: agents get no browser."
                     : "Ask every time: approve each exact site once per run. Off: agents get no browser."}>
                   <SegmentedControl accessibilityLabel="When an agent wants your browser" testID="browser-mode" options={modes(p()).map(m => ({ value: m, label: LABELS[m], testID: `browser-mode:${m}` }))}
                     value={askMode(p().mode)} disabled={busy()} onChange={mode => void save(c => c.setBrowserPrefs({ mode }))} />
                 </SettingRow>
                 <If when={p().localSitesSupported}>
                   <SettingRow label="Local and Private Sites" testID="browser-local-row"
-                    description="On by default. Agents can open localhost, addresses on your network (192.168.x.x, 10.x.x.x), .local and .lan names and Tailscale (.ts.net) sites over http or https, under the policy above. That reaches routers, admin pages and dev servers on this computer’s network. Off: only a site you save below can ask.">
+                    description="On by default. Agents can open localhost, addresses on your network (192.168.x.x, 10.x.x.x), .local and .lan names and Tailscale (.ts.net) sites over http or https, under the policy above. That reaches routers, admin pages and dev servers on this computer's network. Off: only a site you save below can ask.">
                     <Toggle label="Local and Private Sites" testID="browser-local-sites" checked={p().localSites} disabled={busy()}
                       onChange={on => void save(c => c.setBrowserPrefs({ localSites: on }))} />
                   </SettingRow>
@@ -203,7 +206,7 @@ export function AgentBrowserPage() {
                 </SettingRow>
                 <Column padX={4} padY={2}>
                   <Label variant="caption" color="muted" testID="browser-settings-privacy">
-                    People who can read the conversation can see the agent’s addresses and actions, not what it types. Don’t share credentials or private links. The WebView is not a network sandbox.
+                    People who can read the conversation can see the agent's addresses and actions, not what it types. Don't share credentials or private links. The WebView is not a network sandbox.
                   </Label>
                 </Column>
                 <If when={error()}>{m => <ProblemNote flush text={m()} testID="browser-settings-error" />}</If>

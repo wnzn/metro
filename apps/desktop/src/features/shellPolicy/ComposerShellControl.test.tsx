@@ -383,7 +383,7 @@ for (const kind of ["personal", "organization"] as const) {
     await app.press("id:space:acme");
     await app.waitFor(CHIP);
     await app.press(CHIP);
-    await app.waitFor("text:Approver: Any Space member · change in Settings → Runners");
+    await app.waitFor("text:Approver: Any Space member · change in Settings › Runners");
     await app.press(`${CHIP}:footer`);
     await app.waitFor("id:runners-settings");
     const runner = f.f.state.attached.get("acme");

@@ -21,7 +21,7 @@
 // still decide who a Space message reaches.
 
 import { sentence } from "../ui/titleCase";
-import { Clipboard, announce, cleanup, computed, effect, keymap, localeSettings, signal } from "nsh";
+import { Clipboard, announce, cleanup, computed, effect, keymap, localeSettings, signal, untracked } from "nsh";
 import type { CaretEvent, InputRef, JSX, ViewRef } from "nsh";
 import {
   activeEvents,
@@ -33,6 +33,9 @@ import {
   commandHint,
   composerCommandPlace,
   composerScope,
+  composerSkillDraft,
+  composerSkillList,
+  loadComposerSkills,
   compacting,
   deleteMessage,
   deletePending,
@@ -92,10 +95,9 @@ import {
   DeleteConfirmation,
   DeletedMessage,
   DeleteMessageButton,
-  DraftSuggestion,
   EmojiChoice,
   EmojiRow,
-  EmptyConversation,
+  EmptyState,
   FeedList,
   HeaderNote,
   InlineLink,
@@ -112,12 +114,13 @@ import {
   Row,
   SendButton,
   StagedFileChip,
+  SuggestionChip,
   SuggestionList,
   SuggestionOption,
   Timestamp,
   ToolbarIconButton,
 } from "../ui";
-import type { ChatGlyphName, Tone } from "../ui";
+import type { IconName, Tone } from "../ui";
 import { audienceText, kindLabel, mentionsMe, mentionText, reactionSummary, toneForEvent } from "./eventKinds";
 import { ActivityGroupRow, FailureBody, FoldableText } from "./activity/ActivityRow";
 import { failureText } from "./activity/failure";
@@ -150,7 +153,8 @@ import { copyMentionText, leadingMentionsCoverRecipients, sentMentions } from ".
 import { SenderNotice } from "./senderNotices/SenderNotice";
 import { openForward } from "./forward/state";
 import { ReplySummary } from "./replies/ReplySummary";
-import { commandSuggestions, parseCommand } from "./commands/registry";
+import { isCommandDraft, parseCommand } from "./commands/registry";
+import { slashSuggestions, sourceLabel } from "./commands/skillCommands";
 import { DictationBar, DictationButton, ReadAloudButton } from "./voice/VoiceControls";
 import { withDictated } from "./voice/voiceState";
 import { CompactionMarker } from "./commands/CompactionMarker";
@@ -192,7 +196,7 @@ export function fillDraft(text: string) {
 
 // ------------------------------------------------------------------ connection
 
-export function ConnectionBanner({ retryLabel = "Retry now" }: { retryLabel?: string } = {}) {
+export function ConnectionBanner({ retryLabel = "Retry Now" }: { retryLabel?: string } = {}) {
   const retrying = () => {
     const s = status();
     return s.phase === "retrying" ? s : null;
@@ -241,7 +245,7 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
     return out;
   });
   const ideas = () => props.ideas ?? [];
-  const glyph = (): ChatGlyphName => (chat() || props.direct ? "chat" : "hash");
+  const glyph = (): IconName => (chat() || props.direct ? "chat" : "hash");
   let feed: import("nsh").ListRef | undefined;
   let reached: ReturnType<typeof focusTarget> = null;
   effect(() => {
@@ -269,16 +273,16 @@ export function Transcript(props: TranscriptActions & { emptyText: string; empty
             </Column>
           }
         >
-          <EmptyConversation
+          <EmptyState
             testID="transcript-empty"
             glyph={glyph()}
             title={props.emptyTitle ?? (chat() ? "Your Chat with the Agent" : "Start the Conversation")}
             text={props.emptyText}
           >
             <Each of={ideas()} key={(idea) => idea.id}>
-              {(idea) => <DraftSuggestion testID={`suggestion:${idea().id}`} label={idea().label} onPress={idea().apply} />}
+              {(idea) => <SuggestionChip testID={`suggestion:${idea().id}`} label={idea().label} onPress={idea().apply} />}
             </Each>
-          </EmptyConversation>
+          </EmptyState>
         </If>
       }
     >
@@ -488,7 +492,8 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
   const forMe = () => mentionsMe(event().mentions, me());
   const audience = () => headerAudience(event().audience, event().mentions);
   const hasRecipients = () => audience().agentBadge || audience().peopleNote || (event().mentions?.length ?? 0) > 0;
-  const continued = () => props.row().continued && !event().via;
+  // A Via Metro post and a skill command always show their header (and its tag).
+  const continued = () => props.row().continued && !event().via && !event().skill;
   /**
    * A follow-up's recipients: in a slim line level with the time in the
    * gutter. In a Space only actual leading bindings can stand in for it.
@@ -694,6 +699,9 @@ function LiveMessageRow(props: { row: () => Of<"event">; actions: TranscriptActi
             </If>
             <If when={event().via === "metro"}>
               <AuthorTag testID={`via-metro:${event().id}`} label="Via Metro" tooltip={`Sent from ${author().name}'s Chat by Metro`} />
+            </If>
+            <If when={event().skill}>
+              {(k) => <Badge tone="neutral" variant="outline" label={`${sourceLabel(k().source)} Skill: ${k().name}`} testID={`skill:${event().id}`} />}
             </If>
             <If when={server()}>{(a) => <Badge tone={a().tone} label={a().label} testID={`kind:${event().id}`} />}</If>
             <If when={props.row().stamp}>
@@ -939,21 +947,13 @@ function ComposerFeedback() {
       else={
         <If when={notice()}>
           {(message) => (
-            <Banner tone="system" testID="notice">
-              <Label variant="caption" color="system">
-                {message()}
-              </Label>
-            </Banner>
+            <Banner tone="system" testID="notice" message={message()} />
           )}
         </If>
       }
     >
       {(message) => (
-        <Banner tone="danger" testID="action-error">
-          <Label variant="caption" color="danger">
-            {message()}
-          </Label>
-        </Banner>
+        <Banner tone="danger" testID="action-error" message={message()} />
       )}
     </If>
   );
@@ -1063,21 +1063,36 @@ export function Composer(props: {
   // A Space Ask needs a typed question; Chat Send can start a turn with files alone.
   const canAsk = () => ready() && text().trim().length > 0;
   const personal = () => mainPlace() === "chat";
-  const parsed = computed(() => active() ? parseCommand(draft(), composerCommandPlace()) : null);
+  // A skill command (`/review …`) is a message with its skill, sent like any other; other / drafts are commands.
+  const skillDraft = computed(() => active() ? composerSkillDraft() : null);
+  const sendsSkill = () => skillDraft()?.kind === "skill";
+  const parsed = computed(() => active() && !sendsSkill() ? parseCommand(draft(), composerCommandPlace()) : null);
   const command = () => parsed() !== null;
+  const slashing = () => active() && isCommandDraft(draft());
+  // The skill list is read when a / draft starts (cached per conversation), never blocking typing.
+  effect(() => { if (slashing() && scope()) untracked(() => void loadComposerSkills()); });
   const focused = signal(false);
   const dismissed = signal<string | null>(null);
   const selected = signal(0);
-  const suggestions = computed(() => active() && ready() && !hasFiles() ? commandSuggestions(draft(), composerCommandPlace()) : []);
+  const suggestions = computed(() => active() && ready() && slashing() ? slashSuggestions(draft(), composerCommandPlace(), composerSkillList())
+    .filter(s => !hasFiles() || s.key.startsWith("skill")) : []);
   const suggestionKey = () => `${scope()}:${text()}`;
   const listOpen = () => suggestions().length > 0 && dismissed() !== suggestionKey();
   const choose = (index: number) => {
     const item = suggestions()[index];
     if (!listOpen() || !item) return false;
     activate();
-    setDraft(`/${item.name} `);
+    setDraft(item.insert);
     focusComposer();
     return true;
+  };
+  const skillHint = () => {
+    const d = skillDraft();
+    if (!d) return null;
+    if (d.kind === "problem") return null;
+    const where = d.skill.source === "project" ? "the project folder's" : "the runner's";
+    const about = d.entry?.description ? ` ${d.entry.description}` : "";
+    return `Runs ${where} ${d.skill.name} skill with the rest of your message.${about}`;
   };
   effect(() => {
     if (!listOpen() || !focused()) return;
@@ -1086,7 +1101,7 @@ export function Composer(props: {
       if (!options.length) return;
       const i = (selected() + by + options.length) % options.length;
       selected.set(i);
-      announce(`/${options[i].name}, ${i + 1} of ${options.length}`);
+      announce(`${options[i].title}${options[i].note ? ` (${options[i].note})` : ""}, ${i + 1} of ${options.length}`);
     };
     return keymap.bind({
       down: move(1), up: move(-1), tab: () => { choose(selected()); },
@@ -1104,8 +1119,15 @@ export function Composer(props: {
       void send(ask, choice);
     } else void send(false);
   };
-  const submit = () => {
+  const submit = async () => {
     activate();
+    // An unknown /name may be a skill: wait for the list (read once per conversation) before deciding.
+    if (command() && !parsed()?.command && composerSkillList()?.state !== "ready") {
+      const before = draft();
+      await loadComposerSkills();
+      if (draft() !== before || !active()) return;
+    }
+    if (sendsSkill() && listOpen() && choose(selected())) return;
     if (command()) {
       if (!choose(selected()) && ready()) void runComposerCommand();
       return;
@@ -1121,12 +1143,12 @@ export function Composer(props: {
         <StagedFiles scope={scope()} />
         <If when={listOpen()}>
           <Column padX={3} padY={2}>
-            <SuggestionList accessibilityLabel="Commands" testID="command-suggestions">
-              <PopoverNote text="Commands" />
-              <Each of={suggestions()} key={item => item.name}>
-                {(item, index) => <SuggestionOption title={`/${item().name} ${item().args}`} detail={item().description}
-                  accessibilityLabel={`/${item().name} ${item().args} — ${item().description}`}
-                  testID={`command-option:${item().name}`} active={index() === selected()} onPress={() => { choose(index()); }} />}
+            <SuggestionList accessibilityLabel="Commands and skills" testID="command-suggestions">
+              <PopoverNote text={suggestions().some(s => s.key.startsWith("skill")) ? "Commands and Skills" : "Commands"} />
+              <Each of={suggestions()} key={item => item.key}>
+                {(item, index) => <SuggestionOption title={item().title} detail={item().detail} note={item().note}
+                  accessibilityLabel={`${item().title}${item().note ? ` (${item().note} skill)` : ""} — ${item().detail}`}
+                  testID={`command-option:${item().key.replace(/^command:/, "")}`} active={index() === selected()} onPress={() => { choose(index()); }} />}
               </Each>
             </SuggestionList>
           </Column>
@@ -1142,7 +1164,7 @@ export function Composer(props: {
           accessibilityLabel={mainPlace() === "chat" ? "Message your Chat" : props.placeholder}
           value={text()}
           onChange={(next) => { activate(); dismissed.set(null); selected.set(0); setDraft(next); }}
-          onSubmit={submit}
+          onSubmit={() => void submit()}
           onFocusChange={(f) => { if (f) activate(); focused.set(f); props.onFocusChange?.(f); }}
           onCaretMove={props.onCaretMove}
           onSelectionChange={props.onSelectionChange}
@@ -1150,6 +1172,9 @@ export function Composer(props: {
           disabled={props.disabled}
         />
         <DictationBar scopeKey={scope()} />
+        <If when={skillHint()}>
+          {hint => <Column padX={3} gap={1}><ComposerHint text={hint()} testID="skill-hint" /></Column>}
+        </If>
         <If when={command()}>
           <Column padX={3} gap={1}>
             <If when={commandHint()} else={
@@ -1227,7 +1252,7 @@ export function Composer(props: {
               />
             </If>}>
               <Action compact variant="primary" testID="run-command" label="Run Command" busyLabel="Running…"
-                busy={compacting()} disabled={!ready()} onPress={submit} />
+                busy={compacting()} disabled={!ready()} onPress={() => void submit()} />
             </If>
           }
         />

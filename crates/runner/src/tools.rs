@@ -97,7 +97,9 @@ impl Registry {
         r.register(Box::new(McpListTool { ctx: ctx.clone() }));
         r.register(Box::new(SkillReadTool {
             cfg: ctx.cfg.clone(),
+            ws: ctx.ws.clone(),
         }));
+        r.register(Box::new(ProjectContextTool { ws: ctx.ws.clone() }));
         r.register(Box::new(McpCallTool { ctx: ctx.clone() }));
         r.ctx = Some(ctx);
         r
@@ -596,13 +598,21 @@ struct SkillArgs {
     name: String,
     #[serde(default)]
     path: Option<String>,
+    /// `"runner"` (default): the runner's skills folder; `"project"`: the
+    /// job folder's `.agents/skills` (`project_v1`).
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// `skill.read`: a skill's SKILL.md, another file in its folder, or the
 /// listing of a folder in it. Read-only; nothing in a skill is executed.
 /// No symlink is followed anywhere in the path, and `..` is refused.
+/// `source: "project"` reads the job folder's `.agents/skills/<name>/`
+/// under exactly the same rules.
 pub struct SkillReadTool {
     pub cfg: Arc<Config>,
+    /// The job's folder (for project skills).
+    pub ws: Arc<Workspace>,
 }
 
 impl Tool for SkillReadTool {
@@ -610,13 +620,15 @@ impl Tool for SkillReadTool {
         "skill.read"
     }
     fn call(&self, args: &Map<String, Value>) -> ToolResult {
+        use metro_runner_ext::project::{self, Source};
         use metro_runner_ext::skills::{MAX_READ_BYTES, SKILL_FILE, valid_skill_name};
         let a: SkillArgs = match parse_args(args) {
             Ok(a) => a,
             Err(e) => return e,
         };
-        let Some(dir) = &self.cfg.caps.skills_dir else {
-            return ToolResult::err("skill.read: this runner has no skills folder configured");
+        let source = match Source::parse(a.source.as_deref()) {
+            Ok(s) => s,
+            Err(e) => return ToolResult::err(e),
         };
         if !valid_skill_name(&a.name) {
             return ToolResult::err("invalid arguments: `name` is not a skill name");
@@ -631,16 +643,41 @@ impl Tool for SkillReadTool {
         let fail = |e: crate::confine::ConfineError| {
             ToolResult::err(format!("skill.read {}/{path}: {e}", a.name))
         };
-        let root = match Workspace::open(dir) {
-            Ok(r) => r,
-            Err(e) => return fail(e),
-        };
-        if let Err(e) = root.verify_root_path() {
-            return fail(e);
-        }
-        let skill = match root.open_dir_strict(&a.name) {
-            Ok(s) => s,
-            Err(e) => return fail(e),
+        let skill = match source {
+            Source::Runner => {
+                let Some(dir) = &self.cfg.caps.skills_dir else {
+                    return ToolResult::err(
+                        "skill.read: this runner has no skills folder configured",
+                    );
+                };
+                let root = match Workspace::open(dir) {
+                    Ok(r) => r,
+                    Err(e) => return fail(e),
+                };
+                if let Err(e) = root.verify_root_path() {
+                    return fail(e);
+                }
+                match root.open_dir_strict(&a.name) {
+                    Ok(s) => s,
+                    Err(e) => return fail(e),
+                }
+            }
+            // The job's folder was checked before the job, and is held
+            // open; no link is followed in `.agents/skills/<name>`.
+            Source::Project => {
+                let rel = format!("{}/{}", project::SKILLS_PATH, a.name);
+                match self.ws.open_dir_strict(&rel) {
+                    Ok(s) => s,
+                    Err(crate::confine::ConfineError::NotFound) => {
+                        return ToolResult::err(format!(
+                            "skill.read: no project skill named {} in {}",
+                            a.name,
+                            project::SKILLS_PATH
+                        ));
+                    }
+                    Err(e) => return fail(e),
+                }
+            }
         };
         match skill.is_dir_strict(&path) {
             Ok(true) => {
@@ -664,6 +701,24 @@ impl Tool for SkillReadTool {
             Ok(c) => ToolResult::ok(c.text),
             Err(e) => fail(e),
         }
+    }
+}
+
+/// `project.context` (`project_v1`): the job folder's project
+/// instructions and project skills ([`metro_runner_ext::project`]).
+pub struct ProjectContextTool {
+    pub ws: Arc<Workspace>,
+}
+
+impl Tool for ProjectContextTool {
+    fn name(&self) -> &'static str {
+        metro_runner_ext::project::CONTEXT_JOB
+    }
+    fn call(&self, args: &Map<String, Value>) -> ToolResult {
+        if let Err(e) = parse_args::<NoArgs>(args) {
+            return e;
+        }
+        ToolResult::ok(metro_runner_ext::project::context(&*self.ws).to_json())
     }
 }
 

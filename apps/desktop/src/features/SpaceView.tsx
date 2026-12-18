@@ -62,6 +62,7 @@ import {
   status,
   switchingSpace,
   verifiedConfirmationDirectory,
+  composerSkillDraft,
 } from "../store";
 import {
   Action,
@@ -202,7 +203,7 @@ export function SpaceView() {
           </Column>
         }>
           <Column grow align="center" justify="center" pad={6} testID="rooms-loading">
-            <Label color="muted">Rooms will appear here when they’re ready.</Label>
+            <Label color="muted">Rooms will appear here when they're ready.</Label>
           </Column>
         </If>
       }>
@@ -219,7 +220,7 @@ export function SpaceView() {
               </Surface>
             </If>
           }>
-          <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the conversation"
+          <Transcript roomId={activeRoom()?.id} onReply={reply} emptyTitle="Start the Conversation"
             emptyText="Messages here are seen by this Space's members." ideas={replyPane() ? [] : ROOM_IDEAS} />
         </InspectorHost>
         <Modal testID="thread-dialog" title="Thread" size="full-height" open={!!replyPane() && !sidePanelFits()} onClose={closeThread}>
@@ -243,10 +244,11 @@ export function RoomHeaderTitle() {
   };
   const marked = () => !!(activeRoom()?.icon || activeRoom()?.parentRoomId);
   return (
-    // The Space's name gives way first; a narrow (phone) row keeps only the room.
+    // The Space keeps at least its name's start; a tight row keeps only its tile, a narrow (phone) row only the room.
     <PlaceTitle
       testID="room-header"
       minimal={headerMinimal()}
+      tight={headerTight()}
       lead={<If when={activeSpace()}>{space => <SpaceTile initial={spaceInitial(space().name)} seed={space().id} mark={space().icon} />}</If>}
       parent={activeSpace()?.name ?? ""}
       parentTooltip={ROOM_DESCRIPTION}
@@ -296,7 +298,7 @@ export function RoomHeaderActions() {
             ? online() === false
               ? "A runner is attached to this Space but isn't connected: agents can't use its files until it is."
               : "A runner is attached to this Space: agents can work with its files."
-            : "Space settings › Runner attaches one."} />
+            : "Space Settings › Runner attaches one."} />
       </If>
       <If when={activeSpace()?.role === "owner"}>
         <MembersButton testID="manage-space" compact={headerTight()} count={people()?.length ?? null}
@@ -416,7 +418,8 @@ function RoomComposer(props: { thread?: boolean }) {
   const optionRefs = new Map<string, ViewRef>();
   /** The composer's field has the keyboard focus. */
   const fieldFocused = signal(false);
-  const commandDraft = () => isCommandDraft(myDraft());
+  // A skill command (`/review …`) is a message: mentions, tags and the reply agent still apply.
+  const commandDraft = () => isCommandDraft(myDraft()) && !(isActive() && composerSkillDraft()?.kind === "skill");
   let atButton: ViewRef | null = null;
   const tags = refPicker({ spaceId: () => activeSpaceId(), enabled: () => isActive() && inSpaceComposer() && !!activeRoom() && !commandDraft() });
   const preview = computed(previewMentionDraft);

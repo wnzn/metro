@@ -165,12 +165,28 @@ pub fn check(
     Ok(canon)
 }
 
+/// Whether `p` can be passed safely as one value of a comma-separated option
+/// list, such as the source of docker's `--mount`: UTF-8, and no `,`, `"` or
+/// control character (newlines included). A folder that isn't is refused on
+/// every runner, sandboxed or not, so a choice never depends on the mode.
+pub fn mount_safe(p: &Path) -> bool {
+    p.to_str()
+        .is_some_and(|s| !s.chars().any(|c| c == ',' || c == '"' || c.is_control()))
+}
+
 fn within_limits(
     canon: &Path,
     sid: &str,
     limits: &Limits<'_>,
     others: &[(String, PathBuf)],
 ) -> Result<(), Refusal> {
+    if !mount_safe(canon) {
+        return Err(refuse(
+            "folder_unsupported",
+            "That folder's path has a comma, quote or control character. Choose or rename a \
+             folder without them.",
+        ));
+    }
     if canon.parent().is_none() {
         return Err(refuse(
             "folder_is_root",
@@ -572,6 +588,54 @@ mod tests {
         // `..` is resolved before comparing.
         let sneaky = format!("{}/../appdata/local-tools", e.home.display());
         assert_eq!(code(check(&sneaky, "s", &l, &[])), "folder_in_app_data");
+    }
+
+    #[test]
+    fn a_path_that_could_change_a_docker_mount_is_refused_when_chosen_and_before_jobs() {
+        let e = env();
+        let l = limits(&e);
+        // `p,source=/etc`: as a `--mount` value the second `source=` wins.
+        #[allow(unused_mut)]
+        let mut bad = vec![e.home.join("p,source=").join("etc")];
+        // Windows names can't hold `"`.
+        #[cfg(unix)]
+        bad.push(e.home.join("q\"x"));
+        for p in &bad {
+            fs::create_dir_all(p).unwrap();
+            let raw = p.to_string_lossy().into_owned();
+            let r = check(&raw, "s", &l, &[]).unwrap_err();
+            assert_eq!(r.code, "folder_unsupported", "{p:?}");
+            // Stored before this check existed: refused before every job.
+            assert_eq!(
+                recheck(p, "s", &l, &[]).unwrap_err().code,
+                "folder_unsupported",
+                "{p:?}"
+            );
+        }
+        // A control character never gets as far as the file system.
+        #[cfg(unix)]
+        {
+            let nl = e.home.join("n\nl");
+            fs::create_dir_all(&nl).unwrap();
+            assert!(check(&nl.to_string_lossy(), "s", &l, &[]).is_err());
+            assert_eq!(
+                recheck(&nl, "s", &l, &[]).unwrap_err().code,
+                "folder_unsupported"
+            );
+        }
+        // Listed, but not offered as usable.
+        let args = serde_json::json!({"scope": "s", "path": e.home.to_str().unwrap()});
+        let (ok, out) = run_job(LIST_JOB, &args, &l).unwrap();
+        assert!(ok, "{out}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        for entry in v["entries"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let bad = name.contains(',') || name.contains('"') || name.contains('\n');
+            assert_eq!(entry["usable"], !bad, "{name:?}");
+        }
+        assert!(mount_safe(&e.home.join("p1")));
+        assert!(mount_safe(Path::new("/srv/a=b c")));
+        assert!(!mount_safe(Path::new("/srv/a,b")));
     }
 
     #[test]

@@ -66,6 +66,8 @@ color on its partner):
 **`theme`** (both appearances)
 
 - `radius`, `radius-sm`, `radius-md`, `radius-lg`, `radius-xl`: corner radii.
+  *In the source, not released:* `radius-xs` (small avatars and
+  checkboxes).
 - `space-1` to `space-16`: the spacing scale
   (`space-1`, `-2`, `-3`, `-4`, `-6`, `-8`, `-12`, `-16`).
 - `app-max-width`, `sidebar-width`, `header-height`, `content-width`,

@@ -246,6 +246,8 @@ pub(crate) struct Offer {
     pub runner_name: String,
     /// What shell policy applies (`off` takes shell and tasks away).
     pub shell_mode: crate::shell::Mode,
+    /// The person's `skill.read` switch is on.
+    pub skill_switch: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +367,7 @@ pub(crate) fn resolve_in(conn: &Connection, user: &str) -> anyhow::Result<Access
         withheld,
         runner_name: name,
         shell_mode,
+        skill_switch: !off.contains("skill.read"),
     })))
 }
 
@@ -389,7 +392,14 @@ pub(crate) async fn call_allowed(
     tool: ToolRef,
 ) -> Result<(), String> {
     match resolve(state, user).await {
-        Access::Ready(offer) if offer.scope == scope => offer.allows(tool),
+        Access::Ready(mut offer) if offer.scope == scope => {
+            // A project skill counts only while the folder has it and the
+            // person leaves it on ([`crate::project`]).
+            if tool == ToolRef::Runner(RunnerTool::SkillRead) {
+                offer.with_project(crate::project::for_run(state, scope).await.skills);
+            }
+            offer.allows(tool)
+        }
         Access::Ready(_) | Access::NoRunner => {
             Err("your Chat has no runner attached any more".to_owned())
         }
@@ -404,6 +414,24 @@ pub(crate) enum ToolRef {
 }
 
 impl Offer {
+    /// Add the folder's enabled project skills: `skill_read` is offered for
+    /// them too while the person's switch is on.
+    pub fn with_project(&mut self, skills: Vec<metro_runner_ext::skills::Skill>) {
+        self.caps.project_skills = skills;
+        let t = RunnerTool::SkillRead;
+        if self.skill_switch && self.caps.offers(t) && !self.tools.contains(&t) {
+            let at = self
+                .tools
+                .iter()
+                .position(|x| {
+                    RunnerTool::ALL.iter().position(|a| a == x)
+                        > RunnerTool::ALL.iter().position(|a| *a == t)
+                })
+                .unwrap_or(self.tools.len());
+            self.tools.insert(at, t);
+        }
+    }
+
     pub fn allows(&self, tool: ToolRef) -> Result<(), String> {
         let ToolRef::Runner(t) = tool;
         let (ok, id) = (
@@ -559,14 +587,19 @@ async fn get_caps(State(state): State<AppState>, who: Human) -> ApiResult<Json<V
         let Some(chat) = crate::scope::chat_scope_of_user_in(&conn, &uid)? else {
             return Ok(None);
         };
-        Ok(Some(crate::runner_caps::view_in(&conn, &chat.scope_id)?))
+        Ok(Some((
+            crate::runner_caps::view_in(&conn, &chat.scope_id)?,
+            chat.scope_id,
+        )))
     })
     .await?;
-    let Some(caps) = caps else {
+    let Some((caps, scope)) = caps else {
         return Err(ApiError::conflict("your Chat has no runner attached")
             .with_code("runner_not_configured"));
     };
-    Ok(Json(caps.view(&state, true)))
+    let mut v = caps.view(&state, true);
+    v["project"] = crate::project::view_for(&state, &scope).await?;
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]
@@ -576,6 +609,12 @@ struct CapsBody {
     mcp_servers: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     skills: std::collections::BTreeMap<String, bool>,
+    /// Project instructions on or off ([`crate::project`]).
+    #[serde(default)]
+    project_instructions: Option<bool>,
+    /// Project skills by name.
+    #[serde(default)]
+    project_skills: std::collections::BTreeMap<String, bool>,
 }
 
 async fn patch_caps(
@@ -584,6 +623,11 @@ async fn patch_caps(
     body: JsonBody<CapsBody>,
 ) -> ApiResult<Json<Value>> {
     let Json(body) = body?;
+    let project = crate::project::Changes {
+        project_instructions: body.project_instructions,
+        project_skills: body.project_skills.clone(),
+    };
+    project.check()?;
     if body.mcp_servers.len() > 64 || body.skills.len() > 64 {
         return Err(ApiError::bad_request("at most 64 changes of each kind"));
     }
@@ -608,7 +652,7 @@ async fn patch_caps(
         )));
     }
     let uid = who.id.clone();
-    db(&state, move |db| {
+    let applied = db(&state, move |db| {
         let mut conn = db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_ms();
@@ -630,10 +674,19 @@ async fn patch_caps(
                 }
             }
         }
+        if !crate::project::apply_in(&tx, "chat", &uid, &project)? {
+            // Dropped without commit: nothing changes.
+            return Ok(false);
+        }
         tx.commit()?;
-        Ok(())
+        Ok(true)
     })
     .await?;
+    if !applied {
+        return Err(ApiError::conflict(
+            "your Chat keeps at most 512 turned-off project entries",
+        ));
+    }
     get_caps(State(state), who).await
 }
 

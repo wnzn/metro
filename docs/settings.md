@@ -799,6 +799,28 @@ Each MCP server and skill the runner reports has its own switch too
 (`/v1/chat/runner/capabilities`). A switch never adds something the runner
 doesn't offer. Switches are kept when you detach the runner.
 
+**Project instructions and skills** (in the source, not released). The
+folder your Chat works in can hold an `AGENTS.md` (or `CLAUDE.md`) and
+project skills in `.agents/skills/`; see [Project instructions and
+skills](spaces.md#project-instructions-and-skills). Both are on at the
+start: your main Chat and its threads get the instructions in every
+turn, and the skills join the skill list and [skill
+commands](messages.md#skill-commands). You can turn off the instructions
+and each project skill for your Chat. Anyone who can write to that folder,
+including Metro itself when its tool switches let it write there or run
+commands, can change what later turns are told.
+Project skills reach `skill_read` only while **Read Skills** is on;
+invoking one yourself as a command doesn't need it.
+
+The switches are in the **Project Instructions and Skills** group of
+Settings → Personal Chat: **Project Instructions** (which file was found,
+its size and whether it's cut) and a row per project skill. The group also
+says why the folder can't be read right now and lists skipped entries.
+
+**Skill commands in Chat.** Type `/<name>` or `/skill <name>` at the start
+of a message to run an enabled skill; see [Skill
+commands](messages.md#skill-commands).
+
 **Why a tool can be missing.** Metro checks at the start of each run and
 again at each call. `GET /v1/chat/runner/tools` gives the reason:
 

@@ -37,8 +37,8 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
       return true;
     } catch (e) {
       if (live()) error.set(e instanceof BridgeError
-        ? e.status === 404 && method === "GET" ? "This launcher doesn’t support runner configuration." : e.message
-        : "Couldn’t read or change this computer’s runner configuration.");
+        ? e.status === 404 && method === "GET" ? "This launcher doesn't support runner configuration." : e.message
+        : "Couldn't read or change this computer's runner configuration.");
       return false;
     } finally {
       if (live()) busy.set(false);
@@ -58,7 +58,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
   return <Column gap={3} testID="runner-config">
     <If when={error() && !editing() && !skills()}><ProblemNote flush testID="runner-config-error" text={error()} /></If>
     <If when={config()} else={
-      <If when={busy()} else={<Action label="Retry" testID="runner-config-retry" onPress={() => void request("GET")} />}>
+      <If when={busy()} else={<Action label="Try Again" testID="runner-config-retry" onPress={() => void request("GET")} />}>
         <Label color="muted">Loading runner configuration…</Label>
       </If>
     }>
@@ -87,7 +87,7 @@ function RunnerConfigEditor(props: { call: ConfigCall; disabled?: boolean }) {
                 <Label variant="caption" color="muted">{`Environment keys: ${s().envKeys.join(", ")}`}</Label>
               </If>
               <ConfirmInline testID={`runner-mcp-remove:${s().name}`} triggerLabel="Remove…" confirmLabel="Remove Server"
-                message={`Remove ${s().name} from this computer’s runner? Its tools will no longer be available through this runner.`}
+                message={`Remove ${s().name} from this computer's runner? Its tools will no longer be available through this runner.`}
                 disabled={locked() || !!editing() || skills() || (removing() !== null && removing() !== s().name)}
                 open={removing() === s().name} onOpenChange={open => removing.set(open ? s().name : null)}
                 onConfirm={() => void removeServer(s().name)} />
@@ -176,7 +176,7 @@ function McpEditor(props: {
         onChange={name.set} maxLength={40} autoFocus disabled={props.disabled} />
     </If>
     <Label variant="strong">Command</Label>
-    <Label variant="caption" color="muted">Use one field for the executable and one for each argument. Metro passes them as entered, without a shell. Only run software you trust; it runs with your account’s access.</Label>
+    <Label variant="caption" color="muted">Use one field for the executable and one for each argument. Metro passes them as entered, without a shell. Only run software you trust; it runs with your account's access.</Label>
     <Each of={argv()} key={a => a.id}>{(a, i) => <Row gap={2} align="center">
       <Field grow testID={`runner-mcp-argv:${i()}`} accessibilityLabel={i() === 0 ? "Executable" : `Argument ${i()}`}
         placeholder={i() === 0 ? "Executable" : `Argument ${i()}`} value={a().value} disabled={props.disabled}

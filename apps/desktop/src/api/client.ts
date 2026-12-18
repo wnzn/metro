@@ -7,6 +7,8 @@ import { discoveryApi } from "./discovery";
 import { inspectorApi, parseTotals } from "./inspector";
 import { tasksApi } from "./tasks";
 import { chatRunnerApi } from "./chatRunner";
+import { readSkillInvocation, skillsApi } from "./skills";
+import type { SkillInvocation } from "./skills";
 import type { UsageTotals } from "./inspector";
 import { directoryApi } from "./directory";
 import { dmsApi } from "./dms";
@@ -136,6 +138,8 @@ export type RoomEvent = {
   turnId?: string;
   /** Items a person's message tagged with `#` (src/api/refs.ts). */
   refs?: SentRef[];
+  /** The skill a person's message invoked (`/review …`); the text stays as typed. */
+  skill?: SkillInvocation;
 };
 export type ReplyAddress = { eventId: number; askAgent: boolean; agentId?: string };
 /** What a Chat message sent while Metro replies does: wait for that reply (queue) or join it (steer). */
@@ -429,6 +433,34 @@ export class ApiError extends Error {
   }
 }
 
+/** The transport prefix checkStatus puts on an HTTP error ("GET /v1/x failed with HTTP 404: "), never shown to people. */
+const TRANSPORT_PREFIX = /^[A-Z]+ \S+ failed with HTTP (\d{3})(?::\s*)?/;
+/** The texts of the network and timeout errors below, when a store kept only the text. */
+const UNREACHABLE = /^Cannot reach \S+ |^\S+ did not answer [A-Z]+ \S+ within |^The answer to [A-Z]+ \S+ was cut off/;
+/** The texts of the protocol errors below. */
+const MALFORMED = /^[A-Z]+ \S+ (?:answered with something that is not JSON|did not return )/;
+
+/**
+ * The friendly cause for a page or section that couldn't load, for a
+ * Banner's message: a missing route says the server doesn't support
+ * `feature` yet, no answer says Metro can't reach the server, and anything
+ * else is the server's own error text, never "METHOD /path failed with
+ * HTTP n". `error` may be an ApiError, another Error or the text a store
+ * kept from one.
+ */
+export function loadErrorText(error: unknown, feature: string): string {
+  const kind = error instanceof ApiError ? error.kind : null;
+  const raw = (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim();
+  const prefix = TRANSPORT_PREFIX.exec(raw);
+  const status = error instanceof ApiError && error.status !== null ? error.status : prefix ? Number(prefix[1]) : null;
+  if (kind === "not_found" || status === 404) return `This server doesn't support ${feature} yet.`;
+  if (kind === "network" || kind === "timeout" || (kind === null && UNREACHABLE.test(raw))) return "Metro can't reach the server.";
+  if (kind === "protocol" || (kind === null && MALFORMED.test(raw))) return "The server sent an answer Metro doesn't understand.";
+  const own = (prefix ? raw.slice(prefix[0].length) : raw).trim();
+  if (own) return own;
+  return status !== null ? `The server returned an error (HTTP ${status}).` : "Something went wrong.";
+}
+
 const ENDPOINT_REFUSAL_STATUSES = {
   endpoint_not_approved: [400],
   endpoint_probe_busy: [503],
@@ -494,6 +526,8 @@ export function createClient(options: ClientOptions) {
         : method === "GET" && /^\/v1\/(?:spaces\/[^/]+|chat)\/tasks\?/.test(path) ? "taskList"
         : method === "PUT" && /^\/v1\/spaces\/[^/]+\/files\/content$/.test(path) ? "coded"
         : /^\/v1\/chat\/files(?:\/content)?(?:\?|$)/.test(path) ? "coded"
+        // A message refused for its skill (409 skill_unavailable) says so by code; plain-text bodies still show.
+        : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/rooms\/[^/]+|chat)\/messages(?:\?|$)/.test(path) ? "message"
         : method === "POST" && /^\/v1\/(?:spaces\/[^/]+\/runner\/(?:folder(?:\/clear)?|folders\/browse)|chat\/runner\/(?:folder(?:\/clear)?|folders\/browse|attach|detach))$/.test(path) ? "coded"
         : /^\/v1\/library\/(?:settings|index|search)\/selection$/.test(path) ? "library" : undefined;
       await checkStatus(response, method, path, errorDetails);
@@ -647,6 +681,8 @@ export function createClient(options: ClientOptions) {
     ...tasksApi(request),
     // The personal Chat's runner, folder, tasks, files and approvals (src/api/chatRunner.ts).
     ...chatRunnerApi(request),
+    // Skills a person can invoke with / (src/api/skills.ts).
+    ...skillsApi(request),
     ...serverUpdateApi(request),
     // Runner shell policy and approvals (src/api/shell.ts).
     ...shellApi(request),
@@ -964,6 +1000,7 @@ export function createClient(options: ClientOptions) {
       choice?: TurnModelChoice,
       reply?: ReplyAddress,
       refs?: readonly WireRef[],
+      skill?: SkillInvocation,
     ): Promise<SentSpaceMessage> {
       // The message is stored and shown at once; System One decides afterwards
       // (collect its sender-only notes with messageDecisions).
@@ -971,6 +1008,7 @@ export function createClient(options: ClientOptions) {
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
       if (refs?.length) body.refs = refs;
+      if (skill) body.skill = { name: skill.name, source: skill.source };
       if (reply) {
         body.reply_to = reply.eventId;
         if (!reply.askAgent) body.reply_to_agent = false;
@@ -1057,10 +1095,11 @@ export function createClient(options: ClientOptions) {
       return events.filter(isEvent).map(toEvent);
     },
 
-    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string, refs?: readonly WireRef[]): Promise<SentChatMessage> {
+    async sendChatMessage(text: string, assetIds?: readonly string[], choice?: TurnModelChoice, delivery: ChatDelivery = "queue", thread?: string, refs?: readonly WireRef[], skill?: SkillInvocation): Promise<SentChatMessage> {
       // Text sends also ask the agent on servers that require the legacy flag.
       const body: Record<string, unknown> = { text, invoke_agent: true, ...turnModelBody(choice) };
       if (refs?.length) body.refs = refs;
+      if (skill) body.skill = { name: skill.name, source: skill.source };
       const ids = assetIdsBody(assetIds);
       if (ids) body.asset_ids = ids;
       // Queue is the server's default; only Steer is sent.
@@ -1592,6 +1631,10 @@ function toEvent(v: RoomEvent): RoomEvent {
     const refs = readRefs(raw.refs, event.text);
     if (refs) event.refs = refs;
   }
+  if (event.kind === "message") {
+    const skill = readSkillInvocation(raw.skill);
+    if (skill) event.skill = skill;
+  }
   if (raw.audience === "room" || raw.audience === "agent" || raw.audience === "users" || raw.audience === "mixed") event.audience = raw.audience;
   const activity = toActivity(raw.activity);
   if (activity) {
@@ -1795,7 +1838,7 @@ function endpointRefusal(data: unknown, status: number): EndpointPatchError | nu
 }
 
 /** Maps a non-2xx response to its ApiError. */
-async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList" | "coded"): Promise<void> {
+async function checkStatus(response: Response, method: string, path: string, errorDetails?: "pages" | "endpoint" | "library" | "forward" | "compact" | "taskList" | "coded" | "message"): Promise<void> {
   if (response.status === 401) {
     throw new ApiError("auth", "The server rejected the access token (HTTP 401). Check the token and connect again.", 401);
   }
@@ -1847,6 +1890,12 @@ async function checkStatus(response: Response, method: string, path: string, err
       const error = isObject(details) && typeof details.error === "string" ? details.error.slice(0, 200) : "";
       throw new ApiError("http", error || `${method} ${path} failed with HTTP ${response.status}`, response.status, details);
     }
+    if (errorDetails === "message") {
+      // Any body shows as before (JSON `error` or plain text); a JSON `code` is kept for the app.
+      const { detail, code } = await errorBody(response);
+      throw new ApiError(response.status === 404 ? "not_found" : "http",
+        `${method} ${path} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`, response.status, code ? { code } : undefined);
+    }
     const detail = await safeSnippet(response);
     // Older Metro servers have no Tasks route. The Tasks handler's own
     // membership refusal is "no such Space", not a generic route miss.
@@ -1862,22 +1911,29 @@ async function checkStatus(response: Response, method: string, path: string, err
 }
 
 async function safeSnippet(response: Response): Promise<string> {
+  return (await errorBody(response)).detail;
+}
+
+/** An error body's text (a JSON `error`/`message`, else the plain text; at most 200 characters) and its JSON `code`, if any. */
+async function errorBody(response: Response): Promise<{ detail: string; code?: string }> {
   try {
     const text = (await response.text()).trim();
-    if (!text) return "";
+    if (!text) return { detail: "" };
     try {
       const json = JSON.parse(text);
       if (isObject(json)) {
+        const code = typeof json.code === "string" ? json.code.slice(0, 64) : undefined;
         const msg = json.error ?? json.message;
-        if (typeof msg === "string") return msg.slice(0, 200);
-        if (isObject(msg) && typeof msg.message === "string") return msg.message.slice(0, 200);
+        if (typeof msg === "string") return { detail: msg.slice(0, 200), code };
+        if (isObject(msg) && typeof msg.message === "string") return { detail: msg.message.slice(0, 200), code };
+        return { detail: text.slice(0, 200), code };
       }
     } catch {
       /* not JSON */
     }
-    return text.slice(0, 200);
+    return { detail: text.slice(0, 200) };
   } catch {
-    return "";
+    return { detail: "" };
   }
 }
 

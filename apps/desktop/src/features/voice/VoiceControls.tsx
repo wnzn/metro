@@ -2,9 +2,9 @@
 // line in a composer, Read aloud on a message, and the one hidden player.
 // State lives in ./voiceState; these only bind it to the UI primitives.
 
-import { cleanup, effect, untracked, Video } from "nsh";
+import { cleanup, effect, untracked } from "nsh";
 import { openSettings } from "../../store";
-import { Action, Column, ComposerContext, Label, Row, ToolbarIconButton } from "../../ui";
+import { Action, Column, ComposerContext, HiddenPlayer, Label, Row, ToolbarIconButton } from "../../ui";
 import {
   canRecord,
   cancelDictation,
@@ -151,13 +151,10 @@ export function VoicePlayer() {
       {(url) => {
         const playbackUrl = url();
         return (
-          <Video
+          <HiddenPlayer
             src={playbackUrl}
-            paused={false}
-            class="absolute h-px w-px opacity-0"
-            accessibilityElementsHidden
             onEnd={() => readingEnded(playbackUrl)}
-            onError={(e: { message?: string }) => void readingFailed(playbackUrl, e?.message ?? "")}
+            onError={(message) => void readingFailed(playbackUrl, message)}
           />
         );
       }}

@@ -1186,8 +1186,8 @@ test("Agent browser settings: Local and Private Sites is on by default and saved
   await app.press("id:nav-settings:browser");
   await app.waitFor("id:browser-local-sites");
   expect(app.texts()).toContain("Local and Private Sites");
-  expect(app.texts().join(" ")).toContain("reaches routers, admin pages and dev servers on this computer’s network");
-  expect(app.texts().join(" ")).toContain("list your open tabs with their titles and act in any of them, including ones you’re signed in to");
+  expect(app.texts().join(" ")).toContain("reaches routers, admin pages and dev servers on this computer's network");
+  expect(app.texts().join(" ")).toContain("list your open tabs with their titles and act in any of them, including ones you're signed in to");
   expect(app.shows("id:browser-space-overrides-empty")).toBe(true);
   // Off for this person.
   await app.press("id:browser-local-sites");
@@ -2044,4 +2044,44 @@ test("on the web app, Web opens pages in a new browser tab, never in a frame", a
   expect(app.openedUrls()).toEqual(["https://example.com/spec"]);
   expect(app.shows("id:web-browser-view")).toBe(false);
   expect(app.shows("id:web-browser")).toBe(false);
+});
+
+// ---------------------------------------------------------------- project instructions (0.7.7)
+
+test("Context: the project instructions segment is read and labelled", async () => {
+  const parsed = parseContext({ ...CONTEXT, segments: [...CONTEXT.segments.slice(0, 4), { label: "project_instructions", tokens: 700 }, ...CONTEXT.segments.slice(4)] })!;
+  expect(parsed.segments.map(s => s.label)).toContain("project_instructions");
+  const f = world();
+  standard(f, { "GET /v1/spaces/acme/rooms/lobby/context": () => ok({ ...CONTEXT, segments: [{ label: "project_instructions", tokens: 700 }, ...CONTEXT.segments] }) });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "context");
+  await app.waitFor("text:Project Instructions");
+});
+
+test("Tools: the owner switches project instructions and a project skill; the project is null from older servers", async () => {
+  expect(parseCapabilities(caps())!.project).toBe(null);
+  const project = { instructions_enabled: true, available: true, reason: null, instructions: { file: "AGENTS.md", bytes: 2048, truncated: false },
+    skills: [{ name: "lint", description: "Lint it.", enabled: true }], skipped: [{ name: "x", reason: "rm -rf /" }] };
+  expect(parseCapabilities(caps({ project }))!.project!.skipped).toEqual([{ name: "x", reason: "rm -rf /" }]);
+  const f = world();
+  let current = caps({ project });
+  const log = standard(f, {
+    "GET /v1/spaces/acme/capabilities": () => ok(current),
+    "PATCH /v1/spaces/acme/capabilities": () => ok(current),
+  });
+  const app = await signIn(f);
+  await inAcme(app);
+  await openTab(app, "tools");
+  await app.waitFor("id:tools-project-instructions >> text:AGENTS.md at the folder's root · 2 KB");
+  // An unknown reason code is shown as the generic one, never as the runner's text.
+  await app.waitFor("text:x was skipped: it couldn't be read.");
+  expect(app.shows("id:tools-project-skipped:x")).toBe(true);
+  await app.press("id:tools-project-instructions-toggle");
+  await app.waitUntil(() => log.some(r => r.method === "PATCH"));
+  await app.waitUntil(() => app.enabled("id:tools-project-skill-toggle:lint"));
+  await app.press("id:tools-project-skill-toggle:lint");
+  await app.waitUntil(() => log.filter(r => r.method === "PATCH").length === 2);
+  expect(log.filter(r => r.method === "PATCH").map(r => r.body)).toEqual([{ project_instructions: false }, { project_skills: { lint: false } }]);
+  current = caps({ can_manage: false, project: { ...project, available: false, reason: "runner_unsupported" } });
 });

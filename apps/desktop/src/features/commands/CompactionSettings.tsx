@@ -33,7 +33,7 @@ export function CompactionSettings() {
             <Toggle label="Summarize Automatically" testID="compaction-auto" checked={compactionAuto()} disabled={compactionBusy()}
               onChange={editCompactionAuto} />
           </SettingRow>
-          <SettingRow stacked label="Summarize at" description="40–90% of the model’s context budget (70% by default). Summaries can also run when a conversation has too many messages.">
+          <SettingRow stacked label="Summarize at" description="40–90% of the model's context budget (70% by default). Summaries can also run when a conversation has too many messages.">
             <PercentField accessibilityLabel="Automatic summary threshold" testID="compaction-percent" value={compactionPercent()}
               disabled={compactionBusy()} onChange={editCompactionPercent}
               error={compactionValid() ? null : "Enter a whole number from 40 to 90."} />
